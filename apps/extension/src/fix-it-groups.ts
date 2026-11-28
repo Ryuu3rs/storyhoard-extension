@@ -15,6 +15,10 @@ export type FixGroups = {
     lost: FixTitle[]
     // Temporary trouble (offline, busy, rate limited). The next check retries by itself.
     retry: FixTitle[]
+    // A chapter list longer than one check may read. Waiting does not help: every check stops at the same place.
+    tooLong: FixTitle[]
+    // Sites whose chapter list ends below a chapter their titles already have, worst first.
+    short: Array<{ sourceId: string; count: number }>
     // Anything else, shown with its message.
     other: FixTitle[]
 }
@@ -26,10 +30,11 @@ export type UpdateStatusLike = {
     errors?: ErrorRow[]
     relinkTitles?: RelinkRow[]
     needsVerify?: FixGroups["visit"]
+    shortLists?: Record<string, number>
 }
 
 const LOST_CAUSES = new Set(["http-404", "http-410", "parse"])
-const RETRY_CAUSES = new Set(["network", "timeout", "request-limit", "blocked", "http-429"])
+const RETRY_CAUSES = new Set(["network", "timeout", "blocked", "http-429"])
 
 // Older stored statuses have no cause on their rows, so the message is read as a fallback.
 function causeOf(row: ErrorRow): string {
@@ -54,13 +59,21 @@ const ERROR_DETAIL: Record<string, string> = {
     parse: "Page changed",
     network: "Site didn't answer",
     timeout: "Site too slow",
-    "request-limit": "Too many requests",
+    "request-limit": "List too long to read",
     blocked: "Site busy",
     "http-429": "Too many requests"
 }
 
 export function groupUpdateProblems(status: UpdateStatusLike | null | undefined): FixGroups {
-    const groups: FixGroups = { sites: [], visit: status?.needsVerify ?? [], lost: [], retry: [], other: [] }
+    const groups: FixGroups = {
+        sites: [],
+        visit: status?.needsVerify ?? [],
+        lost: [],
+        retry: [],
+        tooLong: [],
+        short: [],
+        other: []
+    }
     const bySite = new Map<string, FixTitle[]>()
     const seen = new Set<string>()
     for (const row of status?.relinkTitles ?? []) {
@@ -95,9 +108,14 @@ export function groupUpdateProblems(status: UpdateStatusLike | null | undefined)
             detail: ERROR_DETAIL[cause] ?? row.message
         }
         if (LOST_CAUSES.has(cause)) groups.lost.push(title)
+        else if (cause === "request-limit") groups.tooLong.push(title)
         else if (RETRY_CAUSES.has(cause) || /^http-5\d\d$/.test(cause)) groups.retry.push(title)
         else groups.other.push(title)
     }
+    groups.short = Object.entries(status?.shortLists ?? {})
+        .filter(([, count]) => typeof count === "number" && Number.isFinite(count) && count > 0)
+        .map(([sourceId, count]) => ({ sourceId, count }))
+        .sort((a, b) => b.count - a.count)
     return groups
 }
 
@@ -107,6 +125,8 @@ export function hasFixItWork(groups: FixGroups): boolean {
         groups.visit.length > 0 ||
         groups.lost.length > 0 ||
         groups.retry.length > 0 ||
+        groups.tooLong.length > 0 ||
+        groups.short.length > 0 ||
         groups.other.length > 0
     )
 }

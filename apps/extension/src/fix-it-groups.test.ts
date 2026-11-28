@@ -62,7 +62,34 @@ describe("groupUpdateProblems", () => {
             relinkTitles: [{ mangaId: "d", title: "D", sourceId: "s" }]
         })
         expect(groups.lost.map(t => t.mangaId)).toEqual(["d", "a"])
-        expect(groups.retry.map(t => t.mangaId)).toEqual(["b", "c"])
+        expect(groups.retry.map(t => t.mangaId)).toEqual(["b"])
+        expect(groups.tooLong.map(t => t.mangaId)).toEqual(["c"])
+    })
+
+    it("gives a list too long to read its own group, never one that retries by itself", () => {
+        const groups = groupUpdateProblems({
+            errors: [
+                {
+                    mangaId: "a",
+                    title: "A",
+                    message: "Request limit of 20 exceeded",
+                    sourceId: "s",
+                    cause: "request-limit"
+                }
+            ]
+        })
+        expect(groups.retry).toEqual([])
+        expect(groups.tooLong.map(t => [t.mangaId, t.detail])).toEqual([["a", "List too long to read"]])
+        expect(hasFixItWork(groups)).toBe(true)
+    })
+
+    it("lists each site whose chapter list stops short, worst first, so its list can be read again", () => {
+        const groups = groupUpdateProblems({ shortLists: { small: 1, big: 9, none: 0 } })
+        expect(groups.short).toEqual([
+            { sourceId: "big", count: 9 },
+            { sourceId: "small", count: 1 }
+        ])
+        expect(hasFixItWork(groups)).toBe(true)
     })
 
     it("lists a title once even when it shows up twice", () => {
@@ -74,7 +101,15 @@ describe("groupUpdateProblems", () => {
     })
 
     it("returns empty groups for no status", () => {
-        expect(groupUpdateProblems(null)).toEqual({ sites: [], visit: [], lost: [], retry: [], other: [] })
+        expect(groupUpdateProblems(null)).toEqual({
+            sites: [],
+            visit: [],
+            lost: [],
+            retry: [],
+            tooLong: [],
+            short: [],
+            other: []
+        })
     })
 })
 
