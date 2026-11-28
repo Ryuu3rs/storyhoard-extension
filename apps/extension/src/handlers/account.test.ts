@@ -1763,3 +1763,164 @@ describe("restores and failures after the pull", () => {
         expect((await db.manga.get("cov"))?.displayCoverUrl).toBeUndefined()
     })
 })
+
+describe("review fixes (account sync)", () => {
+    const linkedShadow = (extra = {}) =>
+        setProtected("account", {
+            token: TOKEN,
+            userId: "u1",
+            lastPushAt: 0,
+            lastSyncAt: 0,
+            invalid: false,
+            autoSync: true,
+            shadowReady: true,
+            ...extra
+        })
+    const posted = () =>
+        fetchMock.mock.calls
+            .filter(([, init]) => init?.method === "POST")
+            .flatMap(
+                ([, init]) => (JSON.parse(init!.body as string) as { items: Array<Record<string, unknown>> }).items
+            )
+    const acceptAll = (init?: RequestInit) => {
+        const { items } = JSON.parse(init!.body as string) as { items: Array<{ clientId: string }> }
+        return json({ accepted: items.map(i => i.clientId), rejected: [], invalid: [], serverTime: 9000 })
+    }
+    const pullOf = (items: unknown[]) => () => json({ items, nextCursor: null, hasMore: false, serverTime: 9000 })
+
+    it("a field the server held back does not hide another device's later edit to a different field", async () => {
+        const local = manga({ id: "r1", title: "R1", updatedAt: 100, rating: 4, notes: "old" })
+        await db.manga.put(local)
+        await db.syncShadow.put({ ...toSyncItem(local), rating: null, clientUpdatedAt: 100 })
+        await linkedShadow()
+        routeFetch({
+            "GET /api/sync/status": () => json(statusBody),
+            "GET /api/sync/v2": pullOf([]),
+            "POST /api/sync/v2": () =>
+                json({
+                    accepted: ["r1"],
+                    rejected: [],
+                    invalid: [],
+                    adjusted: [
+                        {
+                            clientId: "r1",
+                            fields: ["rating"],
+                            server: { ...toSyncItem(local), rating: 3, notes: "x", clientUpdatedAt: 9500 }
+                        }
+                    ],
+                    serverTime: 9000
+                })
+        })
+        await runAccountSync()
+        expect((await db.manga.get("r1"))?.rating).toBe(3)
+        expect((await db.syncShadow.get("r1"))?.notes).toBe("old")
+
+        fetchMock.mockReset()
+        routeFetch({
+            "GET /api/sync/status": () => json(statusBody),
+            "GET /api/sync/v2": pullOf([{ ...toSyncItem(local), rating: 3, notes: "x", clientUpdatedAt: 9500 }]),
+            "POST /api/sync/v2": acceptAll
+        })
+        await runAccountSync()
+        expect((await db.manga.get("r1"))?.notes).toBe("x")
+        expect(posted().some(i => i["notes"] === "old")).toBe(false)
+    })
+
+    it("a new link drops the old account's shadows before its first pull", async () => {
+        const unchanged = manga({ id: "a-only", title: "A only", updatedAt: 10 })
+        await db.manga.put(unchanged)
+        await db.syncShadow.put(toSyncItem(unchanged))
+        routeFetch({
+            "GET /api/sync/status": () => json(statusBody),
+            "GET /api/sync/v2": pullOf([]),
+            "POST /api/sync/v2": acceptAll
+        })
+        await accountHandlers["account:link"]!({ type: "account:link", token: TOKEN }, ctx)
+        const sent = posted().find(i => i["clientId"] === "a-only")
+        expect(sent).toBeDefined()
+        expect(sent).not.toHaveProperty("patch")
+        expect(sent).toHaveProperty("title", "A only")
+    })
+
+    it("a pulled row naming another source does not move the title here, and is not sent back", async () => {
+        const local = manga({
+            id: "s1",
+            title: "S1",
+            updatedAt: 100,
+            mangaUrl: "https://mangadex.org/title/s1",
+            latestChapterNumber: 20
+        })
+        await db.manga.put(local)
+        await db.syncShadow.put(toSyncItem(local))
+        await linkedShadow()
+        routeFetch({
+            "GET /api/sync/status": () => json(statusBody),
+            "GET /api/sync/v2": pullOf([
+                {
+                    ...toSyncItem(local),
+                    sourceId: "other",
+                    mangaUrl: "https://other.example/s1",
+                    latestChapterNumber: 200,
+                    clientUpdatedAt: 5000
+                }
+            ]),
+            "POST /api/sync/v2": acceptAll
+        })
+        await runAccountSync()
+        const after = (await db.manga.get("s1"))!
+        expect(after.sourceId).toBe("mangadex")
+        expect(after.mangaUrl).toBe("https://mangadex.org/title/s1")
+        expect(after.latestChapterNumber).toBe(20)
+        expect(posted().some(i => i["clientId"] === "s1" && "sourceId" in i)).toBe(false)
+    })
+
+    it("a source move made here still reaches the account when a pulled row names another", async () => {
+        const before = manga({ id: "s2", title: "S2", updatedAt: 100, mangaUrl: "https://mangadex.org/title/s2" })
+        await db.manga.put({ ...before, sourceId: "mine", mangaUrl: "https://mine.example/s2", updatedAt: 200 })
+        await db.syncShadow.put(toSyncItem(before))
+        await linkedShadow()
+        routeFetch({
+            "GET /api/sync/status": () => json(statusBody),
+            "GET /api/sync/v2": pullOf([
+                {
+                    ...toSyncItem(before),
+                    sourceId: "other",
+                    mangaUrl: "https://other.example/s2",
+                    clientUpdatedAt: 5000
+                }
+            ]),
+            "POST /api/sync/v2": acceptAll
+        })
+        await runAccountSync()
+        expect((await db.manga.get("s2"))?.sourceId).toBe("mine")
+        expect(posted().find(i => i["clientId"] === "s2")).toMatchObject({
+            patch: true,
+            sourceId: "mine",
+            mangaUrl: "https://mine.example/s2"
+        })
+    })
+
+    it("a title removed and added again here before a sync starts fresh on the account", async () => {
+        const { removeManga } = await import("../database")
+        const old = manga({ id: "re", title: "Re", updatedAt: 100, addedAt: 50, lastReadChapterNumber: 50 })
+        await db.manga.put(old)
+        await db.syncShadow.put(toSyncItem(old))
+        await linkedShadow()
+        await removeManga("re")
+        await recordTombstone("re", undefined, 1000)
+        expect(await db.syncShadow.get("re")).toBeUndefined()
+        await db.manga.put(manga({ id: "re", title: "Re", updatedAt: 2000, addedAt: 2000 }))
+        routeFetch({
+            "GET /api/sync/status": () => json(statusBody),
+            "GET /api/sync/v2": pullOf([{ ...toSyncItem(old), clientUpdatedAt: 900 }]),
+            "POST /api/sync/v2": acceptAll
+        })
+        await runAccountSync()
+        const sent = posted().filter(i => i["clientId"] === "re")
+        expect(sent[0]).toMatchObject({ deleted: true, clientUpdatedAt: 1000 })
+        expect(sent[1]).toMatchObject({ deleted: false, title: "Re" })
+        expect(sent[1]).not.toHaveProperty("patch")
+        expect((await db.manga.get("re"))?.lastReadChapterNumber).toBeUndefined()
+        expect(await getTombstones()).toEqual({})
+    })
+})

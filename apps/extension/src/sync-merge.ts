@@ -41,7 +41,7 @@ export type MergedField = (typeof MERGED_FIELDS)[number]
 // A pulled row stores an empty list or text as null while the local row keeps it as is, so without this
 // an empty value would count as a local edit forever and block the server's value from ever arriving.
 const blank = (v: unknown): unknown => (v === "" || (Array.isArray(v) && v.length === 0) ? null : (v ?? null))
-const same = (a: unknown, b: unknown): boolean => JSON.stringify(blank(a)) === JSON.stringify(blank(b))
+export const same = (a: unknown, b: unknown): boolean => JSON.stringify(blank(a)) === JSON.stringify(blank(b))
 
 // What this device changed since the server last showed the row.
 export function dirtyFields(current: SyncValues, shadow: SyncValues): MergedField[] {
@@ -60,7 +60,12 @@ export function buildPatch(current: SyncItem, shadow: SyncValues, now: number): 
         clientUpdatedAt: Math.max(now, (shadow.clientUpdatedAt ?? 0) + 1)
     }
     for (const field of fields) patch[field] = current[field] ?? null
-    if (fields.includes("readingStatus")) patch["readingStatusUpdatedAt"] = current.readingStatusUpdatedAt ?? now
+    // A status change must carry a stamp newer than the account's, or the account keeps its own. Reading a
+    // title clears a paused or dropped status without stamping it, so such a change is stamped now.
+    if (fields.includes("readingStatus")) {
+        const stamp = current.readingStatusUpdatedAt
+        patch["readingStatusUpdatedAt"] = isNewerStamp(stamp, shadow.readingStatusUpdatedAt) ? stamp : now
+    }
     if (fields.includes("lastReadChapterNumber") && isNewerStamp(current.progressResetAt, shadow.progressResetAt)) {
         patch["progressResetAt"] = current.progressResetAt
     }
@@ -116,8 +121,8 @@ function keep(changes: Record<string, unknown>, kept: MergedField[], field: Merg
     if (!kept.includes(field)) kept.push(field)
 }
 
-// Progress only rises, unless the server's copy carries a reset newer than this device's. A local reset
-// that is newer stays a local edit, so it reaches the server.
+// Progress only rises, unless one side carries a reset newer than the other's. A reset wins only over reading
+// done before it: a chapter read after the reset, on either side, is kept and rises as usual.
 function applyProgressRule(
     local: SyncValues,
     remote: SyncValues,
@@ -127,12 +132,14 @@ function applyProgressRule(
     const field = "lastReadChapterNumber"
     const mine = local[field]
     const theirs = remote[field]
-    if (isNewerStamp(remote.progressResetAt, local.progressResetAt)) {
+    const readSince = (side: SyncValues, resetAt: number | null | undefined) =>
+        typeof side.lastReadAt === "number" && side.lastReadAt > (resetAt ?? 0)
+    if (isNewerStamp(remote.progressResetAt, local.progressResetAt) && !readSince(local, remote.progressResetAt)) {
         take(changes, kept, field, theirs)
         take(changes, kept, "lastReadAt", remote.lastReadAt)
         return
     }
-    if (isNewerStamp(local.progressResetAt, remote.progressResetAt)) {
+    if (isNewerStamp(local.progressResetAt, remote.progressResetAt) && !readSince(remote, local.progressResetAt)) {
         keep(changes, kept, field)
         keep(changes, kept, "lastReadAt")
         return

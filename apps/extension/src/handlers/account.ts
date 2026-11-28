@@ -47,7 +47,7 @@ import { fromExtensionPage, type HandlerMap } from "../background/handler-types"
 import { communityAllowed, getCommunityProfile } from "../community"
 import { publishLive } from "../live"
 import { syncDataAllowed } from "../sync-data-permission"
-import { buildPatch, MERGED_FIELDS, mergePulled, type SyncValues } from "../sync-merge"
+import { buildPatch, MERGED_FIELDS, mergePulled, same, type SyncValues } from "../sync-merge"
 import { WORK_SOURCE_ID, isWorkId, workIdOfRowId, workRowUrl } from "../work-identity"
 
 const PUSH_BATCH = 400
@@ -57,6 +57,7 @@ const READING = new Set(["paused", "dropped", "planning"])
 const READING_DIRECTIONS = new Set(["ltr", "rtl", "vertical"])
 const PAGE_FITS = new Set(["width", "height", "contain", "original", "actual"])
 const READER_THEMES = new Set(["auto", "light", "dark"])
+const ADDRESS_FIELDS = ["sourceId", "sourceMangaId", "mangaUrl"] as const
 
 type Status = LibraryManga["status"]
 
@@ -288,21 +289,36 @@ export async function applyRemoteItem(raw: SyncItem): Promise<boolean> {
         if (created) await saveSyncShadow(values as SyncShadow)
         return created
     }
+    // Removed and added again here before a sync: the account's copy is of the old title, which the re-add
+    // replaces, so it must not be merged into the new one.
+    const parkedRemoval = (await getTombstones())[item.clientId]
+    if (parkedRemoval !== undefined && present.addedAt > parkedRemoval) return false
     const shadow = await db.syncShadow.get(item.clientId)
-    return mergeSyncedManga(item.clientId, values as SyncShadow, local => {
-        const { changes } = mergePulled(toSyncItem(local), shadow, values, local.updatedAt)
-        // With no copy of what the account showed, a row whose source change was undone here can't tell the undo
-        // apart from an edit, so a copy from before the undo, or one that still names the other source, must not
-        // bring back that source or its chapter count. With a copy, the undo already counts as a local edit.
-        const sourceUndoneSince =
-            !shadow &&
+    // Saved as the new shadow once merged; its address fields are set below.
+    const saved = { ...values } as SyncShadow
+    return mergeSyncedManga(item.clientId, saved, local => {
+        const mine = toSyncItem(local)
+        const { changes } = mergePulled(mine, shadow, values, local.updatedAt)
+        // A title keeps the address this device reads it from: moving it needs its chapters, source link and
+        // reader, which a pulled row does not carry. A move or undo made here still reaches the account, so the
+        // shadow keeps the account's address while a local one is pending and this device's otherwise, which
+        // stops two devices on different sources from sending theirs back and forth.
+        const undone =
+            local.sourceRestoredAt !== undefined &&
             ((local.sourceRestoredAt ?? 0) > item.clientUpdatedAt ||
-                (local.sourceRestoredAt !== undefined && !!item.sourceId && item.sourceId !== local.sourceId))
-        if (sourceUndoneSince) {
+                (!!item.sourceId && item.sourceId !== local.sourceId))
+        const remoteIsNewer = item.clientUpdatedAt > local.updatedAt
+        for (const field of ADDRESS_FIELDS) {
+            delete changes[field]
+            if (same(mine[field], values[field])) continue
+            const localEdit = shadow ? !same(mine[field], shadow[field]) : !remoteIsNewer || undone
+            const kept = localEdit ? (shadow ? shadow[field] : values[field]) : mine[field]
+            if (kept === undefined || kept === null) delete saved[field]
+            else saved[field] = kept
+        }
+        // A copy that names another source, or one from before an undo, counts that source's chapters.
+        if ((!!item.sourceId && item.sourceId !== local.sourceId) || (!shadow && undone)) {
             delete changes.latestChapterNumber
-            delete changes.sourceId
-            delete changes.sourceMangaId
-            delete changes.mangaUrl
         }
         const patch = { ...toLocalPatch(changes), ...serverValues(local, item) }
         if (Object.keys(changes).length > 0) patch["updatedAt"] = Math.max(local.updatedAt, item.clientUpdatedAt)
@@ -321,7 +337,16 @@ async function applyServerFields(raw: SyncItem, fields: readonly string[]): Prom
     for (const field of fields) {
         if (field in values) taken[field] = values[field as keyof SyncValues]
     }
-    await saveSyncShadow(values as SyncShadow)
+    // Only the fields taken here follow the server. The rest of the server row may hold another device's
+    // edit made after this run's pull, which the next pull must still bring in, so it stays out of the shadow.
+    const previous = await db.syncShadow.get(server.clientId)
+    const stamps = {
+        clientUpdatedAt: values.clientUpdatedAt,
+        readingStatusUpdatedAt: values.readingStatusUpdatedAt ?? null,
+        progressResetAt: values.progressResetAt ?? null,
+        latestResetAt: values.latestResetAt ?? null
+    }
+    await saveSyncShadow((previous ? { ...previous, ...taken, ...stamps } : values) as SyncShadow)
     const patch = { ...toLocalPatch(taken as SyncValues), ...serverValues(undefined, server) }
     if (Object.keys(patch).length === 0) return false
     await patchSyncedManga(server.clientId, patch)
@@ -366,7 +391,9 @@ export async function linkAccountWithToken(token: string): Promise<AccountProfil
         invalid: false,
         lastPushAt: 0,
         pullCursor: undefined,
-        shadowReady: true
+        // A sync for the old account may still be running and saving its shadows, so the first sync of this
+        // link drops them again before it pulls.
+        shadowReady: false
     })
     await configureAccountAlarm()
     return runAccountSync()
@@ -513,15 +540,36 @@ async function syncOnce(start: AccountProfile, token: string): Promise<AccountPr
         const library = await db.manga.toArray()
         const localIds = new Set(library.map(m => m.id))
         const shadows = new Map((await db.syncShadow.toArray()).map(shadow => [shadow.clientId, shadow]))
+
+        // A title removed and added again here under the same id before a sync: the account still holds the
+        // old one, so the removal goes first and the title then goes as an explicit re-add, which starts fresh
+        // instead of taking back the old progress.
+        const parked = await getTombstones()
+        const reAddedHere = library.filter(m => parked[m.id] !== undefined && m.addedAt > parked[m.id]!)
+        const freshReAdds = new Set<string>()
+        await pushBatches(
+            reAddedHere.map(m => ({
+                clientId: m.id,
+                title: m.id,
+                normalizedTitle: m.id,
+                deleted: true,
+                clientUpdatedAt: parked[m.id]!
+            })),
+            async result => {
+                for (const clientId of result.accepted) freshReAdds.add(clientId)
+            }
+        )
+
         const now = Date.now()
         const rows: SyncItem[] = []
         for (const manga of library) {
             const current = toSyncItem(manga)
-            const shadow = shadows.get(manga.id)
+            const shadow = freshReAdds.has(manga.id) ? undefined : shadows.get(manga.id)
             // Undoing a source change leaves updatedAt alone, so a whole row goes out stamped at the undo.
             const whole = {
                 ...current,
-                clientUpdatedAt: Math.max(current.clientUpdatedAt, manga.sourceRestoredAt ?? 0)
+                clientUpdatedAt: Math.max(current.clientUpdatedAt, manga.sourceRestoredAt ?? 0),
+                ...(freshReAdds.has(manga.id) ? { deleted: false } : {})
             }
             const row = shadow ? buildPatch(current, shadow, now) : whole
             if (row) rows.push(row)

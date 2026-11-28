@@ -175,3 +175,56 @@ describe("mergePulled", () => {
         expect(newer.changes).toEqual({ notes: "theirs" })
     })
 })
+
+describe("review fixes", () => {
+    it("a reset elsewhere does not wipe chapters read here after it", () => {
+        const { changes, kept } = mergePulled(
+            { lastReadChapterNumber: 60, lastReadAt: 1100, progressResetAt: null },
+            {},
+            { lastReadChapterNumber: null, lastReadAt: null, progressResetAt: 1000, clientUpdatedAt: 1000 },
+            1100
+        )
+        expect(changes).not.toHaveProperty("lastReadChapterNumber")
+        expect(kept).toContain("lastReadChapterNumber")
+    })
+
+    it("still takes a reset elsewhere over reading done before it", () => {
+        const { changes } = mergePulled(
+            { lastReadChapterNumber: 60, lastReadAt: 900, progressResetAt: null },
+            {},
+            { lastReadChapterNumber: null, lastReadAt: null, progressResetAt: 1000, clientUpdatedAt: 1000 },
+            900
+        )
+        expect(changes).toMatchObject({ lastReadChapterNumber: null, lastReadAt: null })
+    })
+
+    it("takes chapters read elsewhere after a reset made here", () => {
+        const { changes } = mergePulled(
+            { lastReadChapterNumber: null, lastReadAt: null, progressResetAt: 1000 },
+            {},
+            { lastReadChapterNumber: 60, lastReadAt: 1100, progressResetAt: null, clientUpdatedAt: 1100 },
+            1000
+        )
+        expect(changes).toMatchObject({ lastReadChapterNumber: 60, lastReadAt: 1100 })
+    })
+
+    it("stamps a status cleared by reading, so the account takes it", () => {
+        const current = { clientId: "x", title: "X", normalizedTitle: "x", clientUpdatedAt: 50 }
+        const patch = buildPatch(
+            { ...current, readingStatus: null, readingStatusUpdatedAt: 100 },
+            { readingStatus: "paused", readingStatusUpdatedAt: 100, clientUpdatedAt: 50 },
+            999
+        )
+        expect(patch).toMatchObject({ readingStatus: null, readingStatusUpdatedAt: 999 })
+    })
+
+    it("keeps a status change's own newer stamp", () => {
+        const current = { clientId: "x", title: "X", normalizedTitle: "x", clientUpdatedAt: 50 }
+        const patch = buildPatch(
+            { ...current, readingStatus: "dropped", readingStatusUpdatedAt: 300 },
+            { readingStatus: "paused", readingStatusUpdatedAt: 100, clientUpdatedAt: 50 },
+            999
+        )
+        expect(patch).toMatchObject({ readingStatus: "dropped", readingStatusUpdatedAt: 300 })
+    })
+})

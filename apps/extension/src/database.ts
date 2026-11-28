@@ -932,7 +932,8 @@ const mangaTables = () => [
     db.downloads,
     db.pageBookmarks,
     db.covers,
-    db.versions
+    db.versions,
+    db.syncShadow
 ]
 
 async function deleteMangaRows(row: LibraryManga | undefined, mangaId: string): Promise<void> {
@@ -948,6 +949,8 @@ async function deleteMangaRows(row: LibraryManga | undefined, mangaId: string): 
     await db.downloads.where("mangaId").equals(mangaId).delete()
     await db.pageBookmarks.where("mangaId").equals(mangaId).delete()
     await db.covers.delete(mangaId)
+    // A title added again under the same id starts over with the account, so what it showed for the old one goes.
+    await db.syncShadow.delete(mangaId)
 }
 
 export async function removeManga(mangaId: string): Promise<void> {
