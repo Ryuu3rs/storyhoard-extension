@@ -167,7 +167,7 @@ describe("webtoonsAdapter.resolveChapter numeric guard", () => {
     })
 })
 
-describe("webtoonsAdapter.listChapters paging budget", () => {
+describe("listChapters paging budget", () => {
     const PAGES = 30
     const PER_PAGE = 10
     const NEWEST = PAGES * PER_PAGE
@@ -202,8 +202,8 @@ describe("webtoonsAdapter.listChapters paging budget", () => {
     const input = (knownLatestSortKey?: number) =>
         ({
             manga: {
-                manga: { id: `webtoons:manga:${TITLE_NO}` },
-                sourceId: "webtoons",
+                manga: { id: `official:manga:${TITLE_NO}` },
+                sourceId: "official",
                 sourceMangaId: TITLE_NO,
                 url: SERIES_PREFIX_URL
             },
