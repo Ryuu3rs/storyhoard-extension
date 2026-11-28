@@ -47,6 +47,7 @@
     let siteInfo = $state<Map<string, SiteInfo>>(new Map())
     let allNames = $state<Array<{ mangaId: string; title: string }>>([])
     let allStubs = $state<Array<{ mangaId: string; title: string; sourceId: string }>>([])
+    let listTries = $state<Map<string, string>>(new Map())
 
     // A row the user closed stays hidden while the same problem is reported for that title. A different
     // problem, or the same one after it went away, has no key here and shows again.
@@ -59,6 +60,7 @@
     const nameKey = (mangaId: string) => `${mangaId}|name`
     const stubKey = (mangaId: string) => `${mangaId}|stub`
     const visitKey = (origin: string) => `visit|${origin}`
+    const shortKey = (sourceId: string) => `short|${sourceId}`
     const shownRow = (key: string) => showHidden || !hidden[key]
 
     // A row hidden before the stored list has been read is kept in memory and saved together with that list.
@@ -80,7 +82,8 @@
         new Set([
             ...allGroups.sites.flatMap(site => site.titles.map(rowKey)),
             ...allGroups.visit.map(row => visitKey(row.origin)),
-            ...[...allGroups.lost, ...allGroups.retry, ...allGroups.other].map(rowKey),
+            ...[...allGroups.lost, ...allGroups.retry, ...allGroups.tooLong, ...allGroups.other].map(rowKey),
+            ...allGroups.short.map(row => shortKey(row.sourceId)),
             ...allNames.map(name => nameKey(name.mangaId)),
             ...allStubs.map(stub => stubKey(stub.mangaId))
         ])
@@ -124,11 +127,16 @@
     const stubIds = $derived(new Set(allStubs.map(stub => stub.mangaId)))
     const groups = $derived({
         sites: allGroups.sites
-            .map(site => ({ ...site, titles: site.titles.filter(title => shownRow(rowKey(title))) }))
+            .map(site => ({
+                ...site,
+                titles: site.titles.filter(title => shownRow(rowKey(title)) && !stubIds.has(title.mangaId))
+            }))
             .filter(site => site.titles.length > 0),
         visit: allGroups.visit.filter(row => shownRow(visitKey(row.origin))),
         lost: allGroups.lost.filter(title => shownRow(rowKey(title)) && !stubIds.has(title.mangaId)),
         retry: allGroups.retry.filter(title => shownRow(rowKey(title))),
+        tooLong: allGroups.tooLong.filter(title => shownRow(rowKey(title))),
+        short: allGroups.short.filter(row => shownRow(shortKey(row.sourceId))),
         other: allGroups.other.filter(title => shownRow(rowKey(title)))
     })
     const names = $derived(allNames.filter(name => shownRow(nameKey(name.mangaId))))
@@ -154,6 +162,7 @@
             sites: SiteInfo[]
             names: Array<{ mangaId: string; title: string }>
             stubs?: Array<{ mangaId: string; title: string; sourceId: string }>
+            listTries?: Array<{ sourceId: string; message: string }>
         }>({
             type: "fixit:overview",
             sourceIds
@@ -162,6 +171,7 @@
                 siteInfo = new Map(result.sites.map(site => [site.sourceId, site]))
                 allNames = result.names
                 allStubs = result.stubs ?? []
+                listTries = new Map((result.listTries ?? []).map(row => [row.sourceId, row.message]))
                 namesLoaded = true
             })
             .catch(() => undefined)
@@ -177,14 +187,13 @@
             ([id, n]) => `${sourceName(id)}: ${n} title${n === 1 ? "" : "s"} skipped, the site blocks automated checks.`
         ),
         ...Object.entries(status.trackingOnly ?? {}).map(
-            ([id, n]) => `${sourceName(id)}: ${n} title${n === 1 ? "" : "s"} update when you open the site.`
+            ([id, n]) =>
+                `${sourceName(id)}: ${n} title${n === 1 ? "" : "s"} update when you open the site.` +
+                (listTries.has(id) ? ` Last try to read its chapter list: ${listTries.get(id)}` : "")
         ),
         ...Object.entries(status.emptyLists ?? {}).map(
             ([id, n]) =>
                 `${sourceName(id)}: ${n} title${n === 1 ? "" : "s"} showed no chapters. Add the site again from a chapter page.`
-        ),
-        ...Object.entries(status.shortLists ?? {}).map(
-            ([id, n]) => `${sourceName(id)}: the chapter list stops short for ${n} title${n === 1 ? "" : "s"}.`
         )
     ])
     const nothingToFix = $derived(!hasFixItWork(groups) && names.length === 0 && stubs.length === 0)
@@ -193,6 +202,8 @@
             groups.visit.reduce((n, row) => n + row.count, 0) +
             groups.lost.length +
             groups.retry.length +
+            groups.tooLong.length +
+            groups.short.reduce((n, row) => n + row.count, 0) +
             groups.other.length +
             names.length +
             stubs.length
@@ -500,6 +511,17 @@
                         class="fixit-chip"
                         onclick={() => scrollTo("fixit-retry")}><b>{groups.retry.length}</b> will retry</button
                     >{/if}
+                {#if groups.tooLong.length > 0}<button
+                        type="button"
+                        class="fixit-chip"
+                        onclick={() => scrollTo("fixit-too-long")}><b>{groups.tooLong.length}</b> list too long</button
+                    >{/if}
+                {#if groups.short.length > 0}<button
+                        type="button"
+                        class="fixit-chip"
+                        onclick={() => scrollTo("fixit-short")}
+                        ><b>{groups.short.reduce((n, row) => n + row.count, 0)}</b> list stops short</button
+                    >{/if}
                 {#if names.length > 0}<button type="button" class="fixit-chip" onclick={() => scrollTo("fixit-names")}
                         ><b>{names.length}</b> missing {names.length === 1 ? "name" : "names"}</button
                     >{/if}
@@ -661,6 +683,76 @@
                 </p>
                 {#if notes["retry"]}<p class="muted fixit-note">{notes["retry"]}</p>{/if}
                 {@render titleRows(groups.retry, "retry")}
+            </section>
+        {/if}
+
+        {#if groups.tooLong.length > 0}
+            <section class="fixit-card" id="fixit-too-long" data-fixit-too-long>
+                <div class="fixit-card-head">
+                    <h4>
+                        Chapter list too long to read <span class="muted"
+                            >· {plural(groups.tooLong.length, "title")}</span>
+                    </h4>
+                    <button
+                        type="button"
+                        class="btn-sm btn-outline"
+                        disabled={!!busy["tooLong"]}
+                        onclick={() =>
+                            void recheck([...new Set(groups.tooLong.map(title => title.sourceId))].filter(Boolean), [
+                                "tooLong"
+                            ])}>
+                        {busy["tooLong"] || "Check again"}
+                    </button>
+                </div>
+                <p class="muted fixit-help">
+                    The site's chapter list ran past what one check reads, so these titles got nothing new. This does
+                    not clear by waiting. Check again now; if a title still fails, open it and use another source.
+                </p>
+                {#if notes["tooLong"]}<p class="muted fixit-note">{notes["tooLong"]}</p>{/if}
+                {@render titleRows(groups.tooLong, "tooLong")}
+            </section>
+        {/if}
+
+        {#if groups.short.length > 0}
+            <section class="fixit-card" id="fixit-short" data-fixit-short>
+                <div class="fixit-card-head">
+                    <h4>
+                        Chapter list stops short <span class="muted"
+                            >· {plural(
+                                groups.short.reduce((n, row) => n + row.count, 0),
+                                "title"
+                            )} on {plural(groups.short.length, "site")}</span>
+                    </h4>
+                </div>
+                <p class="muted fixit-help">
+                    The site's list ends below a chapter these titles already have, so newer chapters can't be seen from
+                    it. Re-reading the list fixes a page that was only half loaded. If it still stops short, opening a
+                    title's page on the site lets the panel read the rest.
+                </p>
+                {#each groups.short as row (row.sourceId)}
+                    {@const key = shortKey(row.sourceId)}
+                    <div class="fixit-site">
+                        <span class="fixit-site-name">{sourceName(row.sourceId)}</span>
+                        <span class="muted">{plural(row.count, "title")}</span>
+                        {#if busy[key]}
+                            <span class="muted">{busy[key]}</span>
+                        {:else}
+                            <button
+                                type="button"
+                                class="btn-sm btn-outline"
+                                data-fixit-reread
+                                onclick={() => void recheck([row.sourceId], [key])}>
+                                Re-read this site's list
+                            </button>
+                        {/if}
+                        <button
+                            type="button"
+                            class="fixit-icon"
+                            aria-label="Hide this site here"
+                            onclick={() => hide([key])}>×</button>
+                    </div>
+                    {#if notes[key]}<p class="muted fixit-note">{notes[key]}</p>{/if}
+                {/each}
             </section>
         {/if}
 
