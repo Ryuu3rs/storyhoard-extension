@@ -1924,3 +1924,72 @@ describe("review fixes (account sync)", () => {
         expect(await getTombstones()).toEqual({})
     })
 })
+
+describe("devices on different sources", () => {
+    const linkedShadow = () =>
+        setProtected("account", {
+            token: TOKEN,
+            userId: "u1",
+            lastPushAt: 0,
+            lastSyncAt: 0,
+            invalid: false,
+            autoSync: true,
+            shadowReady: true
+        })
+    const posted = () =>
+        fetchMock.mock.calls
+            .filter(([, init]) => init?.method === "POST")
+            .flatMap(
+                ([, init]) => (JSON.parse(init!.body as string) as { items: Array<Record<string, unknown>> }).items
+            )
+
+    it("keep their own chapter counts instead of sending them back and forth", async () => {
+        const local = manga({
+            id: "d1",
+            title: "D1",
+            updatedAt: 100,
+            mangaUrl: "https://mangadex.org/title/d1",
+            latestChapterNumber: 120
+        })
+        await db.manga.put(local)
+        await db.syncShadow.put(toSyncItem(local))
+        await linkedShadow()
+        const accountCopy = {
+            ...toSyncItem(local),
+            sourceId: "other",
+            mangaUrl: "https://other.example/d1",
+            latestChapterNumber: 130,
+            clientUpdatedAt: 5000
+        }
+        routeFetch({
+            "GET /api/sync/status": () => json(statusBody),
+            "GET /api/sync/v2": () =>
+                json({ items: [accountCopy], nextCursor: "c1", hasMore: false, serverTime: 9000 }),
+            "POST /api/sync/v2": init => {
+                const { items } = JSON.parse(init!.body as string) as { items: Array<{ clientId: string }> }
+                return json({
+                    accepted: items.map(i => i.clientId),
+                    rejected: [],
+                    invalid: [],
+                    adjusted: items.map(i => ({
+                        clientId: i.clientId,
+                        fields: ["latestChapterNumber"],
+                        server: accountCopy
+                    })),
+                    serverTime: 9000
+                })
+            }
+        })
+
+        await runAccountSync()
+        expect((await db.manga.get("d1"))?.latestChapterNumber).toBe(120)
+        expect(posted().some(i => i["clientId"] === "d1")).toBe(false)
+
+        // This device's own update check finds a new chapter on its source: still not the account's to take.
+        await updateManga("d1", { latestChapterNumber: 125, updatedAt: Date.now() } as Partial<LibraryManga>)
+        fetchMock.mockClear()
+        await runAccountSync()
+        expect(posted().some(i => i["clientId"] === "d1" && "latestChapterNumber" in i)).toBe(false)
+        expect((await db.manga.get("d1"))?.latestChapterNumber).toBe(125)
+    })
+})

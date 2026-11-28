@@ -850,7 +850,10 @@ export async function applySyncedManga(mangaId: string, patch: Partial<LibraryMa
 }
 
 // What the account last showed for one row. Sync treats a field that differs from it as a local edit.
-export type SyncShadow = SyncValues & { clientId: string }
+// `accountSourceId` is the source the account's copy names, kept apart from the address fields, which hold this
+// device's own address when the two differ. A chapter count belongs to its source, so it travels only between
+// devices on the same one.
+export type SyncShadow = SyncValues & { clientId: string; accountSourceId?: string }
 
 export async function saveSyncShadow(shadow: SyncShadow): Promise<void> {
     await db.syncShadow.put(shadow)

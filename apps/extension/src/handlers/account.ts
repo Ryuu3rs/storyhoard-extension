@@ -286,7 +286,12 @@ export async function applyRemoteItem(raw: SyncItem): Promise<boolean> {
         const parked = (await getTombstones())[item.clientId]
         if (parked !== undefined && parked >= item.clientUpdatedAt) return false
         const created = await createFromRemote(item, values)
-        if (created) await saveSyncShadow(values as SyncShadow)
+        if (created) {
+            await saveSyncShadow({
+                ...values,
+                ...(item.sourceId ? { accountSourceId: item.sourceId } : {})
+            } as SyncShadow)
+        }
         return created
     }
     // Removed and added again here before a sync: the account's copy is of the old title, which the re-add
@@ -316,9 +321,13 @@ export async function applyRemoteItem(raw: SyncItem): Promise<boolean> {
             if (kept === undefined || kept === null) delete saved[field]
             else saved[field] = kept
         }
-        // A copy that names another source, or one from before an undo, counts that source's chapters.
+        // A copy that names another source, or one from before an undo, counts that source's chapters: this
+        // device neither takes that count nor treats its own as an edit to send.
+        if (item.sourceId) saved.accountSourceId = item.sourceId
         if ((!!item.sourceId && item.sourceId !== local.sourceId) || (!shadow && undone)) {
             delete changes.latestChapterNumber
+            // A move or undo waiting to go out sends its count with it; otherwise the count stays this device's.
+            if (same(saved.sourceId, mine.sourceId)) saved.latestChapterNumber = mine.latestChapterNumber ?? null
         }
         const patch = { ...toLocalPatch(changes), ...serverValues(local, item) }
         if (Object.keys(changes).length > 0) patch["updatedAt"] = Math.max(local.updatedAt, item.clientUpdatedAt)
@@ -331,10 +340,14 @@ export async function applyRemoteItem(raw: SyncItem): Promise<boolean> {
 // than this device's, so no ratchet applies here.
 async function applyServerFields(raw: SyncItem, fields: readonly string[]): Promise<boolean> {
     const server = parseSyncItem(raw)
-    if (!server || server.deleted || !(await db.manga.get(server.clientId))) return false
+    const local = server && !server.deleted ? await db.manga.get(server.clientId) : undefined
+    if (!server || !local) return false
     const values = normalizeRemote(server)
+    const otherSource = !!server.sourceId && server.sourceId !== local?.sourceId
     const taken: Record<string, unknown> = {}
     for (const field of fields) {
+        // A chapter count held for another source is not this device's to follow.
+        if (field === "latestChapterNumber" && otherSource) continue
         if (field in values) taken[field] = values[field as keyof SyncValues]
     }
     // Only the fields taken here follow the server. The rest of the server row may hold another device's
@@ -346,7 +359,12 @@ async function applyServerFields(raw: SyncItem, fields: readonly string[]): Prom
         progressResetAt: values.progressResetAt ?? null,
         latestResetAt: values.latestResetAt ?? null
     }
-    await saveSyncShadow((previous ? { ...previous, ...taken, ...stamps } : values) as SyncShadow)
+    const accountSourceId = server.sourceId ? { accountSourceId: server.sourceId } : {}
+    await saveSyncShadow(
+        (previous
+            ? { ...previous, ...taken, ...stamps, ...accountSourceId }
+            : { ...values, ...accountSourceId }) as SyncShadow
+    )
     const patch = { ...toLocalPatch(taken as SyncValues), ...serverValues(undefined, server) }
     if (Object.keys(patch).length === 0) return false
     await patchSyncedManga(server.clientId, patch)
@@ -501,7 +519,8 @@ async function syncOnce(start: AccountProfile, token: string): Promise<AccountPr
                     const row = sent.get(clientId)
                     if (!row) continue
                     const shadow = await db.syncShadow.get(clientId)
-                    await saveSyncShadow({ ...shadow, ...withoutFlags(row) } as SyncShadow)
+                    const sentSource = typeof row.sourceId === "string" ? { accountSourceId: row.sourceId } : {}
+                    await saveSyncShadow({ ...shadow, ...withoutFlags(row), ...sentSource } as SyncShadow)
                 }
                 for (const held of result.adjusted ?? []) {
                     if (!sent.has(held.clientId) || held.server?.clientId !== held.clientId) continue
@@ -571,7 +590,18 @@ async function syncOnce(start: AccountProfile, token: string): Promise<AccountPr
                 clientUpdatedAt: Math.max(current.clientUpdatedAt, manga.sourceRestoredAt ?? 0),
                 ...(freshReAdds.has(manga.id) ? { deleted: false } : {})
             }
-            const row = shadow ? buildPatch(current, shadow, now) : whole
+            let row = shadow ? buildPatch(current, shadow, now) : whole
+            // The account names another source and this row is not moving it, so this device's chapter count is
+            // not sent to it.
+            if (
+                row?.patch &&
+                !("sourceId" in row) &&
+                shadow?.accountSourceId &&
+                shadow.accountSourceId !== manga.sourceId
+            ) {
+                const { latestChapterNumber: _latest, latestResetAt: _reset, ...rest } = row
+                row = MERGED_FIELDS.some(field => field in rest) ? rest : null
+            }
             if (row) rows.push(row)
         }
         const reAdds = await pushRows(rows)
