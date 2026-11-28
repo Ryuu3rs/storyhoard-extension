@@ -12,6 +12,7 @@ import {
 import { sourceRegistry } from "@amr/sources"
 import {
     createAdapterFromProfile,
+    profileListsChapters,
     parseProfile,
     type CaptureSignals,
     type ListSource,
@@ -143,7 +144,7 @@ export function registerProfile(profile: SiteProfile): boolean {
     else renderedSelectorsById.delete(effective.id)
     // An "on-visit" source has a list pattern but is never read in the background, so for update
     // checks it is tracking-only: its chapters are recorded from the page when the user opens the site.
-    if (effective.list && effective.listSource !== "on-visit") trackingOnlyIds.delete(effective.id)
+    if (profileListsChapters(effective) && effective.listSource !== "on-visit") trackingOnlyIds.delete(effective.id)
     else trackingOnlyIds.add(effective.id)
     return true
 }

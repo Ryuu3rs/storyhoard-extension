@@ -8,7 +8,7 @@
 // Marks every artifact of this track so a build/log is never confused with the release line.
 export const ARCH_TRACK = "A" as const
 
-export { createAdapterFromProfile } from "./create-adapter-from-profile"
+export { createAdapterFromProfile, profileListsChapters } from "./create-adapter-from-profile"
 export {
     parseProfile,
     profileSchema,
