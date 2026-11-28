@@ -1,0 +1,518 @@
+{
+    "about": "Tracking-accuracy sweep manifest. One class per Discord bug class; every fixed incident names the test that guards it. Tests are named by file and by a substring of the test title (grep). Never name a reader site here.",
+    "neutralHosts": [".example", ".test", ".invalid", ".localhost", "localhost", "127.0.0.1"],
+    "allowedHosts": [],
+    "classes": [
+        {
+            "id": "N",
+            "name": "Chapter numbering",
+            "tests": [
+                {
+                    "id": "N1",
+                    "kind": "unit",
+                    "file": "packages/source-sdk/src/chapter-numbering.test.ts",
+                    "grep": "reads the chapter, not the volume, when a label names both",
+                    "incident": "volume token beat chapter token, scrambled list (0.33.1 #185)"
+                },
+                {
+                    "id": "N1b",
+                    "kind": "unit",
+                    "file": "apps/extension/src/observed-chapter-list.test.ts",
+                    "grep": "moves a volume-numbered row to its chapter number",
+                    "incident": "stored rows repair themselves after the volume fix (0.33.1 #185)"
+                },
+                {
+                    "id": "N1c",
+                    "kind": "unit",
+                    "file": "apps/extension/src/chapter-row-moves.test.ts",
+                    "grep": "keeps the read state on the chapter the user actually read",
+                    "incident": "renumbered rows keep the read chapter (0.33.1 #185)"
+                },
+                {
+                    "id": "N2",
+                    "kind": "unit",
+                    "file": "packages/source-sdk/src/chapter-numbering.test.ts",
+                    "grep": "treats a bare internal-id sized integer as unreliable",
+                    "incident": "site-wide chapter id read as the chapter number (#189)"
+                },
+                {
+                    "id": "N2b",
+                    "kind": "unit",
+                    "file": "apps/extension/src/database.test.ts",
+                    "grep": "does not adopt an internal-id-sized /chapter/<id> as a number for any source",
+                    "incident": "id-sized number never stored (#189)"
+                },
+                {
+                    "id": "N2c",
+                    "kind": "unit",
+                    "file": "apps/extension/src/chapter-row-moves.test.ts",
+                    "grep": "moves an id-numbered visit's history onto the listed row",
+                    "incident": "id-numbered visit healed onto the real row (#189)"
+                },
+                {
+                    "id": "N2d",
+                    "kind": "unit",
+                    "file": "apps/extension/src/handlers/updates-sources.test.ts",
+                    "grep": "corrects a poisoned",
+                    "incident": "Check heals a poisoned latest number (#189)"
+                },
+                {
+                    "id": "N2e",
+                    "kind": "unit",
+                    "file": "apps/extension/src/handlers/reader-detected.test.ts",
+                    "grep": "numbers an opaque-id chapter from the page label",
+                    "incident": "opaque-id chapter numbered from its label (#189, #195)"
+                },
+                {
+                    "id": "N3",
+                    "kind": "unit",
+                    "file": "packages/source-sdk/src/chapter-numbering.test.ts",
+                    "grep": "never reads a date written after the chapter number as part of it",
+                    "incident": "date next to the chapter label (Discord 2026-11-19, gap G1)"
+                },
+                {
+                    "id": "N4",
+                    "kind": "unit",
+                    "file": "apps/extension/src/chapter-number-in-address.test.ts",
+                    "grep": "reads the chapter keyword after a series name that starts with a number",
+                    "incident": "series slug digits read as the chapter (Discord 2026-11-13, #154)"
+                },
+                {
+                    "id": "N4b",
+                    "kind": "unit",
+                    "file": "apps/extension/src/handlers/reader-label-trust.test.ts",
+                    "grep": "the document.title fallback of a series named with a number",
+                    "incident": "series named with a number is not the chapter (#154)"
+                },
+                {
+                    "id": "N5",
+                    "kind": "unit",
+                    "file": "packages/source-sdk/src/chapter-numbering.test.ts",
+                    "grep": "prefers the 第N form",
+                    "incident": "CJK chapter labels (#195)"
+                },
+                {
+                    "id": "N5b",
+                    "kind": "unit",
+                    "file": "apps/extension/src/handlers/reader-detected.test.ts",
+                    "grep": "records the visit from the page title's 第N話 label",
+                    "incident": "CJK chapter labels recorded on a visit (#195)"
+                },
+                {
+                    "id": "N5c",
+                    "kind": "chromium",
+                    "file": "tooling/browser-tests/runner/src/detected-panel.test.js",
+                    "grep": "a UUID chapter address with a Chinese label is recorded as chapter 1",
+                    "incident": "CJK label on a UUID chapter, end to end (#195)"
+                },
+                {
+                    "id": "N5d",
+                    "kind": "firefox",
+                    "file": "tooling/browser-tests/runner/src/firefox-detected.js",
+                    "grep": "uuid",
+                    "incident": "Firefox half of the detected panel, incl. the UUID chapter (#195)"
+                },
+                {
+                    "id": "N6",
+                    "kind": "unit",
+                    "file": "apps/extension/src/handlers/updates-sources.test.ts",
+                    "grep": "does not advance/notify/count a new chapter that is in a non-preferred language",
+                    "incident": "updates counted for other languages (Discord 2026-10-08, #122)"
+                },
+                {
+                    "id": "N6b",
+                    "kind": "unit",
+                    "file": "apps/extension/src/handlers/updates-sources.test.ts",
+                    "grep": "falls back to the full list for a title translated only in another language",
+                    "incident": "language filter never strands a title (#122)"
+                },
+                {
+                    "id": "N7",
+                    "kind": "unit",
+                    "file": "apps/extension/src/background/chapter-cache.test.ts",
+                    "grep": "advances to the highest NUMBERED chapter, ignoring an unnumbered chapter",
+                    "incident": "bonus chapters do not win the latest number (#104)"
+                },
+                {
+                    "id": "N9",
+                    "kind": "unit",
+                    "file": "apps/extension/src/handlers/updates-sources.test.ts",
+                    "grep": "does not count a chapter as new again after the list briefly came back one short",
+                    "incident": "short list does not re-announce a chapter"
+                }
+            ],
+            "gaps": [
+                {
+                    "id": "G1b",
+                    "note": "a date glued to the number with no space (\"Chapter 26.209-12-2022\") still reads as part of the number; the text alone is ambiguous, fix belongs where row text is joined"
+                },
+                {
+                    "id": "G2",
+                    "note": "no browser test walks a mixed-shape list through capture, store, panel count and Next"
+                },
+                { "id": "N7-label", "note": "no test found for the \"Chapter null\" to \"Extra\" panel label" },
+                {
+                    "id": "N10",
+                    "note": "Discover latest shows a catalog's final chapter, not what is readable (open, minor)"
+                }
+            ]
+        },
+        {
+            "id": "D",
+            "name": "Stuck chapter / Detecting",
+            "tests": [
+                {
+                    "id": "D1",
+                    "kind": "chromium",
+                    "file": "tooling/browser-tests/runner/src/page-in-address.test.js",
+                    "grep": "the panel finds a chapter whose address carries the page",
+                    "incident": "official adapter panel stuck on a trailing page segment (0.32.0)"
+                },
+                {
+                    "id": "D2",
+                    "kind": "chromium",
+                    "file": "tooling/browser-tests/runner/src/detected-panel.test.js",
+                    "grep": "detected panel records the series and its chapter in the library",
+                    "incident": "detected panel never recorded the visit (#195)"
+                },
+                {
+                    "id": "D3",
+                    "kind": "chromium",
+                    "file": "tooling/browser-tests/runner/src/id-only-chapter-site.test.js",
+                    "grep": "a chapter of a turned-on site whose chapter address names no series is tracked under its series",
+                    "incident": "id-only chapter address stuck Detecting, Mark read Not in library (Discord 2026-11-28, #208, #213)"
+                },
+                {
+                    "id": "D3b",
+                    "kind": "chromium",
+                    "file": "tooling/browser-tests/runner/src/id-only-chapter-site.test.js",
+                    "grep": "turning the site on from its series page, then opening a chapter, tracks the chapter",
+                    "incident": "same, turned on from the series page (#213)"
+                },
+                {
+                    "id": "D4",
+                    "kind": "unit",
+                    "file": "apps/extension/src/background/panel-state.test.ts",
+                    "grep": "never claims success before anything resolves",
+                    "incident": "first-load race (#126)"
+                },
+                {
+                    "id": "D4b",
+                    "kind": "chromium",
+                    "file": "tooling/browser-tests/runner/src/detected-panel.test.js",
+                    "grep": "a stopped worker woken by the navigation still gets the panel on the first load",
+                    "incident": "first-load race with a sleeping worker (#126)"
+                },
+                {
+                    "id": "D5",
+                    "kind": "chromium",
+                    "file": "tooling/browser-tests/runner/src/popup-follow-mark-read.test.js",
+                    "grep": "Mark read says Not in library and adds nothing",
+                    "incident": "Mark read looked fine when nothing was saved (#167)"
+                },
+                {
+                    "id": "D5b",
+                    "kind": "unit",
+                    "file": "apps/extension/src/background/inject-chapter-prompt.test.ts",
+                    "grep": "goes to the next chapter once the mark is saved",
+                    "incident": "Mark & next waits for the save"
+                },
+                {
+                    "id": "D6",
+                    "kind": "chromium",
+                    "file": "tooling/browser-tests/runner/src/turn-on-site.test.js",
+                    "grep": "a chapter page of a switched-off library site offers Turn on",
+                    "incident": "site added before 0.32.2 left off, no panel (#175)"
+                },
+                {
+                    "id": "D7",
+                    "kind": "chromium",
+                    "file": "tooling/browser-tests/runner/src/official-paged-reader.test.js",
+                    "grep": "on a page-at-a-time reader the panel points to the site's own long-strip mode",
+                    "incident": "Continuous scroll did nothing on a paged official reader (#210)"
+                }
+            ],
+            "gaps": [
+                {
+                    "id": "G3",
+                    "note": "no invariant that the panel leaves Detecting within N seconds on every address shape, both browsers"
+                },
+                {
+                    "id": "G4",
+                    "note": "Mark & next shows no saved or not-saved result before it navigates (open residual)"
+                },
+                {
+                    "id": "D8",
+                    "note": "seed site with no list: one dropdown entry, no background updates (owner design call)"
+                }
+            ]
+        },
+        {
+            "id": "V",
+            "name": "Covers",
+            "tests": [
+                {
+                    "id": "V1",
+                    "kind": "unit",
+                    "file": "apps/extension/src/background/capture-profile.test.ts",
+                    "grep": "keeps a real stored title and cover on a re-capture",
+                    "incident": "capture of a cover-less chapter page wiped the cover (0.32.0)"
+                },
+                {
+                    "id": "V1b",
+                    "kind": "unit",
+                    "file": "apps/extension/src/handlers/library.test.ts",
+                    "grep": "does not wipe a real cover that capture saved while a placeholder title was being looked up",
+                    "incident": "cover wipe during a name lookup"
+                },
+                {
+                    "id": "V2",
+                    "kind": "unit",
+                    "file": "packages/source-engine/src/create-adapter-from-profile.test.ts",
+                    "grep": "resolves a series title and cover",
+                    "incident": "site pages with no og:image (0.32.0)"
+                },
+                {
+                    "id": "V3",
+                    "kind": "unit",
+                    "file": "apps/extension/src/placeholder-covers.test.ts",
+                    "grep": "flags loader and spacer files and inline SVG",
+                    "incident": "spinner covers in the library (Discord 2026-11-14, #155, #163)"
+                },
+                {
+                    "id": "V3b",
+                    "kind": "unit",
+                    "file": "apps/extension/src/placeholder-covers.test.ts",
+                    "grep": "flags one image shared by titles with different names",
+                    "incident": "one placeholder image shared by many titles (#164)"
+                },
+                {
+                    "id": "V3c",
+                    "kind": "unit",
+                    "file": "apps/extension/src/animated-image.test.ts",
+                    "grep": "tells an animated GIF from a still one",
+                    "incident": "animated covers (#163)"
+                },
+                {
+                    "id": "V4",
+                    "kind": "chromium",
+                    "file": "tooling/browser-tests/runner/src/cover-requests.test.js",
+                    "grep": "cover requests carry no cookie to catalog hosts",
+                    "incident": "no covers in Firefox, Discover and trending without images (#174)"
+                },
+                {
+                    "id": "V4b",
+                    "kind": "firefox",
+                    "file": "tooling/browser-tests/runner/src/firefox-cover-cookies.js",
+                    "grep": "Discover covers",
+                    "incident": "Firefox half of the cover requests (#174)"
+                },
+                {
+                    "id": "V5-share",
+                    "kind": "unit",
+                    "file": "apps/extension/src/handlers/library.test.ts",
+                    "grep": "keeps the cover two entries of the same work share under different names",
+                    "incident": "same work under two names keeps its cover"
+                },
+                {
+                    "id": "V6",
+                    "kind": "unit",
+                    "file": "apps/extension/src/handlers/library.test.ts",
+                    "grep": "falls back to the metadata catalog cover when the source cannot resolve one",
+                    "incident": "Load missing covers only scraped the source (0.18)"
+                }
+            ],
+            "gaps": [
+                {
+                    "id": "V5",
+                    "note": "featured pick mixed two works (Discord 2026-11-05): fixed on weeb.ltd (feb0816, deployed 2026-11-05), guarded by the site repo's editor-picks.test.ts; the extension keeps no picks list of its own, so nothing runs here"
+                },
+                {
+                    "id": "G7",
+                    "note": "no browser invariant that every library card is a loaded image or a letter tile, never broken or animated"
+                }
+            ]
+        },
+        {
+            "id": "Y",
+            "name": "Sync",
+            "tests": [
+                {
+                    "id": "Y1",
+                    "kind": "chromium",
+                    "file": "tooling/browser-tests/runner/src/upgrade-samples.test.js",
+                    "grep": "a 0.32.2 library upgrades: untouched samples go, everything else stays",
+                    "incident": "an update wiped progress (0.18.0); upgrade keeps the library"
+                },
+                {
+                    "id": "Y2",
+                    "kind": "unit",
+                    "file": "apps/extension/src/handlers/account.test.ts",
+                    "grep": "pushes only items changed since the last push",
+                    "incident": "rating and status never crossed devices (2026-09-19)"
+                },
+                {
+                    "id": "Y2b",
+                    "kind": "unit",
+                    "file": "apps/extension/src/handlers/account.test.ts",
+                    "grep": "does not regress updatedAt when a user edit lands during applyRemoteItem",
+                    "incident": "remote apply raced a user edit (#106)"
+                },
+                {
+                    "id": "Y3",
+                    "kind": "unit",
+                    "file": "apps/extension/src/handlers/account.test.ts",
+                    "grep": "clearTombstones only removes ids whose timestamp still matches",
+                    "incident": "removed title resurrected (2026-09-11)"
+                },
+                {
+                    "id": "Y3b",
+                    "kind": "unit",
+                    "file": "apps/extension/src/handlers/account.test.ts",
+                    "grep": "keeps a removal the server did not accept, and sends it again",
+                    "incident": "removal lost when the server refused it"
+                },
+                {
+                    "id": "Y3c",
+                    "kind": "unit",
+                    "file": "apps/extension/src/handlers/account.test.ts",
+                    "grep": "applies pulled items: creates, updates newer, removes tombstoned, keeps newer local edits",
+                    "incident": "pull applies removals and keeps newer local edits"
+                },
+                {
+                    "id": "Y4",
+                    "kind": "unit",
+                    "file": "apps/extension/src/handlers/account.test.ts",
+                    "grep": "carries readingStatusUpdatedAt across a device through the sync contract",
+                    "incident": "status clobbered across devices (#106)"
+                },
+                {
+                    "id": "Y4b",
+                    "kind": "unit",
+                    "file": "apps/extension/src/handlers/account.test.ts",
+                    "grep": "follows the keyset cursor across pages and stores the final cursor",
+                    "incident": "pull cursor kept across pages (#106)"
+                },
+                {
+                    "id": "Y6",
+                    "kind": "unit",
+                    "file": "apps/extension/src/sync.large-gist.test.ts",
+                    "grep": "reads the whole file from raw_url",
+                    "incident": "restore failed on backups over 1 MB (Discord, #170)"
+                },
+                {
+                    "id": "Y9",
+                    "kind": "firefox",
+                    "file": "tooling/browser-tests/runner/src/firefox-app.js",
+                    "grep": "sync permission",
+                    "incident": "Firefox app journey incl. the sync permission"
+                }
+            ],
+            "gaps": [
+                {
+                    "id": "G8",
+                    "note": "no two-profile round trip against a local sync server; no CORS preflight check (server NetworkError 2026-09-17)"
+                },
+                { "id": "G9", "note": "upgrade test does not assert that no title's read number dropped" }
+            ]
+        },
+        {
+            "id": "T",
+            "name": "Title naming",
+            "tests": [
+                {
+                    "id": "T1",
+                    "kind": "unit",
+                    "file": "apps/extension/src/background/capture.test.ts",
+                    "grep": "does not treat a real series title as a placeholder",
+                    "incident": "URL-style names instead of real titles (Discord 2026-10-06)"
+                },
+                {
+                    "id": "T1b",
+                    "kind": "unit",
+                    "file": "apps/extension/src/series-name.test.ts",
+                    "grep": "takes the site's name off, from og:site_name or the host",
+                    "incident": "site name kept in the series name"
+                },
+                {
+                    "id": "T2",
+                    "kind": "unit",
+                    "file": "apps/extension/src/background/capture.test.ts",
+                    "grep": "placeholder named after the title number",
+                    "incident": "\"Title No:\" shown instead of the title (Discord 2026-11-05)"
+                },
+                {
+                    "id": "T3",
+                    "kind": "unit",
+                    "file": "apps/extension/src/fix-it-groups.test.ts",
+                    "grep": "does not take a dotted real title for a hostname",
+                    "incident": "title named after the hostname (owner log 2026-11-26, #215 for the heal)"
+                },
+                {
+                    "id": "T4",
+                    "kind": "unit",
+                    "file": "apps/extension/src/background/capture-page-name.test.ts",
+                    "grep": "is named from the slug without its per-series hash",
+                    "incident": "slug plus hash used as the name (#177)"
+                },
+                {
+                    "id": "T4b",
+                    "kind": "unit",
+                    "file": "packages/source-engine/src/slug.test.ts",
+                    "grep": "drops a trailing per-series hash",
+                    "incident": "per-series hash stripped (#177, #203)"
+                },
+                {
+                    "id": "T4c",
+                    "kind": "chromium",
+                    "file": "tooling/browser-tests/runner/src/page-series-name.test.js",
+                    "grep": "a title read on a detected site is named from its page, not from the hashed address",
+                    "incident": "named from the page, end to end (#177)"
+                },
+                {
+                    "id": "T5",
+                    "kind": "chromium",
+                    "file": "tooling/browser-tests/runner/src/id-only-chapter-site.test.js",
+                    "grep": "a chapter of a turned-on site whose chapter address names no series is tracked under its series",
+                    "incident": "og:title site suffix kept in the name (#213)"
+                },
+                {
+                    "id": "T6",
+                    "kind": "chromium",
+                    "file": "tooling/browser-tests/runner/src/discover-track-name.test.js",
+                    "grep": "a title tracked from its Discover page keeps the name Discover shows",
+                    "incident": "Track filed the title under the source's romanized name (#209)"
+                },
+                {
+                    "id": "T7",
+                    "kind": "unit",
+                    "file": "apps/extension/src/background/capture.test.ts",
+                    "grep": "accepts a genuinely hyphenated single-token display title",
+                    "incident": "hyphenated real title rejected as a slug (#104)"
+                },
+                {
+                    "id": "T10",
+                    "kind": "chromium",
+                    "file": "tooling/browser-tests/runner/src/merge-into.test.js",
+                    "grep": "a second copy started at a moved address merges into the tracked title with its history",
+                    "incident": "moved series address forked a second entry (#203)"
+                },
+                {
+                    "id": "T10b",
+                    "kind": "unit",
+                    "file": "apps/extension/src/background/capture-moved-slug.test.ts",
+                    "grep": "advances the tracked title's read position instead of starting a second title",
+                    "incident": "moved slug stays on the tracked title (#203)"
+                }
+            ],
+            "gaps": [
+                {
+                    "id": "G10",
+                    "note": "no shared naming table run through every heal path (page name, capture retry, chapter:track retry)"
+                },
+                { "id": "T8", "note": "CJK page naming held in #198 (regressed English titles)" },
+                { "id": "T9", "note": "romanized slug vs CJK title: name stays slug-derived (open)" }
+            ]
+        }
+    ]
+}
