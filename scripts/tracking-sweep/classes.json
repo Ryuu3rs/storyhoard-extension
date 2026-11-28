@@ -1,5 +1,5 @@
 {
-    "about": "Tracking-accuracy sweep manifest. One class per Discord bug class; every fixed incident names the test that guards it. Tests are named by file and by a substring of the test title (grep). Never name a reader site here.",
+    "about": "Tracking-accuracy sweep manifest. One class per Discord bug class; every fixed incident names the test that guards it. Tests are named by file and by a substring of the test title (grep). Never name a reader site here. Firefox entries name the label the script prints after PASS.",
     "neutralHosts": [".example", ".test", ".invalid", ".localhost", "localhost", "127.0.0.1"],
     "allowedHosts": [],
     "classes": [
@@ -109,7 +109,7 @@
                     "id": "N5d",
                     "kind": "firefox",
                     "file": "tooling/browser-tests/runner/src/firefox-detected.js",
-                    "grep": "uuid",
+                    "grep": "UUID chapter address numbered from its Chinese label",
                     "incident": "Firefox half of the detected panel, incl. the UUID chapter (#195)"
                 },
                 {
@@ -150,7 +150,10 @@
                     "id": "G2",
                     "note": "no browser test walks a mixed-shape list through capture, store, panel count and Next"
                 },
-                { "id": "N7-label", "note": "no test found for the \"Chapter null\" to \"Extra\" panel label" },
+                {
+                    "id": "N7-label",
+                    "note": "no test found for the \"Chapter null\" to \"Extra\" panel label"
+                },
                 {
                     "id": "N10",
                     "note": "Discover latest shows a catalog's final chapter, not what is readable (open, minor)"
@@ -304,7 +307,7 @@
                     "id": "V4b",
                     "kind": "firefox",
                     "file": "tooling/browser-tests/runner/src/firefox-cover-cookies.js",
-                    "grep": "Discover covers",
+                    "grep": "Discover covers reach both image hosts without their cookies",
                     "incident": "Firefox half of the cover requests (#174)"
                 },
                 {
@@ -404,7 +407,7 @@
                     "id": "Y9",
                     "kind": "firefox",
                     "file": "tooling/browser-tests/runner/src/firefox-app.js",
-                    "grep": "sync permission",
+                    "grep": "sync permission banner with an account token",
                     "incident": "Firefox app journey incl. the sync permission"
                 }
             ],
@@ -413,7 +416,10 @@
                     "id": "G8",
                     "note": "no two-profile round trip against a local sync server; no CORS preflight check (server NetworkError 2026-09-17)"
                 },
-                { "id": "G9", "note": "upgrade test does not assert that no title's read number dropped" }
+                {
+                    "id": "G9",
+                    "note": "upgrade test does not assert that no title's read number dropped"
+                }
             ]
         },
         {
@@ -510,8 +516,14 @@
                     "id": "G10",
                     "note": "no shared naming table run through every heal path (page name, capture retry, chapter:track retry)"
                 },
-                { "id": "T8", "note": "CJK page naming held in #198 (regressed English titles)" },
-                { "id": "T9", "note": "romanized slug vs CJK title: name stays slug-derived (open)" }
+                {
+                    "id": "T8",
+                    "note": "CJK page naming held in #198 (regressed English titles)"
+                },
+                {
+                    "id": "T9",
+                    "note": "romanized slug vs CJK title: name stays slug-derived (open)"
+                }
             ]
         }
     ]

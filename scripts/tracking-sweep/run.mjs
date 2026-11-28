@@ -2,14 +2,15 @@
 // writes one result per commit, which the release gate reads. A listed test that is gone, renamed or not run
 // counts against the class, so coverage cannot disappear silently.
 //
-//   node scripts/tracking-sweep/run.mjs [--lanes unit,chromium,firefox] [--ledger <issue-ledger.md>]
-//                                       [--record <dir>] [--allow-dirty]
+//   node scripts/tracking-sweep/run.mjs [--build] [--lanes unit,chromium,firefox] [--ledger <issue-ledger.md>]
+//                                       [--record <dir>]
 //
-// Browser lanes need the builds from `npm run check` (or `npm run build && npm run build:firefox`) made after
-// the last commit.
+// Browser lanes only run against builds this script made for the head commit (--build stamps each build with
+// the commit), so a build left over from another commit can never pass. A run on a tree with uncommitted
+// changes still runs, but its verdict is fail: the result would not belong to the commit it names.
 
 import { spawnSync } from "node:child_process"
-import { copyFileSync, existsSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs"
+import { copyFileSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import path from "node:path"
 import { fileURLToPath } from "node:url"
@@ -20,13 +21,13 @@ const runnerDir = path.join(root, "tooling", "browser-tests", "runner")
 const LANES = ["unit", "chromium", "firefox"]
 
 function parseArgs(argv) {
-    const args = { lanes: LANES, ledger: process.env.SWEEP_LEDGER, record: undefined, allowDirty: false }
+    const args = { lanes: LANES, ledger: process.env.SWEEP_LEDGER, record: undefined, build: false }
     for (let i = 0; i < argv.length; i++) {
         const a = argv[i]
         if (a === "--lanes") args.lanes = argv[++i].split(",").map(s => s.trim())
         else if (a === "--ledger") args.ledger = argv[++i]
         else if (a === "--record") args.record = argv[++i]
-        else if (a === "--allow-dirty") args.allowDirty = true
+        else if (a === "--build") args.build = true
         else throw new Error(`unknown argument ${a}`)
     }
     for (const lane of args.lanes) if (!LANES.includes(lane)) throw new Error(`unknown lane ${lane}`)
@@ -146,18 +147,23 @@ function runFirefoxLane(tests, log) {
         const script = `./src/${path.basename(file)}`
         log(`firefox: ${script}`)
         let r = run(`node ${script}`, runnerDir)
-        let status = r.code === 0 ? "pass" : "fail"
-        if (status === "fail") {
-            log(`firefox: ${script} failed, retrying once`)
+        let retried = false
+        if (r.code !== 0) {
+            log(`firefox: ${script} failed, retrying once. Its output:\n${r.out.split("\n").slice(-12).join("\n")}`)
             r = run(`node ${script}`, runnerDir)
-            if (r.code === 0) status = "flaky"
+            retried = true
         }
-        byFile.set(file, { status, tail: status === "pass" ? "" : r.out.split("\n").slice(-8).join("\n") })
+        byFile.set(file, { r, retried })
     }
+    // A Firefox script prints "PASS <label>" for each check it passed, so a test counts only when its own label
+    // was printed by a run that exited cleanly, not merely because the label appears in the file.
     for (const t of tests) {
-        const { status, tail } = byFile.get(t.file)
-        t.status = status
-        if (tail) t.detail = tail
+        const { r, retried } = byFile.get(t.file)
+        const printed = r.out.split(/\r?\n/).some(line => line.trim().startsWith(`PASS ${t.grep}`))
+        if (r.code !== 0) t.status = "fail"
+        else if (!printed) t.status = "not-found"
+        else t.status = retried ? "flaky" : "pass"
+        if (t.status !== "pass") t.detail = "see the sweep console output"
     }
 }
 
@@ -201,10 +207,22 @@ function main() {
         }
     }
 
-    const commitTime = Number(git("log -1 --format=%ct")) * 1000
     const builds = {
-        chromium: path.join(root, "apps", "extension", ".output", "chrome-mv3", "manifest.json"),
-        firefox: path.join(root, "apps", "extension", ".output", "firefox-mv3", "manifest.json")
+        chromium: { dir: path.join(root, "apps", "extension", ".output", "chrome-mv3"), script: "build" },
+        firefox: { dir: path.join(root, "apps", "extension", ".output", "firefox-mv3"), script: "build:firefox" }
+    }
+    const stampFor = lane => path.join(builds[lane].dir, ".sweep-head")
+    const wanted = dirty ? `${headSha}-dirty` : headSha
+    if (args.build) {
+        for (const lane of ["chromium", "firefox"].filter(l => args.lanes.includes(l))) {
+            log(`building ${lane}`)
+            const r = run(`npm run ${builds[lane].script}`, root)
+            if (r.code !== 0) {
+                console.log(r.out.split("\n").slice(-20).join("\n"))
+                throw new Error(`npm run ${builds[lane].script} failed`)
+            }
+            writeFileSync(stampFor(lane), wanted)
+        }
     }
     const lanes = {}
     for (const lane of LANES) {
@@ -214,9 +232,9 @@ function main() {
             continue
         }
         if (lane !== "unit") {
-            const built = existsSync(builds[lane]) ? statSync(builds[lane]).mtimeMs : 0
-            if (built < commitTime) {
-                lanes[lane] = "not run (build missing or older than the head commit)"
+            const stamp = existsSync(stampFor(lane)) ? readFileSync(stampFor(lane), "utf8").trim() : ""
+            if (stamp !== wanted) {
+                lanes[lane] = "not run (no build made by --build for the head commit)"
                 for (const t of laneTests) t.detail = lanes[lane]
                 continue
             }
@@ -239,7 +257,7 @@ function main() {
     const classes = manifest.classes.map(c => {
         const mine = tests.filter(t => t.classId === c.id)
         const count = s => mine.filter(t => t.status === s).length
-        const bad = mine.filter(t => ["fail", "flaky", "missing", "not-found"].includes(t.status)).length
+        const bad = mine.filter(t => ["fail", "flaky", "missing", "not-found", "skipped"].includes(t.status)).length
         const verdict = bad > 0 ? "fail" : count("not-run") > 0 ? "incomplete" : "pass"
         return {
             id: c.id,
@@ -266,7 +284,7 @@ function main() {
     })
 
     const problems = []
-    if (dirty && !args.allowDirty) problems.push("uncommitted changes: the result would not belong to the head commit")
+    if (dirty) problems.push("uncommitted changes: the result would not belong to the head commit")
     if (hostProblems.length) problems.push("a sweep fixture uses a host that is not neutral")
     if (!ledger.read) problems.push("ledger not read (pass --ledger or set SWEEP_LEDGER)")
     const allLanes = LANES.every(l => lanes[l] === "pass" || lanes[l] === "no tests")
