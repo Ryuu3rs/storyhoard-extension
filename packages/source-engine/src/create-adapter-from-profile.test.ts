@@ -285,6 +285,40 @@ describe("list pagination", () => {
         // page1: 3,2  page2: 1 (2 deduped)  page3: empty -> stop. = 3 unique.
         expect(chapters.map(c => c.sourceChapterId)).toEqual(["3", "2", "1"])
     })
+
+    it("returns the pages it read when the list runs past the request budget", async () => {
+        const fetch: FetchFunction = async url => {
+            const page = Number(new URL(url).searchParams.get("page"))
+            return { ok: true, status: 200, text: async () => `<a href="/read/${100 - page}"></a>` }
+        }
+        const context: SourceContext = {
+            request: createBoundedRequestClient({
+                fetch,
+                allowedOrigins: ["*://*.test/*"],
+                maxRequests: 4,
+                maxResponseBytes: 1_000_000,
+                timeoutMs: 1000
+            }),
+            now: () => 0,
+            logger: { debug: () => undefined, warn: () => undefined }
+        }
+        const manga = {
+            manga: {
+                id: "p:manga:x",
+                title: "x",
+                normalizedTitle: "x",
+                authors: [],
+                status: "unknown" as const,
+                addedAt: 0,
+                updatedAt: 0
+            },
+            sourceId: "p",
+            sourceMangaId: "x",
+            url: `${base}/series/x`
+        }
+        const chapters = await createAdapterFromProfile(pagProfile()).listChapters({ manga }, context)
+        expect(chapters.map(c => c.sourceChapterId)).toEqual(["99", "98", "97", "96"])
+    })
 })
 
 describe("recognition-only profile (migration seed: match + series, no list)", () => {

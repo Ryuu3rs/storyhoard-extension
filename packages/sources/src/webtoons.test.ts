@@ -166,3 +166,62 @@ describe("webtoonsAdapter.resolveChapter numeric guard", () => {
         await expect(webtoonsAdapter.resolveChapter({ url }, context)).rejects.toThrow(/numeric/)
     })
 })
+
+describe("webtoonsAdapter.listChapters paging budget", () => {
+    const PAGES = 30
+    const PER_PAGE = 10
+    const NEWEST = PAGES * PER_PAGE
+
+    function pagedContext(requests: string[], maxRequests = 20): SourceContext {
+        const fetch: FetchFunction = async (url, init) => {
+            requests.push(`${init.method} ${url}`)
+            const page = Number(new URL(url).searchParams.get("page") ?? "1")
+            const top = NEWEST - (page - 1) * PER_PAGE
+            const links = Array.from({ length: PER_PAGE }, (_, i) => top - i)
+                .map(
+                    n =>
+                        `<a href="/en/romance/slug/ep-${n}/viewer?title_no=${TITLE_NO}&amp;episode_no=${n}">Ep ${n}</a>`
+                )
+                .join("\n")
+            const next = page < PAGES ? `<a href="?title_no=${TITLE_NO}&amp;page=${page + 1}">next</a>` : ""
+            return { ok: true, status: 200, text: async () => `<html><body>${links}${next}</body></html>` }
+        }
+        return {
+            request: createBoundedRequestClient({
+                fetch,
+                allowedOrigins: [ORIGIN],
+                maxRequests,
+                maxResponseBytes: 1_000_000,
+                timeoutMs: 1000
+            }),
+            now: () => 1_700_000_000_000,
+            logger: { debug: () => undefined, warn: () => undefined }
+        }
+    }
+
+    const input = (knownLatestSortKey?: number) =>
+        ({
+            manga: {
+                manga: { id: `webtoons:manga:${TITLE_NO}` },
+                sourceId: "webtoons",
+                sourceMangaId: TITLE_NO,
+                url: SERIES_PREFIX_URL
+            },
+            ...(knownLatestSortKey === undefined ? {} : { knownLatestSortKey })
+        }) as never
+
+    it("returns the newest pages it read instead of throwing when the list is longer than the request budget", async () => {
+        const requests: string[] = []
+        const chapters = await webtoonsAdapter.listChapters(input(), pagedContext(requests))
+        expect(requests.length).toBe(20)
+        expect(chapters.length).toBe(200)
+        expect(chapters.at(-1)?.sortKey).toBe(NEWEST)
+    })
+
+    it("stops once a page reaches the known latest chapter", async () => {
+        const requests: string[] = []
+        const chapters = await webtoonsAdapter.listChapters(input(NEWEST - 15), pagedContext(requests))
+        expect(requests.length).toBe(2)
+        expect(chapters.at(-1)?.sortKey).toBe(NEWEST)
+    })
+})
