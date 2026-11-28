@@ -12,6 +12,7 @@ import { sanitizePageText } from "./page-text"
 import { isDistinctiveName } from "./search-view"
 import { isStillSample } from "./sample-rows"
 import { sanitizeSourceName, type SourcePref } from "./source-labels"
+import type { SyncValues } from "./sync-merge"
 import {
     envelopeStructureSchema,
     historyEventSchema,
@@ -64,6 +65,14 @@ export type LibraryManga = MangaRecord & {
     // The last-writer tiebreak for bidirectional AniList status sync: compared against the
     // remote list entry's updatedAt so neither side clobbers a newer change. Non-indexed.
     readingStatusUpdatedAt?: number
+    // When progress or the latest chapter was last lowered on purpose. Without a newer one, sync only
+    // lets them rise.
+    progressResetAt?: number
+    latestResetAt?: number
+    // What the account shows after the server's own title and cover fixes. Read-only here: `title` and
+    // `coverUrl` stay as the source gave them, because searches and relinks depend on them.
+    displayTitle?: string
+    displayCoverUrl?: string
     // User categories / labels for filtering the library.
     categories?: string[]
     // User-flagged adult content (covers blurred when the blur setting is on).
@@ -296,6 +305,8 @@ const CLAMPED_MANGA_TIMESTAMPS = [
     "lastReadAt",
     "latestChapterAt",
     "readingStatusUpdatedAt",
+    "progressResetAt",
+    "latestResetAt",
     "metadataUpdatedAt"
 ] as const
 
@@ -362,6 +373,7 @@ export class AmrDatabase extends Dexie {
     versions!: Table<VersionRecord, string>
     workOverrides!: Table<WorkOverride, string>
     sourcePrefs!: Table<SourcePref, string>
+    syncShadow!: Table<SyncShadow, string>
 
     constructor() {
         super("all-mangas-reader")
@@ -580,6 +592,10 @@ export class AmrDatabase extends Dexie {
         // The user's own order and names for sources. Additive, no upgrade callback.
         this.version(14).stores({
             sourcePrefs: "sourceId, position"
+        })
+        // Additive: what the account last showed for each row, which sync compares against.
+        this.version(15).stores({
+            syncShadow: "clientId"
         })
         // Choke-point tripwire for the same leak class: a future unguarded aggregation
         // site now fails loudly (throws, so a unit test catches it) instead of silently
@@ -833,20 +849,40 @@ export async function applySyncedManga(mangaId: string, patch: Partial<LibraryMa
     await db.manga.update(mangaId, patch)
 }
 
-// Atomic compare-and-write for a pulled sync item. The caller's outer updatedAt check is a fast
-// path, but a user edit can land between that read and this write during a long paged pull; an rw
-// transaction on the manga store serializes against updateManga, so re-checking inside it means a
-// concurrent newer edit is seen and the pull does NOT regress its updatedAt (which would drop the
-// edit from the next push). Stamps the incoming clientUpdatedAt. Returns whether it wrote.
-export async function applySyncedMangaIfNewer(
+// What the account last showed for one row. Sync treats a field that differs from it as a local edit.
+export type SyncShadow = SyncValues & { clientId: string }
+
+export async function saveSyncShadow(shadow: SyncShadow): Promise<void> {
+    await db.syncShadow.put(shadow)
+}
+
+export async function forgetSyncShadow(clientId: string): Promise<void> {
+    await db.syncShadow.delete(clientId)
+}
+
+export async function clearSyncShadows(): Promise<void> {
+    await db.syncShadow.clear()
+}
+
+// Untyped table, so `undefined` clears a field. Same idiom as the repair sweeps.
+export async function patchSyncedManga(mangaId: string, patch: Record<string, unknown>): Promise<void> {
+    await db.table("manga").update(mangaId, patch)
+}
+
+// One pulled row: re-reads inside a transaction, because a member's edit can land during a long paged
+// pull, and records what the server showed together with the merge. Returns whether the row changed.
+export async function mergeSyncedManga(
     mangaId: string,
-    patch: Partial<LibraryManga>,
-    clientUpdatedAt: number
+    shadow: SyncShadow,
+    merge: (local: LibraryManga) => Record<string, unknown>
 ): Promise<boolean> {
-    return db.transaction("rw", db.manga, async () => {
-        const fresh = await db.manga.get(mangaId)
-        if (!fresh || fresh.updatedAt >= clientUpdatedAt) return false
-        await db.manga.update(mangaId, { ...patch, updatedAt: clientUpdatedAt })
+    return db.transaction("rw", db.manga, db.syncShadow, async () => {
+        const local = await db.manga.get(mangaId)
+        if (!local) return false
+        const patch = merge(local)
+        await db.syncShadow.put(shadow)
+        if (Object.keys(patch).length === 0) return false
+        await db.table("manga").update(mangaId, patch)
         return true
     })
 }
@@ -887,36 +923,46 @@ export async function restoreSourceLink(mangaId: string): Promise<SourceLinkReco
     })
 }
 
+const mangaTables = () => [
+    db.manga,
+    db.sourceLinks,
+    db.chapters,
+    db.progress,
+    db.historyEvents,
+    db.downloads,
+    db.pageBookmarks,
+    db.covers,
+    db.versions
+]
+
+async function deleteMangaRows(row: LibraryManga | undefined, mangaId: string): Promise<void> {
+    // The title's own ranking row (see versionIdFor); a mirror row for the same work is left alone.
+    const ownVersionId = row?.sourceMangaId ? `${row.sourceId}:${row.sourceMangaId}` : mangaId
+    const ownVersion = await db.versions.get(ownVersionId)
+    if (ownVersion?.observedVia === "own-source") await db.versions.delete(ownVersionId)
+    await db.manga.delete(mangaId)
+    await db.sourceLinks.delete(mangaId)
+    await db.chapters.where("mangaId").equals(mangaId).delete()
+    await db.progress.where("mangaId").equals(mangaId).delete()
+    await db.historyEvents.where("mangaId").equals(mangaId).delete()
+    await db.downloads.where("mangaId").equals(mangaId).delete()
+    await db.pageBookmarks.where("mangaId").equals(mangaId).delete()
+    await db.covers.delete(mangaId)
+}
+
 export async function removeManga(mangaId: string): Promise<void> {
-    await db.transaction(
-        "rw",
-        [
-            db.manga,
-            db.sourceLinks,
-            db.chapters,
-            db.progress,
-            db.historyEvents,
-            db.downloads,
-            db.pageBookmarks,
-            db.covers,
-            db.versions
-        ],
-        async () => {
-            const row = await db.manga.get(mangaId)
-            // The title's own ranking row (see versionIdFor); a mirror row for the same work is left alone.
-            const ownVersionId = row?.sourceMangaId ? `${row.sourceId}:${row.sourceMangaId}` : mangaId
-            const ownVersion = await db.versions.get(ownVersionId)
-            if (ownVersion?.observedVia === "own-source") await db.versions.delete(ownVersionId)
-            await db.manga.delete(mangaId)
-            await db.sourceLinks.delete(mangaId)
-            await db.chapters.where("mangaId").equals(mangaId).delete()
-            await db.progress.where("mangaId").equals(mangaId).delete()
-            await db.historyEvents.where("mangaId").equals(mangaId).delete()
-            await db.downloads.where("mangaId").equals(mangaId).delete()
-            await db.pageBookmarks.where("mangaId").equals(mangaId).delete()
-            await db.covers.delete(mangaId)
-        }
-    )
+    await db.transaction("rw", mangaTables(), async () => deleteMangaRows(await db.manga.get(mangaId), mangaId))
+}
+
+// A pulled delete: re-reads inside the transaction, because the backup taken before it is slow and a
+// member's edit can land meanwhile. A row edited after the delete was made stays. Returns whether it went.
+export async function removeSyncedMangaUnlessNewer(mangaId: string, deletedAt: number): Promise<boolean> {
+    return db.transaction("rw", mangaTables(), async () => {
+        const local = await db.manga.get(mangaId)
+        if (!local || local.updatedAt > deletedAt) return false
+        await deleteMangaRows(local, mangaId)
+        return true
+    })
 }
 
 export async function rekeyManga(oldId: string, next: LibraryManga, newSourceLink: SourceLinkRecord): Promise<void> {
@@ -2035,6 +2081,10 @@ export async function applyUpdateCheckResult(input: {
                 latestChapterId: latest.id,
                 sourceUrl: latest.url,
                 ...(Number.isFinite(latest.sortKey) ? { latestChapterNumber: latest.sortKey } : {}),
+                // The source itself now lists a lower latest (a re-slug or a removed chapter), so sync may lower it.
+                ...(previousNumber !== undefined && Number.isFinite(latest.sortKey) && latest.sortKey < previousNumber
+                    ? { latestResetAt: Date.now() }
+                    : {}),
                 // Stamp the new-chapter time only on a genuine advance, not on a re-slug
                 // (id change with a same-or-lower number), so "recently updated" reflects
                 // real releases.
@@ -2103,6 +2153,7 @@ export async function repairMangahubChapters(input: {
                 latestChapterId: input.latest.id,
                 sourceUrl: input.latest.url,
                 ...(Number.isFinite(input.latest.sortKey) ? { latestChapterNumber: input.latest.sortKey } : {}),
+                latestResetAt: Date.now(),
                 updatedAt: Date.now()
             })
         }
@@ -2115,6 +2166,8 @@ export async function repairMangahubChapters(input: {
             await db.table("manga").update(input.mangaId, {
                 lastReadChapterNumber: undefined,
                 lastReadChapterId: undefined,
+                lastReadAt: undefined,
+                progressResetAt: Date.now(),
                 updatedAt: Date.now()
             })
         }
@@ -2163,6 +2216,7 @@ export async function clampIdSizedChapterNumbers(mangaId: string): Promise<boole
                 await db.manga.update(mangaId, {
                     latestChapterId: best.id,
                     latestChapterNumber: best.sortKey,
+                    latestResetAt: Date.now(),
                     sourceUrl: best.url,
                     updatedAt: Date.now()
                 })
@@ -2170,6 +2224,7 @@ export async function clampIdSizedChapterNumbers(mangaId: string): Promise<boole
                 await db.table("manga").update(mangaId, {
                     latestChapterId: undefined,
                     latestChapterNumber: undefined,
+                    latestResetAt: Date.now(),
                     updatedAt: Date.now()
                 })
             }
@@ -2188,6 +2243,8 @@ export async function clampIdSizedChapterNumbers(mangaId: string): Promise<boole
             await db.table("manga").update(mangaId, {
                 lastReadChapterNumber: readTo?.sortKey,
                 lastReadChapterId: readTo?.id,
+                ...(readTo === undefined ? { lastReadAt: undefined } : {}),
+                progressResetAt: Date.now(),
                 updatedAt: Date.now()
             })
         }
@@ -3692,6 +3749,14 @@ export async function restoreTitleFromBackup(backupId: number, mangaId: string):
         const readChapterId = restoredReadChapterId(current, chapters)
         if (readChapterId) restored["lastReadChapterId"] = readChapterId
         else delete restored["lastReadChapterId"]
+        // The undone source counts its own chapters, so a lower latest is a deliberate reset that sync must carry.
+        const restoredLatest = restored["latestChapterNumber"]
+        if (
+            current.latestChapterNumber !== undefined &&
+            (typeof restoredLatest !== "number" || restoredLatest < current.latestChapterNumber)
+        ) {
+            restored["latestResetAt"] = now
+        }
         await db.manga.put(restored as LibraryManga)
     })
 }

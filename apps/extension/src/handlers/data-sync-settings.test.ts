@@ -3,7 +3,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest"
 import type { HandlerContext } from "../background/handler-types"
 import { db } from "../database"
 import type { LibraryManga } from "../database"
-import { _resetProtectedStoreForTests } from "../protected-store"
+import { _resetProtectedStoreForTests, getProtected, setProtected } from "../protected-store"
 
 beforeEach(() => _resetProtectedStoreForTests())
 
@@ -71,7 +71,8 @@ beforeEach(async () => {
         db.downloads.clear(),
         db.covers.clear(),
         db.pageBookmarks.clear(),
-        db.backups.clear()
+        db.backups.clear(),
+        db.syncShadow.clear()
     ])
 })
 
@@ -455,5 +456,70 @@ describe("Load samples", () => {
             vi.doUnmock("../build-flavor")
             vi.resetModules()
         }
+    })
+})
+
+// A restore, import or backup pull rewrites rows the account never saw change, so the account sync must
+// not treat every restored value as a fresh edit: it drops its copy of what the account showed and pulls
+// everything again, where the newer row wins.
+describe("account sync starts over after the library is rewritten", () => {
+    async function linkedWithShadow() {
+        await setProtected("account", {
+            token: "weeb_test_token",
+            userId: "u1",
+            lastPushAt: 0,
+            lastSyncAt: 0,
+            invalid: false,
+            autoSync: true,
+            shadowReady: true,
+            pullCursor: "c9"
+        })
+        await db.syncShadow.put({ clientId: manga.id, title: manga.title, notes: "newer", clientUpdatedAt: 500 })
+    }
+
+    async function expectBaselineReset() {
+        expect(await db.syncShadow.count()).toBe(0)
+        const profile = await getProtected<{ shadowReady?: boolean; pullCursor?: string }>("account")
+        expect(profile?.shadowReady).toBe(false)
+        expect(profile?.pullCursor).toBeUndefined()
+    }
+
+    it("after a backup restore", async () => {
+        const { dataSyncSettingsHandlers } = await import("./data-sync-settings")
+        const { createBackup } = await import("../database")
+        await db.manga.add(manga)
+        const id = await createBackup("auto")
+        await linkedWithShadow()
+        await dataSyncSettingsHandlers["data:backup:restore"]!({ type: "data:backup:restore", id }, ctx)
+        await expectBaselineReset()
+    })
+
+    it("after a file import", async () => {
+        const { dataSyncSettingsHandlers } = await import("./data-sync-settings")
+        await db.manga.add(manga)
+        const envelope = await dataSyncSettingsHandlers["data:export"]!({ type: "data:export" }, ctx)
+        await linkedWithShadow()
+        await dataSyncSettingsHandlers["data:import"]!({ type: "data:import", envelope }, ctx)
+        await expectBaselineReset()
+    })
+
+    it("after a backup pull from GitHub", async () => {
+        const { dataSyncSettingsHandlers } = await import("./data-sync-settings")
+        const { pullFromGist } = await import("../sync")
+        await db.manga.add(manga)
+        vi.mocked(pullFromGist).mockResolvedValue(
+            await dataSyncSettingsHandlers["data:export"]!({ type: "data:export" }, ctx)
+        )
+        await linkedWithShadow()
+        await dataSyncSettingsHandlers["sync:pull"]!({ type: "sync:pull" }, ctx)
+        await expectBaselineReset()
+    })
+
+    it("leaves an unlinked device as it is", async () => {
+        const { dataSyncSettingsHandlers } = await import("./data-sync-settings")
+        await db.manga.add(manga)
+        const envelope = await dataSyncSettingsHandlers["data:export"]!({ type: "data:export" }, ctx)
+        await dataSyncSettingsHandlers["data:import"]!({ type: "data:import", envelope }, ctx)
+        expect(await getProtected("account")).toBeUndefined()
     })
 })
