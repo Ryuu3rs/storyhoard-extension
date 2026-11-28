@@ -11,6 +11,7 @@ import { importHandlers } from "../handlers/import"
 import { fixItHandlers } from "../handlers/fix-it"
 import { resolveSourcesHandlers } from "../handlers/resolve-sources"
 import { addSourceHandlers } from "../handlers/add-source"
+import { followAllHandlers } from "./follow-all"
 import { handoffHandlers } from "../handlers/handoff"
 import { siteSessionHandlers } from "../handlers/site-session"
 import { titleSourcesHandlers } from "../handlers/title-sources"
@@ -36,6 +37,7 @@ export const handlers: HandlerMap = {
     ...resolveSourcesHandlers,
     ...fixItHandlers,
     ...addSourceHandlers,
+    ...followAllHandlers,
     ...handoffHandlers,
     ...siteSessionHandlers,
     ...titleSourcesHandlers
@@ -56,6 +58,7 @@ export const handlerGroups = {
     resolveSourcesHandlers,
     fixItHandlers,
     addSourceHandlers,
+    followAllHandlers,
     handoffHandlers,
     siteSessionHandlers,
     titleSourcesHandlers

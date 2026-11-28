@@ -24,6 +24,7 @@ import {
     type LibraryManga
 } from "../database"
 import { diag } from "../diag-log"
+import { ADD_AVAILABLE_BADGE } from "../follow-all-offer"
 import { isProfileSource } from "../arch-sources"
 import { findSource, resolveChapterUrl, resolveCoverFor, resolveMangaMetadata } from "../sources"
 import { getSettings } from "../settings"
@@ -632,13 +633,12 @@ export async function flashAddedBadge() {
 // "Add available": a per-tab badge on an unrecognised reader page. Tab-scoped so it never fights the
 // global "ADD" flash above, and tracked so only a badge we set is ever cleared (a blanket tab clear
 // would hide the global flash on that tab).
-const ADD_AVAILABLE_TEXT = "+"
 const addAvailableTabs = new Set<number>()
 
 export async function setAddAvailableBadge(tabId: number): Promise<void> {
     addAvailableTabs.add(tabId)
     await browser.action.setBadgeBackgroundColor({ tabId, color: "#3b6fd4" })
-    await browser.action.setBadgeText({ tabId, text: ADD_AVAILABLE_TEXT })
+    await browser.action.setBadgeText({ tabId, text: ADD_AVAILABLE_BADGE })
 }
 
 // Clears the per-tab hint. Presence comes from the browser's own tab badge, not only the in-memory
@@ -652,7 +652,7 @@ export async function clearAddAvailableBadge(tabId: number): Promise<void> {
     } catch {
         // getBadgeText is best-effort; fall back to what this worker remembers
     }
-    if (!tracked && text !== ADD_AVAILABLE_TEXT) return
+    if (!tracked && text !== ADD_AVAILABLE_BADGE) return
     // null drops the per-tab override so the global badge text shows again; "" would pin a blank badge.
     // Both browsers accept null, but the bundled typings only declare string.
     await browser.action.setBadgeText({ tabId, text: null as unknown as string })
