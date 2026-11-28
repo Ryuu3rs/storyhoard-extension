@@ -213,7 +213,7 @@ export function formatUpdateFailureLog(errors: readonly UpdateFailureEntry[], me
     }
 
     const relinkTitles = Array.isArray(meta?.relinkTitles)
-        ? meta.relinkTitles.filter((t): t is { mangaId: string; title: string; sourceId: string } => t != null)
+        ? meta.relinkTitles.filter((t): t is NonNullable<UpdateFailureMeta["relinkTitles"]>[number] => t != null)
         : []
 
     const finiteEntries = (m: Record<string, number> | undefined): Array<[string, number]> =>
@@ -282,7 +282,7 @@ export function formatUpdateFailureLog(errors: readonly UpdateFailureEntry[], me
         const siteOff = relinkTitles.filter(t => t.reason === "site-off")
         const relink = relinkTitles.filter(t => t.reason !== "site-off")
         const rows = relink.map(t => {
-            const why = t.reason ? RELINK_REASON[t.reason] : undefined
+            const why = t.reason && Object.hasOwn(RELINK_REASON, t.reason) ? RELINK_REASON[t.reason] : undefined
             return `- ${titleText(t)} - relink this title${why ? ` (${why})` : ""}`
         })
         // The listed titles are capped by the producer, but the per-source counts cover every one, so
