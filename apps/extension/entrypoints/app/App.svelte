@@ -7650,7 +7650,9 @@
                 <div class="sources-panel">
                     <p>Open a chapter page on the site, then choose "Add this site" in the toolbar popup.</p>
                     <p class="muted">
-                        Or let the app spot reader pages for you with Detect on all sites.
+                        Or let the app spot and follow reader pages for you: choose "Turn on" when the toolbar popup
+                        asks to track every reader site, or turn on Detect on all sites and Follow recognised sites
+                        automatically.
                         <button type="button" class="link-btn" onclick={() => (activeSection = "Settings")}>
                             Open Settings
                         </button>

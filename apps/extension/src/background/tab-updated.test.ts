@@ -40,7 +40,7 @@ vi.mock("./panel-injection", () => ({ injectPanelForTab: mocks.injectPanelForTab
 vi.mock("./tab-fetch", () => ({ isInternalTab: mocks.isInternalTab, isInternalUrl: mocks.isInternalUrl }))
 vi.mock("./user-sources-ready", () => ({ userSourcesReady: mocks.userSourcesReady }))
 
-const { handleTabUpdated, forgetTab } = await import("./tab-updated")
+const { handleTabUpdated, forgetTab, recheckTab } = await import("./tab-updated")
 
 const permissions = { contains: vi.fn() }
 const tabs = { get: vi.fn() }
@@ -475,5 +475,39 @@ describe("naming a title from the reader's own page", () => {
         await handleTabUpdated(1, { status: "complete" }, { url: READER_URL })
 
         expect(mocks.nameTitleFromTab).not.toHaveBeenCalled()
+    })
+})
+
+describe("looking at an already loaded page again after the popup's one-click setup", () => {
+    beforeEach(() => {
+        mocks.captureTabSignals.mockResolvedValue(signalsFor(READER_URL, { largeImages: 5 }))
+        tabs.get.mockResolvedValue({ url: READER_URL, status: "complete" })
+    })
+
+    it("follows the page the tab was already offered once access and the setting are in place", async () => {
+        await handleTabUpdated(1, { status: "complete" }, { url: READER_URL })
+        expect(mocks.setAddAvailableBadge).toHaveBeenCalledTimes(1)
+        expect(mocks.addSourceFromTab).not.toHaveBeenCalled()
+
+        permissions.contains.mockResolvedValue(true)
+        mocks.getSettings.mockResolvedValue({ autoFollowDetected: true })
+        await recheckTab(1)
+
+        expect(mocks.injectPanelForTab).toHaveBeenCalledWith(1, READER_URL, "detected")
+        expect(mocks.addSourceFromTab).toHaveBeenCalledWith({ url: READER_URL, tabId: 1 })
+    })
+
+    it("leaves a page that is still loading to its own load event", async () => {
+        tabs.get.mockResolvedValue({ url: READER_URL, status: "loading" })
+        permissions.contains.mockResolvedValue(true)
+        await recheckTab(1)
+        expect(mocks.captureTabSignals).not.toHaveBeenCalled()
+        expect(mocks.setAddAvailableBadge).not.toHaveBeenCalled()
+    })
+
+    it("does nothing for a tab that has closed", async () => {
+        tabs.get.mockRejectedValue(new Error("No tab with id: 1"))
+        await expect(recheckTab(1)).resolves.toBeUndefined()
+        expect(mocks.setAddAvailableBadge).not.toHaveBeenCalled()
     })
 })
