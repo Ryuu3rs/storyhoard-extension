@@ -26,7 +26,13 @@
     import { migrateLegacyImport } from "../../src/legacy-import"
     import { encryptBackup, decryptBackup } from "../../src/backup-crypto"
     import { getCachedCovers } from "../../src/database"
-    import { groupUpdateProblems, hasFixItWork } from "../../src/fix-it-groups"
+    import {
+        FIXIT_HIDDEN_KEY,
+        countFixProblems,
+        groupUpdateProblems,
+        hasFixItWork,
+        relinkCandidates
+    } from "../../src/fix-it-groups"
     import { groupSearchResultsIntoWorks } from "../../src/search-grouping"
     import {
         catalogKey,
@@ -162,6 +168,11 @@
     }
     // Updates + History are folded into one "Activity" tab with these sub-tabs.
     let activityTab = $state<"Updates" | "History">("Updates")
+    let sourcesPage = $state<"sites" | "fix" | "relink">("sites")
+    function openSourcesPage(page: "sites" | "fix" | "relink") {
+        sourcesPage = page
+        activeSection = "Sources"
+    }
 
     // weeb.ltd companion site. The Community nav entry + footer link only show when the user
     // hasn't turned them off AND the site actually answered a reachability probe - so if the
@@ -1367,6 +1378,7 @@
         (updateStatus?.relinkTitles ?? []).filter(title => title.reason === "site-off").length
     )
     let reconnectNoticeDismissed = $state(false)
+    let fixHidden = $state<Record<string, true>>({})
 
     // The per-site "use my browser session for checks" choice. Rows carry an origin only to address the
     // choice: the UI identifies a site by one of the user's own titles and never shows the origin.
@@ -2211,7 +2223,14 @@
             if (changes["updateStatus"]) {
                 updateStatus = (changes["updateStatus"].newValue as typeof updateStatus) ?? null
             }
+            if (changes[FIXIT_HIDDEN_KEY]) {
+                fixHidden = (changes[FIXIT_HIDDEN_KEY].newValue as Record<string, true> | undefined) ?? {}
+            }
         })
+        void browser.storage.local
+            .get(FIXIT_HIDDEN_KEY)
+            .then(stored => (fixHidden = (stored[FIXIT_HIDDEN_KEY] as Record<string, true> | undefined) ?? {}))
+            .catch(() => undefined)
     })
 
     onDestroy(() => {
@@ -2871,13 +2890,15 @@
 
     const libraryTitleById = $derived(new Map(library.map(m => [m.id, m.title])))
 
-    // What the Activity shelf offers to pick up: titles being read, most recently read first.
+    // What the Activity shelf offers to pick up: titles being read that have chapters past the read one,
+    // most recently read first. A title the reader is caught up on has nothing to continue.
     const continueShelf = $derived(
         library
             .filter(
                 m =>
                     !isStillSample(m) &&
                     m.lastReadAt !== undefined &&
+                    unreadChapterCount(m) > 0 &&
                     effectiveReadingStatus(m, { autoPauseDays, now: Date.now() }) === "reading"
             )
             .sort((a, b) => (b.lastReadAt ?? 0) - (a.lastReadAt ?? 0))
@@ -5025,7 +5046,6 @@
     let updatesLimit = $state(UPDATES_INITIAL)
     const updatedManga = $derived(library.filter(m => !isSeedData(m) && hasUpdates(m)))
     const pagedUpdates = $derived(updatedManga.slice(0, updatesLimit))
-    const updatesNeedFixing = $derived(hasFixItWork(groupUpdateProblems(updateStatus)))
     let expandedUpdates = $state(new Set<string>())
     let updatesNewChapters = $state<Record<string, Array<{ id: string; title: string; sortKey: number; url: string }>>>(
         {}
@@ -5163,6 +5183,20 @@
     })
     const relinkBySource = $derived(new Map(Object.entries(updateStatus?.needsRelink ?? {})))
     const relinkTotal = $derived([...relinkBySource.values()].reduce((sum, n) => sum + n, 0))
+    const updateProblems = $derived(groupUpdateProblems(updateStatus))
+    const updatesNeedFixing = $derived(hasFixItWork(updateProblems))
+    const fixProblemCount = $derived(countFixProblems(updateProblems, fixHidden))
+    const relinkTitleRows = $derived(relinkCandidates(updateProblems))
+    const relinkCount = $derived(Math.max(relinkTitleRows.length, relinkTotal))
+    const sourcesProblemCount = $derived(Math.max(fixProblemCount, relinkTotal))
+    const onFixUpdates = $derived(activeSection === "Sources" && sourcesPage === "fix")
+    const lastCheckLine = $derived(
+        updateStatus?.checkedAt
+            ? updateStatus.scheduled
+                ? `Last scheduled run ${new Date(updateStatus.checkedAt).toLocaleString()} - ${updateStatus.checked} of ${updateStatus.eligible ?? updateStatus.checked} titles checked, ${updateStatus.updated} updated, ${updateStatus.failed} failed`
+                : `Last checked ${new Date(updateStatus.checkedAt).toLocaleString()} - ${updateStatus.updated} updated, ${updateStatus.failed} failed`
+            : ""
+    )
     const unreachableSourceLabels = $derived(
         orderedSourceInfos.filter(i => pingState.get(i.id) === "dead").map(i => i.label)
     )
@@ -5282,6 +5316,15 @@
                     onclick={() => (activeSection = section)}>
                     <NavIcon name={section} />
                     <span class="rail-label">{section}</span>
+                    {#if section === "Sources" && sourcesProblemCount > 0}
+                        <span
+                            class="nav-badge"
+                            data-sources-badge
+                            title={sourcesProblemCount === 1
+                                ? "1 title needs a fix"
+                                : `${sourcesProblemCount} titles need a fix`}
+                            >{sourcesProblemCount > 99 ? "99+" : sourcesProblemCount}</span>
+                    {/if}
                 </button>
                 {#if section === "Activity" && showCommunityLink}
                     <button
@@ -5360,7 +5403,7 @@
     </aside>
 
     <main class:full={activeSection === "Discover" || activeSection === "Settings"}>
-        {#if activeSection !== "Activity" && siteGateNotice.length > 0}
+        {#if !onFixUpdates && siteGateNotice.length > 0}
             {@const waiting = siteGateNotice.reduce((n, row) => n + row.count, 0)}
             <div class="slim-notice" role="status" data-site-gate-notice>
                 <span class="slim-notice-dot" aria-hidden="true"></span>
@@ -5372,13 +5415,7 @@
                     <button type="button" class="btn-sm" onclick={() => openExternal(siteGateNotice[0]!.openUrl)}
                         >Open site</button>
                 {/if}
-                <button
-                    type="button"
-                    class="btn-sm btn-outline"
-                    onclick={() => {
-                        activityTab = "Updates"
-                        activeSection = "Activity"
-                    }}>Details</button>
+                <button type="button" class="btn-sm btn-outline" onclick={() => openSourcesPage("fix")}>Details</button>
                 <button
                     type="button"
                     class="slim-notice-close"
@@ -5386,7 +5423,7 @@
                     onclick={() => hideSiteGateNotice(siteGateNotice.map(row => row.origin))}>×</button>
             </div>
         {/if}
-        {#if activeSection !== "Activity" && reconnectTitleCount > 0 && !reconnectNoticeDismissed}
+        {#if !onFixUpdates && reconnectTitleCount > 0 && !reconnectNoticeDismissed}
             <div class="announce announce-info" role="status" data-reconnect-notice>
                 <div class="announce-body">
                     <strong>Turn your sites back on</strong>
@@ -5397,13 +5434,7 @@
                             : "their"} site. One click on the next page turns each site back on.</span>
                 </div>
                 <div class="announce-actions">
-                    <button
-                        type="button"
-                        class="btn-sm"
-                        onclick={() => {
-                            activityTab = "Updates"
-                            activeSection = "Activity"
-                        }}>Show me</button>
+                    <button type="button" class="btn-sm" onclick={() => openSourcesPage("fix")}>Show me</button>
                     <button type="button" class="btn-sm btn-outline" onclick={() => (reconnectNoticeDismissed = true)}
                         >Later</button>
                 </div>
@@ -7078,11 +7109,7 @@
                     </div>
                 {/if}
                 <p class="muted" style="margin-bottom:20px">
-                    {updateStatus?.checkedAt
-                        ? updateStatus.scheduled
-                            ? `Last scheduled run ${new Date(updateStatus.checkedAt).toLocaleString()} - ${updateStatus.checked} of ${updateStatus.eligible ?? updateStatus.checked} titles checked, ${updateStatus.updated} updated, ${updateStatus.failed} failed`
-                            : `Last checked ${new Date(updateStatus.checkedAt).toLocaleString()} - ${updateStatus.updated} updated, ${updateStatus.failed} failed`
-                        : "No update check has run yet. Click Check all to scan for new chapters."}
+                    {lastCheckLine || "No update check has run yet. Click Check all to scan for new chapters."}
                 </p>
                 {#if continueShelf.length > 0}
                     <section class="continue-shelf" aria-labelledby="continue-head" data-continue-shelf>
@@ -7104,8 +7131,7 @@
                                             <span class="cover-initial" style="--ph-hue:{coverHue(manga.title)}"
                                                 >{manga.title[0]}</span>
                                         {/if}
-                                        <span class="continue-badge"
-                                            >{unread > 0 ? `${unread} new` : "Up to date"}</span>
+                                        <span class="continue-badge">{unread} new</span>
                                         {#if latest != null && readTo != null && latest > 0}
                                             <span class="continue-progress" aria-hidden="true"
                                                 ><span style="width: {Math.min(100, (readTo / latest) * 100)}%"></span
@@ -7121,7 +7147,7 @@
                                         {/if}
                                     </p>
                                     <button type="button" class="btn-sm continue-btn" onclick={() => read(manga)}>
-                                        {unread > 0 ? "Continue" : "Open"}
+                                        Continue
                                     </button>
                                 </article>
                             {/each}
@@ -7208,39 +7234,12 @@
                         </div>
                     {/if}
                 {/if}
-                {#if updateStatus}
-                    <FixIt
-                        status={updateStatus}
-                        {sourceName}
-                        {siteSessions}
-                        onSetSiteSession={(origin, enabled) => void setSiteSession(origin, enabled)}
-                        onOpenTitle={openRelinkTitle}
-                        onCopyLog={() => void copyUpdateFailureLog()}
-                        copyLabel={updateLogCopyState === "ok"
-                            ? "Copied ✓"
-                            : updateLogCopyState === "fail"
-                              ? "Copy failed"
-                              : "Copy for support"}
-                        titleOf={id => libraryTitleById.get(id)}
-                        onStopChecking={stopChecking}
-                        onRemove={removeFromFixIt} />
-                    {#if siteSessionError}<p class="muted">{siteSessionError}</p>{/if}
-                {/if}
-                {#if enabledSiteSessions.length > 0}
-                    <div class="site-session-list" data-site-sessions>
-                        <p class="row-label">Using your browser session for checks</p>
-                        {#each enabledSiteSessions as site (site.origin)}
-                            <div class="error-row">
-                                <span class="muted">The site for titles like "{site.sampleTitle}"</span>
-                                <button
-                                    type="button"
-                                    class="btn-sm"
-                                    onclick={() => void setSiteSession(site.origin, false)}>
-                                    Turn off
-                                </button>
-                            </div>
-                        {/each}
-                    </div>
+                {#if fixProblemCount > 0}
+                    <p class="muted activity-fix-link" data-activity-fix-link>
+                        {fixProblemCount} title{fixProblemCount === 1 ? "" : "s"} couldn't update.
+                        <button type="button" class="link-btn" onclick={() => openSourcesPage("fix")}
+                            >Fix updates</button>
+                    </p>
                 {/if}
             {:else if activityTab === "History"}
                 <div class="page-head no-title">
@@ -7607,409 +7606,565 @@
                 </p>
             {/if}
         {:else if activeSection === "Sources"}
-            {#if !hasPermission}
-                <div class="permission-banner">
-                    <div>
-                        <p class="row-label">Site access required</p>
-                        <p class="muted">Grant permissions to browse and read chapters from all supported sites.</p>
-                    </div>
-                    <button type="button" onclick={grantPermission}>Grant access</button>
-                </div>
-            {/if}
-
-            <div class="page-head sources-head">
-                <div>
-                    <p class="shelf-label" style="margin-bottom:0">Your sources ({orderedSourceInfos.length})</p>
-                    <p class="muted sources-sub">
-                        Drag to set your order. Number 1 opens first when a title is on several.
-                    </p>
-                </div>
-                <div class="sources-head-actions">
-                    <button
-                        type="button"
-                        class="btn-outline btn-sm"
-                        onclick={() => void pingSources()}
-                        disabled={pinging}
-                        aria-busy={pinging}>
-                        {pinging ? "Checking…" : "Re-check all"}
-                    </button>
-                    <button
-                        type="button"
-                        class="btn-sm"
-                        aria-expanded={showAddSiteHelp}
-                        onclick={() => (showAddSiteHelp = !showAddSiteHelp)}>
-                        + Add a site
-                    </button>
-                </div>
-            </div>
-            <p class="muted sources-schedule">
-                {scheduleSummary}
-                <button type="button" class="link-btn" onclick={() => (activeSection = "Settings")}>Change</button>
-            </p>
-            {#if showAddSiteHelp}
-                <div class="sources-panel">
-                    <p>Open a chapter page on the site, then choose "Add this site" in the toolbar popup.</p>
-                    <p class="muted">
-                        Or let the app spot and follow reader pages for you: choose "Turn on" when the toolbar popup
-                        asks to track every reader site, or turn on Detect on all sites and Follow recognised sites
-                        automatically.
-                        <button type="button" class="link-btn" onclick={() => (activeSection = "Settings")}>
-                            Open Settings
-                        </button>
-                    </p>
-                </div>
-            {/if}
-            {#if relinkTotal > 0 || unreachableSourceLabels.length > 0}
-                <div class="sources-attention" role="status">
-                    <span>
-                        {#if relinkTotal > 0}{relinkTotal} title{relinkTotal === 1 ? "" : "s"} need{relinkTotal === 1
-                                ? "s"
-                                : ""} relinking.{/if}
-                        {#if unreachableSourceLabels.length > 0}
-                            {unreachableSourceLabels.join(", ")}
-                            {unreachableSourceLabels.length === 1 ? "isn't" : "aren't"} answering right now.
-                        {/if}
-                    </span>
-                    {#if relinkTotal > 0}
-                        <button type="button" class="btn-outline btn-sm" onclick={() => (activeSection = "Activity")}>
-                            Review
-                        </button>
-                    {/if}
-                </div>
-            {/if}
-            <p class="visually-hidden" role="status" aria-live="polite">{sourceOrderNote}</p>
-            {#if findPanel}
-                {@const panel = findPanel}
-                <section class="find-titles" aria-labelledby="find-titles-heading">
-                    <div class="find-titles-head">
-                        <h3 id="find-titles-heading">Your titles on {sourceName(panel.sourceId)}</h3>
-                        <button type="button" class="btn-sm btn-quiet" onclick={closeFindPanel}>Close</button>
-                    </div>
-                    {#if panel.phase === "looking"}
-                        <p class="muted" role="status">Looking for your titles on this site. This can take a minute.</p>
-                    {:else if panel.phase === "unavailable"}
-                        <p class="muted" role="status">{panel.message}</p>
-                    {:else}
-                        {#if panel.found.length === 0}
-                            <p class="muted" role="status">
-                                {panel.next === undefined
-                                    ? "None of your other titles were found here."
-                                    : "None found yet."}
-                                Titles this site lists under a different name can still be added from the site's own pages.
-                            </p>
-                        {:else}
-                            <p role="status">
-                                Found {panel.found.length} of your titles here. A title already on a site gets this one as
-                                another source; a title on no site yet is tracked here.
-                            </p>
-                            <ul class="find-titles-list">
-                                {#each panel.found as found (found.mangaId)}
-                                    <li>
-                                        <label>
-                                            <input
-                                                type="checkbox"
-                                                checked={panel.picked.includes(found.mangaId)}
-                                                onchange={() => toggleFoundPick(found.mangaId)} />
-                                            <span class="find-titles-name">{found.title}</span>
+            <div class="settings-shell sources-shell">
+                <aside class="settings-rail">
+                    <nav aria-label="Sources pages">
+                        <button
+                            type="button"
+                            class:active={sourcesPage === "sites"}
+                            aria-current={sourcesPage === "sites" ? "page" : undefined}
+                            onclick={() => (sourcesPage = "sites")}>Sites</button>
+                        <button
+                            type="button"
+                            class:active={sourcesPage === "fix"}
+                            aria-current={sourcesPage === "fix" ? "page" : undefined}
+                            onclick={() => (sourcesPage = "fix")}
+                            >Fix updates{#if fixProblemCount > 0}<span class="source-tag source-tag-warn rail-count"
+                                    >{fixProblemCount}</span
+                                >{/if}</button>
+                        <button
+                            type="button"
+                            class:active={sourcesPage === "relink"}
+                            aria-current={sourcesPage === "relink" ? "page" : undefined}
+                            onclick={() => (sourcesPage = "relink")}
+                            >Relink{#if relinkCount > 0}<span class="source-tag source-tag-warn rail-count"
+                                    >{relinkCount}</span
+                                >{/if}</button>
+                    </nav>
+                </aside>
+                <div class="settings-body">
+                    {#if sourcesPage === "fix"}
+                        <section class="settings-section" data-sources-page="fix">
+                            <header>
+                                <h2>Fix updates</h2>
+                                <p class="muted" data-fix-last-check>
+                                    {lastCheckLine || "No update check has run yet. Run Check all on Activity first."}
+                                </p>
+                            </header>
+                            {#if updateStatus}
+                                <FixIt
+                                    status={updateStatus}
+                                    {sourceName}
+                                    {siteSessions}
+                                    onSetSiteSession={(origin, enabled) => void setSiteSession(origin, enabled)}
+                                    onOpenTitle={openRelinkTitle}
+                                    onCopyLog={() => void copyUpdateFailureLog()}
+                                    copyLabel={updateLogCopyState === "ok"
+                                        ? "Copied ✓"
+                                        : updateLogCopyState === "fail"
+                                          ? "Copy failed"
+                                          : "Copy for support"}
+                                    titleOf={id => libraryTitleById.get(id)}
+                                    onStopChecking={stopChecking}
+                                    onRemove={removeFromFixIt} />
+                                {#if siteSessionError}<p class="muted">{siteSessionError}</p>{/if}
+                            {/if}
+                            {#if enabledSiteSessions.length > 0}
+                                <div class="site-session-list" data-site-sessions>
+                                    <p class="row-label">Using your browser session for checks</p>
+                                    {#each enabledSiteSessions as site (site.origin)}
+                                        <div class="error-row">
+                                            <span class="muted">The site for titles like "{site.sampleTitle}"</span>
+                                            <button
+                                                type="button"
+                                                class="btn-sm"
+                                                onclick={() => void setSiteSession(site.origin, false)}>
+                                                Turn off
+                                            </button>
+                                        </div>
+                                    {/each}
+                                </div>
+                            {/if}
+                        </section>
+                    {:else if sourcesPage === "relink"}
+                        <section class="settings-section" data-sources-page="relink">
+                            <header>
+                                <h2>Relink</h2>
+                                <p class="muted">
+                                    These titles lost their link to a site, or their site is off. Open one to pick its
+                                    page again or choose another source.
+                                </p>
+                            </header>
+                            {#if relinkTitleRows.length === 0}
+                                <p class="muted">
+                                    {relinkTotal > 0
+                                        ? `${relinkTotal} title${relinkTotal === 1 ? "" : "s"} need${relinkTotal === 1 ? "s" : ""} relinking. Run Check all on Activity to list them here.`
+                                        : "No titles need relinking."}
+                                </p>
+                            {:else}
+                                <div class="fixit-card" data-relink-list>
+                                    {#each relinkTitleRows as row (row.mangaId)}
+                                        {@const name = (libraryTitleById.get(row.mangaId) ?? row.title ?? "").trim()}
+                                        <div class="fixit-row">
+                                            <button
+                                                type="button"
+                                                class="fixit-title"
+                                                onclick={() => openRelinkTitle(row.mangaId)}
+                                                >{name || "Untitled"}</button>
                                             <span class="muted"
-                                                >{found.noSiteYet ? "Track here" : "Add as another source"}</span>
-                                        </label>
-                                        <button
-                                            type="button"
-                                            class="btn-sm btn-quiet"
-                                            aria-label={`Open ${found.title} on the site`}
-                                            onclick={() => openExternal(found.url)}>Open</button>
-                                    </li>
-                                {/each}
-                            </ul>
-                            <button
-                                type="button"
-                                class="btn-sm"
-                                disabled={panel.picked.length === 0 || addingFound}
-                                onclick={() => void addFoundTitles()}>
-                                Add {panel.picked.length} title{panel.picked.length === 1 ? "" : "s"}
-                            </button>
-                        {/if}
-                        {#if panel.failed > 0}<p class="muted">{findFailedNote(panel.failed)}</p>{/if}
-                        {#if panel.next !== undefined}
-                            <p class="muted">
-                                {findStoppedNote(panel)}
-                                <button type="button" class="link-btn" onclick={() => void findMore()}
-                                    >Check the rest</button>
-                            </p>
-                        {/if}
-                    {/if}
-                    {#if panel.note}<p class="notice" role="status">{panel.note}</p>{/if}
-                </section>
-            {/if}
-            {#if orderedSourceInfos.length === 0}
-                <p class="muted">No sources yet. They appear here once you track a title or add a site.</p>
-            {:else}
-                <ol class="source-list">
-                    {#each orderedSourceInfos as info, index (info.id)}
-                        {@const meta = sourceMetaById.get(info.id)}
-                        {@const added = addedSources.find(a => a.id === info.id)}
-                        {@const site = meta ?? added}
-                        {@const ping = pingState.get(info.id)}
-                        {@const count = sourceTitleCounts.get(info.id) ?? 0}
-                        {@const relink = relinkBySource.get(info.id) ?? 0}
-                        {@const searchOn = !searchDisabledSet.has(info.id)}
-                        <li
-                            class="source-row"
-                            class:dragging={draggingSourceId === info.id}
-                            class:drop-before={dropSourceId === info.id && draggingSourceIndex > index}
-                            class:drop-after={dropSourceId === info.id &&
-                                draggingSourceIndex !== -1 &&
-                                draggingSourceIndex < index}
-                            draggable={renamingSourceId !== info.id}
-                            ondragstart={e => onSourceDragStart(e, info)}
-                            ondragover={e => onSourceDragOver(e, info)}
-                            ondragleave={() => dropSourceId === info.id && (dropSourceId = null)}
-                            ondrop={e => onSourceDrop(e, info)}
-                            ondragend={endSourceDrag}>
-                            <span class="source-grip" aria-hidden="true" title="Drag to reorder">⠿</span>
-                            <span class="source-num">{info.position}</span>
-                            <div class="source-main">
-                                {#if renamingSourceId === info.id}
-                                    <form
-                                        class="source-rename"
-                                        onsubmit={e => {
-                                            e.preventDefault()
-                                            void saveSourceName(info, renameDraft)
-                                        }}>
-                                        <input
-                                            type="text"
-                                            maxlength={MAX_SOURCE_NAME_LENGTH}
-                                            aria-label={`Name for source ${info.position}`}
-                                            placeholder={`Source ${info.position}`}
-                                            bind:value={renameDraft} />
-                                        {#if info.suggestion && info.suggestion !== renameDraft}
+                                                >{row.sourceId
+                                                    ? `${sourceName(row.sourceId)} · `
+                                                    : ""}{row.detail}</span>
                                             <button
                                                 type="button"
                                                 class="btn-sm btn-outline"
-                                                onclick={() => (renameDraft = info.suggestion ?? "")}>
-                                                {info.suggestion === info.host
-                                                    ? "Use the address"
-                                                    : "Use the site's own name"}
-                                            </button>
-                                        {/if}
-                                        <button type="submit" class="btn-sm">Save</button>
-                                        <button
-                                            type="button"
-                                            class="btn-sm btn-outline"
-                                            onclick={() => void saveSourceName(info, null)}>
-                                            Clear
-                                        </button>
-                                        <button
-                                            type="button"
-                                            class="btn-sm btn-outline"
-                                            onclick={() => (renamingSourceId = null)}>
-                                            Cancel
-                                        </button>
-                                    </form>
-                                {:else}
-                                    <div class="source-name-line">
-                                        <button
-                                            type="button"
-                                            class="source-name"
-                                            title="Click to rename"
-                                            aria-label={`Rename ${info.label}`}
-                                            onclick={() => startRename(info)}>
-                                            {info.label}
-                                        </button>
-                                        {#if info.official}<span class="where-badge">Official</span>{/if}
-                                        {#if added}<span class="where-badge where-badge-library">Added</span>{/if}
-                                        {#if index === 0 && orderedSourceInfos.length > 1}
-                                            <span class="source-tag">Opens first</span>
-                                        {/if}
-                                        {#if relink > 0}<span class="source-tag source-tag-warn"
-                                                >{relink} need relink</span
-                                            >{/if}
-                                        {#if added && !info.registered}
-                                            <span class="source-tag source-tag-warn">Needs access</span>
-                                        {/if}
-                                    </div>
-                                    <p class="source-meta">
-                                        {#if info.host}<span class="source-host" title={info.host}>{info.host}</span
-                                            ><span class="source-sep" aria-hidden="true">·</span>{/if}{count} title{count ===
-                                        1
-                                            ? ""
-                                            : "s"}
+                                                aria-label="Relink {name || 'this title'}"
+                                                onclick={() => openRelinkTitle(row.mangaId)}>Relink</button>
+                                        </div>
+                                    {/each}
+                                </div>
+                                {#if relinkTotal > relinkTitleRows.length}
+                                    <p class="muted fixit-note">
+                                        {relinkTotal - relinkTitleRows.length} more need relinking. They show here once these
+                                        are done and the next check has run.
                                     </p>
                                 {/if}
-                            </div>
-                            <span class="source-health">
-                                <span
-                                    class="status-dot"
-                                    class:alive={ping === "live"}
-                                    class:gated={ping === "gated" || ping === "moved"}
-                                    class:dead={ping === "dead"}></span>
-                                {sourceHealthLabel(ping)}
-                            </span>
-                            {#if meta?.canSearch}
-                                <button
-                                    type="button"
-                                    role="switch"
-                                    class="search-toggle"
-                                    class:on={searchOn}
-                                    aria-checked={searchOn}
-                                    aria-label={`Search ${info.label}`}
-                                    onclick={() => void toggleSourceSearch(info)}>
-                                    <span class="search-toggle-track"><span class="search-toggle-thumb"></span></span>
-                                    <span class="search-toggle-label">Search</span>
-                                </button>
-                            {:else}
-                                <span
-                                    class="source-nosearch muted"
-                                    title="Title search can't read this site's results, so a title's search links to a search on the site itself."
-                                    >Search on site</span>
+                                <p class="muted fixit-note">
+                                    Fix updates can search your sites for titles that lost their page.
+                                    <button type="button" class="link-btn" onclick={() => (sourcesPage = "fix")}
+                                        >Open Fix updates</button>
+                                </p>
                             {/if}
-                            <div class="source-menu-wrap">
-                                <button
-                                    type="button"
-                                    class="source-menu-btn"
-                                    aria-haspopup="menu"
-                                    aria-expanded={sourceMenuId === info.id}
-                                    aria-label={`More for ${info.label}`}
-                                    onclick={() => (sourceMenuId = sourceMenuId === info.id ? null : info.id)}>
-                                    ⋯
-                                </button>
-                                {#if sourceMenuId === info.id}
-                                    <div class="source-menu" role="menu">
-                                        <button
-                                            type="button"
-                                            role="menuitem"
-                                            onclick={() => {
-                                                sourceMenuId = null
-                                                startRename(info)
-                                            }}>
-                                            Rename
-                                        </button>
-                                        {#if site}
-                                            <button
-                                                type="button"
-                                                role="menuitem"
-                                                onclick={() => {
-                                                    sourceMenuId = null
-                                                    openSourceSite(site)
-                                                }}>
-                                                Open site ↗
-                                            </button>
-                                        {/if}
-                                        {#if count > 0}
-                                            <button
-                                                type="button"
-                                                role="menuitem"
-                                                onclick={() => showSourceTitles(info.id)}>
-                                                Show its titles
-                                            </button>
-                                        {/if}
-                                        {#if added}
-                                            <button
-                                                type="button"
-                                                role="menuitem"
-                                                onclick={() => void findTitlesHere(info.id)}>
-                                                Find my titles here
-                                            </button>
-                                        {/if}
-                                        <button
-                                            type="button"
-                                            role="menuitem"
-                                            disabled={index === 0}
-                                            onclick={() => {
-                                                sourceMenuId = null
-                                                void moveSourceBy(info, -1)
-                                            }}>
-                                            Move up
-                                        </button>
-                                        <button
-                                            type="button"
-                                            role="menuitem"
-                                            disabled={index === orderedSourceInfos.length - 1}
-                                            onclick={() => {
-                                                sourceMenuId = null
-                                                void moveSourceBy(info, 1)
-                                            }}>
-                                            Move down
-                                        </button>
-                                        {#if added}
-                                            <button
-                                                type="button"
-                                                role="menuitem"
-                                                class="source-menu-danger"
-                                                disabled={removingSourceId === added.id}
-                                                onclick={() => {
-                                                    sourceMenuId = null
-                                                    void removeAddedSource(added)
-                                                }}>
-                                                Remove site
-                                            </button>
-                                        {/if}
+                        </section>
+                    {:else}
+                        <div class="sources-page" data-sources-page="sites">
+                            {#if !hasPermission}
+                                <div class="permission-banner">
+                                    <div>
+                                        <p class="row-label">Site access required</p>
+                                        <p class="muted">
+                                            Grant permissions to browse and read chapters from all supported sites.
+                                        </p>
                                     </div>
-                                {/if}
-                            </div>
-                        </li>
-                    {/each}
-                </ol>
-            {/if}
-            {#if searchCapableSources.length > 0}
-                <p class="muted sources-search-all">
-                    Title search covers {searchEnabledCount} of {searchCapableSources.length} sources.
-                    <button type="button" class="link-btn" onclick={() => void enableAllSearch()}>Turn all on</button>
-                    ·
-                    <button type="button" class="link-btn" onclick={() => void disableAllSearch()}>Turn all off</button>
-                </p>
-            {/if}
+                                    <button type="button" onclick={grantPermission}>Grant access</button>
+                                </div>
+                            {/if}
 
-            {#if unusedSources.length > 0}
-                <details class="sources-more">
-                    <summary>More sources you can browse ({unusedSources.length})</summary>
-                    <p class="muted sources-more-hint">
-                        Open one to look around. It joins your list once you track a title from it.
-                    </p>
-                    <div class="sources-more-grid">
-                        {#each unusedSources as src (src.id)}
-                            {@const ping = pingState.get(src.id)}
-                            {@const searchOn = !searchDisabledSet.has(src.id)}
-                            <div class="sources-more-item">
-                                <span
-                                    class="status-dot"
-                                    class:alive={ping === "live"}
-                                    class:gated={ping === "gated"}
-                                    class:dead={ping === "dead"}
-                                    title={sourceHealthLabel(ping)}></span>
-                                <span class="sources-more-name">{src.label}</span>
-                                <button
-                                    type="button"
-                                    class="adapter-open"
-                                    onclick={() => openSourceSite(src)}
-                                    title={`Open ${src.label}`}>
-                                    Open ↗
-                                </button>
-                                {#if src.canSearch}
+                            <div class="page-head sources-head">
+                                <div>
+                                    <p class="shelf-label" style="margin-bottom:0">
+                                        Your sources ({orderedSourceInfos.length})
+                                    </p>
+                                    <p class="muted sources-sub">
+                                        Drag to set your order. Number 1 opens first when a title is on several.
+                                    </p>
+                                </div>
+                                <div class="sources-head-actions">
                                     <button
                                         type="button"
-                                        role="switch"
-                                        class="search-toggle search-toggle-compact"
-                                        class:on={searchOn}
-                                        aria-checked={searchOn}
-                                        aria-label={`Search ${src.label}`}
-                                        onclick={() => void toggleSourceSearch(src)}>
-                                        <span class="search-toggle-track"
-                                            ><span class="search-toggle-thumb"></span></span>
+                                        class="btn-outline btn-sm"
+                                        onclick={() => void pingSources()}
+                                        disabled={pinging}
+                                        aria-busy={pinging}>
+                                        {pinging ? "Checking…" : "Re-check all"}
                                     </button>
-                                {/if}
+                                    <button
+                                        type="button"
+                                        class="btn-sm"
+                                        aria-expanded={showAddSiteHelp}
+                                        onclick={() => (showAddSiteHelp = !showAddSiteHelp)}>
+                                        + Add a site
+                                    </button>
+                                </div>
                             </div>
-                        {/each}
-                    </div>
-                </details>
-            {/if}
-            <p class="muted sources-legend">
-                <span><span class="status-dot alive"></span> Reachable</span>
-                <span><span class="status-dot gated"></span> Bot check, loads in a tab</span>
-                <span><span class="status-dot dead"></span> Not reachable</span>
-                <span><span class="status-dot"></span> Not checked yet, or no address to check</span>
-            </p>
+                            <p class="muted sources-schedule">
+                                {scheduleSummary}
+                                <button type="button" class="link-btn" onclick={() => (activeSection = "Settings")}
+                                    >Change</button>
+                            </p>
+                            {#if showAddSiteHelp}
+                                <div class="sources-panel">
+                                    <p>
+                                        Open a chapter page on the site, then choose "Add this site" in the toolbar
+                                        popup.
+                                    </p>
+                                    <p class="muted">
+                                        Or let the app spot and follow reader pages for you: choose "Turn on" when the
+                                        toolbar popup asks to track every reader site, or turn on Detect on all sites
+                                        and Follow recognised sites automatically.
+                                        <button
+                                            type="button"
+                                            class="link-btn"
+                                            onclick={() => (activeSection = "Settings")}>
+                                            Open Settings
+                                        </button>
+                                    </p>
+                                </div>
+                            {/if}
+                            {#if relinkTotal > 0 || unreachableSourceLabels.length > 0}
+                                <div class="sources-attention" role="status">
+                                    <span>
+                                        {#if relinkTotal > 0}{relinkTotal} title{relinkTotal === 1 ? "" : "s"} need{relinkTotal ===
+                                            1
+                                                ? "s"
+                                                : ""} relinking.{/if}
+                                        {#if unreachableSourceLabels.length > 0}
+                                            {unreachableSourceLabels.join(", ")}
+                                            {unreachableSourceLabels.length === 1 ? "isn't" : "aren't"} answering right now.
+                                        {/if}
+                                    </span>
+                                    {#if relinkTotal > 0}
+                                        <button
+                                            type="button"
+                                            class="btn-outline btn-sm"
+                                            onclick={() => (sourcesPage = "relink")}>
+                                            Review
+                                        </button>
+                                    {/if}
+                                </div>
+                            {/if}
+                            <p class="visually-hidden" role="status" aria-live="polite">{sourceOrderNote}</p>
+                            {#if findPanel}
+                                {@const panel = findPanel}
+                                <section class="find-titles" aria-labelledby="find-titles-heading">
+                                    <div class="find-titles-head">
+                                        <h3 id="find-titles-heading">Your titles on {sourceName(panel.sourceId)}</h3>
+                                        <button type="button" class="btn-sm btn-quiet" onclick={closeFindPanel}
+                                            >Close</button>
+                                    </div>
+                                    {#if panel.phase === "looking"}
+                                        <p class="muted" role="status">
+                                            Looking for your titles on this site. This can take a minute.
+                                        </p>
+                                    {:else if panel.phase === "unavailable"}
+                                        <p class="muted" role="status">{panel.message}</p>
+                                    {:else}
+                                        {#if panel.found.length === 0}
+                                            <p class="muted" role="status">
+                                                {panel.next === undefined
+                                                    ? "None of your other titles were found here."
+                                                    : "None found yet."}
+                                                Titles this site lists under a different name can still be added from the
+                                                site's own pages.
+                                            </p>
+                                        {:else}
+                                            <p role="status">
+                                                Found {panel.found.length} of your titles here. A title already on a site
+                                                gets this one as another source; a title on no site yet is tracked here.
+                                            </p>
+                                            <ul class="find-titles-list">
+                                                {#each panel.found as found (found.mangaId)}
+                                                    <li>
+                                                        <label>
+                                                            <input
+                                                                type="checkbox"
+                                                                checked={panel.picked.includes(found.mangaId)}
+                                                                onchange={() => toggleFoundPick(found.mangaId)} />
+                                                            <span class="find-titles-name">{found.title}</span>
+                                                            <span class="muted"
+                                                                >{found.noSiteYet
+                                                                    ? "Track here"
+                                                                    : "Add as another source"}</span>
+                                                        </label>
+                                                        <button
+                                                            type="button"
+                                                            class="btn-sm btn-quiet"
+                                                            aria-label={`Open ${found.title} on the site`}
+                                                            onclick={() => openExternal(found.url)}>Open</button>
+                                                    </li>
+                                                {/each}
+                                            </ul>
+                                            <button
+                                                type="button"
+                                                class="btn-sm"
+                                                disabled={panel.picked.length === 0 || addingFound}
+                                                onclick={() => void addFoundTitles()}>
+                                                Add {panel.picked.length} title{panel.picked.length === 1 ? "" : "s"}
+                                            </button>
+                                        {/if}
+                                        {#if panel.failed > 0}<p class="muted">{findFailedNote(panel.failed)}</p>{/if}
+                                        {#if panel.next !== undefined}
+                                            <p class="muted">
+                                                {findStoppedNote(panel)}
+                                                <button type="button" class="link-btn" onclick={() => void findMore()}
+                                                    >Check the rest</button>
+                                            </p>
+                                        {/if}
+                                    {/if}
+                                    {#if panel.note}<p class="notice" role="status">{panel.note}</p>{/if}
+                                </section>
+                            {/if}
+                            {#if orderedSourceInfos.length === 0}
+                                <p class="muted">
+                                    No sources yet. They appear here once you track a title or add a site.
+                                </p>
+                            {:else}
+                                <ol class="source-list">
+                                    {#each orderedSourceInfos as info, index (info.id)}
+                                        {@const meta = sourceMetaById.get(info.id)}
+                                        {@const added = addedSources.find(a => a.id === info.id)}
+                                        {@const site = meta ?? added}
+                                        {@const ping = pingState.get(info.id)}
+                                        {@const count = sourceTitleCounts.get(info.id) ?? 0}
+                                        {@const relink = relinkBySource.get(info.id) ?? 0}
+                                        {@const searchOn = !searchDisabledSet.has(info.id)}
+                                        <li
+                                            class="source-row"
+                                            class:dragging={draggingSourceId === info.id}
+                                            class:drop-before={dropSourceId === info.id && draggingSourceIndex > index}
+                                            class:drop-after={dropSourceId === info.id &&
+                                                draggingSourceIndex !== -1 &&
+                                                draggingSourceIndex < index}
+                                            draggable={renamingSourceId !== info.id}
+                                            ondragstart={e => onSourceDragStart(e, info)}
+                                            ondragover={e => onSourceDragOver(e, info)}
+                                            ondragleave={() => dropSourceId === info.id && (dropSourceId = null)}
+                                            ondrop={e => onSourceDrop(e, info)}
+                                            ondragend={endSourceDrag}>
+                                            <span class="source-grip" aria-hidden="true" title="Drag to reorder"
+                                                >⠿</span>
+                                            <span class="source-num">{info.position}</span>
+                                            <div class="source-main">
+                                                {#if renamingSourceId === info.id}
+                                                    <form
+                                                        class="source-rename"
+                                                        onsubmit={e => {
+                                                            e.preventDefault()
+                                                            void saveSourceName(info, renameDraft)
+                                                        }}>
+                                                        <input
+                                                            type="text"
+                                                            maxlength={MAX_SOURCE_NAME_LENGTH}
+                                                            aria-label={`Name for source ${info.position}`}
+                                                            placeholder={`Source ${info.position}`}
+                                                            bind:value={renameDraft} />
+                                                        {#if info.suggestion && info.suggestion !== renameDraft}
+                                                            <button
+                                                                type="button"
+                                                                class="btn-sm btn-outline"
+                                                                onclick={() => (renameDraft = info.suggestion ?? "")}>
+                                                                {info.suggestion === info.host
+                                                                    ? "Use the address"
+                                                                    : "Use the site's own name"}
+                                                            </button>
+                                                        {/if}
+                                                        <button type="submit" class="btn-sm">Save</button>
+                                                        <button
+                                                            type="button"
+                                                            class="btn-sm btn-outline"
+                                                            onclick={() => void saveSourceName(info, null)}>
+                                                            Clear
+                                                        </button>
+                                                        <button
+                                                            type="button"
+                                                            class="btn-sm btn-outline"
+                                                            onclick={() => (renamingSourceId = null)}>
+                                                            Cancel
+                                                        </button>
+                                                    </form>
+                                                {:else}
+                                                    <div class="source-name-line">
+                                                        <button
+                                                            type="button"
+                                                            class="source-name"
+                                                            title="Click to rename"
+                                                            aria-label={`Rename ${info.label}`}
+                                                            onclick={() => startRename(info)}>
+                                                            {info.label}
+                                                        </button>
+                                                        {#if info.official}<span class="where-badge">Official</span
+                                                            >{/if}
+                                                        {#if added}<span class="where-badge where-badge-library"
+                                                                >Added</span
+                                                            >{/if}
+                                                        {#if index === 0 && orderedSourceInfos.length > 1}
+                                                            <span class="source-tag">Opens first</span>
+                                                        {/if}
+                                                        {#if relink > 0}<span class="source-tag source-tag-warn"
+                                                                >{relink} need relink</span
+                                                            >{/if}
+                                                        {#if added && !info.registered}
+                                                            <span class="source-tag source-tag-warn">Needs access</span>
+                                                        {/if}
+                                                    </div>
+                                                    <p class="source-meta">
+                                                        {#if info.host}<span class="source-host" title={info.host}
+                                                                >{info.host}</span
+                                                            ><span class="source-sep" aria-hidden="true">·</span
+                                                            >{/if}{count} title{count === 1 ? "" : "s"}
+                                                    </p>
+                                                {/if}
+                                            </div>
+                                            <span class="source-health">
+                                                <span
+                                                    class="status-dot"
+                                                    class:alive={ping === "live"}
+                                                    class:gated={ping === "gated" || ping === "moved"}
+                                                    class:dead={ping === "dead"}></span>
+                                                {sourceHealthLabel(ping)}
+                                            </span>
+                                            {#if meta?.canSearch}
+                                                <button
+                                                    type="button"
+                                                    role="switch"
+                                                    class="search-toggle"
+                                                    class:on={searchOn}
+                                                    aria-checked={searchOn}
+                                                    aria-label={`Search ${info.label}`}
+                                                    onclick={() => void toggleSourceSearch(info)}>
+                                                    <span class="search-toggle-track"
+                                                        ><span class="search-toggle-thumb"></span></span>
+                                                    <span class="search-toggle-label">Search</span>
+                                                </button>
+                                            {:else}
+                                                <span
+                                                    class="source-nosearch muted"
+                                                    title="Title search can't read this site's results, so a title's search links to a search on the site itself."
+                                                    >Search on site</span>
+                                            {/if}
+                                            <div class="source-menu-wrap">
+                                                <button
+                                                    type="button"
+                                                    class="source-menu-btn"
+                                                    aria-haspopup="menu"
+                                                    aria-expanded={sourceMenuId === info.id}
+                                                    aria-label={`More for ${info.label}`}
+                                                    onclick={() =>
+                                                        (sourceMenuId = sourceMenuId === info.id ? null : info.id)}>
+                                                    ⋯
+                                                </button>
+                                                {#if sourceMenuId === info.id}
+                                                    <div class="source-menu" role="menu">
+                                                        <button
+                                                            type="button"
+                                                            role="menuitem"
+                                                            onclick={() => {
+                                                                sourceMenuId = null
+                                                                startRename(info)
+                                                            }}>
+                                                            Rename
+                                                        </button>
+                                                        {#if site}
+                                                            <button
+                                                                type="button"
+                                                                role="menuitem"
+                                                                onclick={() => {
+                                                                    sourceMenuId = null
+                                                                    openSourceSite(site)
+                                                                }}>
+                                                                Open site ↗
+                                                            </button>
+                                                        {/if}
+                                                        {#if count > 0}
+                                                            <button
+                                                                type="button"
+                                                                role="menuitem"
+                                                                onclick={() => showSourceTitles(info.id)}>
+                                                                Show its titles
+                                                            </button>
+                                                        {/if}
+                                                        {#if added}
+                                                            <button
+                                                                type="button"
+                                                                role="menuitem"
+                                                                onclick={() => void findTitlesHere(info.id)}>
+                                                                Find my titles here
+                                                            </button>
+                                                        {/if}
+                                                        <button
+                                                            type="button"
+                                                            role="menuitem"
+                                                            disabled={index === 0}
+                                                            onclick={() => {
+                                                                sourceMenuId = null
+                                                                void moveSourceBy(info, -1)
+                                                            }}>
+                                                            Move up
+                                                        </button>
+                                                        <button
+                                                            type="button"
+                                                            role="menuitem"
+                                                            disabled={index === orderedSourceInfos.length - 1}
+                                                            onclick={() => {
+                                                                sourceMenuId = null
+                                                                void moveSourceBy(info, 1)
+                                                            }}>
+                                                            Move down
+                                                        </button>
+                                                        {#if added}
+                                                            <button
+                                                                type="button"
+                                                                role="menuitem"
+                                                                class="source-menu-danger"
+                                                                disabled={removingSourceId === added.id}
+                                                                onclick={() => {
+                                                                    sourceMenuId = null
+                                                                    void removeAddedSource(added)
+                                                                }}>
+                                                                Remove site
+                                                            </button>
+                                                        {/if}
+                                                    </div>
+                                                {/if}
+                                            </div>
+                                        </li>
+                                    {/each}
+                                </ol>
+                            {/if}
+                            {#if searchCapableSources.length > 0}
+                                <p class="muted sources-search-all">
+                                    Title search covers {searchEnabledCount} of {searchCapableSources.length} sources.
+                                    <button type="button" class="link-btn" onclick={() => void enableAllSearch()}
+                                        >Turn all on</button>
+                                    ·
+                                    <button type="button" class="link-btn" onclick={() => void disableAllSearch()}
+                                        >Turn all off</button>
+                                </p>
+                            {/if}
+
+                            {#if unusedSources.length > 0}
+                                <details class="sources-more">
+                                    <summary>More sources you can browse ({unusedSources.length})</summary>
+                                    <p class="muted sources-more-hint">
+                                        Open one to look around. It joins your list once you track a title from it.
+                                    </p>
+                                    <div class="sources-more-grid">
+                                        {#each unusedSources as src (src.id)}
+                                            {@const ping = pingState.get(src.id)}
+                                            {@const searchOn = !searchDisabledSet.has(src.id)}
+                                            <div class="sources-more-item">
+                                                <span
+                                                    class="status-dot"
+                                                    class:alive={ping === "live"}
+                                                    class:gated={ping === "gated"}
+                                                    class:dead={ping === "dead"}
+                                                    title={sourceHealthLabel(ping)}></span>
+                                                <span class="sources-more-name">{src.label}</span>
+                                                <button
+                                                    type="button"
+                                                    class="adapter-open"
+                                                    onclick={() => openSourceSite(src)}
+                                                    title={`Open ${src.label}`}>
+                                                    Open ↗
+                                                </button>
+                                                {#if src.canSearch}
+                                                    <button
+                                                        type="button"
+                                                        role="switch"
+                                                        class="search-toggle search-toggle-compact"
+                                                        class:on={searchOn}
+                                                        aria-checked={searchOn}
+                                                        aria-label={`Search ${src.label}`}
+                                                        onclick={() => void toggleSourceSearch(src)}>
+                                                        <span class="search-toggle-track"
+                                                            ><span class="search-toggle-thumb"></span></span>
+                                                    </button>
+                                                {/if}
+                                            </div>
+                                        {/each}
+                                    </div>
+                                </details>
+                            {/if}
+                            <p class="muted sources-legend">
+                                <span><span class="status-dot alive"></span> Reachable</span>
+                                <span><span class="status-dot gated"></span> Bot check, loads in a tab</span>
+                                <span><span class="status-dot dead"></span> Not reachable</span>
+                                <span><span class="status-dot"></span> Not checked yet, or no address to check</span>
+                            </p>
+                        </div>
+                    {/if}
+                </div>
+            </div>
         {:else if activeSection === "Data"}
             <h1>Import & Export</h1>
             <div class="data-list">
