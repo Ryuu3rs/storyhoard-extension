@@ -91,8 +91,14 @@ vi.stubGlobal("browser", {
 const { addSourceFromTab, deriveSeedListOnVisit, detectSource } = await import("./add-source")
 const { checkUpdates } = await import("./updates-sources")
 const { beginUserSourcesInit } = await import("../background/user-sources-ready")
-const { findUpgradeableSeed, isTrackingOnlySource, registerProfile, resyncStoredArchProfiles, updateModeOf } =
-    await import("../arch-sources")
+const {
+    findUpgradeableSeed,
+    isTrackingOnlySource,
+    listReadFailures,
+    registerProfile,
+    resyncStoredArchProfiles,
+    updateModeOf
+} = await import("../arch-sources")
 
 const readerSignals: CaptureSignals = {
     url: CHAPTER_URL,
@@ -588,5 +594,54 @@ describe("the toolbar popup's upgrade uses the same path", () => {
         expect(result).toMatchObject({ ok: false, reason: "unverified" })
         expect((await db.archProfiles.get(SEED_ID))?.derivedList).toBeUndefined()
         expect(isTrackingOnlySource(SEED_ID)).toBe(true)
+    })
+})
+
+describe("a visit re-reads a site the user added that was saved as on-visit", () => {
+    function onVisitSite(): SiteProfile {
+        const parsed = parseProfile({
+            ...seedProfile(),
+            id: HOST,
+            name: "Visit Reader",
+            domains: [HOST],
+            origins: [`https://${HOST}/*`],
+            capabilities: ["manga", "chapters"],
+            list: { itemPattern: '<a href="(?<chapterUrl>/series/{slug}/chapter-(?<chapterNumber>\\d+))">' },
+            listSource: "on-visit"
+        })
+        if (!parsed.ok) throw new Error(`fixture profile must parse: ${parsed.error}`)
+        return parsed.profile
+    }
+    async function installSite(): Promise<void> {
+        const profile = onVisitSite()
+        await putArchProfile(HOST, profile, "user")
+        expect(registerProfile(profile)).toBe(true)
+        expect(isTrackingOnlySource(HOST)).toBe(true)
+    }
+    afterEach(() => {
+        sourceRegistry.unregister(HOST)
+    })
+
+    it("checks it in the background again once its list can be read", async () => {
+        await installSite()
+
+        await deriveSeedListOnVisit(7, CHAPTER_URL)
+
+        const row = await db.archProfiles.get(HOST)
+        expect(row?.origin).toBe("user")
+        expect((row?.profile as SiteProfile).listSource).toBeUndefined()
+        expect(isTrackingOnlySource(HOST)).toBe(false)
+        expect(updateModeOf(HOST)).toBe("auto")
+    })
+
+    it("keeps it on-visit and records why when the list still can't be read", async () => {
+        await installSite()
+        titlePage = "<html><head><title>Demo Title</title></head><body>No list</body></html>"
+        fetchChapterHtmlViaTabMock.mockResolvedValue(titlePage)
+
+        await deriveSeedListOnVisit(7, CHAPTER_URL)
+
+        expect(isTrackingOnlySource(HOST)).toBe(true)
+        expect((await listReadFailures())[HOST]?.message).toMatch(/no chapter list/i)
     })
 })

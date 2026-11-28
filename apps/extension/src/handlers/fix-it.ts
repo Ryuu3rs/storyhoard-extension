@@ -2,7 +2,13 @@ import { stripSlugHash } from "@amr/source-engine"
 import { browser } from "wxt/browser"
 import type { HandlerMap } from "../background/handler-types"
 import { isSlugLikeTitle, refreshExternalMangaMetadata } from "../background/capture"
-import { isProfileSource, lacksSiteAccess, registerStoredArchProfiles, storedRowAccessPatterns } from "../arch-sources"
+import {
+    isProfileSource,
+    lacksSiteAccess,
+    listReadFailures,
+    registerStoredArchProfiles,
+    storedRowAccessPatterns
+} from "../arch-sources"
 import { db, isSiteWideUrl, type LibraryManga } from "../database"
 import { buildAdoptRequest } from "../find-source"
 import { isHostnameTitle } from "../fix-it-groups"
@@ -100,7 +106,10 @@ export const fixItHandlers: HandlerMap = {
         const names = library
             .filter(manga => hasPlaceholderName(manga) && !isLegacySiteStub(manga))
             .map(manga => ({ mangaId: manga.id, title: manga.title }))
-        return { sites, names, stubs }
+        const listTries = Object.entries(await listReadFailures().catch(() => ({})))
+            .filter(([, failure]) => typeof failure?.message === "string")
+            .map(([sourceId, failure]) => ({ sourceId, message: failure.message }))
+        return { sites, names, stubs, listTries }
     },
 
     // Called after the page got the host grant: the stored profile registers again and its titles check.

@@ -210,6 +210,25 @@ describe("fixit:overview", () => {
         expect(result.names.map(n => n.mangaId)).toEqual(["host"])
     })
 
+    it("says why a tracking-only site's list could not be read on the last visit", async () => {
+        const stored = {
+            listReadFailures: {
+                "visit-reader.example": { message: "Found this title's page but no chapter list", at: 5 }
+            }
+        }
+        vi.stubGlobal("browser", {
+            storage: { local: { get: vi.fn(async (key: string) => ({ [key]: stored[key as "listReadFailures"] })) } }
+        })
+        try {
+            const result = (await overview([])) as { listTries?: Array<{ sourceId: string; message: string }> }
+            expect(result.listTries).toEqual([
+                { sourceId: "visit-reader.example", message: "Found this title's page but no chapter list" }
+            ])
+        } finally {
+            vi.unstubAllGlobals()
+        }
+    })
+
     it("never hands the page a restored row's host patterns outside its own validated scope", async () => {
         await restoreCraftedBackup()
         expect(await db.archProfiles.get(craftedProfile.id)).toBeDefined()

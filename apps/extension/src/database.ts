@@ -678,6 +678,22 @@ export async function storeDerivedSeedList(
     })
 }
 
+// Replace a user-added site's profile with the one a re-read of its list produced, holding back each title's
+// first list from counting as new chapters, in the same transaction as the check that the row is unchanged.
+export async function storeReprobedSiteProfile(
+    id: string,
+    profile: unknown,
+    isUnchanged: (row: StoredArchProfile) => boolean
+): Promise<boolean> {
+    return db.transaction("rw", db.archProfiles, db.manga, async () => {
+        const row = await db.archProfiles.get(id)
+        if (!row || !isUnchanged(row)) return false
+        await db.archProfiles.put({ ...row, profile })
+        await db.manga.where("sourceId").equals(id).modify({ listBaselinePending: true })
+        return true
+    })
+}
+
 export async function listArchProfiles(): Promise<unknown[]> {
     return (await db.archProfiles.toArray()).map(row => row.profile)
 }
