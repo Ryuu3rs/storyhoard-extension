@@ -484,7 +484,8 @@ export const runtimeRequestSchema = z.discriminatedUnion("type", [
         type: z.literal("import:reader"),
         format: z.string().min(1),
         dataB64: z.string().min(1),
-        preview: z.boolean().optional()
+        preview: z.boolean().optional(),
+        raiseProgress: z.boolean().optional()
     }),
     z.object({
         type: z.literal("import:resolve")

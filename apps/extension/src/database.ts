@@ -9,6 +9,7 @@ import { isPublicCoverUrl } from "./background/covers"
 import { chapterNumberInPath } from "./chapter-number-in-address"
 import { holdPromotion } from "./promotion-lock"
 import { sanitizePageText } from "./page-text"
+import { matchReadChapterId } from "./reconcile-match"
 import { isDistinctiveName } from "./search-view"
 import { isStillSample } from "./sample-rows"
 import { sanitizeSourceName, type SourcePref } from "./source-labels"
@@ -1776,74 +1777,267 @@ export async function updateManga(mangaId: string, patch: Partial<LibraryManga>)
 // both import. When a candidate carries an anilistId but the colliding existing entry has
 // none, the id is backfilled onto that entry rather than dropped. Runs in one transaction
 // so the existence check and the writes can't interleave with a concurrent import.
-export async function addImportedManga(candidates: LibraryManga[]): Promise<{ imported: number; skipped: number }> {
-    return db.transaction("rw", db.manga, async () => {
+export type ImportGroup = "new" | "progress" | "updated" | "unchanged" | "possible" | "invalid"
+
+export type ImportPlanRow = {
+    title: string
+    group: ImportGroup
+    from?: number
+    to?: number
+}
+
+export type ImportPlan = {
+    rows: ImportPlanRow[]
+    counts: Record<ImportGroup, number>
+}
+
+export type ImportMergeOptions = {
+    // Compute the plan without writing anything (the import preview).
+    dryRun?: boolean
+    // A match in the library takes the file's categories, notes and empty-field fills.
+    mergeMatches?: boolean
+    // A match also takes the file's read progress when the file is ahead. Never lowers.
+    raiseProgress?: boolean
+}
+
+const finitePositive = (n: number | undefined): n is number => typeof n === "number" && Number.isFinite(n) && n > 0
+
+// Rows of one file that land on the same id collapse into one, keeping the furthest progress, so a
+// title listed twice never imports as two rows or loses the further read.
+function collapseImportBatch(candidates: LibraryManga[]): LibraryManga[] {
+    const byId = new Map<string, LibraryManga>()
+    for (const c of candidates) {
+        const prev = byId.get(c.id)
+        if (!prev) {
+            byId.set(c.id, c)
+            continue
+        }
+        const further = (c.lastReadChapterNumber ?? -1) > (prev.lastReadChapterNumber ?? -1) ? c : prev
+        const categories = [...new Set([...(prev.categories ?? []), ...(c.categories ?? [])])]
+        byId.set(c.id, {
+            ...further,
+            ...(categories.length > 0 ? { categories } : {})
+        })
+    }
+    return [...byId.values()]
+}
+
+// What an import changes on a title already in the library: categories union, notes appended,
+// empty cover/genres/status filled, and (when asked) read progress moved up. Existing values
+// always win otherwise, so an import never reverts a relink or a later read.
+function importPatch(
+    existing: LibraryManga,
+    candidate: LibraryManga,
+    raiseProgress: boolean
+): { patch: Partial<LibraryManga>; progress?: { from?: number; to: number } } {
+    const patch: Partial<LibraryManga> = {}
+    const categories = [...new Set([...(existing.categories ?? []), ...(candidate.categories ?? [])])]
+    if (categories.length > (existing.categories?.length ?? 0)) patch.categories = categories
+    const note = candidate.notes?.trim()
+    if (note && !(existing.notes ?? "").includes(note)) {
+        patch.notes = existing.notes ? `${existing.notes}\n\n${note}` : note
+    }
+    if (existing.coverUrl === undefined && candidate.coverUrl !== undefined) patch.coverUrl = candidate.coverUrl
+    if (existing.genres === undefined && candidate.genres !== undefined) patch.genres = candidate.genres
+    if (existing.status === "unknown" && candidate.status !== "unknown") patch.status = candidate.status
+    const hasRead = existing.lastReadChapterNumber !== undefined
+    if (
+        existing.readingStatus === undefined &&
+        candidate.readingStatus !== undefined &&
+        !(candidate.readingStatus === "planning" && hasRead)
+    ) {
+        // No readingStatusUpdatedAt: a status out of an old file is not a change made now, so status
+        // sync falls back to lastReadAt and a newer AniList status still wins.
+        patch.readingStatus = candidate.readingStatus
+    }
+    const to = candidate.lastReadChapterNumber
+    const from = existing.lastReadChapterNumber
+    if (raiseProgress && finitePositive(to) && (from === undefined || !Number.isFinite(from) || to > from)) {
+        patch.lastReadChapterNumber = to
+        if (existing.latestChapterNumber === undefined || existing.latestChapterNumber < to) {
+            patch.latestChapterNumber = to
+        }
+        const at = maxDefined(existing.lastReadAt, candidate.lastReadAt)
+        if (at !== undefined) patch.lastReadAt = at
+        return { patch, progress: { ...(from !== undefined ? { from } : {}), to } }
+    }
+    return { patch }
+}
+
+// Both rows carry an AniList id or a Work id and they differ: two works that share a name.
+function differentWork(a: LibraryManga, b: LibraryManga): boolean {
+    return (
+        (a.anilistId !== undefined && b.anilistId !== undefined && a.anilistId !== b.anilistId) ||
+        (a.workId !== undefined && b.workId !== undefined && a.workId !== b.workId)
+    )
+}
+
+// Merge a later copy of a title from the same file into the row about to be written.
+function foldIntoPending(pending: LibraryManga, copy: LibraryManga): void {
+    const read = copy.lastReadChapterNumber
+    if (finitePositive(read) && (pending.lastReadChapterNumber === undefined || read > pending.lastReadChapterNumber)) {
+        pending.lastReadChapterNumber = read
+        pending.latestChapterNumber = Math.max(pending.latestChapterNumber ?? 0, read)
+        if (copy.lastReadAt !== undefined)
+            pending.lastReadAt = maxDefined(pending.lastReadAt, copy.lastReadAt) as number
+    }
+    const categories = [...new Set([...(pending.categories ?? []), ...(copy.categories ?? [])])]
+    if (categories.length > 0) pending.categories = categories
+    if (pending.anilistId === undefined && copy.anilistId !== undefined) pending.anilistId = copy.anilistId
+    if (pending.coverUrl === undefined && copy.coverUrl !== undefined) pending.coverUrl = copy.coverUrl
+}
+
+// Plan an import against the live library and, unless dryRun, write it. The preview and the real
+// import run this same code, so what the preview shows is what the import does. Matching: row id,
+// anilistId or workId first, then a distinctive normalized title. A short shared name ("86") is too
+// weak to call the same work, so it is reported as a possible match and left alone.
+export async function mergeImportedManga(
+    candidates: LibraryManga[],
+    options: ImportMergeOptions = {}
+): Promise<ImportPlan> {
+    const { dryRun = false, mergeMatches = false, raiseProgress = false } = options
+    return db.transaction("rw", [db.manga, db.chapters], async () => {
         const all = await db.manga.toArray()
-        const existingIds = new Set(all.map(m => m.id))
+        const byId = new Map(all.map(m => [m.id, m]))
         // A lab sample is not the user's title: it never stands in for one they import, so the import gets its
         // own row and the update cleanup can drop the sample without taking the user's work with it.
         const existing = all.filter(m => !isStillSample(m))
-        const existingAnilistIds = new Set(
-            existing.map(m => m.anilistId).filter((id): id is number => id !== undefined)
-        )
-        const existingWorkIds = new Set(existing.flatMap(m => (m.workId ? [m.workId] : [])))
-        const existingByTitle = new Map<string, LibraryManga>()
+        const byAnilist = new Map<number, LibraryManga>()
+        const byWork = new Map<string, LibraryManga>()
+        const byTitle = new Map<string, LibraryManga>()
         for (const m of existing) {
+            if (m.anilistId !== undefined && !byAnilist.has(m.anilistId)) byAnilist.set(m.anilistId, m)
+            if (m.workId && !byWork.has(m.workId)) byWork.set(m.workId, m)
             const key = normalizeTitle(m.title)
-            if (!existingByTitle.has(key)) existingByTitle.set(key, m)
+            if (!byTitle.has(key)) byTitle.set(key, m)
         }
         const batchAnilistIds = new Set<number>()
         const batchWorkIds = new Set<string>()
-        const batchIds = new Set<string>()
+        const batchByTitle = new Map<string, LibraryManga>()
         const toWrite: LibraryManga[] = []
-        const backfills: Array<{ id: string; anilistId: number }> = []
-        let skipped = 0
-        for (const raw of candidates) {
+        const patches = new Map<string, Partial<LibraryManga>>()
+        const rows: ImportPlanRow[] = []
+        const now = Date.now()
+
+        const applyMatch = (match: LibraryManga, candidate: LibraryManga) => {
+            if (!mergeMatches) {
+                rows.push({ title: candidate.title, group: "unchanged" })
+                return
+            }
+            const { patch, progress } = importPatch(
+                { ...match, ...patches.get(match.id) } as LibraryManga,
+                candidate,
+                raiseProgress
+            )
+            if (Object.keys(patch).length === 0) {
+                rows.push({ title: candidate.title, group: "unchanged" })
+                return
+            }
+            patches.set(match.id, { ...patches.get(match.id), ...patch })
+            rows.push(
+                progress
+                    ? { title: candidate.title, group: "progress", ...progress }
+                    : { title: candidate.title, group: "updated" }
+            )
+        }
+
+        for (const raw of collapseImportBatch(candidates)) {
             // Every row written here must also pass the restore schema, or a later backup and
             // restore silently drops it.
             const candidate = sanitizeMangaRow(raw) as LibraryManga
             if (!libraryMangaSchema.safeParse(candidate).success) {
-                skipped++
+                rows.push({ title: String(raw.title ?? ""), group: "invalid" })
                 continue
             }
-            const anilistDuplicate =
-                candidate.anilistId !== undefined &&
-                (existingAnilistIds.has(candidate.anilistId) || batchAnilistIds.has(candidate.anilistId))
-            const workDuplicate =
-                candidate.workId !== undefined &&
-                (existingWorkIds.has(candidate.workId) || batchWorkIds.has(candidate.workId))
-            const idDuplicate = existingIds.has(candidate.id) || batchIds.has(candidate.id)
-            if (anilistDuplicate || workDuplicate || idDuplicate) {
-                skipped++
+            if (
+                (candidate.anilistId !== undefined && batchAnilistIds.has(candidate.anilistId)) ||
+                (candidate.workId !== undefined && batchWorkIds.has(candidate.workId))
+            ) {
+                rows.push({ title: candidate.title, group: "unchanged" })
                 continue
             }
-            const titleMatch = existingByTitle.get(normalizeTitle(candidate.title))
+            const strong =
+                byId.get(candidate.id) ??
+                (candidate.anilistId !== undefined ? byAnilist.get(candidate.anilistId) : undefined) ??
+                (candidate.workId !== undefined ? byWork.get(candidate.workId) : undefined)
+            if (strong) {
+                applyMatch(strong, candidate)
+                continue
+            }
+            const titleKey = normalizeTitle(candidate.title)
+            const titleMatch = byTitle.get(titleKey)
             if (titleMatch) {
-                // A short shared name ("86") is too weak to say the existing row is this AniList work.
-                if (
-                    candidate.anilistId !== undefined &&
-                    titleMatch.anilistId === undefined &&
-                    isDistinctiveName(candidate.title)
-                ) {
-                    backfills.push({ id: titleMatch.id, anilistId: candidate.anilistId })
-                    existingAnilistIds.add(candidate.anilistId)
+                // A short shared name, or the same name on two different AniList works / Works, is not
+                // enough to call it the same title.
+                if (!isDistinctiveName(candidate.title) || differentWork(titleMatch, candidate)) {
+                    rows.push({ title: candidate.title, group: "possible" })
+                    continue
                 }
-                skipped++
+                if (candidate.anilistId !== undefined && titleMatch.anilistId === undefined) {
+                    patches.set(titleMatch.id, {
+                        ...patches.get(titleMatch.id),
+                        anilistId: candidate.anilistId
+                    })
+                    byAnilist.set(candidate.anilistId, titleMatch)
+                }
+                applyMatch(titleMatch, candidate)
+                continue
+            }
+            // The same title twice in one file under different ids (one copy tracked, one not) is one
+            // title: fold the later copy into the pending row instead of writing two.
+            const pending = batchByTitle.get(titleKey)
+            // Two different works that share a name in one file (a manga and its novel) both import.
+            if (pending && isDistinctiveName(candidate.title) && !differentWork(pending, candidate)) {
+                foldIntoPending(pending, candidate)
+                if (pending.anilistId !== undefined) batchAnilistIds.add(pending.anilistId)
+                rows.push({ title: candidate.title, group: "unchanged" })
                 continue
             }
             toWrite.push(candidate)
+            if (!batchByTitle.has(titleKey)) batchByTitle.set(titleKey, candidate)
+            rows.push({ title: candidate.title, group: "new" })
             if (candidate.anilistId !== undefined) batchAnilistIds.add(candidate.anilistId)
             if (candidate.workId !== undefined) batchWorkIds.add(candidate.workId)
-            batchIds.add(candidate.id)
         }
-        for (const backfill of backfills) {
-            await db.manga.update(backfill.id, { anilistId: backfill.anilistId } as Partial<LibraryManga>)
+
+        const counts: Record<ImportGroup, number> = {
+            new: 0,
+            progress: 0,
+            updated: 0,
+            unchanged: 0,
+            possible: 0,
+            invalid: 0
+        }
+        for (const row of rows) counts[row.group]++
+        if (dryRun) return { rows, counts }
+
+        for (const [id, patch] of patches) {
+            const update: Partial<LibraryManga> = { ...patch }
+            // The read number and its chapter id move together: point the id at the furthest cached
+            // chapter at or below the new number, or clear it so no stale id outlives the number.
+            if (patch.lastReadChapterNumber !== undefined) {
+                const chapters = await db.chapters.where("mangaId").equals(id).toArray()
+                ;(update as Record<string, unknown>).lastReadChapterId = matchReadChapterId(
+                    chapters,
+                    patch.lastReadChapterNumber
+                )
+            }
+            if (patch.lastReadChapterNumber !== undefined || patch.categories || patch.notes || patch.readingStatus) {
+                update.updatedAt = now
+            }
+            await db.manga.update(id, update)
         }
         if (toWrite.length > 0) await db.manga.bulkPut(toWrite)
-        return { imported: toWrite.length, skipped }
+        return { rows, counts }
     })
 }
 
+// Additive import used by single-title adds and the AniList list import: new rows only, an existing
+// match is left as it is (apart from an anilistId backfill on a distinctive title).
+export async function addImportedManga(candidates: LibraryManga[]): Promise<{ imported: number; skipped: number }> {
+    const { counts } = await mergeImportedManga(candidates)
+    return { imported: counts.new, skipped: candidates.length - counts.new }
+}
 // Thin wrapper so handlers never call db.chapters.bulkPut directly.
 export async function putChapters(chapters: ChapterRecord[]): Promise<void> {
     if (chapters.length === 0) return
