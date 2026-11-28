@@ -24,6 +24,7 @@ import {
     type LibraryManga
 } from "../database"
 import { diag } from "../diag-log"
+import { isHostnameTitle } from "../fix-it-groups"
 import { isProfileSource } from "../arch-sources"
 import { findSource, resolveChapterUrl, resolveCoverFor, resolveMangaMetadata } from "../sources"
 import { getSettings } from "../settings"
@@ -437,7 +438,7 @@ export function isSlugLikeTitle(title: string): boolean {
 // metadata recovery fires for it. Case and separators are ignored, nothing else: "The Hero's Return" is a
 // real name for the-hero-s-return, and "Kaiju No. 8" one for kaiju-no-8.
 export function isPlaceholderTitle(title: string, sourceMangaId: string): boolean {
-    if (isSlugLikeTitle(title)) return true
+    if (isSlugLikeTitle(title) || isHostnameTitle(title) || title.trim() === "Untitled") return true
     const loose = (value: string): string =>
         value
             .toLocaleLowerCase("en")

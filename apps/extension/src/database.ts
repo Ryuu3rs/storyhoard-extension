@@ -2607,7 +2607,12 @@ export async function trackExternalChapter(input: {
                 if (!input.mangaInfo && !slug) {
                     return { tracked: false, title: "", chapterNumber: null, mangaId: "", created: false }
                 }
-                const title = sanitizePageText(humanizeSlug(placeholderSlug(u, slug))) || u.hostname
+                const title =
+                    sanitizePageText(humanizeSlug(placeholderSlug(u, slug))) ||
+                    sanitizePageText(humanizeSlug(input.mangaInfo?.sourceMangaId ?? "")) ||
+                    input.mangaInfo?.sourceMangaId ||
+                    slug ||
+                    "Untitled"
                 const mangaId = input.mangaInfo
                     ? `${input.sourceId}:manga:${input.mangaInfo.sourceMangaId}`
                     : `${input.sourceId}:manga:${slug}`

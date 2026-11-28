@@ -46,6 +46,7 @@
     const allGroups = $derived(groupUpdateProblems(status))
     let siteInfo = $state<Map<string, SiteInfo>>(new Map())
     let allNames = $state<Array<{ mangaId: string; title: string }>>([])
+    let allStubs = $state<Array<{ mangaId: string; title: string; sourceId: string }>>([])
 
     // A row the user closed stays hidden while the same problem is reported for that title. A different
     // problem, or the same one after it went away, has no key here and shows again.
@@ -56,6 +57,7 @@
     let menuFor = $state<string | null>(null)
     const rowKey = (title: FixTitle) => `${title.mangaId}|${title.detail}`
     const nameKey = (mangaId: string) => `${mangaId}|name`
+    const stubKey = (mangaId: string) => `${mangaId}|stub`
     const visitKey = (origin: string) => `visit|${origin}`
     const shownRow = (key: string) => showHidden || !hidden[key]
 
@@ -79,7 +81,8 @@
             ...allGroups.sites.flatMap(site => site.titles.map(rowKey)),
             ...allGroups.visit.map(row => visitKey(row.origin)),
             ...[...allGroups.lost, ...allGroups.retry, ...allGroups.other].map(rowKey),
-            ...allNames.map(name => nameKey(name.mangaId))
+            ...allNames.map(name => nameKey(name.mangaId)),
+            ...allStubs.map(stub => stubKey(stub.mangaId))
         ])
     )
     const hiddenCount = $derived(Object.keys(hidden).filter(key => currentKeys.has(key)).length)
@@ -87,7 +90,8 @@
     // The name rows are only known once the overview has answered; until then a hidden name row can't be told
     // apart from one whose problem is gone, so it is kept.
     let namesLoaded = false
-    const stillReported = (key: string) => currentKeys.has(key) || (!namesLoaded && key.endsWith("|name"))
+    const stillReported = (key: string) =>
+        currentKeys.has(key) || (!namesLoaded && (key.endsWith("|name") || key.endsWith("|stub")))
 
     function saveHidden(next: Record<string, true>) {
         if (!hiddenLoaded) {
@@ -117,16 +121,22 @@
         saveHidden({})
     }
 
+    const stubIds = $derived(new Set(allStubs.map(stub => stub.mangaId)))
     const groups = $derived({
         sites: allGroups.sites
             .map(site => ({ ...site, titles: site.titles.filter(title => shownRow(rowKey(title))) }))
             .filter(site => site.titles.length > 0),
         visit: allGroups.visit.filter(row => shownRow(visitKey(row.origin))),
-        lost: allGroups.lost.filter(title => shownRow(rowKey(title))),
+        lost: allGroups.lost.filter(title => shownRow(rowKey(title)) && !stubIds.has(title.mangaId)),
         retry: allGroups.retry.filter(title => shownRow(rowKey(title))),
         other: allGroups.other.filter(title => shownRow(rowKey(title)))
     })
     const names = $derived(allNames.filter(name => shownRow(nameKey(name.mangaId))))
+    const stubs = $derived(
+        allStubs
+            .filter(stub => shownRow(stubKey(stub.mangaId)))
+            .map(stub => ({ ...stub, detail: "Pick the series it belongs to" }))
+    )
 
     function displayName(title: { mangaId: string; title: string }): string {
         return (titleOf(title.mangaId) ?? title.title ?? "").trim()
@@ -140,13 +150,18 @@
 
     $effect(() => {
         const sourceIds = allGroups.sites.map(site => site.sourceId)
-        void sendRuntimeMessage<{ sites: SiteInfo[]; names: Array<{ mangaId: string; title: string }> }>({
+        void sendRuntimeMessage<{
+            sites: SiteInfo[]
+            names: Array<{ mangaId: string; title: string }>
+            stubs?: Array<{ mangaId: string; title: string; sourceId: string }>
+        }>({
             type: "fixit:overview",
             sourceIds
         })
             .then(result => {
                 siteInfo = new Map(result.sites.map(site => [site.sourceId, site]))
                 allNames = result.names
+                allStubs = result.stubs ?? []
                 namesLoaded = true
             })
             .catch(() => undefined)
@@ -172,14 +187,15 @@
             ([id, n]) => `${sourceName(id)}: the chapter list stops short for ${n} title${n === 1 ? "" : "s"}.`
         )
     ])
-    const nothingToFix = $derived(!hasFixItWork(groups) && names.length === 0)
+    const nothingToFix = $derived(!hasFixItWork(groups) && names.length === 0 && stubs.length === 0)
     const problemCount = $derived(
         sitesTitleCount +
             groups.visit.reduce((n, row) => n + row.count, 0) +
             groups.lost.length +
             groups.retry.length +
             groups.other.length +
-            names.length
+            names.length +
+            stubs.length
     )
 
     function plural(n: number, word: string): string {
@@ -362,7 +378,8 @@
     {@const shown = expanded[key] ? titles : titles.slice(0, LIST_PREVIEW)}
     {#each shown as title (title.mangaId)}
         {@const name = displayName(title)}
-        {@const hideKey = key === "names" ? nameKey(title.mangaId) : rowKey(title)}
+        {@const hideKey =
+            key === "names" ? nameKey(title.mangaId) : key === "stubs" ? stubKey(title.mangaId) : rowKey(title)}
         {@const menuKey = `${key}:${title.mangaId}`}
         <div class="fixit-row" class:fixit-row-hidden={!!hidden[hideKey]}>
             <button type="button" class="fixit-title" onclick={() => onOpenTitle(title.mangaId)}>
@@ -485,6 +502,9 @@
                     >{/if}
                 {#if names.length > 0}<button type="button" class="fixit-chip" onclick={() => scrollTo("fixit-names")}
                         ><b>{names.length}</b> missing {names.length === 1 ? "name" : "names"}</button
+                    >{/if}
+                {#if stubs.length > 0}<button type="button" class="fixit-chip" onclick={() => scrollTo("fixit-stubs")}
+                        ><b>{stubs.length}</b> saved under the site</button
                     >{/if}
             </div>
         {/if}
@@ -665,6 +685,19 @@
                     names.map(n => ({ ...n, sourceId: "", detail: "No name yet" })),
                     "names"
                 )}
+            </section>
+        {/if}
+
+        {#if stubs.length > 0}
+            <section class="fixit-card" id="fixit-stubs" data-fixit-stubs>
+                <div class="fixit-card-head">
+                    <h4>Saved under the site's name <span class="muted">· {plural(stubs.length, "title")}</span></h4>
+                </div>
+                <p class="muted fixit-help">
+                    An older version filed these under the site instead of a series, so they can't be checked. Open one
+                    and use another source to put it on its series, or remove it.
+                </p>
+                {@render titleRows(stubs, "stubs")}
             </section>
         {/if}
 
