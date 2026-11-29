@@ -56,8 +56,9 @@ describe("import:reader (mihon)", () => {
         const res = (await importHandlers["import:reader"]!(
             { type: "import:reader", format: "mihon", dataB64: backupB64(), preview: true },
             ctx
-        )) as { preview: boolean; total: number; withAniList: number; trackingOnly: number }
-        expect(res).toMatchObject({ preview: true, total: 2, withAniList: 1, trackingOnly: 1 })
+        )) as { preview: boolean; total: number; withAniList: number; counts: Record<string, number> }
+        expect(res).toMatchObject({ preview: true, total: 2, withAniList: 1 })
+        expect(res.counts).toMatchObject({ new: 2, unchanged: 0, invalid: 0 })
         expect(await db.manga.count()).toBe(0)
     })
 
@@ -66,8 +67,8 @@ describe("import:reader (mihon)", () => {
         const first = (await importHandlers["import:reader"]!(
             { type: "import:reader", format: "mihon", dataB64, preview: false },
             ctx
-        )) as { imported: number; skipped: number }
-        expect(first.imported).toBe(2)
+        )) as { counts: Record<string, number> }
+        expect(first.counts.new).toBe(2)
 
         const tracked = await db.manga.get("anilist:manga:222")
         expect(tracked?.title).toBe("Solo Leveling")
@@ -81,9 +82,9 @@ describe("import:reader (mihon)", () => {
         const second = (await importHandlers["import:reader"]!(
             { type: "import:reader", format: "mihon", dataB64, preview: false },
             ctx
-        )) as { imported: number; skipped: number }
-        expect(second.imported).toBe(0)
-        expect(second.skipped).toBe(2)
+        )) as { counts: Record<string, number> }
+        expect(second.counts.new).toBe(0)
+        expect(second.counts.unchanged).toBe(2)
         expect(await db.manga.count()).toBe(2)
     })
 

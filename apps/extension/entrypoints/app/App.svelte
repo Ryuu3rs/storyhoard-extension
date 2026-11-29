@@ -3468,7 +3468,28 @@
     }
 
     // --- Import from another reader (Mihon/Tachiyomi/...) ---
-    type ReaderImportPreview = { total: number; withAniList: number; trackingOnly: number; withProgress: number }
+    type ReaderImportGroup = "new" | "progress" | "updated" | "unchanged" | "possible" | "invalid"
+    type ReaderImportRow = { title: string; group: ReaderImportGroup; from?: number; to?: number }
+    type ReaderImportPreview = {
+        total: number
+        notInLibrary: number
+        withAniList: number
+        withProgress: number
+        counts: Record<ReaderImportGroup, number>
+        samples: Partial<Record<ReaderImportGroup, ReaderImportRow[]>>
+        snapshotId?: number
+    }
+    const READER_IMPORT_GROUPS: ReadonlyArray<{ group: ReaderImportGroup; label: string }> = [
+        { group: "new", label: "New to your library (tracked until you link a source)" },
+        { group: "progress", label: "Already in your library, progress moves up" },
+        { group: "updated", label: "Already in your library, gets categories or notes" },
+        { group: "unchanged", label: "Already in your library, nothing to change" },
+        { group: "possible", label: "Possible match with a short name, left alone" },
+        { group: "invalid", label: "Could not be read, skipped" }
+    ]
+    let readerImportRaiseProgress = $state(true)
+    let readerImportFile = $state<File | null>(null)
+    let readerImportUndoId = $state<number | null>(null)
     let readerImportFormat = $state<string>(IMPORT_FORMATS[0]?.id ?? "")
     let readerImportPreview = $state<ReaderImportPreview | null>(null)
     let readerImportB64 = $state<string | null>(null)
@@ -3490,6 +3511,8 @@
         readerImportPreview = null
         readerImportB64 = null
         readerImportMessage = ""
+        readerImportUndoId = null
+        readerImportFile = file
         readerImportWorking = true
         try {
             const dataB64 = await fileToBase64(file)
@@ -3497,10 +3520,14 @@
                 type: "import:reader",
                 format: readerImportFormat,
                 dataB64,
-                preview: true
+                preview: true,
+                raiseProgress: readerImportRaiseProgress
             })
             if (preview.total === 0) {
-                readerImportMessage = "No titles found in that file. Is it the right backup and format?"
+                readerImportMessage =
+                    preview.notInLibrary > 0
+                        ? `That backup only holds ${preview.notInLibrary} titles that were not in your library there, so there is nothing to import.`
+                        : "No titles found in that file. Is it the right backup and format?"
                 return
             }
             readerImportB64 = dataB64
@@ -3516,16 +3543,28 @@
         if (!readerImportB64) return
         readerImportWorking = true
         try {
-            const result = await sendRuntimeMessage<{ imported: number; skipped: number; total: number }>({
+            const result = await sendRuntimeMessage<ReaderImportPreview>({
                 type: "import:reader",
                 format: readerImportFormat,
                 dataB64: readerImportB64,
-                preview: false
+                preview: false,
+                raiseProgress: readerImportRaiseProgress
             })
             readerImportPreview = null
             readerImportB64 = null
+            readerImportFile = null
+            readerImportUndoId = result.snapshotId ?? null
             await load()
-            const importedMsg = `Imported ${result.imported} titles${result.skipped > 0 ? ` (${result.skipped} already in your library)` : ""}.`
+            const c = result.counts
+            const parts = [
+                `Added ${c.new} titles`,
+                ...(c.progress > 0 ? [`moved progress up on ${c.progress}`] : []),
+                ...(c.updated > 0 ? [`updated ${c.updated}`] : []),
+                ...(c.unchanged > 0 ? [`${c.unchanged} already up to date`] : []),
+                ...(c.possible > 0 ? [`${c.possible} possible matches left alone`] : []),
+                ...(c.invalid > 0 ? [`${c.invalid} could not be read`] : [])
+            ]
+            const importedMsg = `${parts.join(", ")}.`
             readerImportMessage = importedMsg
             // High-intent moment (they just brought a whole library across) - nudge a free account
             // for automatic cloud backup, same as a normal import.
@@ -3537,13 +3576,16 @@
             // the titles are already tracked either way. Refresh + note how many linked.
             void (async () => {
                 try {
-                    const auto = await sendRuntimeMessage<{ scanned: number; resolved: number }>({
+                    const auto = await sendRuntimeMessage<{ scanned: number; resolved: number; remaining: number }>({
                         type: "import:resolve"
                     })
-                    if (auto.resolved > 0) {
-                        await load()
-                        readerImportMessage = `${importedMsg} Auto-linked ${auto.resolved} to a live source.`
-                    }
+                    if (auto.resolved > 0) await load()
+                    const linked = auto.resolved > 0 ? ` Linked ${auto.resolved} to one of your sources.` : ""
+                    const left =
+                        auto.remaining > 0
+                            ? ` ${auto.remaining} titles still need a source: use Find source on each, or open one on a site you read it on.`
+                            : ""
+                    if (linked || left) readerImportMessage = `${importedMsg}${linked}${left}`
                 } catch {
                     // leave the plain imported message; the titles are still tracked
                 }
@@ -3558,7 +3600,21 @@
     function cancelReaderImport() {
         readerImportPreview = null
         readerImportB64 = null
+        readerImportFile = null
         readerImportMessage = ""
+    }
+
+    async function undoReaderImport() {
+        if (readerImportUndoId === null) return
+        if (await restoreBackupById(readerImportUndoId)) {
+            readerImportUndoId = null
+            readerImportMessage = "Import undone. Your library is back to how it was before."
+        }
+    }
+
+    function setReaderImportRaiseProgress(on: boolean) {
+        readerImportRaiseProgress = on
+        if (readerImportFile && readerImportPreview) void previewReaderImport(readerImportFile)
     }
 
     function cancelImport() {
@@ -8218,9 +8274,10 @@
                     <div>
                         <p class="row-label">Import from another reader</p>
                         <p class="muted">
-                            Bring a library across from Mihon, Tachiyomi (SY, J2K, Aniyomi, Neko) or Mangayomi. Titles,
-                            read progress, categories and AniList links import; a title whose source isn't supported
-                            here comes in as tracking-only. This only adds to your library, it never wipes it.
+                            Bring a library across from Mihon, Tachiyomi (SY, J2K, Aniyomi, Neko, older .json backups)
+                            or Mangayomi. Titles, read progress, categories and AniList links come across; each new
+                            title is tracked until it is linked to one of your sources. You see what will change before
+                            anything is written, and a restore point is saved first so you can undo it.
                         </p>
                     </div>
                     <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">
@@ -8244,24 +8301,63 @@
                         {#if readerImportWorking && !readerImportPreview}<span class="muted">Reading…</span>{/if}
                     </div>
                     {#if readerImportPreview}
-                        <div style="display:flex;flex-direction:column;gap:8px;width:100%">
+                        <div
+                            class="reader-import-preview"
+                            style="display:flex;flex-direction:column;gap:8px;width:100%">
                             <p class="muted">
-                                {readerImportPreview.total} titles found: {readerImportPreview.withAniList} with an AniList
-                                link, {readerImportPreview.trackingOnly} tracking-only, {readerImportPreview.withProgress}
-                                with read progress.
+                                {readerImportPreview.total} titles in this file, {readerImportPreview.withProgress} with read
+                                progress, {readerImportPreview.withAniList} with an AniList link.
+                                {#if readerImportPreview.notInLibrary > 0}
+                                    {readerImportPreview.notInLibrary} were not in your library there and are left out.
+                                {/if}
                             </p>
+                            <label style="display:flex;gap:6px;align-items:center">
+                                <input
+                                    type="checkbox"
+                                    checked={readerImportRaiseProgress}
+                                    disabled={readerImportWorking}
+                                    onchange={e => setReaderImportRaiseProgress(e.currentTarget.checked)} />
+                                Move progress up where the file is further ahead (never moves it back)
+                            </label>
+                            {#each READER_IMPORT_GROUPS as g (g.group)}
+                                {@const count = readerImportPreview.counts[g.group]}
+                                {@const sample = readerImportPreview.samples[g.group] ?? []}
+                                {#if count > 0}
+                                    <details class="reader-import-group">
+                                        <summary>{count} · {g.label}</summary>
+                                        <ul class="muted">
+                                            {#each sample as row, i (i)}
+                                                <li>
+                                                    {row.title}{#if row.group === "progress"}: chapter {row.from ??
+                                                            "none"} to {row.to}{/if}
+                                                </li>
+                                            {/each}
+                                            {#if count > sample.length}<li>and {count - sample.length} more</li>{/if}
+                                        </ul>
+                                    </details>
+                                {/if}
+                            {/each}
                             <div style="display:flex;gap:8px">
                                 <button
                                     type="button"
                                     disabled={readerImportWorking}
                                     onclick={() => void confirmReaderImport()}>
-                                    {readerImportWorking ? "Importing…" : `Import ${readerImportPreview.total} titles`}
+                                    {readerImportWorking ? "Importing…" : "Import"}
                                 </button>
                                 <button type="button" class="btn-outline" onclick={cancelReaderImport}>Cancel</button>
                             </div>
                         </div>
                     {/if}
                     {#if readerImportMessage}<p class="muted">{readerImportMessage}</p>{/if}
+                    {#if readerImportUndoId !== null}
+                        <button
+                            type="button"
+                            class="btn-outline"
+                            disabled={backupRestoring}
+                            onclick={() => void undoReaderImport()}>
+                            Undo this import
+                        </button>
+                    {/if}
                 </div>
                 {#if pendingEncryptedText}
                     <div class="data-row" style="flex-direction:column;align-items:flex-start;gap:8px">
