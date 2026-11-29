@@ -22,6 +22,7 @@ import {
     deleteArchProfile,
     listArchProfileRows,
     storeDerivedSeedList,
+    storeReprobedSiteProfile,
     type ArchProfileOrigin,
     type StoredArchProfile
 } from "./database"
@@ -411,6 +412,51 @@ export async function findUpgradeableSeed(url: URL): Promise<SiteProfile | undef
         return seed
     }
     return undefined
+}
+
+// A site the user added that was saved as on-visit because its first live check found no list it could read
+// in the background. A visit may read it again: the first check can have failed on something passing, a
+// challenge or a slow page.
+export async function findOnVisitUserSite(url: URL): Promise<SiteProfile | undefined> {
+    for (const [id, adapter] of profileAdapters) {
+        if (!isTrackingOnlySource(id) || !matchesSourceDomain(url.hostname, adapter.manifest.domains)) continue
+        const row = await db.archProfiles.get(id)
+        if (!row || rowOrigin(row) !== "user") continue
+        const site = storedRowProfile(row)
+        if (!site?.list || site.listSource !== "on-visit") continue
+        return site
+    }
+    return undefined
+}
+
+// Store and register a re-read on-visit site under the route its list was read by. False when the row changed
+// since the check began: a profile the user imported or edited meanwhile always wins.
+export async function saveReprobedSite(site: SiteProfile, tier: "fetch" | "tab"): Promise<boolean> {
+    const { listSource: _onVisit, ...rest } = site
+    const parsed = parseProfile(tier === "tab" ? { ...rest, listSource: "tab" } : rest)
+    if (!parsed.ok) return false
+    const stored = await storeReprobedSiteProfile(site.id, parsed.profile, row => {
+        const current = rowOrigin(row) === "user" ? storedRowProfile(row) : undefined
+        return current !== undefined && canonical(current) === canonical(site)
+    })
+    return stored && registerProfile(parsed.profile)
+}
+
+const LIST_READ_FAILURES_KEY = "listReadFailures"
+
+export type ListReadFailure = { message: string; at: number }
+
+// Why the last try to read a tracking-only site's chapter list from the user's visit did not work, by source.
+export async function listReadFailures(): Promise<Record<string, ListReadFailure>> {
+    const stored = await browser.storage.local.get(LIST_READ_FAILURES_KEY).catch(() => ({}))
+    const value = (stored as Record<string, unknown>)[LIST_READ_FAILURES_KEY]
+    return value && typeof value === "object" ? (value as Record<string, ListReadFailure>) : {}
+}
+
+export async function noteListReadResult(sourceId: string, failure: string | undefined): Promise<void> {
+    const { [sourceId]: _previous, ...rest } = await listReadFailures()
+    const next = failure === undefined ? rest : { ...rest, [sourceId]: { message: failure, at: Date.now() } }
+    await browser.storage.local.set({ [LIST_READ_FAILURES_KEY]: next })
 }
 
 // Run once at background startup: re-register the profiles stored in a previous session. A stored

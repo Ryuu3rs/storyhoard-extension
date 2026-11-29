@@ -661,6 +661,37 @@ describe("listMangaChapters sourceMangaId heal", () => {
         ).rejects.toThrow("The source link cannot be refreshed")
         expect(adapter.listChapters).not.toHaveBeenCalled()
     })
+
+    it("tells the adapter the title's known latest chapter so a paged list can stop there", async () => {
+        let seenKnown: number | undefined
+        const adapter = {
+            manifest: manifest("paged"),
+            match: () => "none" as const,
+            resolveManga: vi.fn(),
+            resolveChapter: vi.fn(),
+            listChapters: vi.fn(async (input: { knownLatestSortKey?: number }) => {
+                seenKnown = input.knownLatestSortKey
+                return []
+            })
+        }
+        const { sourceRegistry } = await import("@amr/sources")
+        vi.mocked(sourceRegistry.get).mockReturnValue(adapter as never)
+
+        const { listMangaChapters } = await import("./sources")
+        await listMangaChapters(
+            { id: "paged:manga:p", title: "P", sourceId: "paged", latestChapterNumber: 212 } as never,
+            {
+                mangaId: "paged:manga:p",
+                sourceId: "paged",
+                sourceMangaId: "p",
+                url: "https://paged.example/series/p",
+                addedAt: 0,
+                updatedAt: 0
+            } as never
+        )
+
+        expect(seenKnown).toBe(212)
+    })
 })
 
 // Regression test for the bug where createSourceContext stripped every wildcard-scheme

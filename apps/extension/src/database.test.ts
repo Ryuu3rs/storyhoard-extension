@@ -2294,6 +2294,18 @@ describe("cacheCover orphan guard", () => {
 })
 
 describe("trackExternalChapter", () => {
+    it("never names a title after the site when the address carries no series slug", async () => {
+        const result = await trackExternalChapter({
+            url: "https://site.example/chapter/7731/12",
+            sourceId: "user-site",
+            mangaInfo: { sourceMangaId: "7731", mangaUrl: "https://site.example/series/7731" }
+        })
+
+        expect(result.tracked).toBe(true)
+        expect(result.title).not.toBe("site.example")
+        expect((await db.manga.get(result.mangaId))?.title).not.toBe("site.example")
+    })
+
     it("names a new Webtoons title from the series slug, not the title number", async () => {
         const result = await trackExternalChapter({
             url: "https://www.webtoons.com/en/fantasy/the-top-dungeon-farmer/s2-ep-139-lost-goods-storage/viewer?title_no=5656&episode_no=139",

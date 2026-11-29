@@ -678,11 +678,13 @@ export async function listMangaChapters(
         sourceMangaId,
         url: link.url
     }
+    const known = manga.latestChapterNumber
     return source.listChapters(
         {
             manga: sourceManga,
             languages: link.language ? [link.language] : [language],
-            limit: 500
+            limit: 500,
+            ...(typeof known === "number" && Number.isFinite(known) ? { knownLatestSortKey: known } : {})
         },
         createSourceContext(source.manifest.id, source.manifest.requestRateLimit, undefined, check)
     )

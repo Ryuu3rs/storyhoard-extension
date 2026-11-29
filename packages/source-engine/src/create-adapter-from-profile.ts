@@ -438,7 +438,13 @@ export function createAdapterFromProfile(profile: SiteProfile): SourceAdapter {
             for (let page = 1; page <= maxPages; page++) {
                 const pageUrl = new URL(listUrl)
                 if (pagination) pageUrl.searchParams.set(pagination.param, String(page))
-                const html = await context.request.getText(pageUrl, { headers })
+                let html: string
+                try {
+                    html = await context.request.getText(pageUrl, { headers })
+                } catch (error) {
+                    if (chapters.length > 0 && error instanceof SourceError && error.code === "request-limit") break
+                    throw error
+                }
                 const found = extractChaptersFromHtml(html, scope, seenNums)
                 chapters.push(...found)
                 // Stop once a page yields no new chapters (end of pagination).

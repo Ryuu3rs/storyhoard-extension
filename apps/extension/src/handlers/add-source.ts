@@ -21,15 +21,18 @@ import {
     buildTabProbeContext,
     captureTabSignals,
     deleteImportedProfile,
+    findOnVisitUserSite,
     findUpgradeableSeed,
     isProfileSource,
     lacksSiteAccess,
     listImportedProfiles,
+    noteListReadResult,
     profileHostOrigins,
     registerProfile,
     registerStoredArchProfiles,
     revokeOriginsNotUsedByOthers,
     saveDerivedSeedList,
+    saveReprobedSite,
     switchedOffSiteFor,
     trackingOnlySourceIds,
     updateModeOf,
@@ -333,32 +336,64 @@ export async function deriveSeedList(seed: SiteProfile, url: URL, signals: Captu
     }
 }
 
+// Read a user-added on-visit site's own list again, held to the same evidence a seed's derived list is: the
+// background fetch or a rendered tab has to list this title, including the chapter on screen.
+async function reprobeOnVisitSite(site: SiteProfile, url: URL): Promise<SourceAddResult> {
+    const source = sourceRegistry.get(site.id)
+    const identity = source?.parseMangaUrl?.(url) ?? undefined
+    if (!source || !identity) {
+        return fail("unverified", "This page doesn't say which title it belongs to, so try a different chapter.")
+    }
+    const { listSource: _onVisit, ...candidate } = site
+    const tiered = await probeListTier(candidate, identity.mangaUrl)
+    if (!tiered.ok) return describeProbeFailure(tiered.report)
+    if (tiered.tier === "on-visit" || !seedListHoldsUp(site, source, url, identity, tiered.report.chapters)) {
+        return fail(
+            "unverified",
+            "Found this title's page but no chapter list in it, so new chapters are still picked up when you open the site."
+        )
+    }
+    if (!(await saveReprobedSite(site, tiered.tier))) return fail("unsupported", "This site changed meanwhile.")
+    return {
+        ok: true,
+        id: site.id,
+        name: site.name,
+        domain: url.hostname,
+        tier: tiered.tier,
+        updateMode: "auto"
+    }
+}
+
 const SEED_DERIVE_RETRY_MS = 24 * 60 * 60 * 1000
 const SEED_DERIVE_STAMPS_KEY = "seedListDerivedAt"
 const derivingSeeds = new Set<string>()
 
-// The user's visit to a site they already track as recognition-only is what gives it a list back. This runs
-// without a click, so it asks for nothing: no host access means nothing happens, and a site whose list could
-// not be worked out is left alone for a day rather than checked again on every chapter page.
+// The user's visit to a site they already track as recognition-only, or added as on-visit, is what gives it a
+// list back. This runs without a click, so it asks for nothing: no host access means nothing happens, and a
+// site whose list could not be worked out is left alone for a day rather than checked again on every chapter
+// page. Why it could not is kept for the fix-it page.
 export async function deriveSeedListOnVisit(tabId: number, rawUrl: string): Promise<void> {
     const url = parseUrl(rawUrl)
     if (!url) return
     const seed = await findUpgradeableSeed(url)
-    if (!seed || derivingSeeds.has(seed.id) || !(await hasAccess([`${url.origin}/*`]))) return
-    derivingSeeds.add(seed.id)
+    const site = seed ? undefined : await findOnVisitUserSite(url)
+    const target = seed ?? site
+    if (!target || derivingSeeds.has(target.id) || !(await hasAccess([`${url.origin}/*`]))) return
+    derivingSeeds.add(target.id)
     try {
         const stored = await browser.storage.local.get(SEED_DERIVE_STAMPS_KEY)
         const stamps = (stored[SEED_DERIVE_STAMPS_KEY] ?? {}) as Record<string, number>
-        if (Date.now() - (stamps[seed.id] ?? 0) < SEED_DERIVE_RETRY_MS) return
+        if (Date.now() - (stamps[target.id] ?? 0) < SEED_DERIVE_RETRY_MS) return
         const signals = await captureTabSignals(tabId)
         const seen = signals ? parseUrl(signals.url) : undefined
         if (!signals || seen?.origin !== url.origin || seen.pathname !== url.pathname) return
         if (!looksLikeReaderPage(signals)) return
-        await browser.storage.local.set({ [SEED_DERIVE_STAMPS_KEY]: { ...stamps, [seed.id]: Date.now() } })
-        const result = await deriveSeedList(seed, url, signals)
-        if (!result.ok) diag.info("add-site", `no chapter list derived for ${seed.id}`, { reason: result.reason })
+        await browser.storage.local.set({ [SEED_DERIVE_STAMPS_KEY]: { ...stamps, [target.id]: Date.now() } })
+        const result = seed ? await deriveSeedList(seed, url, signals) : await reprobeOnVisitSite(target, url)
+        await noteListReadResult(target.id, result.ok ? undefined : result.message).catch(() => undefined)
+        if (!result.ok) diag.info("add-site", `no chapter list derived for ${target.id}`, { reason: result.reason })
     } finally {
-        derivingSeeds.delete(seed.id)
+        derivingSeeds.delete(target.id)
     }
 }
 
