@@ -1,7 +1,16 @@
 <script lang="ts">
     import { browser } from "wxt/browser"
     import { sendRuntimeMessage } from "../../src/runtime"
-    import { groupUpdateProblems, hasFixItWork, type FixTitle, type UpdateStatusLike } from "../../src/fix-it-groups"
+    import {
+        FIXIT_HIDDEN_KEY,
+        fixRowKey,
+        fixShortKey,
+        fixVisitKey,
+        groupUpdateProblems,
+        hasFixItWork,
+        type FixTitle,
+        type UpdateStatusLike
+    } from "../../src/fix-it-groups"
 
     // What the last update check could not do, sorted by the action that fixes it. Each group has one
     // button that acts on the whole group, and every title opens its own details in place.
@@ -51,16 +60,16 @@
 
     // A row the user closed stays hidden while the same problem is reported for that title. A different
     // problem, or the same one after it went away, has no key here and shows again.
-    const HIDDEN_KEY = "fixitHidden"
+    const HIDDEN_KEY = FIXIT_HIDDEN_KEY
     let hidden = $state<Record<string, true>>({})
     let showHidden = $state(false)
     let collapsed = $state(false)
     let menuFor = $state<string | null>(null)
-    const rowKey = (title: FixTitle) => `${title.mangaId}|${title.detail}`
+    const rowKey = fixRowKey
     const nameKey = (mangaId: string) => `${mangaId}|name`
     const stubKey = (mangaId: string) => `${mangaId}|stub`
-    const visitKey = (origin: string) => `visit|${origin}`
-    const shortKey = (sourceId: string) => `short|${sourceId}`
+    const visitKey = fixVisitKey
+    const shortKey = fixShortKey
     const shownRow = (key: string) => showHidden || !hidden[key]
 
     // A row hidden before the stored list has been read is kept in memory and saved together with that list.

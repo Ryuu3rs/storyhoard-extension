@@ -215,3 +215,19 @@ export function forgetTab(tabId: number): void {
     offeredUrl.delete(tabId)
     offering.delete(tabId)
 }
+
+// A grant or setting changed what an already loaded page is offered (the popup's one-click setup), so the
+// page the tab is on now is looked at again without the user reloading it. A page still loading is left to
+// its own "complete" event.
+export async function recheckTab(tabId: number): Promise<void> {
+    let tab: { url?: string | undefined; status?: string | undefined }
+    try {
+        tab = await browser.tabs.get(tabId)
+    } catch {
+        return
+    }
+    if (!tab.url || tab.status === "loading" || isInternalTab(tabId) || isInternalUrl(tab.url)) return
+    await userSourcesReady()
+    forgetTab(tabId)
+    await offerAddIfReader(tabId, tab.url)
+}

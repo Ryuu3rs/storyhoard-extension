@@ -87,7 +87,8 @@ async function settleAutoRecheck(app, before) {
 }
 
 async function goToUpdates(app) {
-    await app.getByRole("navigation", { name: "Main navigation" }).getByRole("button", { name: "Activity" }).click()
+    await app.getByRole("navigation", { name: "Main navigation" }).getByRole("button", { name: "Sources" }).click()
+    await app.getByRole("navigation", { name: "Sources pages" }).getByRole("button", { name: "Fix updates" }).click()
 }
 
 // A loaded tab also fetches its favicon, with cookies, which has nothing to do with an update check.

@@ -50,6 +50,37 @@ function scrapedTitle(raw: string | undefined, maxLength?: number): string {
     return raw ? sanitizePageText(sanitizeScrapedText(raw), maxLength) : ""
 }
 
+// A separator between the parts of a page title: a dash, colon, bar, middle dot, bullet or guillemet with
+// spaces on both sides, or a bare bar. "Re:Monster" and "Spider-Man" are not split.
+const TITLE_PART_MARKS = String.fromCharCode(0x2013, 0x2014, 0x00b7, 0x2022, 0x00bb)
+const TITLE_PART_SEPARATOR = new RegExp(String.raw`(\s+[-:|${TITLE_PART_MARKS}]{1,2}\s+|\s*\|\s*)`)
+
+const nameKey = (value: string): string => value.toLocaleLowerCase("en").replace(/[^\p{L}\p{N}]+/gu, "")
+
+// The keys a title part naming the site itself has: each of its domains with and without the suffix
+// ("reader-demo.net" -> "readerdemonet", "readerdemo"). Not the profile's name: a site added from one of
+// its pages can be named after the series that page showed.
+export function siteNameKeys(profile: Pick<SiteProfile, "domains">): Set<string> {
+    const keys = new Set<string>()
+    for (const domain of profile.domains) {
+        const bare = domain.toLowerCase().replace(/^www\./, "")
+        keys.add(nameKey(bare))
+        keys.add(nameKey(bare.replace(/\.[^.]+$/, "")))
+    }
+    keys.delete("")
+    return keys
+}
+
+// A series page's og:title names the site too ("Solo Leveling | Reader Demo"). Parts at either end that are
+// only the site's name are taken off; the rest of the title is kept as written. A title that is nothing but
+// the site's name is left alone.
+export function withoutSiteName(title: string, keys: ReadonlySet<string>): string {
+    const parts = title.split(TITLE_PART_SEPARATOR)
+    while (parts.length >= 3 && keys.has(nameKey(parts[parts.length - 1] ?? ""))) parts.splice(-2)
+    while (parts.length >= 3 && keys.has(nameKey(parts[0] ?? ""))) parts.splice(0, 2)
+    return parts.join("").trim() || title
+}
+
 function slugTitle(slug: string): string {
     return sanitizePageText(seriesNameFromSlug(slug)) || sanitizePageText(slug)
 }
@@ -236,10 +267,16 @@ export function createAdapterFromProfile(profile: SiteProfile): SourceAdapter {
         ...(profile.imageOrigins ? { imageOrigins: profile.imageOrigins } : {})
     }
 
+    const ownNameKeys = siteNameKeys(profile)
+    const seriesTitle = (raw: string | undefined): string => {
+        const title = scrapedTitle(raw)
+        return title ? withoutSiteName(title, ownNameKeys) : ""
+    }
+
     async function fetchSeries(slug: string, seriesUrl: string, context: SourceContext) {
         const html = await context.request.getText(new URL(seriesUrl), { headers })
         const rawTitle = firstCapture(profile.series.titlePattern, html, "title")
-        const title = scrapedTitle(rawTitle) || slugTitle(slug)
+        const title = seriesTitle(rawTitle) || slugTitle(slug)
         const rawCover = profile.series.coverPattern
             ? firstCapture(profile.series.coverPattern, html, "cover")
             : undefined
@@ -382,7 +419,7 @@ export function createAdapterFromProfile(profile: SiteProfile): SourceAdapter {
                 if (error instanceof SourceError && error.code === "not-found") return null
                 throw error
             }
-            const title = scrapedTitle(firstCapture(profile.series.titlePattern, html, "title"))
+            const title = seriesTitle(firstCapture(profile.series.titlePattern, html, "title"))
             return title ? { sourceMangaId: slug, url: seriesUrl, title } : null
         },
 

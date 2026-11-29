@@ -119,6 +119,31 @@ export function groupUpdateProblems(status: UpdateStatusLike | null | undefined)
     return groups
 }
 
+// The Fix updates page keeps the rows a user closed under this storage key, by these row keys.
+export const FIXIT_HIDDEN_KEY = "fixitHidden"
+export const fixRowKey = (title: FixTitle) => `${title.mangaId}|${title.detail}`
+export const fixVisitKey = (origin: string) => `visit|${origin}`
+export const fixShortKey = (sourceId: string) => `short|${sourceId}`
+
+// How many titles the Fix updates page still shows, leaving out the rows the user closed there.
+export function countFixProblems(groups: FixGroups, hidden: Readonly<Record<string, true>> = {}): number {
+    const shown = (titles: FixTitle[]) => titles.filter(title => !hidden[fixRowKey(title)]).length
+    return (
+        groups.sites.reduce((n, site) => n + shown(site.titles), 0) +
+        groups.visit.filter(row => !hidden[fixVisitKey(row.origin)]).reduce((n, row) => n + row.count, 0) +
+        shown(groups.lost) +
+        shown(groups.retry) +
+        shown(groups.tooLong) +
+        groups.short.filter(row => !hidden[fixShortKey(row.sourceId)]).reduce((n, row) => n + row.count, 0) +
+        shown(groups.other)
+    )
+}
+
+// Titles whose link to a site is missing, broken or on a site that is off: the ones the Relink page lists.
+export function relinkCandidates(groups: FixGroups): FixTitle[] {
+    return [...groups.sites.flatMap(site => site.titles), ...groups.lost]
+}
+
 export function hasFixItWork(groups: FixGroups): boolean {
     return (
         groups.sites.length > 0 ||

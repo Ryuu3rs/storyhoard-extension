@@ -316,6 +316,8 @@ export const runtimeRequestSchema = z.discriminatedUnion("type", [
     // "Add site": detect a reader page the extension does not recognise, add it as a source from
     // the user's click, and manage the sources added that way. `url` must still be the tab's page.
     z.object({ type: z.literal("source:detect"), url: z.url(), tabId: z.number().int().nonnegative().optional() }),
+    // Finishes the popup's one-click setup (all-sites access plus following) once the grant is held.
+    z.object({ type: z.literal("source:follow-all") }),
     z.object({
         type: z.literal("source:add-from-tab"),
         url: z.url(),

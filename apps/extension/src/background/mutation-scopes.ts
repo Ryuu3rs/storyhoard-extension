@@ -206,6 +206,8 @@ export const READ_ONLY_TYPES: ReadonlySet<RuntimeRequest["type"]> = new Set<Runt
     // source registry; no library/chapters/progress live-bus scope covers either.
     "source:detect",
     "source:add-from-tab",
+    // Turns a setting on and runs the tab's page through the same add as source:add-from-tab.
+    "source:follow-all",
     "source:list",
     "source:tracking-only",
     "source:host-origins",

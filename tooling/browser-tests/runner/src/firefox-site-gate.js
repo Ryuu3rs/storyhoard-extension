@@ -32,10 +32,15 @@ async function runCheck(driver) {
 async function openUpdates(driver) {
     await driver.get(APP_URL)
     const nav = await driver.wait(
-        until.elementLocated(By.xpath("//nav[@aria-label='Main navigation']//button[contains(., 'Activity')]")),
+        until.elementLocated(By.xpath("//nav[@aria-label='Main navigation']//button[contains(., 'Sources')]")),
         15_000
     )
     await nav.click()
+    const page = await driver.wait(
+        until.elementLocated(By.xpath("//nav[@aria-label='Sources pages']//button[contains(., 'Fix updates')]")),
+        15_000
+    )
+    await page.click()
 }
 
 const fromChecks = requests => requests.filter(request => !request.inTab && request.path.startsWith("/manga/"))
