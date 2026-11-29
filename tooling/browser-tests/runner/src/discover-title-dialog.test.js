@@ -192,10 +192,7 @@ test("a search title with only a Work id is added with no site and shows in Libr
         await page.keyboard.press("Escape")
         await expect(page.locator(".search-backdrop")).toHaveCount(0)
         await page.getByRole("navigation", { name: "Main navigation" }).getByRole("button", { name: "Library" }).click()
-        await page
-            .locator(".filter-chips")
-            .locator(".chip", { hasText: /^\s*All/ })
-            .click()
+        await page.getByRole("tab", { name: /^All\b/ }).click()
         const added = page.locator("article", { hasText: "Search Alpha" })
         await expect(added).toBeVisible()
         await expect(added.getByText("No site yet")).toBeVisible()

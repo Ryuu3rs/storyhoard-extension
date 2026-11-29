@@ -105,7 +105,7 @@ async function openCopyDialog() {
     await page.evaluate(seed, { titles: [tracked, copy], chapter: copyChapter, event: copyHistory })
     await page.reload({ waitUntil: "domcontentloaded" })
     await page.getByRole("navigation", { name: "Main navigation" }).getByRole("button", { name: "Library" }).click()
-    await page.locator(".filter-chips .chip", { hasText: /^\s*All/ }).click()
+    await page.getByRole("tab", { name: /^All\b/ }).click()
     await page.locator("article", { hasText: copy.title }).getByRole("button", { name: "Options" }).click()
     const dialog = page.getByRole("dialog", { name: copy.title })
     await expect(dialog).toBeVisible()

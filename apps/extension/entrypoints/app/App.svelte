@@ -94,6 +94,19 @@
         USAGE_ANALYTICS_LINE
     } from "../../src/privacy-policy"
     import { pruneSelectionToVisible } from "../../src/library-selection"
+    import {
+        LIBRARY_SORTS,
+        LIBRARY_STATUSES,
+        MORE_STATUSES,
+        TAB_STATUSES,
+        filterTokens,
+        moveMenuFocus,
+        nextTabIndex,
+        sortLabel,
+        statusLabel,
+        type FilterTokenKey,
+        type LibraryStatus
+    } from "../../src/library-controls"
     import { subscribeLive } from "../../src/live"
     import { isValidUrl, openExternal } from "../../src/open-external"
     import ActivityHeatmap from "./ActivityHeatmap.svelte"
@@ -4126,18 +4139,7 @@
     const missingCoverCount = $derived(
         library.filter(m => !isSeedData(m) && ((!coverSrcs[m.id] && !m.coverUrl) || failedCovers.has(m.id))).length
     )
-    let libraryFilter = $state<
-        | "all"
-        | "ongoing"
-        | "updates"
-        | "unread"
-        | "reading"
-        | "completed"
-        | "dropped"
-        | "manual"
-        | "no-site"
-        | "on-hold"
-    >("updates")
+    let libraryFilter = $state<LibraryStatus>("updates")
     // People open the library to read what is new. With nothing new, opening on an empty list would look
     // like a lost library, so the first load falls back. After that the filter is left alone.
     let libraryFilterSettled = false
@@ -4146,18 +4148,7 @@
         libraryFilterSettled = true
         if (libraryFilter === "updates" && (statusCounts["updates"] ?? 0) === 0) libraryFilter = "ongoing"
     })
-    const LIBRARY_FILTERS = [
-        "all",
-        "ongoing",
-        "updates",
-        "unread",
-        "reading",
-        "completed",
-        "on-hold",
-        "dropped",
-        "manual",
-        "no-site"
-    ] as const
+    const LIBRARY_FILTERS = LIBRARY_STATUSES
     // Per-chip counts shown next to each status. Counted over the library narrowed by the
     // search + tag/genre + advanced filters (but NOT the active status chip), so each number is
     // "how many you'd see if you clicked this chip".
@@ -4181,6 +4172,149 @@
             for (const f of LIBRARY_FILTERS) if (matchesStatus(m, f)) counts[f] = (counts[f] ?? 0) + 1
         }
         return counts
+    })
+
+    // Library toolbar: one calm bar, four status tabs plus More, one Filter sheet, one tools menu.
+    let moreStatusOpen = $state(false)
+    let filterSheetEl = $state<HTMLElement>()
+    let filterButtonEl = $state<HTMLButtonElement>()
+    let toolsButtonEl = $state<HTMLButtonElement>()
+    let moreButtonEl = $state<HTMLButtonElement>()
+    let showAddUrl = $state(false)
+    let showAllGenres = $state(false)
+    const GENRES_SHOWN = 12
+    const libraryFilterCount = $derived(advancedFilterCount + (categoryFilter ? 1 : 0) + (genreFilter ? 1 : 0))
+    const libraryTokens = $derived(
+        filterTokens({
+            tag: categoryFilter,
+            genre: genreFilter,
+            source: sourceFilter,
+            sourceLabel: sourceFilter ? sourceName(sourceFilter) : "",
+            rating: ratingFilter,
+            updatedDays: updatedSinceFilter
+        })
+    )
+    function clearFilterToken(key: FilterTokenKey) {
+        if (key === "tag") categoryFilter = ""
+        else if (key === "genre") genreFilter = ""
+        else if (key === "source") sourceFilter = ""
+        else if (key === "rating") ratingFilter = 0
+        else updatedSinceFilter = 0
+    }
+    // Counts inside the Filter sheet: how many titles each option would show, given every other active
+    // filter and the current status. Only read while the sheet is open.
+    const facetBase = $derived.by(() => {
+        const q = query.trim().toLowerCase()
+        return library.filter(m => m.normalizedTitle.includes(q) && matchesStatus(m, libraryFilter))
+    })
+    function facetCount(skip: FilterTokenKey, test: (m: LibraryManga) => boolean): number {
+        const now = Date.now()
+        let n = 0
+        for (const m of facetBase) {
+            if (skip !== "tag" && categoryFilter && !(m.categories ?? []).includes(categoryFilter)) continue
+            if (skip !== "genre" && genreFilter && !(m.genres ?? []).includes(genreFilter)) continue
+            if (skip !== "source" && sourceFilter && m.sourceId !== sourceFilter) continue
+            if (skip !== "rating" && ratingFilter > 0 && (m.rating ?? 0) < ratingFilter) continue
+            if (skip !== "updated" && updatedSinceFilter > 0 && m.updatedAt < now - updatedSinceFilter * 86_400_000)
+                continue
+            if (test(m)) n++
+        }
+        return n
+    }
+    const tagFacetCounts = $derived(
+        Object.fromEntries(allCategories.map(t => [t, facetCount("tag", m => (m.categories ?? []).includes(t))]))
+    )
+    const genreFacetCounts = $derived(
+        Object.fromEntries(allGenres.map(g => [g, facetCount("genre", m => (m.genres ?? []).includes(g))]))
+    )
+    const sourceFacetCounts = $derived(
+        Object.fromEntries(librarySources.map(s => [s, facetCount("source", m => m.sourceId === s)]))
+    )
+    const shownGenres = $derived(
+        showAllGenres || allGenres.length <= GENRES_SHOWN
+            ? allGenres
+            : [
+                  ...allGenres.slice(0, GENRES_SHOWN),
+                  ...(genreFilter && allGenres.indexOf(genreFilter) >= GENRES_SHOWN ? [genreFilter] : [])
+              ]
+    )
+    const moreStatusActive = $derived(MORE_STATUSES.includes(libraryFilter))
+
+    function closeFilterSheet(returnFocus = true) {
+        showFiltersPanel = false
+        if (returnFocus) void tick().then(() => filterButtonEl?.focus())
+    }
+    function closeToolsMenu(returnFocus = true) {
+        toolsOpen = false
+        if (returnFocus) void tick().then(() => toolsButtonEl?.focus())
+    }
+    function closeMoreMenu(returnFocus = true) {
+        moreStatusOpen = false
+        if (returnFocus) void tick().then(() => moreButtonEl?.focus())
+    }
+    function focusFirstItem(node: HTMLElement) {
+        void tick().then(() =>
+            node
+                .querySelector<HTMLElement>(
+                    '[role="menuitem"]:not(:disabled), [role="menuitemradio"]:not(:disabled), button:not(:disabled)'
+                )
+                ?.focus()
+        )
+    }
+    function menuKeydown(e: KeyboardEvent, close: (returnFocus?: boolean) => void) {
+        if (e.key === "Escape") {
+            e.preventDefault()
+            e.stopPropagation()
+            close()
+        } else if (e.key === "Tab") {
+            close(false)
+        } else if (moveMenuFocus(e.currentTarget as HTMLElement, e.key)) {
+            e.preventDefault()
+        }
+    }
+    function sheetKeydown(e: KeyboardEvent) {
+        if (e.key === "Escape") {
+            e.preventDefault()
+            e.stopPropagation()
+            closeFilterSheet()
+        } else if (e.key === "Tab" && filterSheetEl) {
+            keepFocusIn(filterSheetEl, e)
+        }
+    }
+    function tabKeydown(e: KeyboardEvent, index: number) {
+        const next = nextTabIndex(index, TAB_STATUSES.length, e.key)
+        if (next === null) return
+        e.preventDefault()
+        const status = TAB_STATUSES[next]
+        if (!status) return
+        libraryFilter = status
+        const list = (e.currentTarget as HTMLElement).closest('[role="tablist"]')
+        void tick().then(() => list?.querySelectorAll<HTMLElement>('[role="tab"]')[next]?.focus())
+    }
+    function startSelecting() {
+        selectMode = true
+        toolsOpen = false
+    }
+    // A click anywhere outside an open Library menu or the sheet closes it.
+    $effect(() => {
+        if (!toolsOpen && !moreStatusOpen && !showFiltersPanel) return
+        const close = (event: Event) => {
+            const t = event.target instanceof Element ? event.target : null
+            if (toolsOpen && !t?.closest(".lib-tools")) toolsOpen = false
+            if (moreStatusOpen && !t?.closest(".lib-more")) moreStatusOpen = false
+            if (showFiltersPanel && !t?.closest(".lib-sheet, .lib-filter-btn")) showFiltersPanel = false
+        }
+        document.addEventListener("pointerdown", close)
+        return () => document.removeEventListener("pointerdown", close)
+    })
+    $effect(() => {
+        if (activeSection !== "Library") {
+            untrack(() => {
+                toolsOpen = false
+                moreStatusOpen = false
+                showFiltersPanel = false
+            })
+        }
     })
     const SHOW_ALL_PER_PAGE = Number.MAX_SAFE_INTEGER
     let libraryPageSize = $state(50)
@@ -6465,257 +6599,589 @@
                 {/if}
             {/if}
         {:else if activeSection === "Library"}
-            <div class="library-toolbar">
-                <div class="toolbar-row toolbar-primary">
+            {#if selectMode}
+                <div class="lib-ctxbar" role="toolbar" aria-label="Selected titles">
+                    <span class="lib-ctx-n" aria-live="polite">{selectedIds.size} selected</span>
+                    <button
+                        type="button"
+                        class="btn-sm btn-outline"
+                        disabled={visibleLibrary.length === 0}
+                        onclick={toggleSelectAllVisible}>
+                        {allVisibleSelected ? "Deselect all" : `Select all ${pagedLibrary.length}`}
+                    </button>
                     <input
-                        class="toolbar-search"
-                        bind:value={query}
-                        onkeydown={e => {
-                            if (e.key === "Enter") {
-                                e.preventDefault()
-                                searchSourcesFor(query)
-                            }
-                        }}
-                        aria-label="Search library"
-                        placeholder="Search titles, or press Enter to search all sources..." />
-                    <div class="toolbar-group toolbar-primary-end">
-                        {#if visibleNextInSeries.length > 0}
-                            <div class="series-pop-wrap">
+                        class="lib-ctx-tags"
+                        bind:value={bulkCategory}
+                        placeholder="Tags (comma-separated)…"
+                        aria-label="Bulk tags" />
+                    <button
+                        type="button"
+                        class="btn-sm"
+                        disabled={selectedIds.size === 0 || !bulkCategory.trim() || bulkWorking}
+                        onclick={() => void bulkAddCategory()}>Add tags</button>
+                    <select
+                        class="lib-ctx-select"
+                        aria-label="Set status for selected"
+                        disabled={selectedIds.size === 0 || bulkWorking}
+                        onchange={e => {
+                            const v = e.currentTarget.value
+                            e.currentTarget.value = ""
+                            if (v) void bulkStatus(v as "on-hold" | "planning" | "dropped" | "clear")
+                        }}>
+                        <option value="">Set status…</option>
+                        <option value="on-hold">On Hold</option>
+                        <option value="planning">Plan to read</option>
+                        <option value="dropped">Dropped</option>
+                        <option value="clear">Clear status</option>
+                    </select>
+                    <button
+                        type="button"
+                        class="btn-sm btn-outline"
+                        disabled={selectedIds.size === 0 || bulkWorking}
+                        title="Set each selected title's progress to its latest chapter"
+                        onclick={() => void bulkCaughtUp()}>{bulkWorking ? "Working…" : "Mark caught up"}</button>
+                    <button
+                        type="button"
+                        class="btn-sm btn-outline"
+                        disabled={selectedIds.size === 0 || bulkWorking}
+                        onclick={() => void bulkManual(true)}>{bulkWorking ? "Working…" : "Mark manual"}</button>
+                    <button
+                        type="button"
+                        class="btn-sm btn-outline"
+                        disabled={selectedIds.size === 0 || bulkWorking}
+                        onclick={() => void bulkManual(false)}>{bulkWorking ? "Working…" : "Unmark manual"}</button>
+                    <button
+                        type="button"
+                        class="btn-sm btn-outline lib-ctx-remove confirm-remove-btn"
+                        class:armed={bulkRemoveArmed}
+                        disabled={selectedIds.size === 0 || bulkWorking}
+                        onclick={requestBulkRemove}
+                        >{bulkWorking
+                            ? "Working…"
+                            : bulkRemoveArmed
+                              ? `Confirm remove ${selectedIds.size}`
+                              : "Remove"}</button>
+                    {#if bulkRemoveArmed && !bulkWorking}
+                        <button type="button" class="btn-sm btn-outline" onclick={disarmBulkRemove}>Cancel</button>
+                    {/if}
+                    <span class="lib-ctx-gap"></span>
+                    <button type="button" class="btn-sm btn-quiet" onclick={clearSelection}>Done</button>
+                    {#if selectedIds.size === 0}<p class="muted lib-ctx-note">Click titles to pick them.</p>{/if}
+                    {#if bulkMessage}<p class="notice lib-ctx-note" role="status" aria-live="polite">
+                            {bulkMessage}
+                        </p>{/if}
+                </div>
+            {:else}
+                <div class="lib-bar">
+                    <div class="lib-search">
+                        <svg class="lib-ic" viewBox="0 0 24 24" aria-hidden="true"
+                            ><circle cx="11" cy="11" r="7"></circle><path d="M20 20l-3.5-3.5"></path></svg>
+                        <input
+                            class="lib-search-input"
+                            type="search"
+                            bind:value={query}
+                            onkeydown={e => {
+                                if (e.key === "Enter") {
+                                    e.preventDefault()
+                                    searchSourcesFor(query)
+                                }
+                            }}
+                            aria-label="Search library"
+                            aria-describedby="lib-search-hint"
+                            placeholder="Search your library" />
+                        <span id="lib-search-hint" class="lib-search-hint" class:typing={query.length > 0}
+                            ><kbd>Enter</kbd> searches all sources</span>
+                    </div>
+                    <div class="lib-seg" role="group" aria-label="View">
+                        <button
+                            type="button"
+                            class:on={libraryView === "grid"}
+                            aria-pressed={libraryView === "grid"}
+                            onclick={() => (libraryView = "grid")}
+                            ><svg class="lib-ic sm" viewBox="0 0 24 24" aria-hidden="true"
+                                ><rect x="4" y="4" width="7" height="7" rx="1"></rect><rect
+                                    x="13"
+                                    y="4"
+                                    width="7"
+                                    height="7"
+                                    rx="1"></rect
+                                ><rect x="4" y="13" width="7" height="7" rx="1"></rect><rect
+                                    x="13"
+                                    y="13"
+                                    width="7"
+                                    height="7"
+                                    rx="1"></rect
+                                ></svg
+                            >Grid</button>
+                        <button
+                            type="button"
+                            class:on={libraryView === "list"}
+                            aria-pressed={libraryView === "list"}
+                            onclick={() => (libraryView = "list")}
+                            ><svg class="lib-ic sm" viewBox="0 0 24 24" aria-hidden="true"
+                                ><path d="M9 6h11M9 12h11M9 18h11M4 6h1M4 12h1M4 18h1"></path></svg
+                            >List</button>
+                    </div>
+                    <select
+                        class="lib-sort"
+                        aria-label="Sort library"
+                        bind:value={librarySort}
+                        onchange={persistLibrarySort}>
+                        {#each LIBRARY_SORTS as [value, label] (value)}
+                            <option {value}>{label}</option>
+                        {/each}
+                    </select>
+                    <button
+                        type="button"
+                        class="lib-filter-btn"
+                        class:active={showFiltersPanel || libraryFilterCount > 0}
+                        bind:this={filterButtonEl}
+                        aria-haspopup="dialog"
+                        aria-expanded={showFiltersPanel}
+                        onclick={() => (showFiltersPanel ? closeFilterSheet(false) : (showFiltersPanel = true))}>
+                        <svg class="lib-ic" viewBox="0 0 24 24" aria-hidden="true"
+                            ><path d="M4 6h10M18 6h2M4 12h4M12 12h8M4 18h12"></path><circle cx="16" cy="6" r="2"
+                            ></circle
+                            ><circle cx="10" cy="12" r="2"></circle><circle cx="18" cy="18" r="2"></circle></svg>
+                        Filter{#if libraryFilterCount > 0}<span class="count-pill"
+                                ><span class="visually-hidden">, </span>{libraryFilterCount}<span
+                                    class="visually-hidden">
+                                    active</span
+                                ></span
+                            >{/if}
+                    </button>
+                    <div class="lib-tools">
+                        <button
+                            type="button"
+                            class="lib-iconbtn"
+                            bind:this={toolsButtonEl}
+                            aria-label="Library tools"
+                            aria-haspopup="menu"
+                            aria-expanded={toolsOpen}
+                            onclick={() => (toolsOpen = !toolsOpen)}
+                            ><svg class="lib-ic" viewBox="0 0 24 24" aria-hidden="true"
+                                ><circle cx="5" cy="12" r="1.2"></circle><circle cx="12" cy="12" r="1.2"></circle
+                                ><circle cx="19" cy="12" r="1.2"></circle></svg
+                            ></button>
+                        {#if toolsOpen}
+                            <div
+                                class="lib-menu lib-tools-menu"
+                                role="menu"
+                                tabindex="-1"
+                                aria-label="Library tools"
+                                use:focusFirstItem
+                                onkeydown={e => menuKeydown(e, closeToolsMenu)}>
+                                <button type="button" role="menuitem" onclick={startSelecting}>Select titles</button>
                                 <button
                                     type="button"
-                                    class="btn-sm btn-outline series-pop-btn"
-                                    aria-expanded={seriesPopOpen}
-                                    data-next-in-series
-                                    onclick={() => (seriesPopOpen = !seriesPopOpen)}>
-                                    Next in your series <span class="count-pill">{visibleNextInSeries.length}</span>
+                                    role="menuitem"
+                                    onclick={() => {
+                                        showAddUrl = true
+                                        toolsOpen = false
+                                    }}>Add chapter by URL</button>
+                                {#if allCategories.length > 0}
+                                    <button
+                                        type="button"
+                                        role="menuitem"
+                                        onclick={() => {
+                                            manageTags = !manageTags
+                                            toolsOpen = false
+                                        }}>{manageTags ? "Hide tag manager" : "Manage tags"}</button>
+                                {/if}
+                                <span class="lib-menu-sep" role="separator"></span>
+                                <button
+                                    type="button"
+                                    role="menuitem"
+                                    disabled={refreshingCovers || !hasPermission}
+                                    title={hasPermission ? "Fetch missing covers" : "Grant source access first"}
+                                    onclick={() => {
+                                        void backfillCovers()
+                                        closeToolsMenu()
+                                    }}>
+                                    {refreshingCovers
+                                        ? coverProgress
+                                            ? `Fetching… ${coverProgress.done}/${coverProgress.total}`
+                                            : "Fetching…"
+                                        : missingCoverCount > 0
+                                          ? `Missing covers (${missingCoverCount})`
+                                          : "Refresh covers"}
                                 </button>
-                                {#if seriesPopOpen}
-                                    <div class="series-pop" role="dialog" aria-label="Next in your series">
-                                        <div class="series-pop-head">
-                                            <p class="muted">Other parts of series you read.</p>
+                                <button
+                                    type="button"
+                                    role="menuitem"
+                                    title="Fetch genres, covers and publication status for titles missing them"
+                                    onclick={() => {
+                                        void backfillMetadata()
+                                        closeToolsMenu()
+                                    }}>Fill genres &amp; metadata</button>
+                                <button
+                                    type="button"
+                                    role="menuitem"
+                                    disabled={relinkScopeIds.length === 0}
+                                    onclick={() => {
+                                        libScanIds = relinkScopeIds
+                                        activeSection = "Data"
+                                        toolsOpen = false
+                                    }}>
+                                    Find better sources ({relinkScopeIds.length})
+                                </button>
+                                {#if duplicateGroups.length > 0}
+                                    <button
+                                        type="button"
+                                        role="menuitem"
+                                        onclick={() => {
+                                            showDuplicates = !showDuplicates
+                                            toolsOpen = false
+                                        }}>Duplicates ({duplicateGroups.length})</button>
+                                {/if}
+                                <span class="lib-menu-sep" role="separator"></span>
+                                <button
+                                    type="button"
+                                    role="menuitem"
+                                    disabled={library.length === 0}
+                                    onclick={() => {
+                                        surpriseMe()
+                                        toolsOpen = false
+                                    }}>🎲 Surprise me</button>
+                            </div>
+                        {/if}
+                    </div>
+                    {#if showFiltersPanel}
+                        <div class="lib-sheet-scrim" aria-hidden="true"></div>
+                        <div
+                            class="lib-sheet"
+                            role="dialog"
+                            aria-modal="true"
+                            aria-labelledby="lib-sheet-h"
+                            tabindex="-1"
+                            bind:this={filterSheetEl}
+                            use:focusFirstItem
+                            onkeydown={sheetKeydown}>
+                            <div class="lib-sheet-h">
+                                <h2 id="lib-sheet-h">Filter</h2>
+                                <button
+                                    type="button"
+                                    class="lib-iconbtn"
+                                    aria-label="Close filters"
+                                    onclick={() => closeFilterSheet()}
+                                    ><svg class="lib-ic" viewBox="0 0 24 24" aria-hidden="true"
+                                        ><path d="M6 6l12 12M18 6L6 18"></path></svg
+                                    ></button>
+                            </div>
+                            <div class="lib-sheet-b">
+                                <div class="lib-grp" role="group" aria-labelledby="lib-grp-status">
+                                    <p class="lib-gh" id="lib-grp-status">Status</p>
+                                    <div class="lib-opts">
+                                        {#each [...TAB_STATUSES, ...MORE_STATUSES] as f (f)}
                                             <button
                                                 type="button"
-                                                class="btn-sm btn-outline"
-                                                onclick={() => (seriesPopOpen = false)}>Close</button>
-                                        </div>
-                                        <div class="series-pop-grid">
-                                            {#each visibleNextInSeries as s (s.anilistId)}
-                                                {@render sugCard(s)}
+                                                class="chip"
+                                                class:active={libraryFilter === f}
+                                                aria-pressed={libraryFilter === f}
+                                                onclick={() => (libraryFilter = f)}
+                                                >{statusLabel(f)}<span class="chip-count">{statusCounts[f] ?? 0}</span
+                                                ></button>
+                                        {/each}
+                                    </div>
+                                </div>
+                                {#if allCategories.length > 0}
+                                    <div class="lib-grp" role="group" aria-labelledby="lib-grp-tags">
+                                        <p class="lib-gh">
+                                            <span id="lib-grp-tags">Tags</span>
+                                            <button
+                                                type="button"
+                                                class="btn-sm btn-quiet lib-gh-act"
+                                                onclick={() => {
+                                                    manageTags = true
+                                                    closeFilterSheet()
+                                                }}>Manage</button>
+                                        </p>
+                                        <div class="lib-opts">
+                                            {#each allCategories as cat (cat)}
+                                                <button
+                                                    type="button"
+                                                    class="chip"
+                                                    class:active={categoryFilter === cat}
+                                                    aria-pressed={categoryFilter === cat}
+                                                    onclick={() => (categoryFilter = categoryFilter === cat ? "" : cat)}
+                                                    >{cat}<span class="chip-count">{tagFacetCounts[cat] ?? 0}</span
+                                                    ></button>
                                             {/each}
                                         </div>
                                     </div>
                                 {/if}
-                            </div>
-                        {/if}
-                        <div class="view-toggle">
-                            <button
-                                type="button"
-                                class="btn-sm"
-                                class:active={libraryView === "grid"}
-                                onclick={() => (libraryView = "grid")}>Grid</button>
-                            <button
-                                type="button"
-                                class="btn-sm"
-                                class:active={libraryView === "list"}
-                                onclick={() => (libraryView = "list")}>List</button>
-                        </div>
-                        <select aria-label="Sort library" bind:value={librarySort} onchange={persistLibrarySort}>
-                            <option value="updates-first">Updates first</option>
-                            <option value="recent-read">Recently read</option>
-                            <option value="recently-updated">Recently updated</option>
-                            <option value="recent-added">Recently added</option>
-                            <option value="title">Title (A-Z)</option>
-                            <option value="latest-chapter">Latest chapter</option>
-                        </select>
-                        <label class="page-size">
-                            <span class="muted">Per page</span>
-                            <select aria-label="Items per page" bind:value={libraryPageSize}>
-                                {#each [10, 15, 20, 50, 100] as n}
-                                    <option value={n}>{n}</option>
-                                {/each}
-                                <option value={SHOW_ALL_PER_PAGE}>All</option>
-                            </select>
-                        </label>
-                    </div>
-                </div>
-                <div class="toolbar-row toolbar-filter-row">
-                    <div class="filter-chips">
-                        {#each LIBRARY_FILTERS as f}
-                            <button
-                                type="button"
-                                class="chip"
-                                class:active={libraryFilter === f}
-                                onclick={() => (libraryFilter = f)}>
-                                {f === "all"
-                                    ? "All"
-                                    : f === "on-hold"
-                                      ? "On Hold"
-                                      : f === "unread"
-                                        ? "Never opened"
-                                        : f === "no-site"
-                                          ? "No site yet"
-                                          : f[0]?.toUpperCase() + f.slice(1)}
-                                <span class="chip-count">{statusCounts[f] ?? 0}</span>
-                            </button>
-                        {/each}
-                    </div>
-                    <div class="toolbar-group toolbar-narrow">
-                        {#if allCategories.length > 0}
-                            <select aria-label="Filter by tag" bind:value={categoryFilter}>
-                                <option value="">All tags</option>
-                                {#each allCategories as cat}
-                                    <option value={cat}>{cat}</option>
-                                {/each}
-                            </select>
-                        {/if}
-                        {#if allGenres.length > 0}
-                            <select aria-label="Filter by genre" bind:value={genreFilter}>
-                                <option value="">All genres</option>
-                                {#each allGenres as genre}
-                                    <option value={genre}>{genre}</option>
-                                {/each}
-                            </select>
-                        {/if}
-                        <button
-                            type="button"
-                            class="btn-sm filter-toggle"
-                            class:active={showFiltersPanel || advancedFilterCount > 0}
-                            onclick={() => (showFiltersPanel = !showFiltersPanel)}
-                            aria-expanded={showFiltersPanel}>
-                            Filters{advancedFilterCount > 0 ? ` (${advancedFilterCount})` : ""}
-                        </button>
-                    </div>
-                </div>
-                <div class="toolbar-row toolbar-action-row">
-                    <div class="toolbar-group toolbar-actions">
-                        <button
-                            type="button"
-                            class="btn-sm btn-outline"
-                            onclick={() => (selectMode ? clearSelection() : (selectMode = true))}>
-                            {selectMode ? "Cancel" : "Select"}
-                        </button>
-                        <div class="tools-menu">
-                            <button
-                                type="button"
-                                class="btn-sm btn-outline"
-                                aria-haspopup="menu"
-                                aria-expanded={toolsOpen}
-                                onclick={() => (toolsOpen = !toolsOpen)}>Tools ▾</button>
-                            {#if toolsOpen}
-                                <div class="tools-dropdown" role="menu">
-                                    {#if allCategories.length > 0}
-                                        <button
-                                            type="button"
-                                            role="menuitem"
-                                            onclick={() => {
-                                                manageTags = !manageTags
-                                                toolsOpen = false
-                                            }}>Manage tags</button>
-                                    {/if}
-                                    <button
-                                        type="button"
-                                        role="menuitem"
-                                        disabled={refreshingCovers || !hasPermission}
-                                        title={hasPermission ? "Fetch missing covers" : "Grant source access first"}
-                                        onclick={() => {
-                                            void backfillCovers()
-                                            toolsOpen = false
-                                        }}>
-                                        {refreshingCovers
-                                            ? coverProgress
-                                                ? `Fetching… ${coverProgress.done}/${coverProgress.total}`
-                                                : "Fetching…"
-                                            : missingCoverCount > 0
-                                              ? `Missing covers (${missingCoverCount})`
-                                              : "Refresh covers"}
-                                    </button>
-                                    <button
-                                        type="button"
-                                        role="menuitem"
-                                        title="Fetch genres, covers and publication status for titles missing them"
-                                        onclick={() => void backfillMetadata()}>Fill genres &amp; metadata</button>
-                                    <button
-                                        type="button"
-                                        role="menuitem"
-                                        disabled={relinkScopeIds.length === 0}
-                                        onclick={() => {
-                                            libScanIds = relinkScopeIds
-                                            activeSection = "Data"
-                                            toolsOpen = false
-                                        }}>
-                                        Find better sources ({relinkScopeIds.length})
-                                    </button>
-                                    {#if duplicateGroups.length > 0}
-                                        <button
-                                            type="button"
-                                            role="menuitem"
-                                            onclick={() => {
-                                                showDuplicates = !showDuplicates
-                                                toolsOpen = false
-                                            }}>Duplicates ({duplicateGroups.length})</button>
-                                    {/if}
-                                    <button
-                                        type="button"
-                                        role="menuitem"
-                                        disabled={library.length === 0}
-                                        onclick={() => {
-                                            surpriseMe()
-                                            toolsOpen = false
-                                        }}>🎲 Surprise me</button>
+                                {#if allGenres.length > 0}
+                                    <div class="lib-grp" role="group" aria-labelledby="lib-grp-genre">
+                                        <p class="lib-gh" id="lib-grp-genre">Genre</p>
+                                        <div class="lib-opts">
+                                            {#each shownGenres as genre (genre)}
+                                                <button
+                                                    type="button"
+                                                    class="chip"
+                                                    class:active={genreFilter === genre}
+                                                    aria-pressed={genreFilter === genre}
+                                                    onclick={() => (genreFilter = genreFilter === genre ? "" : genre)}
+                                                    >{genre}<span class="chip-count"
+                                                        >{genreFacetCounts[genre] ?? 0}</span
+                                                    ></button>
+                                            {/each}
+                                            {#if allGenres.length > GENRES_SHOWN}
+                                                <button
+                                                    type="button"
+                                                    class="chip lib-chip-more"
+                                                    aria-expanded={showAllGenres}
+                                                    onclick={() => (showAllGenres = !showAllGenres)}
+                                                    >{showAllGenres
+                                                        ? "Fewer"
+                                                        : `+${allGenres.length - GENRES_SHOWN} more`}</button>
+                                            {/if}
+                                        </div>
+                                    </div>
+                                {/if}
+                                <div class="lib-grp" role="group" aria-labelledby="lib-grp-rating">
+                                    <p class="lib-gh" id="lib-grp-rating">Rating and freshness</p>
+                                    <div class="lib-opts" role="group" aria-label="Minimum rating">
+                                        {#each [0, 1, 2, 3, 4, 5] as r (r)}
+                                            <button
+                                                type="button"
+                                                class="chip"
+                                                class:active={ratingFilter === r}
+                                                aria-pressed={ratingFilter === r}
+                                                onclick={() => (ratingFilter = r)}
+                                                >{r === 0 ? "Any rating" : r === 5 ? "5" : `${r}+`}</button>
+                                        {/each}
+                                    </div>
+                                    <div class="lib-opts" role="group" aria-label="Updated since">
+                                        {#each [0, 7, 30, 90] as d (d)}
+                                            <button
+                                                type="button"
+                                                class="chip"
+                                                class:active={updatedSinceFilter === d}
+                                                aria-pressed={updatedSinceFilter === d}
+                                                onclick={() => (updatedSinceFilter = d)}
+                                                >{d === 0 ? "Updated any time" : `${d} days`}</button>
+                                        {/each}
+                                    </div>
                                 </div>
-                            {/if}
+                                {#if librarySources.length > 0}
+                                    <div class="lib-grp" role="group" aria-labelledby="lib-grp-source">
+                                        <p class="lib-gh" id="lib-grp-source">Source</p>
+                                        <div class="lib-opts">
+                                            <button
+                                                type="button"
+                                                class="chip"
+                                                class:active={!sourceFilter}
+                                                aria-pressed={!sourceFilter}
+                                                onclick={() => (sourceFilter = "")}>Any</button>
+                                            {#each librarySources as sid (sid)}
+                                                <button
+                                                    type="button"
+                                                    class="chip"
+                                                    class:active={sourceFilter === sid}
+                                                    aria-pressed={sourceFilter === sid}
+                                                    onclick={() => (sourceFilter = sourceFilter === sid ? "" : sid)}
+                                                    >{sourceName(sid)}<span class="chip-count"
+                                                        >{sourceFacetCounts[sid] ?? 0}</span
+                                                    ></button>
+                                            {/each}
+                                        </div>
+                                    </div>
+                                {/if}
+                                <div class="lib-grp lib-grp-last" role="group" aria-labelledby="lib-grp-display">
+                                    <p class="lib-gh" id="lib-grp-display">Display</p>
+                                    <div class="lib-display">
+                                        <label class="lib-field">
+                                            <span class="muted">Sort</span>
+                                            <select bind:value={librarySort} onchange={persistLibrarySort}>
+                                                {#each LIBRARY_SORTS as [value, label] (value)}
+                                                    <option {value}>{label}</option>
+                                                {/each}
+                                            </select>
+                                        </label>
+                                        <label class="lib-field">
+                                            <span class="muted">Per page</span>
+                                            <select aria-label="Items per page" bind:value={libraryPageSize}>
+                                                {#each [10, 15, 20, 50, 100] as n (n)}
+                                                    <option value={n}>{n}</option>
+                                                {/each}
+                                                <option value={SHOW_ALL_PER_PAGE}>All</option>
+                                            </select>
+                                        </label>
+                                        <div class="lib-field">
+                                            <span class="muted" id="lib-view-l">View</span>
+                                            <div class="lib-seg" role="group" aria-labelledby="lib-view-l">
+                                                <button
+                                                    type="button"
+                                                    class:on={libraryView === "grid"}
+                                                    aria-pressed={libraryView === "grid"}
+                                                    onclick={() => (libraryView = "grid")}>Grid</button>
+                                                <button
+                                                    type="button"
+                                                    class:on={libraryView === "list"}
+                                                    aria-pressed={libraryView === "list"}
+                                                    onclick={() => (libraryView = "list")}>List</button>
+                                            </div>
+                                        </div>
+                                    </div>
+                                </div>
+                            </div>
+                            <div class="lib-sheet-f">
+                                <button
+                                    type="button"
+                                    class="btn-outline"
+                                    disabled={libraryFilterCount === 0}
+                                    onclick={clearAdvancedFilters}>Clear all</button>
+                                <button type="button" onclick={() => closeFilterSheet()}>
+                                    Show {visibleLibrary.length} title{visibleLibrary.length === 1 ? "" : "s"}
+                                </button>
+                            </div>
                         </div>
-                    </div>
-                </div>
-            </div>
-            {#if showFiltersPanel}
-                <div class="filters-panel">
-                    <div class="filters-row">
-                        <label class="filters-field">
-                            <span class="muted">Source</span>
-                            <select aria-label="Filter by source" bind:value={sourceFilter}>
-                                <option value="">All sources</option>
-                                {#each librarySources as sid}
-                                    <option value={sid}>{sourceName(sid)}</option>
-                                {/each}
-                            </select>
-                        </label>
-                        <label class="filters-field">
-                            <span class="muted">Min rating</span>
-                            <select aria-label="Minimum rating" bind:value={ratingFilter}>
-                                <option value={0}>Any</option>
-                                {#each [1, 2, 3, 4, 5] as r}
-                                    <option value={r}>{"★".repeat(r)}</option>
-                                {/each}
-                            </select>
-                        </label>
-                        <label class="filters-field">
-                            <span class="muted">Updated</span>
-                            <select aria-label="Updated since" bind:value={updatedSinceFilter}>
-                                <option value={0}>Any time</option>
-                                <option value={7}>Last 7 days</option>
-                                <option value={30}>Last 30 days</option>
-                                <option value={90}>Last 90 days</option>
-                            </select>
-                        </label>
-                        {#if advancedFilterCount > 0}
-                            <button type="button" class="btn-sm filters-clear" onclick={clearAdvancedFilters}>
-                                Clear filters
-                            </button>
-                        {/if}
-                    </div>
+                    {/if}
                 </div>
             {/if}
-            <form
-                class="url-form"
-                onsubmit={e => {
-                    e.preventDefault()
-                    void addByUrl()
-                }}>
-                <input bind:value={addUrl} type="url" required placeholder="Add chapter by URL..." />
-                <button type="submit" disabled={adding}>{adding ? "Adding..." : "Add"}</button>
-            </form>
-            {#if addMessage}<p class="notice">{addMessage}</p>{/if}
+            <div class="lib-tabs">
+                <div class="lib-tablist" role="tablist" aria-label="Status">
+                    {#each TAB_STATUSES as f, i (f)}
+                        <button
+                            type="button"
+                            role="tab"
+                            class="lib-tab"
+                            class:on={libraryFilter === f}
+                            aria-selected={libraryFilter === f}
+                            tabindex={libraryFilter === f || (moreStatusActive && i === 0) ? 0 : -1}
+                            onclick={() => (libraryFilter = f)}
+                            onkeydown={e => tabKeydown(e, i)}
+                            >{statusLabel(f)} <span class="lib-count">{statusCounts[f] ?? 0}</span></button>
+                    {/each}
+                </div>
+                <div class="lib-more">
+                    <button
+                        type="button"
+                        class="lib-tab"
+                        class:on={moreStatusActive}
+                        bind:this={moreButtonEl}
+                        aria-haspopup="menu"
+                        aria-expanded={moreStatusOpen}
+                        onclick={() => (moreStatusOpen = !moreStatusOpen)}>
+                        {#if moreStatusActive}{statusLabel(libraryFilter)}
+                            <span class="lib-count">{statusCounts[libraryFilter] ?? 0}</span>{:else}More{/if}<svg
+                            class="lib-ic sm"
+                            viewBox="0 0 24 24"
+                            aria-hidden="true"><path d="M6 9l6 6 6-6"></path></svg>
+                    </button>
+                    {#if moreStatusOpen}
+                        <div
+                            class="lib-menu lib-more-menu"
+                            role="menu"
+                            tabindex="-1"
+                            aria-label="More statuses"
+                            use:focusFirstItem
+                            onkeydown={e => menuKeydown(e, closeMoreMenu)}>
+                            {#each MORE_STATUSES as f (f)}
+                                <button
+                                    type="button"
+                                    role="menuitemradio"
+                                    aria-checked={libraryFilter === f}
+                                    onclick={() => {
+                                        libraryFilter = f
+                                        closeMoreMenu()
+                                    }}
+                                    ><span>{statusLabel(f)}</span><span class="lib-count">{statusCounts[f] ?? 0}</span
+                                    ></button>
+                            {/each}
+                        </div>
+                    {/if}
+                </div>
+            </div>
+            <div class="lib-tokens">
+                {#each libraryTokens as t (t.key)}
+                    <button
+                        type="button"
+                        class="lib-token"
+                        aria-label={`Remove filter ${t.label}`}
+                        onclick={() => {
+                            clearFilterToken(t.key)
+                            void tick().then(() =>
+                                (document.querySelector<HTMLElement>(".lib-token") ?? filterButtonEl)?.focus()
+                            )
+                        }}
+                        >{t.label}<svg class="lib-ic xs" viewBox="0 0 24 24" aria-hidden="true"
+                            ><path d="M6 6l12 12M18 6L6 18"></path></svg
+                        ></button>
+                {/each}
+                {#if libraryTokens.length > 0}
+                    <button
+                        type="button"
+                        class="btn-sm btn-quiet lib-clear"
+                        onclick={() => {
+                            clearAdvancedFilters()
+                            void tick().then(() => filterButtonEl?.focus())
+                        }}>Clear all</button>
+                {/if}
+                <span class="lib-summary muted" aria-live="polite"
+                    >{visibleLibrary.length} title{visibleLibrary.length === 1 ? "" : "s"} · {sortLabel(
+                        librarySort
+                    ).toLowerCase()}</span>
+                {#if visibleNextInSeries.length > 0}
+                    <div class="series-pop-wrap">
+                        <button
+                            type="button"
+                            class="btn-sm btn-outline series-pop-btn"
+                            aria-expanded={seriesPopOpen}
+                            data-next-in-series
+                            onclick={() => (seriesPopOpen = !seriesPopOpen)}>
+                            Next in your series <span class="count-pill">{visibleNextInSeries.length}</span>
+                        </button>
+                        {#if seriesPopOpen}
+                            <div class="series-pop" role="dialog" aria-label="Next in your series">
+                                <div class="series-pop-head">
+                                    <p class="muted">Other parts of series you read.</p>
+                                    <button
+                                        type="button"
+                                        class="btn-sm btn-outline"
+                                        onclick={() => (seriesPopOpen = false)}>Close</button>
+                                </div>
+                                <div class="series-pop-grid">
+                                    {#each visibleNextInSeries as s (s.anilistId)}
+                                        {@render sugCard(s)}
+                                    {/each}
+                                </div>
+                            </div>
+                        {/if}
+                    </div>
+                {/if}
+            </div>
+            {#if showAddUrl}
+                <div class="lib-panel">
+                    <div class="lib-panel-h">
+                        <p class="row-label">Add chapter by URL</p>
+                        <button
+                            type="button"
+                            class="btn-sm btn-quiet"
+                            onclick={() => {
+                                showAddUrl = false
+                                addMessage = ""
+                            }}>Close</button>
+                    </div>
+                    <form
+                        class="url-form"
+                        onsubmit={e => {
+                            e.preventDefault()
+                            void addByUrl()
+                        }}>
+                        <!-- svelte-ignore a11y_autofocus -->
+                        <input
+                            bind:value={addUrl}
+                            type="url"
+                            required
+                            autofocus
+                            aria-label="Chapter URL"
+                            placeholder="Paste a chapter link..." />
+                        <button type="submit" disabled={adding}>{adding ? "Adding..." : "Add"}</button>
+                    </form>
+                    {#if addMessage}<p class="notice">{addMessage}</p>{/if}
+                </div>
+            {/if}
             {#if manageTags}
                 <div class="tag-manage">
                     <p class="muted search-hint">
@@ -6804,70 +7270,6 @@
                             </div>
                         </div>
                     {/each}
-                </div>
-            {/if}
-            {#if selectMode}
-                <div class="bulk-bar">
-                    <span>{selectedIds.size} selected</span>
-                    <button
-                        type="button"
-                        class="btn-sm"
-                        disabled={visibleLibrary.length === 0}
-                        onclick={toggleSelectAllVisible}>
-                        {allVisibleSelected ? "Deselect all" : "Select all"}
-                    </button>
-                    <input bind:value={bulkCategory} placeholder="Tags (comma-separated)…" aria-label="Bulk tags" />
-                    <button
-                        type="button"
-                        class="btn-sm"
-                        disabled={selectedIds.size === 0 || !bulkCategory.trim() || bulkWorking}
-                        onclick={() => void bulkAddCategory()}>Add tags</button>
-                    <button
-                        type="button"
-                        class="btn-sm"
-                        disabled={selectedIds.size === 0 || bulkWorking}
-                        onclick={() => void bulkManual(true)}>{bulkWorking ? "Working…" : "Mark manual"}</button>
-                    <button
-                        type="button"
-                        class="btn-sm"
-                        disabled={selectedIds.size === 0 || bulkWorking}
-                        onclick={() => void bulkManual(false)}>{bulkWorking ? "Working…" : "Unmark manual"}</button>
-                    <button
-                        type="button"
-                        class="btn-sm"
-                        disabled={selectedIds.size === 0 || bulkWorking}
-                        title="Set each selected title's progress to its latest chapter"
-                        onclick={() => void bulkCaughtUp()}>{bulkWorking ? "Working…" : "Mark caught up"}</button>
-                    <select
-                        class="bulk-status-select"
-                        aria-label="Set status for selected"
-                        disabled={selectedIds.size === 0 || bulkWorking}
-                        onchange={e => {
-                            const v = e.currentTarget.value
-                            e.currentTarget.value = ""
-                            if (v) void bulkStatus(v as "on-hold" | "planning" | "dropped" | "clear")
-                        }}>
-                        <option value="">Set status…</option>
-                        <option value="on-hold">On Hold</option>
-                        <option value="planning">Plan to read</option>
-                        <option value="dropped">Dropped</option>
-                        <option value="clear">Clear status</option>
-                    </select>
-                    <button
-                        type="button"
-                        class="btn-sm confirm-remove-btn"
-                        class:armed={bulkRemoveArmed}
-                        disabled={selectedIds.size === 0 || bulkWorking}
-                        onclick={requestBulkRemove}
-                        >{bulkWorking
-                            ? "Working…"
-                            : bulkRemoveArmed
-                              ? `Confirm remove ${selectedIds.size}`
-                              : "Remove"}</button>
-                    {#if bulkRemoveArmed && !bulkWorking}
-                        <button type="button" class="btn-sm" onclick={disarmBulkRemove}>Cancel</button>
-                    {/if}
-                    {#if bulkMessage}<p class="notice" role="status" aria-live="polite">{bulkMessage}</p>{/if}
                 </div>
             {/if}
             {#if visibleLibrary.length === 0}
