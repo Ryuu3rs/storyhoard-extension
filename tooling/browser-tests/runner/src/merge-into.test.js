@@ -112,11 +112,11 @@ test("a second copy started at a moved address merges into the tracked title wit
         await page.evaluate(seed, { titles: [tracked, copy], chapter: copyChapter, event: copyHistory })
         await page.reload({ waitUntil: "domcontentloaded" })
         await page.getByRole("navigation", { name: "Main navigation" }).getByRole("button", { name: "Library" }).click()
-        await page.locator(".filter-chips .chip", { hasText: /^\s*All/ }).click()
+        await page.getByRole("tab", { name: /^All\b/ }).click()
 
-        await page.getByRole("button", { name: /^Tools/ }).click()
+        await page.getByRole("button", { name: "Library tools" }).click()
         await expect(page.getByRole("menuitem", { name: /Duplicates \(1\)/ })).toBeVisible()
-        await page.getByRole("button", { name: /^Tools/ }).click()
+        await page.getByRole("button", { name: "Library tools" }).click()
 
         await page.locator("article", { hasText: copy.title }).getByRole("button", { name: "Options" }).click()
         const dialog = page.getByRole("dialog", { name: copy.title })
@@ -160,7 +160,7 @@ test("Remove on the options dialog asks first, since it deletes the reading hist
         await page.evaluate(seed, { titles: [tracked, copy], chapter: copyChapter, event: copyHistory })
         await page.reload({ waitUntil: "domcontentloaded" })
         await page.getByRole("navigation", { name: "Main navigation" }).getByRole("button", { name: "Library" }).click()
-        await page.locator(".filter-chips .chip", { hasText: /^\s*All/ }).click()
+        await page.getByRole("tab", { name: /^All\b/ }).click()
         await page.locator("article", { hasText: copy.title }).getByRole("button", { name: "Options" }).click()
         const dialog = page.getByRole("dialog", { name: copy.title })
 

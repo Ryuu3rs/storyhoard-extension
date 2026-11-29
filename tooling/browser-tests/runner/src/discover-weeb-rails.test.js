@@ -163,7 +163,7 @@ test("weeb.ltd rails lead Discover, for an empty library and with the picks belo
         await expect(main.getByRole("button", { name: /Season Title/ })).toHaveCount(0)
         await expect(main.getByRole("heading", { name: "Fall 2026" })).toHaveCount(0)
         await page.locator("nav button", { hasText: "Library" }).first().click()
-        await page.locator(".filter-chips .chip", { hasText: "All" }).first().click()
+        await page.getByRole("tab", { name: /^All\b/ }).click()
         const card = page.locator("article", { hasText: "Season Title" }).first()
         await expect(card).toBeVisible()
         await expect(card).toContainText("Planning")
