@@ -73,7 +73,11 @@ test("a too-long list, a short list and a site-named entry each get their own fi
     try {
         await page.evaluate(seed, { manga, status })
         await page.reload({ waitUntil: "domcontentloaded" })
-        await page.locator("nav button", { hasText: "Activity" }).first().click()
+        await page.locator("nav button", { hasText: "Sources" }).first().click()
+        await page
+            .getByRole("navigation", { name: "Sources pages" })
+            .getByRole("button", { name: "Fix updates" })
+            .click()
         const fixit = page.locator("main [data-fixit]")
 
         const tooLong = fixit.locator("[data-fixit-too-long]")
