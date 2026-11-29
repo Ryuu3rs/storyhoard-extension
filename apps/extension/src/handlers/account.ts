@@ -324,10 +324,13 @@ export async function applyRemoteItem(raw: SyncItem): Promise<boolean> {
         // A copy that names another source, or one from before an undo, counts that source's chapters: this
         // device neither takes that count nor treats its own as an edit to send.
         if (item.sourceId) saved.accountSourceId = item.sourceId
-        if ((!!item.sourceId && item.sourceId !== local.sourceId) || (!shadow && undone)) {
+        const otherSource = !!item.sourceId && item.sourceId !== local.sourceId
+        if (otherSource || (!shadow && undone)) {
             delete changes.latestChapterNumber
             // A move or undo waiting to go out sends its count with it; otherwise the count stays this device's.
-            if (same(saved.sourceId, mine.sourceId)) saved.latestChapterNumber = mine.latestChapterNumber ?? null
+            if (otherSource && same(saved.sourceId, mine.sourceId)) {
+                saved.latestChapterNumber = mine.latestChapterNumber ?? null
+            }
         }
         const patch = { ...toLocalPatch(changes), ...serverValues(local, item) }
         if (Object.keys(changes).length > 0) patch["updatedAt"] = Math.max(local.updatedAt, item.clientUpdatedAt)
