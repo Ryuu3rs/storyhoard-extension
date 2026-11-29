@@ -4254,11 +4254,12 @@
     }
     function focusFirstItem(node: HTMLElement) {
         void tick().then(() =>
-            node
-                .querySelector<HTMLElement>(
+            (
+                node.querySelector<HTMLElement>('[aria-checked="true"]') ??
+                node.querySelector<HTMLElement>(
                     '[role="menuitem"]:not(:disabled), [role="menuitemradio"]:not(:disabled), button:not(:disabled)'
                 )
-                ?.focus()
+            )?.focus()
         )
     }
     function menuKeydown(e: KeyboardEvent, close: (returnFocus?: boolean) => void) {
@@ -4277,9 +4278,16 @@
             e.preventDefault()
             e.stopPropagation()
             closeFilterSheet()
-        } else if (e.key === "Tab" && filterSheetEl) {
+        } else if (e.key === "Tab" && filterSheetEl && sheetIsModal) {
             keepFocusIn(filterSheetEl, e)
         }
+    }
+    // On a wide window the sheet is a popover under the bar, not a modal: moving focus out of it closes it.
+    const sheetIsModal = $derived(windowWidth <= 680)
+    function sheetFocusOut(e: FocusEvent) {
+        if (sheetIsModal) return
+        const next = e.relatedTarget instanceof Element ? e.relatedTarget : null
+        if (next && !next.closest(".lib-sheet, .lib-filter-btn")) closeFilterSheet(false)
     }
     function tabKeydown(e: KeyboardEvent, index: number) {
         const next = nextTabIndex(index, TAB_STATUSES.length, e.key)
@@ -4302,7 +4310,8 @@
             const t = event.target instanceof Element ? event.target : null
             if (toolsOpen && !t?.closest(".lib-tools")) toolsOpen = false
             if (moreStatusOpen && !t?.closest(".lib-more")) moreStatusOpen = false
-            if (showFiltersPanel && !t?.closest(".lib-sheet, .lib-filter-btn")) showFiltersPanel = false
+            if (showFiltersPanel && !t?.closest(".lib-sheet, .lib-filter-btn, .palette-overlay"))
+                showFiltersPanel = false
         }
         document.addEventListener("pointerdown", close)
         return () => document.removeEventListener("pointerdown", close)
@@ -6600,7 +6609,7 @@
             {/if}
         {:else if activeSection === "Library"}
             {#if selectMode}
-                <div class="lib-ctxbar" role="toolbar" aria-label="Selected titles">
+                <div class="lib-ctxbar" role="group" aria-label="Selected titles">
                     <span class="lib-ctx-n" aria-live="polite">{selectedIds.size} selected</span>
                     <button
                         type="button"
@@ -6652,7 +6661,7 @@
                         onclick={() => void bulkManual(false)}>{bulkWorking ? "Working…" : "Unmark manual"}</button>
                     <button
                         type="button"
-                        class="btn-sm btn-outline lib-ctx-remove confirm-remove-btn"
+                        class="btn-sm lib-ctx-remove confirm-remove-btn"
                         class:armed={bulkRemoveArmed}
                         disabled={selectedIds.size === 0 || bulkWorking}
                         onclick={requestBulkRemove}
@@ -6851,12 +6860,13 @@
                         <div
                             class="lib-sheet"
                             role="dialog"
-                            aria-modal="true"
+                            aria-modal={sheetIsModal}
                             aria-labelledby="lib-sheet-h"
                             tabindex="-1"
                             bind:this={filterSheetEl}
                             use:focusFirstItem
-                            onkeydown={sheetKeydown}>
+                            onkeydown={sheetKeydown}
+                            onfocusout={sheetFocusOut}>
                             <div class="lib-sheet-h">
                                 <h2 id="lib-sheet-h">Filter</h2>
                                 <button
@@ -7094,6 +7104,16 @@
                 </div>
             </div>
             <div class="lib-tokens">
+                {#if selectMode && query.trim()}
+                    <button
+                        type="button"
+                        class="lib-token"
+                        aria-label={`Clear search ${query.trim()}`}
+                        onclick={() => (query = "")}
+                        >Search: {query.trim()}<svg class="lib-ic xs" viewBox="0 0 24 24" aria-hidden="true"
+                            ><path d="M6 6l12 12M18 6L6 18"></path></svg
+                        ></button>
+                {/if}
                 {#each libraryTokens as t (t.key)}
                     <button
                         type="button"

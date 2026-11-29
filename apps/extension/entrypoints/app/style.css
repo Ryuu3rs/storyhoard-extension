@@ -6392,7 +6392,14 @@ button.source-menu-btn[aria-expanded="true"] {
 }
 .lib-ctxbar .lib-ctx-remove:not(.armed) {
     color: var(--lib-danger);
-    border-color: var(--border);
+    border: 1px solid var(--border);
+    background: var(--panel);
+}
+.lib-ctxbar .lib-ctx-remove:not(.armed):hover:not(:disabled) {
+    background: color-mix(in srgb, var(--lib-danger) 14%, var(--panel));
+}
+.lib-ctxbar .lib-ctx-remove.armed:hover:not(:disabled) {
+    background: #c03c3c;
 }
 .lib-ctx-n {
     padding: 0 6px;
