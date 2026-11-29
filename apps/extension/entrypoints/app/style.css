@@ -5170,6 +5170,56 @@ button.title-chip-link:hover:not(:disabled) {
     }
 }
 
+/* Sources uses the Settings rail for its pages: Sites, Fix updates, Relink. */
+.settings-rail nav button .rail-count {
+    margin-left: 8px;
+    padding: 1px 7px;
+    font-variant-numeric: tabular-nums;
+}
+
+.sources-shell .fixit {
+    margin-top: 0;
+}
+
+.sources-shell [data-relink-list] .fixit-row:first-child {
+    border-top: 0;
+}
+
+.activity-fix-link {
+    margin: 16px 0 0;
+}
+
+.nav-badge {
+    min-width: 18px;
+    margin-left: auto;
+    padding: 1px 6px;
+    border-radius: 999px;
+    background: #f59e0b;
+    color: #1c1917;
+    font-size: 11px;
+    font-weight: 700;
+    line-height: 16px;
+    text-align: center;
+    font-variant-numeric: tabular-nums;
+}
+
+.app-sidebar nav button.active .nav-badge {
+    margin-right: 16px;
+}
+
+@media (min-width: 681px) {
+    .sidebar-collapsed .nav-badge {
+        position: absolute;
+        top: 2px;
+        right: 2px;
+        min-width: 16px;
+        margin: 0;
+        padding: 0 4px;
+        font-size: 10px;
+        line-height: 15px;
+    }
+}
+
 /* Sources page: one numbered, draggable list of the user's sources */
 .sources-head {
     align-items: flex-end;

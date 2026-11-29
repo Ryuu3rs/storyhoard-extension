@@ -1,5 +1,13 @@
 import { describe, expect, it } from "vitest"
-import { groupUpdateProblems, hasFixItWork, isHostnameTitle } from "./fix-it-groups"
+import {
+    countFixProblems,
+    fixRowKey,
+    fixVisitKey,
+    groupUpdateProblems,
+    hasFixItWork,
+    isHostnameTitle,
+    relinkCandidates
+} from "./fix-it-groups"
 
 describe("groupUpdateProblems", () => {
     it("sorts problems by the action that fixes them", () => {
@@ -112,5 +120,30 @@ describe("hasFixItWork", () => {
         expect(
             one({ needsVerify: [{ origin: "https://a.test", sourceId: "s", count: 1, openUrl: "", sampleTitle: "A" }] })
         ).toBe(true)
+    })
+})
+
+describe("countFixProblems", () => {
+    const groups = groupUpdateProblems({
+        relinkTitles: [
+            { mangaId: "a", title: "A", sourceId: "off", reason: "site-off" },
+            { mangaId: "b", title: "B", sourceId: "s1", reason: "no-link" }
+        ],
+        errors: [{ mangaId: "c", title: "C", message: "Request failed", cause: "network" }],
+        needsVerify: [{ origin: "https://v.example", sourceId: "v", count: 3, openUrl: "", sampleTitle: "V" }]
+    })
+
+    it("counts every title the page lists, a visit row by its title count", () => {
+        expect(countFixProblems(groups)).toBe(6)
+        expect(countFixProblems(groupUpdateProblems(null))).toBe(0)
+    })
+
+    it("leaves out the rows the user closed", () => {
+        const hidden = { [fixRowKey(groups.lost[0]!)]: true, [fixVisitKey("https://v.example")]: true } as const
+        expect(countFixProblems(groups, hidden)).toBe(2)
+    })
+
+    it("lists titles on a site that is off and titles that lost their link for relinking", () => {
+        expect(relinkCandidates(groups).map(title => title.mangaId)).toEqual(["a", "b"])
     })
 })
