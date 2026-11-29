@@ -6398,6 +6398,9 @@ button.source-menu-btn[aria-expanded="true"] {
 .lib-ctxbar .lib-ctx-remove:not(.armed):hover:not(:disabled) {
     background: color-mix(in srgb, var(--lib-danger) 14%, var(--panel));
 }
+.lib-ctxbar .lib-ctx-remove.armed {
+    border: 1px solid #d15656;
+}
 .lib-ctxbar .lib-ctx-remove.armed:hover:not(:disabled) {
     background: #c03c3c;
 }

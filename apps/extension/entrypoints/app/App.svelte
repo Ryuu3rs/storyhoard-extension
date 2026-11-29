@@ -4287,7 +4287,7 @@
     function sheetFocusOut(e: FocusEvent) {
         if (sheetIsModal) return
         const next = e.relatedTarget instanceof Element ? e.relatedTarget : null
-        if (next && !next.closest(".lib-sheet, .lib-filter-btn")) closeFilterSheet(false)
+        if (next && !next.closest(".lib-sheet, .lib-filter-btn, .palette-overlay")) closeFilterSheet(false)
     }
     function tabKeydown(e: KeyboardEvent, index: number) {
         const next = nextTabIndex(index, TAB_STATUSES.length, e.key)
@@ -6674,7 +6674,7 @@
                         <button type="button" class="btn-sm btn-outline" onclick={disarmBulkRemove}>Cancel</button>
                     {/if}
                     <span class="lib-ctx-gap"></span>
-                    <button type="button" class="btn-sm btn-quiet" onclick={clearSelection}>Done</button>
+                    <button type="button" class="btn-sm btn-quiet lib-ctx-done" onclick={clearSelection}>Done</button>
                     {#if selectedIds.size === 0}<p class="muted lib-ctx-note">Click titles to pick them.</p>{/if}
                     {#if bulkMessage}<p class="notice lib-ctx-note" role="status" aria-live="polite">
                             {bulkMessage}
@@ -7109,8 +7109,16 @@
                         type="button"
                         class="lib-token"
                         aria-label={`Clear search ${query.trim()}`}
-                        onclick={() => (query = "")}
-                        >Search: {query.trim()}<svg class="lib-ic xs" viewBox="0 0 24 24" aria-hidden="true"
+                        onclick={() => {
+                            query = ""
+                            void tick().then(() =>
+                                (
+                                    document.querySelector<HTMLElement>(".lib-token") ??
+                                    document.querySelector<HTMLElement>(".lib-ctx-done")
+                                )?.focus()
+                            )
+                        }}
+                        >Search:{query.trim()}<svg class="lib-ic xs" viewBox="0 0 24 24" aria-hidden="true"
                             ><path d="M6 6l12 12M18 6L6 18"></path></svg
                         ></button>
                 {/if}
