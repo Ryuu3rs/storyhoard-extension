@@ -33,6 +33,7 @@
         hasFixItWork,
         relinkCandidates
     } from "../../src/fix-it-groups"
+    import { dataSafety, whenText } from "../../src/data-safety"
     import { groupSearchResultsIntoWorks } from "../../src/search-grouping"
     import {
         catalogKey,
@@ -1192,7 +1193,6 @@
     // --- Backups list + restore (Data section) ---
     type BackupSummary = { id: number; createdAt: number; reason: string }
     let backupsList = $state<BackupSummary[]>([])
-    let backupsLoaded = $state(false)
     let backupRestoreConfirm = $state<number | null>(null)
     let backupRestoring = $state(false)
     let backupMessage = $state("")
@@ -1204,13 +1204,6 @@
             // best-effort
         }
     }
-
-    $effect(() => {
-        if (activeSection === "Data" && !backupsLoaded) {
-            backupsLoaded = true
-            void loadBackups()
-        }
-    })
 
     async function restoreBackupById(id: number): Promise<boolean> {
         backupRestoring = true
@@ -2307,10 +2300,11 @@
         }
     }
 
-    async function loadSyncStatus() {
+    // keepGistId: leave the Gist ID field alone (a background refresh while the user may be typing in it).
+    async function loadSyncStatus(keepGistId = false) {
         try {
             syncStatus = await sendRuntimeMessage<SyncStatus>({ type: "sync:status" })
-            syncGistId = syncStatus.gistId ?? ""
+            if (!keepGistId) syncGistId = syncStatus.gistId ?? ""
         } catch {
             // sync optional
         }
@@ -2360,6 +2354,80 @@
     let syncDataGranted = $state(!import.meta.env.FIREFOX)
     const syncInUse = $derived(accountLinked || Boolean(syncStatus?.hasToken) || Boolean(anilistStatus?.hasToken))
     const showSyncDataPrompt = $derived(import.meta.env.FIREFOX && syncInUse && !syncDataGranted)
+
+    // --- Data page: safety band, service cards, one open settings panel ---
+    let dataOpen = $state<"weeb" | "anilist" | "gist" | null>(null)
+    let snapshotsOpen = $state(false)
+    let dataNow = $state(Date.now())
+    let dataStatusEl = $state<HTMLElement | undefined>()
+    // The band judges freshness against the clock, so the state it reads is reloaded on every visit
+    // and every minute while Data is open: background alarms sync, snapshot and fail on their own.
+    function refreshDataState(): void {
+        dataNow = Date.now()
+        void loadBackups()
+        void loadSyncStatus(dataOpen === "gist")
+        void loadAniListStatus()
+        void loadAccountStatus()
+    }
+    $effect(() => {
+        if (activeSection !== "Data") return
+        untrack(refreshDataState)
+        const timer = setInterval(refreshDataState, 60_000)
+        return () => clearInterval(timer)
+    })
+    const safetyReport = $derived(
+        dataSafety(
+            {
+                titles: library.length,
+                snapshots: { count: backupsList.length, newestAt: backupsList[0]?.createdAt },
+                autoBackup: settings?.autoBackup !== false,
+                account: {
+                    linked: accountLinked,
+                    invalid: accountProfile?.invalid,
+                    problem: accountProfile?.syncProblem,
+                    lastSyncAt: accountProfile?.lastSyncAt
+                },
+                gist: {
+                    hasToken: Boolean(syncStatus?.hasToken),
+                    autoSync: Boolean(syncStatus?.autoSync),
+                    lastPushedAt: syncStatus?.lastPushedAt
+                },
+                anilist: {
+                    hasToken: Boolean(anilistStatus?.hasToken),
+                    autoSync: Boolean(anilistStatus?.autoSync),
+                    lastSyncAt: anilistStatus?.lastSyncAt
+                },
+                syncBlocked: showSyncDataPrompt
+            },
+            dataNow
+        )
+    )
+    async function showSnapshots(): Promise<void> {
+        snapshotsOpen = true
+        await tick()
+        document.getElementById("data-snapshots")?.scrollIntoView({ behavior: "smooth", block: "start" })
+    }
+    function toggleDataPanel(id: "weeb" | "anilist" | "gist"): void {
+        dataOpen = dataOpen === id ? null : id
+    }
+    function shortGistId(id: string): string {
+        return id.length > 12 ? `${id.slice(0, 4)}...${id.slice(-4)}` : id
+    }
+    // Import, restore and export results all land in one status area under the band, which may
+    // be off screen when the action started from the Files list. Bring it into view when it fills.
+    const dataStatusShown = $derived(
+        Boolean(pendingEncryptedText) ||
+            importWorking ||
+            importConflicts.length > 0 ||
+            Boolean(dataMessage) ||
+            reconcileIds.length > 0 ||
+            libScanIds.length > 0
+    )
+    $effect(() => {
+        if (dataStatusShown && activeSection === "Data") {
+            void tick().then(() => dataStatusEl?.scrollIntoView({ behavior: "smooth", block: "nearest" }))
+        }
+    })
     async function allowSyncData() {
         syncDataGranted = await requestSyncData()
         if (!syncDataGranted) return
@@ -2501,6 +2569,7 @@
             failedCovers = new Set()
             await load()
             await loadSyncStatus()
+            await loadBackups()
         } catch (cause) {
             syncMessage = cause instanceof Error ? cause.message : "Pull failed."
         } finally {
@@ -3446,6 +3515,7 @@
         importMigrationMeta = null
         importResolutions = {}
         await load()
+        await loadBackups()
         const invalidSkipped = result.skipped?.length ?? 0
         const invalidNote = invalidSkipped > 0 ? ` ${invalidSkipped} skipped (invalid records).` : ""
         if (meta.migrated) {
@@ -3568,6 +3638,7 @@
             readerImportFile = null
             readerImportUndoId = result.snapshotId ?? null
             await load()
+            await loadBackups()
             const c = result.counts
             const parts = [
                 `Added ${c.new} titles`,
@@ -8652,154 +8723,67 @@
                 </div>
             </div>
         {:else if activeSection === "Data"}
-            <h1>Import & Export</h1>
-            <div class="data-list">
-                <div class="data-row">
-                    <div>
-                        <p class="row-label">Backup library</p>
-                        <p class="muted">
-                            Export manga, chapters, progress, and history as JSON. Add a passphrase to encrypt it
-                            (AES-GCM) - you'll need the same passphrase to restore.
-                        </p>
-                        <input
-                            type="password"
-                            class="passphrase-input"
-                            placeholder="Optional passphrase to encrypt"
-                            autocomplete="new-password"
-                            bind:value={exportPassphrase} />
-                    </div>
-                    <button type="button" onclick={() => void exportData()}>Export</button>
-                </div>
-                <div class="data-row">
-                    <div>
-                        <p class="row-label">Export diagnostic log</p>
-                        <p class="muted">
-                            A redacted text log of recent activity (chapter fetches, update checks, errors) to help
-                            diagnose a problem. Includes your library's titles/sources but no tokens.
-                        </p>
-                    </div>
-                    <button type="button" onclick={() => void exportLog()}>Export log</button>
-                </div>
-                <div class="data-row">
-                    <div>
-                        <p class="row-label">Restore backup</p>
-                        <p class="muted">Import a previously exported StoryHoard backup file (plain or encrypted).</p>
-                    </div>
-                    <label class="file-label">
-                        Import
-                        <input
-                            type="file"
-                            accept="application/json,.json"
-                            onchange={e => {
-                                const input = e.currentTarget
-                                const f = input.files?.[0]
-                                // Reset so selecting the same file again (e.g. after a
-                                // cancelled/failed import) still fires a change event.
-                                input.value = ""
-                                if (f) void importData(f)
-                            }} />
-                    </label>
-                </div>
-                <div class="data-row" style="flex-direction:column;align-items:flex-start;gap:8px">
-                    <div>
-                        <p class="row-label">Import from another reader</p>
-                        <p class="muted">
-                            Bring a library across from Mihon, Tachiyomi (SY, J2K, Aniyomi, Neko, older .json backups)
-                            or Mangayomi. Titles, read progress, categories and AniList links come across; each new
-                            title is tracked until it is linked to one of your sources. You see what will change before
-                            anything is written, and a restore point is saved first so you can undo it.
-                        </p>
-                    </div>
-                    <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">
-                        <select bind:value={readerImportFormat} aria-label="Backup format">
-                            {#each IMPORT_FORMATS as f}
-                                <option value={f.id}>{f.label}</option>
-                            {/each}
-                        </select>
+            <h1>Data</h1>
+            <section class="dc-band" aria-label="Library safety">
+                <div class="dc-verdict">
+                    <p class="eyebrow">Library safety</p>
+                    <h2>{safetyReport.headline}</h2>
+                    <p class="muted">{safetyReport.summary}</p>
+                    <div class="dc-band-acts">
+                        {#if showSyncDataPrompt}
+                            <button type="button" onclick={() => void allowSyncData()}>Allow sending</button>
+                        {/if}
+                        <button
+                            type="button"
+                            class={showSyncDataPrompt ? "btn-outline" : ""}
+                            onclick={() => void exportData()}>
+                            <svg class="dc-ic" viewBox="0 0 24 24" aria-hidden="true"
+                                ><path d="M12 4v11M7 10l5 5 5-5M5 20h14"></path></svg>
+                            Back up to a file
+                        </button>
                         <label class="file-label">
-                            Choose file
+                            Restore
                             <input
                                 type="file"
-                                accept={readerImportAccept}
+                                accept="application/json,.json"
+                                aria-label="Restore from a backup file"
                                 onchange={e => {
                                     const input = e.currentTarget
                                     const f = input.files?.[0]
                                     input.value = ""
-                                    if (f) void previewReaderImport(f)
+                                    if (f) void importData(f)
                                 }} />
                         </label>
-                        {#if readerImportWorking && !readerImportPreview}<span class="muted">Reading…</span>{/if}
                     </div>
-                    {#if readerImportPreview}
-                        <div
-                            class="reader-import-preview"
-                            style="display:flex;flex-direction:column;gap:8px;width:100%">
-                            <p class="muted">
-                                {readerImportPreview.total} titles in this file, {readerImportPreview.withProgress} with read
-                                progress, {readerImportPreview.withAniList} with an AniList link.
-                                {#if readerImportPreview.notInLibrary > 0}
-                                    {readerImportPreview.notInLibrary} were not in your library there and are left out.
+                </div>
+                <div class="dc-places">
+                    {#each [{ key: "device", label: "This device", place: safetyReport.device }, { key: "cloud", label: "Cloud copy", place: safetyReport.cloud }, { key: "sync", label: "Sync", place: safetyReport.sync }] as p (p.key)}
+                        <div class="dc-place {p.place.tone}" data-place={p.key} data-tone={p.place.tone}>
+                            <p class="pl"><span class="dot"></span>{p.label}</p>
+                            <p class="pv">{p.place.value}</p>
+                            <p class="muted tiny">
+                                {p.place.detail}
+                                {#if p.key === "device" && backupsList.length > 0}
+                                    <button type="button" class="link-btn" onclick={showSnapshots}>See all</button>
                                 {/if}
                             </p>
-                            <label style="display:flex;gap:6px;align-items:center">
-                                <input
-                                    type="checkbox"
-                                    checked={readerImportRaiseProgress}
-                                    disabled={readerImportWorking}
-                                    onchange={e => setReaderImportRaiseProgress(e.currentTarget.checked)} />
-                                Move progress up where the file is further ahead (never moves it back)
-                            </label>
-                            {#each READER_IMPORT_GROUPS as g (g.group)}
-                                {@const count = readerImportPreview.counts[g.group]}
-                                {@const sample = readerImportPreview.samples[g.group] ?? []}
-                                {#if count > 0}
-                                    <details class="reader-import-group">
-                                        <summary>{count} · {g.label}</summary>
-                                        <ul class="muted">
-                                            {#each sample as row, i (i)}
-                                                <li>
-                                                    {row.title}{#if row.group === "progress"}: chapter {row.from ??
-                                                            "none"} to {row.to}{/if}
-                                                </li>
-                                            {/each}
-                                            {#if count > sample.length}<li>and {count - sample.length} more</li>{/if}
-                                        </ul>
-                                    </details>
-                                {/if}
-                            {/each}
-                            <div style="display:flex;gap:8px">
-                                <button
-                                    type="button"
-                                    disabled={readerImportWorking}
-                                    onclick={() => void confirmReaderImport()}>
-                                    {readerImportWorking ? "Importing…" : "Import"}
-                                </button>
-                                <button type="button" class="btn-outline" onclick={cancelReaderImport}>Cancel</button>
-                            </div>
                         </div>
-                    {/if}
-                    {#if readerImportMessage}<p class="muted">{readerImportMessage}</p>{/if}
-                    {#if readerImportUndoId !== null}
-                        <button
-                            type="button"
-                            class="btn-outline"
-                            disabled={backupRestoring}
-                            onclick={() => void undoReaderImport()}>
-                            Undo this import
-                        </button>
-                    {/if}
+                    {/each}
                 </div>
+            </section>
+
+            <div class="dc-status" bind:this={dataStatusEl}>
                 {#if pendingEncryptedText}
-                    <div class="data-row" style="flex-direction:column;align-items:flex-start;gap:8px">
+                    <div class="dc-panel">
                         <div>
                             <p class="row-label">Encrypted backup</p>
                             <p class="muted">This file is encrypted. Enter its passphrase to restore.</p>
                         </div>
-                        <div style="display:flex;gap:8px;align-items:center;width:100%">
+                        <div style="display:flex;gap:8px;align-items:center;width:100%;flex-wrap:wrap">
                             <input
                                 type="password"
                                 class="passphrase-input"
-                                style="flex:1"
+                                style="flex:1;margin-top:0"
                                 placeholder="Passphrase"
                                 autocomplete="off"
                                 bind:value={importPassphrase}
@@ -8824,10 +8808,855 @@
                         {#if importError}<p class="muted" style="color:var(--color-warn)">{importError}</p>{/if}
                     </div>
                 {/if}
-                {#if LabSampleRow}
-                    <LabSampleRow onloaded={sampleDataLoaded} />
+                {#if importWorking && importConflicts.length === 0}
+                    <p class="notice muted" role="status" aria-live="polite">Working…</p>
+                {:else if importConflicts.length > 0}
+                    <div class="conflict-panel">
+                        <p class="conflict-title">
+                            {importConflicts.length} conflict{importConflicts.length !== 1 ? "s" : ""} - {importConflicts.length}
+                            title{importConflicts.length !== 1 ? "s" : ""} already exist in your library.
+                        </p>
+                        <div class="conflict-bulk">
+                            <span class="muted">Apply to all:</span>
+                            <button type="button" class="btn-sm" onclick={() => setAllResolutions("overwrite")}
+                                >Overwrite all</button>
+                            <button type="button" class="btn-sm" onclick={() => setAllResolutions("merge")}
+                                >Merge all</button>
+                            <button type="button" class="btn-sm" onclick={() => setAllResolutions("skip")}
+                                >Skip all</button>
+                        </div>
+                        <div class="conflict-list">
+                            {#each importConflicts as conflict}
+                                <div class="conflict-row">
+                                    <span class="conflict-name" title={conflict.mangaId}>{conflict.existingTitle}</span>
+                                    <span class="conflict-hint muted">
+                                        {#if conflict.importedTitle !== conflict.existingTitle}
+                                            "{conflict.importedTitle}" in backup ·
+                                        {/if}
+                                        {new Date(conflict.importedUpdatedAt).toLocaleDateString()} in backup
+                                    </span>
+                                    <select class="conflict-select" bind:value={importResolutions[conflict.mangaId]}>
+                                        <option value="overwrite">Overwrite</option>
+                                        <option value="merge">Merge</option>
+                                        <option value="skip">Skip</option>
+                                    </select>
+                                </div>
+                            {/each}
+                        </div>
+                        {#if importError}
+                            <p class="notice" role="alert" style="color:var(--error,#f87171);margin:0">{importError}</p>
+                        {/if}
+                        <div class="conflict-actions">
+                            <button type="button" class="btn-outline" onclick={cancelImport}>Cancel</button>
+                            <button type="button" disabled={importWorking} onclick={() => void confirmImport()}>
+                                {importWorking ? "Importing…" : "Import"}
+                            </button>
+                        </div>
+                    </div>
+                {:else if dataMessage}
+                    <p class="notice" role="status" aria-live="polite">{dataMessage}</p>
                 {/if}
-                <div class="data-row">
+                {#if showImportBackupHint && !accountLinked}
+                    <div class="import-backup-hint">
+                        <span
+                            >Keep this safe: a free weeb.ltd account backs your library up automatically and syncs it
+                            across devices.</span>
+                        <div class="account-nudge-actions">
+                            <button type="button" onclick={startSignIn}>Create a free account</button>
+                            <button type="button" class="btn-outline" onclick={() => (showImportBackupHint = false)}>
+                                Not now
+                            </button>
+                        </div>
+                    </div>
+                {/if}
+
+                <ImportReconcile
+                    mangas={library.filter(m => reconcileIds.includes(m.id) && !isReadOnlyDiscoverAdd(m))}
+                    onLinked={id => {
+                        reconcileIds = reconcileIds.filter(rid => rid !== id)
+                        if (reconcileIds.length === 0 && dataMessage.includes("need a live source")) {
+                            dataMessage = dataMessage.replace(/\s*\d+ titles? need a live source[^.]*\.?/i, "").trim()
+                        }
+                        scheduleLoad()
+                    }} />
+
+                <ImportReconcile
+                    mangas={library.filter(m => libScanIds.includes(m.id))}
+                    heading="Find better sources - {libScanIds.length} {libScanIds.length === 1 ? 'title' : 'titles'}"
+                    hint="Search all sources for each manga in your library. Use this to find a source with more chapters or better availability."
+                    isLibraryScan={true}
+                    onLinked={id => {
+                        libScanIds = libScanIds.filter(lid => lid !== id)
+                        scheduleLoad()
+                    }} />
+            </div>
+
+            <div class="dc-h">
+                <h2>Connected services</h2>
+                <p class="muted">Each one keeps its token on this device only.</p>
+            </div>
+            <div class="dc-services">
+                <article class="dc-svc" class:open={dataOpen === "weeb"} data-service="weeb">
+                    <div class="top">
+                        <span class="logo" aria-hidden="true">w</span>
+                        <span class="name">weeb.ltd account</span>
+                        {#if safetyReport.services.account === "off"}
+                            <span class="dc-pill warn">Not linked</span>
+                        {:else if safetyReport.services.account === "warn"}
+                            <span class="dc-pill warn"><span class="dot"></span>Needs a look</span>
+                        {:else}
+                            <span class="dc-pill ok"><span class="dot"></span>Linked</span>
+                        {/if}
+                    </div>
+                    {#if accountLinked && accountProfile}
+                        <dl class="dc-facts">
+                            <dt>Account</dt>
+                            <dd>{accountProfile.name ?? "Linked"}</dd>
+                            <dt>On the account</dt>
+                            <dd>{accountProfile.itemCount ?? 0} titles</dd>
+                            <dt>Last sync</dt>
+                            <dd>
+                                {accountProfile.lastSyncAt ? whenText(accountProfile.lastSyncAt, dataNow) : "Not yet"}
+                            </dd>
+                        </dl>
+                        <div class="acts">
+                            <button
+                                type="button"
+                                class="btn-sm"
+                                onclick={() => void syncAccountNow()}
+                                disabled={accountBusy || accountProfile.invalid}>
+                                {accountBusy ? "Syncing…" : "Sync now"}
+                            </button>
+                            <button
+                                type="button"
+                                class="btn-sm btn-outline"
+                                aria-expanded={dataOpen === "weeb"}
+                                onclick={() => toggleDataPanel("weeb")}>
+                                {dataOpen === "weeb" ? "Close settings" : "Settings"}
+                            </button>
+                        </div>
+                    {:else}
+                        <p class="muted pitch">
+                            Backs your library up automatically and syncs it across your devices. Free.
+                        </p>
+                        <div class="acts">
+                            <button type="button" class="btn-sm" onclick={startSignIn}>Create a free account</button>
+                            <button
+                                type="button"
+                                class="btn-sm btn-outline"
+                                aria-expanded={dataOpen === "weeb"}
+                                onclick={() => toggleDataPanel("weeb")}>
+                                {dataOpen === "weeb" ? "Close" : "I have a code"}
+                            </button>
+                        </div>
+                    {/if}
+                </article>
+
+                <article class="dc-svc" class:open={dataOpen === "anilist"} data-service="anilist">
+                    <div class="top">
+                        <span class="logo" aria-hidden="true">A</span>
+                        <span class="name">AniList</span>
+                        {#if safetyReport.services.anilist === "off"}
+                            <span class="dc-pill idle">Not connected</span>
+                        {:else if safetyReport.services.anilist === "warn"}
+                            <span class="dc-pill warn"><span class="dot"></span>Connected</span>
+                        {:else}
+                            <span class="dc-pill ok"><span class="dot"></span>Connected</span>
+                        {/if}
+                    </div>
+                    {#if anilistStatus?.hasToken}
+                        <dl class="dc-facts">
+                            <dt>Account</dt>
+                            <dd>{anilistStatus.viewerName ?? "Connected"}</dd>
+                            <dt>Progress</dt>
+                            <dd>{anilistStatus.autoSync ? "Auto, every few hours" : "When you sync"}</dd>
+                            <dt>Status</dt>
+                            <dd>
+                                Push {anilistStatus.statusPush ? "on" : "off"}, pull {anilistStatus.statusPull
+                                    ? "on"
+                                    : "off"}
+                            </dd>
+                            <dt>Last sync</dt>
+                            <dd>
+                                {anilistStatus.lastSyncAt ? whenText(anilistStatus.lastSyncAt, dataNow) : "Not yet"}
+                            </dd>
+                        </dl>
+                        <div class="acts">
+                            <button
+                                type="button"
+                                class="btn-sm"
+                                onclick={() => void syncAniListNow()}
+                                disabled={anilistSyncing}>
+                                {anilistSyncing ? "Syncing…" : "Sync now"}
+                            </button>
+                            <button
+                                type="button"
+                                class="btn-sm btn-outline"
+                                aria-expanded={dataOpen === "anilist"}
+                                onclick={() => toggleDataPanel("anilist")}>
+                                {dataOpen === "anilist" ? "Close settings" : "Settings"}
+                            </button>
+                        </div>
+                    {:else}
+                        <p class="muted pitch">
+                            Connect AniList to sync your read progress. Your token is stored locally on this device only
+                            and never sent anywhere but AniList.
+                        </p>
+                        <div class="acts">
+                            <button
+                                type="button"
+                                class="btn-sm"
+                                aria-expanded={dataOpen === "anilist"}
+                                onclick={() => toggleDataPanel("anilist")}>
+                                {dataOpen === "anilist" ? "Close" : "Connect"}
+                            </button>
+                        </div>
+                    {/if}
+                </article>
+
+                <article class="dc-svc" class:open={dataOpen === "gist"} data-service="gist">
+                    <div class="top">
+                        <span class="logo" aria-hidden="true">G</span>
+                        <span class="name">GitHub Gist</span>
+                        {#if safetyReport.services.gist === "off"}
+                            <span class="dc-pill idle">Not set up</span>
+                        {:else if safetyReport.services.gist === "warn"}
+                            <span class="dc-pill warn"
+                                ><span class="dot"></span>{syncStatus?.autoSync ? "Auto-sync" : "Manual"}</span>
+                        {:else if syncStatus?.autoSync}
+                            <span class="dc-pill ok"><span class="dot"></span>Auto-sync</span>
+                        {:else}
+                            <span class="dc-pill idle">Manual</span>
+                        {/if}
+                    </div>
+                    {#if syncStatus?.hasToken}
+                        <dl class="dc-facts">
+                            <dt>Gist</dt>
+                            <dd>{syncStatus.gistId ? shortGistId(syncStatus.gistId) : "New on first push"}</dd>
+                            <dt>Auto-sync</dt>
+                            <dd>{syncStatus.autoSync ? "Hourly" : "Off"}</dd>
+                            <dt>Last push</dt>
+                            <dd>{syncStatus.lastPushedAt ? whenText(syncStatus.lastPushedAt, dataNow) : "Not yet"}</dd>
+                        </dl>
+                        <div class="acts">
+                            <button type="button" class="btn-sm" onclick={pushSync} disabled={syncing}>Push</button>
+                            <button
+                                type="button"
+                                class="btn-sm btn-outline"
+                                aria-expanded={dataOpen === "gist"}
+                                onclick={() => toggleDataPanel("gist")}>
+                                {dataOpen === "gist" ? "Close settings" : "Settings"}
+                            </button>
+                        </div>
+                    {:else}
+                        <p class="muted pitch">
+                            Push a backup to a private gist with a GitHub token. Stored locally on this device only.
+                        </p>
+                        <div class="acts">
+                            <button
+                                type="button"
+                                class="btn-sm"
+                                aria-expanded={dataOpen === "gist"}
+                                onclick={() => toggleDataPanel("gist")}>
+                                {dataOpen === "gist" ? "Close" : "Set up"}
+                            </button>
+                        </div>
+                    {/if}
+                </article>
+            </div>
+
+            {#if dataOpen === "weeb"}
+                <section class="dc-panel" aria-label="weeb.ltd account settings">
+                    <div class="ph">
+                        <h3>weeb.ltd account</h3>
+                        {#if accountLinked && accountProfile}
+                            <span class="muted">
+                                Linked{accountProfile.name ? ` as ${accountProfile.name}` : ""}
+                                {#if accountProfile.invalid}· token revoked{/if}
+                                {#if accountProfile.syncProblem === "suspended"}
+                                    · account suspended, sync paused
+                                {:else if accountProfile.syncProblem === "failed"}
+                                    · last sync failed
+                                {:else if accountProfile.syncProblem === "permission"}
+                                    · waiting for Firefox to allow sending
+                                {/if}
+                            </span>
+                            <div class="end">
+                                <button type="button" class="btn-sm btn-outline" onclick={() => void openAccount()}
+                                    >More in Settings</button>
+                                <button type="button" class="btn-sm btn-outline" onclick={() => void unlinkAccount()}
+                                    >Unlink</button>
+                            </div>
+                        {/if}
+                    </div>
+                    {#if accountLinked && accountProfile}
+                        <p class="muted">
+                            {accountProfile.lastSyncAt
+                                ? `Last synced ${new Date(accountProfile.lastSyncAt).toLocaleString()} · ${accountProfile.itemCount ?? 0} titles on the account.`
+                                : "Not synced yet."}
+                        </p>
+                    {:else}
+                        <div class="dc-trow">
+                            <div>
+                                <p class="row-label">Link this device</p>
+                                <p class="muted">
+                                    Sync your library across browsers and devices. Create a link token at
+                                    <a href={`${SITE_BASE}/account`} target="_blank" rel="noopener noreferrer"
+                                        >weeb.ltd/account</a>
+                                    and paste it here. Stored locally on this device only.
+                                </p>
+                            </div>
+                            <div class="sync-token">
+                                <input
+                                    type="password"
+                                    placeholder="weeb_…"
+                                    aria-label="weeb.ltd link token"
+                                    bind:value={accountToken}
+                                    onkeydown={e => {
+                                        if (e.key === "Enter") void linkAccount()
+                                    }} />
+                                <button
+                                    type="button"
+                                    onclick={() => void linkAccount()}
+                                    disabled={!accountToken.trim() || accountBusy}>
+                                    {accountBusy ? "Linking…" : "Link"}
+                                </button>
+                            </div>
+                        </div>
+                    {/if}
+                </section>
+            {/if}
+
+            {#if dataOpen === "anilist"}
+                <section class="dc-panel" aria-label="AniList settings">
+                    <div class="ph">
+                        <h3>AniList settings</h3>
+                        {#if anilistStatus?.hasToken}
+                            <span class="muted">
+                                {anilistStatus.viewerName ? `Connected as ${anilistStatus.viewerName}.` : "Connected."} Token
+                                stored locally on this device only.
+                            </span>
+                            <div class="end">
+                                <button
+                                    type="button"
+                                    class="btn-sm btn-outline"
+                                    onclick={() => void disconnectAniList()}>Disconnect</button>
+                            </div>
+                        {/if}
+                    </div>
+                    {#if !anilistStatus?.hasToken}
+                        <ol class="anilist-steps" style="margin:0;padding-left:20px;line-height:1.9;max-width:640px">
+                            <li>
+                                Open
+                                <a
+                                    href="https://anilist.co/settings/developer"
+                                    target="_blank"
+                                    rel="noopener noreferrer">anilist.co/settings/developer</a>
+                                and click <strong>Create New Client</strong>.
+                            </li>
+                            <li><strong>Name:</strong> anything, for example <code>StoryHoard</code>.</li>
+                            <li>
+                                <strong>Redirect URL:</strong> paste this exactly:
+                                <span
+                                    class="copy-field"
+                                    style="display:inline-flex;gap:6px;align-items:center;flex-wrap:wrap">
+                                    <code>{ANILIST_PIN_REDIRECT}</code>
+                                    <button type="button" class="btn-sm" onclick={() => void copyAniListRedirect()}>
+                                        {anilistRedirectCopied ? "Copied" : "Copy"}
+                                    </button>
+                                </span>
+                            </li>
+                            <li>
+                                Click <strong>Save</strong>, then copy the <strong>Client ID</strong> it shows (a
+                                number, e.g. <code>47574</code>).
+                            </li>
+                            <li>
+                                Paste your <strong>Client ID</strong> here:
+                                <input
+                                    type="text"
+                                    inputmode="numeric"
+                                    class="anilist-clientid"
+                                    style="margin-left:6px;width:200px;max-width:100%"
+                                    placeholder="Client ID, e.g. 47574"
+                                    bind:value={anilistClientId} />
+                            </li>
+                            {#if anilistAuthorizeUrl}
+                                <li>
+                                    Copy this URL, open it in your browser, and approve. AniList then shows your
+                                    <strong>access token</strong> - copy that.
+                                    <span
+                                        class="copy-field"
+                                        style="display:flex;gap:6px;align-items:center;flex-wrap:wrap;margin-top:4px">
+                                        <code style="word-break:break-all">{anilistAuthorizeUrl}</code>
+                                        <button
+                                            type="button"
+                                            class="btn-sm"
+                                            onclick={() => void copyAniListAuthorize()}>
+                                            {anilistAuthorizeCopied ? "Copied" : "Copy"}
+                                        </button>
+                                        <a href={anilistAuthorizeUrl} target="_blank" rel="noopener noreferrer">
+                                            Open
+                                        </a>
+                                    </span>
+                                </li>
+                            {:else}
+                                <li class="muted">Enter your Client ID above to get your authorize URL.</li>
+                            {/if}
+                            <li>Paste the token in the box below and click <strong>Connect</strong>.</li>
+                        </ol>
+                        <div class="sync-token">
+                            <input
+                                type="password"
+                                placeholder="AniList token"
+                                aria-label="AniList token"
+                                bind:value={anilistToken} />
+                            <button
+                                type="button"
+                                onclick={() => void saveAniListToken()}
+                                disabled={!anilistToken.trim()}>
+                                Connect
+                            </button>
+                        </div>
+                    {:else}
+                        <div class="dc-tgrid">
+                            <div class="dc-trow">
+                                <div>
+                                    <p class="row-label">Auto-sync</p>
+                                    <p class="muted">Push read progress to AniList every few hours when enabled.</p>
+                                </div>
+                                <label class="toggle">
+                                    <input
+                                        type="checkbox"
+                                        aria-label="Auto-sync progress to AniList"
+                                        checked={anilistStatus?.autoSync ?? false}
+                                        onchange={e => void toggleAniListAutoSync(e.currentTarget.checked)} />
+                                    <span class="track"></span>
+                                </label>
+                            </div>
+                            <div class="dc-trow">
+                                <div>
+                                    <p class="row-label">Push status to AniList</p>
+                                    <p class="muted">
+                                        When you mark a title paused, dropped, planning, or completed here, set the same
+                                        status on its AniList entry.
+                                    </p>
+                                </div>
+                                <label class="toggle">
+                                    <input
+                                        type="checkbox"
+                                        aria-label="Push status to AniList"
+                                        checked={anilistStatus?.statusPush ?? false}
+                                        onchange={e =>
+                                            void toggleAniListStatusSync("statusPush", e.currentTarget.checked)} />
+                                    <span class="track"></span>
+                                </label>
+                            </div>
+                            <div class="dc-trow">
+                                <div>
+                                    <p class="row-label">Pull status from AniList</p>
+                                    <p class="muted">
+                                        Apply the status you set on AniList back onto your library here. With both push
+                                        and pull on, the side you changed most recently wins.
+                                    </p>
+                                </div>
+                                <label class="toggle">
+                                    <input
+                                        type="checkbox"
+                                        aria-label="Pull status from AniList"
+                                        checked={anilistStatus?.statusPull ?? false}
+                                        onchange={e =>
+                                            void toggleAniListStatusSync("statusPull", e.currentTarget.checked)} />
+                                    <span class="track"></span>
+                                </label>
+                            </div>
+                            <div class="dc-trow">
+                                <div>
+                                    <p class="row-label">Sync library membership</p>
+                                    <p class="muted">
+                                        Also add titles to your AniList list (unread as Planning) and remove a title's
+                                        entry when you remove it here. This changes your AniList list, not just
+                                        progress.
+                                    </p>
+                                </div>
+                                <label class="toggle">
+                                    <input
+                                        type="checkbox"
+                                        aria-label="Sync library membership with AniList"
+                                        checked={anilistStatus?.syncMembership ?? false}
+                                        onchange={e => void toggleAniListMembership(e.currentTarget.checked)} />
+                                    <span class="track"></span>
+                                </label>
+                            </div>
+                        </div>
+                        <div class="dc-trow">
+                            <div>
+                                <p class="row-label">Sync now</p>
+                                <p class="muted">
+                                    Pushes each title's chapter progress (whole numbers). Never lowers your AniList
+                                    progress.
+                                    {anilistStatus?.lastSyncAt
+                                        ? `Last synced ${new Date(anilistStatus.lastSyncAt).toLocaleString()}.`
+                                        : ""}
+                                </p>
+                            </div>
+                            <button type="button" onclick={() => void syncAniListNow()} disabled={anilistSyncing}>
+                                {anilistSyncing ? "Syncing…" : "Sync now"}
+                            </button>
+                        </div>
+                        <div class="dc-trow">
+                            <div>
+                                <p class="row-label">Import my AniList list</p>
+                                <p class="muted">
+                                    Pull your AniList manga into the library. New titles are added without a source,
+                                    then appear in the reconcile panel so you can attach a mirror. Existing titles are
+                                    skipped.
+                                </p>
+                                <p class="muted" style="margin-top:8px">
+                                    Unchecking skips those entries from your AniList lists on import.
+                                </p>
+                                <div class="detail-toggles" style="margin-top:8px">
+                                    <label class="menu-toggle">
+                                        <input
+                                            type="checkbox"
+                                            checked={settings?.anilistImportPaused ?? true}
+                                            onchange={e =>
+                                                void updateSetting({ anilistImportPaused: e.currentTarget.checked })} />
+                                        Import paused titles
+                                    </label>
+                                    <label class="menu-toggle">
+                                        <input
+                                            type="checkbox"
+                                            checked={settings?.anilistImportDropped ?? true}
+                                            onchange={e =>
+                                                void updateSetting({
+                                                    anilistImportDropped: e.currentTarget.checked
+                                                })} />
+                                        Import dropped titles
+                                    </label>
+                                    <label class="menu-toggle">
+                                        <input
+                                            type="checkbox"
+                                            checked={settings?.anilistImportPlanning ?? false}
+                                            onchange={e =>
+                                                void updateSetting({
+                                                    anilistImportPlanning: e.currentTarget.checked
+                                                })} />
+                                        Import planning titles
+                                    </label>
+                                </div>
+                            </div>
+                            <button type="button" onclick={() => void importAniListNow()} disabled={anilistImporting}>
+                                {anilistImporting ? "Importing…" : "Import"}
+                            </button>
+                        </div>
+                    {/if}
+                </section>
+            {/if}
+
+            {#if dataOpen === "gist"}
+                <section class="dc-panel" aria-label="GitHub Gist settings">
+                    <div class="ph">
+                        <h3>GitHub Gist sync</h3>
+                        <span class="muted">
+                            {syncStatus?.lastPushedAt
+                                ? `Last pushed ${new Date(syncStatus.lastPushedAt).toLocaleString()}.`
+                                : "Not pushed yet."}
+                        </span>
+                        <div class="end">
+                            <button
+                                type="button"
+                                class="btn-sm"
+                                onclick={pushSync}
+                                disabled={!syncStatus?.hasToken || syncing}>
+                                Push
+                            </button>
+                            <button
+                                type="button"
+                                class="btn-sm btn-outline"
+                                onclick={pullSync}
+                                disabled={!syncStatus?.hasToken || !syncStatus?.gistId || syncing}>
+                                Pull
+                            </button>
+                        </div>
+                    </div>
+                    <div class="dc-tgrid">
+                        <div class="dc-trow">
+                            <div>
+                                <p class="row-label">Personal access token</p>
+                                <p class="muted">
+                                    A token with the <code>gist</code> scope. Stored locally on this device only.
+                                    {syncStatus?.hasToken ? " A token is saved." : ""}
+                                </p>
+                            </div>
+                            <div class="sync-token">
+                                <input
+                                    type="password"
+                                    aria-label="GitHub personal access token"
+                                    placeholder={syncStatus?.hasToken ? "••••••• (saved)" : "ghp_…"}
+                                    bind:value={syncToken} />
+                                <button type="button" onclick={saveSyncToken} disabled={!syncToken.trim()}>Save</button>
+                            </div>
+                        </div>
+                        <div class="dc-trow">
+                            <div>
+                                <p class="row-label">Gist ID</p>
+                                <p class="muted">Leave blank to create a new private gist on first push.</p>
+                            </div>
+                            <input
+                                class="sync-gist"
+                                aria-label="Gist ID"
+                                placeholder="(auto)"
+                                bind:value={syncGistId}
+                                onchange={saveGistId} />
+                        </div>
+                        <div class="dc-trow">
+                            <div>
+                                <p class="row-label">Auto-sync</p>
+                                <p class="muted">Push the backup to the gist hourly when enabled.</p>
+                            </div>
+                            <label class="toggle">
+                                <input
+                                    type="checkbox"
+                                    aria-label="Auto-sync to the gist"
+                                    checked={syncStatus?.autoSync ?? false}
+                                    disabled={!syncStatus?.hasToken}
+                                    onchange={e => void toggleAutoSync(e.currentTarget.checked)} />
+                                <span class="track"></span>
+                            </label>
+                        </div>
+                    </div>
+                </section>
+            {/if}
+            {#if accountMessage}<p class="notice">{accountMessage}</p>{/if}
+            {#if syncMessage}<p class="notice">{syncMessage}</p>{/if}
+            {#if anilistMessage}<p class="notice">{anilistMessage}</p>{/if}
+
+            <div class="dc-h dc-h-files"><h2>Files</h2></div>
+            <div class="dc-files">
+                <div class="dc-frow">
+                    <span class="fic" aria-hidden="true"
+                        ><svg class="dc-ic" viewBox="0 0 24 24"><path d="M12 4v11M7 10l5 5 5-5M5 20h14"></path></svg
+                        ></span>
+                    <div>
+                        <p class="row-label">Backup library</p>
+                        <p class="muted">
+                            Export manga, chapters, progress, and history as JSON. Add a passphrase to encrypt it
+                            (AES-GCM) - you'll need the same passphrase to restore.
+                        </p>
+                        <input
+                            type="password"
+                            class="passphrase-input"
+                            placeholder="Optional passphrase to encrypt"
+                            autocomplete="new-password"
+                            bind:value={exportPassphrase} />
+                    </div>
+                    <button type="button" class="btn-outline" onclick={() => void exportData()}>Export</button>
+                </div>
+                <div class="dc-frow">
+                    <span class="fic" aria-hidden="true"
+                        ><svg class="dc-ic" viewBox="0 0 24 24"><path d="M12 20V9M7 14l5-5 5 5M5 4h14"></path></svg
+                        ></span>
+                    <div>
+                        <p class="row-label">Restore backup</p>
+                        <p class="muted">Import a previously exported StoryHoard backup file (plain or encrypted).</p>
+                    </div>
+                    <label class="file-label">
+                        Import
+                        <input
+                            type="file"
+                            accept="application/json,.json"
+                            onchange={e => {
+                                const input = e.currentTarget
+                                const f = input.files?.[0]
+                                // Reset so selecting the same file again (e.g. after a
+                                // cancelled/failed import) still fires a change event.
+                                input.value = ""
+                                if (f) void importData(f)
+                            }} />
+                    </label>
+                </div>
+                <div class="dc-frow dc-frow-wide">
+                    <span class="fic" aria-hidden="true"
+                        ><svg class="dc-ic" viewBox="0 0 24 24"><path d="M4 8h13l-3-3M20 16H7l3 3"></path></svg></span>
+                    <div>
+                        <p class="row-label">Import from another reader</p>
+                        <p class="muted">
+                            Bring a library across from Mihon, Tachiyomi (SY, J2K, Aniyomi, Neko, older .json backups)
+                            or Mangayomi. Titles, read progress, categories and AniList links come across; each new
+                            title is tracked until it is linked to one of your sources. You see what will change before
+                            anything is written, and a restore point is saved first so you can undo it.
+                        </p>
+                        {#if readerImportPreview}
+                            <div
+                                class="reader-import-preview"
+                                style="display:flex;flex-direction:column;gap:8px;width:100%;margin-top:10px">
+                                <p class="muted">
+                                    {readerImportPreview.total} titles in this file, {readerImportPreview.withProgress} with
+                                    read progress, {readerImportPreview.withAniList} with an AniList link.
+                                    {#if readerImportPreview.notInLibrary > 0}
+                                        {readerImportPreview.notInLibrary} were not in your library there and are left out.
+                                    {/if}
+                                </p>
+                                <label style="display:flex;gap:6px;align-items:center">
+                                    <input
+                                        type="checkbox"
+                                        checked={readerImportRaiseProgress}
+                                        disabled={readerImportWorking}
+                                        onchange={e => setReaderImportRaiseProgress(e.currentTarget.checked)} />
+                                    Move progress up where the file is further ahead (never moves it back)
+                                </label>
+                                {#each READER_IMPORT_GROUPS as g (g.group)}
+                                    {@const count = readerImportPreview.counts[g.group]}
+                                    {@const sample = readerImportPreview.samples[g.group] ?? []}
+                                    {#if count > 0}
+                                        <details class="reader-import-group">
+                                            <summary>{count} · {g.label}</summary>
+                                            <ul class="muted">
+                                                {#each sample as row, i (i)}
+                                                    <li>
+                                                        {row.title}{#if row.group === "progress"}: chapter {row.from ??
+                                                                "none"} to {row.to}{/if}
+                                                    </li>
+                                                {/each}
+                                                {#if count > sample.length}<li>
+                                                        and {count - sample.length} more
+                                                    </li>{/if}
+                                            </ul>
+                                        </details>
+                                    {/if}
+                                {/each}
+                                <div style="display:flex;gap:8px;flex-wrap:wrap">
+                                    <button
+                                        type="button"
+                                        disabled={readerImportWorking}
+                                        onclick={() => void confirmReaderImport()}>
+                                        {readerImportWorking ? "Importing…" : "Import"}
+                                    </button>
+                                    <button type="button" class="btn-outline" onclick={cancelReaderImport}
+                                        >Cancel</button>
+                                </div>
+                            </div>
+                        {/if}
+                        {#if readerImportMessage}<p class="muted" style="margin-top:8px">{readerImportMessage}</p>{/if}
+                        {#if readerImportUndoId !== null}
+                            <button
+                                type="button"
+                                class="btn-outline"
+                                style="margin-top:8px"
+                                disabled={backupRestoring}
+                                onclick={() => void undoReaderImport()}>
+                                Undo this import
+                            </button>
+                        {/if}
+                    </div>
+                    <div class="dc-frow-ctl">
+                        <select bind:value={readerImportFormat} aria-label="Backup format">
+                            {#each IMPORT_FORMATS as f}
+                                <option value={f.id}>{f.label}</option>
+                            {/each}
+                        </select>
+                        <label class="file-label">
+                            Choose file
+                            <input
+                                type="file"
+                                accept={readerImportAccept}
+                                onchange={e => {
+                                    const input = e.currentTarget
+                                    const f = input.files?.[0]
+                                    input.value = ""
+                                    if (f) void previewReaderImport(f)
+                                }} />
+                        </label>
+                        {#if readerImportWorking && !readerImportPreview}<span class="muted">Reading…</span>{/if}
+                    </div>
+                </div>
+                <div class="dc-frow" id="data-snapshots">
+                    <span class="fic" aria-hidden="true"
+                        ><svg class="dc-ic" viewBox="0 0 24 24"
+                            ><path d="M9 14L4 9l5-5"></path><path d="M4 9h10a6 6 0 0 1 0 12h-3"></path></svg
+                        ></span>
+                    <div>
+                        <p class="row-label">Snapshots</p>
+                        <p class="muted">
+                            Automatic safety-net snapshots taken before imports, syncs, clears, and repairs. Restoring
+                            replaces the current library with the snapshot (and itself takes a snapshot first, so a
+                            restore is always undoable).
+                        </p>
+                        {#if snapshotsOpen}
+                            {#if backupsList.length === 0}
+                                <p class="muted" style="margin-top:8px">No backups yet.</p>
+                            {:else}
+                                <div class="conflict-list" style="width:100%;max-height:none;margin-top:10px">
+                                    {#each backupsList as backup (backup.id)}
+                                        <div
+                                            class="conflict-row"
+                                            style="grid-template-columns:1fr auto;grid-template-rows:auto">
+                                            <span class="conflict-name" style="grid-row:1">{backup.reason}</span>
+                                            <span class="conflict-hint muted" style="grid-row:2">
+                                                {new Date(backup.createdAt).toLocaleString()}
+                                            </span>
+                                            <div style="grid-column:2;grid-row:1 / 3;display:flex;gap:6px">
+                                                {#if backupRestoreConfirm === backup.id}
+                                                    <button
+                                                        type="button"
+                                                        class="btn-outline"
+                                                        onclick={() => (backupRestoreConfirm = null)}>Cancel</button>
+                                                    <button
+                                                        type="button"
+                                                        class="btn-danger"
+                                                        disabled={backupRestoring}
+                                                        onclick={() => void restoreBackupById(backup.id)}>
+                                                        {backupRestoring ? "Restoring…" : "Yes, restore"}
+                                                    </button>
+                                                {:else}
+                                                    <button
+                                                        type="button"
+                                                        class="btn-sm"
+                                                        onclick={() => (backupRestoreConfirm = backup.id)}
+                                                        >Restore</button>
+                                                {/if}
+                                            </div>
+                                        </div>
+                                    {/each}
+                                </div>
+                            {/if}
+                        {/if}
+                        {#if backupMessage}
+                            <p class="notice" role="status" aria-live="polite">{backupMessage}</p>
+                        {/if}
+                    </div>
+                    <button
+                        type="button"
+                        class="btn-outline"
+                        aria-expanded={snapshotsOpen}
+                        onclick={() => (snapshotsOpen = !snapshotsOpen)}>
+                        {snapshotsOpen ? "Hide" : `View (${backupsList.length})`}
+                    </button>
+                </div>
+                <div class="dc-frow">
+                    <span class="fic" aria-hidden="true"
+                        ><svg class="dc-ic" viewBox="0 0 24 24"
+                            ><path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"></path><path
+                                d="M14 3v5h5M9 13h6M9 17h6"></path
+                            ></svg
+                        ></span>
+                    <div>
+                        <p class="row-label">Export diagnostic log</p>
+                        <p class="muted">
+                            A redacted text log of recent activity (chapter fetches, update checks, errors) to help
+                            diagnose a problem. Includes your library's titles/sources but no tokens.
+                        </p>
+                    </div>
+                    <button type="button" class="btn-outline" onclick={() => void exportLog()}>Export log</button>
+                </div>
+                <div class="dc-frow">
+                    <span class="fic" aria-hidden="true"
+                        ><svg class="dc-ic" viewBox="0 0 24 24"
+                            ><path
+                                d="M14.7 6.3a4 4 0 0 0-5.4 5.4L4 17v3h3l5.3-5.3a4 4 0 0 0 5.4-5.4l-2.5 2.5-2.4-.6-.6-2.4z"
+                            ></path
+                            ></svg
+                        ></span>
                     <div>
                         <p class="row-label">Repair auto-tracked entries</p>
                         <p class="muted">
@@ -8844,55 +9673,9 @@
                         {cleanupScanning ? "Scanning…" : "Scan"}
                     </button>
                 </div>
-                <div class="data-row" style="flex-direction:column;align-items:flex-start;gap:10px">
-                    <div>
-                        <p class="row-label">Backups</p>
-                        <p class="muted">
-                            Automatic safety-net snapshots taken before imports, syncs, clears, and repairs. Restoring
-                            replaces the current library with the snapshot (and itself takes a snapshot first, so a
-                            restore is always undoable).
-                        </p>
-                    </div>
-                    {#if backupsList.length === 0}
-                        <p class="muted">No backups yet.</p>
-                    {:else}
-                        <div class="conflict-list" style="width:100%;max-height:none">
-                            {#each backupsList as backup (backup.id)}
-                                <div
-                                    class="conflict-row"
-                                    style="grid-template-columns:1fr auto;grid-template-rows:auto">
-                                    <span class="conflict-name" style="grid-row:1">{backup.reason}</span>
-                                    <span class="conflict-hint muted" style="grid-row:2">
-                                        {new Date(backup.createdAt).toLocaleString()}
-                                    </span>
-                                    <div style="grid-column:2;grid-row:1 / 3;display:flex;gap:6px">
-                                        {#if backupRestoreConfirm === backup.id}
-                                            <button
-                                                type="button"
-                                                class="btn-outline"
-                                                onclick={() => (backupRestoreConfirm = null)}>Cancel</button>
-                                            <button
-                                                type="button"
-                                                class="btn-danger"
-                                                disabled={backupRestoring}
-                                                onclick={() => void restoreBackupById(backup.id)}>
-                                                {backupRestoring ? "Restoring…" : "Yes, restore"}
-                                            </button>
-                                        {:else}
-                                            <button
-                                                type="button"
-                                                class="btn-sm"
-                                                onclick={() => (backupRestoreConfirm = backup.id)}>Restore</button>
-                                        {/if}
-                                    </div>
-                                </div>
-                            {/each}
-                        </div>
-                    {/if}
-                    {#if backupMessage}
-                        <p class="notice" role="status" aria-live="polite">{backupMessage}</p>
-                    {/if}
-                </div>
+                {#if LabSampleRow}
+                    <LabSampleRow onloaded={sampleDataLoaded} />
+                {/if}
             </div>
             {#if cleanupResult}
                 <div class="conflict-panel">
@@ -8988,376 +9771,12 @@
                     {/if}
                 </p>
             {/if}
-            {#if importWorking && importConflicts.length === 0}
-                <p class="notice muted" role="status" aria-live="polite">Working…</p>
-            {:else if importConflicts.length > 0}
-                <div class="conflict-panel">
-                    <p class="conflict-title">
-                        {importConflicts.length} conflict{importConflicts.length !== 1 ? "s" : ""} - {importConflicts.length}
-                        title{importConflicts.length !== 1 ? "s" : ""} already exist in your library.
-                    </p>
-                    <div class="conflict-bulk">
-                        <span class="muted">Apply to all:</span>
-                        <button type="button" class="btn-sm" onclick={() => setAllResolutions("overwrite")}
-                            >Overwrite all</button>
-                        <button type="button" class="btn-sm" onclick={() => setAllResolutions("merge")}
-                            >Merge all</button>
-                        <button type="button" class="btn-sm" onclick={() => setAllResolutions("skip")}>Skip all</button>
-                    </div>
-                    <div class="conflict-list">
-                        {#each importConflicts as conflict}
-                            <div class="conflict-row">
-                                <span class="conflict-name" title={conflict.mangaId}>{conflict.existingTitle}</span>
-                                <span class="conflict-hint muted">
-                                    {#if conflict.importedTitle !== conflict.existingTitle}
-                                        "{conflict.importedTitle}" in backup ·
-                                    {/if}
-                                    {new Date(conflict.importedUpdatedAt).toLocaleDateString()} in backup
-                                </span>
-                                <select class="conflict-select" bind:value={importResolutions[conflict.mangaId]}>
-                                    <option value="overwrite">Overwrite</option>
-                                    <option value="merge">Merge</option>
-                                    <option value="skip">Skip</option>
-                                </select>
-                            </div>
-                        {/each}
-                    </div>
-                    {#if importError}
-                        <p class="notice" role="alert" style="color:var(--error,#f87171);margin:0">{importError}</p>
-                    {/if}
-                    <div class="conflict-actions">
-                        <button type="button" class="btn-outline" onclick={cancelImport}>Cancel</button>
-                        <button type="button" disabled={importWorking} onclick={() => void confirmImport()}>
-                            {importWorking ? "Importing…" : "Import"}
-                        </button>
-                    </div>
-                </div>
-            {:else if dataMessage}
-                <p class="notice" role="status" aria-live="polite">{dataMessage}</p>
-            {/if}
-            {#if showImportBackupHint && !accountLinked}
-                <div class="import-backup-hint">
-                    <span
-                        >Keep this safe: a free weeb.ltd account backs your library up automatically and syncs it across
-                        devices.</span>
-                    <div class="account-nudge-actions">
-                        <button type="button" onclick={startSignIn}>Create a free account</button>
-                        <button type="button" class="btn-outline" onclick={() => (showImportBackupHint = false)}>
-                            Not now
-                        </button>
-                    </div>
-                </div>
-            {/if}
-
-            <ImportReconcile
-                mangas={library.filter(m => reconcileIds.includes(m.id) && !isReadOnlyDiscoverAdd(m))}
-                onLinked={id => {
-                    reconcileIds = reconcileIds.filter(rid => rid !== id)
-                    if (reconcileIds.length === 0 && dataMessage.includes("need a live source")) {
-                        dataMessage = dataMessage.replace(/\s*\d+ titles? need a live source[^.]*\.?/i, "").trim()
-                    }
-                    scheduleLoad()
-                }} />
-
-            <ImportReconcile
-                mangas={library.filter(m => libScanIds.includes(m.id))}
-                heading="Find better sources - {libScanIds.length} {libScanIds.length === 1 ? 'title' : 'titles'}"
-                hint="Search all sources for each manga in your library. Use this to find a source with more chapters or better availability."
-                isLibraryScan={true}
-                onLinked={id => {
-                    libScanIds = libScanIds.filter(lid => lid !== id)
-                    scheduleLoad()
-                }} />
-
-            <h1 style="margin-top:32px">GitHub Gist sync</h1>
-            <div class="data-list">
-                <div class="data-row">
-                    <div>
-                        <p class="row-label">Personal access token</p>
-                        <p class="muted">
-                            A token with the <code>gist</code> scope. Stored locally on this device only.
-                            {syncStatus?.hasToken ? " A token is saved." : ""}
-                        </p>
-                    </div>
-                    <div class="sync-token">
-                        <input
-                            type="password"
-                            placeholder={syncStatus?.hasToken ? "••••••• (saved)" : "ghp_…"}
-                            bind:value={syncToken} />
-                        <button type="button" onclick={saveSyncToken} disabled={!syncToken.trim()}>Save</button>
-                    </div>
-                </div>
-                <div class="data-row">
-                    <div>
-                        <p class="row-label">Gist ID</p>
-                        <p class="muted">Leave blank to create a new private gist on first push.</p>
-                    </div>
-                    <input class="sync-gist" placeholder="(auto)" bind:value={syncGistId} onchange={saveGistId} />
-                </div>
-                <div class="data-row">
-                    <div>
-                        <p class="row-label">Auto-sync</p>
-                        <p class="muted">Push the backup to the gist hourly when enabled.</p>
-                    </div>
-                    <label class="toggle">
-                        <input
-                            type="checkbox"
-                            checked={syncStatus?.autoSync ?? false}
-                            disabled={!syncStatus?.hasToken}
-                            onchange={e => void toggleAutoSync(e.currentTarget.checked)} />
-                        <span class="track"></span>
-                    </label>
-                </div>
-                <div class="data-row">
-                    <div>
-                        <p class="row-label">Sync now</p>
-                        <p class="muted">
-                            {syncStatus?.lastPushedAt
-                                ? `Last pushed ${new Date(syncStatus.lastPushedAt).toLocaleString()}.`
-                                : "Not pushed yet."}
-                        </p>
-                    </div>
-                    <div class="sync-actions">
-                        <button type="button" onclick={pushSync} disabled={!syncStatus?.hasToken || syncing}>
-                            Push
-                        </button>
-                        <button
-                            type="button"
-                            class="btn-outline"
-                            onclick={pullSync}
-                            disabled={!syncStatus?.hasToken || !syncStatus?.gistId || syncing}>
-                            Pull
-                        </button>
-                    </div>
-                </div>
+            <div class="dc-pointer">
+                <span
+                    >Titles not updating? Fixes for update problems live in <strong>Sources &gt; Fix updates</strong
+                    >.</span>
+                <button type="button" class="btn-sm btn-outline" onclick={() => openSourcesPage("fix")}>Open</button>
             </div>
-            {#if syncMessage}<p class="notice">{syncMessage}</p>{/if}
-
-            <h1 style="margin-top:32px">AniList sync</h1>
-            <div class="data-list">
-                <div class="data-row">
-                    <div style="flex:1">
-                        <p class="row-label">Account</p>
-                        {#if anilistStatus?.hasToken}
-                            <p class="muted">
-                                {anilistStatus?.viewerName ? `Connected as ${anilistStatus.viewerName}.` : "Connected."} Token
-                                stored locally on this device only.
-                            </p>
-                        {:else}
-                            <p class="muted">
-                                Connect AniList to sync your read progress. Your token is stored locally on this device
-                                only and never sent anywhere but AniList.
-                            </p>
-                            <ol
-                                class="anilist-steps"
-                                style="margin:8px 0 0;padding-left:20px;line-height:1.9;max-width:580px">
-                                <li>
-                                    Open
-                                    <a
-                                        href="https://anilist.co/settings/developer"
-                                        target="_blank"
-                                        rel="noopener noreferrer">anilist.co/settings/developer</a>
-                                    and click <strong>Create New Client</strong>.
-                                </li>
-                                <li><strong>Name:</strong> anything, for example <code>StoryHoard</code>.</li>
-                                <li>
-                                    <strong>Redirect URL:</strong> paste this exactly:
-                                    <span
-                                        class="copy-field"
-                                        style="display:inline-flex;gap:6px;align-items:center;flex-wrap:wrap">
-                                        <code>{ANILIST_PIN_REDIRECT}</code>
-                                        <button type="button" class="btn-sm" onclick={() => void copyAniListRedirect()}>
-                                            {anilistRedirectCopied ? "Copied" : "Copy"}
-                                        </button>
-                                    </span>
-                                </li>
-                                <li>
-                                    Click <strong>Save</strong>, then copy the <strong>Client ID</strong> it shows (a
-                                    number, e.g. <code>47574</code>).
-                                </li>
-                                <li>
-                                    Paste your <strong>Client ID</strong> here:
-                                    <input
-                                        type="text"
-                                        inputmode="numeric"
-                                        class="anilist-clientid"
-                                        style="margin-left:6px;width:200px"
-                                        placeholder="Client ID, e.g. 47574"
-                                        bind:value={anilistClientId} />
-                                </li>
-                                {#if anilistAuthorizeUrl}
-                                    <li>
-                                        Copy this URL, open it in your browser, and approve. AniList then shows your
-                                        <strong>access token</strong> - copy that.
-                                        <span
-                                            class="copy-field"
-                                            style="display:flex;gap:6px;align-items:center;flex-wrap:wrap;margin-top:4px">
-                                            <code style="word-break:break-all">{anilistAuthorizeUrl}</code>
-                                            <button
-                                                type="button"
-                                                class="btn-sm"
-                                                onclick={() => void copyAniListAuthorize()}>
-                                                {anilistAuthorizeCopied ? "Copied" : "Copy"}
-                                            </button>
-                                            <a href={anilistAuthorizeUrl} target="_blank" rel="noopener noreferrer">
-                                                Open
-                                            </a>
-                                        </span>
-                                    </li>
-                                {:else}
-                                    <li class="muted">Enter your Client ID above to get your authorize URL.</li>
-                                {/if}
-                                <li>Paste the token in the box below and click <strong>Connect</strong>.</li>
-                            </ol>
-                            <div class="sync-token" style="margin-top:10px">
-                                <input type="password" placeholder="AniList token" bind:value={anilistToken} />
-                                <button
-                                    type="button"
-                                    onclick={() => void saveAniListToken()}
-                                    disabled={!anilistToken.trim()}>
-                                    Connect
-                                </button>
-                            </div>
-                        {/if}
-                    </div>
-                    {#if anilistStatus?.hasToken}
-                        <div class="sync-token">
-                            <button type="button" class="btn-outline" onclick={() => void disconnectAniList()}>
-                                Disconnect
-                            </button>
-                        </div>
-                    {/if}
-                </div>
-                <div class="data-row">
-                    <div>
-                        <p class="row-label">Auto-sync</p>
-                        <p class="muted">Push read progress to AniList every few hours when enabled.</p>
-                    </div>
-                    <label class="toggle">
-                        <input
-                            type="checkbox"
-                            checked={anilistStatus?.autoSync ?? false}
-                            disabled={!anilistStatus?.hasToken}
-                            onchange={e => void toggleAniListAutoSync(e.currentTarget.checked)} />
-                        <span class="track"></span>
-                    </label>
-                </div>
-                <div class="data-row">
-                    <div>
-                        <p class="row-label">Sync library membership</p>
-                        <p class="muted">
-                            Also add titles to your AniList list (unread as Planning) and remove a title's entry when
-                            you remove it here. This changes your AniList list, not just progress.
-                        </p>
-                    </div>
-                    <label class="toggle">
-                        <input
-                            type="checkbox"
-                            checked={anilistStatus?.syncMembership ?? false}
-                            disabled={!anilistStatus?.hasToken}
-                            onchange={e => void toggleAniListMembership(e.currentTarget.checked)} />
-                        <span class="track"></span>
-                    </label>
-                </div>
-                <div class="data-row">
-                    <div>
-                        <p class="row-label">Push status to AniList</p>
-                        <p class="muted">
-                            When you mark a title paused, dropped, planning, or completed here, set the same status on
-                            its AniList entry.
-                        </p>
-                    </div>
-                    <label class="toggle">
-                        <input
-                            type="checkbox"
-                            checked={anilistStatus?.statusPush ?? false}
-                            disabled={!anilistStatus?.hasToken}
-                            onchange={e => void toggleAniListStatusSync("statusPush", e.currentTarget.checked)} />
-                        <span class="track"></span>
-                    </label>
-                </div>
-                <div class="data-row">
-                    <div>
-                        <p class="row-label">Pull status from AniList</p>
-                        <p class="muted">
-                            Apply the status you set on AniList back onto your library here. With both push and pull on,
-                            the side you changed most recently wins.
-                        </p>
-                    </div>
-                    <label class="toggle">
-                        <input
-                            type="checkbox"
-                            checked={anilistStatus?.statusPull ?? false}
-                            disabled={!anilistStatus?.hasToken}
-                            onchange={e => void toggleAniListStatusSync("statusPull", e.currentTarget.checked)} />
-                        <span class="track"></span>
-                    </label>
-                </div>
-                <div class="data-row">
-                    <div>
-                        <p class="row-label">Sync now</p>
-                        <p class="muted">
-                            Pushes each title's chapter progress (whole numbers). Never lowers your AniList progress.
-                            {anilistStatus?.lastSyncAt
-                                ? `Last synced ${new Date(anilistStatus.lastSyncAt).toLocaleString()}.`
-                                : ""}
-                        </p>
-                    </div>
-                    <button
-                        type="button"
-                        onclick={() => void syncAniListNow()}
-                        disabled={!anilistStatus?.hasToken || anilistSyncing}>
-                        {anilistSyncing ? "Syncing…" : "Sync now"}
-                    </button>
-                </div>
-                {#if anilistStatus?.hasToken}
-                    <div class="data-row">
-                        <div>
-                            <p class="row-label">Import my AniList list</p>
-                            <p class="muted">
-                                Pull your AniList manga into the library. New titles are added without a source, then
-                                appear in the reconcile panel so you can attach a mirror. Existing titles are skipped.
-                            </p>
-                        </div>
-                        <button type="button" onclick={() => void importAniListNow()} disabled={anilistImporting}>
-                            {anilistImporting ? "Importing…" : "Import"}
-                        </button>
-                    </div>
-                    <div class="data-row">
-                        <div>
-                            <p class="row-label">What to import</p>
-                            <p class="muted">Unchecking skips those entries from your AniList lists on import.</p>
-                            <div class="detail-toggles" style="margin-top:8px">
-                                <label class="menu-toggle">
-                                    <input
-                                        type="checkbox"
-                                        checked={settings?.anilistImportPaused ?? true}
-                                        onchange={e =>
-                                            void updateSetting({ anilistImportPaused: e.currentTarget.checked })} />
-                                    Import paused titles
-                                </label>
-                                <label class="menu-toggle">
-                                    <input
-                                        type="checkbox"
-                                        checked={settings?.anilistImportDropped ?? true}
-                                        onchange={e =>
-                                            void updateSetting({ anilistImportDropped: e.currentTarget.checked })} />
-                                    Import dropped titles
-                                </label>
-                                <label class="menu-toggle">
-                                    <input
-                                        type="checkbox"
-                                        checked={settings?.anilistImportPlanning ?? false}
-                                        onchange={e =>
-                                            void updateSetting({ anilistImportPlanning: e.currentTarget.checked })} />
-                                    Import planning titles
-                                </label>
-                            </div>
-                        </div>
-                    </div>
-                {/if}
-            </div>
-            {#if anilistMessage}<p class="notice">{anilistMessage}</p>{/if}
         {:else}
             <h1>Settings</h1>
             {#if showAccountNudge}
