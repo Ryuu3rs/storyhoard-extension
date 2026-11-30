@@ -6611,8 +6611,10 @@ button.source-menu-btn[aria-expanded="true"] {
     font-size: 12.5px;
 }
 
-.dc-place a {
-    color: var(--accent);
+.dc-place .link-btn {
+    display: inline;
+    min-height: 0;
+    font-size: inherit;
 }
 
 .dc-place .dot,

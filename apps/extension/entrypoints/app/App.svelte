@@ -1205,12 +1205,6 @@
         }
     }
 
-    // Reloaded on every visit: the safety band counts snapshots, and the daily alarm or a
-    // pre-import snapshot may have added one since the last time Data was open.
-    $effect(() => {
-        if (activeSection === "Data") void loadBackups()
-    })
-
     async function restoreBackupById(id: number): Promise<boolean> {
         backupRestoring = true
         try {
@@ -2306,10 +2300,11 @@
         }
     }
 
-    async function loadSyncStatus() {
+    // keepGistId: leave the Gist ID field alone (a background refresh while the user may be typing in it).
+    async function loadSyncStatus(keepGistId = false) {
         try {
             syncStatus = await sendRuntimeMessage<SyncStatus>({ type: "sync:status" })
-            syncGistId = syncStatus.gistId ?? ""
+            if (!keepGistId) syncGistId = syncStatus.gistId ?? ""
         } catch {
             // sync optional
         }
@@ -2365,10 +2360,19 @@
     let snapshotsOpen = $state(false)
     let dataNow = $state(Date.now())
     let dataStatusEl = $state<HTMLElement | undefined>()
+    // The band judges freshness against the clock, so the state it reads is reloaded on every visit
+    // and every minute while Data is open: background alarms sync, snapshot and fail on their own.
+    function refreshDataState(): void {
+        dataNow = Date.now()
+        void loadBackups()
+        void loadSyncStatus(dataOpen === "gist")
+        void loadAniListStatus()
+        void loadAccountStatus()
+    }
     $effect(() => {
         if (activeSection !== "Data") return
-        dataNow = Date.now()
-        const timer = setInterval(() => (dataNow = Date.now()), 60_000)
+        untrack(refreshDataState)
+        const timer = setInterval(refreshDataState, 60_000)
         return () => clearInterval(timer)
     })
     const safetyReport = $derived(
@@ -2398,6 +2402,11 @@
             dataNow
         )
     )
+    async function showSnapshots(): Promise<void> {
+        snapshotsOpen = true
+        await tick()
+        document.getElementById("data-snapshots")?.scrollIntoView({ behavior: "smooth", block: "start" })
+    }
     function toggleDataPanel(id: "weeb" | "anilist" | "gist"): void {
         dataOpen = dataOpen === id ? null : id
     }
@@ -2560,6 +2569,7 @@
             failedCovers = new Set()
             await load()
             await loadSyncStatus()
+            await loadBackups()
         } catch (cause) {
             syncMessage = cause instanceof Error ? cause.message : "Pull failed."
         } finally {
@@ -3505,6 +3515,7 @@
         importMigrationMeta = null
         importResolutions = {}
         await load()
+        await loadBackups()
         const invalidSkipped = result.skipped?.length ?? 0
         const invalidNote = invalidSkipped > 0 ? ` ${invalidSkipped} skipped (invalid records).` : ""
         if (meta.migrated) {
@@ -3627,6 +3638,7 @@
             readerImportFile = null
             readerImportUndoId = result.snapshotId ?? null
             await load()
+            await loadBackups()
             const c = result.counts
             const parts = [
                 `Added ${c.new} titles`,
@@ -8752,7 +8764,7 @@
                             <p class="muted tiny">
                                 {p.place.detail}
                                 {#if p.key === "device" && backupsList.length > 0}
-                                    <a href="#data-snapshots">See all</a>
+                                    <button type="button" class="link-btn" onclick={showSnapshots}>See all</button>
                                 {/if}
                             </p>
                         </div>
@@ -8888,9 +8900,9 @@
                     <div class="top">
                         <span class="logo" aria-hidden="true">w</span>
                         <span class="name">weeb.ltd account</span>
-                        {#if !accountLinked}
+                        {#if safetyReport.services.account === "off"}
                             <span class="dc-pill warn">Not linked</span>
-                        {:else if accountProfile?.invalid || accountProfile?.syncProblem}
+                        {:else if safetyReport.services.account === "warn"}
                             <span class="dc-pill warn"><span class="dot"></span>Needs a look</span>
                         {:else}
                             <span class="dc-pill ok"><span class="dot"></span>Linked</span>
@@ -8944,9 +8956,9 @@
                     <div class="top">
                         <span class="logo" aria-hidden="true">A</span>
                         <span class="name">AniList</span>
-                        {#if !anilistStatus?.hasToken}
+                        {#if safetyReport.services.anilist === "off"}
                             <span class="dc-pill idle">Not connected</span>
-                        {:else if safetyReport.sync.tone === "warn"}
+                        {:else if safetyReport.services.anilist === "warn"}
                             <span class="dc-pill warn"><span class="dot"></span>Connected</span>
                         {:else}
                             <span class="dc-pill ok"><span class="dot"></span>Connected</span>
@@ -9006,9 +9018,12 @@
                     <div class="top">
                         <span class="logo" aria-hidden="true">G</span>
                         <span class="name">GitHub Gist</span>
-                        {#if !syncStatus?.hasToken}
+                        {#if safetyReport.services.gist === "off"}
                             <span class="dc-pill idle">Not set up</span>
-                        {:else if syncStatus.autoSync}
+                        {:else if safetyReport.services.gist === "warn"}
+                            <span class="dc-pill warn"
+                                ><span class="dot"></span>{syncStatus?.autoSync ? "Auto-sync" : "Manual"}</span>
+                        {:else if syncStatus?.autoSync}
                             <span class="dc-pill ok"><span class="dot"></span>Auto-sync</span>
                         {:else}
                             <span class="dc-pill idle">Manual</span>

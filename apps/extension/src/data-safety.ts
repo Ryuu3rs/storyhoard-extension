@@ -6,6 +6,12 @@ export type SafetyTone = "ok" | "warn" | "idle"
 
 export type SafetyPlace = { tone: SafetyTone; value: string; detail: string }
 
+// setUp: an account or gist is configured, whatever its state. The headline branches on it.
+export type CloudPlace = SafetyPlace & { setUp: boolean }
+
+// Per service card: "off" when the service is not set up.
+export type ServiceTone = SafetyTone | "off"
+
 export type SafetyInput = {
     titles: number
     snapshots: { count: number; newestAt?: number | undefined }
@@ -24,8 +30,9 @@ export type SafetyInput = {
 
 export type SafetyReport = {
     device: SafetyPlace
-    cloud: SafetyPlace
+    cloud: CloudPlace
     sync: SafetyPlace
+    services: { account: ServiceTone; gist: ServiceTone; anilist: ServiceTone }
     headline: string
     summary: string
 }
@@ -38,13 +45,22 @@ const GIST_STALE = 7 * DAY
 // AniList auto-sync runs every few hours.
 const ANILIST_STALE = 2 * DAY
 
+// A stored time is usable only when it is a real, positive number (not 0, NaN or Infinity).
+function valid(ts: number | undefined): ts is number {
+    return typeof ts === "number" && Number.isFinite(ts) && ts > 0
+}
+
+function fresh(ts: number | undefined, now: number, limit: number): boolean {
+    return valid(ts) && now - ts < limit
+}
+
 function sameDay(a: Date, b: Date): boolean {
     return a.getFullYear() === b.getFullYear() && a.getMonth() === b.getMonth() && a.getDate() === b.getDate()
 }
 
 // "today, 09:00", "yesterday, 22:15", "3 days ago", then a short date.
 export function whenText(ts: number | undefined, now: number): string {
-    if (!ts) return "never"
+    if (!valid(ts)) return "never"
     const at = new Date(ts)
     const today = new Date(now)
     const time = at.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })
@@ -58,6 +74,21 @@ export function whenText(ts: number | undefined, now: number): string {
 
 function plural(n: number, one: string, many: string): string {
     return `${n} ${n === 1 ? one : many}`
+}
+
+function accountFresh(input: SafetyInput, now: number): boolean {
+    const { account } = input
+    return (
+        account.linked &&
+        !account.invalid &&
+        !account.problem &&
+        !input.syncBlocked &&
+        fresh(account.lastSyncAt, now, ACCOUNT_STALE)
+    )
+}
+
+function gistFresh(input: SafetyInput, now: number): boolean {
+    return input.gist.hasToken && !input.syncBlocked && fresh(input.gist.lastPushedAt, now, GIST_STALE)
 }
 
 function devicePlace(input: SafetyInput, now: number): SafetyPlace {
@@ -78,32 +109,21 @@ function devicePlace(input: SafetyInput, now: number): SafetyPlace {
     return { tone: "ok", value: plural(count, "snapshot", "snapshots"), detail: `Daily backup on. ${newest}` }
 }
 
-function cloudPlace(input: SafetyInput, now: number): SafetyPlace {
+function cloudPlace(input: SafetyInput, now: number): CloudPlace {
     const { account, gist } = input
-    const accountFresh =
-        account.linked &&
-        !account.invalid &&
-        !account.problem &&
-        !input.syncBlocked &&
-        account.lastSyncAt !== undefined &&
-        account.lastSyncAt > 0 &&
-        now - account.lastSyncAt < ACCOUNT_STALE
-    const gistFresh =
-        gist.hasToken &&
-        !input.syncBlocked &&
-        gist.lastPushedAt !== undefined &&
-        gist.lastPushedAt > 0 &&
-        now - gist.lastPushedAt < GIST_STALE
-    if (accountFresh) {
-        const also = gistFresh ? ` Gist pushed ${whenText(gist.lastPushedAt, now)}.` : ""
+    const setUp = account.linked || gist.hasToken
+    if (accountFresh(input, now)) {
+        const also = gistFresh(input, now) ? ` Gist pushed ${whenText(gist.lastPushedAt, now)}.` : ""
         return {
+            setUp,
             tone: "ok",
             value: `weeb.ltd, ${whenText(account.lastSyncAt, now)}`,
             detail: `Your account keeps a copy and syncs it every 30 minutes.${also}`
         }
     }
-    if (gistFresh) {
+    if (gistFresh(input, now)) {
         return {
+            setUp,
             tone: "ok",
             value: `Gist, ${whenText(gist.lastPushedAt, now)}`,
             detail: gist.autoSync
@@ -111,8 +131,9 @@ function cloudPlace(input: SafetyInput, now: number): SafetyPlace {
                 : "Pushed by hand. Turn on auto-sync to keep it fresh."
         }
     }
-    if (input.syncBlocked && (account.linked || gist.hasToken)) {
+    if (input.syncBlocked && setUp) {
         return {
+            setUp,
             tone: "warn",
             value: "Waiting for Firefox",
             detail: "Firefox has not allowed sending yet, so no cloud copy is kept."
@@ -120,32 +141,41 @@ function cloudPlace(input: SafetyInput, now: number): SafetyPlace {
     }
     if (account.linked) {
         if (account.invalid) {
-            return { tone: "warn", value: "Link revoked", detail: "Link this device to weeb.ltd again in Settings." }
+            return {
+                setUp,
+                tone: "warn",
+                value: "Link revoked",
+                detail: "Link this device to weeb.ltd again in Settings."
+            }
         }
         if (account.problem === "suspended") {
-            return { tone: "warn", value: "Account suspended", detail: "Sync to weeb.ltd is paused." }
+            return { setUp, tone: "warn", value: "Account suspended", detail: "Sync to weeb.ltd is paused." }
         }
         if (account.problem === "failed") {
             return {
+                setUp,
                 tone: "warn",
                 value: "Last sync failed",
                 detail: `The weeb.ltd copy is from ${whenText(account.lastSyncAt, now)}. Try Sync now.`
             }
         }
         return {
+            setUp,
             tone: "warn",
-            value: account.lastSyncAt ? `Last copy ${whenText(account.lastSyncAt, now)}` : "Not synced yet",
+            value: valid(account.lastSyncAt) ? `Last copy ${whenText(account.lastSyncAt, now)}` : "Not synced yet",
             detail: "Your weeb.ltd account has not synced lately. Try Sync now."
         }
     }
     if (gist.hasToken) {
         return {
+            setUp,
             tone: "warn",
-            value: gist.lastPushedAt ? `Last push ${whenText(gist.lastPushedAt, now)}` : "Not pushed yet",
+            value: valid(gist.lastPushedAt) ? `Last push ${whenText(gist.lastPushedAt, now)}` : "Not pushed yet",
             detail: gist.autoSync ? "Auto-sync is on but has not pushed lately." : "Push to your gist to keep a copy."
         }
     }
     return {
+        setUp,
         tone: "warn",
         value: "Not set up",
         detail: "A free weeb.ltd account keeps one for you, or push to a private gist."
@@ -161,14 +191,14 @@ function syncPlace(input: SafetyInput, now: number): SafetyPlace {
         return { tone: "warn", value: "Waiting for Firefox", detail: "Nothing is sent to AniList until you allow it." }
     }
     const last = anilist.lastSyncAt
-    if (!last) {
+    if (!valid(last)) {
         return { tone: "warn", value: "Not synced yet", detail: "Sync now to push your progress to AniList." }
     }
     const when = `AniList, ${whenText(last, now)}`
     if (!anilist.autoSync) {
         return { tone: "idle", value: when, detail: "Auto-sync is off. Progress goes over when you sync." }
     }
-    if (now - last >= ANILIST_STALE) {
+    if (!fresh(last, now, ANILIST_STALE)) {
         return { tone: "warn", value: when, detail: "Auto-sync is on but has not run lately. Try Sync now." }
     }
     return { tone: "ok", value: when, detail: "Progress pushed every few hours." }
@@ -178,6 +208,11 @@ export function dataSafety(input: SafetyInput, now: number): SafetyReport {
     const device = devicePlace(input, now)
     const cloud = cloudPlace(input, now)
     const sync = syncPlace(input, now)
+    const services = {
+        account: !input.account.linked ? "off" : accountFresh(input, now) ? "ok" : "warn",
+        gist: !input.gist.hasToken ? "off" : gistFresh(input, now) ? "ok" : "warn",
+        anilist: input.anilist.hasToken ? sync.tone : "off"
+    } satisfies SafetyReport["services"]
     const n = plural(input.titles, "title", "titles")
     let headline: string
     let summary: string
@@ -192,12 +227,12 @@ export function dataSafety(input: SafetyInput, now: number): SafetyReport {
                     ? "Your library is safe. AniList needs a look."
                     : "Everything is backed up. Nothing to do."
                 : device.detail
-    } else if (cloud.value === "Not set up") {
+    } else if (!cloud.setUp) {
         headline = device.tone === "ok" ? `${n}, backed up on this device only.` : `${n}, with no backup yet.`
         summary = "No copy off this device yet. If this browser profile goes, so does the library."
     } else {
         headline = `${n}, but the cloud copy needs a look.`
         summary = cloud.detail
     }
-    return { device, cloud, sync, headline, summary }
+    return { device, cloud, sync, services, headline, summary }
 }

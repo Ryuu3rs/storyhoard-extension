@@ -158,3 +158,78 @@ describe("headline", () => {
         expect(r.headline).toBe("342 titles, with no backup yet.")
     })
 })
+
+describe("bad timestamps", () => {
+    it("treats Infinity and NaN as never, not as fresh", () => {
+        expect(whenText(Infinity, NOW)).toBe("never")
+        expect(whenText(Number.NaN, NOW)).toBe("never")
+        const r = dataSafety(
+            input({
+                account: { linked: true, lastSyncAt: Infinity },
+                gist: { hasToken: true, autoSync: true, lastPushedAt: Infinity },
+                anilist: { hasToken: true, autoSync: true, lastSyncAt: Infinity }
+            }),
+            NOW
+        )
+        expect(r.cloud.tone).toBe("warn")
+        expect(r.sync.tone).toBe("warn")
+        expect(`${r.cloud.value} ${r.cloud.detail} ${r.sync.value}`).not.toMatch(/Invalid Date/)
+    })
+})
+
+describe("cloud set-up state", () => {
+    it("is a field, so the headline does not depend on the label text", () => {
+        expect(dataSafety(input(), NOW).cloud.setUp).toBe(false)
+        const stale = dataSafety(input({ gist: { hasToken: true, autoSync: false } }), NOW)
+        expect(stale.cloud.setUp).toBe(true)
+        expect(stale.headline).toMatch(/cloud copy needs a look/)
+    })
+})
+
+describe("service tones", () => {
+    it("is off for a service that is not set up", () => {
+        const r = dataSafety(input(), NOW)
+        expect(r.services).toEqual({ account: "off", gist: "off", anilist: "off" })
+    })
+
+    it("flags a stale account even when a fresh gist keeps the cloud ok", () => {
+        const r = dataSafety(
+            input({
+                account: { linked: true, lastSyncAt: NOW - 3 * DAY },
+                gist: { hasToken: true, autoSync: false, lastPushedAt: NOW - HOUR }
+            }),
+            NOW
+        )
+        expect(r.cloud.tone).toBe("ok")
+        expect(r.services.account).toBe("warn")
+        expect(r.services.gist).toBe("ok")
+    })
+
+    it("flags every connected service while Firefox holds sync", () => {
+        const r = dataSafety(
+            input({
+                account: { linked: true, lastSyncAt: NOW - HOUR },
+                gist: { hasToken: true, autoSync: true, lastPushedAt: NOW - HOUR },
+                anilist: { hasToken: true, autoSync: true, lastSyncAt: NOW - HOUR },
+                syncBlocked: true
+            }),
+            NOW
+        )
+        expect(r.services).toEqual({ account: "warn", gist: "warn", anilist: "warn" })
+    })
+
+    it("is ok for a fresh account and a revoked one warns", () => {
+        expect(dataSafety(input({ account: { linked: true, lastSyncAt: NOW - HOUR } }), NOW).services.account).toBe(
+            "ok"
+        )
+        expect(
+            dataSafety(input({ account: { linked: true, invalid: true, lastSyncAt: NOW - HOUR } }), NOW).services
+                .account
+        ).toBe("warn")
+    })
+
+    it("follows the sync place for AniList", () => {
+        const r = dataSafety(input({ anilist: { hasToken: true, autoSync: false, lastSyncAt: NOW - 9 * DAY } }), NOW)
+        expect(r.services.anilist).toBe("idle")
+    })
+})

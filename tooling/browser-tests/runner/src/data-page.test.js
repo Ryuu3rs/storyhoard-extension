@@ -44,7 +44,7 @@ const seedDb = ({ manga, backups }) =>
         }
     })
 
-async function openData({ width, theme = "dark", connected = false }) {
+async function openData({ width, theme = "dark", connected = false, snapshots = 2 }) {
     const context = await chromium.launchPersistentContext("", {
         channel: "chromium",
         headless: true,
@@ -67,7 +67,7 @@ async function openData({ width, theme = "dark", connected = false }) {
         backups: [
             { createdAt: now - 2 * HOUR, reason: "auto", envelope: {} },
             { createdAt: now - 26 * HOUR, reason: "import", envelope: {} }
-        ]
+        ].slice(0, snapshots)
     })
     if (connected) {
         await worker.evaluate(putProtected, {
@@ -126,9 +126,10 @@ test("a fresh library warns that nothing is off this device", async () => {
         await expect(page.getByRole("region", { name: "weeb.ltd account settings" })).toHaveCount(0)
         await expect(page.getByRole("region", { name: "AniList settings" }).getByLabel("AniList token")).toBeVisible()
 
-        await page.getByRole("link", { name: "See all" }).click()
-        await page.locator("#data-snapshots").getByRole("button", { name: "View (2)" }).click()
+        await place(page, "device").getByRole("button", { name: "See all" }).click()
         await expect(page.locator("#data-snapshots").getByRole("button", { name: "Restore" })).toHaveCount(2)
+        await expect(page.locator("#data-snapshots").getByRole("button", { name: "Hide" })).toBeInViewport()
+        expect(new URL(page.url()).hash).toBe("")
 
         await expect(page.getByRole("button", { name: "Export log" })).toBeVisible()
         await expect(page.getByText("Repair auto-tracked entries")).toBeVisible()
@@ -161,6 +162,82 @@ test("a linked account, a recent gist push and a recent AniList sync are all ok"
         await expect(panel.getByLabel("Push status to AniList")).toBeChecked()
         await expect(panel.getByLabel("Pull status from AniList")).not.toBeChecked()
         await expect(panel.getByRole("button", { name: "Import" })).toBeVisible()
+        expect(errors).toEqual([])
+    } finally {
+        await context.close()
+    }
+})
+
+const mainNav = page => page.getByRole("navigation", { name: "Main navigation" })
+
+test("Data reads the services again on each visit, so a sync done in the background shows", async () => {
+    const { context, page, errors } = await openData({ width: 1280 })
+    try {
+        await expect(place(page, "cloud").locator(".pv")).toHaveText("Not set up")
+        await mainNav(page).getByRole("button", { name: "Library", exact: true }).click()
+        const [worker] = context.serviceWorkers()
+        await worker.evaluate(putProtected, {
+            account: {
+                token: "test_token",
+                name: "Mirukai",
+                itemCount: 3,
+                lastPushAt: Date.now(),
+                lastSyncAt: Date.now(),
+                invalid: false,
+                autoSync: true
+            }
+        })
+        await mainNav(page).getByRole("button", { name: "Data", exact: true }).click()
+        await expect(place(page, "cloud")).toHaveAttribute("data-tone", "ok")
+        await expect(page.locator('[data-service="weeb"] .dc-pill')).toHaveText("Linked")
+        expect(errors).toEqual([])
+    } finally {
+        await context.close()
+    }
+})
+
+test("a restore that asks about conflicts counts its new snapshot right away", async () => {
+    const { context, page, errors } = await openData({ width: 1280, snapshots: 0 })
+    try {
+        await expect(place(page, "device").locator(".pv")).toHaveText("No snapshot yet")
+        const envelope = await page.evaluate(async () => {
+            const res = await chrome.runtime.sendMessage({ type: "data:export" })
+            return res.data
+        })
+        await page.locator(".dc-band-acts input[type=file]").setInputFiles({
+            name: "backup.json",
+            mimeType: "application/json",
+            buffer: Buffer.from(JSON.stringify(envelope))
+        })
+        await page.locator(".conflict-actions").getByRole("button", { name: "Import", exact: true }).click()
+        await expect(page.getByText(/^Imported \d+ manga/)).toBeVisible()
+        await expect(place(page, "device").locator(".pv")).toHaveText("1 snapshot")
+        expect(errors).toEqual([])
+    } finally {
+        await context.close()
+    }
+})
+
+test("a linked account that has not synced for days is not shown as fine", async () => {
+    const { context, page, errors } = await openData({ width: 1280 })
+    try {
+        const [worker] = context.serviceWorkers()
+        const old = Date.now() - 3 * 24 * HOUR
+        await worker.evaluate(putProtected, {
+            account: {
+                token: "test_token",
+                lastPushAt: old,
+                lastSyncAt: old,
+                invalid: false,
+                autoSync: true
+            },
+            syncConfig: { token: "test_gist", autoSync: true, lastPushedAt: Date.now() - 9 * 24 * HOUR }
+        })
+        await mainNav(page).getByRole("button", { name: "Library", exact: true }).click()
+        await mainNav(page).getByRole("button", { name: "Data", exact: true }).click()
+        await expect(place(page, "cloud")).toHaveAttribute("data-tone", "warn")
+        await expect(page.locator('[data-service="weeb"] .dc-pill')).toHaveText("Needs a look")
+        await expect(page.locator('[data-service="gist"] .dc-pill')).toHaveClass(/\bwarn\b/)
         expect(errors).toEqual([])
     } finally {
         await context.close()
