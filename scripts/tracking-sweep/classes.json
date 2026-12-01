@@ -351,7 +351,7 @@
                     "id": "Y2",
                     "kind": "unit",
                     "file": "apps/extension/src/handlers/account.test.ts",
-                    "grep": "pushes only items changed since the last push",
+                    "grep": "pushes only rows that differ from what the account showed",
                     "incident": "rating and status never crossed devices (2026-09-19)"
                 },
                 {
