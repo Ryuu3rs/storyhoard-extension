@@ -67,7 +67,7 @@ describe("import:resolve (auto-resolve on import)", () => {
 
         const result = await importHandlers["import:resolve"]!({ type: "import:resolve" }, ctx)
 
-        expect(result).toEqual({ scanned: 3, resolved: 1 })
+        expect(result).toEqual({ scanned: 3, resolved: 1, remaining: 2 })
         expect(switchHandler).toHaveBeenCalledTimes(1)
         expect(switchHandler).toHaveBeenCalledWith(
             expect.objectContaining({
@@ -97,7 +97,7 @@ describe("import:resolve (auto-resolve on import)", () => {
 
         const result = await importHandlers["import:resolve"]!({ type: "import:resolve" }, ctx)
 
-        expect(result).toEqual({ scanned: 2, resolved: 1 })
+        expect(result).toEqual({ scanned: 2, resolved: 1, remaining: 1 })
         expect(switchHandler).toHaveBeenCalledTimes(2)
     })
 
@@ -106,7 +106,7 @@ describe("import:resolve (auto-resolve on import)", () => {
 
         const result = await importHandlers["import:resolve"]!({ type: "import:resolve" }, ctx)
 
-        expect(result).toEqual({ scanned: 0, resolved: 0 })
+        expect(result).toEqual({ scanned: 0, resolved: 0, remaining: 0 })
         expect(resolveSource).not.toHaveBeenCalled()
     })
 })

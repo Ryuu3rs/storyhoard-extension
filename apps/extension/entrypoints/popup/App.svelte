@@ -2,7 +2,13 @@
     import { onMount } from "svelte"
     import { sendRuntimeMessage } from "../../src/runtime"
     import { UPDATE_MODE_LABEL, type UpdateMode } from "../../src/update-mode"
-    import { sourceOrigins } from "../../src/permissions"
+    import { allSitesPermission, sourceOrigins } from "../../src/permissions"
+    import {
+        FOLLOW_ALL_DISMISSED_KEY,
+        FOLLOW_ALL_INTENT_KEY,
+        shouldOfferFollowAll,
+        type FollowAllIntent
+    } from "../../src/follow-all-offer"
     import { getCachedCovers, type LibraryManga } from "../../src/database"
     import { hasNewerChapters, neverRead } from "../../src/reading-status"
     import { rowSubtitle } from "../../src/popup-row"
@@ -65,6 +71,13 @@
     let coverSrcs = $state<Record<string, string>>({})
     let failedCovers = $state<Set<string>>(new Set())
     let permittedOrigins = $state<readonly string[]>(browser.runtime.getManifest().host_permissions ?? [])
+    // Held and dismissed start true so the offer never flashes up before they are read.
+    let allSitesHeld = $state(true)
+    let followAllDismissed = $state(true)
+    let badgeText = $state("")
+    const offerFollowAll = $derived(
+        shouldOfferFollowAll({ allSitesHeld, dismissed: followAllDismissed, detected, badge: badgeText })
+    )
     const now = Date.now()
     const coverSrc = (m: LibraryManga) => proxiedCoverUrl(coverSrcs[m.id] ?? m.coverUrl)
 
@@ -73,6 +86,14 @@
             .getAll()
             .then(all => (permittedOrigins = all.origins ?? permittedOrigins))
             .catch(() => undefined)
+        void browser.permissions
+            .contains(allSitesPermission())
+            .then(held => (allSitesHeld = held))
+            .catch(() => undefined)
+        void browser.storage.local
+            .get(FOLLOW_ALL_DISMISSED_KEY)
+            .then(stored => (followAllDismissed = stored[FOLLOW_ALL_DISMISSED_KEY] === true))
+            .catch(() => (followAllDismissed = false))
         // Page detection and the library overview load in parallel; neither blocks the other.
         void sendRuntimeMessage<PageState>({ type: "page:current" })
             .then(p => (page = p))
@@ -93,6 +114,9 @@
             const [tab] = await browser.tabs.query({ active: true, currentWindow: true })
             if (!tab?.url) return
             activeTab = { id: tab.id, url: tab.url }
+            if (tab.id !== undefined) {
+                badgeText = (await browser.action.getBadgeText({ tabId: tab.id }).catch(() => "")) ?? ""
+            }
             const result = await sendRuntimeMessage<DetectResult>({
                 type: "source:detect",
                 url: tab.url,
@@ -196,6 +220,35 @@
         } finally {
             busy = false
         }
+    }
+
+    // One click: all-sites access, then the background turns following on and looks at this tab again.
+    // The intent is stored without waiting so the request stays the click's first await, and so the
+    // background can finish the setup on its own if Firefox closes the popup while the prompt is open.
+    async function followAll(): Promise<void> {
+        if (activeTab.id === undefined) return
+        const intent: FollowAllIntent = { tabId: activeTab.id, at: Date.now() }
+        void browser.storage.local.set({ [FOLLOW_ALL_INTENT_KEY]: intent }).catch(() => undefined)
+        busy = true
+        message = ""
+        findOnSourceId = null
+        const granted = await browser.permissions.request(allSitesPermission()).catch(() => false)
+        if (!granted) {
+            await browser.storage.local.remove(FOLLOW_ALL_INTENT_KEY).catch(() => undefined)
+            message = "Nothing changed. You can turn this on later in Settings."
+            busy = false
+            return
+        }
+        allSitesHeld = true
+        await sendRuntimeMessage({ type: "source:follow-all" }).catch(() => undefined)
+        message = "Done. Reader sites are now followed as you visit them."
+        busy = false
+        await detectCurrentPage()
+    }
+
+    function dismissFollowAll(): void {
+        followAllDismissed = true
+        void browser.storage.local.set({ [FOLLOW_ALL_DISMISSED_KEY]: true }).catch(() => undefined)
     }
 
     async function loadCovers(list: LibraryManga[]): Promise<void> {
@@ -363,6 +416,15 @@
                 </button>
             {/if}
         </section>
+    {/if}
+    {#if offerFollowAll}
+        <div class="follow-all">
+            <p>Track every reader site you visit?</p>
+            <div class="actions">
+                <button type="button" class="primary" onclick={followAll} disabled={busy}>Turn on</button>
+                <button type="button" onclick={dismissFollowAll} disabled={busy}>Not now</button>
+            </div>
+        </div>
     {/if}
     {#if message}<p class="notice">{message}</p>{/if}
     {#if findOnSourceId}

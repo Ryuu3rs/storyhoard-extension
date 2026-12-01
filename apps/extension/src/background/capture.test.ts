@@ -82,6 +82,13 @@ describe("isPlaceholderTitle", () => {
         expect(isPlaceholderTitle("019c2921", "019c2921-c7b9-7d4e-a1b2-3c4d5e6f7a8b")).toBe(false)
     })
 
+    it("treats a title that is the site's hostname as a placeholder, so the page name replaces it", () => {
+        expect(isPlaceholderTitle("site.example", "7731")).toBe(true)
+        expect(isPlaceholderTitle("www.site.example", "7731")).toBe(true)
+        expect(isPlaceholderTitle("Untitled", "7731")).toBe(true)
+        expect(isPlaceholderTitle("Site Example", "7731")).toBe(false)
+    })
+
     it("recognises the old Webtoons placeholder named after the title number", () => {
         expect(isPlaceholderTitle("Title No:5656", "5656")).toBe(true)
         expect(isPlaceholderTitle("Title No:5656", "95")).toBe(false)

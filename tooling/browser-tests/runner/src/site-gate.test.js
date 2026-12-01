@@ -87,7 +87,8 @@ async function settleAutoRecheck(app, before) {
 }
 
 async function goToUpdates(app) {
-    await app.getByRole("navigation", { name: "Main navigation" }).getByRole("button", { name: "Activity" }).click()
+    await app.getByRole("navigation", { name: "Main navigation" }).getByRole("button", { name: "Sources" }).click()
+    await app.getByRole("navigation", { name: "Sources pages" }).getByRole("button", { name: "Fix updates" }).click()
 }
 
 // A loaded tab also fetches its favicon, with cookies, which has nothing to do with an update check.
@@ -160,7 +161,8 @@ test("the exported log says what failed and why, and names no site", async () =>
         await expect(app.getByRole("button", { name: "Copied" })).toBeVisible()
         const log = (await app.evaluate(() => navigator.clipboard.readText())).replaceAll("\r\n", "\n")
         expect(log).toContain("needs verify: 1")
-        expect(log).toContain("causes by source:\n- Source 1: challenge 1")
+        expect(log).toContain("problems: needs verify: 1")
+        expect(log).not.toContain("causes by source")
         expect(log).toContain("- Source 1: 1 title(s) - open the site once")
         expect(log.toLowerCase()).not.toContain(HOST)
         expect(log.toLowerCase()).not.toContain("gate_clearance")

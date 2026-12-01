@@ -8,6 +8,15 @@ export type UpdateFailureEntry = {
     mangaId: string
     title: string
     message: string
+    sourceId?: string
+}
+
+type RelinkReason = "no-link" | "site-off" | "bad-link"
+
+const RELINK_REASON: Record<RelinkReason, string> = {
+    "no-link": "no link saved",
+    "bad-link": "link can't be read",
+    "site-off": "site not connected"
 }
 
 export type UpdateFailureMeta = {
@@ -35,7 +44,7 @@ export type UpdateFailureMeta = {
     needsRelink?: Record<string, number>
     // The specific titles behind the needs-relink counts. When present the log names them (title
     // only, never the source host) instead of the per-source count fallback.
-    relinkTitles?: ReadonlyArray<{ mangaId: string; title: string; sourceId: string }>
+    relinkTitles?: ReadonlyArray<{ mangaId: string; title: string; sourceId: string; reason?: RelinkReason }>
     // sourceId -> count of titles on a source that cannot list chapters: tracked, but new chapters are
     // never auto-detected. Informational, not a failure.
     trackingOnly?: Record<string, number>
@@ -157,23 +166,35 @@ export function formatUpdateFailureLog(errors: readonly UpdateFailureEntry[], me
         : []
     const verifyTotal = verifyList.reduce((s, v) => s + v.count, 0)
     // A tally of every non-failure bucket, so a support reader sees the whole shape of the
-    // run - not just failed - even when the per-section rows below are capped or empty.
-    const tally = [
-        ["skipped", sumCounts(meta?.skippedSources)],
+    // run - not just failed - even when the per-section rows below are capped or empty. Tracking-only
+    // titles are working as designed, so they sit on their own line instead of reading as failures.
+    const tallyLine = (prefix: string, entries: Array<[string, number]>): string[] => {
+        const parts = entries.filter(([, n]) => n > 0).map(([label, n]) => `${label}: ${n}`)
+        return parts.length > 0 ? [`${prefix}: ${parts.join(" | ")}`] : []
+    }
+    const skippedTotal = sumCounts(meta?.skippedSources)
+    const relinkTotal = sumCounts(meta?.needsRelink)
+    const trackingOnlyTotal = sumCounts(meta?.trackingOnly)
+    const emptyTotal = sumCounts(meta?.emptyLists)
+    const problemsTally = tallyLine("problems", [
+        ["skipped", skippedTotal],
         ["needs verify", verifyTotal],
-        ["needs relink", sumCounts(meta?.needsRelink)],
-        ["tracking only", sumCounts(meta?.trackingOnly)],
-        ["empty lists", sumCounts(meta?.emptyLists)]
-    ]
-        .filter(([, n]) => (n as number) > 0)
-        .map(([label, n]) => `${label}: ${n}`)
-        .join(" | ")
+        ["needs relink", relinkTotal],
+        ["empty lists", emptyTotal],
+        ["short lists", sumCounts(meta?.shortLists)]
+    ])
+    const infoTally = tallyLine("not problems", [["tracking only", trackingOnlyTotal]])
+    // Short lists are inside checked, every other bucket is outside it.
+    const checkedCount = typeof meta?.checked === "number" && Number.isFinite(meta.checked) ? meta.checked : 0
+    const libraryTotal = checkedCount + skippedTotal + verifyTotal + relinkTotal + trackingOnlyTotal + emptyTotal
     const header = [
         "StoryHoard update-failure log",
         `checked at: ${isoOrUnknown(meta?.checkedAt)}`,
         `extension version: ${orPlaceholder(flatten(meta?.version), "unknown")}`,
+        ...(libraryTotal > 0 ? [`library: ${libraryTotal} titles in this check`] : []),
         `checked: ${num(meta?.checked)} | updated: ${num(meta?.updated)} | failed: ${num(meta?.failed)}`,
-        ...(tally ? [tally] : [])
+        ...problemsTally,
+        ...infoTally
     ].join("\n")
 
     // This log is meant to be pasted into a support chat, so it never names the source hosts: a
@@ -192,7 +213,7 @@ export function formatUpdateFailureLog(errors: readonly UpdateFailureEntry[], me
     }
 
     const relinkTitles = Array.isArray(meta?.relinkTitles)
-        ? meta.relinkTitles.filter((t): t is { mangaId: string; title: string; sourceId: string } => t != null)
+        ? meta.relinkTitles.filter((t): t is NonNullable<UpdateFailureMeta["relinkTitles"]>[number] => t != null)
         : []
 
     const finiteEntries = (m: Record<string, number> | undefined): Array<[string, number]> =>
@@ -208,10 +229,15 @@ export function formatUpdateFailureLog(errors: readonly UpdateFailureEntry[], me
 
     // Every cause per source, worst source first. Unlike the failures above this also counts the titles
     // that were skipped or stopped by a challenge, so it answers "what failed and why" for the whole run.
+    // A cause that has a section of its own below is left out here, so no title is listed twice.
+    const listedElsewhere = new Set([...(emptyTotal > 0 ? ["empty"] : []), ...(verifyTotal > 0 ? ["challenge"] : [])])
     const causeRows = (
         meta?.causesBySource && typeof meta.causesBySource === "object" ? Object.entries(meta.causesBySource) : []
     )
-        .map(([source, counts]) => ({ source, causes: finiteEntries(counts) }))
+        .map(([source, counts]) => ({
+            source,
+            causes: finiteEntries(counts).filter(([cause]) => !listedElsewhere.has(cause))
+        }))
         .filter(row => row.causes.length > 0)
         .map(row => ({ ...row, total: row.causes.reduce((sum, [, count]) => sum + count, 0) }))
         .sort((a, b) => b.total - a.total)
@@ -251,18 +277,30 @@ export function formatUpdateFailureLog(errors: readonly UpdateFailureEntry[], me
     // find and relink each one; otherwise it falls back to a neutral per-source count.
     let relinkSection = ""
     if (relinkTitles.length > 0) {
-        const rows = relinkTitles.map(t => `- ${orPlaceholder(flatten(t.title), "(untitled)")} - relink this title`)
+        const titleText = (t: { title: string }) => orPlaceholder(flatten(t.title), "(untitled)")
+        // A site that is only switched off needs one host grant, not a relink, so it is listed apart.
+        const siteOff = relinkTitles.filter(t => t.reason === "site-off")
+        const relink = relinkTitles.filter(t => t.reason !== "site-off")
+        const rows = relink.map(t => {
+            const why = t.reason && Object.hasOwn(RELINK_REASON, t.reason) ? RELINK_REASON[t.reason] : undefined
+            return `- ${titleText(t)} - relink this title${why ? ` (${why})` : ""}`
+        })
         // The listed titles are capped by the producer, but the per-source counts cover every one, so
         // the heading reports the true total and notes when only some are listed - otherwise a user
         // with more than the cap would relink the shown ones and think they were done.
-        const total = finiteEntries(meta?.needsRelink).reduce((sum, [, count]) => sum + count, 0)
-        const trueTotal = Math.max(total, rows.length)
-        const countNote =
-            trueTotal > rows.length
-                ? `${trueTotal} titles, showing ${rows.length}`
-                : `${rows.length} title${rows.length === 1 ? "" : "s"}`
-        const heading = `needs relink (${countNote}; the source was retired or the link can't be read)`
-        relinkSection = `\n\n${heading}:\n${rows.join("\n")}`
+        const trueTotal = Math.max(relinkTotal - siteOff.length, rows.length)
+        if (rows.length > 0 || trueTotal > 0) {
+            const countNote =
+                trueTotal > rows.length
+                    ? `${trueTotal} titles, showing ${rows.length}`
+                    : `${rows.length} title${rows.length === 1 ? "" : "s"}`
+            const heading = `needs relink (${countNote}; the source was retired or the link can't be read)`
+            relinkSection = `\n\n${heading}:\n${rows.join("\n")}`
+        }
+        if (siteOff.length > 0) {
+            const offRows = siteOff.map(t => `- ${titleText(t)} (${labelFor(t.sourceId)})`)
+            relinkSection += `\n\nsite not connected (turn the site on once, no relink needed):\n${offRows.join("\n")}`
+        }
     } else {
         const relinkRows = finiteEntries(meta?.needsRelink).map(
             ([source, count]) => `- ${labelFor(source)}: ${count} title(s) - relink these titles`
@@ -304,7 +342,8 @@ export function formatUpdateFailureLog(errors: readonly UpdateFailureEntry[], me
                   .map(e => {
                       const title = orPlaceholder(flatten(e.title), "(untitled)")
                       const message = orPlaceholder(redactSecrets(redactHosts(flatten(e.message))), "(no message)")
-                      return `- ${title}: ${message}`
+                      const source = typeof e.sourceId === "string" && e.sourceId ? ` (${labelFor(e.sourceId)})` : ""
+                      return `- ${title}${source}: ${message}`
                   })
                   .join("\n")
             : "(no per-title errors recorded)"

@@ -151,11 +151,7 @@ await withFirefox({ bidi: true, systemAccess: true, failureShot: "firefox-app-fa
 
     await (await driver.findElement(By.xpath("//nav//button[.//span[normalize-space()='Library']]"))).click()
     await driver.sleep(800)
-    const allChip = await driver.findElements(
-        By.xpath(
-            "//*[contains(@class,'filter-chips')]//*[contains(@class,'chip')][starts-with(normalize-space(),'All')]"
-        )
-    )
+    const allChip = await driver.findElements(By.xpath("//*[@role='tab'][starts-with(normalize-space(),'All')]"))
     if (allChip.length) await allChip[0].click()
     await driver.sleep(500)
     const libText = await textOf(driver)

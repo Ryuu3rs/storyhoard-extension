@@ -50,6 +50,21 @@ describe("parseChapterLabel", () => {
         expect(parseChapterLabel("Volume 6 Chapter 31.1")).toMatchObject({ kind: "chapter", number: 31.1 })
     })
 
+    it("never reads a date written after the chapter number as part of it", () => {
+        for (const text of [
+            "Chapter 20 1-17-2020",
+            "Chapter 20 - 2020-01-17",
+            "Chapter 20 01/17/2020",
+            "Chapter 20 Jan 17, 2020",
+            "Chapter 20 17.01.2020",
+            "Ch.20 2023-12-25",
+            "Episode 20 2024.03.01",
+            "#20 - Chapter 201-17-2020"
+        ]) {
+            expect(parseChapterLabel(text), text).toMatchObject({ kind: "chapter", number: 20 })
+        }
+    })
+
     it("reads season-episode as kind season with the episode as the number", () => {
         expect(parseChapterLabel("S2E5")).toMatchObject({ kind: "season", number: 5 })
         expect(parseChapterLabel("Season 1 x 12")).toMatchObject({ kind: "season", number: 12 })

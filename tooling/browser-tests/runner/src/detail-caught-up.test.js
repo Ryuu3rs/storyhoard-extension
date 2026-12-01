@@ -76,7 +76,7 @@ async function openDialog(viewport) {
     await page.evaluate(seed, behind)
     await page.reload({ waitUntil: "domcontentloaded" })
     await page.getByRole("navigation", { name: "Main navigation" }).getByRole("button", { name: "Library" }).click()
-    await page.locator(".filter-chips .chip", { hasText: /^\s*All/ }).click()
+    await page.getByRole("tab", { name: /^All\b/ }).click()
     await page.locator("article", { hasText: "Behind By Seven" }).getByRole("button", { name: "Options" }).click()
     const dialog = page.getByRole("dialog", { name: "Behind By Seven" })
     await expect(dialog).toBeVisible()

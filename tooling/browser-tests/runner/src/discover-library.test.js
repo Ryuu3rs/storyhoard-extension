@@ -55,7 +55,7 @@ async function openApp(manga, history = []) {
     return { context, page }
 }
 
-const activeFilter = page => page.locator(".filter-chips .chip.active")
+const activeFilter = page => page.getByRole("tab", { selected: true })
 const openSection = (page, name) => page.locator("nav button", { hasText: name }).first().click()
 
 test("the library opens on Updates when something is new, and offers All per page", async () => {
@@ -67,8 +67,10 @@ test("the library opens on Updates when something is new, and offers All per pag
         await expect(activeFilter(page)).toContainText("Updates")
         await expect(page.getByText("Fresh Title").first()).toBeVisible()
 
-        await page.locator(".filter-chips .chip", { hasText: "All" }).first().click()
+        await page.getByRole("tab", { name: /^All\b/ }).click()
+        await page.getByRole("button", { name: /^Filter/ }).click()
         await page.getByLabel("Items per page").selectOption({ label: "All" })
+        await page.keyboard.press("Escape")
         await expect(page.getByRole("button", { name: /Load more/ })).toHaveCount(0)
     } finally {
         await context.close()

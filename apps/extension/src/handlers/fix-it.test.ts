@@ -67,6 +67,7 @@ async function overview(sourceIds: string[]) {
     return (await fixItHandlers["fixit:overview"]!({ type: "fixit:overview", sourceIds } as never, ctx)) as {
         sites: Array<{ sourceId: string; canTurnOn: boolean; origins: string[] }>
         names: Array<{ mangaId: string; title: string }>
+        stubs?: Array<{ mangaId: string; title: string; sourceId: string }>
     }
 }
 
@@ -188,6 +189,44 @@ describe("fixit:overview", () => {
         ] as never)
 
         expect((await overview([])).names.map(n => n.mangaId).sort()).toEqual(["hashed", "host", "number", "old"])
+    })
+
+    it("offers a relink for an old entry saved under the site's name, apart from the names it can fix", async () => {
+        await db.manga.bulkPut([
+            {
+                ...base,
+                id: "site:manga:stub",
+                title: "site.example",
+                sourceId: "site",
+                mangaUrl: "https://site.example",
+                sourceUrl: "https://site.example/chapter/9"
+            },
+            { ...base, id: "host", title: "site.example", sourceId: "site", sourceUrl: "https://site.example/c" }
+        ] as never)
+
+        const result = await overview([])
+
+        expect(result.stubs).toEqual([{ mangaId: "site:manga:stub", title: "site.example", sourceId: "site" }])
+        expect(result.names.map(n => n.mangaId)).toEqual(["host"])
+    })
+
+    it("says why a tracking-only site's list could not be read on the last visit", async () => {
+        const stored = {
+            listReadFailures: {
+                "visit-reader.example": { message: "Found this title's page but no chapter list", at: 5 }
+            }
+        }
+        vi.stubGlobal("browser", {
+            storage: { local: { get: vi.fn(async (key: string) => ({ [key]: stored[key as "listReadFailures"] })) } }
+        })
+        try {
+            const result = (await overview([])) as { listTries?: Array<{ sourceId: string; message: string }> }
+            expect(result.listTries).toEqual([
+                { sourceId: "visit-reader.example", message: "Found this title's page but no chapter list" }
+            ])
+        } finally {
+            vi.unstubAllGlobals()
+        }
     })
 
     it("never hands the page a restored row's host patterns outside its own validated scope", async () => {

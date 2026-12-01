@@ -75,6 +75,8 @@ export type ListChaptersInput = {
     manga: SourceManga
     languages?: readonly string[]
     limit?: number
+    // The highest chapter sortKey the caller already holds. A paginated list may stop once it reaches it.
+    knownLatestSortKey?: number
 }
 
 export type ResolveChapterInput = {

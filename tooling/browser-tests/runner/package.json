@@ -5,7 +5,7 @@
     "type": "module",
     "scripts": {
         "test": "playwright test",
-        "test:firefox": "node ./src/firefox-smoke.js && node ./src/firefox-detected.js && node ./src/firefox-updater.js && node ./src/firefox-site-gate.js && node ./src/firefox-app.js && node ./src/firefox-cover-cookies.js && node ./src/firefox-update-nudge.js",
+        "test:firefox": "node ./src/firefox-smoke.js && node ./src/firefox-detected.js && node ./src/firefox-updater.js && node ./src/firefox-site-gate.js && node ./src/firefox-app.js && node ./src/firefox-cover-cookies.js && node ./src/firefox-update-nudge.js && node ./src/firefox-follow-all.js",
         "test:sync": "node ./src/sync-roundtrip.js"
     },
     "devDependencies": {

@@ -20,4 +20,13 @@ export type ImportedManga = {
     anilistId?: number
     malId?: number
     notes?: string
+    // When the title entered the origin app's library and when a chapter of it was last read,
+    // in epoch ms. Left undefined when the file does not say.
+    addedAt?: number
+    lastReadAt?: number
+    // A list status the origin app or its tracker recorded that read progress cannot express.
+    readingStatus?: "paused" | "dropped" | "planning"
+    // The origin app kept this title (read history, an old browse) but it was not in the user's
+    // library there. Counted and left out of the import.
+    notInLibrary?: true
 }

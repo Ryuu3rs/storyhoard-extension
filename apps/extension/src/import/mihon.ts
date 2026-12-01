@@ -35,12 +35,38 @@ function mihonStatus(n: number): ReaderStatus {
               : "unknown"
 }
 
-function readTracking(fields: Fields): { anilistId?: number; malId?: number } {
-    const out: { anilistId?: number; malId?: number } = {}
+type TrackingInfo = {
+    anilistId?: number
+    malId?: number
+    lastChapterRead?: number
+    readingStatus?: "paused" | "dropped" | "planning"
+}
+
+// Tracker list statuses (Anilist.kt / MyAnimeList.kt): both use 3 on hold and 4 dropped; plan to
+// read is 5 on AniList and 6 on MyAnimeList. Reading / completed / rereading come from progress.
+function trackerStatus(syncId: number | undefined, status: number | undefined): TrackingInfo["readingStatus"] {
+    // Other trackers number their statuses differently (3 means completed on some), so only these two
+    // are read.
+    if (syncId !== TRACKER_ANILIST && syncId !== TRACKER_MYANIMELIST) return undefined
+    if (status === 3) return "paused"
+    if (status === 4) return "dropped"
+    if (syncId === TRACKER_ANILIST && status === 5) return "planning"
+    if (syncId === TRACKER_MYANIMELIST && status === 6) return "planning"
+    return undefined
+}
+
+function readTracking(fields: Fields): TrackingInfo {
+    const out: TrackingInfo = {}
     for (const e of fields.get(18) ?? []) {
         const t = fieldMessage(e)
         if (!t) continue
         const syncId = fieldInt(t.get(1))
+        const lastRead = fieldFloat(t.get(6))
+        if (typeof lastRead === "number" && Number.isFinite(lastRead) && lastRead > 0) {
+            out.lastChapterRead = Math.max(out.lastChapterRead ?? 0, lastRead)
+        }
+        const listStatus = out.readingStatus ?? trackerStatus(syncId, fieldInt(t.get(9)))
+        if (listStatus) out.readingStatus = listStatus
         // mediaId (100) is the modern field; mediaIdInt (3) is the legacy 1.x fallback.
         const remoteId = fieldInt(t.get(100)) || fieldInt(t.get(3))
         if (!remoteId) continue
@@ -50,6 +76,17 @@ function readTracking(fields: Fields): { anilistId?: number; malId?: number } {
     return out
 }
 
+// BackupHistory (104): lastRead (2) per chapter read; the latest one is when the title was last read.
+function readLastReadAt(fields: Fields): number | undefined {
+    let max: number | undefined
+    for (const e of fields.get(104) ?? []) {
+        const h = fieldMessage(e)
+        const at = h ? fieldInt(h.get(2)) : undefined
+        if (at !== undefined && at > 0 && (max === undefined || at > max)) max = at
+    }
+    return max
+}
+
 function readMaxReadChapter(fields: Fields): number | undefined {
     let max: number | undefined
     for (const e of fields.get(16) ?? []) {
@@ -57,7 +94,7 @@ function readMaxReadChapter(fields: Fields): number | undefined {
         if (!c) continue
         if (!fieldBool(c.get(4))) continue // read flag
         const n = fieldFloat(c.get(9)) // chapterNumber
-        if (typeof n === "number" && n >= 0 && (max === undefined || n > max)) max = n
+        if (typeof n === "number" && Number.isFinite(n) && n >= 0 && (max === undefined || n > max)) max = n
     }
     return max
 }
@@ -87,7 +124,8 @@ export function parseMihonBackup(bytes: Uint8Array): ImportedManga[] {
         const title = fieldString(m.get(3))?.trim()
         if (!title) continue // a title is the minimum we need to track something
 
-        const { anilistId, malId } = readTracking(m)
+        const tracking = readTracking(m)
+        const { anilistId, malId } = tracking
         const categoryNames = repeatedVarints(m.get(17))
             .map(ref => categoryByRef.get(ref))
             .filter((n): n is string => Boolean(n))
@@ -95,7 +133,18 @@ export function parseMihonBackup(bytes: Uint8Array): ImportedManga[] {
         const url = fieldString(m.get(2))
         const coverUrl = fieldString(m.get(9))
         const notes = fieldString(m.get(110))
-        const maxReadChapter = readMaxReadChapter(m)
+        // A chapter flagged read with a real number wins; a tracker's last chapter read covers the
+        // sources whose chapters carry no number.
+        const maxReadChapter = readMaxReadChapter(m) ?? tracking.lastChapterRead
+        const addedAt = fieldInt(m.get(13))
+        const lastReadAt = readLastReadAt(m)
+        // favorite (100) defaults to true, so it is only on the wire when false: a title kept for
+        // its read history that was taken out of the library.
+        const notInLibrary = m.has(100) && !fieldBool(m.get(100))
+        const readingStatus =
+            tracking.readingStatus === "planning" && maxReadChapter !== undefined && maxReadChapter > 0
+                ? undefined
+                : tracking.readingStatus
 
         out.push({
             title,
@@ -108,7 +157,11 @@ export function parseMihonBackup(bytes: Uint8Array): ImportedManga[] {
             ...(maxReadChapter !== undefined ? { maxReadChapter } : {}),
             ...(anilistId ? { anilistId } : {}),
             ...(malId ? { malId } : {}),
-            ...(notes ? { notes } : {})
+            ...(notes ? { notes } : {}),
+            ...(addedAt !== undefined && addedAt > 0 ? { addedAt } : {}),
+            ...(lastReadAt !== undefined ? { lastReadAt } : {}),
+            ...(readingStatus ? { readingStatus } : {}),
+            ...(notInLibrary ? { notInLibrary: true as const } : {})
         })
     }
     return out
