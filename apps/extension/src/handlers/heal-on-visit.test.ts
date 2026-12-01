@@ -397,3 +397,20 @@ describe("a repaired list that goes bad again soon is undone", () => {
         expect(healthOf(SEED_ID)?.heal?.rolledBack).toBeUndefined()
     })
 })
+
+describe("the repaired recipe", () => {
+    it("drops every list field of a user-added site's old recipe, its numbering kind included", async () => {
+        const { healCandidate } = await import("../arch-sources")
+        const old = userSite('href="(?<chapterUrl>/series/{slug}/episode-(?<chapterNumber>[0-9]+))"', {
+            numberingKind: "unreliable"
+        })
+        const row: StoredArchProfile = { id: HOST, profile: old, importedAt: 1, origin: "user" }
+        const next = healCandidate(
+            { kind: "user", profile: old, row },
+            { list: { itemPattern: 'href="(?<chapterUrl>/series/{slug}/chapter-(?<chapterNumber>[0-9]+))"' } }
+        )
+        expect(next?.numberingKind).toBeUndefined()
+        expect(next?.list?.itemPattern).toContain("chapter-")
+        expect(next?.id).toBe(HOST)
+    })
+})

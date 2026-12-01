@@ -473,7 +473,13 @@ export async function findHealableSource(url: URL): Promise<HealTarget | undefin
 // list field it had first, so nothing of the old recipe mixes into the new one; the identity stays.
 export function healCandidate(target: HealTarget, derived: DerivedSeedList): SiteProfile | undefined {
     if (target.kind === "seed") return withDerivedList(target.profile, derived)
-    const { list: _list, listSource: _listSource, numberSource: _numberSource, ...identity } = target.profile
+    const {
+        list: _list,
+        listSource: _listSource,
+        numberSource: _numberSource,
+        numberingKind: _numberingKind,
+        ...identity
+    } = target.profile
     return withDerivedList(identity as SiteProfile, derived)
 }
 
