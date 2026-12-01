@@ -3,7 +3,8 @@
 // Needs:
 //   SH_SYNC_EXT      a Chromium build made with VITE_WEEB_SITE_URL=http://localhost:<proxy port>
 //                    and VITE_WEEB_SITE_ORIGIN=http://localhost:<proxy port>/*
-//   SH_SYNC_TOKENS   JSON file { name, a, b }: one test member and two local device tokens
+//   SH_SYNC_TOKENS   the JSON printed by weeb.ltd's `scripts/dev-sync-stack.mts --tokens 2`
+//                    (or { name, a, b }): one local test member and two of its device tokens
 //   SH_SYNC_UPSTREAM local weeb.ltd base (default http://localhost:3999)
 //   SH_SYNC_PROXY_PORT the port baked into the build (default 3998)
 // Skips (exit 0) when any of these is missing or the local server is not answering.
@@ -33,7 +34,11 @@ if (!["localhost", "127.0.0.1", "[::1]"].includes(upstreamHost)) skip(`upstream 
 if (!readFileSync(join(EXT, "manifest.json"), "utf8").includes(`localhost:${PROXY_PORT}`)) {
     skip(`the build at SH_SYNC_EXT does not point at localhost:${PROXY_PORT}`)
 }
-const tokens = JSON.parse(readFileSync(TOKENS, "utf8"))
+const stack = JSON.parse(readFileSync(TOKENS, "utf8"))
+const tokens = Array.isArray(stack.tokens)
+    ? { name: stack.handle, a: stack.tokens[0]?.token, b: stack.tokens[1]?.token }
+    : stack
+if (!tokens.a || !tokens.b) skip("SH_SYNC_TOKENS needs two device tokens")
 try {
     const res = await fetch(`${UPSTREAM}/api/sync/status`, {
         headers: { Authorization: `Bearer ${tokens.a}` },
