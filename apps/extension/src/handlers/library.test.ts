@@ -4,6 +4,7 @@ import { SourceRequestError } from "@amr/source-sdk"
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest"
 import { cacheCover, db, listBackups, updateManga } from "../database"
 import type { LibraryManga } from "../database"
+import { statusOf } from "../reading-status"
 
 vi.mock("../sources", async () => {
     const actual = await vi.importActual<typeof import("../sources")>("../sources")
@@ -2324,9 +2325,10 @@ describe("library:quick-add (Discover -> library)", () => {
         expect(m.sourceId).toBe("anilist.co")
         expect(m.anilistId).toBe(101517)
         expect(m.status).toBe("completed")
-        // 1/1 so reading-status derives "completed" without a real chapter total.
-        expect(m.latestChapterNumber).toBe(1)
+        // Reads as completed without a guessed chapter total, which would sync to the account.
+        expect(m.latestChapterNumber).toBeUndefined()
         expect(m.lastReadChapterNumber).toBe(1)
+        expect(statusOf(m)).toBe("completed")
         expect(m.genres).toEqual(["Action"])
     })
 

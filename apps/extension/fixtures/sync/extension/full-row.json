@@ -21,6 +21,8 @@
                 "status": "ongoing",
                 "readingStatus": null,
                 "readingStatusUpdatedAt": null,
+                "progressResetAt": null,
+                "latestResetAt": null,
                 "rating": null,
                 "lastReadChapterNumber": 100,
                 "latestChapterNumber": 120,

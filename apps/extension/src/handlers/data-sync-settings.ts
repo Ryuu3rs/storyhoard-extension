@@ -17,16 +17,20 @@ import { removeReturnedSamples } from "../migration/sample-cleanup"
 import { runSourceMigrationSeed } from "../migration/seed-register"
 import type { HandlerMap } from "../background/handler-types"
 import { userSourcesReady } from "../background/user-sources-ready"
+import { resetSyncBaseline } from "./account"
 import { LAB_BUILD } from "../build-flavor"
 import { sampleEntries } from "../lab/sample-library"
 
 const autoBackupSigKey = "autoBackupSig"
 
-// Library rows and source profiles were just replaced wholesale by an import, restore or sync pull.
+// Library rows and source profiles were just replaced wholesale by an import, restore or sync pull. The account
+// sync starts over from a full pull, so restored values are weighed against the account instead of all being
+// sent as new edits.
 // Samples it brought back with their sample covers go first (store builds), then the sources the new
 // library uses are seeded (a restore may have wiped the profile rows) and the live registry is brought in
 // line with the stored rows, dropping sources the restore removed.
 async function reapplyStoredSources(): Promise<void> {
+    await resetSyncBaseline()
     await removeReturnedSamples().catch(error => console.error("[AMR] Removing returned samples failed", error))
     await runSourceMigrationSeed().catch(error => console.error("[AMR] Source migration seed failed", error))
     await resyncStoredArchProfiles()

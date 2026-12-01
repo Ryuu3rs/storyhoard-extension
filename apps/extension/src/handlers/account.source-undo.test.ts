@@ -137,7 +137,9 @@ describe("undoing a source change and the account", () => {
         expect(local.lastReadChapterNumber).toBe(77)
         expect(local.latestChapterNumber).toBe(40)
         const sent = pushed.find(item => item["clientId"] === ID)
-        expect(sent).toMatchObject({ sourceId: "source-a", lastReadChapterNumber: 77, latestChapterNumber: 40 })
+        // Only what differs from the account goes out: the undone source and its count, stamped as a reset.
+        expect(sent).toMatchObject({ sourceId: "source-a", latestChapterNumber: 40, latestResetAt: T_UNDO })
+        expect(sent!["lastReadChapterNumber"] ?? 77).toBe(77)
         expect(sent!["clientUpdatedAt"]).toBeGreaterThan(T_OTHER)
     })
 })
@@ -164,6 +166,6 @@ describe("a push answer missing its lists", () => {
 
         const profile = await runAccountSync()
         expect(profile.syncProblem).toBeUndefined()
-        expect(profile.lastPushAt).toBe(T0 + 1)
+        expect(profile.lastSyncAt).toBe(T_SYNC)
     })
 })
