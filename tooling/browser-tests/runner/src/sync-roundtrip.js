@@ -1,11 +1,12 @@
-// Two-device account sync round trip against a LOCAL weeb.ltd. Never points at the live site.
+// Two-device account sync round trip against a local or staging weeb.ltd. Never points at the live site.
 //
 // Needs:
 //   SH_SYNC_EXT      a Chromium build made with VITE_WEEB_SITE_URL=http://localhost:<proxy port>
 //                    and VITE_WEEB_SITE_ORIGIN=http://localhost:<proxy port>/*
 //   SH_SYNC_TOKENS   the JSON printed by weeb.ltd's `scripts/dev-sync-stack.mts --tokens 2`
 //                    (or { name, a, b }): one local test member and two of its device tokens
-//   SH_SYNC_UPSTREAM local weeb.ltd base (default http://localhost:3999)
+//   SH_SYNC_UPSTREAM weeb.ltd base (default http://localhost:3999): a local server, or a test
+//                    host whose name starts with staging., dev., test., qa., sandbox. or preview.
 //   SH_SYNC_PROXY_PORT the port baked into the build (default 3998)
 // Skips (exit 0) when any of these is missing or the local server is not answering.
 //
@@ -30,7 +31,9 @@ function skip(why) {
 if (!EXT || !existsSync(join(EXT, "manifest.json"))) skip("SH_SYNC_EXT is not a built extension")
 if (!TOKENS || !existsSync(TOKENS)) skip("SH_SYNC_TOKENS file missing")
 const upstreamHost = new URL(UPSTREAM).hostname
-if (!["localhost", "127.0.0.1", "[::1]"].includes(upstreamHost)) skip(`upstream ${upstreamHost} is not local`)
+const isLocal = ["localhost", "127.0.0.1", "[::1]"].includes(upstreamHost)
+const isTestHost = /^(staging|dev|test|qa|sandbox|preview)[.-]/.test(upstreamHost)
+if (!isLocal && !isTestHost) skip(`upstream ${upstreamHost} is neither local nor a test host`)
 if (!readFileSync(join(EXT, "manifest.json"), "utf8").includes(`localhost:${PROXY_PORT}`)) {
     skip(`the build at SH_SYNC_EXT does not point at localhost:${PROXY_PORT}`)
 }
@@ -150,6 +153,27 @@ const sync = async d => {
 const accountCount = async () =>
     (await (await fetch(`${UPSTREAM}/api/sync/status`, { headers: { Authorization: `Bearer ${tokens.a}` } })).json())
         .itemCount
+// A device keeps only rows it can open: ones with a site address, or a Work row. Rows added on the
+// site alone have neither and stay on the account.
+async function placeableCount() {
+    let count = 0
+    let cursor = ""
+    for (let i = 0; i < 50; i++) {
+        const q = cursor ? `?cursor=${encodeURIComponent(cursor)}` : ""
+        const page = await (
+            await fetch(`${UPSTREAM}/api/sync/v2${q}`, {
+                headers: { Authorization: `Bearer ${tokens.a}`, "X-SH-Sync": "ext/1" }
+            })
+        ).json()
+        for (const item of page.items ?? []) {
+            if (item.deleted) continue
+            if (item.clientId.startsWith("weeb:work:") || (item.sourceId && item.mangaUrl)) count++
+        }
+        if (page.hasMore !== true || !page.nextCursor || page.nextCursor === cursor) break
+        cursor = page.nextCursor
+    }
+    return count
+}
 const rows = async (d, title) => (await d.list()).filter(r => r.title === title)
 
 let exitCode = 1
@@ -168,19 +192,21 @@ try {
 
     // 0. link both devices (first sync pulls everything)
     const base = await accountCount()
+    const placeable = await placeableCount()
     const linkA = await A.send({ type: "account:link", token: tokens.a })
     const linkB = await B.send({ type: "account:link", token: tokens.b })
     check("0 both devices link as the test member", linkA.name === tokens.name && linkB.name === tokens.name, {
         A: linkA.name,
         B: linkB.name
     })
-    check(
-        "0 first sync leaves both devices with the account's titles",
-        (await A.list()).length === base && (await B.list()).length === base,
-        {
-            account: base
-        }
-    )
+    const firstA = (await A.list()).length
+    const firstB = (await B.list()).length
+    check("0 first sync leaves both devices with the account's titles", firstA === placeable && firstB === placeable, {
+        account: base,
+        placeable,
+        A: firstA,
+        B: firstB
+    })
 
     // 1. add + fields on A reach B as one row
     const aId = (await addOn(A)).mangaId
