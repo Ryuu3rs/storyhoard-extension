@@ -3358,6 +3358,80 @@ describe("scheduled update check", () => {
         expect(after.failuresBySource).toEqual({})
     })
 })
+
+describe("scheduled slow lane for a degraded site", () => {
+    let unregister: () => void = () => {}
+    beforeAll(() => {
+        unregister = registerFakeSites("slow-site")
+    })
+    afterAll(() => unregister())
+    const HOUR = 60 * 60_000
+
+    beforeEach(async () => {
+        fakeClock.active = true
+        fakeClock.now = Date.parse("2026-01-01T12:00:00Z")
+        vi.spyOn(Date, "now").mockImplementation(() => fakeClock.now)
+        listMangaChaptersMock.mockResolvedValue([])
+        storageLocal.store.set("settings", { updateIntervalMinutes: 5, autoPauseDays: 0 })
+        profileIds.add("slow-site")
+        await db.manga.put(makeManga({ id: "slow-1", sourceId: "slow-site" }))
+        await db.sourceLinks.put({ ...makeLink("slow-1", "slow-site"), url: "https://slow-site.example/manga/one" })
+    })
+    afterEach(() => {
+        fakeClock.active = false
+    })
+    const degradedRunAgo = (ms: number) =>
+        storageLocal.store.set("profileHealth", {
+            "slow-site": { state: "degraded", badRuns: 2, degradedSince: 0, lastRunAt: fakeClock.now - ms }
+        })
+
+    it("skips a degraded site whose titles a run read less than a day ago", async () => {
+        const { checkScheduledUpdates } = await import("./updates-sources")
+        degradedRunAgo(2 * HOUR)
+
+        await checkScheduledUpdates()
+
+        expect(listMangaChaptersMock).not.toHaveBeenCalled()
+    })
+
+    it("takes it again once a day has passed, and starts the next day from then", async () => {
+        const { checkScheduledUpdates } = await import("./updates-sources")
+        degradedRunAgo(25 * HOUR)
+
+        await checkScheduledUpdates()
+        expect(listMangaChaptersMock).toHaveBeenCalledTimes(1)
+
+        fakeClock.now += HOUR
+        await checkScheduledUpdates()
+        expect(listMangaChaptersMock).toHaveBeenCalledTimes(1)
+    })
+
+    it("treats a broken site the same, and leaves a healthy one alone", async () => {
+        const { checkScheduledUpdates } = await import("./updates-sources")
+        storageLocal.store.set("profileHealth", {
+            "slow-site": { state: "broken", badRuns: 9, degradedSince: 0, lastRunAt: fakeClock.now - HOUR }
+        })
+        await checkScheduledUpdates()
+        expect(listMangaChaptersMock).not.toHaveBeenCalled()
+
+        storageLocal.store.set("profileHealth", {
+            "slow-site": { state: "healthy", badRuns: 1, lastRunAt: fakeClock.now - 1000 }
+        })
+        await checkScheduledUpdates()
+        expect(listMangaChaptersMock).toHaveBeenCalledTimes(1)
+    })
+
+    it("does not hold back Check now", async () => {
+        const { checkUpdates } = await import("./updates-sources")
+        degradedRunAgo(2 * HOUR)
+
+        await checkUpdates()
+        await checkUpdates(["slow-site"])
+
+        expect(listMangaChaptersMock).toHaveBeenCalledTimes(2)
+    })
+})
+
 describe("scheduled update continuation", () => {
     const alarmsCreate = vi.fn()
     const seed = async (id: string, host: string) => {

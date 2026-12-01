@@ -54,7 +54,7 @@ import {
     lacksSiteAccess,
     rollBackHealedRecipe
 } from "../arch-sources"
-import { recordProfileRuns, type ProfileRunObservation } from "../profile-health"
+import { inSlowLane, readProfileHealth, recordProfileRuns, type ProfileRunObservation } from "../profile-health"
 import { isDetectedSourceId } from "../detected-site"
 import { isBotBlocked } from "../background/capture"
 import { followMovedSeries, isSeriesGone } from "../background/moved-series"
@@ -407,13 +407,17 @@ async function runUpdateCheck(sourceIds: string[] | undefined, scheduled: boolea
                 // of it; counting those let a large turned-off site fill every run and starve the rest.
                 const settledLocally: LibraryManga[] = []
                 const reachable: LibraryManga[] = []
+                const health = await readProfileHealth()
                 for (const item of due) {
                     const link = scheduledLinks.get(item.id)
                     const host = queueHost(item, link)
                     if (host.startsWith("local:") || (link && (await siteIsOff(link.sourceId)))) {
                         settledLocally.push(item)
                         localIds.add(item.id)
-                    } else if (!isBackedOff(hostBackoff, host, now)) {
+                    } else if (
+                        !isBackedOff(hostBackoff, host, now) &&
+                        !inSlowLane(health[link?.sourceId ?? item.sourceId], now)
+                    ) {
                         reachable.push(item)
                     }
                 }
