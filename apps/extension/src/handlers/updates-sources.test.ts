@@ -31,7 +31,8 @@ const {
     profileIds,
     tabListIds,
     noAccessIds,
-    listChaptersViaRenderedTabMock
+    listChaptersViaRenderedTabMock,
+    rollBackHealedRecipeMock
 } = vi.hoisted(() => ({
     listMangaChaptersMock: vi.fn(),
     findMovedSeriesForMock: vi.fn(),
@@ -45,14 +46,16 @@ const {
     profileIds: new Set<string>(),
     tabListIds: new Set<string>(),
     noAccessIds: new Set<string>(),
-    listChaptersViaRenderedTabMock: vi.fn()
+    listChaptersViaRenderedTabMock: vi.fn(),
+    rollBackHealedRecipeMock: vi.fn()
 }))
 
 vi.mock("../arch-sources", () => ({
     isTrackingOnlySource: (id: string) => trackingOnlyIds.has(id),
     isProfileSource: (id: string) => profileIds.has(id),
     isTabListSource: (id: string) => tabListIds.has(id),
-    lacksSiteAccess: async (id: string) => noAccessIds.has(id)
+    lacksSiteAccess: async (id: string) => noAccessIds.has(id),
+    rollBackHealedRecipe: rollBackHealedRecipeMock
 }))
 
 vi.mock("../metadata", () => ({
@@ -166,6 +169,7 @@ beforeEach(async () => {
     tabListIds.clear()
     noAccessIds.clear()
     listChaptersViaRenderedTabMock.mockReset()
+    rollBackHealedRecipeMock.mockReset()
 })
 
 afterEach(() => {
@@ -2481,6 +2485,81 @@ describe("checkUpdates profile-source honesty", () => {
         const status = storageLocal.store.get("updateStatus") as { checked: number; emptyLists: object }
         expect(status.emptyLists).toEqual({})
         expect(status.checked).toBe(1)
+    })
+})
+
+describe("checkUpdates profile-source health", () => {
+    let unregister: () => void = () => {}
+    beforeAll(() => {
+        unregister = registerFakeSites("lists-site")
+    })
+    afterAll(() => unregister())
+    const health = () =>
+        (storageLocal.store.get("profileHealth") ?? {}) as Record<string, { state: string; badRuns: number }>
+    const seedSite = async () => {
+        profileIds.add("lists-site")
+        for (const id of ["m-1", "m-2"]) {
+            await db.manga.put(makeManga({ id, sourceId: "lists-site" }))
+            await db.sourceLinks.put(makeLink(id, "lists-site"))
+        }
+    }
+
+    it("one run of empty lists is not enough to call a site degraded", async () => {
+        const { checkUpdates } = await import("./updates-sources")
+        await seedSite()
+        listMangaChaptersMock.mockResolvedValue([])
+
+        await checkUpdates()
+
+        expect(health()["lists-site"]).toMatchObject({ state: "healthy", badRuns: 1 })
+    })
+
+    it("two runs of empty lists in a row mark it degraded", async () => {
+        const { checkUpdates } = await import("./updates-sources")
+        await seedSite()
+        listMangaChaptersMock.mockResolvedValue([])
+
+        await checkUpdates()
+        await checkUpdates()
+
+        expect(health()["lists-site"]).toMatchObject({ state: "degraded", badRuns: 2 })
+        expect(rollBackHealedRecipeMock).not.toHaveBeenCalled()
+    })
+
+    it("keeps a bundled source out of it", async () => {
+        const { checkUpdates } = await import("./updates-sources")
+        await db.manga.put(makeManga({ id: "m-b" }))
+        await db.sourceLinks.put(makeLink("m-b"))
+        listMangaChaptersMock.mockResolvedValue([])
+
+        await checkUpdates()
+        await checkUpdates()
+
+        expect(health()).toEqual({})
+    })
+
+    it("undoes a heal that goes bad within three runs", async () => {
+        const { checkUpdates } = await import("./updates-sources")
+        await seedSite()
+        storageLocal.store.set("profileHealth", {
+            "lists-site": {
+                state: "healthy",
+                badRuns: 0,
+                lastRunAt: 1,
+                heal: { at: 1, ok: true },
+                healedAt: 1,
+                runsSinceHeal: 0
+            }
+        })
+        listMangaChaptersMock.mockResolvedValue([])
+        rollBackHealedRecipeMock.mockResolvedValue(true)
+
+        await checkUpdates()
+        await checkUpdates()
+
+        expect(rollBackHealedRecipeMock).toHaveBeenCalledWith("lists-site")
+        expect(health()["lists-site"]).toMatchObject({ state: "degraded", heal: { ok: true, rolledBack: true } })
+        expect(health()["lists-site"]).not.toHaveProperty("runsSinceHeal")
     })
 })
 

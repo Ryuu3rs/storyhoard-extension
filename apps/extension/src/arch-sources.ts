@@ -22,6 +22,7 @@ import {
     db,
     deleteArchProfile,
     listArchProfileRows,
+    replaceArchProfileRecipe,
     storeDerivedSeedList,
     storeReprobedSiteProfile,
     type ArchProfileOrigin,
@@ -44,6 +45,7 @@ import {
 import { scheduleChapterListRefresh } from "./background/chapter-cache"
 import { fetchChapterHtmlViaTab } from "./background/tab-fetch"
 import { diag } from "./diag-log"
+import { forgetProfileHealth } from "./profile-health"
 
 // The adapters this module registered from a profile (as opposed to bundled ones), by source id.
 // Tracked by adapter identity, not just id, so a profile id that was later overwritten in the
@@ -443,6 +445,34 @@ export async function saveReprobedSite(site: SiteProfile, tier: "fetch" | "tab")
     return stored && registerProfile(parsed.profile)
 }
 
+// Put back the list a heal on visit replaced. The kept list is re-checked first, as a stored one is on every
+// registration, because a restore can write anything into it: one that no longer passes leaves the row as it is.
+export async function rollBackHealedRecipe(id: string): Promise<boolean> {
+    let seed: SiteProfile | undefined
+    let site: SiteProfile | undefined
+    let rewritten: StoredArchProfile | undefined
+    const stored = await replaceArchProfileRecipe(id, row => {
+        seed = undefined
+        site = undefined
+        if (rowOrigin(row) === "seed") {
+            const { previousDerivedList, ...rest } = row
+            const base = previousDerivedList === undefined ? undefined : storedRowProfile(row)
+            if (!base || !withDerivedList(base, previousDerivedList)) return undefined
+            seed = base
+            rewritten = { ...rest, origin: "seed", derivedList: previousDerivedList }
+            return rewritten
+        }
+        const { previousProfile, ...rest } = row
+        if (previousProfile === undefined) return undefined
+        const candidate: StoredArchProfile = { ...rest, profile: previousProfile }
+        site = storedRowProfile(candidate)
+        return site ? candidate : undefined
+    })
+    if (!stored) return false
+    if (seed && rewritten) return registerProfile(await seedRowProfile(seed, rewritten))
+    return site !== undefined && (await holdsHostAccess(site)) && registerProfile(site)
+}
+
 const LIST_READ_FAILURES_KEY = "listReadFailures"
 
 export type ListReadFailure = { message: string; at: number }
@@ -752,6 +782,7 @@ export async function deleteImportedProfile(id: string): Promise<boolean> {
     renderedSelectorsById.delete(id)
     clearExtraSourceOrigins(id)
     await deleteArchProfile(id)
+    await forgetProfileHealth(id).catch(() => undefined)
     const released = await revokeOriginsNotUsedByOthers(granted, id)
     await forgetSiteOrigins(released).catch(() => undefined)
     await revokeSiteSessions(granted.map(pattern => bareOrigin(pattern.replace(/\/\*$/, ""))))

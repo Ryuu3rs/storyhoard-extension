@@ -47,7 +47,14 @@ import {
     type RunBudget
 } from "../update-schedule"
 import { EXTENSION_UPDATE_INTERVAL_HOURS, GITHUB_RELEASES_URL, scheduleUpdateContinuation } from "../background/alarms"
-import { isProfileSource, isTabListSource, isTrackingOnlySource, lacksSiteAccess } from "../arch-sources"
+import {
+    isProfileSource,
+    isTabListSource,
+    isTrackingOnlySource,
+    lacksSiteAccess,
+    rollBackHealedRecipe
+} from "../arch-sources"
+import { recordProfileRuns, type ProfileRunObservation } from "../profile-health"
 import { isDetectedSourceId } from "../detected-site"
 import { isBotBlocked } from "../background/capture"
 import { followMovedSeries, isSeriesGone } from "../background/moved-series"
@@ -496,6 +503,15 @@ async function runUpdateCheck(sourceIds: string[] | undefined, scheduled: boolea
         // already has (a list that only shows its first page, say). New chapters past that point cannot be
         // seen from it, so it is surfaced too, and the title keeps the latest chapter it knew.
         const shortListCounts = new Map<string, number>()
+        // Per profile source: titles whose list was read this run, and how many came back empty or short.
+        const profileRuns = new Map<string, ProfileRunObservation>()
+        const noteProfileRun = (sourceId: string, outcome: "ok" | "empty" | "short") => {
+            const run = profileRuns.get(sourceId) ?? { checked: 0, empty: 0, short: 0 }
+            run.checked += 1
+            if (outcome === "empty") run.empty += 1
+            if (outcome === "short") run.short += 1
+            profileRuns.set(sourceId, run)
+        }
         // Titles stopped by a bot challenge, keyed by the origin that challenged. The user can do
         // something about these: the link is taken from the first affected title, so the prompt can open
         // the right site without ever naming it.
@@ -677,6 +693,7 @@ async function runUpdateCheck(sourceIds: string[] | undefined, scheduled: boolea
                     if (chapters.length === 0 && profileListed) {
                         emptyListCounts.set(item.sourceId, (emptyListCounts.get(item.sourceId) ?? 0) + 1)
                         bumpCause(item.sourceId, "empty")
+                        noteProfileRun(link.sourceId, "empty")
                         diag.warn("update-check", `empty chapter list from ${item.sourceId}`, { mangaId: item.id })
                         done += 1
                         continue
@@ -737,6 +754,7 @@ async function runUpdateCheck(sourceIds: string[] | undefined, scheduled: boolea
                         continue
                     }
                     if (!profileListed) await noteChapterHighWater(highWater, item, latest)
+                    else noteProfileRun(link.sourceId, stoppedShort ? "short" : "ok")
                     if (stoppedShort) {
                         shortListCounts.set(item.sourceId, (shortListCounts.get(item.sourceId) ?? 0) + 1)
                         diag.warn("update-check", `chapter list stops short for ${item.sourceId}`, {
@@ -893,6 +911,9 @@ async function runUpdateCheck(sourceIds: string[] | undefined, scheduled: boolea
             }
         }
         await browser.storage.local.set(finalWrite)
+        await recordProfileRuns(profileRuns, Date.now(), rollBackHealedRecipe).catch(error =>
+            diag.warn("update-check", "recording source health failed", { error })
+        )
         // Record the run in the diagnostic log so an export actually shows update-check
         // activity (previously only per-title FAILURES were logged, so a clean run left the
         // log unchanged between checks). Bounded detail: the advanced titles + per-source
