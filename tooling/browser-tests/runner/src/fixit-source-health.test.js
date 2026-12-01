@@ -2,10 +2,11 @@ import { expect, test } from "@playwright/test"
 import { chromium } from "playwright"
 import { chromiumExtension } from "../../src/paths.js"
 
-// Fix-it tells a list too long to read apart from a passing problem, offers to read a short list again, and
-// offers a relink for an entry an older version filed under the site's name.
+// Fix-it tells a list too long to read apart from a passing problem, offers to read a short list again, offers a
+// relink for an entry an older version filed under the site's name, and gives a site whose list stopped working
+// one row with its last repair try.
 
-const seed = ({ manga, status }) =>
+const seed = ({ manga, status, health }) =>
     new Promise((resolve, reject) => {
         const open = indexedDB.open("all-mangas-reader")
         open.onerror = () => reject(open.error)
@@ -15,7 +16,7 @@ const seed = ({ manga, status }) =>
             for (const m of manga) tx.objectStore("manga").put(m)
             tx.oncomplete = () => {
                 db.close()
-                chrome.storage.local.set({ updateStatus: status }).then(resolve, reject)
+                chrome.storage.local.set({ updateStatus: status, profileHealth: health }).then(resolve, reject)
             }
             tx.onerror = () => reject(tx.error)
         }
@@ -65,13 +66,24 @@ const status = {
             cause: "request-limit"
         }
     ],
-    shortLists: { "beta-site.example": 3 }
+    shortLists: { "beta-site.example": 3 },
+    emptyLists: { "gamma-site.example": 2 }
 }
 
-test("a too-long list, a short list and a site-named entry each get their own fix", async () => {
+const health = {
+    "gamma-site.example": {
+        state: "degraded",
+        badRuns: 2,
+        degradedSince: Date.now() - 60_000,
+        lastRunAt: Date.now() - 60_000,
+        heal: { at: Date.now() - 30_000, ok: false, message: "Found this title's page but no chapter list in it." }
+    }
+}
+
+test("a too-long list, a short list, a stopped list and a site-named entry each get their own fix", async () => {
     const { context, page } = await openApp()
     try {
-        await page.evaluate(seed, { manga, status })
+        await page.evaluate(seed, { manga, status, health })
         await page.reload({ waitUntil: "domcontentloaded" })
         await page.locator("nav button", { hasText: "Sources" }).first().click()
         await page
@@ -91,6 +103,14 @@ test("a too-long list, a short list and a site-named entry each get their own fi
         await expect(reread).toBeVisible()
         await reread.click()
         await expect(reread).toHaveCount(0)
+
+        const broken = fixit.locator("[data-fixit-broken]")
+        await expect(broken.getByText("Stopped listing chapters")).toBeVisible()
+        await expect(broken.getByText("Open any chapter on this site")).toBeVisible()
+        await expect(broken.getByText("2 titles", { exact: true })).toBeVisible()
+        await expect(broken.getByText("Last try: Found this title's page but no chapter list in it.")).toBeVisible()
+        await expect(broken.getByRole("button", { name: "Re-read this site's list" })).toBeVisible()
+        await expect(fixit.getByText("Add the site again")).toHaveCount(0)
 
         const stubs = fixit.locator("[data-fixit-stubs]")
         await expect(stubs.getByText("stub-site.example")).toBeVisible()

@@ -1,6 +1,8 @@
 import { describe, expect, it } from "vitest"
 import {
+    brokenHealLine,
     countFixProblems,
+    fixBrokenKey,
     fixShortKey,
     fixRowKey,
     fixVisitKey,
@@ -117,8 +119,54 @@ describe("groupUpdateProblems", () => {
             retry: [],
             tooLong: [],
             short: [],
+            broken: [],
             other: []
         })
+    })
+
+    it("gives each degraded or broken site one row, with its last repair, and no second short-list row", () => {
+        const groups = groupUpdateProblems(
+            { emptyLists: { a: 2 }, shortLists: { b: 3, c: 1 } },
+            {
+                a: { state: "degraded", badRuns: 2, lastRunAt: 1, heal: { at: 5, ok: false, message: "No list" } },
+                b: {
+                    state: "broken",
+                    badRuns: 9,
+                    lastRunAt: 1,
+                    healedAt: 4,
+                    heal: { at: 4, ok: true, rolledBack: true }
+                },
+                c: { state: "healthy", badRuns: 1, lastRunAt: 1 },
+                d: { state: "degraded", badRuns: 2, lastRunAt: 1 }
+            }
+        )
+        expect(groups.broken).toEqual([
+            { sourceId: "b", count: 3, state: "broken", heal: { at: 4, ok: true, rolledBack: true }, healedAt: 4 },
+            { sourceId: "a", count: 2, state: "degraded", heal: { at: 5, ok: false, message: "No list" } },
+            { sourceId: "d", count: 1, state: "degraded" }
+        ])
+        expect(groups.short).toEqual([{ sourceId: "c", count: 1 }])
+        expect(hasFixItWork(groupUpdateProblems(null, { d: { state: "degraded", badRuns: 2, lastRunAt: 1 } }))).toBe(
+            true
+        )
+    })
+})
+
+describe("brokenHealLine", () => {
+    const now = Date.parse("2026-01-10T12:00:00")
+    const row = { sourceId: "s", count: 1, state: "degraded" as const }
+
+    it("says what the last repair from a visit came to", () => {
+        expect(brokenHealLine(row, now)).toBe("")
+        expect(brokenHealLine({ ...row, heal: { at: 1, ok: false, message: "No list on this page." } }, now)).toBe(
+            "Last try: No list on this page."
+        )
+        expect(brokenHealLine({ ...row, heal: { at: now - 1000, ok: true }, healedAt: now - 1000 }, now)).toMatch(
+            /^Repaired today, /
+        )
+        expect(
+            brokenHealLine({ ...row, heal: { at: 1, ok: true, rolledBack: true }, healedAt: now - 3 * 86_400_000 }, now)
+        ).toBe("Went back to the earlier list.")
     })
 })
 
@@ -186,6 +234,15 @@ describe("countFixProblems", () => {
         })
         expect(countFixProblems(more)).toBe(5)
         expect(countFixProblems(more, { [fixShortKey("s2")]: true })).toBe(1)
+    })
+
+    it("counts the titles behind a site that stopped listing chapters, unless its row is closed", () => {
+        const broken = groupUpdateProblems(
+            { emptyLists: { s3: 2 } },
+            { s3: { state: "degraded", badRuns: 2, lastRunAt: 1 }, s4: { state: "broken", badRuns: 2, lastRunAt: 1 } }
+        )
+        expect(countFixProblems(broken)).toBe(3)
+        expect(countFixProblems(broken, { [fixBrokenKey("s3")]: true })).toBe(1)
     })
 
     it("lists titles on a site that is off and titles that lost their link for relinking", () => {

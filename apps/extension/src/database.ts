@@ -222,12 +222,17 @@ export type ArchProfileOrigin = "seed" | "user"
 // derivedList: only on a seed row. The chapter list the add-site probe worked out for a recognition-only
 // seed on the user's visit, kept apart from `profile` so that stays byte-equal to the committed seed and
 // the site's identity (id, domains, address patterns) never changes. Validated on every registration.
+// previousDerivedList / previousProfile: the list a heal on visit replaced, kept so a heal that goes bad soon
+// after can be undone. Beside `profile` because the engine's profile schema is strict. Untrusted on read like
+// the rest of the row: a restore can write anything there.
 export type StoredArchProfile = {
     id: string
     profile: unknown
     importedAt: number
     origin?: ArchProfileOrigin
     derivedList?: unknown
+    previousDerivedList?: unknown
+    previousProfile?: unknown
 }
 
 // ARCH TRACK A: the best-version ranking system's version pool. A logical "work" (a title the user
@@ -706,6 +711,23 @@ export async function storeReprobedSiteProfile(
         const row = await db.archProfiles.get(id)
         if (!row || !isUnchanged(row)) return false
         await db.archProfiles.put({ ...row, profile })
+        await db.manga.where("sourceId").equals(id).modify({ listBaselinePending: true })
+        return true
+    })
+}
+
+// Rewrite a profile row's chapter-list recipe, holding back each title's first list from counting as new
+// chapters. `change` sees the row as it is inside the transaction and returns undefined to refuse, so a profile
+// imported or restored since the caller began is never overwritten.
+export async function replaceArchProfileRecipe(
+    id: string,
+    change: (row: StoredArchProfile) => StoredArchProfile | undefined
+): Promise<boolean> {
+    return db.transaction("rw", db.archProfiles, db.manga, async () => {
+        const row = await db.archProfiles.get(id)
+        const next = row ? change(row) : undefined
+        if (!next || next.id !== id) return false
+        await db.archProfiles.put(next)
         await db.manga.where("sourceId").equals(id).modify({ listBaselinePending: true })
         return true
     })
