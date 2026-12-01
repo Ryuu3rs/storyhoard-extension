@@ -30,7 +30,7 @@ import {
     type SourceSearchResult
 } from "@amr/source-sdk"
 import { interpolate } from "./interpolate"
-import { seriesNameFromSlug, slugPattern } from "./slug"
+import { decodeSlug, seriesNameFromSlug, slugPattern, stripSlugHash } from "./slug"
 import type { SiteProfile } from "./profile-schema"
 
 // Upper bound on raw regex matches examined per fetched page, so a hostile or oversized page cannot
@@ -48,6 +48,37 @@ const MAX_CHAPTER_TITLE_LENGTH = 120
 // page: one line, no direction overrides or invisible characters, length capped.
 function scrapedTitle(raw: string | undefined, maxLength?: number): string {
     return raw ? sanitizePageText(sanitizeScrapedText(raw), maxLength) : ""
+}
+
+// A separator between the parts of a page title: a dash, colon, bar, middle dot, bullet or guillemet with
+// spaces on both sides, or a bare bar. "Re:Monster" and "Spider-Man" are not split.
+const TITLE_PART_MARKS = String.fromCharCode(0x2013, 0x2014, 0x00b7, 0x2022, 0x00bb)
+const TITLE_PART_SEPARATOR = new RegExp(String.raw`(\s+[-:|${TITLE_PART_MARKS}]{1,2}\s+|\s*\|\s*)`)
+
+const nameKey = (value: string): string => value.toLocaleLowerCase("en").replace(/[^\p{L}\p{N}]+/gu, "")
+
+// The keys a title part naming the site itself has: each of its domains with and without the suffix
+// ("reader-demo.net" -> "readerdemonet", "readerdemo"). Not the profile's name: a site added from one of
+// its pages can be named after the series that page showed.
+export function siteNameKeys(profile: Pick<SiteProfile, "domains">): Set<string> {
+    const keys = new Set<string>()
+    for (const domain of profile.domains) {
+        const bare = domain.toLowerCase().replace(/^www\./, "")
+        keys.add(nameKey(bare))
+        keys.add(nameKey(bare.replace(/\.[^.]+$/, "")))
+    }
+    keys.delete("")
+    return keys
+}
+
+// A series page's og:title names the site too ("Solo Leveling | Reader Demo"). Parts at either end that are
+// only the site's name are taken off; the rest of the title is kept as written. A title that is nothing but
+// the site's name is left alone.
+export function withoutSiteName(title: string, keys: ReadonlySet<string>): string {
+    const parts = title.split(TITLE_PART_SEPARATOR)
+    while (parts.length >= 3 && keys.has(nameKey(parts[parts.length - 1] ?? ""))) parts.splice(-2)
+    while (parts.length >= 3 && keys.has(nameKey(parts[0] ?? ""))) parts.splice(0, 2)
+    return parts.join("").trim() || title
 }
 
 function slugTitle(slug: string): string {
@@ -102,6 +133,25 @@ function* globalMatches(pattern: string, html: string): Generator<RegExpExecArra
         yield m
         if (m.index === re.lastIndex) re.lastIndex++
     }
+}
+
+function captureGroupCount(pattern: string): number {
+    try {
+        return (new RegExp(`${pattern}|`).exec("")?.length ?? 1) - 1
+    } catch {
+        return 0
+    }
+}
+
+// A profile with no chapter list whose chapter addresses carry only the chapter's own id: nothing in a
+// chapter address names its series, so its chapters are the links its series page makes to chapter pages.
+export function listsChaptersFromSeriesLinks(profile: Pick<SiteProfile, "list" | "match">): boolean {
+    return !profile.list && profile.match.chapter !== undefined && captureGroupCount(profile.match.chapter) === 0
+}
+
+// True when the engine can read a profile's chapter list in the background.
+export function profileListsChapters(profile: Pick<SiteProfile, "list" | "match">): boolean {
+    return profile.list !== undefined || listsChaptersFromSeriesLinks(profile)
 }
 
 function slugFromUrl(url: URL, profile: SiteProfile): string | undefined {
@@ -195,6 +245,35 @@ export function createAdapterFromProfile(profile: SiteProfile): SourceAdapter {
         }
     }
 
+    // The series a chapter page belongs to: the first link on it to one of this source's series pages,
+    // on the source's own origins, plus the chapter number the page title names.
+    function parentSeriesOf(
+        html: string,
+        chapterUrl: URL
+    ): { slug: string; url: string; number: string | undefined } | undefined {
+        const seriesPath = new RegExp(profile.match.manga)
+        let scanned = 0
+        for (const m of globalMatches(`<a\\b[^>]*?\\bhref\\s*=\\s*["']([^"'#]+)`, html)) {
+            if (++scanned > MAX_ITEMS_PER_PAGE) break
+            const raw = m[1]
+            if (!raw) continue
+            let url: URL
+            try {
+                url = new URL(raw.replace(/&amp;/g, "&"), chapterUrl)
+            } catch {
+                continue
+            }
+            if (!ownChapterUrl(url.toString())) continue
+            const slug = url.pathname.match(seriesPath)?.[1]
+            if (!slug) continue
+            const pageTitle =
+                firstCapture(`<meta[^>]+property=["']og:title["'][^>]+content=["']([^"']+)`, html) ??
+                firstCapture(`<title[^>]*>([^<]+)</title>`, html)
+            return { slug, url: url.toString(), number: chapterNumberFromText(pageTitle) }
+        }
+        return undefined
+    }
+
     const manifest: SourceManifest = {
         id: profile.id,
         name: profile.name,
@@ -207,10 +286,16 @@ export function createAdapterFromProfile(profile: SiteProfile): SourceAdapter {
         ...(profile.imageOrigins ? { imageOrigins: profile.imageOrigins } : {})
     }
 
+    const ownNameKeys = siteNameKeys(profile)
+    const seriesTitle = (raw: string | undefined): string => {
+        const title = scrapedTitle(raw)
+        return title ? withoutSiteName(title, ownNameKeys) : ""
+    }
+
     async function fetchSeries(slug: string, seriesUrl: string, context: SourceContext) {
         const html = await context.request.getText(new URL(seriesUrl), { headers })
         const rawTitle = firstCapture(profile.series.titlePattern, html, "title")
-        const title = scrapedTitle(rawTitle) || slugTitle(slug)
+        const title = seriesTitle(rawTitle) || slugTitle(slug)
         const rawCover = profile.series.coverPattern
             ? firstCapture(profile.series.coverPattern, html, "cover")
             : undefined
@@ -280,6 +365,96 @@ export function createAdapterFromProfile(profile: SiteProfile): SourceAdapter {
         return chapters.filter(chapter => kept.has(chapter))
     }
 
+    const fromSeriesLinks = listsChaptersFromSeriesLinks(profile)
+    const chapterPath = profile.match.chapter ? new RegExp(profile.match.chapter) : undefined
+
+    function linkTarget(raw: string | undefined, base: URL): URL | undefined {
+        if (!raw) return undefined
+        try {
+            const url = new URL(raw.replace(/&amp;/g, "&"), base)
+            return ownChapterUrl(url.toString()) ? url : undefined
+        } catch {
+            return undefined
+        }
+    }
+
+    // The chapters a page links to: each link to one of this source's chapter pages, numbered from its
+    // visible text. A link whose text names no chapter number is skipped. The link text is bounded, so a
+    // page with an unclosed link cannot make the scan quadratic.
+    function chaptersLinkedFrom(
+        html: string,
+        pageUrl: URL,
+        scope: { slug: string; parentId: string }
+    ): SourceChapter[] {
+        const chapters: SourceChapter[] = []
+        const seen = new Set<string>()
+        let scanned = 0
+        for (const m of globalMatches(
+            String.raw`<a\b[^>]*?\bhref\s*=\s*["']([^"'#]+)["'][^>]*>([\s\S]{0,8000}?)</a>`,
+            html
+        )) {
+            if (++scanned > MAX_ITEMS_PER_PAGE) break
+            const url = linkTarget(m[1], pageUrl)
+            if (!url || !chapterPath?.test(url.pathname)) continue
+            const numStr = chapterNumberFromText(m[2])
+            if (!numStr || seen.has(numStr)) continue
+            seen.add(numStr)
+            chapters.push({
+                id: `${profile.id}:chapter:${scope.slug}:${numStr}`,
+                mangaId: scope.parentId,
+                sourceId: profile.id,
+                sourceChapterId: numStr,
+                title: `Ch.${numStr}`,
+                url: url.toString(),
+                sortKey: parseChapterNumber(numStr) ?? UNNUMBERED_SORT_KEY,
+                language
+            })
+        }
+        return chapters
+    }
+
+    // A series page that shows only some chapters and loads the rest from a "show all" address under the
+    // series' own path names that address in a link or a load attribute. The first such address on this
+    // source's own origins is the full list.
+    function fullListUrl(html: string, seriesUrl: URL, slug: string): URL | undefined {
+        let seriesPath = seriesUrl.pathname
+        try {
+            if (profile.series.urlTemplate) {
+                seriesPath = new URL(absolute(interpolate(profile.series.urlTemplate, { slug }), ORIGIN)).pathname
+            }
+        } catch {
+            // The page's own address stands in for a template that does not build.
+        }
+        const prefix = `${seriesPath.replace(/\/+$/, "")}/`
+        let scanned = 0
+        for (const m of globalMatches(String.raw`\b(?:hx-get|data-url|data-href|href)\s*=\s*["']([^"'#]+)`, html)) {
+            if (++scanned > MAX_ITEMS_PER_PAGE) break
+            const url = linkTarget(m[1], seriesUrl)
+            if (!url || !url.pathname.startsWith(prefix) || chapterPath?.test(url.pathname)) continue
+            if (/chapter/i.test(url.pathname.slice(prefix.length))) return url
+        }
+        return undefined
+    }
+
+    async function listFromSeriesLinks(input: ListChaptersInput, context: SourceContext): Promise<SourceChapter[]> {
+        const scope = { slug: input.manga.sourceMangaId, parentId: input.manga.manga.id }
+        const seriesUrl = new URL(input.manga.url)
+        const html = await context.request.getText(seriesUrl, { headers })
+        const fullUrl = fullListUrl(html, seriesUrl, scope.slug)
+        if (fullUrl) {
+            try {
+                const full = chaptersLinkedFrom(await context.request.getText(fullUrl, { headers }), fullUrl, scope)
+                if (full.length > 0) return capChapterList(full, context)
+            } catch (error) {
+                context.logger.warn("Full chapter list could not be read; using the series page", {
+                    sourceId: profile.id,
+                    error: error instanceof Error ? error.message : String(error)
+                })
+            }
+        }
+        return capChapterList(chaptersLinkedFrom(html, seriesUrl, scope), context)
+    }
+
     return {
         manifest,
 
@@ -303,6 +478,12 @@ export function createAdapterFromProfile(profile: SiteProfile): SourceAdapter {
             if (profile.match.chapter && new RegExp(profile.match.chapter).test(url.pathname)) return "chapter"
             if (new RegExp(profile.match.manga).test(url.pathname)) return "manga"
             return "none"
+        },
+
+        // A site that appends a per-series hash to its slugs can change that hash, moving the series to a
+        // new address. The slug without the hash names the series across that move.
+        normalizeSourceMangaId(sourceMangaId: string): string {
+            return stripSlugHash(decodeSlug(sourceMangaId)).toLocaleLowerCase("en")
         },
 
         parseMangaUrl(url: URL): { sourceMangaId: string; mangaUrl: string } | null {
@@ -332,7 +513,27 @@ export function createAdapterFromProfile(profile: SiteProfile): SourceAdapter {
             return makeManga(profile, slug, title, coverUrl, context.now(), seriesUrl)
         },
 
+        async findSeriesBySlug(slug: string, context: SourceContext) {
+            if (!profile.series.urlTemplate || !slug.trim()) return null
+            let seriesUrl: string
+            try {
+                seriesUrl = absolute(interpolate(profile.series.urlTemplate, { slug }), ORIGIN)
+            } catch {
+                return null
+            }
+            let html: string
+            try {
+                html = await context.request.getText(new URL(seriesUrl), { headers })
+            } catch (error) {
+                if (error instanceof SourceError && error.code === "not-found") return null
+                throw error
+            }
+            const title = seriesTitle(firstCapture(profile.series.titlePattern, html, "title"))
+            return title ? { sourceMangaId: slug, url: seriesUrl, title } : null
+        },
+
         async listChapters(input: ListChaptersInput, context: SourceContext): Promise<SourceChapter[]> {
+            if (fromSeriesLinks) return listFromSeriesLinks(input, context)
             const list = profile.list
             if (!list) return []
             const slug = input.manga.sourceMangaId
@@ -347,7 +548,13 @@ export function createAdapterFromProfile(profile: SiteProfile): SourceAdapter {
             for (let page = 1; page <= maxPages; page++) {
                 const pageUrl = new URL(listUrl)
                 if (pagination) pageUrl.searchParams.set(pagination.param, String(page))
-                const html = await context.request.getText(pageUrl, { headers })
+                let html: string
+                try {
+                    html = await context.request.getText(pageUrl, { headers })
+                } catch (error) {
+                    if (chapters.length > 0 && error instanceof SourceError && error.code === "request-limit") break
+                    throw error
+                }
                 const found = extractChaptersFromHtml(html, scope, seenNums)
                 chapters.push(...found)
                 // Stop once a page yields no new chapters (end of pagination).
@@ -360,6 +567,7 @@ export function createAdapterFromProfile(profile: SiteProfile): SourceAdapter {
         // request made. One page only: a rendered list is not paginated by the engine.
         listChaptersFromHtml(input: ListChaptersInput, html: string): SourceChapter[] {
             const scope = { slug: input.manga.sourceMangaId, parentId: input.manga.manga.id }
+            if (fromSeriesLinks) return capChapterList(chaptersLinkedFrom(html, new URL(input.manga.url), scope))
             return capChapterList(extractChaptersFromHtml(html, scope))
         },
 
@@ -368,18 +576,28 @@ export function createAdapterFromProfile(profile: SiteProfile): SourceAdapter {
             const chapterMatch = profile.match.chapter
                 ? input.url.pathname.match(new RegExp(profile.match.chapter))
                 : null
-            const slug = chapterMatch?.[1] ?? slugFromUrl(input.url, profile)
-            if (!slug) throw new SourceError("unsupported-url", `Not a recognised ${profile.name} chapter URL`)
+            let slug = chapterMatch?.[1] ?? slugFromUrl(input.url, profile)
+            let seriesUrl: string | undefined
+            let pageNumber: string | undefined
+            if (!slug) {
+                // The address names only the chapter, so the series is the one the chapter page links back to.
+                const parent = parentSeriesOf(await context.request.getText(input.url, { headers }), input.url)
+                if (!parent) throw new SourceError("unsupported-url", `Not a recognised ${profile.name} chapter URL`)
+                slug = parent.slug
+                seriesUrl = parent.url
+                pageNumber = parent.number
+            }
             // A chapter regex with no number group (the migration seed uses these where the URL
             // carries no chapter number) is UNNUMBERED, keyed by its path - never "1", which would
             // collide with the real Chapter 1 and let a capture clobber its read progress.
             // A text-numbered profile's URL group, or one sized like an internal id, is never a number:
             // the chapter is keyed by that id and left unnumbered until the caller supplies the number it read.
-            const num = textNumbered ? undefined : chapterNumberFromUrl(chapterMatch?.[2])
+            // A chapter page read for its series link names its own number in its title.
+            const num = textNumbered ? undefined : (chapterNumberFromUrl(chapterMatch?.[2]) ?? pageNumber)
             const chapterKey = num ?? chapterMatch?.[2] ?? input.url.pathname
 
             const now = context.now()
-            const manga = makeManga(profile, slug, slugTitle(slug), undefined, now)
+            const manga = makeManga(profile, slug, slugTitle(slug), undefined, now, seriesUrl)
             const chapterId = `${profile.id}:chapter:${slug}:${chapterKey}`
             const chapter: SourceChapter = {
                 id: chapterId,

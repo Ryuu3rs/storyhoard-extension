@@ -5,12 +5,13 @@
 import { inflateCapped } from "./inflate"
 import { parseMangayomiBackup } from "./mangayomi"
 import { parseMihonBackup } from "./mihon"
+import { parseTachiyomiJsonBackup } from "./tachiyomi-json"
 import type { ImportedManga } from "./types"
 import { unzipFirst } from "./zip"
 
 export type { ImportedManga }
 
-export type ImportFormatId = "mihon" | "mangayomi"
+export type ImportFormatId = "mihon" | "tachiyomi-json" | "mangayomi"
 
 export type ImportFormat = {
     id: ImportFormatId
@@ -39,6 +40,12 @@ export const IMPORT_FORMATS: readonly ImportFormat[] = [
         label: "Mihon / Tachiyomi (.tachibk)",
         accept: ".tachibk,.gz,.proto.gz",
         parse: async file => parseMihonBackup(await maybeGunzip(file))
+    },
+    {
+        id: "tachiyomi-json",
+        label: "Tachiyomi, older backup (.json)",
+        accept: ".json",
+        parse: async file => parseTachiyomiJsonBackup(decoder.decode(await maybeGunzip(file)))
     },
     {
         id: "mangayomi",

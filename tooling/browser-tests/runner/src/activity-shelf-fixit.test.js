@@ -4,7 +4,7 @@ import { mkdirSync } from "node:fs"
 import path from "node:path"
 import { artifactsDirectory, chromiumExtension } from "../../src/paths.js"
 
-// Activity puts what the user is reading first (the Continue shelf), and every problem row on it can be
+// Activity puts what the user is reading first (the Continue shelf), and every problem row on Sources > Fix updates can be
 // closed for good: a closed row stays hidden after a reload until "Show hidden". A row whose title has no
 // name says so instead of "(untitled)", and a title renamed since the check shows its current name.
 
@@ -63,6 +63,13 @@ const showActivity = async page => {
     return page.locator("main")
 }
 
+const showFixUpdates = async page => {
+    await page.reload({ waitUntil: "domcontentloaded" })
+    await page.locator("nav button", { hasText: "Sources" }).first().click()
+    await page.getByRole("navigation", { name: "Sources pages" }).getByRole("button", { name: "Fix updates" }).click()
+    return page.locator("main")
+}
+
 const status = {
     checkedAt: Date.now(),
     updated: 0,
@@ -81,7 +88,7 @@ test("a closed problem row stays hidden after a reload, and rows show the title'
             manga: [row("t1", "Renamed Since The Check"), row("t2", "")],
             status
         })
-        const main = await showActivity(page)
+        const main = await showFixUpdates(page)
         const fixit = main.locator("[data-fixit]")
         await expect(fixit.getByText("Renamed Since The Check")).toBeVisible()
         await expect(fixit.getByText("no name yet")).toBeVisible()
@@ -92,7 +99,7 @@ test("a closed problem row stays hidden after a reload, and rows show the title'
         await expect(fixit.getByText("Renamed Since The Check")).toHaveCount(0)
         await expect(fixit.getByText("1 problem hidden")).toBeVisible()
 
-        const again = (await showActivity(page)).locator("[data-fixit]")
+        const again = (await showFixUpdates(page)).locator("[data-fixit]")
         await expect(again.getByText("no name yet")).toBeVisible()
         await expect(again.getByText("Renamed Since The Check")).toHaveCount(0)
         await again.getByRole("button", { name: "Show hidden" }).click()
@@ -106,7 +113,7 @@ test("the row menu offers another source, stop checking and remove", async () =>
     const { context, page } = await openApp()
     try {
         await page.evaluate(seed, { manga: [row("t1", "Menu Title"), row("t2", "Other Title")], status })
-        const fixit = (await showActivity(page)).locator("[data-fixit]")
+        const fixit = (await showFixUpdates(page)).locator("[data-fixit]")
         await fixit.getByRole("button", { name: "More options for Menu Title" }).click()
         const menu = fixit.getByRole("menu")
         await expect(menu.getByRole("menuitem", { name: "Use another source" })).toBeVisible()
@@ -163,6 +170,67 @@ test("the Continue shelf leads Activity with what the user is reading", async ()
         await expect(shelf.getByText("3 new")).toBeVisible()
         await expect(shelf.getByText("Finished Long Ago")).toHaveCount(0)
         await page.screenshot({ path: path.join(SHOTS, "activity-continue-shelf.png"), fullPage: true })
+    } finally {
+        await context.close()
+    }
+})
+
+// Runs in the app page on its next load: the background's answer to `type` comes `delayMs` late, or as an error.
+const slowOrFailing = ({ type, delayMs, error }) => {
+    if (!location.pathname.endsWith("/app.html")) return
+    const original = chrome.runtime.sendMessage.bind(chrome.runtime)
+    chrome.runtime.sendMessage = (message, ...rest) => {
+        if (message?.type !== type) return original(message, ...rest)
+        if (error) return Promise.resolve({ ok: false, error: { message: error } })
+        return new Promise(resolve => setTimeout(resolve, delayMs)).then(() => original(message, ...rest))
+    }
+}
+
+test("hiding a row while Fix-it is still loading keeps a hidden name row hidden", async () => {
+    const { context, page } = await openApp()
+    try {
+        await page.evaluate(seed, {
+            manga: [
+                row("t1", "First Problem"),
+                row("t2", "Second Problem"),
+                row("t3", "quiet-orchard", { sourceMangaId: "quiet-orchard" })
+            ],
+            status
+        })
+        const nameRow = fixit => fixit.locator(".fixit-row", { hasText: "quiet-orchard" })
+        let fixit = (await showFixUpdates(page)).locator("[data-fixit]")
+        await expect(nameRow(fixit)).toBeVisible({ timeout: 15_000 })
+        await nameRow(fixit).getByRole("button", { name: "Hide this problem" }).click()
+        await expect(nameRow(fixit)).toHaveCount(0)
+
+        await context.addInitScript(slowOrFailing, { type: "fixit:overview", delayMs: 5000 })
+        fixit = (await showFixUpdates(page)).locator("[data-fixit]")
+        const first = fixit.locator(".fixit-row", { hasText: "First Problem" })
+        await expect(first).toBeVisible({ timeout: 15_000 })
+        await first.getByRole("button", { name: "Hide this problem" }).click()
+        await page.waitForTimeout(6000)
+        const stored = await page.evaluate(() => chrome.storage.local.get("fixitHidden"))
+        expect(Object.keys(stored.fixitHidden ?? {})).toEqual(
+            expect.arrayContaining(["t3|name", expect.stringMatching(/^t1\|/)])
+        )
+        await expect(nameRow(fixit)).toHaveCount(0)
+    } finally {
+        await context.close()
+    }
+})
+
+test("a title that could not be stopped from checking comes back with the reason", async () => {
+    const { context, page } = await openApp()
+    try {
+        await page.evaluate(seed, { manga: [row("t1", "Menu Title"), row("t2", "Other Title")], status })
+        await context.addInitScript(slowOrFailing, { type: "library:manual", error: "The library is busy" })
+        const fixit = (await showFixUpdates(page)).locator("[data-fixit]")
+        await fixit.getByRole("button", { name: "More options for Menu Title" }).click()
+        await fixit.getByRole("menu").getByRole("menuitem", { name: "Stop checking this title" }).click()
+        await expect(fixit.getByRole("alert")).toHaveText("Couldn't stop checking this title. Try again.")
+        await expect(fixit.locator(".fixit-row", { hasText: "Menu Title" })).toBeVisible()
+        const stored = await page.evaluate(() => chrome.storage.local.get("fixitHidden"))
+        expect(Object.keys(stored.fixitHidden ?? {}).some(key => key.startsWith("t1|"))).toBe(false)
     } finally {
         await context.close()
     }

@@ -9,7 +9,7 @@ import {
     applyCleanupGroup,
     applyUpdateCheckResult,
     cacheCover,
-    clampPoisonedMangahubLocally,
+    clampIdSizedChapterNumbers,
     guardMangaOnCreate,
     guardMangaOnUpdate,
     createBackup,
@@ -484,6 +484,44 @@ describe("removeManga", () => {
         await removeManga(manga.id)
 
         expect(await db.covers.get(manga.id)).toBeUndefined()
+    })
+
+    it("drops the title's own ranking row and keeps other titles' and mirror rows", async () => {
+        await db.versions.clear()
+        onTestFinished(() => db.versions.clear())
+        const own = (sourceId: string, sourceMangaId: string, observedVia: "own-source" | "mirror-check") => ({
+            id: `${sourceId}:${sourceMangaId}`,
+            workKey: "title:demo",
+            sourceId,
+            sourceMangaId,
+            url: `https://${sourceId}.example/${sourceMangaId}`,
+            languages: [],
+            health: "unknown" as const,
+            numberingKind: "chapter" as const,
+            lastSeenAt: 1,
+            observedVia
+        })
+        await db.manga.put({
+            id: "site-a:manga:demo",
+            title: "Demo",
+            normalizedTitle: "demo",
+            authors: [],
+            status: "ongoing",
+            addedAt: 1,
+            updatedAt: 1,
+            sourceId: "site-a",
+            sourceUrl: "https://site-a.example/demo",
+            sourceMangaId: "demo"
+        })
+        await db.versions.bulkPut([
+            own("site-a", "demo", "own-source"),
+            own("site-a", "other", "own-source"),
+            own("site-b", "demo", "mirror-check")
+        ])
+
+        await removeManga("site-a:manga:demo")
+
+        expect((await db.versions.toArray()).map(v => v.id).sort()).toEqual(["site-a:other", "site-b:demo"])
     })
 
     it("does not remove other manga's data", async () => {
@@ -2256,6 +2294,18 @@ describe("cacheCover orphan guard", () => {
 })
 
 describe("trackExternalChapter", () => {
+    it("never names a title after the site when the address carries no series slug", async () => {
+        const result = await trackExternalChapter({
+            url: "https://site.example/chapter/7731/12",
+            sourceId: "user-site",
+            mangaInfo: { sourceMangaId: "7731", mangaUrl: "https://site.example/series/7731" }
+        })
+
+        expect(result.tracked).toBe(true)
+        expect(result.title).not.toBe("site.example")
+        expect((await db.manga.get(result.mangaId))?.title).not.toBe("site.example")
+    })
+
     it("names a new Webtoons title from the series slug, not the title number", async () => {
         const result = await trackExternalChapter({
             url: "https://www.webtoons.com/en/fantasy/the-top-dungeon-farmer/s2-ep-139-lost-goods-storage/viewer?title_no=5656&episode_no=139",
@@ -2617,7 +2667,7 @@ describe("trackExternalChapter", () => {
         expect(real.chapterNumber).toBe(42)
     })
 
-    it("clampPoisonedMangahubLocally cascades: deletes progress/history for the phantom chapters it removes", async () => {
+    it("clampIdSizedChapterNumbers cascades: deletes progress/history for the phantom chapters it removes", async () => {
         pauseIdGuard()
         onTestFinished(resumeIdGuard)
         const mangaId = "mangahub:manga:x"
@@ -2649,7 +2699,7 @@ describe("trackExternalChapter", () => {
         } as ReadingProgress)
         await db.historyEvents.add({ mangaId, chapterId: poisonId, type: "completed", occurredAt: 1 } as never)
 
-        const changed = await clampPoisonedMangahubLocally(mangaId)
+        const changed = await clampIdSizedChapterNumbers(mangaId)
 
         expect(changed).toBe(true)
         expect(await db.chapters.get(poisonId)).toBeUndefined()
@@ -3974,15 +4024,62 @@ describe("mergeMangaRecords repairs a dangling id it creates (Fix 6)", () => {
         await db.manga.bulkPut([primary, loser])
         await db.chapters.bulkPut([
             { id: "p:ch3", mangaId: primary.id, sourceId: "mangadex", title: "Ch.3", url: "https://x/p3", sortKey: 3 },
+            {
+                id: "p:ch10",
+                mangaId: primary.id,
+                sourceId: "mangadex",
+                title: "Ch.10",
+                url: "https://x/p10",
+                sortKey: 10
+            },
             { id: "l:ch10", mangaId: loser.id, sourceId: "mangadex", title: "Ch.10", url: "https://x/l10", sortKey: 10 }
         ])
 
         const merged = await mergeMangaRecords(primary.id, [loser.id])
 
-        // The merge adopted the loser's higher number but its chapter row was deleted -
-        // latestChapterId must resolve to a chapter that still exists, not the dangling one.
-        expect(merged.latestChapterId).toBe("p:ch3")
+        // The merge adopted the loser's higher number, and the loser's chapter 10 row folded into the
+        // primary's own chapter 10 and was deleted - latestChapterId must resolve to a chapter that still
+        // exists, not the dangling one.
+        expect(merged.latestChapterId).toBe("p:ch10")
         expect(await db.chapters.get(merged.latestChapterId!)).toBeDefined()
+    })
+
+    it("keeps a same-source loser's chapter the primary does not list, so its pointer stays real", async () => {
+        const primary: LibraryManga = {
+            ...manga,
+            id: "mangadex:manga:keepprimary",
+            sourceId: "mangadex",
+            sourceUrl: "https://mangadex.org/chapter/keepprimary",
+            mangaUrl: "https://mangadex.org/title/keepprimary",
+            latestChapterNumber: 3,
+            latestChapterId: "kp:ch3"
+        }
+        const loser: LibraryManga = {
+            ...manga,
+            id: "mangadex:manga:keeploser",
+            sourceId: "mangadex",
+            sourceUrl: "https://mangadex.org/chapter/keeploser",
+            mangaUrl: "https://mangadex.org/title/keeploser",
+            latestChapterNumber: 10,
+            latestChapterId: "kl:ch10"
+        }
+        await db.manga.bulkPut([primary, loser])
+        await db.chapters.bulkPut([
+            { id: "kp:ch3", mangaId: primary.id, sourceId: "mangadex", title: "Ch.3", url: "https://x/k3", sortKey: 3 },
+            {
+                id: "kl:ch10",
+                mangaId: loser.id,
+                sourceId: "mangadex",
+                title: "Ch.10",
+                url: "https://x/k10",
+                sortKey: 10
+            }
+        ])
+
+        const merged = await mergeMangaRecords(primary.id, [loser.id])
+
+        expect(merged.latestChapterId).toBe("kl:ch10")
+        expect((await db.chapters.get("kl:ch10"))?.mangaId).toBe(primary.id)
     })
 })
 
@@ -4212,8 +4309,8 @@ describe("an imported cover address", () => {
     })
 })
 
-describe("clampPoisonedMangahubLocally on any source", () => {
-    it("heals a user-added source's id-numbered latest and read chapter onto the highest real chapter", async () => {
+describe("clampIdSizedChapterNumbers on any source", () => {
+    it("heals a user-added source's id-numbered latest and read chapter onto real chapters", async () => {
         pauseIdGuard()
         onTestFinished(resumeIdGuard)
         const mangaId = "hubsite:manga:y"
@@ -4235,8 +4332,16 @@ describe("clampPoisonedMangahubLocally on any source", () => {
             { id: `${mangaId}:12`, mangaId, sourceId: "hubsite", title: "Ch.12", url: "u12", sortKey: 12 },
             { id: `${mangaId}:664275`, mangaId, sourceId: "hubsite", title: "Ch.664275", url: "u-id", sortKey: 664275 }
         ])
+        await db.progress.put({
+            chapterId: `${mangaId}:12`,
+            mangaId,
+            pageIndex: 1,
+            pageCount: 1,
+            completed: true,
+            updatedAt: 1
+        })
 
-        expect(await clampPoisonedMangahubLocally(mangaId)).toBe(true)
+        expect(await clampIdSizedChapterNumbers(mangaId)).toBe(true)
 
         const after = await db.manga.get(mangaId)
         expect(after?.latestChapterNumber).toBe(12)

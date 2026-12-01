@@ -87,7 +87,8 @@ async function settleAutoRecheck(app, before) {
 }
 
 async function goToUpdates(app) {
-    await app.getByRole("navigation", { name: "Main navigation" }).getByRole("button", { name: "Activity" }).click()
+    await app.getByRole("navigation", { name: "Main navigation" }).getByRole("button", { name: "Sources" }).click()
+    await app.getByRole("navigation", { name: "Sources pages" }).getByRole("button", { name: "Fix updates" }).click()
 }
 
 // A loaded tab also fetches its favicon, with cookies, which has nothing to do with an update check.
@@ -110,7 +111,7 @@ test("a challenge leads to a prompt that names no site, and its button opens the
         const notice = app.locator("[data-site-gate-notice]")
         await expect(notice).toBeVisible()
         expect((await notice.innerHTML()).toLowerCase()).not.toContain(HOST)
-        await notice.getByRole("button", { name: "Show me" }).click()
+        await notice.getByRole("button", { name: "Details" }).click()
         await expect(notice).toBeHidden()
         const prompt = app.locator("[data-site-gate]")
         await expect(prompt).toBeVisible()
@@ -132,6 +133,20 @@ test("a challenge leads to a prompt that names no site, and its button opens the
         // Closing the tab re-checks that site by itself; it is still gated, so the prompt stays.
         await settleAutoRecheck(app, before)
         await expect(prompt).toBeVisible()
+
+        // The slim notice elsewhere opens the site directly and can be closed for good.
+        await app.locator("nav button", { hasText: "Discover" }).first().click()
+        await expect(notice).toBeVisible()
+        const direct = context.waitForEvent("page")
+        await notice.getByRole("button", { name: "Open site" }).click()
+        const siteTab = await direct
+        expect(siteTab.url()).toBe(SERIES_URL)
+        await siteTab.close()
+        await notice.getByRole("button", { name: "Close this notice" }).click()
+        await expect(notice).toBeHidden()
+        await app.reload()
+        await expect(app.locator(".weeb-discover-main, [data-picks-head], .disc-empty").first()).toBeVisible()
+        await expect(notice).toBeHidden()
     })
 })
 
@@ -146,7 +161,8 @@ test("the exported log says what failed and why, and names no site", async () =>
         await expect(app.getByRole("button", { name: "Copied" })).toBeVisible()
         const log = (await app.evaluate(() => navigator.clipboard.readText())).replaceAll("\r\n", "\n")
         expect(log).toContain("needs verify: 1")
-        expect(log).toContain("causes by source:\n- Source 1: challenge 1")
+        expect(log).toContain("problems: needs verify: 1")
+        expect(log).not.toContain("causes by source")
         expect(log).toContain("- Source 1: 1 title(s) - open the site once")
         expect(log.toLowerCase()).not.toContain(HOST)
         expect(log.toLowerCase()).not.toContain("gate_clearance")

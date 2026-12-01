@@ -5,8 +5,8 @@ import path from "node:path"
 import { artifactsDirectory, chromiumExtension } from "../../src/paths.js"
 
 // After an update check where some titles could not be checked because their site is not connected, the
-// Activity page lists them under "Needs attention". It must not then claim everything is up to date: those
-// titles were never checked. Hosts are made up and stubbed.
+// Fix updates page under Sources lists them. Activity must not then claim everything is up to date: those
+// titles were never checked, and it points to that page. Hosts are made up and stubbed.
 
 const SHOTS = process.env.JOURNEY_SHOTS ?? path.join(artifactsDirectory, "journey-shots")
 mkdirSync(SHOTS, { recursive: true })
@@ -88,11 +88,14 @@ test("Activity does not say everything is up to date when titles could not be ch
         await page.reload({ waitUntil: "domcontentloaded" })
         await page.locator("nav button", { hasText: "Activity" }).first().click()
         const main = page.locator("main")
+        await expect(main.getByText("Everything else is up to date.")).toBeVisible()
+        await expect(main.getByText("Everything is up to date.")).toHaveCount(0)
+        await expect(main.locator("[data-fixit]")).toHaveCount(0)
+        await main.locator("[data-activity-fix-link]").getByRole("button", { name: "Fix updates" }).click()
+        await expect(main.locator("[data-sources-page='fix']")).toBeVisible()
         await expect(main.getByText("not connected")).toBeVisible()
         await expect(main.getByText(/Reconnect your sites/)).toBeVisible()
-        await expect(main.getByText("Everything else is up to date.")).toBeVisible()
         await page.screenshot({ path: path.join(SHOTS, "activity-fix-it.png"), fullPage: true })
-        await expect(main.getByText("Everything is up to date.")).toHaveCount(0)
     } finally {
         await context.close()
     }
@@ -138,6 +141,13 @@ const showActivity = async page => {
     return page.locator("main")
 }
 
+const showFixUpdates = async page => {
+    await page.reload({ waitUntil: "domcontentloaded" })
+    await page.locator("nav button", { hasText: "Sources" }).first().click()
+    await page.getByRole("navigation", { name: "Sources pages" }).getByRole("button", { name: "Fix updates" }).click()
+    return page.locator("main")
+}
+
 test("Activity before any check does not also say everything is up to date", async () => {
     const { context, page } = await openActivity()
     try {
@@ -151,13 +161,13 @@ test("Activity before any check does not also say everything is up to date", asy
     }
 })
 
-test("Activity with nothing to fix does not head the all-clear line with Needs attention", async () => {
+test("Fix updates with nothing to fix does not head the all-clear line with Needs attention", async () => {
     const { context, page } = await openActivity()
     try {
         await quickAdd(page, 7101, "Planned One")
         await quickAdd(page, 7102, "Planned Two")
         await checkAndWait(page)
-        const main = await showActivity(page)
+        const main = await showFixUpdates(page)
         await expect(main.getByText("Nothing needs fixing.", { exact: false })).toBeVisible()
         await page.screenshot({ path: path.join(SHOTS, "activity-nothing-to-fix.png"), fullPage: true })
         await expect(main.getByText("Needs attention", { exact: true })).toHaveCount(0)
@@ -192,7 +202,7 @@ test("Reconnect offers to turn on both sites when two are off", async () => {
             ]
         })
         await checkAndWait(page)
-        const main = await showActivity(page)
+        const main = await showFixUpdates(page)
         await expect(main.getByText(/Reconnect your sites/)).toBeVisible()
         await page.screenshot({ path: path.join(SHOTS, "activity-two-sites.png"), fullPage: true })
         await expect(main.getByRole("button", { name: "Turn on both sites" })).toBeVisible()

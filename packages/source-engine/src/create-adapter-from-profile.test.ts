@@ -171,6 +171,21 @@ describe("createAdapterFromProfile", () => {
     })
 })
 
+describe("normalizeSourceMangaId", () => {
+    it("names a series the same before and after the site changes the hash on its slug", () => {
+        const normalize = createAdapterFromProfile(profile()).normalizeSourceMangaId!
+        expect(normalize("night-walker-1a2b3c4d")).toBe(normalize("night-walker-9f8e7d6c"))
+        expect(normalize("night-walker-1a2b3c4d")).toBe(normalize("night-walker"))
+    })
+
+    it("keeps different series and whole-id slugs apart", () => {
+        const normalize = createAdapterFromProfile(profile()).normalizeSourceMangaId!
+        expect(normalize("night-walker-1a2b3c4d")).not.toBe(normalize("night-walker-returns-1a2b3c4d"))
+        expect(normalize("season-2")).toBe("season-2")
+        expect(normalize("019c2921-c7b9-7d4e-a1b2-3c4d5e6f7a8b")).toBe("019c2921-c7b9-7d4e-a1b2-3c4d5e6f7a8b")
+    })
+})
+
 describe("parseProfile (deny-by-default)", () => {
     it("accepts a valid profile", () => {
         expect(parseProfile(rawProfile).ok).toBe(true)
@@ -269,6 +284,40 @@ describe("list pagination", () => {
         const chapters = await createAdapterFromProfile(pagProfile()).listChapters({ manga }, pagContext())
         // page1: 3,2  page2: 1 (2 deduped)  page3: empty -> stop. = 3 unique.
         expect(chapters.map(c => c.sourceChapterId)).toEqual(["3", "2", "1"])
+    })
+
+    it("returns the pages it read when the list runs past the request budget", async () => {
+        const fetch: FetchFunction = async url => {
+            const page = Number(new URL(url).searchParams.get("page"))
+            return { ok: true, status: 200, text: async () => `<a href="/read/${100 - page}"></a>` }
+        }
+        const context: SourceContext = {
+            request: createBoundedRequestClient({
+                fetch,
+                allowedOrigins: ["*://*.test/*"],
+                maxRequests: 4,
+                maxResponseBytes: 1_000_000,
+                timeoutMs: 1000
+            }),
+            now: () => 0,
+            logger: { debug: () => undefined, warn: () => undefined }
+        }
+        const manga = {
+            manga: {
+                id: "p:manga:x",
+                title: "x",
+                normalizedTitle: "x",
+                authors: [],
+                status: "unknown" as const,
+                addedAt: 0,
+                updatedAt: 0
+            },
+            sourceId: "p",
+            sourceMangaId: "x",
+            url: `${base}/series/x`
+        }
+        const chapters = await createAdapterFromProfile(pagProfile()).listChapters({ manga }, context)
+        expect(chapters.map(c => c.sourceChapterId)).toEqual(["99", "98", "97", "96"])
     })
 })
 
@@ -506,5 +555,96 @@ describe("an address number sized like an internal id", () => {
         const a = createAdapterFromProfile(v2Profile())
         const manga = await a.resolveManga({ url: new URL(`${ORIGIN}/manga/${SLUG}`) }, ctx)
         expect((await a.listChapters({ manga }, ctx)).map(c => c.sortKey)).toEqual([1, 2])
+    })
+})
+
+describe("findSeriesBySlug", () => {
+    it("reads the series a slug opens, with the title from the page", async () => {
+        const a = createAdapterFromProfile(profile())
+        expect(await a.findSeriesBySlug!(SLUG, createContext(fixtures))).toEqual({
+            sourceMangaId: SLUG,
+            url: `${ORIGIN}/manga/${SLUG}`,
+            title: "Demo Title"
+        })
+    })
+
+    it("returns null for a slug the site does not have", async () => {
+        const a = createAdapterFromProfile(profile())
+        expect(await a.findSeriesBySlug!("no-such-title", createContext(fixtures))).toBeNull()
+    })
+
+    it("never makes a title up from the slug when the page names no series", async () => {
+        const a = createAdapterFromProfile(profile())
+        const ctx = createContext({ "/manga/soft-miss": "<html><head><title>Home</title></head></html>" })
+        expect(await a.findSeriesBySlug!("soft-miss", ctx)).toBeNull()
+    })
+
+    it("lets a blocked or failing site stop the caller instead of reading as a miss", async () => {
+        const a = createAdapterFromProfile(profile())
+        const ctx = createContext({})
+        const failing: SourceContext = {
+            ...ctx,
+            request: {
+                ...ctx.request,
+                getText: async () => {
+                    throw new Error("blocked")
+                }
+            }
+        }
+        await expect(a.findSeriesBySlug!(SLUG, failing)).rejects.toThrow("blocked")
+    })
+})
+
+describe("a chapter address that names no series", () => {
+    const SERIES_ID = "01HZX4N8Q2W6E9R3T7Y5U1I0PA"
+    const CHAPTER_ID = "01HZX4N8Q2W6E9R3T7Y5U1I0PB"
+    function idProfile(): SiteProfile {
+        const { pages: _pages, list: _list, search: _search, ...rest } = rawProfile
+        const parsed = parseProfile({
+            ...rest,
+            profileFormat: 2,
+            numberingKind: "chapter",
+            capabilities: ["manga"],
+            match: {
+                manga: "^/series/([0-9A-Z]{26})(?:/[^/]*)?/?$",
+                chapter: "^/chapters/[0-9A-Z]{26}(?:/.*)?$"
+            },
+            series: { ...rest.series, urlTemplate: "/series/{slug}" }
+        })
+        if (!parsed.ok) throw new Error(parsed.error)
+        return parsed.profile
+    }
+    const chapterUrl = new URL(`${ORIGIN}/chapters/${CHAPTER_ID}`)
+    const page = (body: string, title = "Chapter 42 | Demo Title") =>
+        `<html><head><meta property="og:title" content="${title}" /></head><body>${body}</body></html>`
+
+    it("files the chapter under the series its page links back to, numbered from the page title", async () => {
+        const html = page(
+            `<a href="https://elsewhere.test/series/${SERIES_ID.replace("A", "B")}/Other">Ad</a>` +
+                `<a class="back" href="/series/${SERIES_ID}/Demo-Title">Demo Title</a>`
+        )
+        const ctx = createContext({ [chapterUrl.pathname]: html })
+        const resolved = await createAdapterFromProfile(idProfile()).resolveChapter({ url: chapterUrl }, ctx)
+        expect(resolved.manga.sourceMangaId).toBe(SERIES_ID)
+        expect(resolved.manga.manga.id).toBe(`example-scans:manga:${SERIES_ID}`)
+        expect(resolved.manga.url).toBe(`${ORIGIN}/series/${SERIES_ID}/Demo-Title`)
+        expect(resolved.chapter.mangaId).toBe(`example-scans:manga:${SERIES_ID}`)
+        expect(resolved.chapter.sortKey).toBe(42)
+    })
+
+    it("leaves the chapter unnumbered when the page title names no chapter", async () => {
+        const html = page(`<a href="/series/${SERIES_ID}">Back</a>`, "Mob Psycho 100 | Demo Site")
+        const ctx = createContext({ [chapterUrl.pathname]: html })
+        const resolved = await createAdapterFromProfile(idProfile()).resolveChapter({ url: chapterUrl }, ctx)
+        expect(resolved.manga.sourceMangaId).toBe(SERIES_ID)
+        expect(Number.isFinite(resolved.chapter.sortKey)).toBe(false)
+    })
+
+    it("does not follow a series link to another site", async () => {
+        const html = page(`<a href="https://elsewhere.test/series/${SERIES_ID}/Demo-Title">Demo Title</a>`)
+        const ctx = createContext({ [chapterUrl.pathname]: html })
+        await expect(
+            createAdapterFromProfile(idProfile()).resolveChapter({ url: chapterUrl }, ctx)
+        ).rejects.toMatchObject({ code: "unsupported-url" })
     })
 })

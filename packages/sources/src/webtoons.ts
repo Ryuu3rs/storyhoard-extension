@@ -225,7 +225,14 @@ export const webtoonsAdapter: SourceAdapter = {
         for (let page = 1; page <= MAX_PAGES; page++) {
             const pageUrl = new URL(listBase.toString())
             pageUrl.searchParams.set("page", String(page))
-            const html = await ctx.request.getText(pageUrl, { headers: BROWSER_HEADERS })
+            let html: string
+            try {
+                html = await ctx.request.getText(pageUrl, { headers: BROWSER_HEADERS })
+            } catch (error) {
+                // The list is newest first, so the pages already read hold every recent episode.
+                if (all.length > 0 && error instanceof SourceError && error.code === "request-limit") break
+                throw error
+            }
             const episodes = extractEpisodes(html, titleNo)
             if (episodes.length === 0) break
             let added = 0
@@ -238,6 +245,8 @@ export const webtoonsAdapter: SourceAdapter = {
             }
             // If we added nothing new this page, stop
             if (added === 0) break
+            const known = input.knownLatestSortKey
+            if (known !== undefined && episodes.some(ep => ep.sortKey <= known)) break
             // Require a query-param boundary before "page=" so an incidental substring like a
             // "listpage=2" analytics param doesn't false-positive a next page. `?`/`&` are the
             // raw boundaries; `;` covers Webtoons' HTML-encoded `&amp;page=`. \D after the digit

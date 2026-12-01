@@ -21,7 +21,13 @@ describe("parseChapterLabel", () => {
         ["#86", 86],
         ["No. 5", 5],
         ["Solo Leveling - Chapter 70", 70],
-        ["Chapter 0", 0]
+        ["Chapter 0", 0],
+        ["Kaiju No. 8 Chapter 110", 110],
+        ["Kaiju No. 8 - Chapter 13", 13],
+        ["The #1 Hunter Chapter 50", 50],
+        ["Hero Issue 3 Episode 12", 12],
+        ["Hunter No. 6 第15话", 15],
+        ["No. 12 - Kaiju No. 8", 12]
     ])("reads %j as chapter %d", (text, number) => {
         const label = parseChapterLabel(text)
         expect(label.kind).toBe("chapter")
@@ -42,6 +48,21 @@ describe("parseChapterLabel", () => {
             number: 26.2
         })
         expect(parseChapterLabel("Volume 6 Chapter 31.1")).toMatchObject({ kind: "chapter", number: 31.1 })
+    })
+
+    it("never reads a date written after the chapter number as part of it", () => {
+        for (const text of [
+            "Chapter 20 1-17-2020",
+            "Chapter 20 - 2020-01-17",
+            "Chapter 20 01/17/2020",
+            "Chapter 20 Jan 17, 2020",
+            "Chapter 20 17.01.2020",
+            "Ch.20 2023-12-25",
+            "Episode 20 2024.03.01",
+            "#20 - Chapter 201-17-2020"
+        ]) {
+            expect(parseChapterLabel(text), text).toMatchObject({ kind: "chapter", number: 20 })
+        }
     })
 
     it("reads season-episode as kind season with the episode as the number", () => {
@@ -83,6 +104,53 @@ describe("parseChapterLabel", () => {
     it("is unicode-aware", () => {
         expect(parseChapterLabel("CH. 86 - Épisode final")).toMatchObject({ number: 86 })
         expect(parseChapterLabel("Étape 4").number).toBe(4)
+    })
+
+    it.each([
+        ["第9话", 9],
+        ["第09話", 9],
+        ["第12章", 12],
+        ["第10.5话", 10.5],
+        ["9話", 9],
+        ["第3回", 3],
+        ["第100集", 100],
+        ["제9화", 9],
+        ["9화", 9],
+        ["第１２話", 12],
+        ["第１２．５話", 12.5],
+        ["Demo Series - 第01話 - Comics Site", 1],
+        ["演示漫画/第01話", 1],
+        ["第2季 第5话", 5],
+        ["第3卷 第12话", 12]
+    ])("reads the CJK label %j as chapter %d", (text, number) => {
+        expect(parseChapterLabel(text)).toMatchObject({ kind: "chapter", number })
+    })
+
+    it("reads a CJK volume label as kind volume only when it names no chapter", () => {
+        expect(parseChapterLabel("第3卷")).toMatchObject({ kind: "volume", number: 3 })
+        expect(parseChapterLabel("3巻")).toMatchObject({ kind: "volume", number: 3 })
+        expect(parseChapterLabel("3권")).toMatchObject({ kind: "volume", number: 3 })
+    })
+
+    it("needs the CJK counter word, and never reads an id-sized number from one", () => {
+        expect(parseChapterLabel("番外篇").number).toBeUndefined()
+        expect(parseChapterLabel("第一话").number).toBeUndefined()
+        expect(parseChapterLabel("演示漫画 2024年").number).toBeUndefined()
+        expect(parseChapterLabel("第9475194话")).toMatchObject({ kind: "unreliable" })
+    })
+
+    it("prefers the 第N form over a count earlier in the label, and never starts a bare form inside a word", () => {
+        expect(parseChapterLabel("全100话 第5话")).toMatchObject({ kind: "chapter", number: 5 })
+        expect(parseChapterLabel("演示漫画 100回目 - 第5話")).toMatchObject({ kind: "chapter", number: 5 })
+        expect(parseChapterLabel("全100话 第3卷")).toMatchObject({ kind: "volume", number: 3 })
+        expect(parseChapterLabel("演示漫画9话").number).toBeUndefined()
+    })
+
+    it("folds only full-width digits, not fractions, superscripts or circled digits", () => {
+        expect(parseChapterLabel("Chapter 10½")).toMatchObject({ kind: "chapter", number: 10 })
+        expect(parseChapterLabel("Chapter 5²")).toMatchObject({ kind: "chapter", number: 5 })
+        expect(parseChapterLabel("Episode ⑤").number).toBeUndefined()
+        expect(parseChapterLabel("Vol ½").number).toBeUndefined()
     })
 
     it("stays fast on a hostile very long input", () => {

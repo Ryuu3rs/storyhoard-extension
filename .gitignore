@@ -82,3 +82,6 @@ apps/extension/web-ext.config.ts
 
 # Local-only site test lab (private repo), never shipped
 .site-lab/
+
+# Tracking sweep results (recorded copies live in the ecosystem docs)
+scripts/tracking-sweep/out/

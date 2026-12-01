@@ -470,6 +470,17 @@ function titleIsOnSenderSite(manga: LibraryManga, ctx: Parameters<typeof content
     return false
 }
 
+const QUICK_ADD_READ_CHAPTER = "quick-add:read"
+
+// What people see: the account's fixed title and cover where it has them, over what the source gave.
+function withDisplayValues(row: LibraryManga): LibraryManga {
+    return {
+        ...row,
+        title: row.displayTitle ?? row.title,
+        ...(row.displayCoverUrl ? { coverUrl: row.displayCoverUrl } : {})
+    }
+}
+
 export const libraryHandlers: HandlerMap = {
     "library:list": async () => {
         const rows = await db.manga.orderBy("updatedAt").reverse().toArray()
@@ -477,7 +488,7 @@ export const libraryHandlers: HandlerMap = {
         // Fire-and-forget so the list response is never blocked; the pool is a cache the ranker
         // reads later, and a first-call miss is a tolerated cold-start gap.
         void ensureOwnSourceVersions(rows).catch(() => {})
-        return rows
+        return rows.map(withDisplayValues)
     },
 
     // The on-page panel reads a title only to restore its reading view, so a content script gets just those
@@ -485,7 +496,7 @@ export const libraryHandlers: HandlerMap = {
     "library:get": async (request, ctx) => {
         const manga = await db.manga.get(request.mangaId)
         if (!manga) return null
-        if (!fromContentScript(ctx)) return manga
+        if (!fromContentScript(ctx)) return withDisplayValues(manga)
         if (!titleIsOnSenderSite(manga, ctx)) return null
         const view: Partial<LibraryManga> = { id: manga.id }
         for (const key of PANEL_VIEW_FIELDS) {
@@ -497,8 +508,7 @@ export const libraryHandlers: HandlerMap = {
     // Quick-add a Discover suggestion straight into the library without a source, so the user
     // can log what they've already read / plan to read. This feeds the recommendation engine
     // (owned titles are excluded from future suggestions and their genres shape the profile).
-    // "read" marks it completed (synthetic 1/1 so reading-status derives "completed" - same
-    // shape as an AniList completed import); "planning" sets the planning override. Manual
+    // "read" marks it completed, with no guessed chapter total; "planning" sets the planning override. Manual
     // (no scanning). Keyed by the AniList id, or by the weeb.ltd Work id for a catalog title
     // AniList does not have; addImportedManga dedups by either id.
     "library:quick-add": async request => {
@@ -539,7 +549,14 @@ export const libraryHandlers: HandlerMap = {
             ...(altTitles.length > 0 ? { altTitles } : {}),
             ...(request.mediaType ? { mediaType: request.mediaType } : {}),
             ...(request.mode === "read"
-                ? { latestChapterNumber: 1, lastReadChapterNumber: 1, latestChapterAt: now, lastReadAt: now }
+                ? {
+                      lastReadChapterNumber: 1,
+                      lastReadAt: now,
+                      // Marks it caught up with no chapter total. Chapter ids never sync, so no guessed
+                      // number reaches the account.
+                      latestChapterId: QUICK_ADD_READ_CHAPTER,
+                      lastReadChapterId: QUICK_ADD_READ_CHAPTER
+                  }
                 : { readingStatus: "planning", readingStatusUpdatedAt: now })
         }
         const { imported } = await addImportedManga([base])
@@ -1089,10 +1106,19 @@ export const libraryHandlers: HandlerMap = {
 
     "library:numbers": async request => {
         const patch: Record<string, number | string | undefined> = {}
-        if (request.latestChapterNumber !== undefined)
+        const before = await db.manga.get(request.mangaId)
+        const now = Date.now()
+        const lowers = (next: number | null, current: number | undefined) =>
+            current !== undefined && (next === null || next < current)
+        if (request.latestChapterNumber !== undefined) {
             patch["latestChapterNumber"] = request.latestChapterNumber ?? undefined
-        if (request.lastReadChapterNumber !== undefined)
+            if (lowers(request.latestChapterNumber, before?.latestChapterNumber)) patch["latestResetAt"] = now
+        }
+        if (request.lastReadChapterNumber !== undefined) {
             patch["lastReadChapterNumber"] = request.lastReadChapterNumber ?? undefined
+            // Lowering on purpose is a reset, and sync would refuse it without the stamp.
+            if (lowers(request.lastReadChapterNumber, before?.lastReadChapterNumber)) patch["progressResetAt"] = now
+        }
         if (request.lastReadChapterId !== undefined) {
             patch["lastReadChapterId"] = request.lastReadChapterId ?? undefined
         } else if (request.lastReadChapterNumber !== undefined) {
@@ -1111,16 +1137,20 @@ export const libraryHandlers: HandlerMap = {
         // reading: refresh lastReadAt so the inactivity auto-pause clock resets, and clear a
         // stored paused/dropped override so a caught-up title doesn't stay stuck On Hold. Mirrors
         // saveProgress's clearOverride/lastReadAt on a forward read.
-        const advancingRead = request.lastReadChapterId !== undefined || request.lastReadChapterNumber !== undefined
+        const advancingRead =
+            (typeof request.lastReadChapterId === "string" && request.lastReadChapterId.length > 0) ||
+            typeof request.lastReadChapterNumber === "number"
         if (advancingRead) {
-            patch["lastReadAt"] = Date.now()
-            const existing = await db.manga.get(request.mangaId)
-            if (existing?.readingStatus === "paused" || existing?.readingStatus === "dropped") {
+            patch["lastReadAt"] = now
+            if (before?.readingStatus === "paused" || before?.readingStatus === "dropped") {
                 patch["readingStatus"] = undefined
             }
+        } else if (request.lastReadChapterNumber === null) {
+            // Blanking means not started, so the read position's time goes too.
+            patch["lastReadAt"] = undefined
         }
         if (Object.keys(patch).length > 0) {
-            patch["updatedAt"] = Date.now()
+            patch["updatedAt"] = now
             await updateManga(request.mangaId, patch as Partial<LibraryManga>)
         }
         return null
@@ -1474,8 +1504,9 @@ export const libraryHandlers: HandlerMap = {
     },
 
     // Which chapter to open when a title is launched from the library: the first chapter past the one
-    // read when newer chapters are out, else the last-read chapter, else the first (lowest-numbered)
-    // chapter. Falls back to sourceUrl (the latest chapter) only when nothing else is known.
+    // read when newer chapters are out, else the last-read chapter, else the furthest chapter at or below
+    // the read number (a number typed past the stored list), else the first (lowest-numbered) chapter.
+    // Falls back to sourceUrl (the latest chapter) only when nothing else is known.
     "chapter:resume": async request => {
         const manga = await db.manga.get(request.mangaId)
         if (!manga) return { url: undefined }
@@ -1500,6 +1531,13 @@ export const libraryHandlers: HandlerMap = {
                 ? byId
                 : (numbered.find(c => c.sortKey === read) ?? (byId?.url && isHttpUrl(byId.url) ? byId : undefined))
         if (readRow) return { url: readRow.url }
+        if (hasRead) {
+            const { language } = await getSettings()
+            const reached = chaptersForLanguage(numbered, language)
+                .filter(c => c.sortKey <= read)
+                .at(-1)
+            if (reached) return { url: reached.url }
+        }
         const first = (numbered.length > 0 ? numbered : chapters)[0]
         const url = first?.url ?? manga.sourceUrl
         return { url: isHttpUrl(url) ? url : undefined }

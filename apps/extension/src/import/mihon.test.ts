@@ -90,3 +90,68 @@ describe("parseMihonBackup", () => {
         expect(berserk.maxReadChapter).toBeUndefined()
     })
 })
+
+describe("parseMihonBackup library facts", () => {
+    const track = (syncId: number, mediaId: number, extra: number[] = []) =>
+        msgField(18, [...varField(1, syncId), ...varField(100, mediaId), ...extra])
+    const history = (lastRead: number) => msgField(104, [...strField(1, "/c"), ...varField(2, lastRead)])
+    const one = (fields: number[]) => parseMihonBackup(new Uint8Array(msgField(1, fields)))[0]!
+
+    it("flags a title that was taken out of the library (favorite false) and keeps a favorite", () => {
+        expect(one([...strField(3, "Lantern Street"), ...varField(100, 0)]).notInLibrary).toBe(true)
+        expect(one([...strField(3, "Lantern Street"), ...varField(100, 1)]).notInLibrary).toBeUndefined()
+        expect(one([...strField(3, "Lantern Street")]).notInLibrary).toBeUndefined()
+    })
+
+    it("reads the date added and the latest history entry", () => {
+        const m = one([
+            ...strField(3, "Lantern Street"),
+            ...varField(13, 1690000000000),
+            ...history(1700000000000),
+            ...history(1720000000000)
+        ])
+        expect(m.addedAt).toBe(1690000000000)
+        expect(m.lastReadAt).toBe(1720000000000)
+    })
+
+    it("falls back to the tracker's last chapter read when no chapter has a number", () => {
+        const m = one([
+            ...strField(3, "Lantern Street"),
+            ...msgField(16, [...varField(4, 1), ...f32Field(9, -1)]),
+            ...track(2, 31, f32Field(6, 18))
+        ])
+        expect(m.maxReadChapter).toBe(18)
+        expect(m.anilistId).toBe(31)
+    })
+
+    it("maps tracker list status per tracker, and drops planning once something is read", () => {
+        expect(one([...strField(3, "A Long Quiet Name"), ...track(2, 1, varField(9, 3))]).readingStatus).toBe("paused")
+        expect(one([...strField(3, "A Long Quiet Name"), ...track(1, 1, varField(9, 4))]).readingStatus).toBe("dropped")
+        expect(one([...strField(3, "A Long Quiet Name"), ...track(2, 1, varField(9, 5))]).readingStatus).toBe(
+            "planning"
+        )
+        expect(one([...strField(3, "A Long Quiet Name"), ...track(1, 1, varField(9, 6))]).readingStatus).toBe(
+            "planning"
+        )
+        // 5 is "plan to read" on AniList only; on MyAnimeList it means nothing here.
+        expect(one([...strField(3, "A Long Quiet Name"), ...track(1, 1, varField(9, 5))]).readingStatus).toBeUndefined()
+        expect(
+            one([
+                ...strField(3, "A Long Quiet Name"),
+                ...msgField(16, [...varField(4, 1), ...f32Field(9, 2)]),
+                ...track(2, 1, varField(9, 5))
+            ]).readingStatus
+        ).toBeUndefined()
+    })
+
+    it("ignores list statuses from trackers that number them differently", () => {
+        // 7 is the MangaUpdates tracker, where 3 and 4 do not mean on hold and dropped.
+        expect(one([...strField(3, "A Long Quiet Name"), ...track(7, 1, varField(9, 3))]).readingStatus).toBeUndefined()
+        expect(one([...strField(3, "A Long Quiet Name"), ...track(7, 1, varField(9, 4))]).readingStatus).toBeUndefined()
+    })
+
+    it("throws on a cut-off backup instead of returning part of it", () => {
+        const bytes = new Uint8Array(msgField(1, [...strField(3, "Lantern Street"), ...varField(13, 1690000000000)]))
+        expect(() => parseMihonBackup(bytes.slice(0, bytes.length - 3))).toThrow(/protobuf/)
+    })
+})

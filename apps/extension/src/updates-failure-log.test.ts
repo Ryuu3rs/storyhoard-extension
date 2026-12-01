@@ -412,3 +412,74 @@ describe("formatUpdateFailureLog", () => {
         expect(log).toContain("checked: ? | updated: ? | failed: 2")
     })
 })
+
+describe("formatUpdateFailureLog reads honestly", () => {
+    const run = {
+        version: "0.34.0",
+        checkedAt: Date.parse("2026-11-26T00:00:00Z"),
+        checked: 271,
+        updated: 4,
+        failed: 1,
+        needsVerify: [{ sourceId: "busy", count: 4 }],
+        needsRelink: { gone: 13, off: 2 },
+        relinkTitles: [
+            { mangaId: "gone:manga:a", title: "Lost One", sourceId: "gone", reason: "bad-link" as const },
+            { mangaId: "off:manga:b", title: "Off One", sourceId: "off", reason: "site-off" as const },
+            { mangaId: "off:manga:c", title: "Off Two", sourceId: "off", reason: "site-off" as const }
+        ],
+        trackingOnly: { seen: 526 },
+        emptyLists: { quiet: 17 },
+        shortLists: { short: 9 },
+        causesBySource: {
+            quiet: { empty: 17 },
+            busy: { challenge: 4 },
+            long: { "request-limit": 1 }
+        },
+        failuresBySource: { long: 1 }
+    }
+    const errors = [
+        { mangaId: "long:manga:x", title: "Study Club", message: "Request limit of 20 exceeded", sourceId: "long" }
+    ]
+    const section = (log: string, heading: string) => {
+        const start = log.indexOf(heading)
+        const end = log.indexOf("\n\n", start)
+        return log.slice(start, end === -1 ? undefined : end)
+    }
+
+    it("prints the total the counts add up to", () => {
+        const log = formatUpdateFailureLog(errors, run)
+        expect(log).toContain("library: 833 titles in this check")
+    })
+
+    it("counts short lists in the tally and keeps tracking only apart from the problems", () => {
+        const log = formatUpdateFailureLog(errors, run)
+        const problems = log.split("\n").find(line => line.startsWith("problems:")) ?? ""
+        expect(problems).toContain("short lists: 9")
+        expect(problems).toContain("empty lists: 17")
+        expect(problems).not.toContain("tracking only")
+        expect(log).toContain("not problems: tracking only: 526")
+    })
+
+    it("labels each error row with its source", () => {
+        const log = formatUpdateFailureLog(errors, run)
+        const label = /- (Source \d+): 1$/m.exec(section(log, "failures by source:"))?.[1]
+        expect(label).toBeDefined()
+        expect(log).toContain(`- Study Club (${label}): Request limit of 20 exceeded`)
+    })
+
+    it("prints why a title needs a relink and lists switched-off sites apart", () => {
+        const log = formatUpdateFailureLog(errors, run)
+        expect(log).toContain("- Lost One - relink this title (link can't be read)")
+        expect(section(log, "needs relink")).not.toContain("Off One")
+        expect(log).toContain("site not connected (turn the site on once, no relink needed):")
+        expect(section(log, "site not connected")).toContain("- Off One")
+        expect(section(log, "site not connected")).toContain("- Off Two")
+    })
+
+    it("does not list empty and challenge titles under causes when they have their own section", () => {
+        const causes = section(formatUpdateFailureLog(errors, run), "causes by source:")
+        expect(causes).not.toContain("empty")
+        expect(causes).not.toContain("challenge")
+        expect(causes).toContain("request-limit 1")
+    })
+})

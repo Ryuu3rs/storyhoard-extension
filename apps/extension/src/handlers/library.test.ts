@@ -4,6 +4,7 @@ import { SourceRequestError } from "@amr/source-sdk"
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest"
 import { cacheCover, db, listBackups, updateManga } from "../database"
 import type { LibraryManga } from "../database"
+import { statusOf } from "../reading-status"
 
 vi.mock("../sources", async () => {
     const actual = await vi.importActual<typeof import("../sources")>("../sources")
@@ -2324,9 +2325,10 @@ describe("library:quick-add (Discover -> library)", () => {
         expect(m.sourceId).toBe("anilist.co")
         expect(m.anilistId).toBe(101517)
         expect(m.status).toBe("completed")
-        // 1/1 so reading-status derives "completed" without a real chapter total.
-        expect(m.latestChapterNumber).toBe(1)
+        // Reads as completed without a guessed chapter total, which would sync to the account.
+        expect(m.latestChapterNumber).toBeUndefined()
         expect(m.lastReadChapterNumber).toBe(1)
+        expect(statusOf(m)).toBe("completed")
         expect(m.genres).toEqual(["Action"])
     })
 
@@ -2715,6 +2717,16 @@ describe("chapter:resume picks the chapter to open", () => {
         await db.chapters.put(row(11, { id: "r:c11", language: "fr" }))
         await db.chapters.put(row(13, { id: "r:c13", language: "en" }))
         await db.manga.put(title({ lastReadChapterNumber: 10, lastReadChapterId: "r:c10", latestChapterNumber: 13 }))
+        expect((await resume("r")).url).toBe("https://ok.test/c12")
+    })
+
+    it("opens the furthest stored chapter, not the first, when the read number is past every row", async () => {
+        await db.manga.put(title({ lastReadChapterNumber: 12, lastReadChapterId: "r:c12", latestChapterNumber: 12 }))
+        await libraryHandlers["library:numbers"]!(
+            { type: "library:numbers", mangaId: "r", lastReadChapterNumber: 13 } as never,
+            ctx
+        )
+        expect((await db.manga.get("r"))?.lastReadChapterId).toBeUndefined()
         expect((await resume("r")).url).toBe("https://ok.test/c12")
     })
 })

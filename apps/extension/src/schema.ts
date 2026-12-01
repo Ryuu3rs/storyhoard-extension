@@ -30,6 +30,10 @@ export const libraryMangaSchema = mangaRecordSchema
         onHold: z.boolean().optional(),
         readingStatus: z.enum(["paused", "dropped", "planning"]).optional(),
         readingStatusUpdatedAt: z.number().int().nonnegative().optional(),
+        progressResetAt: z.number().int().nonnegative().optional(),
+        latestResetAt: z.number().int().nonnegative().optional(),
+        displayTitle: z.string().optional(),
+        displayCoverUrl: z.string().optional(),
         readingDirection: z.enum(["ltr", "rtl", "vertical"]).optional(),
         pageFit: z.enum(["width", "height", "contain", "original", "actual"]).optional(),
         // Set by library:switch when moving to a source whose chapter numbering can't be

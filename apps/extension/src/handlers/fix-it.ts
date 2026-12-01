@@ -2,8 +2,14 @@ import { stripSlugHash } from "@amr/source-engine"
 import { browser } from "wxt/browser"
 import type { HandlerMap } from "../background/handler-types"
 import { isSlugLikeTitle, refreshExternalMangaMetadata } from "../background/capture"
-import { isProfileSource, lacksSiteAccess, registerStoredArchProfiles, storedRowAccessPatterns } from "../arch-sources"
-import { db, type LibraryManga } from "../database"
+import {
+    isProfileSource,
+    lacksSiteAccess,
+    listReadFailures,
+    registerStoredArchProfiles,
+    storedRowAccessPatterns
+} from "../arch-sources"
+import { db, isSiteWideUrl, type LibraryManga } from "../database"
 import { buildAdoptRequest } from "../find-source"
 import { isHostnameTitle } from "../fix-it-groups"
 import { accessPatternsOf, librarySiteProfile, saveLibrarySiteProfile } from "../library-site"
@@ -70,6 +76,18 @@ function hasPlaceholderName(manga: LibraryManga): boolean {
     return title === `titleno${slug}` || (title === slug && (isIdLikeSlug(id) || stripSlugHash(id) !== id))
 }
 
+// An entry an older version filed under the site's name, holding chapters from any series on the site. No
+// series id, so no name can be read back for it: the user picks the series it belongs to instead.
+function isLegacySiteStub(manga: LibraryManga): boolean {
+    return (
+        manga.sourceMangaId === undefined &&
+        !!manga.mangaUrl &&
+        isSiteWideUrl(manga.mangaUrl) &&
+        isHostnameTitle(manga.title) &&
+        hasPlaceholderName(manga)
+    )
+}
+
 export const fixItHandlers: HandlerMap = {
     // For each site the page lists as not connected: whether the extension still knows the site (a stored
     // profile), so one host grant brings it back, and which patterns that grant needs. Plus the titles still
@@ -81,10 +99,17 @@ export const fixItHandlers: HandlerMap = {
             const off = origins.length > 0 && (!isProfileSource(sourceId) || !(await holdsChosenAccess(origins)))
             sites.push({ sourceId, canTurnOn: off, origins })
         }
-        const names = (await db.manga.toArray())
-            .filter(manga => !isStillSample(manga) && hasPlaceholderName(manga))
+        const library = (await db.manga.toArray()).filter(manga => !isStillSample(manga))
+        const stubs = library
+            .filter(isLegacySiteStub)
+            .map(manga => ({ mangaId: manga.id, title: manga.title, sourceId: manga.sourceId }))
+        const names = library
+            .filter(manga => hasPlaceholderName(manga) && !isLegacySiteStub(manga))
             .map(manga => ({ mangaId: manga.id, title: manga.title }))
-        return { sites, names }
+        const listTries = Object.entries(await listReadFailures().catch(() => ({})))
+            .filter(([, failure]) => typeof failure?.message === "string")
+            .map(([sourceId, failure]) => ({ sourceId, message: failure.message }))
+        return { sites, names, stubs, listTries }
     },
 
     // Called after the page got the host grant: the stored profile registers again and its titles check.

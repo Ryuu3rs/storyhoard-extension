@@ -1,6 +1,6 @@
 {
     "name": "all-mangas-reader",
-    "version": "0.33.2",
+    "version": "0.35.0",
     "license": "Apache-2.0",
     "private": true,
     "description": "A lightweight cross-browser manga reader extension",
@@ -30,7 +30,9 @@
         "lint": "eslint .",
         "test": "npm run test --workspaces --if-present",
         "test:coverage": "vitest run --config=vitest.coverage.config.ts --coverage.enabled=true --coverage.provider=v8 --coverage.reporter=text --coverage.reporter=json-summary --coverage.reporter=lcov --passWithNoTests",
+        "check:amo-permissions": "npm run check:amo-permissions --workspace @amr/browser-tests",
         "check": "npm run format:check && npm run lint && npm run typecheck && npm run build && npm run build:firefox && npm run test",
+        "sweep:tracking": "node scripts/tracking-sweep/run.mjs",
         "prepare": "husky"
     },
     "lint-staged": {
