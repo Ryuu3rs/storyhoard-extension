@@ -33,6 +33,7 @@
         hasFixItWork,
         relinkCandidates
     } from "../../src/fix-it-groups"
+    import { PROFILE_HEALTH_KEY, sanitizeProfileHealth, type ProfileHealth } from "../../src/profile-health"
     import { dataSafety, whenText } from "../../src/data-safety"
     import { groupSearchResultsIntoWorks } from "../../src/search-grouping"
     import {
@@ -1385,6 +1386,8 @@
     )
     let reconnectNoticeDismissed = $state(false)
     let fixHidden = $state<Record<string, true>>({})
+    // Each added site's list health, kept by the update checks apart from the status; Fix-it lists the bad ones.
+    let profileHealth = $state<Record<string, ProfileHealth>>({})
 
     // The per-site "use my browser session for checks" choice. Rows carry an origin only to address the
     // choice: the UI identifies a site by one of the user's own titles and never shows the origin.
@@ -2232,10 +2235,17 @@
             if (changes[FIXIT_HIDDEN_KEY]) {
                 fixHidden = (changes[FIXIT_HIDDEN_KEY].newValue as Record<string, true> | undefined) ?? {}
             }
+            if (changes[PROFILE_HEALTH_KEY]) {
+                profileHealth = sanitizeProfileHealth(changes[PROFILE_HEALTH_KEY].newValue)
+            }
         })
         void browser.storage.local
             .get(FIXIT_HIDDEN_KEY)
             .then(stored => (fixHidden = (stored[FIXIT_HIDDEN_KEY] as Record<string, true> | undefined) ?? {}))
+            .catch(() => undefined)
+        void browser.storage.local
+            .get(PROFILE_HEALTH_KEY)
+            .then(stored => (profileHealth = sanitizeProfileHealth(stored[PROFILE_HEALTH_KEY])))
             .catch(() => undefined)
     })
 
@@ -5465,7 +5475,7 @@
     })
     const relinkBySource = $derived(new Map(Object.entries(updateStatus?.needsRelink ?? {})))
     const relinkTotal = $derived([...relinkBySource.values()].reduce((sum, n) => sum + n, 0))
-    const updateProblems = $derived(groupUpdateProblems(updateStatus))
+    const updateProblems = $derived(groupUpdateProblems(updateStatus, profileHealth))
     const updatesNeedFixing = $derived(hasFixItWork(updateProblems))
     const fixProblemCount = $derived(countFixProblems(updateProblems, fixHidden))
     const relinkTitleRows = $derived(relinkCandidates(updateProblems))
@@ -8213,6 +8223,7 @@
                             {#if updateStatus}
                                 <FixIt
                                     status={updateStatus}
+                                    health={profileHealth}
                                     {sourceName}
                                     {siteSessions}
                                     onSetSiteSession={(origin, enabled) => void setSiteSession(origin, enabled)}

@@ -1,8 +1,11 @@
 <script lang="ts">
     import { browser } from "wxt/browser"
     import { sendRuntimeMessage } from "../../src/runtime"
+    import type { ProfileHealth } from "../../src/profile-health"
     import {
         FIXIT_HIDDEN_KEY,
+        brokenHealLine,
+        fixBrokenKey,
         fixRowKey,
         fixShortKey,
         fixVisitKey,
@@ -24,6 +27,7 @@
     }
     type Props = {
         status: Status
+        health?: Record<string, ProfileHealth>
         sourceName: (sourceId: string) => string
         siteSessions: Array<{ origin: string; enabled: boolean }>
         onSetSiteSession: (origin: string, enabled: boolean) => void
@@ -37,6 +41,7 @@
     }
     let {
         status,
+        health = {},
         sourceName,
         siteSessions,
         onSetSiteSession,
@@ -52,7 +57,7 @@
     const LIST_PREVIEW = 5
     const FIND_BATCH = 25
 
-    const allGroups = $derived(groupUpdateProblems(status))
+    const allGroups = $derived(groupUpdateProblems(status, health))
     let siteInfo = $state<Map<string, SiteInfo>>(new Map())
     let allNames = $state<Array<{ mangaId: string; title: string }>>([])
     let allStubs = $state<Array<{ mangaId: string; title: string; sourceId: string }>>([])
@@ -70,6 +75,7 @@
     const stubKey = (mangaId: string) => `${mangaId}|stub`
     const visitKey = fixVisitKey
     const shortKey = fixShortKey
+    const brokenKey = fixBrokenKey
     const shownRow = (key: string) => showHidden || !hidden[key]
 
     // A row hidden before the stored list has been read is kept in memory and saved together with that list.
@@ -93,6 +99,7 @@
             ...allGroups.visit.map(row => visitKey(row.origin)),
             ...[...allGroups.lost, ...allGroups.retry, ...allGroups.tooLong, ...allGroups.other].map(rowKey),
             ...allGroups.short.map(row => shortKey(row.sourceId)),
+            ...allGroups.broken.map(row => brokenKey(row.sourceId)),
             ...allNames.map(name => nameKey(name.mangaId)),
             ...allStubs.map(stub => stubKey(stub.mangaId))
         ])
@@ -146,6 +153,7 @@
         retry: allGroups.retry.filter(title => shownRow(rowKey(title))),
         tooLong: allGroups.tooLong.filter(title => shownRow(rowKey(title))),
         short: allGroups.short.filter(row => shownRow(shortKey(row.sourceId))),
+        broken: allGroups.broken.filter(row => shownRow(brokenKey(row.sourceId))),
         other: allGroups.other.filter(title => shownRow(rowKey(title)))
     })
     const names = $derived(allNames.filter(name => shownRow(nameKey(name.mangaId))))
@@ -199,10 +207,6 @@
             ([id, n]) =>
                 `${sourceName(id)}: ${n} title${n === 1 ? "" : "s"} update when you open the site.` +
                 (listTries.has(id) ? ` Last try to read its chapter list: ${listTries.get(id)}` : "")
-        ),
-        ...Object.entries(status.emptyLists ?? {}).map(
-            ([id, n]) =>
-                `${sourceName(id)}: ${n} title${n === 1 ? "" : "s"} showed no chapters. Add the site again from a chapter page.`
         )
     ])
     const nothingToFix = $derived(!hasFixItWork(groups) && names.length === 0 && stubs.length === 0)
@@ -213,6 +217,7 @@
             groups.retry.length +
             groups.tooLong.length +
             groups.short.reduce((n, row) => n + row.count, 0) +
+            groups.broken.reduce((n, row) => n + row.count, 0) +
             groups.other.length +
             names.length +
             stubs.length
@@ -531,6 +536,12 @@
                         onclick={() => scrollTo("fixit-short")}
                         ><b>{groups.short.reduce((n, row) => n + row.count, 0)}</b> list stops short</button
                     >{/if}
+                {#if groups.broken.length > 0}<button
+                        type="button"
+                        class="fixit-chip"
+                        onclick={() => scrollTo("fixit-broken")}
+                        ><b>{groups.broken.length}</b> stopped listing chapters</button
+                    >{/if}
                 {#if names.length > 0}<button type="button" class="fixit-chip" onclick={() => scrollTo("fixit-names")}
                         ><b>{names.length}</b> missing {names.length === 1 ? "name" : "names"}</button
                     >{/if}
@@ -760,6 +771,45 @@
                             aria-label="Hide this site here"
                             onclick={() => hide([key])}>×</button>
                     </div>
+                    {#if notes[key]}<p class="muted fixit-note">{notes[key]}</p>{/if}
+                {/each}
+            </section>
+        {/if}
+
+        {#if groups.broken.length > 0}
+            <section class="fixit-card" id="fixit-broken" data-fixit-broken>
+                <div class="fixit-card-head">
+                    <h4>
+                        Stopped listing chapters <span class="muted">· {plural(groups.broken.length, "site")}</span>
+                    </h4>
+                </div>
+                <p class="muted fixit-help">
+                    Open any chapter on this site and StoryHoard will try to read its list again.
+                </p>
+                {#each groups.broken as row (row.sourceId)}
+                    {@const key = brokenKey(row.sourceId)}
+                    {@const tried = brokenHealLine(row, Date.now())}
+                    <div class="fixit-site" data-fixit-broken-site>
+                        <span class="fixit-site-name">{sourceName(row.sourceId)}</span>
+                        <span class="muted">{plural(row.count, "title")}</span>
+                        {#if busy[key]}
+                            <span class="muted">{busy[key]}</span>
+                        {:else}
+                            <button
+                                type="button"
+                                class="btn-sm btn-outline"
+                                data-fixit-reread
+                                onclick={() => void recheck([row.sourceId], [key])}>
+                                Re-read this site's list
+                            </button>
+                        {/if}
+                        <button
+                            type="button"
+                            class="fixit-icon"
+                            aria-label="Hide this site here"
+                            onclick={() => hide([key])}>×</button>
+                    </div>
+                    {#if tried}<p class="muted fixit-note" data-fixit-heal>{tried}</p>{/if}
                     {#if notes[key]}<p class="muted fixit-note">{notes[key]}</p>{/if}
                 {/each}
             </section>
