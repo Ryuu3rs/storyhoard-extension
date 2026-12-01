@@ -1918,7 +1918,12 @@ describe("review fixes (account sync)", () => {
         await runAccountSync()
         const sent = posted().filter(i => i["clientId"] === "re")
         expect(sent[0]).toMatchObject({ deleted: true, clientUpdatedAt: 1000 })
-        expect(sent[1]).toMatchObject({ deleted: false, title: "Re" })
+        expect(sent[1]).toMatchObject({
+            deleted: false,
+            title: "Re",
+            progressResetAt: 2000,
+            readingStatusUpdatedAt: 2000
+        })
         expect(sent[1]).not.toHaveProperty("patch")
         expect((await db.manga.get("re"))?.lastReadChapterNumber).toBeUndefined()
         expect(await getTombstones()).toEqual({})
@@ -1991,5 +1996,90 @@ describe("devices on different sources", () => {
         await runAccountSync()
         expect(posted().some(i => i["clientId"] === "d1" && "latestChapterNumber" in i)).toBe(false)
         expect((await db.manga.get("d1"))?.latestChapterNumber).toBe(125)
+    })
+})
+
+describe("a title removed and added again elsewhere", () => {
+    const linkedShadow = () =>
+        setProtected("account", {
+            token: TOKEN,
+            userId: "u1",
+            lastPushAt: 0,
+            lastSyncAt: 0,
+            invalid: false,
+            autoSync: true,
+            shadowReady: true
+        })
+    const pullOf = (items: unknown[]) => () => json({ items, nextCursor: null, hasMore: false, serverTime: 9000 })
+    const acceptAll = (init?: RequestInit) => {
+        const { items } = JSON.parse(init!.body as string) as { items: Array<{ clientId: string }> }
+        return json({ accepted: items.map(i => i.clientId), rejected: [], invalid: [], serverTime: 9000 })
+    }
+    const reAdded = (old: LibraryManga) => ({
+        ...toSyncItem(old),
+        rating: null,
+        readingStatus: null,
+        readingStatusUpdatedAt: 2000,
+        lastReadChapterNumber: null,
+        lastReadAt: null,
+        progressResetAt: 2000,
+        clientUpdatedAt: 2000
+    })
+
+    it("starts over on a device that never saw the removal", async () => {
+        const old = manga({
+            id: "ra",
+            title: "Ra",
+            updatedAt: 900,
+            addedAt: 50,
+            lastReadChapterNumber: 12,
+            lastReadAt: 900,
+            readingStatus: "paused",
+            readingStatusUpdatedAt: 900
+        })
+        await db.manga.put(old)
+        await db.syncShadow.put(toSyncItem(old))
+        await linkedShadow()
+        routeFetch({
+            "GET /api/sync/status": () => json(statusBody),
+            "GET /api/sync/v2": pullOf([reAdded(old)]),
+            "POST /api/sync/v2": acceptAll
+        })
+        await runAccountSync()
+        const after = (await db.manga.get("ra"))!
+        expect(after.lastReadChapterNumber).toBeUndefined()
+        expect(after.readingStatus).toBeUndefined()
+        const posted = fetchMock.mock.calls
+            .filter(([, init]) => init?.method === "POST")
+            .flatMap(
+                ([, init]) => (JSON.parse(init!.body as string) as { items: Array<Record<string, unknown>> }).items
+            )
+        expect(posted.some(i => i["clientId"] === "ra" && i["lastReadChapterNumber"] === 12)).toBe(false)
+    })
+
+    it("keeps reading done on that device after the re-add", async () => {
+        const old = manga({
+            id: "rb",
+            title: "Rb",
+            updatedAt: 2100,
+            addedAt: 50,
+            lastReadChapterNumber: 3,
+            lastReadAt: 2100
+        })
+        await db.manga.put(old)
+        await db.syncShadow.put({
+            ...toSyncItem(old),
+            lastReadChapterNumber: null,
+            lastReadAt: null,
+            clientUpdatedAt: 50
+        })
+        await linkedShadow()
+        routeFetch({
+            "GET /api/sync/status": () => json(statusBody),
+            "GET /api/sync/v2": pullOf([{ ...reAdded(old), lastReadChapterNumber: null }]),
+            "POST /api/sync/v2": acceptAll
+        })
+        await runAccountSync()
+        expect((await db.manga.get("rb"))?.lastReadChapterNumber).toBe(3)
     })
 })

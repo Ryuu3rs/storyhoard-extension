@@ -389,6 +389,18 @@ export async function resetSyncBaseline(): Promise<void> {
     if (profile.shadowReady) await updateAccountProfile({ shadowReady: false, pullCursor: undefined })
 }
 
+// A title removed and added again starts over everywhere: a device that never saw the removal still holds
+// the old progress and status, so the re-add carries a reset at the moment it was added. Reading done after
+// that, here or on another device, still counts.
+async function stampFreshStart(manga: LibraryManga): Promise<LibraryManga> {
+    const stamps = {
+        progressResetAt: Math.max(manga.progressResetAt ?? 0, manga.addedAt),
+        readingStatusUpdatedAt: Math.max(manga.readingStatusUpdatedAt ?? 0, manga.addedAt)
+    }
+    await patchSyncedManga(manga.id, stamps)
+    return { ...manga, ...stamps }
+}
+
 function statusPatch(status: AccountStatus): Partial<AccountProfile> {
     return {
         userId: status.userId,
@@ -538,7 +550,7 @@ async function syncOnce(start: AccountProfile, token: string): Promise<AccountPr
                         // Only a title added here after the removal is a real re-add; a row that a background
                         // write merely touched goes with the removal.
                         if (local.addedAt > r.server.clientUpdatedAt) {
-                            reAdds.push({ ...toSyncItem(local), deleted: false })
+                            reAdds.push({ ...toSyncItem(await stampFreshStart(local)), deleted: false })
                         } else {
                             await forgetSyncShadow(r.clientId)
                             await backupBeforePulledDelete()
@@ -581,6 +593,9 @@ async function syncOnce(start: AccountProfile, token: string): Promise<AccountPr
                 for (const clientId of result.accepted) freshReAdds.add(clientId)
             }
         )
+        for (const [i, manga] of library.entries()) {
+            if (freshReAdds.has(manga.id)) library[i] = await stampFreshStart(manga)
+        }
 
         const now = Date.now()
         const rows: SyncItem[] = []
