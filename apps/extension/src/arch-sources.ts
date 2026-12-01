@@ -22,6 +22,7 @@ import {
     db,
     deleteArchProfile,
     listArchProfileRows,
+    replaceArchProfileRecipe,
     storeDerivedSeedList,
     storeReprobedSiteProfile,
     type ArchProfileOrigin,
@@ -44,6 +45,7 @@ import {
 import { scheduleChapterListRefresh } from "./background/chapter-cache"
 import { fetchChapterHtmlViaTab } from "./background/tab-fetch"
 import { diag } from "./diag-log"
+import { forgetProfileHealth, isDegradedHealth, readProfileHealth, type ProfileHealth } from "./profile-health"
 
 // The adapters this module registered from a profile (as opposed to bundled ones), by source id.
 // Tracked by adapter identity, not just id, so a profile id that was later overwritten in the
@@ -443,6 +445,100 @@ export async function saveReprobedSite(site: SiteProfile, tier: "fetch" | "tab")
     return stored && registerProfile(parsed.profile)
 }
 
+// A site whose chapter list is read in the background but has stopped working, as the update checks measured it.
+// A seed carries its list beside the committed seed; a site the user added carries it in its own profile.
+export type HealTarget = { kind: "seed" | "user"; profile: SiteProfile; row: StoredArchProfile }
+
+export async function findHealableSource(url: URL): Promise<HealTarget | undefined> {
+    let health: Record<string, ProfileHealth> | undefined
+    for (const [id, adapter] of profileAdapters) {
+        if (!isProfileSource(id) || isTrackingOnlySource(id)) continue
+        if (!matchesSourceDomain(url.hostname, adapter.manifest.domains)) continue
+        health ??= await readProfileHealth()
+        if (!isDegradedHealth(health[id])) continue
+        const row = await db.archProfiles.get(id)
+        const profile = row ? storedRowProfile(row) : undefined
+        if (!row || !profile) continue
+        if (rowOrigin(row) === "seed") {
+            if (row.derivedList === undefined || profile.list) continue
+            return { kind: "seed", profile, row }
+        }
+        if (!profile.list || profile.listSource === "on-visit") continue
+        return { kind: "user", profile, row }
+    }
+    return undefined
+}
+
+// The target with a list worked out from a chapter page in place of its own. A user-added site loses every
+// list field it had first, so nothing of the old recipe mixes into the new one; the identity stays.
+export function healCandidate(target: HealTarget, derived: DerivedSeedList): SiteProfile | undefined {
+    if (target.kind === "seed") return withDerivedList(target.profile, derived)
+    const {
+        list: _list,
+        listSource: _listSource,
+        numberSource: _numberSource,
+        numberingKind: _numberingKind,
+        ...identity
+    } = target.profile
+    return withDerivedList(identity as SiteProfile, derived)
+}
+
+// Store and register a repaired list, keeping the one it replaces so a repair that goes bad can be undone.
+// False when the row changed since the repair began: a profile imported or restored meanwhile always wins.
+export async function saveHealedRecipe(
+    target: HealTarget,
+    derived: DerivedSeedList,
+    tier: "fetch" | "tab"
+): Promise<boolean> {
+    const routed: DerivedSeedList = tier === "tab" ? { ...derived, listSource: "tab" } : derived
+    const next = healCandidate(target, routed)
+    if (!next) return false
+    const unchanged = (row: StoredArchProfile): boolean => {
+        const current = rowOrigin(row) === target.kind ? storedRowProfile(row) : undefined
+        return (
+            current !== undefined &&
+            canonical(current) === canonical(target.profile) &&
+            canonical(row.derivedList) === canonical(target.row.derivedList)
+        )
+    }
+    const stored = await replaceArchProfileRecipe(target.profile.id, row => {
+        if (!unchanged(row)) return undefined
+        if (target.kind === "seed") {
+            return { ...row, origin: "seed", derivedList: routed, previousDerivedList: row.derivedList }
+        }
+        return { ...row, profile: next, previousProfile: row.profile }
+    })
+    return stored && registerProfile(next)
+}
+
+// Put back the list a heal on visit replaced. The kept list is re-checked first, as a stored one is on every
+// registration, because a restore can write anything into it: one that no longer passes leaves the row as it is.
+export async function rollBackHealedRecipe(id: string): Promise<boolean> {
+    let seed: SiteProfile | undefined
+    let site: SiteProfile | undefined
+    let rewritten: StoredArchProfile | undefined
+    const stored = await replaceArchProfileRecipe(id, row => {
+        seed = undefined
+        site = undefined
+        if (rowOrigin(row) === "seed") {
+            const { previousDerivedList, ...rest } = row
+            const base = previousDerivedList === undefined ? undefined : storedRowProfile(row)
+            if (!base || !withDerivedList(base, previousDerivedList)) return undefined
+            seed = base
+            rewritten = { ...rest, origin: "seed", derivedList: previousDerivedList }
+            return rewritten
+        }
+        const { previousProfile, ...rest } = row
+        if (previousProfile === undefined) return undefined
+        const candidate: StoredArchProfile = { ...rest, profile: previousProfile }
+        site = storedRowProfile(candidate)
+        return site ? candidate : undefined
+    })
+    if (!stored) return false
+    if (seed && rewritten) return registerProfile(await seedRowProfile(seed, rewritten))
+    return site !== undefined && (await holdsHostAccess(site)) && registerProfile(site)
+}
+
 const LIST_READ_FAILURES_KEY = "listReadFailures"
 
 export type ListReadFailure = { message: string; at: number }
@@ -752,6 +848,7 @@ export async function deleteImportedProfile(id: string): Promise<boolean> {
     renderedSelectorsById.delete(id)
     clearExtraSourceOrigins(id)
     await deleteArchProfile(id)
+    await forgetProfileHealth(id).catch(() => undefined)
     const released = await revokeOriginsNotUsedByOthers(granted, id)
     await forgetSiteOrigins(released).catch(() => undefined)
     await revokeSiteSessions(granted.map(pattern => bareOrigin(pattern.replace(/\/\*$/, ""))))

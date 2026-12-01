@@ -21,8 +21,10 @@ import {
     buildTabProbeContext,
     captureTabSignals,
     deleteImportedProfile,
+    findHealableSource,
     findOnVisitUserSite,
     findUpgradeableSeed,
+    healCandidate,
     isProfileSource,
     lacksSiteAccess,
     listImportedProfiles,
@@ -32,13 +34,15 @@ import {
     registerStoredArchProfiles,
     revokeOriginsNotUsedByOthers,
     saveDerivedSeedList,
+    saveHealedRecipe,
     saveReprobedSite,
     switchedOffSiteFor,
     trackingOnlySourceIds,
     updateModeOf,
     withDerivedList,
     type AddedSource,
-    type DerivedSeedList
+    type DerivedSeedList,
+    type HealTarget
 } from "../arch-sources"
 import { clearAddAvailableBadge } from "../background/capture"
 import { injectPanelForTab } from "../background/panel-injection"
@@ -53,6 +57,7 @@ import {
     putArchProfile,
     type PromotedIdentity
 } from "../database"
+import { recordHealAttempt } from "../profile-health"
 import { approveSiteOrigins } from "../site-approvals"
 import { isAddableUrl, validateProfileScope } from "../source-scope"
 import { findSource } from "../sources"
@@ -293,6 +298,16 @@ function seedListHoldsUp(
     return !Number.isFinite(seedNumber) || here.sortKey === seedNumber
 }
 
+// Only the list comes from a draft: everything else about the source stays its own.
+function draftedList(drafted: unknown): DerivedSeedList {
+    const { list, numberSource, numberingKind } = drafted as DerivedSeedList
+    return {
+        list,
+        ...(numberSource ? { numberSource } : {}),
+        ...(numberingKind ? { numberingKind } : {})
+    }
+}
+
 // Give a recognition-only seed a chapter list, worked out from the user's own chapter page by the same draft
 // and live check a new site gets. Only the list comes from the draft: the seed keeps its id, domains and
 // address patterns, so the titles already filed under it keep resolving under the same ids.
@@ -306,12 +321,7 @@ export async function deriveSeedList(seed: SiteProfile, url: URL, signals: Captu
     if (!draft || deriveChapterShape(url.pathname)?.slug !== identity.sourceMangaId) {
         return fail("not-reader", "Couldn't work out this site's chapter list from this page.")
     }
-    const { list, numberSource, numberingKind } = draft.profile as DerivedSeedList
-    const derived: DerivedSeedList = {
-        list,
-        ...(numberSource ? { numberSource } : {}),
-        ...(numberingKind ? { numberingKind } : {})
-    }
+    const derived = draftedList(draft.profile)
     const candidate = withDerivedList(seed, derived)
     if (!candidate) return fail("unsupported", "Couldn't work out this site's chapter list from this page.")
 
@@ -378,22 +388,115 @@ export async function deriveSeedListOnVisit(tabId: number, rawUrl: string): Prom
     const seed = await findUpgradeableSeed(url)
     const site = seed ? undefined : await findOnVisitUserSite(url)
     const target = seed ?? site
-    if (!target || derivingSeeds.has(target.id) || !(await hasAccess([`${url.origin}/*`]))) return
+    if (!target) return healSourceOnVisit(tabId, url)
+    if (derivingSeeds.has(target.id) || !(await hasAccess([`${url.origin}/*`]))) return
     derivingSeeds.add(target.id)
     try {
         const stored = await browser.storage.local.get(SEED_DERIVE_STAMPS_KEY)
         const stamps = (stored[SEED_DERIVE_STAMPS_KEY] ?? {}) as Record<string, number>
         if (Date.now() - (stamps[target.id] ?? 0) < SEED_DERIVE_RETRY_MS) return
-        const signals = await captureTabSignals(tabId)
-        const seen = signals ? parseUrl(signals.url) : undefined
-        if (!signals || seen?.origin !== url.origin || seen.pathname !== url.pathname) return
-        if (!looksLikeReaderPage(signals)) return
+        const signals = await readerPageSignals(tabId, url)
+        if (!signals) return
         await browser.storage.local.set({ [SEED_DERIVE_STAMPS_KEY]: { ...stamps, [target.id]: Date.now() } })
         const result = seed ? await deriveSeedList(seed, url, signals) : await reprobeOnVisitSite(target, url)
         await noteListReadResult(target.id, result.ok ? undefined : result.message).catch(() => undefined)
         if (!result.ok) diag.info("add-site", `no chapter list derived for ${target.id}`, { reason: result.reason })
     } finally {
         derivingSeeds.delete(target.id)
+    }
+}
+
+// The tab's page, only while it is still the chapter page being asked about and looks like a reader.
+async function readerPageSignals(tabId: number, url: URL): Promise<CaptureSignals | undefined> {
+    const signals = await captureTabSignals(tabId)
+    const seen = signals ? parseUrl(signals.url) : undefined
+    if (!signals || seen?.origin !== url.origin || seen.pathname !== url.pathname) return undefined
+    return looksLikeReaderPage(signals) ? signals : undefined
+}
+
+const HEAL_RETRY_MS = 24 * 60 * 60 * 1000
+const HEAL_STAMPS_KEY = "profileHealAttemptAt"
+const healingSources = new Set<string>()
+
+// The highest chapter number the library holds for this title on this source, if any.
+async function storedLatestChapter(sourceId: string, sourceMangaId: string): Promise<number | undefined> {
+    const rows = await db.manga.where("sourceId").equals(sourceId).toArray()
+    const numbers = rows
+        .filter(row => row.sourceMangaId === sourceMangaId)
+        .map(row => row.latestChapterNumber)
+        .filter((n): n is number => typeof n === "number" && Number.isFinite(n))
+    return numbers.length > 0 ? Math.max(...numbers) : undefined
+}
+
+// Work out a degraded site's list again from the chapter page in front of the user, held to the evidence a
+// seed's first list is, plus one more check: the new list has to reach the latest chapter the library already
+// has for this title, because a list that stops short of it would hide every new chapter after it.
+async function healSource(target: HealTarget, url: URL, signals: CaptureSignals): Promise<SourceAddResult> {
+    const source = sourceRegistry.get(target.profile.id)
+    const identity = source?.parseMangaUrl?.(url) ?? undefined
+    if (!source || !identity) {
+        return fail("unverified", "This page doesn't say which title it belongs to, so try a different chapter.")
+    }
+    const draft = draftProfileFromChapterPage(signals)
+    if (!draft || deriveChapterShape(url.pathname)?.slug !== identity.sourceMangaId) {
+        return fail("not-reader", "Couldn't work out this site's chapter list from this page.")
+    }
+    const derived = draftedList(draft.profile)
+    const candidate = healCandidate(target, derived)
+    if (!candidate) return fail("unsupported", "Couldn't work out this site's chapter list from this page.")
+
+    const tiered = await probeListTier(candidate, identity.mangaUrl)
+    if (!tiered.ok) return describeProbeFailure(tiered.report)
+    const chapters = tiered.report.chapters
+    if (tiered.tier === "on-visit" || !seedListHoldsUp(candidate, source, url, identity, chapters)) {
+        return fail("unverified", "Found this title's page but no chapter list in it, so the earlier list is kept.")
+    }
+    const stored = await storedLatestChapter(target.profile.id, identity.sourceMangaId)
+    if (stored !== undefined) {
+        const listed = (chapters ?? []).map(chapter => chapter.sortKey).filter(n => Number.isFinite(n))
+        if (listed.length === 0 || Math.max(...listed) < stored) {
+            return fail(
+                "unverified",
+                "The list this page leads to ends below the latest chapter you already have, so the earlier list is kept."
+            )
+        }
+    }
+    if (!(await saveHealedRecipe(target, derived, tiered.tier))) {
+        return fail("unsupported", "This site changed meanwhile.")
+    }
+    return {
+        ok: true,
+        id: target.profile.id,
+        name: target.profile.name,
+        domain: url.hostname,
+        tier: tiered.tier,
+        updateMode: "auto"
+    }
+}
+
+// The user's visit to a site whose list the update checks found degraded or broken is what repairs it. Like the
+// seed upgrade it asks for nothing: no host access means nothing happens, a site is tried at most once a day,
+// and the outcome is kept with the site's health for the fix-it page. A healthy site is never re-drafted.
+export async function healSourceOnVisit(tabId: number, url: URL): Promise<void> {
+    const target = await findHealableSource(url)
+    const id = target?.profile.id
+    if (!target || !id || healingSources.has(id) || !(await hasAccess([`${url.origin}/*`]))) return
+    healingSources.add(id)
+    try {
+        const stored = await browser.storage.local.get(HEAL_STAMPS_KEY)
+        const stamps = (stored[HEAL_STAMPS_KEY] ?? {}) as Record<string, unknown>
+        const last = stamps[id]
+        const since = Date.now() - (typeof last === "number" && Number.isFinite(last) ? last : 0)
+        if (since >= 0 && since < HEAL_RETRY_MS) return
+        const signals = await readerPageSignals(tabId, url)
+        if (!signals) return
+        await browser.storage.local.set({ [HEAL_STAMPS_KEY]: { ...stamps, [id]: Date.now() } })
+        const result = await healSource(target, url, signals)
+        await recordHealAttempt(id, Date.now(), result.ok ? undefined : result.message).catch(() => undefined)
+        if (result.ok) diag.info("add-site", `chapter list repaired for ${id}`, { tier: result.tier })
+        else diag.info("add-site", `chapter list not repaired for ${id}`, { reason: result.reason })
+    } finally {
+        healingSources.delete(id)
     }
 }
 

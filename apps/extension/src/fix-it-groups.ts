@@ -1,3 +1,5 @@
+import { whenText } from "./data-safety"
+import type { ProfileHeal, ProfileHealth } from "./profile-health"
 import type { RelinkReason } from "./update-check-cause"
 
 // Sorts what an update check could not do by the action that fixes it, so the page shows one button per
@@ -19,6 +21,15 @@ export type FixGroups = {
     tooLong: FixTitle[]
     // Sites whose chapter list ends below a chapter their titles already have, worst first.
     short: Array<{ sourceId: string; count: number }>
+    // Added sites whose list has stopped working over several checks, one row per site, with the last try to
+    // repair it from a visit. A site listed here is not listed again under short.
+    broken: Array<{
+        sourceId: string
+        count: number
+        state: "degraded" | "broken"
+        heal?: ProfileHeal
+        healedAt?: number
+    }>
     // Anything else, shown with its message.
     other: FixTitle[]
 }
@@ -31,6 +42,7 @@ export type UpdateStatusLike = {
     relinkTitles?: RelinkRow[]
     needsVerify?: FixGroups["visit"]
     shortLists?: Record<string, number>
+    emptyLists?: Record<string, number>
 }
 
 const LOST_CAUSES = new Set(["http-404", "http-410", "parse"])
@@ -64,7 +76,15 @@ const ERROR_DETAIL: Record<string, string> = {
     "http-429": "Too many requests"
 }
 
-export function groupUpdateProblems(status: UpdateStatusLike | null | undefined): FixGroups {
+const titleCount = (counts: Record<string, number> | undefined, sourceId: string): number => {
+    const n = counts?.[sourceId]
+    return typeof n === "number" && Number.isFinite(n) && n > 0 ? n : 0
+}
+
+export function groupUpdateProblems(
+    status: UpdateStatusLike | null | undefined,
+    health: Readonly<Record<string, ProfileHealth>> = {}
+): FixGroups {
     const groups: FixGroups = {
         sites: [],
         visit: status?.needsVerify ?? [],
@@ -72,6 +92,7 @@ export function groupUpdateProblems(status: UpdateStatusLike | null | undefined)
         retry: [],
         tooLong: [],
         short: [],
+        broken: [],
         other: []
     }
     const bySite = new Map<string, FixTitle[]>()
@@ -112,11 +133,29 @@ export function groupUpdateProblems(status: UpdateStatusLike | null | undefined)
         else if (RETRY_CAUSES.has(cause) || /^http-5\d\d$/.test(cause)) groups.retry.push(title)
         else groups.other.push(title)
     }
-    groups.short = Object.entries(status?.shortLists ?? {})
-        .filter(([, count]) => typeof count === "number" && Number.isFinite(count) && count > 0)
-        .map(([sourceId, count]) => ({ sourceId, count }))
+    groups.broken = Object.entries(health)
+        .filter(([, record]) => record.state === "degraded" || record.state === "broken")
+        .map(([sourceId, record]) => ({
+            sourceId,
+            count: Math.max(1, titleCount(status?.emptyLists, sourceId) + titleCount(status?.shortLists, sourceId)),
+            state: record.state as "degraded" | "broken",
+            ...(record.heal ? { heal: record.heal } : {}),
+            ...(record.healedAt !== undefined ? { healedAt: record.healedAt } : {})
+        }))
+        .sort((a, b) => b.count - a.count || (a.sourceId < b.sourceId ? -1 : 1))
+    const brokenIds = new Set(groups.broken.map(row => row.sourceId))
+    groups.short = Object.keys(status?.shortLists ?? {})
+        .map(sourceId => ({ sourceId, count: titleCount(status?.shortLists, sourceId) }))
+        .filter(row => row.count > 0 && !brokenIds.has(row.sourceId))
         .sort((a, b) => b.count - a.count)
     return groups
+}
+
+// The line under a site that stopped listing chapters: what the last repair from a visit came to.
+export function brokenHealLine(row: FixGroups["broken"][number], now: number): string {
+    if (row.heal?.rolledBack) return "Went back to the earlier list."
+    if (row.heal && !row.heal.ok) return row.heal.message ? `Last try: ${row.heal.message}` : ""
+    return row.healedAt !== undefined ? `Repaired ${whenText(row.healedAt, now)}.` : ""
 }
 
 // The Fix updates page keeps the rows a user closed under this storage key, by these row keys.
@@ -124,6 +163,7 @@ export const FIXIT_HIDDEN_KEY = "fixitHidden"
 export const fixRowKey = (title: FixTitle) => `${title.mangaId}|${title.detail}`
 export const fixVisitKey = (origin: string) => `visit|${origin}`
 export const fixShortKey = (sourceId: string) => `short|${sourceId}`
+export const fixBrokenKey = (sourceId: string) => `broken|${sourceId}`
 
 // How many titles the Fix updates page still shows, leaving out the rows the user closed there.
 export function countFixProblems(groups: FixGroups, hidden: Readonly<Record<string, true>> = {}): number {
@@ -135,6 +175,7 @@ export function countFixProblems(groups: FixGroups, hidden: Readonly<Record<stri
         shown(groups.retry) +
         shown(groups.tooLong) +
         groups.short.filter(row => !hidden[fixShortKey(row.sourceId)]).reduce((n, row) => n + row.count, 0) +
+        groups.broken.filter(row => !hidden[fixBrokenKey(row.sourceId)]).reduce((n, row) => n + row.count, 0) +
         shown(groups.other)
     )
 }
@@ -152,6 +193,7 @@ export function hasFixItWork(groups: FixGroups): boolean {
         groups.retry.length > 0 ||
         groups.tooLong.length > 0 ||
         groups.short.length > 0 ||
+        groups.broken.length > 0 ||
         groups.other.length > 0
     )
 }
