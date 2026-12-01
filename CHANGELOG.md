@@ -1,5 +1,32 @@
 # Changelog
 
+## [0.35.0](https://github.com/Ryuu3rs/storyhoard-extension/compare/v0.34.0...v0.35.0) (2026-12-01)
+
+
+### Features
+
+* **app:** move update fixes and relinking into Sources pages ([#214](https://github.com/Ryuu3rs/storyhoard-extension/issues/214)) ([f9d3e96](https://github.com/Ryuu3rs/storyhoard-extension/commit/f9d3e960ac958e6d3dc3ea7097939f7869c235cd))
+* **app:** rebuild the Data page as a library safety dashboard ([#221](https://github.com/Ryuu3rs/storyhoard-extension/issues/221)) ([3ec0dd8](https://github.com/Ryuu3rs/storyhoard-extension/commit/3ec0dd80d33abf01294d68a35a29cffa5f3cea93))
+* **firefox:** offer one click to finish an update Firefox is holding ([#206](https://github.com/Ryuu3rs/storyhoard-extension/issues/206)) ([4d5402a](https://github.com/Ryuu3rs/storyhoard-extension/commit/4d5402a8aa208d9f8dbd5e319045b0724eae74a8))
+* **import:** preview what a reader import changes, raise progress on matches, undo it, and read old tachiyomi backups ([#218](https://github.com/Ryuu3rs/storyhoard-extension/issues/218)) ([b15d98a](https://github.com/Ryuu3rs/storyhoard-extension/commit/b15d98aa6c1124751ad47fcfe5fe3e2a0a7e4a5a))
+* **library:** one calm toolbar with status tabs and a filter sheet ([#220](https://github.com/Ryuu3rs/storyhoard-extension/issues/220)) ([8ae7ea4](https://github.com/Ryuu3rs/storyhoard-extension/commit/8ae7ea423ae51d33696982164eed4699256c264e))
+* **popup:** one-click setup to follow reader pages ([#212](https://github.com/Ryuu3rs/storyhoard-extension/issues/212)) ([36655e2](https://github.com/Ryuu3rs/storyhoard-extension/commit/36655e2f8babd749fbd1f4fdb86d678749fa2054))
+* **sources:** check for new chapters on sites whose chapter addresses name no series ([#217](https://github.com/Ryuu3rs/storyhoard-extension/issues/217)) ([cdad4b5](https://github.com/Ryuu3rs/storyhoard-extension/commit/cdad4b58fe763c7bdab13b88a6699a2815b3c893))
+* **sources:** show each source's address and check every source ([#204](https://github.com/Ryuu3rs/storyhoard-extension/issues/204)) ([1cbbe89](https://github.com/Ryuu3rs/storyhoard-extension/commit/1cbbe89b3bb4d095bfe8f7f09e75ff2cd02da3e0))
+* **sync:** follow the shared sync rules (S4.4, re-port of [#200](https://github.com/Ryuu3rs/storyhoard-extension/issues/200)) ([#219](https://github.com/Ryuu3rs/storyhoard-extension/issues/219)) ([723fde6](https://github.com/Ryuu3rs/storyhoard-extension/commit/723fde66b438d90211c13ec6329d10e56c3e42f7))
+* **tests:** add a tracking accuracy sweep over the reported bug classes ([#216](https://github.com/Ryuu3rs/storyhoard-extension/issues/216)) ([68a2af8](https://github.com/Ryuu3rs/storyhoard-extension/commit/68a2af8a5882b05f01b26e9f542d53bcfd31a0e2))
+
+
+### Bug Fixes
+
+* **app:** keep the Discover name when tracking, and line up Continue buttons ([#209](https://github.com/Ryuu3rs/storyhoard-extension/issues/209)) ([a7dd668](https://github.com/Ryuu3rs/storyhoard-extension/commit/a7dd66823a48c71eed71eefe3af1f293ab381a2d))
+* **library:** keep a moved series on its tracked title and merge a second copy back ([#203](https://github.com/Ryuu3rs/storyhoard-extension/issues/203)) ([bb4b2c3](https://github.com/Ryuu3rs/storyhoard-extension/commit/bb4b2c3e226f749324390324ac57e7285b878cfb))
+* **library:** keep different series apart and make Merge into keep every read mark ([#207](https://github.com/Ryuu3rs/storyhoard-extension/issues/207)) ([668b753](https://github.com/Ryuu3rs/storyhoard-extension/commit/668b753fbec15774a617207a424fb2b11b487a89))
+* **panel:** point to the site's long-strip mode on a page-at-a-time reader ([#210](https://github.com/Ryuu3rs/storyhoard-extension/issues/210)) ([e040034](https://github.com/Ryuu3rs/storyhoard-extension/commit/e04003405785e0fb9352e8fc39069e5340f0fe86))
+* **sources:** keep a series under its own name, not the site's title suffix ([#213](https://github.com/Ryuu3rs/storyhoard-extension/issues/213)) ([7869fd9](https://github.com/Ryuu3rs/storyhoard-extension/commit/7869fd9b02e44964f54ca3c2f65b2ac897e3c244))
+* **tracking:** find the series of a chapter whose address names none ([#208](https://github.com/Ryuu3rs/storyhoard-extension/issues/208)) ([5b411c0](https://github.com/Ryuu3rs/storyhoard-extension/commit/5b411c0b85045a042e6cad360f5360cdfb7f8eb4))
+* **updates:** source health phase 0 ([#215](https://github.com/Ryuu3rs/storyhoard-extension/issues/215)) ([ab9fc12](https://github.com/Ryuu3rs/storyhoard-extension/commit/ab9fc12214dea28596c3f0d41a44b41518dcac6b))
+
 ## [0.34.0](https://github.com/Ryuu3rs/storyhoard-extension/compare/v0.33.2...v0.34.0) (2026-11-27)
 
 
