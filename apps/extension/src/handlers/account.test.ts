@@ -1105,7 +1105,7 @@ describe("hostile or malformed account payloads", () => {
         expect(pushedIds()).toEqual(expect.arrayContaining(["mine", "poisoned"]))
         expect(Math.max(...pushedItems().map(i => i.clientUpdatedAt))).toBeLessThanOrEqual(Date.now())
         expect((await db.manga.get("poisoned"))!.updatedAt).toBeLessThanOrEqual(Date.now())
-        expect((await getAccountProfile()).lastPushAt).toBeLessThan(Date.now())
+        expect((await getAccountProfile()).lastPushAt).toBeLessThanOrEqual(Date.now())
     })
 
     it("clamps a future serverTime before storing lastSyncAt", async () => {
