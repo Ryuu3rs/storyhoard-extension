@@ -1145,7 +1145,8 @@ export type PromotedIdentity = (chapterUrl: string) => { sourceMangaId: string; 
 export async function promoteDetectedManga(
     fromSourceId: string,
     toSourceId: string,
-    identify?: PromotedIdentity
+    identify?: PromotedIdentity,
+    onMoved?: (fromId: string, toId: string) => void
 ): Promise<number> {
     return holdPromotion(fromSourceId, async () => {
         let moved = 0
@@ -1158,7 +1159,10 @@ export async function promoteDetectedManga(
             if (rows.length === 0) break
             for (const row of rows) {
                 seen.add(row.id)
-                if (await promoteOne(row.id, toSourceId, identify)) moved += 1
+                const toId = await promoteOne(row.id, toSourceId, identify)
+                if (toId === undefined) continue
+                moved += 1
+                onMoved?.(row.id, toId)
             }
         }
         await retireEmptiedSource(fromSourceId, toSourceId)
@@ -1201,7 +1205,7 @@ async function retireEmptiedSource(fromSourceId: string, toSourceId: string): Pr
     })
 }
 
-async function promoteOne(rowId: string, toSourceId: string, identify?: PromotedIdentity): Promise<boolean> {
+async function promoteOne(rowId: string, toSourceId: string, identify?: PromotedIdentity): Promise<string | undefined> {
     return db.transaction(
         "rw",
         [
@@ -1219,7 +1223,7 @@ async function promoteOne(rowId: string, toSourceId: string, identify?: Promoted
             // Read again inside the transaction: the title may have been removed, or written to, since the
             // sweep listed it, and moving a stale copy would bring a removed title back.
             const row = await db.manga.get(rowId)
-            if (!row?.sourceMangaId) return false
+            if (!row?.sourceMangaId) return undefined
             // The detected copy's ranking row (see versionIdFor); the moved title gets its own from the library.
             await db.versions.delete(`${row.sourceId}:${row.sourceMangaId}`)
             let sourceMangaId = row.sourceMangaId
@@ -1250,7 +1254,7 @@ async function promoteOne(rowId: string, toSourceId: string, identify?: Promoted
                 }
                 await mergeMangaRecords(nextId, [row.id], { sameSite: true })
                 await db.manga.update(nextId, { listBaselinePending: true })
-                return true
+                return nextId
             }
             const now = Date.now()
             const link = await db.sourceLinks.get(row.id)
@@ -1284,7 +1288,7 @@ async function promoteOne(rowId: string, toSourceId: string, identify?: Promoted
                 await db.covers.put({ ...cover, mangaId: nextId })
                 await db.covers.delete(row.id)
             }
-            return true
+            return nextId
         }
     )
 }
