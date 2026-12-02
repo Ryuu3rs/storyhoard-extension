@@ -2,8 +2,10 @@ import "fake-indexeddb/auto"
 import { sourceRegistry } from "@amr/sources"
 import type { CaptureSignals, SiteProfile } from "@amr/source-engine"
 import { beforeEach, describe, expect, it, vi } from "vitest"
+import { fakeBrowser } from "wxt/testing"
 import type { HandlerContext } from "../background/handler-types"
 import { db } from "../database"
+import { _resetProtectedStoreForTests, setProtected } from "../protected-store"
 
 const captureTabSignalsMock = vi.fn()
 vi.mock("../arch-sources", async importOriginal => ({
@@ -42,6 +44,7 @@ const tabs = { get: vi.fn(), query: vi.fn() }
 vi.stubGlobal("browser", {
     permissions,
     tabs,
+    storage: fakeBrowser.storage,
     runtime: { getURL: (p: string) => `chrome-extension://amr-id/${p}` },
     action: {
         setBadgeBackgroundColor: vi.fn().mockResolvedValue(undefined),
@@ -52,6 +55,7 @@ vi.stubGlobal("browser", {
 const { addSourceHandlers } = await import("./add-source")
 const { readerHandlers } = await import("./reader")
 const { beginUserSourcesInit } = await import("../background/user-sources-ready")
+const { getTombstoneMoves, getTombstones } = await import("../account")
 
 const CHAPTER_URL = "https://reader.example/manga/demo-title/chapter-2"
 const PROFILE_ID = "reader.example"
@@ -89,6 +93,8 @@ const follow = () =>
 
 beforeEach(async () => {
     vi.clearAllMocks()
+    fakeBrowser.reset()
+    await _resetProtectedStoreForTests()
     beginUserSourcesInit(async () => undefined)
     injectPanelForTabMock.mockResolvedValue(true)
     sourceRegistry.unregister(PROFILE_ID)
@@ -259,6 +265,18 @@ describe("Adding a detected site from the toolbar popup promotes it to followed"
         expect(await db.manga.get(DETECTED_ID)).toBeUndefined()
         expect(await db.manga.count()).toBe(1)
         expect((await db.manga.get(FOLLOWED_ID))?.lastReadChapterNumber).toBe(9)
+    })
+})
+
+describe("adding a detected site on a device linked to an account", () => {
+    it("parks a removal for the detected row so the next sync does not bring it back as a second source", async () => {
+        await setProtected("account", { token: "weeb_test_token_1234567890", userId: "u1" })
+        await trackDetectedVisit()
+
+        expect((await follow()).ok).toBe(true)
+
+        expect(await getTombstones()).toHaveProperty([DETECTED_ID])
+        expect(await getTombstoneMoves()).toEqual({ [DETECTED_ID]: FOLLOWED_ID })
     })
 })
 

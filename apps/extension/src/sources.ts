@@ -1,6 +1,7 @@
 import type { MangaRecord, SourceLinkRecord } from "@amr/contracts"
 import {
     createBoundedRequestClient,
+    matchesSourceDomain,
     type SourceChallengeError,
     type ResolveMangaInput,
     type SourceContext,
@@ -8,7 +9,8 @@ import {
     type SourceSearchResult
 } from "@amr/source-sdk"
 import { sourceRegistry } from "@amr/sources"
-import type { LibraryManga } from "./database"
+import type { LibraryManga, PromotedIdentity } from "./database"
+import { DETECTED_SOURCE_PREFIX, isDetectedSourceId } from "./detected-site"
 import { diag } from "./diag-log"
 import { SOURCE_ORIGINS, sourceOrigins } from "./permissions"
 import { getSettings } from "./settings"
@@ -20,6 +22,34 @@ export function findSource(url: URL) {
 
 export function getSourceById(sourceId: string) {
     return sourceRegistry.get(sourceId)
+}
+
+// How a followed source names a title from one of its chapter addresses, for moving detected titles under it.
+export function identifyUnder(sourceId: string): PromotedIdentity {
+    return chapterUrl => {
+        try {
+            const parsedChapter = new URL(chapterUrl)
+            const followed = findSource(parsedChapter)
+            return followed?.manifest.id === sourceId
+                ? (followed.parseMangaUrl?.(parsedChapter) ?? undefined)
+                : undefined
+        } catch {
+            return undefined
+        }
+    }
+}
+
+// The source this device follows for a detected site's host, if the user has added that site here.
+export function followedSourceForDetected(detectedSourceId: string): string | undefined {
+    if (!isDetectedSourceId(detectedSourceId)) return undefined
+    const host = detectedSourceId.slice(DETECTED_SOURCE_PREFIX.length)
+    return sourceRegistry
+        .list()
+        .find(
+            adapter =>
+                matchesSourceDomain(host, adapter.manifest.domains) ||
+                matchesSourceDomain(`www.${host}`, adapter.manifest.domains)
+        )?.manifest.id
 }
 
 // The ids of every registered source whose manifest declares the "pages" capability.

@@ -44,23 +44,17 @@ import {
     type DerivedSeedList,
     type HealTarget
 } from "../arch-sources"
+import { recordTombstone } from "../account"
 import { clearAddAvailableBadge } from "../background/capture"
 import { injectPanelForTab } from "../background/panel-injection"
 import { userSourcesReady } from "../background/user-sources-ready"
 import { detectedSourceIdFor } from "../detected-site"
 import { diag } from "../diag-log"
-import {
-    chapterUrlWithoutPage,
-    db,
-    deleteArchProfile,
-    promoteDetectedManga,
-    putArchProfile,
-    type PromotedIdentity
-} from "../database"
+import { chapterUrlWithoutPage, db, deleteArchProfile, promoteDetectedManga, putArchProfile } from "../database"
 import { recordHealAttempt } from "../profile-health"
 import { approveSiteOrigins } from "../site-approvals"
 import { isAddableUrl, validateProfileScope } from "../source-scope"
-import { findSource } from "../sources"
+import { findSource, identifyUnder } from "../sources"
 import type { UpdateMode } from "../update-mode"
 import { fromContentScript, fromExtensionPage, type HandlerMap } from "../background/handler-types"
 import type { SourceLabelInfo } from "../source-labels"
@@ -744,22 +738,21 @@ export async function turnOnSiteFromTab(request: {
 
 // Titles the observe-only panel tracked on this site before it was followed move under the source it now has,
 // so following carries the reading history over instead of starting a second copy. Returns how many moved.
+// A linked account still holds each title under its detected id, so the old id goes out as a removal or the
+// next sync would bring it back as a second source for the same site.
 async function carryDetectedTitlesOver(url: URL, sourceId: string): Promise<number> {
-    const identify: PromotedIdentity = chapterUrl => {
-        try {
-            const parsedChapter = new URL(chapterUrl)
-            const followed = findSource(parsedChapter)
-            return followed?.manifest.id === sourceId
-                ? (followed.parseMangaUrl?.(parsedChapter) ?? undefined)
-                : undefined
-        } catch {
-            return undefined
-        }
-    }
-    return promoteDetectedManga(detectedSourceIdFor(url.hostname), sourceId, identify).catch(error => {
+    const moves: Array<[string, string]> = []
+    const moved = await promoteDetectedManga(
+        detectedSourceIdFor(url.hostname),
+        sourceId,
+        identifyUnder(sourceId),
+        (from, to) => moves.push([from, to])
+    ).catch(error => {
         console.warn("[AMR] Moving detected titles to the followed site failed", error)
         return 0
     })
+    for (const [from, to] of moves) await recordTombstone(from, to).catch(() => undefined)
+    return moved
 }
 
 async function movedChapterOnScreen(sourceId: string, pageUrl: string): Promise<boolean> {

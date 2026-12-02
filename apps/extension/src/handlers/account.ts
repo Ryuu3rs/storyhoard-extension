@@ -10,6 +10,7 @@ import {
     isHttpUrl,
     mergeSyncedManga,
     patchSyncedManga,
+    promoteDetectedManga,
     recordAnalyticsEvent,
     removeSyncedMangaUnlessNewer,
     sanitizeMangaRow,
@@ -42,10 +43,13 @@ import {
     type SyncItem
 } from "../account"
 import { accountAlarmName, configureAccountAlarm } from "../background/alarms"
+import { userSourcesReady } from "../background/user-sources-ready"
+import { isDetectedSourceId } from "../detected-site"
 import { diag } from "../diag-log"
 import { fromExtensionPage, type HandlerMap } from "../background/handler-types"
 import { communityAllowed, getCommunityProfile } from "../community"
 import { publishLive } from "../live"
+import { followedSourceForDetected, identifyUnder } from "../sources"
 import { syncDataAllowed } from "../sync-data-permission"
 import { buildPatch, MERGED_FIELDS, mergePulled, same, type SyncValues } from "../sync-merge"
 import { WORK_SOURCE_ID, isWorkId, workIdOfRowId, workRowUrl } from "../work-identity"
@@ -220,6 +224,12 @@ async function backupBeforePulledDelete(): Promise<void> {
     backedUpThisSync = true
 }
 
+async function followedSiteOf(sourceId: string | null | undefined): Promise<string | undefined> {
+    if (!sourceId || !isDetectedSourceId(sourceId)) return undefined
+    await userSourcesReady()
+    return followedSourceForDetected(sourceId)
+}
+
 async function createFromRemote(item: SyncItem, values: SyncValues): Promise<boolean> {
     // A title added by its Work id alone has no site: its id says which Work it is, so it is rebuilt
     // from that id whatever source the pulled copy names.
@@ -285,8 +295,13 @@ export async function applyRemoteItem(raw: SyncItem): Promise<boolean> {
         // A removal still waiting to reach the server must not be undone by the row it is about to delete.
         const parked = (await getTombstones())[item.clientId]
         if (parked !== undefined && parked >= item.clientUpdatedAt) return false
+        const followed = await followedSiteOf(item.sourceId)
         const created = await createFromRemote(item, values)
-        if (created) {
+        // A title read on a site before it was added comes back under its detected id. On a device that has
+        // added the site it is moved, or merged, under that site as the add would have done here.
+        if (created && followed && item.sourceId) {
+            await promoteDetectedManga(item.sourceId, followed, identifyUnder(followed))
+        } else if (created) {
             await saveSyncShadow({
                 ...values,
                 ...(item.sourceId ? { accountSourceId: item.sourceId } : {})

@@ -1,6 +1,6 @@
 import "fake-indexeddb/auto"
 import { fakeBrowser } from "wxt/testing"
-import { beforeEach, describe, expect, it, vi } from "vitest"
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import type { LibraryManga } from "../database"
 import type { AccountProfile } from "../account"
 import { _resetProtectedStoreForTests, setProtected } from "../protected-store"
@@ -17,6 +17,8 @@ const { getAccountProfile, getTombstones, recordTombstone, clearTombstones, toSy
 const { accountHandlers, runAccountSync, applyRemoteItem } = await import("./account")
 const { importDatabase, libraryChangeSignature, updateManga } = await import("../database")
 const { libraryHandlers } = await import("./library")
+const { sourceRegistry } = await import("@amr/sources")
+const { fakeSiteAdapter } = await import("../fake-sites")
 
 const ctx = { sender: {} as never }
 const TOKEN = "weeb_test_token_1234567890"
@@ -2081,5 +2083,81 @@ describe("a title removed and added again elsewhere", () => {
         })
         await runAccountSync()
         expect((await db.manga.get("rb"))?.lastReadChapterNumber).toBe(3)
+    })
+})
+
+describe("a pulled title from a site this device has added", () => {
+    const SITE = "reader-demo.example"
+    const DETECTED = `detected:${SITE}`
+    const SITE_ROW = `${SITE}:manga:demo-title`
+    const DETECTED_ROW = `${DETECTED}:manga:demo-title`
+    const pulledDetected = {
+        clientId: DETECTED_ROW,
+        title: "Demo Title",
+        normalizedTitle: "demo title",
+        sourceId: DETECTED,
+        sourceMangaId: "demo-title",
+        mangaUrl: `https://${SITE}/manga/demo-title`,
+        lastReadChapterNumber: 7,
+        clientUpdatedAt: 4000
+    }
+    const linkPulling = (items: unknown[]) =>
+        routeFetch({
+            "GET /api/sync/status": () => json(statusBody),
+            "POST /api/sync/v2": init => {
+                const { items: sent } = JSON.parse(init!.body as string) as { items: Array<{ clientId: string }> }
+                return json({ accepted: sent.map(i => i.clientId), rejected: [], invalid: [], serverTime: 5000 })
+            },
+            "GET /api/sync/v2": () => json({ items, nextCursor: null, hasMore: false, serverTime: 5000 })
+        })
+    const sourceIds = async () => [...new Set((await db.manga.toArray()).map(m => m.sourceId))]
+    const addSite = () => sourceRegistry.register(fakeSiteAdapter(SITE, SITE))
+
+    beforeEach(async () => {
+        await Promise.all([db.sourceLinks.clear(), db.chapters.clear(), db.versions.clear(), db.sourcePrefs.clear()])
+    })
+    afterEach(() => sourceRegistry.unregister(SITE))
+
+    it("is filed under the added site on link, not as a second source for the same host", async () => {
+        addSite()
+        linkPulling([pulledDetected])
+
+        await accountHandlers["account:link"]!({ type: "account:link", token: TOKEN }, ctx)
+
+        expect(await sourceIds()).toEqual([SITE])
+        expect(await db.manga.get(DETECTED_ROW)).toBeUndefined()
+        expect(await db.manga.get(SITE_ROW)).toMatchObject({ sourceId: SITE, lastReadChapterNumber: 7 })
+    })
+
+    it("merges into the title the added site already holds, keeping the further read", async () => {
+        addSite()
+        await db.manga.put(
+            manga({
+                id: SITE_ROW,
+                title: "Demo Title",
+                sourceId: SITE,
+                sourceMangaId: "demo-title",
+                sourceUrl: `https://${SITE}/manga/demo-title`,
+                mangaUrl: `https://${SITE}/manga/demo-title`,
+                lastReadChapterNumber: 3,
+                updatedAt: 10
+            })
+        )
+        linkPulling([pulledDetected])
+
+        await accountHandlers["account:link"]!({ type: "account:link", token: TOKEN }, ctx)
+
+        expect(await db.manga.count()).toBe(1)
+        expect(await sourceIds()).toEqual([SITE])
+        expect((await db.manga.get(SITE_ROW))?.lastReadChapterNumber).toBe(7)
+    })
+
+    it("still arrives as a detected title when this device has not added that site", async () => {
+        linkPulling([pulledDetected])
+
+        await accountHandlers["account:link"]!({ type: "account:link", token: TOKEN }, ctx)
+
+        expect(await db.manga.get(DETECTED_ROW)).toMatchObject({ sourceId: DETECTED, lastReadChapterNumber: 7 })
+        expect(await db.manga.get(SITE_ROW)).toBeUndefined()
     })
 })
