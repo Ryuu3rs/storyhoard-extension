@@ -395,9 +395,10 @@ export function injectChapterPrompt(
       .badge .d{width:6px;height:6px;border-radius:999px;background:${T.muted}}
       .badge.enh{color:#c4b5fd}.badge.enh .d{background:#8b5cf6}
       .sp{margin-left:auto;display:flex;align-items:center;gap:6px;color:${T.muted}}
-      .mini{width:22px;height:22px;border-radius:6px;display:grid;place-items:center;border:1px solid ${T.border};
-        color:${T.muted};cursor:pointer;background:none;font-size:14px}
-      .mini:hover{color:${T.text}}
+      .mini{width:32px;height:32px;border-radius:8px;display:grid;place-items:center;border:1px solid ${T.border};
+        color:${T.text};cursor:pointer;background:${T.surface};padding:0}
+      .mini::before{content:"";width:14px;height:3px;border-radius:2px;background:currentColor}
+      .mini:hover{border-color:${T.muted}}
       .title{font-size:15px;font-weight:700;line-height:1.25}
       .chapwrap{margin-top:6px}
       .chapsel{width:100%;background:${T.surface};color:${T.text};border:1px solid ${T.border};border-radius:8px;
@@ -469,7 +470,7 @@ export function injectChapterPrompt(
     const badgeText = document.createTextNode(isFollowed ? "Enhanced" : isDetected ? "Detected" : "Official")
     badge.append(el("span", "d"), badgeText)
     const sp = el("div", "sp")
-    const minBtn = el("button", "mini", "-")
+    const minBtn = el("button", "mini")
     minBtn.setAttribute("aria-label", "Minimize")
     sp.append(minBtn)
     hd.append(brand, badge, sp)
