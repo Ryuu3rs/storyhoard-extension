@@ -384,3 +384,44 @@ describe("fixit:names", () => {
         expect(refreshExternalMangaMetadata).toHaveBeenCalledTimes(41)
     })
 })
+
+describe("fixit:library-sites", () => {
+    it("answers for each site the library's titles use, once, and skips lab samples", async () => {
+        await db.archProfiles.put({
+            id: "reader-demo.net",
+            profile: siteProfile("reader-demo.net", ["https://reader-demo.net/*"]),
+            importedAt: 1,
+            origin: "user"
+        } as never)
+        await db.manga.bulkPut([
+            {
+                ...base,
+                id: "a",
+                title: "A",
+                sourceId: "reader-demo.net",
+                sourceUrl: "https://reader-demo.net/a"
+            },
+            {
+                ...base,
+                id: "b",
+                title: "B",
+                sourceId: "reader-demo.net",
+                sourceUrl: "https://reader-demo.net/b"
+            },
+            {
+                ...base,
+                id: "seed-c",
+                title: "C",
+                sourceId: "sample-demo.example",
+                sourceUrl: "https://sample-demo.example/c",
+                coverUrl: "/sample-covers/c.webp"
+            }
+        ] as never)
+
+        const sites = await fixItHandlers["fixit:library-sites"]!({ type: "fixit:library-sites" } as never, ctx)
+
+        expect(sites).toEqual([
+            { sourceId: "reader-demo.net", canTurnOn: true, origins: ["https://reader-demo.net/*"] }
+        ])
+    })
+})

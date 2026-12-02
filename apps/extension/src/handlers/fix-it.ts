@@ -17,6 +17,7 @@ import { isStillSample } from "../sample-rows"
 import { approveSiteOrigins, holdsChosenAccess } from "../site-approvals"
 import { getSourceById } from "../sources"
 import { resolveSource } from "../source-resolver"
+import type { SiteAccessState } from "../library-site-access"
 import { libraryHandlers } from "./library"
 
 // The handlers behind the update-check fix-it page. Each one acts on a whole group the page shows, so
@@ -88,17 +89,23 @@ function isLegacySiteStub(manga: LibraryManga): boolean {
     )
 }
 
+// For each site: whether the extension still knows it (a stored profile) but lacks access the user chose, so
+// one host grant brings it back, and which patterns that grant needs.
+async function siteAccessStates(sourceIds: Iterable<string>): Promise<SiteAccessState[]> {
+    const sites: SiteAccessState[] = []
+    for (const sourceId of new Set(sourceIds)) {
+        const origins = await rowAccessPatterns(sourceId)
+        const off = origins.length > 0 && (!isProfileSource(sourceId) || !(await holdsChosenAccess(origins)))
+        sites.push({ sourceId, canTurnOn: off, origins })
+    }
+    return sites
+}
+
 export const fixItHandlers: HandlerMap = {
-    // For each site the page lists as not connected: whether the extension still knows the site (a stored
-    // profile), so one host grant brings it back, and which patterns that grant needs. Plus the titles still
-    // named after their address.
+    // The access state of each site the page lists as not connected, plus the titles still named after their
+    // address.
     "fixit:overview": async request => {
-        const sites: Array<{ sourceId: string; canTurnOn: boolean; origins: string[] }> = []
-        for (const sourceId of [...new Set(request.sourceIds)]) {
-            const origins = await rowAccessPatterns(sourceId)
-            const off = origins.length > 0 && (!isProfileSource(sourceId) || !(await holdsChosenAccess(origins)))
-            sites.push({ sourceId, canTurnOn: off, origins })
-        }
+        const sites = await siteAccessStates(request.sourceIds)
         const library = (await db.manga.toArray()).filter(manga => !isStillSample(manga))
         const stubs = library
             .filter(isLegacySiteStub)
@@ -110,6 +117,13 @@ export const fixItHandlers: HandlerMap = {
             .filter(([, failure]) => typeof failure?.message === "string")
             .map(([sourceId, failure]) => ({ sourceId, message: failure.message }))
         return { sites, names, stubs, listTries }
+    },
+
+    // The same answer for every site the library's titles use, so the Library page can ask for the sites a
+    // missed browser prompt left without access.
+    "fixit:library-sites": async () => {
+        const library = (await db.manga.toArray()).filter(manga => !isStillSample(manga))
+        return siteAccessStates(library.map(manga => manga.sourceId).filter(Boolean))
     },
 
     // Called after the page got the host grant: the stored profile registers again and its titles check.

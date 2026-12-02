@@ -413,6 +413,7 @@ export const runtimeRequestSchema = z.discriminatedUnion("type", [
         url: z.string().trim().min(1).max(2048)
     }),
     z.object({ type: z.literal("fixit:overview"), sourceIds: z.array(z.string().min(1).max(200)).max(200) }),
+    z.object({ type: z.literal("fixit:library-sites") }),
     z.object({ type: z.literal("fixit:enable-site"), sourceId: z.string().min(1).max(200) }),
     z.object({ type: z.literal("fixit:find"), mangaIds: z.array(z.string().min(1)).min(1).max(25) }),
     z.object({ type: z.literal("source:find-availability"), sourceId: z.string().min(1).max(200) }),
