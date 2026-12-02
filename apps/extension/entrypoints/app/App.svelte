@@ -23,6 +23,12 @@
     import { labelFromMap, MAX_SOURCE_NAME_LENGTH, type SourceLabelInfo } from "../../src/source-labels"
     import { runSettled } from "../../src/bulk"
     import { allSitesPermission, sourceOrigins, syncOrigins } from "../../src/permissions"
+    import {
+        libraryAccessGap,
+        libraryAccessMessage,
+        type LibraryAccessGap,
+        type SiteAccessState
+    } from "../../src/library-site-access"
     import { migrateLegacyImport } from "../../src/legacy-import"
     import { encryptBackup, decryptBackup } from "../../src/backup-crypto"
     import { getCachedCovers } from "../../src/database"
@@ -3319,11 +3325,67 @@
         followedSiteOrigins = await sendRuntimeMessage<string[]>({ type: "source:host-origins" }).catch(() => [])
     }
 
+    // Sites the library's titles use that hold no access, so the reading panel and update checks skip them.
+    // A missed browser prompt or a sync onto a new device leaves them this way.
+    let libraryAccess = $state<LibraryAccessGap>({ sourceIds: [], origins: [] })
+    let libraryAccessHidden = $state(false)
+    let libraryAccessBusy = $state(false)
+    let libraryAccessNote = $state("")
+    let libraryAccessRun = 0
+    // On the Library page this banner asks for the sites itself, so the general "turn your sites back on"
+    // notice steps aside while it shows.
+    const libraryAccessShown = $derived(
+        activeSection === "Library" && libraryAccess.origins.length > 0 && !libraryAccessHidden
+    )
+    const libraryAccessText = $derived(libraryAccessMessage(libraryAccess.sourceIds.length))
+    const librarySourceKey = $derived([...new Set(library.map(manga => manga.sourceId))].sort().join("\n"))
+
+    async function refreshLibraryAccess() {
+        const run = ++libraryAccessRun
+        const sites = await sendRuntimeMessage<SiteAccessState[]>({ type: "fixit:library-sites" }).catch(
+            () => undefined
+        )
+        if (!sites || run !== libraryAccessRun) return
+        libraryAccess = libraryAccessGap(sites, browser.runtime.getManifest().host_permissions ?? [])
+    }
+
+    $effect(() => {
+        void librarySourceKey
+        void untrack(refreshLibraryAccess)
+    })
+
+    // The request is the first await so the click still counts as the user's gesture in Firefox.
+    async function allowLibraryAccess() {
+        const { sourceIds, origins } = libraryAccess
+        if (origins.length === 0) return
+        const granted = await browser.permissions.request({ origins }).catch(() => false)
+        if (!granted) {
+            libraryAccessNote = "Access wasn't given, so nothing changed."
+            return
+        }
+        libraryAccessNote = ""
+        libraryAccessBusy = true
+        const enabled: string[] = []
+        for (const sourceId of sourceIds) {
+            const result = await sendRuntimeMessage<{ enabled: boolean }>({
+                type: "fixit:enable-site",
+                sourceId
+            }).catch(() => ({ enabled: false }))
+            if (result.enabled) enabled.push(sourceId)
+        }
+        if (enabled.length > 0) {
+            void sendRuntimeMessage({ type: "updates:check", sourceIds: enabled }).catch(() => undefined)
+        }
+        await refreshLibraryAccess()
+        libraryAccessBusy = false
+    }
+
     onMount(() => {
         void refreshAllSites()
         void syncDataAllowed().then(allowed => (syncDataGranted = allowed))
         const onPermissionsChanged = () => {
             void refreshAllSites()
+            void refreshLibraryAccess()
             void syncDataAllowed().then(allowed => (syncDataGranted = allowed))
         }
         browser.permissions.onAdded.addListener(onPermissionsChanged)
@@ -5715,7 +5777,7 @@
                     onclick={() => hideSiteGateNotice(siteGateNotice.map(row => row.origin))}>×</button>
             </div>
         {/if}
-        {#if !onFixUpdates && reconnectTitleCount > 0 && !reconnectNoticeDismissed}
+        {#if !onFixUpdates && reconnectTitleCount > 0 && !reconnectNoticeDismissed && !libraryAccessShown}
             <div class="announce announce-info" role="status" data-reconnect-notice>
                 <div class="announce-body">
                     <strong>Turn your sites back on</strong>
@@ -6757,6 +6819,22 @@
                 {/if}
             {/if}
         {:else if activeSection === "Library"}
+            {#if libraryAccessShown}
+                <div class="update-banner" role="status" data-library-site-access>
+                    <span>{libraryAccessText}</span>
+                    <button
+                        type="button"
+                        class="btn-sm"
+                        disabled={libraryAccessBusy}
+                        onclick={() => void allowLibraryAccess()}>
+                        {libraryAccessBusy ? "Turning on…" : "Allow access"}
+                    </button>
+                    <button type="button" class="btn-outline btn-sm" onclick={() => (libraryAccessHidden = true)}>
+                        Not now
+                    </button>
+                    {#if libraryAccessNote}<span class="update-hint">{libraryAccessNote}</span>{/if}
+                </div>
+            {/if}
             {#if selectMode}
                 <div class="lib-ctxbar" role="group" aria-label="Selected titles">
                     <span class="lib-ctx-n" aria-live="polite">{selectedIds.size} selected</span>

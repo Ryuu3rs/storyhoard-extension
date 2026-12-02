@@ -237,6 +237,7 @@ export const READ_ONLY_TYPES: ReadonlySet<RuntimeRequest["type"]> = new Set<Runt
     "catalog:site-chapters",
     // Fix-it page: which sites can be switched back on, and which titles still carry an address for a name.
     "fixit:overview",
+    "fixit:library-sites",
     "account:unlink",
     "suggestions:get",
     "suggestions:continue",
