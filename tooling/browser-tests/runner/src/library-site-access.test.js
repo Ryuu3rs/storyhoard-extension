@@ -10,7 +10,7 @@ import { chromiumExtension } from "../../src/paths.js"
 // is not there. A headless browser cannot answer the permission prompt, so the held state is a temp copy of
 // the build whose manifest grants the site. The host is made up and every request is answered locally.
 
-const HOST = "reader-demo.net"
+const HOST = "reader-demo.example"
 const SITE_ID = HOST
 const BANNER = "[data-library-site-access]"
 const MESSAGE = "1 site in your library needs access to show the reading panel and check for new chapters."
@@ -105,12 +105,36 @@ test("a library site without access gets one banner asking for it, and Not now p
         await expect(banner).toBeVisible({ timeout: 15_000 })
         await expect(banner).toContainText(MESSAGE)
         await expect(banner.getByRole("button", { name: "Allow access" })).toBeEnabled()
-        expect(await page.evaluate(() => chrome.permissions.contains({ origins: ["https://reader-demo.net/*"] }))).toBe(
-            false
-        )
+        expect(
+            await page.evaluate(() => chrome.permissions.contains({ origins: ["https://reader-demo.example/*"] }))
+        ).toBe(false)
 
         await banner.getByRole("button", { name: "Not now" }).click()
         await expect(banner).toHaveCount(0)
+    } finally {
+        await context.close()
+    }
+})
+
+// Chromium's permissions API cannot clone a Svelte state proxy, so a reactive origins list made Allow access fail
+// before any prompt showed. The stub clones its argument the same way and stands in for the prompt's answer.
+test("Allow access asks for the site with a plain list of origins", async () => {
+    const { context, page } = await openLibrary(chromiumExtension)
+    try {
+        const banner = page.locator(BANNER)
+        await expect(banner).toBeVisible({ timeout: 15_000 })
+        await page.evaluate(() => {
+            globalThis.__requested = []
+            chrome.permissions.request = async request => {
+                globalThis.__requested.push(structuredClone(request))
+                return false
+            }
+        })
+        await banner.getByRole("button", { name: "Allow access" }).click()
+        await expect(banner).toContainText("Access wasn't given, so nothing changed.")
+        expect(await page.evaluate(() => globalThis.__requested)).toEqual([
+            { origins: ["https://reader-demo.example/*"] }
+        ])
     } finally {
         await context.close()
     }
@@ -120,9 +144,9 @@ test("no banner when the library's site already holds access", async () => {
     const extension = buildWithGrant()
     const { context, page } = await openLibrary(extension)
     try {
-        expect(await page.evaluate(() => chrome.permissions.contains({ origins: ["https://reader-demo.net/*"] }))).toBe(
-            true
-        )
+        expect(
+            await page.evaluate(() => chrome.permissions.contains({ origins: ["https://reader-demo.example/*"] }))
+        ).toBe(true)
         await page.waitForTimeout(1500)
         await expect(page.locator(BANNER)).toHaveCount(0)
     } finally {

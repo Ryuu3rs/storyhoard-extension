@@ -3327,7 +3327,8 @@
 
     // Sites the library's titles use that hold no access, so the reading panel and update checks skip them.
     // A missed browser prompt or a sync onto a new device leaves them this way.
-    let libraryAccess = $state<LibraryAccessGap>({ sourceIds: [], origins: [] })
+    // Raw, not a deep proxy: its origins go straight to the permissions API, which cannot clone a proxy.
+    let libraryAccess = $state.raw<LibraryAccessGap>({ sourceIds: [], origins: [] })
     let libraryAccessHidden = $state(false)
     let libraryAccessBusy = $state(false)
     let libraryAccessNote = $state("")
