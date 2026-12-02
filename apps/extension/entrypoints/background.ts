@@ -16,6 +16,7 @@ import { success, failure, type HandlerContext } from "../src/background/handler
 import { clearAddedBadge, ADD_BADGE_ALARM_NAME, repairSiteWideStubs } from "../src/background/capture"
 import { handleTabUpdated, forgetTab } from "../src/background/tab-updated"
 import { onPermissionsAdded } from "../src/background/follow-all"
+import { onSiteGrantAdded } from "../src/background/site-grant"
 import { applyClientIdentityRule } from "../src/background/client-identity"
 import { applyImageRefererRule } from "../src/background/image-referer"
 import { applyCoverCookieRules } from "../src/background/cover-cookies"
@@ -184,6 +185,7 @@ export default defineBackground(() => {
         if (categories.includes("technicalAndInteraction")) void restartUsageWindow()
     })
     browser.permissions.onAdded.addListener(onPermissionsAdded)
+    browser.permissions.onAdded.addListener(onSiteGrantAdded)
 
     // Re-arm alarms on browser startup in case they were cleared (profile wipe,
     // browser crash, edge-case alarm storage corruption). onInstalled only fires

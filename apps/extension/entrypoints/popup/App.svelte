@@ -9,6 +9,7 @@
         shouldOfferFollowAll,
         type FollowAllIntent
     } from "../../src/follow-all-offer"
+    import { SITE_GRANT_INTENT_KEY, type SiteGrantIntent } from "../../src/site-grant-intent"
     import { getCachedCovers, type LibraryManga } from "../../src/database"
     import { hasNewerChapters, neverRead } from "../../src/reading-status"
     import { rowSubtitle } from "../../src/popup-row"
@@ -58,6 +59,35 @@
     // so the click handler can call permissions.request as its very first await: Firefox only honours
     // the request while the click's user gesture is still live.
     let accessHeldBefore = false
+
+    // Desktop Firefox shows the access prompt under this popup, where it cannot be seen. When a prompt will show,
+    // the popup leaves what it was doing for the background, asks, and closes so the prompt is in view. The request
+    // is still the click's first call, so the gesture holds. Firefox for Android shows the prompt over the popup.
+    let promptHiddenByPopup = false
+    if (import.meta.env.FIREFOX) {
+        void browser.runtime
+            .getPlatformInfo()
+            .then(info => (promptHiddenByPopup = info.os !== "android"))
+            .catch(() => undefined)
+    }
+    function askThenClose(request: () => Promise<boolean>): boolean {
+        if (!promptHiddenByPopup) return false
+        void request().catch(() => false)
+        setTimeout(() => window.close(), 100)
+        return true
+    }
+    function handOffSiteGrant(kind: SiteGrantIntent["kind"], origins: string[]): boolean {
+        if (accessHeldBefore || !promptHiddenByPopup || !activeTab.url) return false
+        const intent: SiteGrantIntent = {
+            kind,
+            url: activeTab.url,
+            origins,
+            at: Date.now(),
+            ...(activeTab.id !== undefined ? { tabId: activeTab.id } : {})
+        }
+        void browser.storage.local.set({ [SITE_GRANT_INTENT_KEY]: intent }).catch(() => undefined)
+        return askThenClose(() => browser.permissions.request({ origins }))
+    }
     let activeTab: { id?: number | undefined; url?: string | undefined } = {}
     let message = $state("")
     // A site just added that the app can look through for the rest of the library.
@@ -143,6 +173,7 @@
         findOnSourceId = null
         const origins = $state.snapshot(detected.permissionOrigins)
         const requestedNow = !accessHeldBefore
+        if (handOffSiteGrant("add", origins)) return
         try {
             // First await of the click: resolves true without a prompt when access is already held.
             if (!(await browser.permissions.request({ origins }))) {
@@ -190,6 +221,7 @@
         findOnSourceId = null
         const origins = $state.snapshot(detected.permissionOrigins)
         const requestedNow = !accessHeldBefore
+        if (handOffSiteGrant("turn-on", origins)) return
         try {
             if (!(await browser.permissions.request({ origins }))) {
                 message = "Permission is needed to read this site."
@@ -229,6 +261,7 @@
         if (activeTab.id === undefined) return
         const intent: FollowAllIntent = { tabId: activeTab.id, at: Date.now() }
         void browser.storage.local.set({ [FOLLOW_ALL_INTENT_KEY]: intent }).catch(() => undefined)
+        if (askThenClose(() => browser.permissions.request(allSitesPermission()))) return
         busy = true
         message = ""
         findOnSourceId = null
