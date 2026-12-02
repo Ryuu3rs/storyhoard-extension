@@ -1,21 +1,16 @@
 import assert from "node:assert/strict"
-import { mkdirSync, readFileSync } from "node:fs"
-import { writeFile } from "node:fs/promises"
+import { readFileSync } from "node:fs"
 import path from "node:path"
 import { fileURLToPath } from "node:url"
 import { By, until } from "selenium-webdriver"
 import firefox from "selenium-webdriver/firefox.js"
-import { artifactsDirectory } from "../../src/paths.js"
 import { extensionUuid, grantOrigin, withFirefox } from "./firefox-session.js"
 
 // The Firefox half of popup-follow-all.test.js. First the popup's "Turn on" with Firefox's optional-permission
-// prompt switched off, so the request is answered at once from the click. Then the case the popup cannot see
-// through: Firefox closes the popup while its prompt is open, and the grant arrives with no popup left. That
-// grant goes through ExtensionPermissions, the same store the real prompt writes to. The site is a made-up
+// prompt switched off: the popup asks and closes itself (desktop Firefox draws the prompt under it), and the
+// background finishes the setup. Then a grant that arrives with no popup left, through ExtensionPermissions,
+// the same store the real prompt writes to. The site is a made-up
 // host answered locally, so nothing live is hit.
-
-const SHOTS = process.env.JOURNEY_SHOTS ?? path.join(artifactsDirectory, "journey-shots")
-mkdirSync(SHOTS, { recursive: true })
 
 const HOST = "follow-all.example"
 const CHAPTER_URL = `https://${HOST}/manga/demo-series/chapter-3`
@@ -131,17 +126,11 @@ await withFirefox(
         assert.equal(await offerShown(driver), 1)
         console.log("PASS popup offers to track every reader site on a page with the add badge")
         await (await driver.findElement(buttonNamed("Turn on"))).click()
-        await driver.wait(
-            until.elementLocated(
-                By.xpath('//p[contains(@class, "notice") and starts-with(normalize-space(), "Done.")]')
-            ),
-            30_000
-        )
-        assert.equal(await offerShown(driver), 0)
-        await writeFile(path.join(SHOTS, "firefox-popup-follow-all-done.png"), await driver.takeScreenshot(), "base64")
-        await driver.close()
+        // Desktop Firefox draws its access prompt under the popup, so the popup asks and closes itself, and the
+        // background finishes the setup when the grant lands.
+        await driver.wait(async () => (await driver.getAllWindowHandles()).length === 1, 15_000)
         await driver.switchTo().window(reader)
-        console.log("PASS one click in the popup granted all-sites access and said Done")
+        console.log("PASS one click in the popup asked for all-sites access and closed the popup")
 
         await driver.wait(until.elementLocated(By.css(`${PANEL}[data-amr-mode="followed"]`)), 20_000)
         console.log("PASS the page already open was followed with no reload")
