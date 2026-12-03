@@ -1730,6 +1730,30 @@ describe("library:merge", () => {
         expect(result.notes).toBe("Primary note\n\nLoser note")
     })
 
+    it("keeps a short loser note that only appears inside a longer primary note", async () => {
+        await db.manga.put(libMangaFor(primaryId, { notes: "good book" }))
+        await db.manga.put(libMangaFor(loserId, { notes: "ok" }))
+
+        const result = (await libraryHandlers["library:merge"]!(
+            { type: "library:merge", primaryId, loserIds: [loserId] } as never,
+            ctx
+        )) as LibraryManga
+
+        expect(result.notes).toBe("good book\n\nok")
+    })
+
+    it("does not add a loser's notes again when the primary already holds them", async () => {
+        await db.manga.put(libMangaFor(primaryId, { notes: "first\n\nsecond part\n\nthird" }))
+        await db.manga.put(libMangaFor(loserId, { notes: "second part\n\nthird" }))
+
+        const result = (await libraryHandlers["library:merge"]!(
+            { type: "library:merge", primaryId, loserIds: [loserId] } as never,
+            ctx
+        )) as LibraryManga
+
+        expect(result.notes).toBe("first\n\nsecond part\n\nthird")
+    })
+
     it("carries over the loser's notes when the primary has none", async () => {
         await db.manga.put(libMangaFor(primaryId))
         await db.manga.put(libMangaFor(loserId, { notes: "Loser note" }))

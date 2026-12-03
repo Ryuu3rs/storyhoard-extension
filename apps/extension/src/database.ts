@@ -1415,7 +1415,7 @@ export async function mergeMangaRecords(
                 // otherwise whichever side has notes wins. Notes already held are not repeated: an older copy of
                 // the same title often carries what the primary took from it before.
                 const notes =
-                    merged.notes && loser.notes && !merged.notes.includes(loser.notes)
+                    merged.notes && loser.notes && !`\n\n${merged.notes}\n\n`.includes(`\n\n${loser.notes}\n\n`)
                         ? `${merged.notes}\n\n${loser.notes}`
                         : (merged.notes ?? loser.notes)
                 const rating = merged.rating ?? loser.rating
