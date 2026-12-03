@@ -78,6 +78,66 @@ export function buildPatch(current: SyncItem, shadow: SyncValues, now: number): 
 const isNewerStamp = (mine: number | null | undefined, theirs: number | null | undefined): boolean =>
     typeof mine === "number" && mine > (theirs ?? 0)
 
+// Notes from two copies of a title, written apart. Text the first already holds is not repeated: an older
+// copy often carries what the other took from it before.
+export function joinNotes(first: string, second: string): string {
+    return `\n\n${first}\n\n`.includes(`\n\n${second}\n\n`) ? first : `${first}\n\n${second}`
+}
+
+// Fields a reader sets by hand on a title.
+export const READER_FIELDS = [
+    "readingStatus",
+    "rating",
+    "notes",
+    "onHold",
+    "manualTracking",
+    "nsfw",
+    "pageWidthPct",
+    "readingDirection",
+    "pageFit",
+    "noGapContinuous",
+    "continuousScroll",
+    "readerTheme"
+] as const satisfies ReadonlyArray<MergedField>
+
+// A second copy of a title, pulled under another id, folds into the row here: a site read before it was added
+// comes back under its detected id on a device that has added it. Where both hold a value, the copy changed
+// later keeps it, as the newer row would in a pull, and a value changed here since the account last showed
+// the row stays. Notes are joined instead of replaced when the copy is later, since the two were written
+// apart. Returns the value each field both sides hold should end with; a field only one side holds is left to
+// the merge, which keeps whichever is set.
+export function laterCopyValues(
+    here: SyncValues,
+    shadow: SyncValues | undefined,
+    copy: SyncValues,
+    hereUpdatedAt: number
+): SyncValues {
+    const out: Record<string, unknown> = {}
+    const hereClock = shadow ? (shadow.clientUpdatedAt ?? 0) : hereUpdatedAt
+    const copyLater = (copy.clientUpdatedAt ?? 0) > hereClock
+    for (const field of READER_FIELDS) {
+        const mine = here[field]
+        const theirs = copy[field]
+        if (blank(mine) === null || blank(theirs) === null || same(mine, theirs)) continue
+        if (field === "notes") {
+            out[field] = copyLater ? joinNotes(mine as string, theirs as string) : mine
+            continue
+        }
+        if (field === "readingStatus") {
+            const myStamp = here.readingStatusUpdatedAt ?? 0
+            const theirStamp = copy.readingStatusUpdatedAt ?? 0
+            if (myStamp !== theirStamp) {
+                out[field] = theirStamp > myStamp ? theirs : mine
+                if (theirStamp > myStamp) out["readingStatusUpdatedAt"] = theirStamp
+                continue
+            }
+        }
+        const editedHere = shadow !== undefined && !same(mine, shadow[field])
+        out[field] = copyLater && !editedHere ? theirs : mine
+    }
+    return out as SyncValues
+}
+
 export type PullMerge = {
     // Fields to write locally. null means clear.
     changes: SyncValues

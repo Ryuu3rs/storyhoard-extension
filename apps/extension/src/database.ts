@@ -13,7 +13,7 @@ import { matchReadChapterId } from "./reconcile-match"
 import { isDistinctiveName } from "./search-view"
 import { isStillSample } from "./sample-rows"
 import { sanitizeSourceName, type SourcePref } from "./source-labels"
-import type { SyncValues } from "./sync-merge"
+import { joinNotes, laterCopyValues, type SyncValues } from "./sync-merge"
 import {
     envelopeStructureSchema,
     historyEventSchema,
@@ -1227,7 +1227,8 @@ async function promoteOne(
             db.downloads,
             db.pageBookmarks,
             db.covers,
-            db.versions
+            db.versions,
+            db.syncShadow
         ],
         async () => {
             // Read again inside the transaction: the title may have been removed, or written to, since the
@@ -1252,7 +1253,17 @@ async function promoteOne(
             // later can briefly mint a second `:chapter:` row under the new slug until the visit/list fold runs.
             // Acceptable and self-healing, so it is not reconciled here.
             const nextId = `${toSourceId}:manga:${sourceMangaId}`
-            if (await db.manga.get(nextId)) {
+            const here = await db.manga.get(nextId)
+            if (here) {
+                // A copy pulled from the account keeps a value it changed later than the title here did.
+                const later = fromSync
+                    ? laterCopyValues(
+                          here as unknown as SyncValues,
+                          await db.syncShadow.get(nextId),
+                          { ...row, clientUpdatedAt: row.updatedAt } as unknown as SyncValues,
+                          here.updatedAt
+                      )
+                    : {}
                 // The detected site and the followed one are the same site with the same numbering, so a
                 // title the followed source already has takes what the detected copy read further, and the
                 // chapters and progress it holds are carried over rather than dropped with the old row.
@@ -1263,7 +1274,7 @@ async function promoteOne(
                     await db.chapters.update(chapter.id, { mangaId: nextId, sourceId: toSourceId })
                 }
                 await mergeMangaRecords(nextId, [row.id], { sameSite: true })
-                await db.manga.update(nextId, { listBaselinePending: true })
+                await db.manga.update(nextId, { ...(later as Partial<LibraryManga>), listBaselinePending: true })
                 return nextId
             }
             const now = Date.now()
@@ -1410,14 +1421,10 @@ export async function mergeMangaRecords(
                 const mergedLastReadAt = maxDefined(merged.lastReadAt, loser.lastReadAt)
                 const mergedCategories = [...new Set([...(merged.categories ?? []), ...(loser.categories ?? [])])]
                 const categories = mergedCategories.length > 0 ? mergedCategories : undefined
-                // Notes: if both sides have non-empty notes, concatenate them (never
-                // silently drop one side's notes just because the other also had some);
-                // otherwise whichever side has notes wins. Notes already held are not repeated: an older copy of
-                // the same title often carries what the primary took from it before.
+                // Notes: if both sides have non-empty notes, join them (never silently drop one side's notes just
+                // because the other also had some); otherwise whichever side has notes wins.
                 const notes =
-                    merged.notes && loser.notes && !`\n\n${merged.notes}\n\n`.includes(`\n\n${loser.notes}\n\n`)
-                        ? `${merged.notes}\n\n${loser.notes}`
-                        : (merged.notes ?? loser.notes)
+                    merged.notes && loser.notes ? joinNotes(merged.notes, loser.notes) : (merged.notes ?? loser.notes)
                 const rating = merged.rating ?? loser.rating
                 const nsfw = merged.nsfw ?? loser.nsfw
                 const manualTracking = merged.manualTracking ?? loser.manualTracking
