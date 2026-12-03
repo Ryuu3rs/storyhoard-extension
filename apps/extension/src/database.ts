@@ -1142,11 +1142,16 @@ export async function moveMangaToNewAddress(
 // under the id the followed source's own captures will use, which can differ from the detected slug.
 export type PromotedIdentity = (chapterUrl: string) => { sourceMangaId: string; mangaUrl: string } | undefined
 
+// A copy pulled from the account is an old duplicate, not reading done here: it keeps the account's clock so a
+// newer copy of the same title on the account still wins, and it carries over only how far it was read.
+export type PromoteOptions = { fromSync?: boolean }
+
 export async function promoteDetectedManga(
     fromSourceId: string,
     toSourceId: string,
     identify?: PromotedIdentity,
-    onMoved?: (fromId: string, toId: string) => void
+    onMoved?: (fromId: string, toId: string) => void,
+    options: PromoteOptions = {}
 ): Promise<number> {
     return holdPromotion(fromSourceId, async () => {
         let moved = 0
@@ -1159,7 +1164,7 @@ export async function promoteDetectedManga(
             if (rows.length === 0) break
             for (const row of rows) {
                 seen.add(row.id)
-                const toId = await promoteOne(row.id, toSourceId, identify)
+                const toId = await promoteOne(row.id, toSourceId, identify, options)
                 if (toId === undefined) continue
                 moved += 1
                 onMoved?.(row.id, toId)
@@ -1205,7 +1210,12 @@ async function retireEmptiedSource(fromSourceId: string, toSourceId: string): Pr
     })
 }
 
-async function promoteOne(rowId: string, toSourceId: string, identify?: PromotedIdentity): Promise<string | undefined> {
+async function promoteOne(
+    rowId: string,
+    toSourceId: string,
+    identify: PromotedIdentity | undefined,
+    { fromSync = false }: PromoteOptions
+): Promise<string | undefined> {
     return db.transaction(
         "rw",
         [
@@ -1252,7 +1262,7 @@ async function promoteOne(rowId: string, toSourceId: string, identify?: Promoted
                     if (findCanonicalChapter(chapter, kept)) continue
                     await db.chapters.update(chapter.id, { mangaId: nextId, sourceId: toSourceId })
                 }
-                await mergeMangaRecords(nextId, [row.id], { sameSite: true })
+                await mergeMangaRecords(nextId, [row.id], { sameSite: true, progressOnly: fromSync })
                 await db.manga.update(nextId, { listBaselinePending: true })
                 return nextId
             }
@@ -1266,7 +1276,7 @@ async function promoteOne(rowId: string, toSourceId: string, identify?: Promoted
                 sourceMangaId,
                 ...(mangaUrl !== undefined ? { mangaUrl } : {}),
                 listBaselinePending: true,
-                updatedAt: now
+                updatedAt: fromSync ? row.updatedAt : now
             })
             await db.sourceLinks.delete(row.id)
             await db.sourceLinks.put({
@@ -1308,7 +1318,7 @@ async function promoteOne(rowId: string, toSourceId: string, identify?: Promoted
 export async function mergeMangaRecords(
     primaryId: string,
     loserIds: string[],
-    options: { sameSite?: boolean } = {}
+    options: { sameSite?: boolean; progressOnly?: boolean } = {}
 ): Promise<LibraryManga> {
     return db.transaction(
         "rw",
@@ -1439,25 +1449,31 @@ export async function mergeMangaRecords(
                         : clearLastReadId
                           ? { lastReadChapterId: undefined }
                           : {}),
-                    ...(mergedLastReadAt !== undefined ? { lastReadAt: mergedLastReadAt } : {}),
-                    ...(categories !== undefined ? { categories } : {}),
-                    ...(notes !== undefined ? { notes } : {}),
-                    ...(rating !== undefined ? { rating } : {}),
-                    ...(nsfw !== undefined ? { nsfw } : {}),
-                    ...(manualTracking !== undefined ? { manualTracking } : {}),
-                    ...(onHold !== undefined ? { onHold } : {}),
-                    ...(readingStatus !== undefined ? { readingStatus } : {}),
-                    ...(readingDirection !== undefined ? { readingDirection } : {}),
-                    ...(pageFit !== undefined ? { pageFit } : {}),
-                    ...(pageWidthPct !== undefined ? { pageWidthPct } : {}),
-                    ...(noGapContinuous !== undefined ? { noGapContinuous } : {}),
-                    ...(continuousScroll !== undefined ? { continuousScroll } : {}),
-                    ...(readerTheme !== undefined ? { readerTheme } : {}),
-                    ...(anilistId !== undefined ? { anilistId } : {}),
-                    ...(genres !== undefined ? { genres } : {}),
-                    ...(metadataUpdatedAt !== undefined ? { metadataUpdatedAt } : {}),
-                    ...(workId !== undefined ? { workId } : {})
+                    ...(mergedLastReadAt !== undefined ? { lastReadAt: mergedLastReadAt } : {})
                 }
+                // `progressOnly`: the loser is an outdated copy, so the primary's own notes, rating and settings
+                // stand as they are, even where the primary left one empty.
+                if (!options.progressOnly)
+                    merged = {
+                        ...merged,
+                        ...(categories !== undefined ? { categories } : {}),
+                        ...(notes !== undefined ? { notes } : {}),
+                        ...(rating !== undefined ? { rating } : {}),
+                        ...(nsfw !== undefined ? { nsfw } : {}),
+                        ...(manualTracking !== undefined ? { manualTracking } : {}),
+                        ...(onHold !== undefined ? { onHold } : {}),
+                        ...(readingStatus !== undefined ? { readingStatus } : {}),
+                        ...(readingDirection !== undefined ? { readingDirection } : {}),
+                        ...(pageFit !== undefined ? { pageFit } : {}),
+                        ...(pageWidthPct !== undefined ? { pageWidthPct } : {}),
+                        ...(noGapContinuous !== undefined ? { noGapContinuous } : {}),
+                        ...(continuousScroll !== undefined ? { continuousScroll } : {}),
+                        ...(readerTheme !== undefined ? { readerTheme } : {}),
+                        ...(anilistId !== undefined ? { anilistId } : {}),
+                        ...(genres !== undefined ? { genres } : {}),
+                        ...(metadataUpdatedAt !== undefined ? { metadataUpdatedAt } : {}),
+                        ...(workId !== undefined ? { workId } : {})
+                    }
 
                 // A same-source copy numbers its chapters like the primary: carry each chapter's read mark and
                 // history onto the primary's matching chapter, and keep the copy's chapters the primary does not

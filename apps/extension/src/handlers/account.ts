@@ -304,8 +304,12 @@ export async function applyRemoteItem(raw: SyncItem): Promise<boolean> {
             // The account keeps the detected copy until told it moved; without that, a device that has not added
             // the site pulls both.
             const moves: Array<[string, string]> = []
-            await promoteDetectedManga(item.sourceId, followed, identifyUnder(followed), (from, to) =>
-                moves.push([from, to])
+            await promoteDetectedManga(
+                item.sourceId,
+                followed,
+                identifyUnder(followed),
+                (from, to) => moves.push([from, to]),
+                { fromSync: true }
             )
             for (const [from, to] of moves) await recordTombstone(from, to).catch(() => undefined)
         } else if (created) {
