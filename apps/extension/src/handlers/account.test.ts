@@ -2233,6 +2233,31 @@ describe("a pulled title from a site this device has added", () => {
         })
     })
 
+    it("keeps a newer rating and notes from the detected copy when merging into an older copy here", async () => {
+        addSite()
+        await db.manga.put(
+            manga({
+                id: SITE_ROW,
+                title: "Demo Title",
+                sourceId: SITE,
+                sourceMangaId: "demo-title",
+                sourceUrl: `https://${SITE}/manga/demo-title`,
+                mangaUrl: `https://${SITE}/manga/demo-title`,
+                lastReadChapterNumber: 3,
+                updatedAt: 10
+            })
+        )
+        linkPulling([{ ...pulledDetected, notes: "read on the other device", rating: 5 }])
+
+        await accountHandlers["account:link"]!({ type: "account:link", token: TOKEN }, ctx)
+
+        expect(await db.manga.get(SITE_ROW)).toMatchObject({
+            notes: "read on the other device",
+            rating: 5,
+            lastReadChapterNumber: 7
+        })
+    })
+
     it("still arrives as a detected title when this device has not added that site", async () => {
         linkPulling([pulledDetected])
 

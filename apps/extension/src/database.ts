@@ -1142,8 +1142,8 @@ export async function moveMangaToNewAddress(
 // under the id the followed source's own captures will use, which can differ from the detected slug.
 export type PromotedIdentity = (chapterUrl: string) => { sourceMangaId: string; mangaUrl: string } | undefined
 
-// A copy pulled from the account is an old duplicate, not reading done here: it keeps the account's clock so a
-// newer copy of the same title on the account still wins, and it carries over only how far it was read.
+// A copy pulled from the account keeps the account's clock, so a newer copy of the same title on the account
+// still wins. Merged into a copy already here that is at least as new, it carries over only how far it was read.
 export type PromoteOptions = { fromSync?: boolean }
 
 export async function promoteDetectedManga(
@@ -1252,7 +1252,8 @@ async function promoteOne(
             // later can briefly mint a second `:chapter:` row under the new slug until the visit/list fold runs.
             // Acceptable and self-healing, so it is not reconciled here.
             const nextId = `${toSourceId}:manga:${sourceMangaId}`
-            if (await db.manga.get(nextId)) {
+            const existing = await db.manga.get(nextId)
+            if (existing) {
                 // The detected site and the followed one are the same site with the same numbering, so a
                 // title the followed source already has takes what the detected copy read further, and the
                 // chapters and progress it holds are carried over rather than dropped with the old row.
@@ -1262,7 +1263,10 @@ async function promoteOne(
                     if (findCanonicalChapter(chapter, kept)) continue
                     await db.chapters.update(chapter.id, { mangaId: nextId, sourceId: toSourceId })
                 }
-                await mergeMangaRecords(nextId, [row.id], { sameSite: true, progressOnly: fromSync })
+                await mergeMangaRecords(nextId, [row.id], {
+                    sameSite: true,
+                    progressOnly: fromSync && row.updatedAt <= existing.updatedAt
+                })
                 await db.manga.update(nextId, { listBaselinePending: true })
                 return nextId
             }
