@@ -41,7 +41,7 @@ jobs:
               env:
                   TITLE: ${{ github.event.pull_request.title }}
               run: |
-                  pattern="(add|adds|added|adding|follow|follows|followed|following) (a |an |the |your |this |new |more )*sites?\b|sites? (the |a )?users? (has |have )?(already )?(added|followed)|library's sites"
+                  pattern="(add|adds|added|adding|follow|follows|followed|following)( +[a-z]+){0,2} +(web)?sites?([^a-z'-]|$)|sites? (the |a )?users? (has |have )?(already )?(added|followed)|library's sites"
                   if printf '%s' "$TITLE" | grep -Eiq "$pattern"; then
                     echo "::error::This title becomes a public changelog line. Describe the change without mentioning adding or following sites."
                     exit 1
