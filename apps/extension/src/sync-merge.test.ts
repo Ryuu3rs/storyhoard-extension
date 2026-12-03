@@ -1,6 +1,67 @@
 import { describe, expect, it } from "vitest"
 import type { SyncItem } from "./account"
-import { buildPatch, dirtyFields, mergePulled } from "./sync-merge"
+import { buildPatch, dirtyFields, joinNotes, laterCopyValues, mergePulled } from "./sync-merge"
+
+describe("laterCopyValues", () => {
+    const here = { rating: 2, notes: "mine", nsfw: false, readingStatus: "reading" as const }
+    const shadow = { ...here, clientUpdatedAt: 1000 }
+
+    it("takes the copy's values when it changed after the account last showed the title here", () => {
+        const copy = { rating: 5, notes: "theirs", nsfw: true, clientUpdatedAt: 2000 }
+        expect(laterCopyValues(here, shadow, copy, 9000)).toEqual({ rating: 5, nsfw: true })
+    })
+
+    it("keeps the values here when the copy is older, and leaves notes to the merge either way", () => {
+        const copy = { rating: 5, notes: "theirs", clientUpdatedAt: 500 }
+        expect(laterCopyValues(here, shadow, copy, 9000)).toEqual({ rating: 2 })
+    })
+
+    it("keeps a value changed here since the last sync", () => {
+        const copy = { rating: 5, clientUpdatedAt: 2000 }
+        expect(laterCopyValues({ ...here, rating: 4 }, shadow, copy, 9000)).toEqual({ rating: 4 })
+    })
+
+    it("keeps a clear made here since the last sync instead of filling it from the copy", () => {
+        const copy = { rating: 5, nsfw: true, clientUpdatedAt: 2000 }
+        const cleared = { notes: "mine", readingStatus: "reading" as const }
+        expect(laterCopyValues(cleared, shadow, copy, 9000)).toStrictEqual({ rating: undefined, nsfw: undefined })
+        expect(laterCopyValues({}, undefined, copy, 0)).toEqual({})
+    })
+
+    it("keeps a reading status cleared here after the copy set its own", () => {
+        const copy = { readingStatus: "completed" as const, readingStatusUpdatedAt: 2500, clientUpdatedAt: 4000 }
+        expect(laterCopyValues({ readingStatusUpdatedAt: 3000 }, shadow, copy, 9000)).toStrictEqual({
+            readingStatus: undefined
+        })
+    })
+
+    it("compares the row clock here when there is no shadow", () => {
+        const copy = { rating: 5, clientUpdatedAt: 2000 }
+        expect(laterCopyValues(here, undefined, copy, 1500)).toEqual({ rating: 5 })
+        expect(laterCopyValues(here, undefined, copy, 2500)).toEqual({ rating: 2 })
+    })
+
+    it("decides reading status by its own clock", () => {
+        const stamped = { ...here, readingStatusUpdatedAt: 3000 }
+        const copy = { readingStatus: "completed" as const, readingStatusUpdatedAt: 2500, clientUpdatedAt: 4000 }
+        expect(laterCopyValues(stamped, shadow, copy, 9000)).toEqual({ readingStatus: "reading" })
+        expect(laterCopyValues(stamped, shadow, { ...copy, readingStatusUpdatedAt: 3500 }, 9000)).toEqual({
+            readingStatus: "completed",
+            readingStatusUpdatedAt: 3500
+        })
+    })
+
+    it("leaves a field only the title here holds to the merge", () => {
+        expect(laterCopyValues({ rating: 2 }, undefined, { notes: "theirs", clientUpdatedAt: 5000 }, 0)).toEqual({})
+    })
+})
+
+describe("joinNotes", () => {
+    it("does not repeat a note already held, but keeps one that only appears inside a longer note", () => {
+        expect(joinNotes("a\n\nb", "b")).toBe("a\n\nb")
+        expect(joinNotes("good book", "ok")).toBe("good book\n\nok")
+    })
+})
 
 const base: SyncItem = {
     clientId: "a",

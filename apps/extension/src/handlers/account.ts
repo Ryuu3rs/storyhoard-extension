@@ -231,6 +231,45 @@ async function followedSiteOf(sourceId: string | null | undefined): Promise<stri
     return followedSourceForDetected(sourceId)
 }
 
+// Detected copies pulled this run that belong under a site added here, by detected source. They move once the
+// whole pull is in, so the site's own copy from the account is merged first and the move can tell which copy
+// changed later. Outside a sync run this is undefined and a copy moves as it arrives.
+let pendingPromotions: Map<string, string> | undefined
+
+async function promotePulled(detectedSourceId: string, followed: string): Promise<boolean> {
+    // The account keeps the detected copy until told it moved; without that, a device that has not added the
+    // site pulls both.
+    const moves: Array<[string, string]> = []
+    await promoteDetectedManga(
+        detectedSourceId,
+        followed,
+        identifyUnder(followed),
+        (from, to) => moves.push([from, to]),
+        { fromSync: true, removedHere: await getTombstones() }
+    )
+    for (const [from, to] of moves) await recordTombstone(from, to).catch(() => undefined)
+    return moves.length > 0
+}
+
+// Moves the copies a pull queued. Runs even when the pull failed partway, so a copy already pulled is not left
+// as a second source for its site, and one failing move does not hold back the rest.
+async function promoteQueued(queued: Map<string, string>): Promise<boolean> {
+    let changed = false
+    for (const [detectedSourceId, followed] of queued) {
+        try {
+            // The site may have been removed while the pull ran.
+            if ((await followedSiteOf(detectedSourceId)) !== followed) continue
+            changed = (await promotePulled(detectedSourceId, followed)) || changed
+        } catch (error) {
+            diag.warn("account-sync", "could not move a pulled copy under its site", {
+                sourceId: detectedSourceId,
+                error: String(error)
+            })
+        }
+    }
+    return changed
+}
+
 async function createFromRemote(item: SyncItem, values: SyncValues): Promise<boolean> {
     // A title added by its Work id alone has no site: its id says which Work it is, so it is rebuilt
     // from that id whatever source the pulled copy names.
@@ -259,7 +298,9 @@ async function createFromRemote(item: SyncItem, values: SyncValues): Promise<boo
                 ...(workId ? { workId } : {}),
                 id: item.clientId,
                 authors: [],
-                addedAt: Date.now(),
+                // Not added here: a removal the account answers a push with must still win over a copy that
+                // only arrived after it, so the title counts as added no later than the account last changed it.
+                addedAt: Math.min(Date.now(), item.clientUpdatedAt),
                 updatedAt: item.clientUpdatedAt
             })
         )
@@ -301,17 +342,8 @@ export async function applyRemoteItem(raw: SyncItem): Promise<boolean> {
         // A title read on a site before it was added comes back under its detected id. On a device that has
         // added the site it is moved, or merged, under that site as the add would have done here.
         if (created && followed && item.sourceId) {
-            // The account keeps the detected copy until told it moved; without that, a device that has not added
-            // the site pulls both.
-            const moves: Array<[string, string]> = []
-            await promoteDetectedManga(
-                item.sourceId,
-                followed,
-                identifyUnder(followed),
-                (from, to) => moves.push([from, to]),
-                { fromSync: true }
-            )
-            for (const [from, to] of moves) await recordTombstone(from, to).catch(() => undefined)
+            if (pendingPromotions) pendingPromotions.set(item.sourceId, followed)
+            else await promotePulled(item.sourceId, followed)
         } else if (created) {
             await saveSyncShadow({
                 ...values,
@@ -319,6 +351,11 @@ export async function applyRemoteItem(raw: SyncItem): Promise<boolean> {
             } as SyncShadow)
         }
         return created
+    }
+    // A copy a run left under its detected id, because it stopped before the move, moves with this one.
+    if (pendingPromotions && item.sourceId) {
+        const followed = await followedSiteOf(item.sourceId)
+        if (followed) pendingPromotions.set(item.sourceId, followed)
     }
     // Removed and added again here before a sync: the account's copy is of the old title, which the re-add
     // replaces, so it must not be merged into the new one.
@@ -521,20 +558,30 @@ async function syncOnce(start: AccountProfile, token: string): Promise<AccountPr
         // the loop; the saved cursor lets the next run carry on.
         let cursor = profile.pullCursor
         let serverTime: number | undefined
-        for (let pages = 1; ; pages++) {
-            const page = await apiPull(token, cursor)
-            const items: unknown[] = Array.isArray(page?.items) ? page.items : []
-            for (const item of items) libraryChanged = (await applyRemoteItem(item as SyncItem)) || libraryChanged
-            const next = typeof page?.nextCursor === "string" && page.nextCursor ? page.nextCursor : undefined
-            const advanced = next !== undefined && next !== cursor
-            if (next) cursor = next
-            serverTime = clampTimestamp(page?.serverTime) ?? serverTime
-            if (page?.hasMore !== true) break
-            if (!advanced || pages >= MAX_PULL_PAGES) {
-                diag.warn("account-sync", "stopped paging early", { advanced, pages })
-                break
+        const queued = new Map<string, string>()
+        pendingPromotions = queued
+        try {
+            for (let pages = 1; ; pages++) {
+                const page = await apiPull(token, cursor)
+                const items: unknown[] = Array.isArray(page?.items) ? page.items : []
+                for (const item of items) libraryChanged = (await applyRemoteItem(item as SyncItem)) || libraryChanged
+                const next = typeof page?.nextCursor === "string" && page.nextCursor ? page.nextCursor : undefined
+                const advanced = next !== undefined && next !== cursor
+                if (next) cursor = next
+                serverTime = clampTimestamp(page?.serverTime) ?? serverTime
+                if (page?.hasMore !== true) break
+                if (!advanced || pages >= MAX_PULL_PAGES) {
+                    diag.warn("account-sync", "stopped paging early", { advanced, pages })
+                    break
+                }
             }
+        } catch (error) {
+            pendingPromotions = undefined
+            await promoteQueued(queued)
+            throw error
         }
+        pendingPromotions = undefined
+        libraryChanged = (await promoteQueued(queued)) || libraryChanged
         // The pulled rows are already merged and their shadows saved, so a push failing below doesn't send
         // this run back over them.
         if (cursor && (await getAccountProfile()).token === token) await updateAccountProfile({ pullCursor: cursor })

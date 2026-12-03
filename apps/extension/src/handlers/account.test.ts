@@ -2205,15 +2205,17 @@ describe("a pulled title from a site this device has added", () => {
             return pushed
         }
 
-        it("keeps the account's newer edits when the older detected copy is pulled first", async () => {
+        it("keeps the account's newer edits, and the older copy's notes, when the older copy is pulled first", async () => {
             addSite()
             const pushed = syncPulling([[staleDetected, pulledFollowed]])
 
             await accountHandlers["account:link"]!({ type: "account:link", token: TOKEN }, ctx)
             await runAccountSync()
 
+            // The older copy is removed from the account once it folds in, so its notes are kept here, after the
+            // newer ones, rather than lost on every device.
             expect(await db.manga.get(SITE_ROW)).toMatchObject({
-                notes: "new note",
+                notes: "new note\n\nold note",
                 rating: 5,
                 lastReadChapterNumber: 9
             })
@@ -2231,6 +2233,166 @@ describe("a pulled title from a site this device has added", () => {
             expect(await db.manga.get(SITE_ROW)).toMatchObject({ notes: "old note\n\nnew note", rating: 5 })
             expect(pushed.filter(i => i.clientId === SITE_ROW && "notes" in i)).toEqual([])
         })
+
+        const laterDetected = { ...pulledDetected, notes: "later note", rating: 3, clientUpdatedAt: 4800 }
+
+        it("takes the detected copy's edits made after the added site's copy, and sends them on", async () => {
+            addSite()
+            const pushed = syncPulling([[pulledFollowed, laterDetected]])
+
+            await accountHandlers["account:link"]!({ type: "account:link", token: TOKEN }, ctx)
+            await runAccountSync()
+
+            expect(await db.manga.get(SITE_ROW)).toMatchObject({
+                notes: "new note\n\nlater note",
+                rating: 3,
+                lastReadChapterNumber: 9
+            })
+            expect(pushed.filter(i => i.clientId === SITE_ROW && i.rating === 3)).not.toEqual([])
+        })
+
+        it("keeps the detected copy's later notes when the added site's copy is pulled after it", async () => {
+            addSite()
+            await db.manga.put(
+                manga({
+                    id: SITE_ROW,
+                    title: "Demo Title",
+                    sourceId: SITE,
+                    sourceMangaId: "demo-title",
+                    sourceUrl: `https://${SITE}/manga/demo-title`,
+                    mangaUrl: `https://${SITE}/manga/demo-title`,
+                    updatedAt: 10
+                })
+            )
+            syncPulling([[laterDetected, pulledFollowed]])
+
+            await accountHandlers["account:link"]!({ type: "account:link", token: TOKEN }, ctx)
+
+            expect(await db.manga.get(SITE_ROW)).toMatchObject({ notes: "new note\n\nlater note", rating: 3 })
+        })
+
+        it("keeps a rating changed here since the last sync over a later detected copy", async () => {
+            addSite()
+            const pushed = syncPulling([[pulledFollowed], [laterDetected]])
+            await accountHandlers["account:link"]!({ type: "account:link", token: TOKEN }, ctx)
+            await db.manga.update(SITE_ROW, { rating: 4 })
+
+            await runAccountSync()
+
+            expect((await db.manga.get(SITE_ROW))?.rating).toBe(4)
+            expect(pushed.filter(i => i.clientId === SITE_ROW && i.rating === 3)).toEqual([])
+        })
+
+        it("keeps a rating cleared here since the last sync instead of taking a later detected copy's", async () => {
+            addSite()
+            const pushed = syncPulling([[pulledFollowed], [laterDetected]])
+            await accountHandlers["account:link"]!({ type: "account:link", token: TOKEN }, ctx)
+            await db.manga.update(SITE_ROW, { rating: undefined })
+
+            await runAccountSync()
+
+            expect((await db.manga.get(SITE_ROW))?.rating).toBeUndefined()
+            expect(pushed.filter(i => i.clientId === SITE_ROW && i.rating === 3)).toEqual([])
+        })
+    })
+
+    it("does not bring back a title removed on the account when an older detected copy arrives after", async () => {
+        addSite()
+        await db.manga.put(
+            manga({
+                id: SITE_ROW,
+                title: "Demo Title",
+                sourceId: SITE,
+                sourceMangaId: "demo-title",
+                sourceUrl: `https://${SITE}/manga/demo-title`,
+                mangaUrl: `https://${SITE}/manga/demo-title`,
+                addedAt: 10,
+                updatedAt: 10
+            })
+        )
+        const removal = {
+            clientId: SITE_ROW,
+            title: SITE_ROW,
+            normalizedTitle: SITE_ROW,
+            deleted: true,
+            clientUpdatedAt: 5000
+        }
+        const pushed: Array<Record<string, unknown>> = []
+        routeFetch({
+            "GET /api/sync/status": () => json(statusBody),
+            "POST /api/sync/v2": init => {
+                const { items: sent } = JSON.parse(init!.body as string) as { items: typeof pushed }
+                pushed.push(...sent)
+                const live = sent.filter(i => i.clientId === SITE_ROW && !i.deleted)
+                return json({
+                    accepted: sent.filter(i => !live.includes(i)).map(i => i.clientId as string),
+                    rejected: live.map(i => ({ clientId: i.clientId, reason: "deleted", server: removal })),
+                    invalid: [],
+                    serverTime: 6000
+                })
+            },
+            "GET /api/sync/v2": () =>
+                json({ items: [removal, pulledDetected], nextCursor: null, hasMore: false, serverTime: 6000 })
+        })
+
+        await accountHandlers["account:link"]!({ type: "account:link", token: TOKEN }, ctx)
+
+        expect(await db.manga.get(SITE_ROW)).toBeUndefined()
+        expect(await db.manga.get(DETECTED_ROW)).toBeUndefined()
+        expect(pushed.filter(i => i.clientId === SITE_ROW && i.deleted === false)).toEqual([])
+        expect(pushed.find(i => i.clientId === DETECTED_ROW)).toMatchObject({ deleted: true })
+    })
+
+    it("does not bring back a title removed here when an older detected copy is pulled before the removal goes", async () => {
+        addSite()
+        const pushed = (() => {
+            const sent: Array<Record<string, unknown>> = []
+            routeFetch({
+                "GET /api/sync/status": () => json(statusBody),
+                "POST /api/sync/v2": init => {
+                    const { items } = JSON.parse(init!.body as string) as { items: typeof sent }
+                    sent.push(...items)
+                    return json({ accepted: items.map(i => i.clientId as string), rejected: [], invalid: [] })
+                },
+                "GET /api/sync/v2": () =>
+                    json({ items: [pulledDetected], nextCursor: null, hasMore: false, serverTime: 6000 })
+            })
+            return sent
+        })()
+        await accountHandlers["account:link"]!({ type: "account:link", token: TOKEN }, ctx).catch(() => undefined)
+        await db.manga.clear()
+        await db.syncShadow.clear()
+        await recordTombstone(SITE_ROW)
+        pushed.length = 0
+
+        await runAccountSync()
+
+        expect(await db.manga.get(SITE_ROW)).toBeUndefined()
+        expect(await db.manga.get(DETECTED_ROW)).toBeUndefined()
+        expect(pushed.find(i => i.clientId === SITE_ROW)).toMatchObject({ deleted: true })
+        expect(pushed.filter(i => i.clientId === SITE_ROW && !i.deleted)).toEqual([])
+    })
+
+    it("still files a pulled copy under its site when the pull fails on a later page", async () => {
+        addSite()
+        let gets = 0
+        routeFetch({
+            "GET /api/sync/status": () => json(statusBody),
+            "POST /api/sync/v2": init => {
+                const { items } = JSON.parse(init!.body as string) as { items: Array<{ clientId: string }> }
+                return json({ accepted: items.map(i => i.clientId), rejected: [], invalid: [] })
+            },
+            "GET /api/sync/v2": () =>
+                gets++ === 0
+                    ? json({ items: [pulledDetected], nextCursor: "page-2", hasMore: true, serverTime: 5000 })
+                    : new Response("down", { status: 503 })
+        })
+
+        await accountHandlers["account:link"]!({ type: "account:link", token: TOKEN }, ctx).catch(() => undefined)
+
+        expect(gets).toBe(2)
+        expect(await sourceIds()).toEqual([SITE])
+        expect(await db.manga.get(SITE_ROW)).toMatchObject({ lastReadChapterNumber: 7 })
     })
 
     it("keeps the detected copy's rating and notes when the copy here has none, even if read here since", async () => {
