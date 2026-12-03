@@ -1143,8 +1143,9 @@ export async function moveMangaToNewAddress(
 export type PromotedIdentity = (chapterUrl: string) => { sourceMangaId: string; mangaUrl: string } | undefined
 
 // A copy pulled from the account keeps the account's clock when it moves, so a newer copy of the same title on
-// the account still wins over it.
-export type PromoteOptions = { fromSync?: boolean }
+// the account still wins over it. `removedHere` holds removals made here that have not reached the account yet,
+// by title id: an older pulled copy does not bring such a title back, it goes with the removal.
+export type PromoteOptions = { fromSync?: boolean; removedHere?: Readonly<Record<string, number>> }
 
 export async function promoteDetectedManga(
     fromSourceId: string,
@@ -1214,7 +1215,7 @@ async function promoteOne(
     rowId: string,
     toSourceId: string,
     identify: PromotedIdentity | undefined,
-    { fromSync = false }: PromoteOptions
+    { fromSync = false, removedHere = {} }: PromoteOptions
 ): Promise<string | undefined> {
     return db.transaction(
         "rw",
@@ -1275,6 +1276,16 @@ async function promoteOne(
                 }
                 await mergeMangaRecords(nextId, [row.id], { sameSite: true })
                 await db.manga.update(nextId, { ...(later as Partial<LibraryManga>), listBaselinePending: true })
+                return nextId
+            }
+            const removedAt = removedHere[nextId]
+            if (fromSync && removedAt !== undefined && removedAt >= row.updatedAt) {
+                for (const table of [db.chapters, db.progress, db.historyEvents, db.downloads, db.pageBookmarks]) {
+                    await table.where("mangaId").equals(row.id).delete()
+                }
+                await db.covers.delete(row.id)
+                await db.sourceLinks.delete(row.id)
+                await db.manga.delete(row.id)
                 return nextId
             }
             const now = Date.now()

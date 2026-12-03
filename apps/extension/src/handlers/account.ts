@@ -236,7 +236,7 @@ async function followedSiteOf(sourceId: string | null | undefined): Promise<stri
 // changed later. Outside a sync run this is undefined and a copy moves as it arrives.
 let pendingPromotions: Map<string, string> | undefined
 
-async function promotePulled(detectedSourceId: string, followed: string): Promise<void> {
+async function promotePulled(detectedSourceId: string, followed: string): Promise<boolean> {
     // The account keeps the detected copy until told it moved; without that, a device that has not added the
     // site pulls both.
     const moves: Array<[string, string]> = []
@@ -245,9 +245,29 @@ async function promotePulled(detectedSourceId: string, followed: string): Promis
         followed,
         identifyUnder(followed),
         (from, to) => moves.push([from, to]),
-        { fromSync: true }
+        { fromSync: true, removedHere: await getTombstones() }
     )
     for (const [from, to] of moves) await recordTombstone(from, to).catch(() => undefined)
+    return moves.length > 0
+}
+
+// Moves the copies a pull queued. Runs even when the pull failed partway, so a copy already pulled is not left
+// as a second source for its site, and one failing move does not hold back the rest.
+async function promoteQueued(queued: Map<string, string>): Promise<boolean> {
+    let changed = false
+    for (const [detectedSourceId, followed] of queued) {
+        try {
+            // The site may have been removed while the pull ran.
+            if ((await followedSiteOf(detectedSourceId)) !== followed) continue
+            changed = (await promotePulled(detectedSourceId, followed)) || changed
+        } catch (error) {
+            diag.warn("account-sync", "could not move a pulled copy under its site", {
+                sourceId: detectedSourceId,
+                error: String(error)
+            })
+        }
+    }
+    return changed
 }
 
 async function createFromRemote(item: SyncItem, values: SyncValues): Promise<boolean> {
@@ -555,13 +575,13 @@ async function syncOnce(start: AccountProfile, token: string): Promise<AccountPr
                     break
                 }
             }
-        } finally {
+        } catch (error) {
             pendingPromotions = undefined
+            await promoteQueued(queued)
+            throw error
         }
-        for (const [detectedSourceId, followed] of queued) {
-            await promotePulled(detectedSourceId, followed)
-            libraryChanged = true
-        }
+        pendingPromotions = undefined
+        libraryChanged = (await promoteQueued(queued)) || libraryChanged
         // The pulled rows are already merged and their shadows saved, so a push failing below doesn't send
         // this run back over them.
         if (cursor && (await getAccountProfile()).token === token) await updateAccountProfile({ pullCursor: cursor })

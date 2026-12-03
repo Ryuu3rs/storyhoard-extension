@@ -102,10 +102,10 @@ export const READER_FIELDS = [
 
 // A second copy of a title, pulled under another id, folds into the row here: a site read before it was added
 // comes back under its detected id on a device that has added it. Where both hold a value, the copy changed
-// later keeps it, as the newer row would in a pull, and a value changed here since the account last showed
-// the row stays. Notes are joined instead of replaced when the copy is later, since the two were written
-// apart. Returns the value each field both sides hold should end with; a field only one side holds is left to
-// the merge, which keeps whichever is set.
+// later keeps it, as the newer row would in a pull, and a value changed or cleared here since the account last
+// showed the row stays. Reading status compares its own clocks. Notes are not decided here: the merge joins
+// them, since the copy is removed from the account once it folds in and its text would be lost everywhere.
+// Returns the value each field should end with where it differs from what the merge keeps; undefined clears.
 export function laterCopyValues(
     here: SyncValues,
     shadow: SyncValues | undefined,
@@ -116,23 +116,25 @@ export function laterCopyValues(
     const hereClock = shadow ? (shadow.clientUpdatedAt ?? 0) : hereUpdatedAt
     const copyLater = (copy.clientUpdatedAt ?? 0) > hereClock
     for (const field of READER_FIELDS) {
+        if (field === "notes") continue
         const mine = here[field]
         const theirs = copy[field]
-        if (blank(mine) === null || blank(theirs) === null || same(mine, theirs)) continue
-        if (field === "notes") {
-            out[field] = copyLater ? joinNotes(mine as string, theirs as string) : mine
-            continue
-        }
+        if (blank(theirs) === null || same(mine, theirs)) continue
         if (field === "readingStatus") {
             const myStamp = here.readingStatusUpdatedAt ?? 0
             const theirStamp = copy.readingStatusUpdatedAt ?? 0
             if (myStamp !== theirStamp) {
-                out[field] = theirStamp > myStamp ? theirs : mine
+                out[field] = theirStamp > myStamp ? theirs : (mine ?? undefined)
                 if (theirStamp > myStamp) out["readingStatusUpdatedAt"] = theirStamp
                 continue
             }
         }
         const editedHere = shadow !== undefined && !same(mine, shadow[field])
+        if (blank(mine) === null) {
+            // The merge fills an empty field from the copy; a clear made here since the last sync stays.
+            if (editedHere) out[field] = undefined
+            continue
+        }
         out[field] = copyLater && !editedHere ? theirs : mine
     }
     return out as SyncValues
