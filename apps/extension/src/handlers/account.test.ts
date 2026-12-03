@@ -2221,19 +2221,19 @@ describe("a pulled title from a site this device has added", () => {
             expect(pushed.filter(i => i.clientId === SITE_ROW && i.rating === 2)).toEqual([])
         })
 
-        it("does not add the stale copy's notes to the added site's copy", async () => {
+        it("does not repeat notes the added site's copy already took from the old copy", async () => {
             addSite()
-            const pushed = syncPulling([[pulledFollowed], [staleDetected]])
+            const pushed = syncPulling([[{ ...pulledFollowed, notes: "old note\n\nnew note" }], [staleDetected]])
 
             await accountHandlers["account:link"]!({ type: "account:link", token: TOKEN }, ctx)
             await runAccountSync()
 
-            expect(await db.manga.get(SITE_ROW)).toMatchObject({ notes: "new note", rating: 5 })
+            expect(await db.manga.get(SITE_ROW)).toMatchObject({ notes: "old note\n\nnew note", rating: 5 })
             expect(pushed.filter(i => i.clientId === SITE_ROW && "notes" in i)).toEqual([])
         })
     })
 
-    it("keeps a newer rating and notes from the detected copy when merging into an older copy here", async () => {
+    it("keeps the detected copy's rating and notes when the copy here has none, even if read here since", async () => {
         addSite()
         await db.manga.put(
             manga({
@@ -2244,7 +2244,7 @@ describe("a pulled title from a site this device has added", () => {
                 sourceUrl: `https://${SITE}/manga/demo-title`,
                 mangaUrl: `https://${SITE}/manga/demo-title`,
                 lastReadChapterNumber: 3,
-                updatedAt: 10
+                updatedAt: 4500
             })
         )
         linkPulling([{ ...pulledDetected, notes: "read on the other device", rating: 5 }])
