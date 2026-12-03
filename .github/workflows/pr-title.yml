@@ -35,3 +35,14 @@ jobs:
                       ci
                       build
                       revert
+            # The title is also a public changelog line, which is syndicated, so it describes the change
+            # without mentioning adding or following sites.
+            - name: Keep site-adding wording out of the changelog
+              env:
+                  TITLE: ${{ github.event.pull_request.title }}
+              run: |
+                  pattern="(add|adds|added|adding|follow|follows|followed|following)( +[a-z]+){0,2} +(web)?sites?([^a-z'-]|$)|sites? (the |a )?users? (has |have )?(already )?(added|followed)|library's sites"
+                  if printf '%s' "$TITLE" | grep -Eiq "$pattern"; then
+                    echo "::error::This title becomes a public changelog line. Describe the change without mentioning adding or following sites."
+                    exit 1
+                  fi
