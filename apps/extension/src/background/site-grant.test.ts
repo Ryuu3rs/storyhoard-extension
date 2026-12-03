@@ -89,6 +89,27 @@ describe("finishing a site the popup asked access for", () => {
         expect(mocks.addSourceFromTab).toHaveBeenCalledTimes(1)
     })
 
+    it("leaves the intent alone for a grant of other sites", async () => {
+        store[SITE_GRANT_INTENT_KEY] = intent("add")
+        await expect(completeSiteGrant(["https://other.example/*"])).resolves.toBe(false)
+        expect(mocks.addSourceFromTab).not.toHaveBeenCalled()
+        expect(store[SITE_GRANT_INTENT_KEY]).toBeDefined()
+    })
+
+    it("keeps access the site already has on when the turn-on finds it on", async () => {
+        store[SITE_GRANT_INTENT_KEY] = intent("turn-on")
+        mocks.turnOnSiteFromTab.mockResolvedValue({ ok: false, reason: "not-off", message: "on" })
+        await expect(completeSiteGrant(ORIGINS)).resolves.toBe(false)
+        expect(permissions.remove).not.toHaveBeenCalled()
+    })
+
+    it("keeps access a wider grant gave when a leftover turn-on fails", async () => {
+        store[SITE_GRANT_INTENT_KEY] = intent("turn-on")
+        mocks.turnOnSiteFromTab.mockResolvedValue({ ok: false, reason: "failed", message: "no" })
+        await expect(completeSiteGrant([...ORIGINS, "https://other.example/*"])).resolves.toBe(false)
+        expect(permissions.remove).not.toHaveBeenCalled()
+    })
+
     it("ignores a grant with no origins", async () => {
         store[SITE_GRANT_INTENT_KEY] = intent("add")
         onSiteGrantAdded({})

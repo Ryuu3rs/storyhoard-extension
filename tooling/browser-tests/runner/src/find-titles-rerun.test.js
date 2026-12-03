@@ -154,10 +154,12 @@ test("closing the panel while its search waits for an earlier one leaves nothing
         await expect(app.locator(".find-titles")).toContainText("Looking for your titles", { timeout: 15_000 })
         await app.waitForFunction(() => window.__findSends >= 1, null, { polling: 10, timeout: 10_000 })
         await app.waitForTimeout(150)
-        const beforeRelease = seriesRequests
-        releaseHeld()
+        // Closed before the held request is let go: releasing first let the waiting search send its request in
+        // the moment before the click landed, which made this check fail at random.
         await app.locator(".find-titles").getByRole("button", { name: "Close" }).click()
         await expect(app.locator(".find-titles")).toHaveCount(0)
+        const beforeRelease = seriesRequests
+        releaseHeld()
         await app.waitForTimeout(5000)
         expect(seriesRequests - beforeRelease).toBe(0)
     } finally {

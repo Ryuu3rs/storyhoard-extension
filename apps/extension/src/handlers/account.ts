@@ -35,6 +35,7 @@ import {
     getAccountProfile,
     getTombstoneMoves,
     getTombstones,
+    recordTombstone,
     toSyncItem,
     updateAccountProfile,
     type AccountProfile,
@@ -300,7 +301,13 @@ export async function applyRemoteItem(raw: SyncItem): Promise<boolean> {
         // A title read on a site before it was added comes back under its detected id. On a device that has
         // added the site it is moved, or merged, under that site as the add would have done here.
         if (created && followed && item.sourceId) {
-            await promoteDetectedManga(item.sourceId, followed, identifyUnder(followed))
+            // The account keeps the detected copy until told it moved; without that, a device that has not added
+            // the site pulls both.
+            const moves: Array<[string, string]> = []
+            await promoteDetectedManga(item.sourceId, followed, identifyUnder(followed), (from, to) =>
+                moves.push([from, to])
+            )
+            for (const [from, to] of moves) await recordTombstone(from, to).catch(() => undefined)
         } else if (created) {
             await saveSyncShadow({
                 ...values,

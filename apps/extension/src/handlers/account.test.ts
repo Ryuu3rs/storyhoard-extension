@@ -2152,6 +2152,27 @@ describe("a pulled title from a site this device has added", () => {
         expect((await db.manga.get(SITE_ROW))?.lastReadChapterNumber).toBe(7)
     })
 
+    it("tells the account the detected copy moved, so other devices do not keep both", async () => {
+        addSite()
+        const pushed: Array<{ clientId: string; deleted?: boolean }> = []
+        routeFetch({
+            "GET /api/sync/status": () => json(statusBody),
+            "POST /api/sync/v2": init => {
+                const { items: sent } = JSON.parse(init!.body as string) as { items: typeof pushed }
+                pushed.push(...sent)
+                return json({ accepted: sent.map(i => i.clientId), rejected: [], invalid: [], serverTime: 5000 })
+            },
+            "GET /api/sync/v2": () =>
+                json({ items: [pulledDetected], nextCursor: null, hasMore: false, serverTime: 5000 })
+        })
+
+        await accountHandlers["account:link"]!({ type: "account:link", token: TOKEN }, ctx)
+        await runAccountSync()
+
+        expect(pushed.find(i => i.clientId === DETECTED_ROW)).toMatchObject({ deleted: true })
+        expect(pushed.find(i => i.clientId === SITE_ROW && !i.deleted)).toBeDefined()
+    })
+
     it("still arrives as a detected title when this device has not added that site", async () => {
         linkPulling([pulledDetected])
 
