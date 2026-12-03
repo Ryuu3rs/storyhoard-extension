@@ -1142,11 +1142,16 @@ export async function moveMangaToNewAddress(
 // under the id the followed source's own captures will use, which can differ from the detected slug.
 export type PromotedIdentity = (chapterUrl: string) => { sourceMangaId: string; mangaUrl: string } | undefined
 
+// A copy pulled from the account keeps the account's clock when it moves, so a newer copy of the same title on
+// the account still wins over it.
+export type PromoteOptions = { fromSync?: boolean }
+
 export async function promoteDetectedManga(
     fromSourceId: string,
     toSourceId: string,
     identify?: PromotedIdentity,
-    onMoved?: (fromId: string, toId: string) => void
+    onMoved?: (fromId: string, toId: string) => void,
+    options: PromoteOptions = {}
 ): Promise<number> {
     return holdPromotion(fromSourceId, async () => {
         let moved = 0
@@ -1159,7 +1164,7 @@ export async function promoteDetectedManga(
             if (rows.length === 0) break
             for (const row of rows) {
                 seen.add(row.id)
-                const toId = await promoteOne(row.id, toSourceId, identify)
+                const toId = await promoteOne(row.id, toSourceId, identify, options)
                 if (toId === undefined) continue
                 moved += 1
                 onMoved?.(row.id, toId)
@@ -1205,7 +1210,12 @@ async function retireEmptiedSource(fromSourceId: string, toSourceId: string): Pr
     })
 }
 
-async function promoteOne(rowId: string, toSourceId: string, identify?: PromotedIdentity): Promise<string | undefined> {
+async function promoteOne(
+    rowId: string,
+    toSourceId: string,
+    identify: PromotedIdentity | undefined,
+    { fromSync = false }: PromoteOptions
+): Promise<string | undefined> {
     return db.transaction(
         "rw",
         [
@@ -1266,7 +1276,7 @@ async function promoteOne(rowId: string, toSourceId: string, identify?: Promoted
                 sourceMangaId,
                 ...(mangaUrl !== undefined ? { mangaUrl } : {}),
                 listBaselinePending: true,
-                updatedAt: now
+                updatedAt: fromSync ? row.updatedAt : now
             })
             await db.sourceLinks.delete(row.id)
             await db.sourceLinks.put({
@@ -1402,9 +1412,12 @@ export async function mergeMangaRecords(
                 const categories = mergedCategories.length > 0 ? mergedCategories : undefined
                 // Notes: if both sides have non-empty notes, concatenate them (never
                 // silently drop one side's notes just because the other also had some);
-                // otherwise whichever side has notes wins.
+                // otherwise whichever side has notes wins. Notes already held are not repeated: an older copy of
+                // the same title often carries what the primary took from it before.
                 const notes =
-                    merged.notes && loser.notes ? `${merged.notes}\n\n${loser.notes}` : (merged.notes ?? loser.notes)
+                    merged.notes && loser.notes && !`\n\n${merged.notes}\n\n`.includes(`\n\n${loser.notes}\n\n`)
+                        ? `${merged.notes}\n\n${loser.notes}`
+                        : (merged.notes ?? loser.notes)
                 const rating = merged.rating ?? loser.rating
                 const nsfw = merged.nsfw ?? loser.nsfw
                 const manualTracking = merged.manualTracking ?? loser.manualTracking
