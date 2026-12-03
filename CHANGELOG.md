@@ -1,5 +1,24 @@
 # Changelog
 
+## [0.35.1](https://github.com/Ryuu3rs/storyhoard-extension/compare/v0.35.0...v0.35.1) (2026-12-03)
+
+
+### Features
+
+* **library:** ask for the access your library needs from the library page ([c83f5aa](https://github.com/Ryuu3rs/storyhoard-extension/commit/c83f5aaee6ed81ecbaa0a5f8b587fdd94d566afd))
+* **updates:** notice when a chapter list stops updating and repair it on the next visit ([febd9ac](https://github.com/Ryuu3rs/storyhoard-extension/commit/febd9acf82a0a5f136d75a8ffc094601e9755608))
+
+
+### Bug Fixes
+
+* **panel:** make the minimise button bigger and easier to see ([#230](https://github.com/Ryuu3rs/storyhoard-extension/issues/230)) ([3c5bdd4](https://github.com/Ryuu3rs/storyhoard-extension/commit/3c5bdd4262ba4070773f3f109f55f8effbbc413b))
+* **popup:** close the popup on desktop Firefox so the access prompt is visible ([#227](https://github.com/Ryuu3rs/storyhoard-extension/issues/227)) ([14cecfe](https://github.com/Ryuu3rs/storyhoard-extension/commit/14cecfed157676f2ada6032f602eb437323bedae))
+* **sources:** name a detected title from its CJK page name when the slug is romanized ([#198](https://github.com/Ryuu3rs/storyhoard-extension/issues/198)) ([b2c1d26](https://github.com/Ryuu3rs/storyhoard-extension/commit/b2c1d262585a97756f93d89d11fa0497a898ef77))
+* **sync:** keep a title's newer notes and rating when an old copy syncs in ([#232](https://github.com/Ryuu3rs/storyhoard-extension/issues/232)) ([343fc1a](https://github.com/Ryuu3rs/storyhoard-extension/commit/343fc1ac96b1c94c9c4bc9e42a045d97f25b84e7))
+* **sync:** let the later copy win when a pulled title folds into the one here ([#234](https://github.com/Ryuu3rs/storyhoard-extension/issues/234)) ([447f6c8](https://github.com/Ryuu3rs/storyhoard-extension/commit/447f6c8766640223def695005f6bca38826f2863))
+* **sync:** stop a synced title from showing up twice ([0abe02d](https://github.com/Ryuu3rs/storyhoard-extension/commit/0abe02de83e308d9fc617ef3cd1dc541ff106fbc))
+* three bugs found reviewing the access, sync and popup changes ([#231](https://github.com/Ryuu3rs/storyhoard-extension/issues/231)) ([fda2098](https://github.com/Ryuu3rs/storyhoard-extension/commit/fda2098b93e096bafb0e8a9a714a4ee8c04a9f45))
+
 ## [0.35.0](https://github.com/Ryuu3rs/storyhoard-extension/compare/v0.34.0...v0.35.0) (2026-12-01)
 
 
