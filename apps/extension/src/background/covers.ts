@@ -59,25 +59,11 @@ async function readBoundedBlob(res: Response): Promise<Blob | undefined> {
 // Returns undefined on any failure so callers can treat this as best-effort.
 // The body is read under a size cap and a timeout, never as one unbounded blob().
 export async function fetchCoverBlob(url: string): Promise<Blob | undefined> {
-    const probe = await probeCover(url)
-    return "blob" in probe ? probe.blob : undefined
-}
-
-// What fetching a cover found. "refused": the cover's own host says nothing is there (gone), so the address is
-// not worth showing. "unreadable": nothing could be read from here, which says little about an <img>: a bot
-// check or hotlink guard refuses this fetch but may let the page's cookies through, a server can be busy, and
-// a host can label an image as text. A caller probing through weeb.ltd's cover route passes `proxied`, since
-// that route answers 404 for any failure upstream, a timeout included.
-export type CoverProbe = { blob: Blob } | { refused: true } | { unreadable: true }
-
-const GONE_STATUSES = new Set([404, 410])
-
-export async function probeCover(url: string, { proxied = false }: { proxied?: boolean } = {}): Promise<CoverProbe> {
     // A cover URL can come out of a regex over untrusted page HTML. Only a public https URL is ever
     // fetched (never http, loopback, a private-network address or an IP literal), and the host it
     // finally lands on after redirects must pass the same test. The browser fetch API hides the
     // redirect hops, so the final URL is checked before the body is read.
-    if (!isPublicCoverUrl(url)) return { refused: true }
+    if (!isPublicCoverUrl(url)) return undefined
     const controller = new AbortController()
     const timer = setTimeout(() => controller.abort(), COVER_TIMEOUT_MS)
     try {
@@ -86,16 +72,14 @@ export async function probeCover(url: string, { proxied = false }: { proxied?: b
         // serves Webtoons covers) has been verified to serve images fine without
         // one, so no header is needed here.
         const res = await fetch(url, { credentials: "omit", signal: controller.signal })
-        if (!res.ok) return GONE_STATUSES.has(res.status) && !proxied ? { refused: true } : { unreadable: true }
-        if (res.url && !isPublicCoverUrl(res.url)) return { refused: true }
+        if (!res.ok) return undefined
+        if (res.url && !isPublicCoverUrl(res.url)) return undefined
         const blob = await readBoundedBlob(res)
-        if (!blob || blob.size === 0 || blob.size > MAX_COVER_BYTES || !blob.type.startsWith("image/")) {
-            return { unreadable: true }
-        }
-        if (await isAnimatedBlob(blob)) return { unreadable: true }
-        return { blob }
+        if (!blob || blob.size === 0 || blob.size > MAX_COVER_BYTES || !blob.type.startsWith("image/")) return undefined
+        if (await isAnimatedBlob(blob)) return undefined
+        return blob
     } catch {
-        return { unreadable: true }
+        return undefined
     } finally {
         clearTimeout(timer)
     }

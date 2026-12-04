@@ -11,7 +11,6 @@ import {
     chapterUrlWithoutPage,
     createBackup,
     db,
-    dropCachedCover,
     EXTERNAL_CHAPTER_TITLE,
     findSameSourceTitle,
     foldVisitRows,
@@ -32,7 +31,7 @@ import { findSource, resolveChapterUrl, resolveCoverFor, resolveMangaMetadata } 
 import { getSettings } from "../settings"
 import { scheduleChapterListRefresh } from "./chapter-cache"
 import { fetchCoverBlob, isPublicCoverUrl, MAX_COVER_URL_LENGTH } from "./covers"
-import { isCatalogCoverUrl, proxiedCoverUrl } from "../cover-crossorigin"
+import { proxiedCoverUrl } from "../cover-crossorigin"
 import { adoptFormerSeriesEntries } from "./moved-series"
 import { publishLive } from "../live"
 import { seriesNameFromPage, type PageNameSignals } from "../series-name"
@@ -625,28 +624,31 @@ function siteOf(raw: string): string | undefined {
     }
 }
 
-function isCatalogCover(raw: string): boolean {
+function hostOf(raw: string): string | undefined {
     try {
-        return isCatalogCoverUrl(new URL(raw))
+        return new URL(raw).hostname
     } catch {
-        return false
+        return undefined
     }
 }
 
+export type PageCoverRead = { url: string; cover?: string; sizes?: string[] }
+
 // Injected into the reader's own tab: the series cover the page shows, as an address the tab itself loaded.
-// An image counts when its alt text is the series' name, it is the only image so named, and it has loaded
-// portrait; a reader that names every page after the series names more than one. Failing that, the page's
-// share image counts when it is on the page's own site, is not one of the images the page shows (a chapter
-// can share its first page), and loads portrait (a logo or banner is not). Self-contained so it can be
-// serialized.
-async function pageCoverInspector(name: string): Promise<{ url: string; cover?: string; sizes?: string[] }> {
+// An image counts when its alt text is the series' name, it is the only image so named, it has loaded portrait,
+// and it is cover-sized: a reader that names every page after the series names more than one, and a page shown
+// one at a time is tall and fills the screen. Failing that, the page's share image counts when the page names
+// the series, the image is on the page's own site, the page does not show it (a chapter can share its first
+// page), and it loads portrait and cover-sized (a logo or banner is not). Self-contained so it can be
+// serialized; exported for tests.
+export async function pageCoverInspector(name: string): Promise<PageCoverRead> {
     const key = (value: string): string =>
         value
             .normalize("NFKD")
             .replace(/\p{M}/gu, "")
             .toLocaleLowerCase("en")
             .replace(/[^\p{L}\p{N}]+/gu, "")
-    const portrait = (w: number, h: number): boolean => w >= 120 && h >= w * 1.2 && h <= w * 2
+    const coverSized = (w: number, h: number): boolean => w >= 120 && h >= w * 1.2 && h <= w * 2 && h <= 1100
     const site = (host: string): string => host.split(".").slice(-2).join(".")
     const wanted = key(name)
     const url = location.href
@@ -658,11 +660,15 @@ async function pageCoverInspector(name: string): Promise<{ url: string; cover?: 
     const named = images.filter(
         img =>
             key(img.alt || img.title || "") === wanted &&
-            (!img.complete || img.naturalWidth === 0 || portrait(img.naturalWidth, img.naturalHeight))
+            (!img.complete || img.naturalWidth === 0 || img.naturalHeight >= img.naturalWidth * 1.2)
     )
-    const namedSources = new Set(named.map(sourceOf).filter(Boolean))
-    if (namedSources.size > 1) return { url }
-    const shown = named.find(img => img.complete && portrait(img.naturalWidth, img.naturalHeight))
+    if (new Set(named.map(sourceOf).filter(Boolean)).size > 1) return { url }
+    const shown = named.find(
+        img =>
+            img.complete &&
+            coverSized(img.naturalWidth, img.naturalHeight) &&
+            img.getBoundingClientRect().width <= window.innerWidth * 0.6
+    )
     if (shown) {
         const src = sourceOf(shown)
         if (!src.startsWith("https://")) return { url }
@@ -680,7 +686,10 @@ async function pageCoverInspector(name: string): Promise<{ url: string; cover?: 
         return { url, cover: src, sizes: sizes.slice(0, 20) }
     }
     if (named.length > 0) return { url }
-    const share = document.querySelector('meta[property="og:image"]')?.getAttribute("content")
+    const meta = (property: string): string =>
+        document.querySelector(`meta[property="${property}"]`)?.getAttribute("content") ?? ""
+    if (!key(`${meta("og:title")} ${document.title}`).includes(wanted)) return { url }
+    const share = meta("og:image")
     if (!share) return { url }
     let shareUrl: URL
     try {
@@ -708,7 +717,7 @@ async function pageCoverInspector(name: string): Promise<{ url: string; cover?: 
         }
         probe.src = shareHref
     })
-    return size && portrait(size[0], size[1]) ? { url, cover: shareHref } : { url }
+    return size && coverSized(size[0], size[1]) ? { url, cover: shareHref } : { url }
 }
 
 const keptCover = (raw: unknown): raw is string =>
@@ -725,10 +734,13 @@ async function readPageCover(
             func: pageCoverInspector,
             args: [name]
         })
-        const read = results[0]?.result as { url: string; cover?: unknown; sizes?: unknown } | undefined
+        const read = results[0]?.result as PageCoverRead | undefined
         if (!read || !keptCover(read.cover)) return undefined
+        // The tab must still be on the page the visit named: a site that picks the series by query is checked too.
         const seen = new URL(read.url)
-        if (seen.origin !== pageUrl.origin || seen.pathname !== pageUrl.pathname) return undefined
+        if (seen.origin !== pageUrl.origin || seen.pathname !== pageUrl.pathname || seen.search !== pageUrl.search) {
+            return undefined
+        }
         const sizes = Array.isArray(read.sizes) ? read.sizes.filter(keptCover).slice(0, 20) : []
         return { cover: read.cover, sizes }
     } catch {
@@ -739,12 +751,13 @@ async function readPageCover(
 // Titles whose page cover was read this session, keyed with the cover they held then.
 const pageCoverSettled = new Set<string>()
 
-// Gives a title the cover its own page shows. The user's tab is past any bot check a background fetch runs
-// into, and the image has already loaded there, so this is the cover most likely to be right and to show.
-// A title linked to a catalog entry keeps that entry's cover while it shows. A cover that works is never traded
-// for one that cannot be kept, and another size or version of the site's own cover changes nothing, so devices
-// whose pages pick different sizes do not keep replacing each other's. "saved" and "kept" end the attempts;
-// "unread" means the page showed no cover that could be trusted yet.
+// Gives a title the cover its own page shows when the title has none that works here: no cover, or one from
+// the same site that never reached this device's cache (a share image the site now refuses, or one behind a
+// bot check). The user's tab is past any such check and the image has loaded there. A cover cached here, or
+// one from anywhere else (a catalog, another source), is never touched, so nothing here races the cover
+// backfill or another device. Another size of the same cover, or another cover on the same image host,
+// changes nothing either. "saved" and "kept" end the attempts; "unread" means the page showed no cover that
+// could be trusted yet.
 export async function coverTitleFromPage(input: {
     tabId: number
     pageUrl: string
@@ -758,27 +771,27 @@ export async function coverTitleFromPage(input: {
     }
     const stored = await db.manga.get(input.mangaId)
     if (!stored) return "kept"
-    const working = Boolean((await db.covers.get(input.mangaId))?.blob)
-    if (stored.anilistId && stored.coverUrl && working) return "kept"
-    const settledKey = `${input.mangaId}\n${stored.coverUrl ?? ""}`
+    if ((await db.covers.get(input.mangaId))?.blob) return "kept"
+    const storedCover = stored.coverUrl
+    if (storedCover !== undefined && siteOf(storedCover) !== siteOf(input.pageUrl)) return "kept"
+    const settledKey = `${input.mangaId}\n${storedCover ?? ""}`
     if (pageCoverSettled.has(settledKey)) return "kept"
     const read = await readPageCover(input.tabId, pageUrl, stored.title)
     if (!read) return "unread"
     pageCoverSettled.add(settledKey)
     const { cover, sizes } = read
-    const storedCover = stored.coverUrl
-    if (storedCover !== undefined && (storedCover === cover || sizes.includes(storedCover))) return "kept"
-    if (working && storedCover !== undefined && siteOf(storedCover) === siteOf(cover)) return "kept"
-    // A catalog cover on a title with no catalog link came from a lookup by name, the guess this replaces.
-    const guessed = storedCover !== undefined && !stored.anilistId && isCatalogCover(storedCover)
+    if (
+        storedCover !== undefined &&
+        (storedCover === cover || sizes.includes(storedCover) || hostOf(storedCover) === hostOf(cover))
+    ) {
+        return "kept"
+    }
     const blob = await fetchCoverBlob(proxiedCoverUrl(cover))
-    if (working && !blob && !guessed) return "kept"
     const saved = await db.transaction("rw", [db.manga, db.covers], async () => {
         const row = await db.manga.get(input.mangaId)
-        if (!row || row.coverUrl !== stored.coverUrl) return false
+        if (!row || row.coverUrl !== storedCover || (await db.covers.get(input.mangaId))?.blob) return false
         await updateManga(input.mangaId, { coverUrl: cover })
         if (blob) await cacheCover(input.mangaId, blob)
-        else await dropCachedCover(input.mangaId)
         return true
     })
     if (!saved) return "kept"

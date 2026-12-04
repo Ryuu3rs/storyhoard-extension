@@ -46,7 +46,7 @@ import { getSettings } from "../settings"
 import { isBotBlocked } from "../background/capture"
 import { ensureOwnSourceVersions } from "../work-versions"
 import { scheduleChapterListRefresh } from "../background/chapter-cache"
-import { fetchCoverBlob, isPublicCoverUrl, probeCover } from "../background/covers"
+import { fetchCoverBlob, isPublicCoverUrl } from "../background/covers"
 import { proxiedCoverUrl } from "../cover-crossorigin"
 import { resolveMetadata } from "../metadata"
 import { diag } from "../diag-log"
@@ -366,37 +366,18 @@ async function runCoverBackfill(mangaId?: string): Promise<CoverBackfillResult> 
                         let chosen: string | undefined
                         let blob: Blob | undefined
                         let via = ""
-                        const tried = new Set<string>()
-                        const tryUrl = async (url: string | undefined, from: string, { fallback = true } = {}) => {
-                            if (!url || blob || tried.has(url) || !isPublicCoverUrl(url)) return
+                        const tryUrl = async (url: string | undefined, from: string) => {
+                            if (!url || blob || !isPublicCoverUrl(url)) return
                             if (isPlaceholder && (url === m.coverUrl || isPlaceholderCoverUrl(url))) return
-                            tried.add(url)
-                            const probe = await probeCover(proxiedCoverUrl(url), {
-                                proxied: proxiedCoverUrl(url) !== url
-                            })
-                            if ("blob" in probe) {
+                            firstResolved ??= url
+                            const b = await fetchCoverBlob(proxiedCoverUrl(url))
+                            if (b) {
                                 chosen = url
-                                blob = probe.blob
+                                blob = b
                                 via = from
-                            } else if ("unreadable" in probe && fallback) {
-                                // Shown by <img> when nothing can be cached. A host that says the cover is gone
-                                // is not worth showing.
-                                firstResolved ??= url
                             }
                         }
-                        const weebCover = (anilistId?: number) =>
-                            findWeebCover(
-                                { siteBase: SITE_BASE, fetch: (...args) => fetch(...args) },
-                                { title: m.title, ...(anilistId ? { anilistId } : {}) }
-                            )
 
-                        // A title linked to a catalog entry takes that entry's cover, kept on weeb.ltd, before
-                        // anything a site serves. One that cannot be read here does not replace a stored cover.
-                        let asked: string | undefined
-                        if (m.anilistId) {
-                            asked = await weebCover(m.anilistId)
-                            await tryUrl(asked, "catalog", { fallback: !storedRemoteCover })
-                        }
                         await tryUrl(storedRemoteCover, "stored")
                         if (!blob) await tryUrl(await resolveCoverFor(m).catch(() => undefined), "source")
                         if (!blob) {
@@ -407,7 +388,13 @@ async function runCoverBackfill(mangaId?: string): Promise<CoverBackfillResult> 
                             }).catch(() => null)
                             await tryUrl(meta?.coverUrl, "metadata")
                         }
-                        if (!blob) await tryUrl(m.anilistId ? asked : await weebCover(), "weeb.ltd")
+                        if (!blob) {
+                            const found = await findWeebCover(
+                                { siteBase: SITE_BASE, fetch: (...args) => fetch(...args) },
+                                { title: m.title, ...(m.anilistId ? { anilistId: m.anilistId } : {}) }
+                            )
+                            await tryUrl(found, "weeb.ltd")
+                        }
 
                         // Fall back to the first URL that at least resolved, so a hotlink can
                         // still render even when no blob was cacheable (e.g. a CDN that serves

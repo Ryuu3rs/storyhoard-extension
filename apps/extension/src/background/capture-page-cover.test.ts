@@ -1,5 +1,5 @@
 import "fake-indexeddb/auto"
-import { beforeEach, describe, expect, it, vi } from "vitest"
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { db, type LibraryManga } from "../database"
 
 const covers = vi.hoisted(() => ({ fetchCoverBlob: vi.fn() }))
@@ -19,13 +19,14 @@ vi.mock("./covers", async importActual => ({
 }))
 vi.mock("../live", () => ({ publishLive: vi.fn() }))
 
-const { coverTitleFromPage } = await import("./capture")
+const { coverTitleFromPage, pageCoverInspector } = await import("./capture")
 
 const TAB_ID = 7
 const PAGE = "https://reader-demo.net/comics/lantern-keeper-3f9c2b71/"
+const PAGE_COVER = "https://img.reader-demo.net/covers/lantern-keeper.a2b893-400.webp"
+const NAME = "The Lantern Keeper's Oath"
 let ID = ""
 let run = 0
-const PAGE_COVER = "https://img.reader-demo.net/covers/lantern-keeper.a2b893-400.webp"
 
 type Read = { url: string; cover?: string; sizes?: string[] }
 const executeScript = vi.fn<(input: unknown) => Promise<Array<{ result: Read }>>>()
@@ -34,11 +35,11 @@ function pageShows(cover: string | undefined, url = PAGE, sizes: string[] = []):
     executeScript.mockResolvedValue([{ result: { url, ...(cover ? { cover, sizes } : {}) } }])
 }
 
-async function seed(extra: { coverUrl?: string; anilistId?: number } = {}): Promise<void> {
+async function seed(coverUrl?: string): Promise<void> {
     const row: LibraryManga = {
         id: ID,
-        title: "The Lantern Keeper's Oath",
-        normalizedTitle: "the lantern keeper's oath",
+        title: NAME,
+        normalizedTitle: NAME.toLocaleLowerCase("en"),
         sourceId: "reader-demo.net",
         sourceMangaId: "lantern-keeper",
         mangaUrl: PAGE,
@@ -47,13 +48,13 @@ async function seed(extra: { coverUrl?: string; anilistId?: number } = {}): Prom
         status: "unknown",
         addedAt: 1,
         updatedAt: 1,
-        ...(extra.coverUrl ? { coverUrl: extra.coverUrl } : {}),
-        ...(extra.anilistId ? { anilistId: extra.anilistId } : {})
+        ...(coverUrl ? { coverUrl } : {})
     }
     await db.manga.put(row)
 }
 
 const image = () => new Blob([new Uint8Array([1, 2, 3])], { type: "image/webp" })
+const visit = (pageUrl = PAGE) => coverTitleFromPage({ tabId: TAB_ID, pageUrl, mangaId: ID })
 
 beforeEach(async () => {
     vi.clearAllMocks()
@@ -68,107 +69,73 @@ beforeEach(async () => {
 })
 
 describe("a title's cover read from its own page", () => {
-    it("replaces a cover the site's share address no longer serves", async () => {
-        await seed({ coverUrl: "https://reader-demo.net/og/comics/lantern-keeper.jpg" })
+    it("gives a title with no cover the one its page shows", async () => {
+        await seed()
         pageShows(PAGE_COVER)
 
-        expect(await coverTitleFromPage({ tabId: TAB_ID, pageUrl: PAGE, mangaId: ID })).toBe("saved")
+        expect(await visit()).toBe("saved")
 
         expect((await db.manga.get(ID))?.coverUrl).toBe(PAGE_COVER)
         expect((await db.covers.get(ID))?.blob).toBeDefined()
-        expect(executeScript).toHaveBeenCalledWith(
-            expect.objectContaining({ target: { tabId: TAB_ID }, args: ["The Lantern Keeper's Oath"] })
-        )
+        expect(executeScript).toHaveBeenCalledWith(expect.objectContaining({ target: { tabId: TAB_ID }, args: [NAME] }))
     })
 
-    it("replaces a cover a name search put on a title with no catalog link", async () => {
-        await seed({ coverUrl: "https://s4.anilist.co/file/other-series.jpg" })
-        pageShows(PAGE_COVER)
-
-        await coverTitleFromPage({ tabId: TAB_ID, pageUrl: PAGE, mangaId: ID })
-
-        expect((await db.manga.get(ID))?.coverUrl).toBe(PAGE_COVER)
-    })
-
-    it("replaces a name-searched cover that shows, even when the page's cover cannot be kept here", async () => {
-        await seed({ coverUrl: "https://s4.anilist.co/file/other-series.jpg" })
-        await db.covers.put({ mangaId: ID, blob: image(), cachedAt: 5 })
+    it("replaces the site's own share address that never reached this device's cache, even as a hotlink", async () => {
+        await seed("https://reader-demo.net/og/comics/lantern-keeper.jpg")
         covers.fetchCoverBlob.mockResolvedValue(undefined)
         pageShows(PAGE_COVER)
 
-        expect(await coverTitleFromPage({ tabId: TAB_ID, pageUrl: PAGE, mangaId: ID })).toBe("saved")
+        expect(await visit()).toBe("saved")
 
         expect((await db.manga.get(ID))?.coverUrl).toBe(PAGE_COVER)
         expect(await db.covers.get(ID)).toBeUndefined()
     })
 
-    it("never trades a working cover for one that cannot be kept", async () => {
-        const working = "https://images.other-host.example/lantern.jpg"
-        await seed({ coverUrl: working })
-        await db.covers.put({ mangaId: ID, blob: image(), cachedAt: 5 })
-        covers.fetchCoverBlob.mockResolvedValue(undefined)
-        pageShows(PAGE_COVER)
-
-        expect(await coverTitleFromPage({ tabId: TAB_ID, pageUrl: PAGE, mangaId: ID })).toBe("kept")
-
-        expect((await db.manga.get(ID))?.coverUrl).toBe(working)
-        expect((await db.covers.get(ID))?.blob).toBeDefined()
-    })
-
-    it("keeps a working cover from the page's own site", async () => {
-        const own = "https://reader-demo.net/covers/lantern-keeper.jpg"
-        await seed({ coverUrl: own })
+    it("never touches a cover cached on this device, nor reads the page for it", async () => {
+        await seed("https://reader-demo.net/covers/lantern-keeper.jpg")
         await db.covers.put({ mangaId: ID, blob: image(), cachedAt: 5 })
         pageShows(PAGE_COVER)
 
-        expect(await coverTitleFromPage({ tabId: TAB_ID, pageUrl: PAGE, mangaId: ID })).toBe("kept")
-        expect(covers.fetchCoverBlob).not.toHaveBeenCalled()
+        expect(await visit()).toBe("kept")
+        expect(executeScript).not.toHaveBeenCalled()
     })
 
-    it("changes nothing when the stored cover is another size of the page's cover", async () => {
-        const otherSize = "https://img.reader-demo.net/covers/lantern-keeper.a2b893-800.webp"
-        await seed({ coverUrl: otherSize })
-        pageShows(PAGE_COVER, PAGE, [PAGE_COVER, otherSize])
-
-        expect(await coverTitleFromPage({ tabId: TAB_ID, pageUrl: PAGE, mangaId: ID })).toBe("kept")
-        expect((await db.manga.get(ID))?.coverUrl).toBe(otherSize)
-    })
-
-    it("keeps the cover of a title linked to a catalog entry while it shows", async () => {
-        const catalog = "https://weeb.ltd/api/cover?u=anilist-123"
-        await seed({ anilistId: 123, coverUrl: catalog })
-        await db.covers.put({ mangaId: ID, blob: image(), cachedAt: 5 })
+    it("never touches a cover from anywhere else, cached here or not, so it cannot race the cover backfill", async () => {
+        const catalog = "https://s4.anilist.co/file/lantern-keeper.jpg"
+        await seed(catalog)
         pageShows(PAGE_COVER)
 
-        expect(await coverTitleFromPage({ tabId: TAB_ID, pageUrl: PAGE, mangaId: ID })).toBe("kept")
-
+        expect(await visit()).toBe("kept")
         expect((await db.manga.get(ID))?.coverUrl).toBe(catalog)
         expect(executeScript).not.toHaveBeenCalled()
     })
 
-    it("gives a linked title with no working cover the page's", async () => {
-        await seed({ anilistId: 123 })
-        pageShows(PAGE_COVER)
+    it("changes nothing when the stored cover is another size of the page's cover", async () => {
+        const otherSize = "https://img.reader-demo.net/covers/lantern-keeper.a2b893-800.webp"
+        await seed(otherSize)
+        pageShows(PAGE_COVER, PAGE, [PAGE_COVER, otherSize])
 
-        expect(await coverTitleFromPage({ tabId: TAB_ID, pageUrl: PAGE, mangaId: ID })).toBe("saved")
+        expect(await visit()).toBe("kept")
+        expect((await db.manga.get(ID))?.coverUrl).toBe(otherSize)
     })
 
-    it("keeps the page's address when the cover cannot be fetched from here, and shows it from the page's host", async () => {
-        await seed()
-        covers.fetchCoverBlob.mockResolvedValue(undefined)
+    it("changes nothing when the stored cover is on the same image host, so devices do not trade picks", async () => {
+        const other = "https://img.reader-demo.net/covers/lantern-keeper.a2b893-800.webp?v=2"
+        await seed(other)
         pageShows(PAGE_COVER)
 
-        await coverTitleFromPage({ tabId: TAB_ID, pageUrl: PAGE, mangaId: ID })
-
-        expect((await db.manga.get(ID))?.coverUrl).toBe(PAGE_COVER)
-        expect(await db.covers.get(ID)).toBeUndefined()
+        expect(await visit()).toBe("kept")
+        expect(covers.fetchCoverBlob).not.toHaveBeenCalled()
     })
 
-    it("takes nothing when the tab has moved to another page", async () => {
+    it("takes nothing when the tab has moved to another page, by path or by query", async () => {
         await seed()
         pageShows(PAGE_COVER, "https://reader-demo.net/comics/another-series/")
+        expect(await visit()).toBe("unread")
 
-        expect(await coverTitleFromPage({ tabId: TAB_ID, pageUrl: PAGE, mangaId: ID })).toBe("unread")
+        const byQuery = "https://reader-demo.net/series?id=1"
+        pageShows(PAGE_COVER, "https://reader-demo.net/series?id=2")
+        expect(await visit(byQuery)).toBe("unread")
         expect((await db.manga.get(ID))?.coverUrl).toBeUndefined()
     })
 
@@ -176,7 +143,7 @@ describe("a title's cover read from its own page", () => {
         await seed()
         pageShows("http://192.168.1.5/cover.jpg")
 
-        expect(await coverTitleFromPage({ tabId: TAB_ID, pageUrl: PAGE, mangaId: ID })).toBe("unread")
+        expect(await visit()).toBe("unread")
         expect((await db.manga.get(ID))?.coverUrl).toBeUndefined()
     })
 
@@ -187,17 +154,178 @@ describe("a title's cover read from its own page", () => {
             return [{ result: { url: PAGE, cover: PAGE_COVER } }]
         })
 
-        expect(await coverTitleFromPage({ tabId: TAB_ID, pageUrl: PAGE, mangaId: ID })).toBe("kept")
+        expect(await visit()).toBe("kept")
         expect((await db.manga.get(ID))?.coverUrl).toBe("https://img.example.org/saved-meanwhile.jpg")
     })
 
     it("reads the page once a session for the same cover", async () => {
         await seed()
+        covers.fetchCoverBlob.mockResolvedValue(undefined)
         pageShows(PAGE_COVER)
-        await coverTitleFromPage({ tabId: TAB_ID, pageUrl: PAGE, mangaId: ID })
+        await visit()
         executeScript.mockClear()
 
-        expect(await coverTitleFromPage({ tabId: TAB_ID, pageUrl: PAGE, mangaId: ID })).toBe("kept")
+        expect(await visit()).toBe("kept")
         expect(executeScript).not.toHaveBeenCalled()
+    })
+})
+
+// A page as the inspector sees it: images, the share tags, the title and the window.
+type FakeImage = {
+    alt?: string
+    src: string
+    srcset?: string
+    loaded?: boolean
+    w: number
+    h: number
+    shownWidth?: number
+}
+
+function showPage(input: {
+    images?: FakeImage[]
+    ogTitle?: string
+    ogImage?: string
+    title?: string
+    url?: string
+    loads?: Record<string, [number, number]>
+}): void {
+    const url = new URL(input.url ?? PAGE)
+    const images = (input.images ?? []).map(img => ({
+        alt: img.alt ?? "",
+        title: "",
+        src: img.src,
+        currentSrc: img.loaded === false ? "" : img.src,
+        srcset: img.srcset ?? "",
+        complete: img.loaded !== false,
+        naturalWidth: img.loaded === false ? 0 : img.w,
+        naturalHeight: img.loaded === false ? 0 : img.h,
+        getAttribute: () => null,
+        getBoundingClientRect: () => ({ width: img.shownWidth ?? 200 })
+    }))
+    const tags: Record<string, string | undefined> = { "og:title": input.ogTitle, "og:image": input.ogImage }
+    vi.stubGlobal("location", { href: url.href, hostname: url.hostname })
+    vi.stubGlobal("window", { innerWidth: 1200 })
+    vi.stubGlobal("document", {
+        images,
+        title: input.title ?? "",
+        querySelector: (selector: string) => {
+            const property = /property="([^"]+)"/.exec(selector)?.[1] ?? ""
+            const content = tags[property]
+            return content === undefined ? null : { getAttribute: () => content }
+        }
+    })
+    vi.stubGlobal(
+        "Image",
+        class {
+            naturalWidth = 0
+            naturalHeight = 0
+            onload: (() => void) | null = null
+            onerror: (() => void) | null = null
+            set src(value: string) {
+                const size = input.loads?.[value]
+                queueMicrotask(() => {
+                    if (size) {
+                        ;[this.naturalWidth, this.naturalHeight] = size
+                        this.onload?.()
+                    } else this.onerror?.()
+                })
+            }
+        }
+    )
+}
+
+describe("the page cover inspector", () => {
+    afterEach(() => {
+        vi.unstubAllGlobals()
+    })
+
+    it("takes the portrait image named after the series, with every size it offers", async () => {
+        showPage({
+            images: [
+                { alt: "", src: "https://img.reader-demo.net/covers/other-series.webp", w: 1055, h: 1491 },
+                {
+                    alt: "The Lantern Keeper’s Oath",
+                    src: PAGE_COVER,
+                    srcset: `${PAGE_COVER} 400w, https://img.reader-demo.net/covers/lantern-keeper.a2b893-800.webp 800w`,
+                    w: 400,
+                    h: 580
+                }
+            ]
+        })
+
+        expect(await pageCoverInspector(NAME)).toEqual({
+            url: PAGE,
+            cover: PAGE_COVER,
+            sizes: [PAGE_COVER, PAGE_COVER, "https://img.reader-demo.net/covers/lantern-keeper.a2b893-800.webp"]
+        })
+    })
+
+    it("does not count a wide banner with the series' name as a rival", async () => {
+        showPage({
+            images: [
+                { alt: NAME, src: "https://img.reader-demo.net/banners/lantern-keeper.webp", w: 1280, h: 463 },
+                { alt: NAME, src: PAGE_COVER, w: 400, h: 580 }
+            ]
+        })
+
+        expect((await pageCoverInspector(NAME)).cover).toBe(PAGE_COVER)
+    })
+
+    it("takes nothing from a reader that names every page after the series", async () => {
+        showPage({
+            images: [
+                { alt: NAME, src: "https://img.reader-demo.net/pages/1.webp", w: 760, h: 1080 },
+                { alt: NAME, src: "https://img.reader-demo.net/pages/2.webp", loaded: false, w: 0, h: 0 }
+            ]
+        })
+
+        expect((await pageCoverInspector(NAME)).cover).toBeUndefined()
+    })
+
+    it("takes nothing from a reader that shows one tall page at a time, or one that fills the screen", async () => {
+        showPage({ images: [{ alt: NAME, src: "https://img.reader-demo.net/pages/1.webp", w: 900, h: 1350 }] })
+        expect((await pageCoverInspector(NAME)).cover).toBeUndefined()
+
+        showPage({
+            images: [{ alt: NAME, src: "https://img.reader-demo.net/pages/1.webp", w: 700, h: 1000, shownWidth: 1100 }]
+        })
+        expect((await pageCoverInspector(NAME)).cover).toBeUndefined()
+    })
+
+    it("falls back to the share image when the page names the series and it loads as a cover", async () => {
+        const share = "https://www.reader-demo.net/media/covers/lantern-keeper.png"
+        showPage({
+            url: "https://www.reader-demo.net/reader/lantern-keeper-chapter-3/",
+            ogTitle: "[Manga]: The Lantern Keeper's Oath Read",
+            ogImage: share,
+            loads: { [share]: [300, 420] }
+        })
+
+        expect((await pageCoverInspector(NAME)).cover).toBe(share)
+    })
+
+    it("refuses a share image the site no longer serves, one on another site, or one on a page about something else", async () => {
+        const share = "https://reader-demo.net/og/comics/lantern-keeper.jpg"
+        showPage({ ogTitle: NAME, ogImage: share })
+        expect((await pageCoverInspector(NAME)).cover).toBeUndefined()
+
+        const elsewhere = "https://cdn.tracker.example/lantern-keeper.jpg"
+        showPage({ ogTitle: NAME, ogImage: elsewhere, loads: { [elsewhere]: [300, 420] } })
+        expect((await pageCoverInspector(NAME)).cover).toBeUndefined()
+
+        showPage({ ogTitle: "Another Series", ogImage: share, loads: { [share]: [300, 420] } })
+        expect((await pageCoverInspector(NAME)).cover).toBeUndefined()
+    })
+
+    it("refuses a share image that is one of the pages the page shows", async () => {
+        const firstPage = "https://img.reader-demo.net/pages/1.webp"
+        showPage({
+            ogTitle: NAME,
+            ogImage: firstPage,
+            images: [{ alt: "Page 1", src: firstPage, w: 760, h: 1080 }],
+            loads: { [firstPage]: [760, 1080] }
+        })
+
+        expect((await pageCoverInspector(NAME)).cover).toBeUndefined()
     })
 })

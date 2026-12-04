@@ -2,7 +2,7 @@ import { readdirSync, readFileSync } from "node:fs"
 import { join } from "node:path"
 import { fileURLToPath } from "node:url"
 import { afterEach, describe, expect, it, vi } from "vitest"
-import { fetchCoverBlob, probeCover } from "./covers"
+import { fetchCoverBlob } from "./covers"
 
 function okResponse(url: string, type = "image/jpeg") {
     return { ok: true, url, blob: async () => new Blob(["cover"], { type }) }
@@ -187,76 +187,20 @@ describe("fetchCoverBlob", () => {
     })
 })
 
-describe("probeCover", () => {
-    const answer = (status: number, type: string) =>
-        vi.fn(async (url: string) => ({
-            ok: status >= 200 && status < 300,
-            status,
-            url,
-            headers: new Headers({ "content-type": type }),
-            blob: async () => new Blob(["x"], { type })
-        }))
-
-    it("calls a cover its own host says is gone dead", async () => {
-        vi.stubGlobal("fetch", answer(404, "text/html"))
-        expect(await probeCover("https://reader.example/covers/gone.jpg")).toEqual({ refused: true })
-        vi.stubGlobal("fetch", answer(410, "text/html"))
-        expect(await probeCover("https://reader.example/covers/gone.jpg")).toEqual({ refused: true })
-    })
-
-    it("does not call a bot check or hotlink guard dead, since the page's <img> may pass it", async () => {
-        vi.stubGlobal("fetch", answer(403, "text/html; charset=UTF-8"))
-        expect(await probeCover("https://reader.example/og/comics/a.jpg")).toEqual({ unreadable: true })
-        vi.stubGlobal("fetch", answer(401, "text/html"))
-        expect(await probeCover("https://reader.example/og/comics/a.jpg")).toEqual({ unreadable: true })
-    })
-
-    it("does not call a 404 from the cover route dead, since it answers 404 for any failure upstream", async () => {
-        vi.stubGlobal("fetch", answer(404, "image/svg+xml"))
-        expect(await probeCover("https://weeb.ltd/api/cover?u=x", { proxied: true })).toEqual({ unreadable: true })
-    })
-
-    it("does not call an image labelled as text dead", async () => {
-        vi.stubGlobal("fetch", answer(200, "text/plain"))
-        expect(await probeCover("https://cdn.reader.example/c.jpg")).toEqual({ unreadable: true })
-    })
-
-    it("does not call a busy server dead", async () => {
-        vi.stubGlobal("fetch", answer(503, "text/html"))
-        expect(await probeCover("https://reader.example/c.jpg")).toEqual({ unreadable: true })
-    })
-
-    it("does not call a host this extension cannot read dead", async () => {
-        vi.stubGlobal(
-            "fetch",
-            vi.fn(async () => {
-                throw new TypeError("Failed to fetch")
-            })
-        )
-        expect(await probeCover("https://cdn.reader.example/c.webp")).toEqual({ unreadable: true })
-    })
-
-    it("returns the image when it fetches", async () => {
-        vi.stubGlobal("fetch", answer(200, "image/webp"))
-        const probe = await probeCover("https://cdn.reader.example/c.webp")
-        expect("blob" in probe && probe.blob.type).toBe("image/webp")
-    })
-})
-
 describe("fetchCoverBlob callers", () => {
     it("fetch every cover through the cover route helper, so an official-source cover never hits its bot check", () => {
         const src = fileURLToPath(new URL("..", import.meta.url))
         const files = readdirSync(src, { recursive: true, encoding: "utf8" }).filter(
-            f => f.endsWith(".ts") && !f.endsWith(".test.ts") && !/background[\\/]covers\.ts$/.test(f)
+            f => f.endsWith(".ts") && !f.endsWith(".test.ts")
         )
         const calls: string[] = []
         for (const file of files) {
             const text = readFileSync(join(src, file), "utf8")
-            for (const m of text.matchAll(/(?:fetchCoverBlob|probeCover)\(([^)\n]*)/g)) {
+            for (const m of text.matchAll(/fetchCoverBlob\(([^)\n]*)/g)) {
                 if (!text.slice(0, m.index).endsWith("function ")) calls.push(`${file}: ${m[0]}`)
             }
         }
         expect(calls.length).toBeGreaterThan(0)
-        expect(calls.filter(c => !/(?:fetchCoverBlob|probeCover)\(proxiedCoverUrl\(/.test(c))).toEqual([])
+        expect(calls.filter(c => !c.includes("fetchCoverBlob(proxiedCoverUrl("))).toEqual([])
     })
 })
