@@ -147,7 +147,9 @@ test("a linked account, a recent gist push and a recent AniList sync are all ok"
     const { context, page, errors } = await openData({ width: 1280, connected: true })
     try {
         await expect(place(page, "cloud")).toHaveAttribute("data-tone", "ok")
-        await expect(place(page, "cloud").locator(".pv")).toHaveText(/^weeb\.ltd, today, /)
+        // The push was an hour ago, which is yesterday in the first hour after midnight.
+        const pushDay = new Date(Date.now() - HOUR).toDateString() === new Date().toDateString() ? "today" : "yesterday"
+        await expect(place(page, "cloud").locator(".pv")).toHaveText(new RegExp(`^weeb\\.ltd, ${pushDay}, `))
         await expect(place(page, "sync")).toHaveAttribute("data-tone", "ok")
         await expect(page.locator(".dc-verdict h2")).toHaveText("3 titles, backed up here and in the cloud.")
         await expect(page.locator('[data-service="weeb"] .dc-pill')).toHaveText("Linked")

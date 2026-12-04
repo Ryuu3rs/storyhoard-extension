@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, afterEach } from "vitest"
-import { aniListQuery, anilistProvider, mapAniListMedia } from "./anilist"
+import { aniListQuery, anilistProvider, mapAniListMedia, namedMatch } from "./anilist"
 
 describe("mapAniListMedia", () => {
     it("maps a full media object", () => {
@@ -50,24 +50,44 @@ describe("mapAniListMedia", () => {
 describe("anilistProvider.resolve", () => {
     afterEach(() => vi.unstubAllGlobals())
 
+    const page = (media: unknown[]) =>
+        vi.fn().mockResolvedValue({ ok: true, json: async () => ({ data: { Page: { media } } }) })
+
     it("returns mapped metadata for a search hit", async () => {
-        vi.stubGlobal(
-            "fetch",
-            vi.fn().mockResolvedValue({
-                ok: true,
-                json: async () => ({
-                    data: { Media: { id: 105398, title: { english: "Chainsaw Man" }, status: "FINISHED" } }
-                })
-            })
-        )
+        vi.stubGlobal("fetch", page([{ id: 105398, title: { english: "Chainsaw Man" }, status: "FINISHED" }]))
         const result = await anilistProvider.resolve({ title: "Chainsaw Man" })
         expect(result?.anilistId).toBe(105398)
         expect(result?.status).toBe("completed")
     })
 
     it("returns null on no match", async () => {
-        vi.stubGlobal("fetch", vi.fn().mockResolvedValue({ ok: true, json: async () => ({ data: { Media: null } }) }))
+        vi.stubGlobal("fetch", page([]))
         expect(await anilistProvider.resolve({ title: "nonexistent" })).toBeNull()
+    })
+
+    it("does not take another series AniList ranks first for a title it does not hold", async () => {
+        vi.stubGlobal(
+            "fetch",
+            page([
+                {
+                    id: 1,
+                    title: { english: "Online Game Diaries" },
+                    coverImage: { large: "https://s4.anilist.co/file/other.jpg" }
+                }
+            ])
+        )
+        expect(await anilistProvider.resolve({ title: "Harem Game Online Journey" })).toBeNull()
+    })
+
+    it("matches the title under any of its names, ignoring punctuation", async () => {
+        vi.stubGlobal(
+            "fetch",
+            page([
+                { id: 1, title: { english: "Return of the Mage" } },
+                { id: 2, title: { romaji: "Kikan Mage" }, synonyms: ["The Dark Mages Return to Enlistment"] }
+            ])
+        )
+        expect((await anilistProvider.resolve({ title: "The Dark Mage's Return to Enlistment" }))?.anilistId).toBe(2)
     })
 
     it("returns null on a network error", async () => {
@@ -85,6 +105,41 @@ describe("anilistProvider.resolve", () => {
         vi.stubGlobal("fetch", fetchMock)
         expect(await anilistProvider.resolve({ title: "   " })).toBeNull()
         expect(fetchMock).not.toHaveBeenCalled()
+    })
+})
+
+describe("namedMatch", () => {
+    it("matches a subtitle written with other separators", () => {
+        const results = [
+            { id: 7, title: { romaji: "Bouken-ka ni Narou!: Skill Board de Dungeon Kouryaku" } },
+            { id: 8, title: { romaji: "Narou Diaries" } }
+        ]
+        expect(namedMatch(results, "Bouken-ka ni Narou! ~Skill Board de Dungeon Kouryaku~")?.id).toBe(7)
+    })
+
+    it("does not link a spin-off to its parent series", () => {
+        expect(namedMatch([{ id: 7, title: { english: "Hero" } }], "Hero: Side Story")).toBeUndefined()
+    })
+
+    it("does not link a title to another that only starts the same way", () => {
+        expect(namedMatch([{ id: 7, title: { romaji: "Re:Monster" } }], "Re:Something")).toBeUndefined()
+    })
+
+    it("folds accents and full-width forms", () => {
+        expect(namedMatch([{ id: 3, title: { english: "Pokemon Adventures" } }], "Pokémon Adventures")?.id).toBe(3)
+        expect(namedMatch([{ id: 4, title: { english: "Solo Climb" } }], "Ｓｏｌｏ Ｃｌｉｍｂ")?.id).toBe(4)
+    })
+
+    it("prefers the comic over a novel of the same name", () => {
+        const results = [
+            { id: 1, format: "NOVEL", popularity: 9000, title: { english: "Solo Climb" } },
+            { id: 2, format: "MANGA", popularity: 10, title: { english: "Solo Climb" } }
+        ]
+        expect(namedMatch(results, "Solo Climb")?.id).toBe(2)
+    })
+
+    it("takes no match for an empty title", () => {
+        expect(namedMatch([{ id: 1, title: { english: "!!" } }], "!!")).toBeUndefined()
     })
 })
 
@@ -154,7 +209,9 @@ describe("anilistProvider rate limiting", () => {
             inFlight -= 1
             return {
                 ok: true,
-                json: async () => ({ data: { Media: { id: 1, title: { english: "X" }, status: "FINISHED" } } })
+                json: async () => ({
+                    data: { Page: { media: [{ id: 1, title: { english: "X" }, status: "FINISHED" }] } }
+                })
             }
         })
         vi.stubGlobal("fetch", fetchMock)
