@@ -147,8 +147,7 @@ describe("upgrading a title still named after its address", () => {
         await nameTitleFromTab(TAB_ID, chapterAt(slug, 4))
 
         expect((await db.manga.get(mangaIdOf(slug)))?.title).toBe("My Harbor Book")
-        const scripts = executeScript.mock.calls.map(([input]) => (input as { func: { name: string } }).func.name)
-        expect(scripts).not.toContain("pageNameInspector")
+        expect(executeScript).not.toHaveBeenCalled()
     })
 
     it("keeps the placeholder when the page does not name this series", async () => {
