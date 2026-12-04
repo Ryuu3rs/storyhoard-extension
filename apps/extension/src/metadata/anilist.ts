@@ -151,37 +151,31 @@ export async function findOtherNames(term: string): Promise<string[]> {
     }
 }
 
+// Letters and digits only, with accents and full-width forms folded, so punctuation, spacing and "é" against
+// "e" do not decide a match. A subtitle written with other separators still matches ("Name ~Sub~", "Name: Sub").
+const nameKey = (name: string): string =>
+    normalizeTitle(name.normalize("NFKD").replace(/\p{M}/gu, "")).replace(/[^\p{L}\p{N}]+/gu, "")
+
+// The result that really is the title searched for, or undefined. AniList's search is fuzzy and answers a
+// title it does not hold with whichever series it ranks first, which put another series' cover, genres and
+// AniList id on the title. A result counts only when one of its names is the title: a parent series or a
+// spin-off sharing its first words is a different entry, and linking it would send progress to the wrong
+// AniList entry. Comics win over novels of the same name, then the most read. Pure, exported for tests.
+export function namedMatch(results: readonly AniListMedia[], term: string): AniListMedia | undefined {
+    const wanted = nameKey(term)
+    if (!wanted) return undefined
+    return results
+        .filter(media => namesOf(media).some(name => nameKey(name) === wanted))
+        .sort(
+            (a, b) =>
+                Number(a.format === "NOVEL") - Number(b.format === "NOVEL") || (b.popularity ?? 0) - (a.popularity ?? 0)
+        )[0]
+}
+
 // AniList metadata provider - queries the public GraphQL API directly. Used as the
 // fallback behind the VPS catalog (and, until the VPS service is deployed, the only
 // provider). Returns null on no match or any network/parse failure so the caller can
 // fall through or skip cleanly.
-// Letters and digits only, so punctuation and spacing do not decide a match.
-const nameKey = (name: string): string => normalizeTitle(name).replace(/[^\p{L}\p{N}]+/gu, "")
-
-// The title before a subtitle: "Name: Subtitle", "Name ~Subtitle~", "Name - Subtitle", "Name (Novel)".
-const mainTitle = (name: string): string => name.split(/:|\s~|\s-\s|\s\(/)[0] ?? name
-
-// The result that really is the title searched for, or undefined. AniList's search is fuzzy and answers a
-// title it does not hold with whichever series it ranks first, which put another series' cover, genres and
-// AniList id on the title. A result counts when one of its names is the title; failing that, when exactly one
-// result's main title is the title's main title. Comics win over novels of the same name, then the most read.
-// Pure, exported for tests.
-export function namedMatch(results: readonly AniListMedia[], term: string): AniListMedia | undefined {
-    const wanted = nameKey(term)
-    if (!wanted) return undefined
-    const best = (found: AniListMedia[]): AniListMedia | undefined =>
-        [...found].sort(
-            (a, b) =>
-                Number(a.format === "NOVEL") - Number(b.format === "NOVEL") || (b.popularity ?? 0) - (a.popularity ?? 0)
-        )[0]
-    const exact = results.filter(media => namesOf(media).some(name => nameKey(name) === wanted))
-    if (exact.length > 0) return best(exact)
-    const main = nameKey(mainTitle(term))
-    if (!main) return undefined
-    const byMain = results.filter(media => namesOf(media).some(name => nameKey(mainTitle(name)) === main))
-    return byMain.length === 1 ? byMain[0] : undefined
-}
-
 export const anilistProvider: MetadataProvider = {
     name: "anilist",
 

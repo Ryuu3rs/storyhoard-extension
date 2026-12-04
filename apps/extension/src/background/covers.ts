@@ -63,14 +63,16 @@ export async function fetchCoverBlob(url: string): Promise<Blob | undefined> {
     return "blob" in probe ? probe.blob : undefined
 }
 
-// What fetching a cover found. "refused": the host answered that it has no image there (gone, forbidden, or a
-// page such as a bot check in its place), so the address is dead and is not kept. "unreadable": nothing could
-// be read from here (no access to the host, a timeout, a busy server), and an <img> may still show it.
+// What fetching a cover found. "refused": the cover's own host says nothing is there (gone), so the address is
+// not worth showing. "unreadable": nothing could be read from here, which says little about an <img>: a bot
+// check or hotlink guard refuses this fetch but may let the page's cookies through, a server can be busy, and
+// a host can label an image as text. A caller probing through weeb.ltd's cover route passes `proxied`, since
+// that route answers 404 for any failure upstream, a timeout included.
 export type CoverProbe = { blob: Blob } | { refused: true } | { unreadable: true }
 
-const DEAD_STATUSES = new Set([401, 403, 404, 410, 451])
+const GONE_STATUSES = new Set([404, 410])
 
-export async function probeCover(url: string): Promise<CoverProbe> {
+export async function probeCover(url: string, { proxied = false }: { proxied?: boolean } = {}): Promise<CoverProbe> {
     // A cover URL can come out of a regex over untrusted page HTML. Only a public https URL is ever
     // fetched (never http, loopback, a private-network address or an IP literal), and the host it
     // finally lands on after redirects must pass the same test. The browser fetch API hides the
@@ -84,10 +86,8 @@ export async function probeCover(url: string): Promise<CoverProbe> {
         // serves Webtoons covers) has been verified to serve images fine without
         // one, so no header is needed here.
         const res = await fetch(url, { credentials: "omit", signal: controller.signal })
-        if (!res.ok) return DEAD_STATUSES.has(res.status) ? { refused: true } : { unreadable: true }
+        if (!res.ok) return GONE_STATUSES.has(res.status) && !proxied ? { refused: true } : { unreadable: true }
         if (res.url && !isPublicCoverUrl(res.url)) return { refused: true }
-        const type = res.headers?.get?.("content-type") ?? ""
-        if (type.startsWith("text/")) return { refused: true }
         const blob = await readBoundedBlob(res)
         if (!blob || blob.size === 0 || blob.size > MAX_COVER_BYTES || !blob.type.startsWith("image/")) {
             return { unreadable: true }

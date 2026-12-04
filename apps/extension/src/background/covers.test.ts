@@ -197,14 +197,28 @@ describe("probeCover", () => {
             blob: async () => new Blob(["x"], { type })
         }))
 
-    it("calls an address the host refuses dead", async () => {
-        vi.stubGlobal("fetch", answer(403, "text/html; charset=UTF-8"))
-        expect(await probeCover("https://reader.example/og/comics/a.jpg")).toEqual({ refused: true })
+    it("calls a cover its own host says is gone dead", async () => {
+        vi.stubGlobal("fetch", answer(404, "text/html"))
+        expect(await probeCover("https://reader.example/covers/gone.jpg")).toEqual({ refused: true })
+        vi.stubGlobal("fetch", answer(410, "text/html"))
+        expect(await probeCover("https://reader.example/covers/gone.jpg")).toEqual({ refused: true })
     })
 
-    it("calls a bot check served in place of the image dead", async () => {
-        vi.stubGlobal("fetch", answer(200, "text/html"))
-        expect(await probeCover("https://reader.example/og/comics/a.jpg")).toEqual({ refused: true })
+    it("does not call a bot check or hotlink guard dead, since the page's <img> may pass it", async () => {
+        vi.stubGlobal("fetch", answer(403, "text/html; charset=UTF-8"))
+        expect(await probeCover("https://reader.example/og/comics/a.jpg")).toEqual({ unreadable: true })
+        vi.stubGlobal("fetch", answer(401, "text/html"))
+        expect(await probeCover("https://reader.example/og/comics/a.jpg")).toEqual({ unreadable: true })
+    })
+
+    it("does not call a 404 from the cover route dead, since it answers 404 for any failure upstream", async () => {
+        vi.stubGlobal("fetch", answer(404, "image/svg+xml"))
+        expect(await probeCover("https://weeb.ltd/api/cover?u=x", { proxied: true })).toEqual({ unreadable: true })
+    })
+
+    it("does not call an image labelled as text dead", async () => {
+        vi.stubGlobal("fetch", answer(200, "text/plain"))
+        expect(await probeCover("https://cdn.reader.example/c.jpg")).toEqual({ unreadable: true })
     })
 
     it("does not call a busy server dead", async () => {
@@ -212,7 +226,7 @@ describe("probeCover", () => {
         expect(await probeCover("https://reader.example/c.jpg")).toEqual({ unreadable: true })
     })
 
-    it("does not call a host this extension cannot read dead, since an <img> may still show it", async () => {
+    it("does not call a host this extension cannot read dead", async () => {
         vi.stubGlobal(
             "fetch",
             vi.fn(async () => {

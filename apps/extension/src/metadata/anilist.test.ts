@@ -89,36 +89,6 @@ describe("anilistProvider.resolve", () => {
         )
         expect((await anilistProvider.resolve({ title: "The Dark Mage's Return to Enlistment" }))?.anilistId).toBe(2)
     })
-})
-
-describe("namedMatch", () => {
-    it("matches on the main title when exactly one result shares it", () => {
-        const results = [
-            { id: 7, title: { romaji: "Bouken-ka ni Narou!: Skill Board de Dungeon Kouryaku" } },
-            { id: 8, title: { romaji: "Narou Diaries" } }
-        ]
-        expect(namedMatch(results, "Bouken-ka ni Narou! ~Skill Board de Dungeon Kouryaku~")?.id).toBe(7)
-    })
-
-    it("takes no match when two series share the main title", () => {
-        const results = [
-            { id: 7, title: { english: "Hero: First Part" } },
-            { id: 8, title: { english: "Hero: Another Story" } }
-        ]
-        expect(namedMatch(results, "Hero: Third Part")).toBeUndefined()
-    })
-
-    it("prefers the comic over a novel of the same name", () => {
-        const results = [
-            { id: 1, format: "NOVEL", popularity: 9000, title: { english: "Solo Climb" } },
-            { id: 2, format: "MANGA", popularity: 10, title: { english: "Solo Climb" } }
-        ]
-        expect(namedMatch(results, "Solo Climb")?.id).toBe(2)
-    })
-
-    it("takes no match for an empty title", () => {
-        expect(namedMatch([{ id: 1, title: { english: "!!" } }], "!!")).toBeUndefined()
-    })
 
     it("returns null on a network error", async () => {
         vi.stubGlobal("fetch", vi.fn().mockRejectedValue(new Error("offline")))
@@ -135,6 +105,41 @@ describe("namedMatch", () => {
         vi.stubGlobal("fetch", fetchMock)
         expect(await anilistProvider.resolve({ title: "   " })).toBeNull()
         expect(fetchMock).not.toHaveBeenCalled()
+    })
+})
+
+describe("namedMatch", () => {
+    it("matches a subtitle written with other separators", () => {
+        const results = [
+            { id: 7, title: { romaji: "Bouken-ka ni Narou!: Skill Board de Dungeon Kouryaku" } },
+            { id: 8, title: { romaji: "Narou Diaries" } }
+        ]
+        expect(namedMatch(results, "Bouken-ka ni Narou! ~Skill Board de Dungeon Kouryaku~")?.id).toBe(7)
+    })
+
+    it("does not link a spin-off to its parent series", () => {
+        expect(namedMatch([{ id: 7, title: { english: "Hero" } }], "Hero: Side Story")).toBeUndefined()
+    })
+
+    it("does not link a title to another that only starts the same way", () => {
+        expect(namedMatch([{ id: 7, title: { romaji: "Re:Monster" } }], "Re:Something")).toBeUndefined()
+    })
+
+    it("folds accents and full-width forms", () => {
+        expect(namedMatch([{ id: 3, title: { english: "Pokemon Adventures" } }], "Pokémon Adventures")?.id).toBe(3)
+        expect(namedMatch([{ id: 4, title: { english: "Solo Climb" } }], "Ｓｏｌｏ Ｃｌｉｍｂ")?.id).toBe(4)
+    })
+
+    it("prefers the comic over a novel of the same name", () => {
+        const results = [
+            { id: 1, format: "NOVEL", popularity: 9000, title: { english: "Solo Climb" } },
+            { id: 2, format: "MANGA", popularity: 10, title: { english: "Solo Climb" } }
+        ]
+        expect(namedMatch(results, "Solo Climb")?.id).toBe(2)
+    })
+
+    it("takes no match for an empty title", () => {
+        expect(namedMatch([{ id: 1, title: { english: "!!" } }], "!!")).toBeUndefined()
     })
 })
 
@@ -204,7 +209,9 @@ describe("anilistProvider rate limiting", () => {
             inFlight -= 1
             return {
                 ok: true,
-                json: async () => ({ data: { Media: { id: 1, title: { english: "X" }, status: "FINISHED" } } })
+                json: async () => ({
+                    data: { Page: { media: [{ id: 1, title: { english: "X" }, status: "FINISHED" }] } }
+                })
             }
         })
         vi.stubGlobal("fetch", fetchMock)
