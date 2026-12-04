@@ -45,6 +45,7 @@
     import {
         catalogKey,
         type CatalogSearchResult,
+        type CatalogMediaType,
         type CatalogTitle,
         type OfficialOffer
     } from "../../src/catalog-search"
@@ -1854,6 +1855,7 @@
     let titleFromRail = $state(false)
     let webSearchMessage = $state("")
     let webSearchShown = $state(true)
+    let webSearchCopied = $state(false)
     // Sites the user reads on most come first; the rest of their sources wait behind "+N more".
     const SITE_CHIPS_SHOWN = 8
     let allSiteChips = $state(false)
@@ -3945,6 +3947,7 @@
         selectedTitleOffer = null
         titleFromRail = false
         showAllSiteResults = false
+        webSearchMessage = ""
         titleNameQueue = []
         void runCatalogSearch(query)
         siteSearch(query)
@@ -5108,7 +5111,7 @@
     }
     // The browser's own default search engine, in a new tab. The permission request is the first call so
     // the browser still sees the click.
-    function searchTheWeb(title: CatalogTitle) {
+    function searchTheWeb(title: { title: string; mediaType: CatalogMediaType | null }) {
         const granted = browser.permissions.request(WEB_SEARCH_PERMISSION).catch(() => false)
         webSearchMessage = ""
         void granted.then(async ok => {
@@ -5899,6 +5902,30 @@
             </div>
         {/if}
 
+        <!-- StoryHoard does not search reading sites. This hands the name to the browser instead: its own search
+             engine where it has a search API, and a copy to paste into its search bar where it has none
+             (Firefox for Android). -->
+        {#snippet webSearchRow(item: { title: string; mediaType: CatalogMediaType | null })}
+            {@const text = webSearchText(item)}
+            {#if text}
+                <div class="where-web">
+                    {#if webSearchShown}
+                        <button type="button" class="btn-sm btn-quiet" onclick={() => searchTheWeb(item)}
+                            >Search the web ↗</button>
+                        <span class="where-web-hint">Your browser's own search engine, for “{text}”</span>
+                    {:else}
+                        <button
+                            type="button"
+                            class="btn-sm btn-quiet"
+                            onclick={() => void copyText(text, v => (webSearchCopied = v))}
+                            >{webSearchCopied ? "Copied ✓" : "Copy name"}</button>
+                        <span class="where-web-hint"
+                            >Paste “{text}” into your browser's search bar to find it on your sites.</span>
+                    {/if}
+                </div>
+                {#if webSearchMessage}<p class="where-empty">{webSearchMessage}</p>{/if}
+            {/if}
+        {/snippet}
         {#snippet sugActions(s: Suggestion)}
             <div class="sug-actions">
                 <button
@@ -6202,17 +6229,7 @@
                                         {/if}
                                     </div>
                                 {/if}
-                                {#if webSearchShown}
-                                    <div class="where-web">
-                                        <button
-                                            type="button"
-                                            class="btn-sm btn-quiet"
-                                            onclick={() => searchTheWeb(title)}>Search the web ↗</button>
-                                        <span class="where-web-hint"
-                                            >Your browser's own search engine, for “{webSearchText(title)}”</span>
-                                    </div>
-                                    {#if webSearchMessage}<p class="where-empty">{webSearchMessage}</p>{/if}
-                                {/if}
+                                {@render webSearchRow(title)}
                                 {#if searchAddMessage}<p class="notice">{searchAddMessage}</p>{/if}
                             </div>
                         {:else if !showAllSiteResults}
@@ -6267,6 +6284,7 @@
                                     </p>
                                 {:else if !catalogLoading}
                                     <p class="where-empty">No titles found for “{browseQuery.trim()}”.</p>
+                                    {@render webSearchRow({ title: browseQuery.trim(), mediaType: null })}
                                 {/if}
                                 <button
                                     type="button"
