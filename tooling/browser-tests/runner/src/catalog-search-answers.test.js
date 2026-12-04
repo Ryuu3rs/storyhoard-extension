@@ -1,6 +1,11 @@
 import { expect, test } from "@playwright/test"
 import { chromium } from "playwright"
-import { chromiumExtension } from "../../src/paths.js"
+import { mkdirSync } from "node:fs"
+import path from "node:path"
+import { artifactsDirectory, chromiumExtension } from "../../src/paths.js"
+
+const SHOTS = process.env.JOURNEY_SHOTS ?? path.join(artifactsDirectory, "journey-shots")
+mkdirSync(SHOTS, { recursive: true })
 
 // A hostile (or simply buggy) weeb.ltd title-search answer, stubbed through route
 // interception. weeb.ltd is first party, but the app must not break or store spoofed text because one JSON
@@ -21,12 +26,20 @@ const result = (extra = {}) => ({
     ...extra
 })
 
-async function openApp(searchResults) {
+async function openApp(searchResults, { android = false } = {}) {
     const context = await chromium.launchPersistentContext("", {
         channel: "chromium",
         headless: true,
         args: [`--disable-extensions-except=${chromiumExtension}`, `--load-extension=${chromiumExtension}`]
     })
+    // Firefox for Android has no search API, and the app knows it from the platform the browser reports.
+    if (android) {
+        await context.addInitScript(() => {
+            if (globalThis.chrome?.runtime?.getPlatformInfo) {
+                chrome.runtime.getPlatformInfo = () => Promise.resolve({ os: "android", arch: "arm", nacl_arch: "arm" })
+            }
+        })
+    }
     await context.route("https://weeb.ltd/**", route => {
         const url = new URL(route.request().url())
         if (url.pathname === "/api/public/search") {
@@ -93,6 +106,39 @@ test("Add to library from a search result does not store a direction override or
         const row = listed.data.find(m => m.anilistId === 7002)
         expect(row).toBeTruthy()
         expect(/[‪-‮⁦-⁩​-‏]/u.test(row.title)).toBe(false)
+    } finally {
+        await context.close()
+    }
+})
+
+test("a search with no titles still hands the name to the browser's own search", async () => {
+    const { context, page } = await openApp([])
+    try {
+        await search(page, "Unlisted Series")
+        await expect(page.getByText("No titles found for “Unlisted Series”.")).toBeVisible()
+        await expect(page.getByRole("button", { name: /Search the web/ })).toBeVisible()
+        await expect(page.locator(".where-web-hint")).toContainText("Unlisted Series")
+        await page.screenshot({ path: path.join(SHOTS, "search-no-titles-web.png") })
+    } finally {
+        await context.close()
+    }
+})
+
+test("where the browser has no search API, the title page offers the name to copy instead", async () => {
+    const { context, page } = await openApp([result({ title: "Phone Title", mediaType: "manhwa" })], {
+        android: true
+    })
+    try {
+        await search(page, "phone title")
+        await page.locator(".title-card", { hasText: "Phone Title" }).click()
+        await expect(page.locator(".title-hero-name")).toHaveText("Phone Title")
+        await expect(page.getByRole("button", { name: /Search the web/ })).toHaveCount(0)
+        await expect(page.locator(".where-web-hint")).toContainText("Phone Title manhwa")
+        await context.grantPermissions(["clipboard-read", "clipboard-write"])
+        await page.getByRole("button", { name: "Copy name" }).click()
+        await expect(page.getByRole("button", { name: "Copied ✓" })).toBeVisible()
+        expect(await page.evaluate(() => navigator.clipboard.readText())).toBe("Phone Title manhwa")
+        await page.screenshot({ path: path.join(SHOTS, "title-copy-name-android.png") })
     } finally {
         await context.close()
     }
