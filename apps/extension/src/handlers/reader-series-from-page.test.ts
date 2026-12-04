@@ -113,6 +113,36 @@ describe("Mark read on a chapter whose address names no series", () => {
     })
 })
 
+describe("Mark read on a title the library does not keep, with auto-add off", () => {
+    beforeEach(async () => {
+        await db.manga.clear()
+    })
+
+    it("tells the page the title is not kept, and adds nothing", async () => {
+        const result = await readerHandlers["chapter:track"]!({ type: "chapter:track", url: chapterUrl }, pageCtx)
+
+        expect(result).toMatchObject({ supported: true, tracked: false, reason: "not-kept" })
+        expect(await db.manga.count()).toBe(0)
+    })
+
+    it("adds the title when the toolbar popup asks, and marks the chapter read", async () => {
+        const popup = { sender: { url: "chrome-extension://ext/popup.html" } } as never
+        const result = await readerHandlers["chapter:track"]!({ type: "chapter:track", url: chapterUrl }, popup)
+
+        expect(result).toMatchObject({ supported: true, tracked: true, created: true, mangaId })
+        expect((await db.manga.get(mangaId))?.lastReadChapterNumber).toBe(42)
+    })
+
+    it("says the address named no series when the chapter page could not be read", async () => {
+        const offline = vi.spyOn(adapter, "resolveChapter").mockRejectedValueOnce(new Error("offline"))
+        const result = await readerHandlers["chapter:track"]!({ type: "chapter:track", url: chapterUrl }, pageCtx)
+        offline.mockRestore()
+
+        expect(result).toMatchObject({ tracked: false })
+        expect((result as { reason?: string }).reason).not.toBe("not-kept")
+    })
+})
+
 describe("Opening a chapter whose address names no series, with auto-add off", () => {
     it("moves the tracked title's read position, without adding a title", async () => {
         await captureChapter(chapterUrl)

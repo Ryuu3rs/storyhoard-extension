@@ -245,7 +245,11 @@ export const readerHandlers: HandlerMap = {
         }
     },
     "page:current": async (_request, ctx) => {
-        const tab = ctx.sender.tab ?? (await browser.tabs.query({ active: true, currentWindow: true }))[0]
+        // An extension page shown in a tab (the toolbar popup opens as one on Firefox for Android) asks about the
+        // page in front, not about itself.
+        const tab = fromContentScript(ctx)
+            ? ctx.sender.tab
+            : (await browser.tabs.query({ active: true, currentWindow: true }))[0]
         const url = tab?.url
         if (!url) return { supported: false }
         let parsedUrl: URL

@@ -662,7 +662,7 @@ describe("the panel in a page that is out to misuse it", () => {
     describe("Mark & next", () => {
         const NEXT = "https://reader.example/manga/demo/chapter-4"
 
-        async function clickMarkNext(tracked: boolean | "pending") {
+        async function clickMarkNext(tracked: boolean | "pending", reason?: "not-kept" | "unnamed") {
             installDom()
             let settle: (value: unknown) => void = () => undefined
             sendMessage.mockImplementation((message: { type: string }) => {
@@ -673,7 +673,7 @@ describe("the panel in a page that is out to misuse it", () => {
                     })
                 }
                 if (message.type === "chapter:track") {
-                    const reply = { ok: true, data: { supported: true, tracked } }
+                    const reply = { ok: true, data: { supported: true, tracked, ...(reason ? { reason } : {}) } }
                     return tracked === "pending" ? new Promise(resolve => (settle = resolve)) : Promise.resolve(reply)
                 }
                 return Promise.resolve({ ok: false })
@@ -699,12 +699,34 @@ describe("the panel in a page that is out to misuse it", () => {
             expect(href()).toBe(NEXT)
         })
 
-        it("stays on the chapter and says so when nothing was saved", async () => {
-            const { markNext } = await clickMarkNext(false)
+        const notKeptHelp = () =>
+            [...(panelRoot!.querySelectorAll(".explain") as Iterable<{ textContent: string; hidden: boolean }>)].find(
+                node => node.textContent.includes("browser toolbar")
+            )
+
+        it("stays on a title the library does not keep, and says where to add it", async () => {
+            const { markNext } = await clickMarkNext(false, "not-kept")
             expect(sentOfType("chapter:track")).toHaveLength(1)
             expect(markNext.textContent).toBe("Not in library")
             expect(markNext.disabled).toBe(true)
+            expect(notKeptHelp()?.hidden).toBe(false)
             expect(href()).toBe(PAGE)
+        })
+
+        it("does not call a title missing from the library when the mark failed for another reason", async () => {
+            const { markNext } = await clickMarkNext(false, "unnamed")
+            expect(markNext.textContent).toBe("Couldn't mark, try again")
+            expect(markNext.disabled).toBe(false)
+            expect(notKeptHelp()?.hidden).toBe(true)
+            expect(href()).toBe(PAGE)
+        })
+
+        it("lets a failed mark be tried again", async () => {
+            const { markNext } = await clickMarkNext(false)
+            expect(markNext.textContent).toBe("Couldn't mark, try again")
+            userClick(markNext)
+            await vi.advanceTimersByTimeAsync(0)
+            expect(sentOfType("chapter:track")).toHaveLength(2)
         })
 
         it("waits for the mark before leaving", async () => {

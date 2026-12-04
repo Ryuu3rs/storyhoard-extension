@@ -172,6 +172,37 @@ test("followed site, auto-add off: Mark read says Not in library and adds nothin
     expect(chapter).toBe("Chapter 3")
 })
 
+test("followed site, auto-add off: the panel points at the toolbar, whose Add to library keeps the title", async () => {
+    test.setTimeout(90_000)
+    const { help, message, after, errors } = await onFollowedPage(
+        false,
+        "follow-add-from-popup",
+        async (page, control) => {
+            await clickPanel(page, "button.btn.pri", { mode: "followed", text: "Mark read" })
+            let help = ""
+            await expect
+                .poll(async () => (help = (await panelText(page, { mode: "followed" })) ?? ""), { timeout: 10_000 })
+                .toContain("StoryHoard button in the browser toolbar")
+            const extensionId = new URL(control.url()).host
+            const popup = await control.context().newPage()
+            await popup.setViewportSize({ width: 380, height: 600 })
+            await popup.goto(`chrome-extension://${extensionId}/popup.html`, { waitUntil: "domcontentloaded" })
+            await page.bringToFront()
+            await popup.reload({ waitUntil: "domcontentloaded" })
+            await popup.getByRole("button", { name: "Add to library" }).click({ timeout: 15_000 })
+            const notice = popup.locator("p.notice")
+            await expect(notice).toBeVisible({ timeout: 15_000 })
+            await popup.screenshot({ path: path.join(SHOTS, "follow-add-from-popup.png") })
+            return { help, message: await notice.textContent(), after: await library(control) }
+        }
+    )
+    expect(help).toContain("Not in library")
+    expect(message).toBe("Added to your library. This chapter is marked read.")
+    expect(after).toHaveLength(1)
+    expect(after[0].lastReadChapterNumber).toBe(3)
+    expect(errors).toEqual([])
+})
+
 test("followed site, auto-add on: Mark & next saves chapter 3, then opens chapter 4", async () => {
     test.setTimeout(90_000)
     const { url, after, errors } = await markAndNext(true, "follow-mark-next-on")
