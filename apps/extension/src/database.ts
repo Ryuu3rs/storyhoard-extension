@@ -4008,9 +4008,21 @@ export async function restoreTitleFromBackup(backupId: number, mangaId: string):
     if (!manga) throw new Error("That title was not in the restore point")
     const link = data.sourceLinks.find(l => l.mangaId === mangaId)
     const chapters = data.chapters.filter(c => c.mangaId === mangaId)
-    await db.transaction("rw", db.manga, db.sourceLinks, db.chapters, async () => {
+    await db.transaction("rw", [db.manga, db.sourceLinks, db.chapters, db.versions], async () => {
         const now = Date.now()
         const current = await db.manga.get(mangaId)
+        // The source being undone stays one of the title's other sources only if it already was one at the
+        // restore point; one it was moved to from a search or a pasted address goes with the undo.
+        // The row as it stands now is put back, not the restore point's copy, so a newer count or grouping key stays.
+        const leftId = current?.sourceMangaId ? `${current.sourceId}:${current.sourceMangaId}` : undefined
+        const restoredId = manga.sourceMangaId ? `${manga.sourceId}:${manga.sourceMangaId}` : manga.id
+        const leftBefore = leftId && leftId !== restoredId ? data.versions.find(v => v.id === leftId) : undefined
+        if (leftBefore && leftBefore.observedVia !== "own-source") {
+            const live = await db.versions.get(leftBefore.id)
+            await db.versions.put({ ...(live ?? leftBefore), observedVia: leftBefore.observedVia })
+        }
+        const back = await db.versions.get(restoredId)
+        if (back && back.observedVia !== "own-source") await db.versions.put({ ...back, observedVia: "own-source" })
         await db.chapters.where("mangaId").equals(mangaId).delete()
         await db.chapters.bulkPut(chapters)
         await db.sourceLinks.delete(mangaId)
