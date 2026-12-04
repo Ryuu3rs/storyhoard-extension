@@ -11,6 +11,7 @@ import {
     chapterUrlWithoutPage,
     createBackup,
     db,
+    dropCachedCover,
     EXTERNAL_CHAPTER_TITLE,
     findSameSourceTitle,
     foldVisitRows,
@@ -30,7 +31,7 @@ import { isProfileSource } from "../arch-sources"
 import { findSource, resolveChapterUrl, resolveCoverFor, resolveMangaMetadata } from "../sources"
 import { getSettings } from "../settings"
 import { scheduleChapterListRefresh } from "./chapter-cache"
-import { fetchCoverBlob } from "./covers"
+import { fetchCoverBlob, isPublicCoverUrl, MAX_COVER_URL_LENGTH } from "./covers"
 import { proxiedCoverUrl } from "../cover-crossorigin"
 import { adoptFormerSeriesEntries } from "./moved-series"
 import { publishLive } from "../live"
@@ -606,8 +607,123 @@ export async function nameTitleFromTab(tabId: number, rawUrl: string, firstDelay
         const sourceMangaId = manga.sourceMangaId ?? info?.sourceMangaId
         if (!sourceMangaId) return
         const { outcome } = await nameTitleFromPage({ tabId, pageUrl: rawUrl, mangaId: manga.id, sourceMangaId })
+        await coverTitleFromPage({ tabId, pageUrl: rawUrl, mangaId: manga.id })
         if (outcome !== "unread") return
     }
+}
+
+// Injected into the reader's own tab: the series cover the page shows, as an address the tab itself loaded.
+// An image counts when it is portrait, has loaded, and its alt text names the series; the page's share image
+// counts when it loads in the tab and is portrait (a site logo or banner is not). Self-contained so it can be
+// serialized.
+async function pageCoverInspector(name: string): Promise<{ url: string; cover?: string }> {
+    const key = (value: string): string =>
+        value
+            .normalize("NFC")
+            .toLocaleLowerCase("en")
+            .replace(/[^\p{L}\p{N}]+/gu, "")
+    const mainTitle = (value: string): string => value.split(/:|\s~|\s-\s|\s\(/)[0] ?? value
+    const portrait = (w: number, h: number): boolean => w >= 120 && h >= w * 1.2 && h <= w * 2
+    const wanted = key(name)
+    const wantedMain = key(mainTitle(name))
+    const url = location.href
+    if (!wanted) return { url }
+    const named = new Set<string>()
+    for (const img of Array.from(document.images).slice(0, 400)) {
+        if (!img.complete || !portrait(img.naturalWidth, img.naturalHeight)) continue
+        const alt = key(img.alt || img.title || "")
+        if (alt !== wanted && alt !== wantedMain) continue
+        const src = img.currentSrc || img.src
+        if (src.startsWith("https://")) named.add(src)
+    }
+    if (named.size === 1) return { url, cover: [...named][0] as string }
+    if (named.size > 1) return { url }
+    const share = document.querySelector('meta[property="og:image"]')?.getAttribute("content")
+    if (!share) return { url }
+    let shareUrl: string
+    try {
+        shareUrl = new URL(share, url).href
+    } catch {
+        return { url }
+    }
+    if (!shareUrl.startsWith("https://")) return { url }
+    // A chapter page can share its first page as its image; one the page shows but does not name is not the cover.
+    if (Array.from(document.images).some(img => (img.currentSrc || img.src) === shareUrl)) return { url }
+    const size = await new Promise<[number, number] | undefined>(resolve => {
+        const probe = new Image()
+        const timer = setTimeout(() => resolve(undefined), 8000)
+        probe.onload = () => {
+            clearTimeout(timer)
+            resolve([probe.naturalWidth, probe.naturalHeight])
+        }
+        probe.onerror = () => {
+            clearTimeout(timer)
+            resolve(undefined)
+        }
+        probe.src = shareUrl
+    })
+    return size && portrait(size[0], size[1]) ? { url, cover: shareUrl } : { url }
+}
+
+async function readPageCover(tabId: number, pageUrl: URL, name: string): Promise<string | undefined> {
+    try {
+        const results = await browser.scripting.executeScript({
+            target: { tabId },
+            func: pageCoverInspector,
+            args: [name]
+        })
+        const read = results[0]?.result as { url: string; cover?: string } | undefined
+        if (!read?.cover) return undefined
+        const seen = new URL(read.url)
+        if (seen.origin !== pageUrl.origin || seen.pathname !== pageUrl.pathname) return undefined
+        return isPublicCoverUrl(read.cover) && read.cover.length <= MAX_COVER_URL_LENGTH ? read.cover : undefined
+    } catch {
+        return undefined
+    }
+}
+
+// Titles whose page cover was read this session, keyed with the cover they held then.
+const pageCoverSettled = new Set<string>()
+
+// Gives a title the cover its own page shows. The user's tab is past any bot check a background fetch runs
+// into, and the image has already loaded there, so this is the cover most likely to be right and to show.
+// A title linked to a catalog entry keeps that entry's cover while it shows. "saved" and "kept" end the
+// attempts; "unread" means the page showed no cover that could be trusted yet.
+export async function coverTitleFromPage(input: {
+    tabId: number
+    pageUrl: string
+    mangaId: string
+}): Promise<"saved" | "kept" | "unread"> {
+    let pageUrl: URL
+    try {
+        pageUrl = new URL(input.pageUrl)
+    } catch {
+        return "kept"
+    }
+    const stored = await db.manga.get(input.mangaId)
+    if (!stored) return "kept"
+    const cached = await db.covers.get(input.mangaId)
+    if (stored.anilistId && stored.coverUrl && cached?.blob) return "kept"
+    const settledKey = `${input.mangaId}\n${stored.coverUrl ?? ""}`
+    if (pageCoverSettled.has(settledKey)) return "kept"
+    const cover = await readPageCover(input.tabId, pageUrl, stored.title)
+    if (!cover) return "unread"
+    pageCoverSettled.add(settledKey)
+    if (cover === stored.coverUrl && cached?.blob) return "kept"
+    const blob = await fetchCoverBlob(proxiedCoverUrl(cover))
+    const saved = await db.transaction("rw", [db.manga, db.covers], async () => {
+        const row = await db.manga.get(input.mangaId)
+        if (!row || row.coverUrl !== stored.coverUrl) return false
+        await updateManga(input.mangaId, { coverUrl: cover })
+        if (blob) await cacheCover(input.mangaId, blob)
+        else await dropCachedCover(input.mangaId)
+        return true
+    })
+    if (!saved) return "kept"
+    pageCoverSettled.add(`${input.mangaId}\n${cover}`)
+    diag.info("capture", "Cover taken from its page", { source: stored.sourceId })
+    publishLive(["library"], [input.mangaId])
+    return "saved"
 }
 
 // Alarm that clears the "ADD" badge. A setTimeout does not survive MV3 service-worker

@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, afterEach } from "vitest"
-import { aniListQuery, anilistProvider, mapAniListMedia } from "./anilist"
+import { aniListQuery, anilistProvider, mapAniListMedia, namedMatch } from "./anilist"
 
 describe("mapAniListMedia", () => {
     it("maps a full media object", () => {
@@ -50,24 +50,74 @@ describe("mapAniListMedia", () => {
 describe("anilistProvider.resolve", () => {
     afterEach(() => vi.unstubAllGlobals())
 
+    const page = (media: unknown[]) =>
+        vi.fn().mockResolvedValue({ ok: true, json: async () => ({ data: { Page: { media } } }) })
+
     it("returns mapped metadata for a search hit", async () => {
-        vi.stubGlobal(
-            "fetch",
-            vi.fn().mockResolvedValue({
-                ok: true,
-                json: async () => ({
-                    data: { Media: { id: 105398, title: { english: "Chainsaw Man" }, status: "FINISHED" } }
-                })
-            })
-        )
+        vi.stubGlobal("fetch", page([{ id: 105398, title: { english: "Chainsaw Man" }, status: "FINISHED" }]))
         const result = await anilistProvider.resolve({ title: "Chainsaw Man" })
         expect(result?.anilistId).toBe(105398)
         expect(result?.status).toBe("completed")
     })
 
     it("returns null on no match", async () => {
-        vi.stubGlobal("fetch", vi.fn().mockResolvedValue({ ok: true, json: async () => ({ data: { Media: null } }) }))
+        vi.stubGlobal("fetch", page([]))
         expect(await anilistProvider.resolve({ title: "nonexistent" })).toBeNull()
+    })
+
+    it("does not take another series AniList ranks first for a title it does not hold", async () => {
+        vi.stubGlobal(
+            "fetch",
+            page([
+                {
+                    id: 1,
+                    title: { english: "Online Game Diaries" },
+                    coverImage: { large: "https://s4.anilist.co/file/other.jpg" }
+                }
+            ])
+        )
+        expect(await anilistProvider.resolve({ title: "Harem Game Online Journey" })).toBeNull()
+    })
+
+    it("matches the title under any of its names, ignoring punctuation", async () => {
+        vi.stubGlobal(
+            "fetch",
+            page([
+                { id: 1, title: { english: "Return of the Mage" } },
+                { id: 2, title: { romaji: "Kikan Mage" }, synonyms: ["The Dark Mages Return to Enlistment"] }
+            ])
+        )
+        expect((await anilistProvider.resolve({ title: "The Dark Mage's Return to Enlistment" }))?.anilistId).toBe(2)
+    })
+})
+
+describe("namedMatch", () => {
+    it("matches on the main title when exactly one result shares it", () => {
+        const results = [
+            { id: 7, title: { romaji: "Bouken-ka ni Narou!: Skill Board de Dungeon Kouryaku" } },
+            { id: 8, title: { romaji: "Narou Diaries" } }
+        ]
+        expect(namedMatch(results, "Bouken-ka ni Narou! ~Skill Board de Dungeon Kouryaku~")?.id).toBe(7)
+    })
+
+    it("takes no match when two series share the main title", () => {
+        const results = [
+            { id: 7, title: { english: "Hero: First Part" } },
+            { id: 8, title: { english: "Hero: Another Story" } }
+        ]
+        expect(namedMatch(results, "Hero: Third Part")).toBeUndefined()
+    })
+
+    it("prefers the comic over a novel of the same name", () => {
+        const results = [
+            { id: 1, format: "NOVEL", popularity: 9000, title: { english: "Solo Climb" } },
+            { id: 2, format: "MANGA", popularity: 10, title: { english: "Solo Climb" } }
+        ]
+        expect(namedMatch(results, "Solo Climb")?.id).toBe(2)
+    })
+
+    it("takes no match for an empty title", () => {
+        expect(namedMatch([{ id: 1, title: { english: "!!" } }], "!!")).toBeUndefined()
     })
 
     it("returns null on a network error", async () => {

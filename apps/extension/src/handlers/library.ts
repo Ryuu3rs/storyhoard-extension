@@ -46,7 +46,7 @@ import { getSettings } from "../settings"
 import { isBotBlocked } from "../background/capture"
 import { ensureOwnSourceVersions } from "../work-versions"
 import { scheduleChapterListRefresh } from "../background/chapter-cache"
-import { fetchCoverBlob, isPublicCoverUrl } from "../background/covers"
+import { fetchCoverBlob, isPublicCoverUrl, probeCover } from "../background/covers"
 import { proxiedCoverUrl } from "../cover-crossorigin"
 import { resolveMetadata } from "../metadata"
 import { diag } from "../diag-log"
@@ -366,18 +366,32 @@ async function runCoverBackfill(mangaId?: string): Promise<CoverBackfillResult> 
                         let chosen: string | undefined
                         let blob: Blob | undefined
                         let via = ""
+                        let storedIsDead = false
                         const tryUrl = async (url: string | undefined, from: string) => {
                             if (!url || blob || !isPublicCoverUrl(url)) return
                             if (isPlaceholder && (url === m.coverUrl || isPlaceholderCoverUrl(url))) return
-                            firstResolved ??= url
-                            const b = await fetchCoverBlob(proxiedCoverUrl(url))
-                            if (b) {
+                            const probe = await probeCover(proxiedCoverUrl(url))
+                            if ("blob" in probe) {
                                 chosen = url
-                                blob = b
+                                blob = probe.blob
                                 via = from
+                            } else if ("refused" in probe) {
+                                // A dead address would show as a blank cover on every view.
+                                if (url === storedRemoteCover) storedIsDead = true
+                            } else {
+                                firstResolved ??= url
                             }
                         }
 
+                        // A title linked to a catalog entry takes that entry's cover, kept on weeb.ltd, before
+                        // anything a site serves.
+                        if (m.anilistId) {
+                            const linked = await findWeebCover(
+                                { siteBase: SITE_BASE, fetch: (...args) => fetch(...args) },
+                                { title: m.title, anilistId: m.anilistId }
+                            )
+                            await tryUrl(linked, "catalog")
+                        }
                         await tryUrl(storedRemoteCover, "stored")
                         if (!blob) await tryUrl(await resolveCoverFor(m).catch(() => undefined), "source")
                         if (!blob) {
@@ -402,7 +416,9 @@ async function runCoverBackfill(mangaId?: string): Promise<CoverBackfillResult> 
                         const url = chosen ?? firstResolved
                         if (!url) {
                             diag.warn("cover-backfill", `no cover found for ${m.sourceId}`, { mangaId: m.id })
-                            if (isPlaceholder && (await writeCoverIfUnchanged(m.id, seen, "drop"))) updated += 1
+                            if ((isPlaceholder || storedIsDead) && (await writeCoverIfUnchanged(m.id, seen, "drop"))) {
+                                updated += 1
+                            }
                             continue
                         }
                         const write: Exclude<CoverWrite, "drop"> = {}

@@ -25,10 +25,21 @@ vi.mock("../settings", () => ({
     getSettings: vi.fn().mockResolvedValue({ language: "en" })
 }))
 
-vi.mock("../background/covers", async importOriginal => ({
-    ...(await importOriginal<typeof import("../background/covers")>()),
-    fetchCoverBlob: vi.fn()
-}))
+// Covers a host refuses outright (gone, forbidden, a bot check in place of the image).
+const deadCovers = vi.hoisted(() => new Set<string>())
+
+vi.mock("../background/covers", async importOriginal => {
+    const fetchCoverBlob = vi.fn()
+    return {
+        ...(await importOriginal<typeof import("../background/covers")>()),
+        fetchCoverBlob,
+        probeCover: async (url: string) => {
+            const blob = await fetchCoverBlob(url)
+            if (blob) return { blob }
+            return deadCovers.has(url) ? { refused: true } : { unreadable: true }
+        }
+    }
+})
 
 vi.mock("../metadata", () => ({
     resolveMetadata: vi.fn()
@@ -1009,6 +1020,86 @@ describe("library:covers:backfill", () => {
         expect(fetchCoverBlob).not.toHaveBeenCalledWith("http://192.168.1.1/cgi-bin/reboot?x.jpg")
         expect((await db.manga.get(row.id))?.coverUrl).toBeUndefined()
     })
+    it("drops a stored cover its host refuses when nothing else has one, so the title shows its initial", async () => {
+        const { libraryHandlers } = await import("./library")
+        const dead = "https://site.example/og/comics/blocked.jpg"
+        const row: LibraryManga = {
+            ...manga,
+            id: "site:manga:blocked",
+            sourceId: "site",
+            sourceUrl: "https://site.example/comics/blocked",
+            coverUrl: dead
+        }
+        await db.manga.put(row)
+        deadCovers.add(dead)
+        vi.mocked(resolveCoverFor).mockResolvedValue(undefined)
+        vi.mocked(resolveMetadata).mockResolvedValue(null)
+        vi.mocked(findWeebCover).mockResolvedValue(undefined)
+        vi.mocked(fetchCoverBlob).mockResolvedValue(undefined)
+
+        await libraryHandlers["library:covers:backfill"]!(
+            { type: "library:covers:backfill", mangaId: row.id } as never,
+            ctx
+        )
+
+        deadCovers.clear()
+        expect((await db.manga.get(row.id))?.coverUrl).toBeUndefined()
+    })
+
+    it("keeps a stored cover it cannot read from here, since the page's host may still show it", async () => {
+        const { libraryHandlers } = await import("./library")
+        const hotlink = "https://img.site.example/covers/series-400.webp"
+        const row: LibraryManga = {
+            ...manga,
+            id: "site:manga:hotlink",
+            sourceId: "site",
+            sourceUrl: "https://site.example/comics/hotlink",
+            coverUrl: hotlink
+        }
+        await db.manga.put(row)
+        vi.mocked(resolveCoverFor).mockResolvedValue(undefined)
+        vi.mocked(resolveMetadata).mockResolvedValue(null)
+        vi.mocked(findWeebCover).mockResolvedValue(undefined)
+        vi.mocked(fetchCoverBlob).mockResolvedValue(undefined)
+
+        await libraryHandlers["library:covers:backfill"]!(
+            { type: "library:covers:backfill", mangaId: row.id } as never,
+            ctx
+        )
+
+        expect((await db.manga.get(row.id))?.coverUrl).toBe(hotlink)
+    })
+
+    it("gives a title linked to AniList its catalog cover before the cover its site serves", async () => {
+        const { libraryHandlers } = await import("./library")
+        const siteCover = "https://site.example/covers/linked.jpg"
+        const catalog = "https://weeb.ltd/api/cover?u=anilist&s=sig"
+        const row: LibraryManga = {
+            ...manga,
+            id: "site:manga:linked",
+            title: "Linked Series",
+            anilistId: 777,
+            sourceId: "site",
+            sourceUrl: "https://site.example/comics/linked",
+            coverUrl: siteCover
+        }
+        await db.manga.put(row)
+        vi.mocked(findWeebCover).mockResolvedValueOnce(catalog)
+        vi.mocked(fetchCoverBlob).mockResolvedValueOnce(new Blob(["cover-bytes"], { type: "image/webp" }))
+
+        await libraryHandlers["library:covers:backfill"]!(
+            { type: "library:covers:backfill", mangaId: row.id } as never,
+            ctx
+        )
+
+        expect(findWeebCover).toHaveBeenCalledWith(expect.objectContaining({ siteBase: expect.any(String) }), {
+            title: "Linked Series",
+            anilistId: 777
+        })
+        expect(vi.mocked(fetchCoverBlob).mock.calls[0]?.[0]).toBe(catalog)
+        expect((await db.manga.get(row.id))?.coverUrl).toBe(catalog)
+    })
+
     it("asks weeb.ltd last, with the title and AniList id, when the source and AniList have no cover", async () => {
         const { libraryHandlers } = await import("./library")
 

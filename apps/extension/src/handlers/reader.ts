@@ -56,6 +56,7 @@ import {
     isBotBlocked,
     isPlaceholderTitle,
     isSlugLikeTitle,
+    coverTitleFromPage,
     nameTitleFromPage,
     refreshExternalMangaMetadata
 } from "../background/capture"
@@ -686,6 +687,9 @@ export const readerHandlers: HandlerMap = {
                 sourceMangaId: page.sourceMangaId
             })
             if (named.title) tracked.title = named.title
+        }
+        if (tracked.tracked && tabId !== undefined) {
+            void coverTitleFromPage({ tabId, pageUrl: request.url, mangaId: tracked.mangaId }).catch(() => undefined)
         }
         if (tracked.tracked) publishLive(["library", "chapters"], [tracked.mangaId])
         return { supported: true as const, retry: false, ...tracked }

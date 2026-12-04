@@ -155,6 +155,33 @@ export async function findOtherNames(term: string): Promise<string[]> {
 // fallback behind the VPS catalog (and, until the VPS service is deployed, the only
 // provider). Returns null on no match or any network/parse failure so the caller can
 // fall through or skip cleanly.
+// Letters and digits only, so punctuation and spacing do not decide a match.
+const nameKey = (name: string): string => normalizeTitle(name).replace(/[^\p{L}\p{N}]+/gu, "")
+
+// The title before a subtitle: "Name: Subtitle", "Name ~Subtitle~", "Name - Subtitle", "Name (Novel)".
+const mainTitle = (name: string): string => name.split(/:|\s~|\s-\s|\s\(/)[0] ?? name
+
+// The result that really is the title searched for, or undefined. AniList's search is fuzzy and answers a
+// title it does not hold with whichever series it ranks first, which put another series' cover, genres and
+// AniList id on the title. A result counts when one of its names is the title; failing that, when exactly one
+// result's main title is the title's main title. Comics win over novels of the same name, then the most read.
+// Pure, exported for tests.
+export function namedMatch(results: readonly AniListMedia[], term: string): AniListMedia | undefined {
+    const wanted = nameKey(term)
+    if (!wanted) return undefined
+    const best = (found: AniListMedia[]): AniListMedia | undefined =>
+        [...found].sort(
+            (a, b) =>
+                Number(a.format === "NOVEL") - Number(b.format === "NOVEL") || (b.popularity ?? 0) - (a.popularity ?? 0)
+        )[0]
+    const exact = results.filter(media => namesOf(media).some(name => nameKey(name) === wanted))
+    if (exact.length > 0) return best(exact)
+    const main = nameKey(mainTitle(term))
+    if (!main) return undefined
+    const byMain = results.filter(media => namesOf(media).some(name => nameKey(mainTitle(name)) === main))
+    return byMain.length === 1 ? byMain[0] : undefined
+}
+
 export const anilistProvider: MetadataProvider = {
     name: "anilist",
 
@@ -162,11 +189,12 @@ export const anilistProvider: MetadataProvider = {
         const title = q.title.trim()
         if (!title) return null
         try {
-            const data = await query<{ Media: AniListMedia | null }>(
-                `query ($search: String) { Media(search: $search, type: MANGA) { ${MEDIA_FIELDS} } }`,
+            const data = await query<{ Page: { media: AniListMedia[] } | null }>(
+                `query ($search: String) { Page(perPage: 10) { media(search: $search, type: MANGA) { ${MEDIA_FIELDS} popularity } } }`,
                 { search: title }
             )
-            return data?.Media ? mapAniListMedia(data.Media) : null
+            const match = namedMatch(data?.Page?.media ?? [], title)
+            return match ? mapAniListMedia(match) : null
         } catch {
             return null
         }
