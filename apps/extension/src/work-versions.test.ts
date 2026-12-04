@@ -134,6 +134,30 @@ describe("ensureOwnSourceVersions with titles that left the library", () => {
     })
 })
 
+describe("ensureOwnSourceVersions and a title's other sources", () => {
+    const onA = row({ id: "m", sourceId: "site-a", sourceMangaId: "a", sourceUrl: "https://site-a.example/a" })
+    const onB = row({ id: "m", sourceId: "site-b", sourceMangaId: "b", sourceUrl: "https://site-b.example/b" })
+
+    it("marks a mirror row that became main as the main row, even with unchanged counts", async () => {
+        await db.manga.put(onA)
+        await recordMirrorVersions("m", [{ sourceId: "site-b", sourceMangaId: "b", url: "https://site-b.example/b" }])
+        await db.versions.update("site-b:b", { latestChapterNumber: 600 })
+
+        await syncLibrary([onB])
+
+        expect((await db.versions.get("site-b:b"))?.observedVia).toBe("own-source")
+    })
+
+    it("does not write the main row back for a title that moved to another source after it was read", async () => {
+        await db.manga.put(onB)
+        await db.versions.put({ ...ownSourceVersion(onA, [], 1), observedVia: "mirror-check", latestChapterNumber: 1 })
+
+        await ensureOwnSourceVersions([onA])
+
+        expect(await db.versions.get("site-a:a")).toMatchObject({ observedVia: "mirror-check", latestChapterNumber: 1 })
+    })
+})
+
 describe("ensureOwnSourceVersions against a library that changed after it was read", () => {
     const title = (slug: string) =>
         row({

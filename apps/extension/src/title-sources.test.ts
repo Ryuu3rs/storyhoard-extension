@@ -25,12 +25,13 @@ vi.mock("./diag-log", () => ({ diag: { info: vi.fn(), warn: vi.fn(), error: vi.f
 vi.mock("./background/chapter-cache", () => ({ scheduleChapterListRefresh: vi.fn() }))
 vi.mock("./settings", () => ({ getSettings: vi.fn().mockResolvedValue({ language: "en" }) }))
 
-const { db, listBackups } = await import("./database")
+const { db, listBackups, removeManga } = await import("./database")
 import type { LibraryManga, VersionRecord } from "./database"
 const { listTitleSources, setPreferredSource, removeTitleVersion, linkAnotherSite, previewChange, isUnresolvedTitle } =
     await import("./title-sources")
 const { titleSourcesHandlers } = await import("./handlers/title-sources")
 const { rankWorkVersions } = await import("./work-ranking")
+const { ensureOwnSourceVersions } = await import("./work-versions")
 const { beginUserSourcesInit } = await import("./background/user-sources-ready")
 
 const ctx: HandlerContext = { sender: {} as HandlerContext["sender"] }
@@ -114,6 +115,7 @@ beforeEach(async () => {
     vi.clearAllMocks()
     sourcesMock.getSourceById.mockImplementation((id: string) => (known.has(id) ? { manifest: { id } } : undefined))
     vi.spyOn(sourceRegistry, "list").mockReturnValue([adapterStub("alpha"), adapterStub("beta")])
+    vi.spyOn(sourceRegistry, "get").mockImplementation(id => (known.has(id) ? adapterStub(id) : undefined))
     beginUserSourcesInit(async () => undefined)
     await Promise.all([
         db.manga.clear(),
@@ -356,6 +358,150 @@ describe("make main and undo", () => {
         const sourceIds = (await db.chapters.where("mangaId").equals("m1").toArray()).map(c => c.sourceId)
         expect(new Set(sourceIds)).toEqual(new Set(["alpha"]))
         expect((await db.manga.get("other"))?.rating).toBe(5)
+    })
+
+    const libraryLoad = async () => ensureOwnSourceVersions(await db.manga.toArray())
+    const listed = async () => (await listTitleSources("m1")).rows.map(r => [r.sourceId, r.isMain])
+    const undo = (backupId: number) =>
+        titleSourcesHandlers["title:source-undo"]!({ type: "title:source-undo", mangaId: "m1", backupId }, ctx)
+
+    it("keeps the old main source listed after the library is loaded again", async () => {
+        await seed()
+        await libraryLoad()
+        sourcesMock.listChaptersForSource.mockResolvedValue(chapters("beta", [1, 2, 3, 4, 5, 6, 7, 8]))
+        await titleSourcesHandlers["title:source-change"]!(switchTo(), ctx)
+
+        await libraryLoad()
+        await libraryLoad()
+
+        expect(await listed()).toEqual([
+            ["beta", true],
+            ["alpha", false]
+        ])
+    })
+
+    it("keeps the source it moved to listed after an undo and a library load", async () => {
+        await seed()
+        await db.versions.put(version({ sourceId: "beta", sourceMangaId: "b1", latestChapterNumber: 3 }))
+        await libraryLoad()
+        sourcesMock.listChaptersForSource.mockResolvedValue(chapters("beta", [1, 2, 3, 4, 5, 6, 7, 8]))
+        const out = (await titleSourcesHandlers["title:source-change"]!(switchTo(), ctx)) as { backupId: number }
+        await libraryLoad()
+
+        await undo(out.backupId)
+        expect(await db.versions.get("beta:b1")).toMatchObject({ observedVia: "mirror-check", latestChapterNumber: 8 })
+        await libraryLoad()
+
+        expect(await listed()).toEqual([
+            ["alpha", true],
+            ["beta", false]
+        ])
+    })
+
+    it("never marks the main row as another source: same-series change, then undo twice", async () => {
+        await seed()
+        await db.versions.put(version({ sourceId: "beta", sourceMangaId: "b1" }))
+        await libraryLoad()
+        sourcesMock.listChaptersForSource.mockImplementation(async (_m: unknown, sourceId: string) =>
+            chapters(sourceId, [1, 2, 3, 4, 5, 6, 7, 8, 9, 10])
+        )
+        const same = { type: "title:source-change" as const, mangaId: "m1", sourceId: "alpha", sourceMangaId: "a1" }
+        await titleSourcesHandlers["title:source-change"]!({ ...same, mangaUrl: "https://alpha.example/a1" }, ctx)
+        expect((await db.versions.get("alpha:a1"))?.observedVia).toBe("own-source")
+
+        const out = (await titleSourcesHandlers["title:source-change"]!(switchTo(), ctx)) as { backupId: number }
+        await libraryLoad()
+        await undo(out.backupId)
+        await undo(out.backupId)
+
+        expect((await db.manga.get("m1"))?.sourceId).toBe("alpha")
+        expect((await db.versions.get("alpha:a1"))?.observedVia).toBe("own-source")
+        expect((await db.versions.get("beta:b1"))?.observedVia).toBe("mirror-check")
+        await libraryLoad()
+        expect((await db.versions.get("alpha:a1"))?.observedVia).toBe("own-source")
+        expect(await listed()).toEqual([
+            ["alpha", true],
+            ["beta", false]
+        ])
+    })
+
+    it("drops on undo a source the title was moved to from outside its sources", async () => {
+        await seed()
+        await libraryLoad()
+        sourcesMock.listChaptersForSource.mockResolvedValue(chapters("beta", [1, 2, 3, 4, 5, 6, 7, 8]))
+        const out = (await titleSourcesHandlers["title:source-change"]!(switchTo(), ctx)) as { backupId: number }
+        await libraryLoad()
+
+        await undo(out.backupId)
+        await libraryLoad()
+
+        expect(await listed()).toEqual([["alpha", true]])
+    })
+
+    it("does not keep a placeholder source the title is moved off", async () => {
+        await db.manga.put(
+            title({ sourceId: "import", sourceMangaId: "m1", sourceUrl: "https://import.example/m1", mangaUrl: "" })
+        )
+        await libraryLoad()
+        sourcesMock.listChaptersForSource.mockResolvedValue(chapters("beta", [1, 2, 3, 4, 5, 6, 7, 8]))
+        await titleSourcesHandlers["title:source-change"]!(switchTo(), ctx)
+        await libraryLoad()
+
+        expect(await listed()).toEqual([["beta", true]])
+        expect((await db.versions.toArray()).map(v => v.sourceId)).toEqual(["beta"])
+    })
+
+    it("cleans up the new main source's row when the title is removed after the change", async () => {
+        await seed()
+        await db.versions.put(version({ sourceId: "beta", sourceMangaId: "b1", latestChapterNumber: 8 }))
+        sourcesMock.listChaptersForSource.mockResolvedValue(chapters("beta", [1, 2, 3, 4, 5, 6, 7, 8]))
+        await titleSourcesHandlers["title:source-change"]!(switchTo(), ctx)
+        await libraryLoad()
+        expect((await db.versions.get("beta:b1"))?.observedVia).toBe("own-source")
+
+        await removeManga("m1")
+
+        expect(await db.versions.get("beta:b1")).toBeUndefined()
+    })
+
+    it("keeps both sources through switching back and forth with loads in between", async () => {
+        await seed()
+        await db.versions.put(version({ sourceId: "beta", sourceMangaId: "b1" }))
+        sourcesMock.listChaptersForSource.mockImplementation(async (_m: unknown, sourceId: string) =>
+            chapters(sourceId, [1, 2, 3, 4, 5, 6, 7, 8, 9, 10])
+        )
+        const back = { type: "title:source-change" as const, mangaId: "m1", sourceId: "alpha", sourceMangaId: "a1" }
+        for (const step of [switchTo(), { ...back, mangaUrl: "https://alpha.example/a1" }, switchTo()]) {
+            await titleSourcesHandlers["title:source-change"]!(step, ctx)
+            await libraryLoad()
+            expect((await listed()).map(([sourceId]) => sourceId).sort()).toEqual(["alpha", "beta"])
+        }
+        expect((await listed())[0]).toEqual(["beta", true])
+    })
+
+    it("keeps the old main when a library load that read the library first finishes during the change", async () => {
+        for (let round = 0; round < 6; round += 1) {
+            await Promise.all([db.manga.clear(), db.sourceLinks.clear(), db.chapters.clear(), db.versions.clear()])
+            await seed()
+            await libraryLoad()
+            sourcesMock.listChaptersForSource.mockResolvedValue(chapters("beta", [1, 2, 3, 4, 5, 6, 7, 8]))
+            const before = await db.manga.toArray()
+            const change = () => titleSourcesHandlers["title:source-change"]!(switchTo(), ctx)
+            const loads = [() => ensureOwnSourceVersions(before), libraryLoad]
+            const order = round % 2 === 0 ? [change, ...loads] : [...loads, change]
+            await Promise.all(
+                order
+                    .slice(round % 3)
+                    .concat(order.slice(0, round % 3))
+                    .map(run => run())
+            )
+            await libraryLoad()
+
+            expect(await listed()).toEqual([
+                ["beta", true],
+                ["alpha", false]
+            ])
+        }
     })
 
     it("fails clearly when the restore point is gone", async () => {

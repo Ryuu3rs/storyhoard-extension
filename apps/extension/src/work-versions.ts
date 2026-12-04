@@ -1,5 +1,6 @@
 import { sourceRegistry } from "@amr/sources"
 import { getCachedOfficialSites, isOfficialHost, type OfficialSite } from "./official-sources"
+import { hasNoSite } from "./find-source"
 import { workKeyOf } from "./work-identity"
 import { db, isHttpUrl, listAllVersions, putVersions, type LibraryManga, type VersionRecord } from "./database"
 
@@ -48,6 +49,19 @@ export function ownSourceVersion(m: LibraryManga, officialSites: readonly Offici
     }
 }
 
+// A source the title is leaving, kept as one of its other sources. It is not marked own-source: that mark
+// means "only here because it is the main source", and ensureOwnSourceVersions drops such a row once no
+// title has it as its main. A title on no site, on a site the extension cannot read, or with no web
+// address has nothing worth keeping.
+export function keptSourceVersion(
+    m: LibraryManga,
+    officialSites: readonly OfficialSite[],
+    now: number
+): VersionRecord | undefined {
+    if (hasNoSite(m) || !sourceRegistry.get(m.sourceId) || !isHttpUrl(m.sourceUrl)) return undefined
+    return { ...ownSourceVersion(m, officialSites, now), observedVia: "mirror-check" }
+}
+
 // Keep every library row's own-source version row present AND current, and none for a title that has
 // left the library (removed, relinked, merged or synced away), so it neither ranks nor keeps its source
 // listed. `rows` must be the whole library. Reads the pool once and writes only rows that are new or
@@ -67,6 +81,7 @@ export async function ensureOwnSourceVersions(rows: LibraryManga[]): Promise<voi
         const prev = existing.get(desired.id)
         const changed =
             !prev ||
+            prev.observedVia !== "own-source" ||
             prev.latestChapterNumber !== desired.latestChapterNumber ||
             prev.latestChapterAt !== desired.latestChapterAt ||
             prev.isOfficialAtObservation !== desired.isOfficialAtObservation ||
@@ -76,12 +91,21 @@ export async function ensureOwnSourceVersions(rows: LibraryManga[]): Promise<voi
     }
     const orphans = [...existing.values()].filter(v => v.observedVia === "own-source" && !ownIds.has(v.id))
     if (toWrite.length === 0 && orphans.length === 0) return
-    // `rows` was read a moment before this ran, so the library is checked again where it matters: a title
-    // removed since then gets no row back, and a title added since then keeps the row another call wrote.
+    // `rows` and the pool were read a moment before this ran, so both are checked again where it matters: a
+    // title removed or moved to another source since then gets no row back, a title added since then keeps
+    // the row another call wrote, and a row kept as one of a title's other sources since then stays.
     await db.transaction("rw", [db.manga, db.versions], async () => {
         const live = await db.manga.bulkGet(toWrite.map(w => w.mangaId))
-        await putVersions(toWrite.filter((_, i) => live[i] !== undefined).map(w => w.version))
+        await putVersions(
+            toWrite
+                .filter(({ version }, i) => {
+                    const m = live[i]
+                    return m !== undefined && versionIdFor(m.sourceId, m.sourceMangaId, m.id) === version.id
+                })
+                .map(w => w.version)
+        )
         for (const orphan of orphans) {
+            if ((await db.versions.get(orphan.id))?.observedVia !== "own-source") continue
             const owners = await db.manga.where("sourceId").equals(orphan.sourceId).toArray()
             if (owners.some(m => versionIdFor(m.sourceId, m.sourceMangaId, m.id) === orphan.id)) continue
             await db.versions.delete(orphan.id)

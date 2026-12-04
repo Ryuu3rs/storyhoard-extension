@@ -20,7 +20,7 @@ import {
     removeTitleVersion,
     setPreferredSource
 } from "../title-sources"
-import { ownSourceVersion, recordMirrorVersions } from "../work-versions"
+import { keptSourceVersion, recordMirrorVersions } from "../work-versions"
 import { workKeyOf } from "../work-identity"
 import { libraryHandlers } from "./library"
 import type { HandlerMap } from "../background/handler-types"
@@ -53,7 +53,7 @@ export const titleSourcesHandlers: HandlerMap = {
         const existing = await db.manga.get(request.mangaId)
         if (!existing) throw new SourceError("not-found", "That title is not in your library")
         const backupId = await createBackup("pre-source-change")
-        await putVersions([ownSourceVersion(existing, await getCachedOfficialSites(), Date.now())])
+        const kept = keptSourceVersion(existing, await getCachedOfficialSites(), Date.now())
         const result = await libraryHandlers["library:switch"]!(
             {
                 type: "library:switch",
@@ -65,6 +65,11 @@ export const titleSourcesHandlers: HandlerMap = {
             },
             ctx
         )
+        // Written once the title has moved, so a library load running alongside cannot take it for the main
+        // row and drop it as left behind.
+        if (kept && !(kept.sourceId === request.sourceId && kept.sourceMangaId === request.sourceMangaId)) {
+            await putVersions([kept])
+        }
         return { backupId, result }
     },
 
