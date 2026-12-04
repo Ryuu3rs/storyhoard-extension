@@ -1,5 +1,16 @@
 # Changelog
 
+## [0.35.2](https://github.com/Ryuu3rs/storyhoard-extension/compare/v0.35.1...v0.35.2) (2026-12-04)
+
+
+### Bug Fixes
+
+* **discover:** offer the title's name to copy where the browser has no search ([#240](https://github.com/Ryuu3rs/storyhoard-extension/issues/240)) ([06d5506](https://github.com/Ryuu3rs/storyhoard-extension/commit/06d55066136e9012880909bd90f32cd68b782f5c))
+* **library:** add a pasted chapter link as an explicit add, asking only for its site ([#239](https://github.com/Ryuu3rs/storyhoard-extension/issues/239)) ([ae0e822](https://github.com/Ryuu3rs/storyhoard-extension/commit/ae0e822e305fccebffafa0d773198c102f753878))
+* **metadata:** match AniList only on the title's own name, never a fuzzy top hit ([#235](https://github.com/Ryuu3rs/storyhoard-extension/issues/235)) ([4864aa3](https://github.com/Ryuu3rs/storyhoard-extension/commit/4864aa3d4cce845af5054b2b7283ffe589333e50))
+* **panel:** say Not in library only when it is true, and add from the toolbar ([#238](https://github.com/Ryuu3rs/storyhoard-extension/issues/238)) ([c9e3389](https://github.com/Ryuu3rs/storyhoard-extension/commit/c9e33894159dca6f4b74158fe2a90ff46d384793))
+* **sources:** keep the old source when another one is made main ([#237](https://github.com/Ryuu3rs/storyhoard-extension/issues/237)) ([2f82af4](https://github.com/Ryuu3rs/storyhoard-extension/commit/2f82af4073da086e8173bf653700cad18d8d9c36))
+
 ## [0.35.1](https://github.com/Ryuu3rs/storyhoard-extension/compare/v0.35.0...v0.35.1) (2026-12-03)
 
 
