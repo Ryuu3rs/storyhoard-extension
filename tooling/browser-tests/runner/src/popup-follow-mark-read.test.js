@@ -203,6 +203,52 @@ test("followed site, auto-add off: the panel points at the toolbar, whose Add to
     expect(errors).toEqual([])
 })
 
+async function addByLink(control, url) {
+    await control.reload({ waitUntil: "domcontentloaded" })
+    await control
+        .getByRole("navigation", { name: "Main navigation" })
+        .getByRole("button", { name: "Library", exact: true })
+        .click()
+    await control.getByRole("button", { name: "Library tools" }).click()
+    await control
+        .getByRole("menu", { name: "Library tools" })
+        .getByRole("menuitem", { name: "Add chapter by URL" })
+        .click()
+    await control.getByRole("textbox", { name: "Chapter URL" }).fill(url)
+    await control.getByRole("button", { name: "Add", exact: true }).click()
+    const notice = control.locator(".lib-panel p.notice")
+    await expect(notice).toBeVisible({ timeout: 15_000 })
+    return (await notice.textContent()) ?? ""
+}
+
+test("auto-add off: a pasted chapter link adds the title on an added site and points elsewhere to the toolbar", async () => {
+    test.setTimeout(90_000)
+    const { unknown, afterUnknown, added, stored, after, errors } = await onFollowedPage(
+        false,
+        "follow-add-by-link",
+        async (_page, control) => {
+            const unknown = await addByLink(control, "https://unknown-demo.org/manga/other-series/chapter-1")
+            const afterUnknown = await library(control)
+            // Typed as http with a sign-in in it: kept as the https address, with no sign-in stored.
+            const added = await addByLink(control, CHAPTER_URL.replace("https://", "http://reader:secret@"))
+            await control.screenshot({ path: path.join(SHOTS, "follow-add-by-link.png") })
+            const stored = await control.evaluate(async () =>
+                JSON.stringify((await chrome.runtime.sendMessage({ type: "library:list" }))?.data ?? [])
+            )
+            return { unknown, afterUnknown, added, stored, after: await library(control) }
+        }
+    )
+    expect(unknown).toContain("StoryHoard does not know this site yet")
+    expect(afterUnknown).toHaveLength(0)
+    expect(added).toBe("Added to your library. This chapter is marked read.")
+    expect(after).toHaveLength(1)
+    expect(after[0].lastReadChapterNumber).toBe(3)
+    expect(stored).toContain(`https://${HOST}/manga/demo-series`)
+    expect(stored).not.toContain("secret")
+    expect(stored).not.toContain("http://")
+    expect(errors).toEqual([])
+})
+
 test("followed site, auto-add on: Mark & next saves chapter 3, then opens chapter 4", async () => {
     test.setTimeout(90_000)
     const { url, after, errors } = await markAndNext(true, "follow-mark-next-on")

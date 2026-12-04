@@ -22,7 +22,7 @@
     import { sendRuntimeMessage } from "../../src/runtime"
     import { labelFromMap, MAX_SOURCE_NAME_LENGTH, type SourceLabelInfo } from "../../src/source-labels"
     import { runSettled } from "../../src/bulk"
-    import { allSitesPermission, sourceOrigins, syncOrigins } from "../../src/permissions"
+    import { allSitesPermission, patternCoversUrl, sourceOrigins, syncOrigins } from "../../src/permissions"
     import {
         libraryAccessGap,
         libraryAccessMessage,
@@ -3426,29 +3426,59 @@
         if (granted) followedSitesLost = false
     }
 
+    // An explicit add from the extension's own page, so it keeps the title whatever automatic adding is set to.
+    // It asks only for the pasted site, and only when that site is one the extension knows, so an unknown
+    // address never brings up a prompt for a site that cannot be added anyway.
     async function addByUrl() {
-        adding = true
         addMessage = ""
+        let parsed: URL
         try {
-            const parsed = new URL(addUrl)
-            const granted = await browser.permissions.request({ origins: sourceOrigins() })
-            if (!granted) {
-                addMessage = "Site access was not granted."
-                return
+            parsed = new URL(addUrl.trim())
+        } catch {
+            addMessage = "That is not a link. Paste the address of a chapter."
+            return
+        }
+        if (parsed.protocol === "http:") parsed.protocol = "https:"
+        if (parsed.protocol !== "https:") {
+            addMessage = "That is not a web link. Paste the address of a chapter."
+            return
+        }
+        parsed.hostname = parsed.hostname.replace(/\.$/, "")
+        parsed.username = ""
+        parsed.password = ""
+        const known = [...sourceOrigins(), ...followedSiteOrigins].some(pattern => patternCoversUrl(pattern, parsed))
+        adding = true
+        try {
+            if (known) {
+                const granted = await browser.permissions
+                    .request({ origins: [`https://${parsed.hostname}/*`] })
+                    .catch(() => false)
+                if (!granted) {
+                    addMessage = "Site access is required to add this title."
+                    return
+                }
             }
-            const result = await sendRuntimeMessage<{ supported: boolean; added?: boolean }>({
-                type: "page:capture",
+            const result = await sendRuntimeMessage<{ supported?: boolean; tracked?: boolean; created?: boolean }>({
+                type: "chapter:track",
                 url: parsed.toString()
             })
-            if (!result.supported) {
-                addMessage = "This URL is not a supported chapter."
+            if (result.supported === false) {
+                addMessage = known
+                    ? "StoryHoard can't add a title from this link. Paste the address of a chapter page, not the series page."
+                    : "StoryHoard does not know this site yet. Open the chapter in this browser, then use the StoryHoard button in the toolbar to add the site."
                 return
             }
-            addMessage = result.added ? "Added to your library." : "Automatic adding is disabled."
+            if (!result.tracked) {
+                addMessage = "This title could not be added from this link."
+                return
+            }
+            addMessage = result.created
+                ? "Added to your library. This chapter is marked read."
+                : "Already in your library. This chapter is marked read."
             addUrl = ""
             await load()
         } catch (cause) {
-            addMessage = cause instanceof Error ? cause.message : "The URL could not be added."
+            addMessage = cause instanceof Error ? cause.message : "The link could not be added."
         } finally {
             adding = false
         }
@@ -7015,6 +7045,7 @@
                                     onclick={() => {
                                         showAddUrl = true
                                         toolsOpen = false
+                                        void refreshAllSites()
                                     }}>Add chapter by URL</button>
                                 {#if allCategories.length > 0}
                                     <button

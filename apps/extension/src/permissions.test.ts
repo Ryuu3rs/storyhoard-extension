@@ -2,7 +2,14 @@ import type { SourceAdapter } from "@amr/source-sdk"
 import { OFFICIAL_SOURCE_IDS, parseBuildScope, sourceAdapters } from "@amr/sources"
 import { describe, expect, it } from "vitest"
 import { OFFICIAL_SITES_DEFAULT, isOfficialHost } from "./official-sources"
-import { SOURCE_ORIGINS, originsInScope, sourceOriginsFor, sourcesOwningOrigin, type SiteSet } from "./permissions"
+import {
+    SOURCE_ORIGINS,
+    originsInScope,
+    patternCoversUrl,
+    sourceOriginsFor,
+    sourcesOwningOrigin,
+    type SiteSet
+} from "./permissions"
 
 // Parses a Chrome extension match pattern of the restricted shape this codebase
 // always uses ("https://host/*" or "*://*.host/*") into its host component.
@@ -145,5 +152,26 @@ describe("parsePatternHost / isHostGranted", () => {
         expect(isHostGranted("cdn-a.example", ["*://*.cdn-a.example/*"])).toBe(true)
         expect(isHostGranted("img.cdn-a.example", ["*://*.cdn-a.example/*"])).toBe(true)
         expect(isHostGranted("cdn-a.example.evil.com", ["*://*.cdn-a.example/*"])).toBe(false)
+    })
+})
+
+describe("patternCoversUrl", () => {
+    const url = (value: string) => new URL(value)
+
+    it("covers the pattern's own host and, with a wildcard, its subdomains", () => {
+        expect(patternCoversUrl("https://read-demo.net/*", url("https://read-demo.net/manga/a/chapter-1"))).toBe(true)
+        expect(patternCoversUrl("https://*.read-demo.net/*", url("https://www.read-demo.net/x"))).toBe(true)
+        expect(patternCoversUrl("https://*.read-demo.net/*", url("https://read-demo.net/x"))).toBe(true)
+        expect(patternCoversUrl("https://read-demo.net/*", url("https://READ-demo.net./x"))).toBe(true)
+    })
+
+    it("does not cover look-alike hosts, other schemes or the every-site pattern", () => {
+        expect(patternCoversUrl("https://read-demo.net/*", url("https://www.read-demo.net/x"))).toBe(false)
+        expect(patternCoversUrl("https://read-demo.net/*", url("https://evilread-demo.net/x"))).toBe(false)
+        expect(patternCoversUrl("https://*.read-demo.net/*", url("https://evilread-demo.net/x"))).toBe(false)
+        expect(patternCoversUrl("https://read-demo.net/*", url("https://read-demo.net.evil.org/x"))).toBe(false)
+        expect(patternCoversUrl("https://read-demo.net/*", url("http://read-demo.net/x"))).toBe(false)
+        expect(patternCoversUrl("https://*/*", url("https://read-demo.net/x"))).toBe(false)
+        expect(patternCoversUrl("<all_urls>", url("https://read-demo.net/x"))).toBe(false)
     })
 })

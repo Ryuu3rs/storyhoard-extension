@@ -118,6 +118,17 @@ export function allSitesPermission(): { origins: string[] } {
     return { origins: [ALL_SITES_ORIGIN] }
 }
 
+// Whether a host pattern for one site ("https://host/*", "https://*.host/*") covers this address. A pattern
+// for every site ("https://*/*") covers none: holding it does not make a site known.
+export function patternCoversUrl(pattern: string, url: URL): boolean {
+    const match = /^(\*|https?):\/\/(\*\.)?([^/*]+)\//.exec(pattern)
+    if (!match) return false
+    const [, scheme, wildcard, host] = match
+    if (scheme !== "*" && `${scheme}:` !== url.protocol) return false
+    const hostname = url.hostname.replace(/\.$/, "")
+    return hostname === host || (!!wildcard && hostname.endsWith(`.${host}`))
+}
+
 // Mutable copy for the browser.permissions APIs, which expect string[].
 export function sourceOrigins(): string[] {
     return [...SOURCE_ORIGINS]
