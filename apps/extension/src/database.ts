@@ -2856,7 +2856,16 @@ export async function trackExternalChapter(input: {
     // carries only an internal id. When given it replaces the URL parse, so a text-numbered source
     // records the right sortKey. A non-finite, negative or internal-id-sized value is ignored.
     number?: number
-}): Promise<{ tracked: boolean; title: string; chapterNumber: number | null; mangaId: string; created: boolean }> {
+}): Promise<{
+    tracked: boolean
+    title: string
+    chapterNumber: number | null
+    mangaId: string
+    created: boolean
+    // Why nothing was recorded: the title is not in the library and this call may not add it, or the address
+    // names no series to file the chapter under.
+    reason?: "not-kept" | "unnamed"
+}> {
     const result = await db.transaction(
         "rw",
         [db.manga, db.sourceLinks, db.chapters, db.progress, db.historyEvents],
@@ -2926,17 +2935,31 @@ export async function trackExternalChapter(input: {
             }
 
             const created = !manga
+            const slug = manga ? null : deriveSlug(u)
+            // Nothing here says which title this is, so it cannot be said whether the library keeps it. A
+            // placeholder would be named after the site, and every later chapter on that site would land on it.
+            if (!manga && !input.mangaInfo && !slug) {
+                return {
+                    tracked: false,
+                    title: "",
+                    chapterNumber: null,
+                    mangaId: "",
+                    created: false,
+                    reason: "unnamed" as const
+                }
+            }
             if (!manga && input.createIfMissing === false) {
                 // Mark-read-on-visit with auto-add off: the title isn't tracked, so record nothing.
-                return { tracked: false, title: "", chapterNumber: null, mangaId: "", created: false }
+                return {
+                    tracked: false,
+                    title: "",
+                    chapterNumber: null,
+                    mangaId: "",
+                    created: false,
+                    reason: "not-kept" as const
+                }
             }
             if (!manga) {
-                const slug = deriveSlug(u)
-                // Nothing here says which title this is. A placeholder would be named after the site, and
-                // every later chapter on that site would land on it.
-                if (!input.mangaInfo && !slug) {
-                    return { tracked: false, title: "", chapterNumber: null, mangaId: "", created: false }
-                }
                 const title =
                     sanitizePageText(humanizeSlug(placeholderSlug(u, slug))) ||
                     sanitizePageText(humanizeSlug(input.mangaInfo?.sourceMangaId ?? "")) ||

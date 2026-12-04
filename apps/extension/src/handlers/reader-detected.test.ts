@@ -374,7 +374,7 @@ describe("work:track-detected Mark read and the auto-mark", () => {
             { type: "work:track-detected", url: PAGE, markRead: true },
             senderFor(PAGE)
         )
-        expect(auto).toMatchObject({ supported: true, tracked: false })
+        expect(auto).toMatchObject({ supported: true, tracked: false, reason: "not-kept" })
         expect(await db.manga.count()).toBe(0)
 
         const click = await readerHandlers["work:track-detected"]!(

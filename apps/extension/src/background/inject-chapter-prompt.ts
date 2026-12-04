@@ -20,6 +20,8 @@ export type ChapterPromptSupport = { sourceName: string; sourceUrl: string | nul
 // switches the list read off entirely.
 export type RenderedListSelectors = { container?: string | undefined; item?: string | undefined }
 
+type MarkOutcome = "marked" | "not-kept" | "failed"
+
 export function injectChapterPrompt(
     pageUrl: string,
     officialSites: OfficialSite[],
@@ -514,6 +516,16 @@ export function injectChapterPrompt(
     const NOT_KEPT = "Not in library"
     const acts = el("div", "acts1")
     acts.append(bprev, btrack, bnext)
+    // Shown once a Mark read finds the title not kept. The page can draw over this panel, so it never adds
+    // a title itself; the toolbar button can.
+    const notKeptHelp = el(
+        "div",
+        "explain",
+        isDetected
+            ? "To add it, add this site with the StoryHoard button in the browser toolbar, then use Add to library there."
+            : "To add it, use the StoryHoard button in the browser toolbar."
+    )
+    notKeptHelp.hidden = true
 
     // "More chapters elsewhere" hint. Hidden until work:best-for-url says the ranker has a
     // clearly-better version (silent-unless-clearly-better). Copy is fixed and neutral; only a
@@ -600,10 +612,10 @@ export function injectChapterPrompt(
         bmarknext.textContent = "Marking..."
         // Leaves only once the mark is saved: a failed mark stays on this chapter and says so, rather than
         // losing the chapter behind a navigation the user cannot see past.
-        void trackChapter().then(ok => {
+        void trackChapter().then(outcome => {
             if (tornDown) return
-            bmarknext.textContent = ok ? "Marked ✓" : NOT_KEPT
-            if (!ok || !nextUrl) return
+            showMarkOutcome(bmarknext, outcome)
+            if (outcome !== "marked" || !nextUrl) return
             window.removeEventListener("scroll", onScroll)
             window.location.href = nextUrl
         })
@@ -612,7 +624,7 @@ export function injectChapterPrompt(
 
     // ---- MAIN view ----
     const mainView = el("div")
-    mainView.append(nowTitle, chapWrap, retryBtn, acts, acts2, hint)
+    mainView.append(nowTitle, chapWrap, retryBtn, acts, acts2, notKeptHelp, hint)
     // Detected sites only: where to follow the site. Following happens in the toolbar popup, never from a
     // button here: the page can draw its own content over this panel (even content the pointer passes
     // through), so no click on the page may follow a site or grant it anything.
@@ -1076,9 +1088,10 @@ export function injectChapterPrompt(
     }
     // Marks this chapter read. A click here and the end-of-chapter auto-mark are treated alike: the page can
     // draw over the panel, so neither adds a title the auto-add setting (and, on a detected site, its caps)
-    // would not. Resolves whether the chapter was recorded on a title the library keeps.
-    function trackChapter(): Promise<boolean> {
-        if (tornDown) return Promise.resolve(false)
+    // would not. Resolves "marked" when the chapter was recorded on a title the library keeps, "not-kept" when
+    // the title is not in the library and may not be added from the page, and "failed" for anything else.
+    function trackChapter(): Promise<MarkOutcome> {
+        if (tornDown) return Promise.resolve("failed")
         const label = currentChapterLabel()
         // A detected page has no registered source for chapter:track to resolve; the background keeps its
         // own tracking-only record instead.
@@ -1087,8 +1100,26 @@ export function injectChapterPrompt(
             : { type: "chapter:track", url: chapterUrl }
         return ext.runtime
             .sendMessage({ ...message, ...(label ? { label } : {}) })
-            .then((resp: any) => resp?.ok === true && resp.data?.tracked === true)
-            .catch(() => false)
+            .then((resp: any): MarkOutcome => {
+                if (resp?.ok !== true) return "failed"
+                if (resp.data?.tracked === true) return "marked"
+                return resp.data?.reason === "not-kept" ? "not-kept" : "failed"
+            })
+            .catch((): MarkOutcome => "failed")
+    }
+    // Says what a Mark read came to. A title the page may not add is pointed at the toolbar button, which can.
+    function showMarkOutcome(button: HTMLButtonElement, outcome: MarkOutcome) {
+        if (outcome === "marked") {
+            button.textContent = "Marked ✓"
+            return
+        }
+        if (outcome === "not-kept") {
+            button.textContent = NOT_KEPT
+            notKeptHelp.hidden = false
+            return
+        }
+        button.textContent = "Couldn't mark, try again"
+        button.disabled = false
     }
 
     function track(action: string) {
@@ -1540,7 +1571,10 @@ export function injectChapterPrompt(
         if (!clickIsGenuine(event, btrack)) return
         track("mark-read")
         btrack.disabled = true
-        void trackChapter().then(ok => (btrack.textContent = ok ? "Marked ✓" : NOT_KEPT))
+        btrack.textContent = "Marking..."
+        void trackChapter().then(outcome => {
+            if (!tornDown) showMarkOutcome(btrack, outcome)
+        })
     })
     bprev.addEventListener("click", (event: MouseEvent) => {
         if (!event.isTrusted || !prevUrl) return

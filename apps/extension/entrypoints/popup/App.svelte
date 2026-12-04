@@ -2,7 +2,7 @@
     import { onMount } from "svelte"
     import { sendRuntimeMessage } from "../../src/runtime"
     import { UPDATE_MODE_LABEL, type UpdateMode } from "../../src/update-mode"
-    import { allSitesPermission, sourceOrigins } from "../../src/permissions"
+    import { allSitesPermission } from "../../src/permissions"
     import {
         FOLLOW_ALL_DISMISSED_KEY,
         FOLLOW_ALL_INTENT_KEY,
@@ -59,6 +59,8 @@
     // so the click handler can call permissions.request as its very first await: Firefox only honours
     // the request while the click's user gesture is still live.
     let accessHeldBefore = false
+    // The same for the registered source's chapter on screen, which "Add to library" adds.
+    let pageAccessHeld = false
 
     // Desktop Firefox shows the access prompt under this popup, where it cannot be seen. When a prompt will show,
     // the popup leaves what it was doing for the background, asks, and closes so the prompt is in view. The request
@@ -125,9 +127,7 @@
             .then(stored => (followAllDismissed = stored[FOLLOW_ALL_DISMISSED_KEY] === true))
             .catch(() => (followAllDismissed = false))
         // Page detection and the library overview load in parallel; neither blocks the other.
-        void sendRuntimeMessage<PageState>({ type: "page:current" })
-            .then(p => (page = p))
-            .catch(() => (page = { supported: false }))
+        void loadCurrentPage()
         void detectCurrentPage()
         void sendRuntimeMessage<LibraryManga[]>({ type: "library:list" })
             .then(list => {
@@ -137,6 +137,24 @@
             .catch(() => (library = []))
             .finally(() => (libraryLoaded = true))
     })
+
+    // The chapter on screen when its site is a registered source, and whether this site's access is held already
+    // (an add asked for on a desktop Firefox popup would otherwise open its prompt out of sight).
+    async function loadCurrentPage(): Promise<void> {
+        try {
+            const current = await sendRuntimeMessage<PageState>({ type: "page:current" })
+            pageAccessHeld = current.url
+                ? await browser.permissions.contains({ origins: [pageOrigin(current.url)] }).catch(() => false)
+                : false
+            page = current
+        } catch {
+            page = { supported: false }
+        }
+    }
+
+    function pageOrigin(url: string): string {
+        return `${new URL(url).origin}/*`
+    }
 
     // Is the page in front of the user a reader the extension does not recognise yet?
     async function detectCurrentPage(): Promise<void> {
@@ -194,7 +212,8 @@
             const modeLabel = UPDATE_MODE_LABEL[result.updateMode]
             message = result.upgraded ? `Site upgraded. ${modeLabel}.` : `Site added. ${modeLabel}.`
             confirmingAdd = false
-            await detectCurrentPage()
+            // The site is a registered source now, so its chapter on screen can be added from here.
+            await Promise.all([detectCurrentPage(), loadCurrentPage()])
             // Track the chapter on screen now that its site is recognised, unless the add carried this site's
             // detected titles over (the visit is then already recorded, and a capture would record it twice).
             if (!result.carriedOver) {
@@ -238,7 +257,7 @@
                 return
             }
             message = `Site turned on. ${UPDATE_MODE_LABEL[result.updateMode]}.`
-            await detectCurrentPage()
+            await Promise.all([detectCurrentPage(), loadCurrentPage()])
             if (!result.carriedOver) {
                 await sendRuntimeMessage({ type: "page:capture", url: activeTab.url }).catch(() => undefined)
             }
@@ -356,22 +375,39 @@
         else openApp()
     }
 
-    async function grantAndRead() {
+    // The explicit add for the chapter on screen. The on-page panel may not add a title (the page can draw over
+    // it), so this is where a title gets added when adding titles automatically is off. It also marks the
+    // chapter read, as the panel's Mark read would have.
+    async function addChapterTitle() {
         if (!page?.url) return
+        const origins = [pageOrigin(page.url)]
+        // Desktop Firefox would open the prompt under this popup: ask, close, and the next click finds access held.
+        if (!pageAccessHeld && askThenClose(() => browser.permissions.request({ origins }))) return
         busy = true
         message = ""
-        const granted = await browser.permissions.request({ origins: sourceOrigins() })
+        // Only this page's own site, which the panel already needs, so this usually asks nothing.
+        const granted = await browser.permissions.request({ origins }).catch(() => false)
         if (!granted) {
-            message = "Site access is required to resolve this chapter."
+            message = "Site access is required to add this title."
             busy = false
             return
         }
         try {
-            const result = await sendRuntimeMessage<{ added?: boolean }>({ type: "page:capture", url: page.url })
-            // Already on the chapter's own page; just confirm the add (the retired reader no longer opens).
-            message = result.added ? "Added to your library." : ""
+            const result = await sendRuntimeMessage<{ tracked?: boolean; created?: boolean }>({
+                type: "chapter:track",
+                url: page.url
+            })
+            message = !result.tracked
+                ? "This title could not be added from this page."
+                : result.created
+                  ? "Added to your library. This chapter is marked read."
+                  : "Already in your library. This chapter is marked read."
+            if (result.created) {
+                library = await sendRuntimeMessage<LibraryManga[]>({ type: "library:list" }).catch(() => library)
+                void loadCovers(library)
+            }
         } catch (cause) {
-            message = cause instanceof Error ? cause.message : "The chapter could not be opened."
+            message = cause instanceof Error ? cause.message : "This title could not be added."
         } finally {
             busy = false
         }
@@ -393,8 +429,8 @@
     {#if page?.supported && page.pageType === "chapter"}
         <section class="card">
             <span class="source">{page.sourceName ?? "Supported source"} · chapter</span>
-            <button type="button" class="primary" onclick={grantAndRead} disabled={busy}>
-                {busy ? "Resolving chapter…" : "Read this chapter in StoryHoard"}
+            <button type="button" class="primary" onclick={addChapterTitle} disabled={busy}>
+                {busy ? "Adding…" : "Add to library"}
             </button>
         </section>
     {/if}
