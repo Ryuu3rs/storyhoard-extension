@@ -28,17 +28,23 @@ import {
     apiLinkCommunity,
     apiPull,
     apiPush,
+    changeAccount,
     clearAccountProfile,
     clearTombstones,
+    commitForAccountRun,
     forgetLegacyRefusedRows,
     forgetPendingForOtherAccount,
     getAccountProfile,
     getTombstoneMoves,
     getTombstones,
+    isCurrentAccountRun,
     recordTombstone,
+    StaleAccountSyncError,
+    startAccountRun,
     toSyncItem,
     updateAccountProfile,
     type AccountProfile,
+    type AccountRun,
     type AccountStatus,
     type PushResult,
     type SyncItem
@@ -479,17 +485,19 @@ function statusPatch(status: AccountStatus): Partial<AccountProfile> {
 // persist and a sync to run), so the two can never drift in how a link is finalised.
 export async function linkAccountWithToken(token: string): Promise<AccountProfile> {
     const status = await apiAccountStatus(token)
-    await forgetPendingForOtherAccount(status.userId)
-    await clearSyncShadows()
-    await updateAccountProfile({
-        token,
-        ...statusPatch(status),
-        invalid: false,
-        lastPushAt: 0,
-        pullCursor: undefined,
-        // A sync for the old account may still be running and saving its shadows, so the first sync of this
-        // link drops them again before it pulls.
-        shadowReady: false
+    // A sync for the old link may still be waiting on the network. Once this starts a new generation, nothing
+    // that sync still receives can write here.
+    await changeAccount(async () => {
+        await forgetPendingForOtherAccount(status.userId)
+        await clearSyncShadows()
+        await updateAccountProfile({
+            token,
+            ...statusPatch(status),
+            invalid: false,
+            lastPushAt: 0,
+            pullCursor: undefined,
+            shadowReady: false
+        })
     })
     await configureAccountAlarm()
     return runAccountSync()
@@ -511,9 +519,9 @@ function pushResultOf(raw: Partial<PushResult> | null | undefined): PushResult {
 
 let running = false
 
-async function refreshAccountStatus(token: string): Promise<void> {
+async function refreshAccountStatus(run: AccountRun, token: string): Promise<void> {
     const status = await apiAccountStatus(token).catch(() => null)
-    if (status && (await getAccountProfile()).token === token) await updateAccountProfile(statusPatch(status))
+    if (status) await commitForAccountRun(run, () => updateAccountProfile(statusPatch(status)))
 }
 
 // Pulls server changes since the last pull, then pushes whatever differs from what the server showed,
@@ -523,34 +531,43 @@ export async function runAccountSync(): Promise<AccountProfile> {
     running = true
     try {
         for (;;) {
-            const profile = await getAccountProfile()
+            const run = await startAccountRun()
+            const { profile } = run
             if (!profile.token || profile.invalid) return profile
-            const result = await syncOnce(profile, profile.token)
-            // A re-link during that run had its first sync turned away by `running`, so it runs now.
-            if (result.token === profile.token) return result
+            const result = await syncOnce(run, profile.token)
+            // A link, re-link or unlink during that run had its first sync turned away by `running`, so the
+            // new generation runs now.
+            if (isCurrentAccountRun(run)) return result
         }
     } finally {
         running = false
     }
 }
 
-async function syncOnce(start: AccountProfile, token: string): Promise<AccountProfile> {
-    let profile = start
+async function syncOnce(run: AccountRun, token: string): Promise<AccountProfile> {
+    let profile = run.profile
+    const { signal } = run
+    const commit = <T>(write: () => Promise<T>) => commitForAccountRun(run, write)
+    const ensureCurrent = () => {
+        if (!isCurrentAccountRun(run)) throw new StaleAccountSyncError()
+    }
     backedUpThisSync = false
     try {
         // The account's analytics opt-out applies whatever happens to the sync, so it is read first and on
         // its own, also while sync waits for Firefox's permission.
-        await refreshAccountStatus(token)
-        if (!(await syncDataAllowed())) return await updateAccountProfile({ syncProblem: "permission" })
+        await refreshAccountStatus(run, token)
+        if (!(await syncDataAllowed())) return await commit(() => updateAccountProfile({ syncProblem: "permission" }))
         let libraryChanged = false
         if (await healFutureUpdatedAt(Date.now())) diag.warn("account-sync", "reset future timestamps on local rows")
 
         // A device on the old rules, or one whose library was restored, has no usable copy of what the
         // server showed it, so it pulls everything once.
         if (!profile.shadowReady) {
-            await clearSyncShadows()
-            await forgetLegacyRefusedRows()
-            profile = await updateAccountProfile({ pullCursor: undefined, shadowReady: true })
+            profile = await commit(async () => {
+                await clearSyncShadows()
+                await forgetLegacyRefusedRows()
+                return updateAccountProfile({ pullCursor: undefined, shadowReady: true })
+            })
         }
 
         // Pull first, so what is pushed next is measured against what the server holds now. A server that
@@ -562,9 +579,12 @@ async function syncOnce(start: AccountProfile, token: string): Promise<AccountPr
         pendingPromotions = queued
         try {
             for (let pages = 1; ; pages++) {
-                const page = await apiPull(token, cursor)
+                ensureCurrent()
+                const page = await apiPull(token, cursor, signal)
                 const items: unknown[] = Array.isArray(page?.items) ? page.items : []
-                for (const item of items) libraryChanged = (await applyRemoteItem(item as SyncItem)) || libraryChanged
+                for (const item of items) {
+                    libraryChanged = (await commit(() => applyRemoteItem(item as SyncItem))) || libraryChanged
+                }
                 const next = typeof page?.nextCursor === "string" && page.nextCursor ? page.nextCursor : undefined
                 const advanced = next !== undefined && next !== cursor
                 if (next) cursor = next
@@ -577,25 +597,27 @@ async function syncOnce(start: AccountProfile, token: string): Promise<AccountPr
             }
         } catch (error) {
             pendingPromotions = undefined
-            await promoteQueued(queued)
+            await commit(() => promoteQueued(queued)).catch(() => undefined)
             throw error
         }
         pendingPromotions = undefined
-        libraryChanged = (await promoteQueued(queued)) || libraryChanged
+        libraryChanged = (await commit(() => promoteQueued(queued))) || libraryChanged
         // The pulled rows are already merged and their shadows saved, so a push failing below doesn't send
         // this run back over them.
-        if (cursor && (await getAccountProfile()).token === token) await updateAccountProfile({ pullCursor: cursor })
+        const pulledTo = cursor
+        if (pulledTo) await commit(() => updateAccountProfile({ pullCursor: pulledTo }))
 
         const refused = new Set<string>()
         // What the server took is recorded batch by batch, so a failure partway costs only the rest.
         const pushBatches = async (items: SyncItem[], onResult: (result: PushResult) => Promise<void>) => {
             for (let i = 0; i < items.length; i += PUSH_BATCH) {
-                const result = pushResultOf(await apiPush(token, items.slice(i, i + PUSH_BATCH)))
+                ensureCurrent()
+                const result = pushResultOf(await apiPush(token, items.slice(i, i + PUSH_BATCH), false, signal))
                 for (const bad of result.invalid) if (bad?.clientId) refused.add(bad.clientId)
                 if (result.invalid.length > 0) {
                     diag.warn("account-sync", "the server refused rows", { invalid: result.invalid })
                 }
-                await onResult(result)
+                await commit(() => onResult(result))
             }
         }
 
@@ -667,7 +689,7 @@ async function syncOnce(start: AccountProfile, token: string): Promise<AccountPr
             }
         )
         for (const [i, manga] of library.entries()) {
-            if (freshReAdds.has(manga.id)) library[i] = await stampFreshStart(manga)
+            if (freshReAdds.has(manga.id)) library[i] = await commit(() => stampFreshStart(manga))
         }
 
         const now = Date.now()
@@ -730,39 +752,43 @@ async function syncOnce(start: AccountProfile, token: string): Promise<AccountPr
                 }
             }
         })
-        if (Object.keys(settled).length > 0) await clearTombstones(settled)
+        if (Object.keys(settled).length > 0) await commit(() => clearTombstones(settled))
 
         const community = await getCommunityProfile()
         const shouldLink =
             community.userId && community.userId !== profile.communityLinkedId && (await communityAllowed(community))
-        const linked = shouldLink ? await apiLinkCommunity(token, community.userId).catch(() => null) : null
-        // If the account was re-linked while this run was in flight (account:link clears pullCursor and the
-        // shadows for a full re-sync), the token now differs. Writing this run's terminal state would
-        // clobber that reset, so bail without the terminal profile write.
-        const latest = await getAccountProfile()
-        if (latest.token !== token) {
-            if (libraryChanged) publishLive(["library", "chapters"])
-            return latest
-        }
-        profile = await updateAccountProfile({
-            lastPushAt: Date.now(),
-            ...(cursor ? { pullCursor: cursor } : {}),
-            lastSyncAt: Math.min(serverTime || Date.now(), Date.now()),
-            syncProblem: undefined,
-            ...(linked?.ok ? { communityLinkedId: community.userId } : {})
-        })
+        ensureCurrent()
+        const linked = shouldLink ? await apiLinkCommunity(token, community.userId, signal).catch(() => null) : null
+        profile = await commit(() =>
+            updateAccountProfile({
+                lastPushAt: Date.now(),
+                ...(cursor ? { pullCursor: cursor } : {}),
+                lastSyncAt: Math.min(serverTime || Date.now(), Date.now()),
+                syncProblem: undefined,
+                ...(linked?.ok ? { communityLinkedId: community.userId } : {})
+            })
+        )
         if (libraryChanged) publishLive(["library", "chapters"])
         return profile
     } catch (error) {
-        // Only the token this run used can be revoked or failed by it; a re-link since then is untouched.
-        const latest = await getAccountProfile()
-        if (latest.token !== token) return latest
-        if (error instanceof AccountAuthError) {
-            await browser.alarms.clear(accountAlarmName)
-            return updateAccountProfile({ invalid: true })
+        // Only this run's own link can be revoked or failed by it; a link, re-link or unlink since then is
+        // untouched.
+        try {
+            return await commit(async () => {
+                if (error instanceof StaleAccountSyncError) throw error
+                if (error instanceof AccountAuthError) {
+                    await browser.alarms.clear(accountAlarmName)
+                    return updateAccountProfile({ invalid: true })
+                }
+                console.warn("[AMR] Account sync failed", error)
+                return updateAccountProfile({
+                    syncProblem: error instanceof AccountSuspendedError ? "suspended" : "failed"
+                })
+            })
+        } catch (stale) {
+            if (!(stale instanceof StaleAccountSyncError)) throw stale
+            return getAccountProfile()
         }
-        console.warn("[AMR] Account sync failed", error)
-        return updateAccountProfile({ syncProblem: error instanceof AccountSuspendedError ? "suspended" : "failed" })
     }
 }
 

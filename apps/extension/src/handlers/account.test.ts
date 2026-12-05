@@ -678,6 +678,272 @@ describe("runAccountSync re-link race", () => {
     })
 })
 
+describe("an account change while a sync waits on the network", () => {
+    const OLD = "old_token_000000000000"
+    const NEW = "new_token_111111111111"
+    const bearer = (init?: RequestInit) => (init?.headers as Record<string, string>)["Authorization"]?.slice(7)
+    const settle = async () => {
+        for (let i = 0; i < 10; i++) await new Promise(r => setTimeout(r, 0))
+    }
+    function gate<T>() {
+        let open!: (value: T) => void
+        const promise = new Promise<T>(res => (open = res))
+        return { promise, open }
+    }
+    const statusFor = (init?: RequestInit) =>
+        json({ ...statusBody, userId: bearer(init) === NEW ? "u2" : "u1", name: bearer(init) === NEW ? "Two" : "Ryu" })
+
+    async function linkedTo(token: string, extra: Partial<AccountProfile> = {}) {
+        const { updateAccountProfile } = await import("../account")
+        await updateAccountProfile({ token, userId: "u1", invalid: false, autoSync: true, shadowReady: true, ...extra })
+    }
+
+    it("ignores a delete the old pull returns after unlink, and sends nothing more", async () => {
+        await linkedTo(OLD, { pullCursor: "c0" })
+        await db.manga.put(manga({ id: "m1", title: "One", updatedAt: 5 }))
+        const pull = gate<Response>()
+        const calls: string[] = []
+        routeFetch({
+            "GET /api/sync/status": statusFor,
+            "GET /api/sync/v2": () => {
+                calls.push("pull")
+                return pull.promise as unknown as Response
+            },
+            "POST /api/sync/v2": () => {
+                calls.push("push")
+                return json({ accepted: [], rejected: [], invalid: [], serverTime: 9000 })
+            }
+        })
+
+        const sync = runAccountSync()
+        await settle()
+        await accountHandlers["account:unlink"]!({ type: "account:unlink" }, ctx)
+        const removed = { ...toSyncItem(manga({ id: "m1", title: "One" })), deleted: true, clientUpdatedAt: 10 }
+        pull.open(json({ items: [removed], nextCursor: "c1", hasMore: false, serverTime: 9000 }))
+        await sync
+
+        expect(await db.manga.get("m1")).toBeDefined()
+        expect(calls).toEqual(["pull"])
+        const profile = await getAccountProfile()
+        expect(profile.token).toBeUndefined()
+        expect(profile.pullCursor).toBeUndefined()
+        expect(profile.lastSyncAt).toBe(0)
+    })
+
+    it("cancels the old run's request when the account changes", async () => {
+        await linkedTo(OLD)
+        const signals: AbortSignal[] = []
+        const pull = gate<Response>()
+        routeFetch({
+            "GET /api/sync/status": statusFor,
+            "GET /api/sync/v2": init => {
+                if (init?.signal) signals.push(init.signal)
+                return pull.promise as unknown as Response
+            }
+        })
+
+        const sync = runAccountSync()
+        await settle()
+        expect(signals).toHaveLength(1)
+        expect(signals[0]!.aborted).toBe(false)
+        await accountHandlers["account:unlink"]!({ type: "account:unlink" }, ctx)
+        expect(signals[0]!.aborted).toBe(true)
+        pull.open(json({ items: [], nextCursor: null, hasMore: false, serverTime: 9000 }))
+        await sync
+    })
+
+    it("keeps the new account's library, baseline and cursor when the old push answers after a switch", async () => {
+        await linkedTo(OLD)
+        await db.manga.bulkPut([
+            manga({ id: "m1", title: "One", rating: 2, updatedAt: 5 }),
+            manga({ id: "m2", title: "Two", updatedAt: 5 })
+        ])
+        const oldPush = gate<Response>()
+        const pushedBy: string[] = []
+        routeFetch({
+            "GET /api/sync/status": statusFor,
+            "GET /api/sync/v2": init =>
+                json({
+                    items: [],
+                    nextCursor: bearer(init) === NEW ? "cursorNew" : "cursorOld",
+                    hasMore: false,
+                    serverTime: 9000
+                }),
+            "POST /api/sync/v2": init => {
+                pushedBy.push(bearer(init)!)
+                if (bearer(init) === OLD) return oldPush.promise as unknown as Response
+                const { items } = JSON.parse(init!.body as string) as { items: SyncItemLike[] }
+                return json({ accepted: items.map(i => i.clientId), rejected: [], invalid: [], serverTime: 9100 })
+            }
+        })
+
+        const sync = runAccountSync()
+        await settle()
+        expect(pushedBy).toEqual([OLD])
+        await accountHandlers["account:link"]!({ type: "account:link", token: NEW }, ctx)
+        const m1 = toSyncItem((await db.manga.get("m1"))!)
+        const m2 = toSyncItem((await db.manga.get("m2"))!)
+        oldPush.open(
+            json({
+                accepted: ["m1"],
+                adjusted: [{ clientId: "m1", fields: ["rating"], server: { ...m1, rating: 9 } }],
+                rejected: [
+                    { clientId: "m2", reason: "deleted", server: { ...m2, deleted: true, clientUpdatedAt: 50 } }
+                ],
+                invalid: [],
+                serverTime: 9000
+            })
+        )
+        await sync
+
+        expect((await db.manga.get("m1"))?.rating).toBe(2)
+        expect(await db.manga.get("m2")).toBeDefined()
+        expect(pushedBy).toEqual([OLD, NEW])
+        const profile = await getAccountProfile()
+        expect(profile).toMatchObject({ token: NEW, userId: "u2", pullCursor: "cursorNew", invalid: false })
+        expect((await db.syncShadow.get("m1"))?.rating).toBe(2)
+    })
+
+    it("treats a re-link of the same account as a new start and syncs it", async () => {
+        await linkedTo(OLD, { pullCursor: "c0" })
+        await db.manga.put(manga({ id: "m1", title: "One", updatedAt: 5 }))
+        const oldPull = gate<Response>()
+        const pulls: string[] = []
+        routeFetch({
+            "GET /api/sync/status": statusFor,
+            "GET /api/sync/v2": () => {
+                pulls.push(fetchMock.mock.lastCall![0] as string)
+                if (pulls.length === 1) return oldPull.promise as unknown as Response
+                return json({ items: [], nextCursor: "c2", hasMore: false, serverTime: 9500 })
+            },
+            "POST /api/sync/v2": () => json({ accepted: ["m1"], rejected: [], invalid: [], serverTime: 9500 })
+        })
+
+        const sync = runAccountSync()
+        await settle()
+        await accountHandlers["account:link"]!({ type: "account:link", token: OLD }, ctx)
+        const renamed = { ...toSyncItem(manga({ id: "m1", title: "Renamed elsewhere" })), clientUpdatedAt: 99 }
+        oldPull.open(json({ items: [renamed], nextCursor: "c1", hasMore: false, serverTime: 9000 }))
+        await sync
+
+        expect((await db.manga.get("m1"))?.title).toBe("One")
+        expect(pulls).toHaveLength(2)
+        expect(pulls[0]).toContain("cursor=c0")
+        expect(pulls[1]).not.toContain("cursor=")
+        expect(await getAccountProfile()).toMatchObject({ token: OLD, pullCursor: "c2", lastSyncAt: 9500 })
+    })
+
+    // Status, pull, row push, removal push: an unlink at any of those waits ends the run's writes there.
+    it.each([0, 1, 2, 3])("an unlink during network wait %i changes nothing local afterwards", async stop => {
+        await linkedTo(OLD)
+        await db.manga.bulkPut([
+            manga({ id: "m1", title: "One", rating: 2, updatedAt: 5 }),
+            manga({ id: "m2", title: "Two", updatedAt: 5 })
+        ])
+        await recordTombstone("gone", undefined, 40)
+        const answers = [
+            () => json(statusBody),
+            () =>
+                json({
+                    items: [
+                        { ...toSyncItem(manga({ id: "m2", title: "Two" })), deleted: true, clientUpdatedAt: 50 },
+                        toSyncItem(manga({ id: "m3", title: "Three", updatedAt: 60 }))
+                    ],
+                    nextCursor: "c1",
+                    hasMore: false,
+                    serverTime: 9000
+                }),
+            () =>
+                json({
+                    accepted: ["m1"],
+                    adjusted: [
+                        {
+                            clientId: "m1",
+                            fields: ["rating"],
+                            server: { ...toSyncItem(manga({ id: "m1", title: "One" })), rating: 7 }
+                        }
+                    ],
+                    rejected: [],
+                    invalid: [],
+                    serverTime: 9000
+                }),
+            () => json({ accepted: ["gone"], rejected: [], invalid: [], serverTime: 9000 })
+        ]
+        const held = gate<void>()
+        let reached = false
+        let calls = 0
+        const sent: string[] = []
+        fetchMock.mockImplementation(async (_input, init) => {
+            const n = calls++
+            sent.push(`${init?.method ?? "GET"} ${init?.body ?? ""}`)
+            if (n === stop) {
+                reached = true
+                await held.promise
+            }
+            return answers[n]!()
+        })
+        const snapshot = async () => ({
+            manga: await db.manga.orderBy("id").toArray(),
+            shadows: await db.syncShadow.orderBy("clientId").toArray(),
+            tombstones: await getTombstones(),
+            profile: await getAccountProfile()
+        })
+
+        const sync = runAccountSync()
+        for (let i = 0; i < 50 && !reached; i++) await settle()
+        expect(reached).toBe(true)
+        await accountHandlers["account:unlink"]!({ type: "account:unlink" }, ctx)
+        const atUnlink = await snapshot()
+        held.open()
+        await sync
+
+        expect(await snapshot()).toEqual(atUnlink)
+        expect(calls).toBe(stop + 1)
+        if (stop === 3) {
+            expect(sent[3]).toMatch(/"clientId":"gone".*"deleted":true/)
+            expect(atUnlink.tombstones).toEqual({ gone: 40 })
+        }
+    })
+
+    it("keeps a parked removal when its acknowledgement arrives after a re-link, and the new run sends it", async () => {
+        await linkedTo(OLD)
+        await recordTombstone("gone", undefined, 40)
+        const firstDelete = gate<Response>()
+        const deletesSent: string[][] = []
+        routeFetch({
+            "GET /api/sync/status": statusFor,
+            "GET /api/sync/v2": () => json({ items: [], nextCursor: null, hasMore: false, serverTime: 9000 }),
+            "POST /api/sync/v2": init => {
+                const { items } = JSON.parse(init!.body as string) as { items: SyncItemLike[] }
+                const deletes = items.filter(i => i.deleted).map(i => i.clientId)
+                if (deletes.length > 0) deletesSent.push(deletes)
+                const answer = json({
+                    accepted: items.map(i => i.clientId),
+                    rejected: [],
+                    invalid: [],
+                    serverTime: 9000
+                })
+                return (deletesSent.length === 1 && deletes.length > 0
+                    ? firstDelete.promise
+                    : answer) as unknown as Response
+            }
+        })
+
+        const sync = runAccountSync()
+        await settle()
+        expect(deletesSent).toEqual([["gone"]])
+        await accountHandlers["account:link"]!({ type: "account:link", token: OLD }, ctx)
+        expect(Object.keys(await getTombstones())).toEqual(["gone"])
+        firstDelete.open(json({ accepted: ["gone"], rejected: [], invalid: [], serverTime: 9000 }))
+        await sync
+
+        expect(deletesSent).toEqual([["gone"], ["gone"]])
+        expect(await getTombstones()).toEqual({})
+    })
+})
+
+type SyncItemLike = { clientId: string; deleted?: boolean }
+
 describe("account:unlink", () => {
     it("clears the profile but keeps parked removals for the same account", async () => {
         await setProtected("account", {
