@@ -17,6 +17,7 @@ export const libraryMangaSchema = mangaRecordSchema
         lastReadChapterId: z.string().optional(),
         latestChapterNumber: z.number().finite().optional(),
         lastReadChapterNumber: z.number().finite().optional(),
+        lastReadChapterUrl: z.string().optional(),
         latestChapterAt: z.number().int().nonnegative().optional(),
         lastReadAt: z.number().int().nonnegative().optional(),
         manualTracking: z.boolean().optional(),

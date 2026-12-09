@@ -1,5 +1,6 @@
 import { restartUsageWindow } from "./analytics-usage"
 import { isPublicCoverUrl } from "./background/covers"
+import { isChapterLink } from "./chapter-link"
 import type { LibraryManga } from "./database"
 import { getProtected, removeProtected, setProtected } from "./protected-store"
 
@@ -242,6 +243,8 @@ export type SyncItem = {
     latestResetAt?: number | null
     rating?: number | null
     lastReadChapterNumber?: number | null
+    // The read chapter's address. It belongs to lastReadChapterNumber and only travels with it.
+    lastReadChapterUrl?: string | null
     latestChapterNumber?: number | null
     lastReadAt?: number | null
     // User-owned library metadata + per-title reader overrides. Synced so a library carries
@@ -295,6 +298,8 @@ export function toSyncItem(m: LibraryManga): SyncItem {
         latestResetAt: m.latestResetAt ?? null,
         rating: m.rating ?? null,
         lastReadChapterNumber: m.lastReadChapterNumber ?? null,
+        lastReadChapterUrl:
+            m.lastReadChapterNumber !== undefined && isChapterLink(m.lastReadChapterUrl) ? m.lastReadChapterUrl : null,
         latestChapterNumber: m.latestChapterNumber ?? null,
         lastReadAt: m.lastReadAt ?? null,
         notes: m.notes ?? null,

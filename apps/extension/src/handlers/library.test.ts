@@ -2753,6 +2753,36 @@ describe("chapter:resume picks the chapter to open", () => {
         expect((await db.manga.get("r"))?.lastReadChapterId).toBeUndefined()
         expect((await resume("r")).url).toBe("https://ok.test/c12")
     })
+
+    it("opens the chapter link read on another device when no row has the read number", async () => {
+        await db.manga.put(
+            title({ lastReadChapterNumber: 20, lastReadChapterUrl: "https://ok.test/c20", latestChapterNumber: 20 })
+        )
+        expect((await resume("r")).url).toBe("https://ok.test/c20")
+    })
+
+    it("prefers a row with the read number over the synced link", async () => {
+        await db.manga.put(
+            title({
+                lastReadChapterNumber: 12,
+                lastReadChapterUrl: "https://elsewhere.test/c12",
+                latestChapterNumber: 12
+            })
+        )
+        expect((await resume("r")).url).toBe("https://ok.test/c12")
+    })
+
+    it("drops the link when the read number is typed by hand, so it never opens another chapter", async () => {
+        await db.manga.put(
+            title({ lastReadChapterNumber: 20, lastReadChapterUrl: "https://ok.test/c20", latestChapterNumber: 20 })
+        )
+        await libraryHandlers["library:numbers"]!(
+            { type: "library:numbers", mangaId: "r", lastReadChapterNumber: 18 } as never,
+            ctx
+        )
+        expect((await db.manga.get("r"))?.lastReadChapterUrl).toBeUndefined()
+        expect((await resume("r")).url).toBe("https://ok.test/c12")
+    })
 })
 
 describe("library:numbers keeps the read chapter in step with a hand-typed number", () => {

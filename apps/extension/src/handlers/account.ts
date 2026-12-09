@@ -19,6 +19,7 @@ import {
     type SyncShadow
 } from "../database"
 import { libraryMangaSchema } from "../schema"
+import { isChapterLink } from "../chapter-link"
 import { isPublicCoverUrl } from "../background/covers"
 import {
     AccountAuthError,
@@ -143,6 +144,10 @@ export function parseSyncItem(raw: unknown, now = Date.now()): SyncItem | undefi
         readerTheme: text(r["readerTheme"]) ?? null,
         workId: isWorkId(r["workId"]) ? r["workId"] : null
     }
+    // Only a row that states it: an absent link is not a clear.
+    if ("lastReadChapterUrl" in r) {
+        item.lastReadChapterUrl = isChapterLink(r["lastReadChapterUrl"]) ? r["lastReadChapterUrl"] : null
+    }
     if ("displayTitle" in r) item.displayTitle = text(r["displayTitle"])?.trim() ?? null
     if ("displayCoverUrl" in r)
         item.displayCoverUrl = isPublicCoverUrl(r["displayCoverUrl"]) ? r["displayCoverUrl"] : null
@@ -186,6 +191,9 @@ export function normalizeRemote(item: SyncItem): SyncValues {
         continuousScroll: typeof item.continuousScroll === "boolean" ? item.continuousScroll : null,
         readerTheme: READER_THEMES.has(item.readerTheme ?? "") ? item.readerTheme! : null,
         clientUpdatedAt: item.clientUpdatedAt
+    }
+    if ("lastReadChapterUrl" in item) {
+        values.lastReadChapterUrl = values.lastReadChapterNumber === null ? null : (item.lastReadChapterUrl ?? null)
     }
     if (item.sourceId) values.sourceId = item.sourceId
     if (item.sourceMangaId) values.sourceMangaId = item.sourceMangaId
@@ -421,6 +429,10 @@ async function applyServerFields(raw: SyncItem, fields: readonly string[]): Prom
         // A chapter count held for another source is not this device's to follow.
         if (field === "latestChapterNumber" && otherSource) continue
         if (field in values) taken[field] = values[field as keyof SyncValues]
+    }
+    // The link belongs to the number, so a number the server kept brings the link it keeps for it.
+    if ("lastReadChapterNumber" in taken && "lastReadChapterUrl" in values) {
+        taken["lastReadChapterUrl"] = values.lastReadChapterUrl
     }
     // Only the fields taken here follow the server. The rest of the server row may hold another device's
     // edit made after this run's pull, which the next pull must still bring in, so it stays out of the shadow.

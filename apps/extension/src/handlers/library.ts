@@ -58,6 +58,7 @@ import { publishLive } from "../live"
 import { isPlaceholderCoverUrl, placeholderBlobIds, placeholderCoverIds } from "../placeholder-covers"
 import { isStillSample } from "../sample-rows"
 import { WORK_SOURCE_ID, isWorkId, workRowId, workRowUrl } from "../work-identity"
+import { isChapterLink } from "../chapter-link"
 
 const COVER_BACKFILL_BATCH = 20
 
@@ -1531,6 +1532,8 @@ export const libraryHandlers: HandlerMap = {
                 ? byId
                 : (numbered.find(c => c.sortKey === read) ?? (byId?.url && isHttpUrl(byId.url) ? byId : undefined))
         if (readRow) return { url: readRow.url }
+        // A chapter read on another device, which this one holds no row for.
+        if (hasRead && isChapterLink(manga.lastReadChapterUrl)) return { url: manga.lastReadChapterUrl }
         if (hasRead) {
             const { language } = await getSettings()
             const reached = chaptersForLanguage(numbered, language)

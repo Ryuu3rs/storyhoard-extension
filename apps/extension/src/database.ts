@@ -6,6 +6,7 @@ import { OPAQUE_ID_MIN, isNumberedChapter } from "@amr/source-sdk"
 import Dexie, { type EntityTable, type Table } from "dexie"
 import { z } from "zod"
 import { isPublicCoverUrl } from "./background/covers"
+import { isChapterLink } from "./chapter-link"
 import { chapterNumberInPath } from "./chapter-number-in-address"
 import { holdPromotion } from "./promotion-lock"
 import { sanitizePageText } from "./page-text"
@@ -39,6 +40,10 @@ export type LibraryManga = MangaRecord & {
     // changes that invalidate the URL-derived chapter IDs above.
     latestChapterNumber?: number
     lastReadChapterNumber?: number
+    // The web address of the read chapter, for this lastReadChapterNumber only: it is cleared whenever the
+    // number changes without one (guardMangaOnUpdate). It syncs, so Resume can open a chapter read on
+    // another device even when this one holds no row for it.
+    lastReadChapterUrl?: string
     // When a genuinely new chapter was last detected for this title (for the "recently
     // updated" sort). Distinct from updatedAt, which also moves on tag/category/relink
     // edits, and from a bare id re-slug that isn't a real advance.
@@ -619,15 +624,47 @@ export class AmrDatabase extends Dexie {
 export function guardMangaOnCreate(_primKey: unknown, obj: Partial<LibraryManga>): void {
     assertFiniteLatestChapterNumber(obj)
     stripIdSizedNumbersOnCreate(obj)
+    if (
+        obj.lastReadChapterUrl !== undefined &&
+        (obj.lastReadChapterNumber === undefined || !isChapterLink(obj.lastReadChapterUrl))
+    ) {
+        delete obj.lastReadChapterUrl
+    }
 }
 
 export function guardMangaOnUpdate(
     modifications: object,
     _primKey: unknown,
     current: Partial<LibraryManga>
-): Record<string, number | undefined> | undefined {
+): Record<string, unknown> | undefined {
     assertFiniteLatestChapterNumber(modifications as Partial<LibraryManga>)
-    return stripIdSizedNumbersOnUpdate(modifications, current)
+    const kept = stripIdSizedNumbersOnUpdate(modifications, current)
+    const link = chapterLinkOnUpdate(modifications as Partial<LibraryManga>, current, kept)
+    return kept || link ? { ...kept, ...link } : undefined
+}
+
+// The link belongs to the read number: a write that changes the number without naming a link of its own
+// clears it, so Resume never opens a chapter other than the one the number says. A link given without a
+// number to belong to is dropped.
+function chapterLinkOnUpdate(
+    changes: Partial<LibraryManga>,
+    current: Partial<LibraryManga>,
+    keptNumbers: Record<string, number | undefined> | undefined
+): Record<string, undefined> | undefined {
+    const number =
+        keptNumbers && "lastReadChapterNumber" in keptNumbers
+            ? current.lastReadChapterNumber
+            : "lastReadChapterNumber" in changes
+              ? changes.lastReadChapterNumber
+              : current.lastReadChapterNumber
+    if ("lastReadChapterUrl" in changes) {
+        const url = changes.lastReadChapterUrl
+        return url !== undefined && (number === undefined || !isChapterLink(url))
+            ? { lastReadChapterUrl: undefined }
+            : undefined
+    }
+    if (current.lastReadChapterUrl === undefined || number === current.lastReadChapterNumber) return undefined
+    return { lastReadChapterUrl: undefined }
 }
 
 const COUNT_FIELDS = ["latestChapterNumber", "lastReadChapterNumber"] as const
@@ -3147,7 +3184,12 @@ export async function saveProgress(progress: ReadingProgress): Promise<void> {
             ...(advancePosition
                 ? {
                       lastReadChapterId: progress.chapterId,
-                      ...(reportedNumber !== undefined ? { lastReadChapterNumber: reportedNumber } : {}),
+                      ...(reportedNumber !== undefined
+                          ? {
+                                lastReadChapterNumber: reportedNumber,
+                                lastReadChapterUrl: isChapterLink(chapter?.url) ? chapter?.url : undefined
+                            }
+                          : {}),
                       lastReadAt: progress.updatedAt
                   }
                 : {}),
@@ -3674,15 +3716,17 @@ function furtherPosition(
     imported: LibraryManga,
     numberKey: "lastReadChapterNumber" | "latestChapterNumber",
     idKey: "lastReadChapterId" | "latestChapterId"
-): { number: number | undefined; id: string | undefined } {
+): { number: number | undefined; id: string | undefined; from: LibraryManga | undefined } {
     const en = existing[numberKey]
     const im = imported[numberKey]
     if (en !== undefined && im !== undefined) {
-        return en >= im ? { number: en, id: existing[idKey] } : { number: im, id: imported[idKey] }
+        return en >= im
+            ? { number: en, id: existing[idKey], from: existing }
+            : { number: im, id: imported[idKey], from: imported }
     }
-    if (en !== undefined) return { number: en, id: existing[idKey] }
-    if (im !== undefined) return { number: im, id: imported[idKey] }
-    return { number: undefined, id: imported[idKey] ?? existing[idKey] }
+    if (en !== undefined) return { number: en, id: existing[idKey], from: existing }
+    if (im !== undefined) return { number: im, id: imported[idKey], from: imported }
+    return { number: undefined, id: imported[idKey] ?? existing[idKey], from: undefined }
 }
 
 // Merges an imported record onto the live one. EXISTING wins by default (spread last),
@@ -3702,9 +3746,9 @@ function mergeManga(existing: LibraryManga, imported: LibraryManga): LibraryMang
     const latest = furtherPosition(existing, imported, "latestChapterNumber", "latestChapterId")
     const lastReadAt = maxDefined(existing.lastReadAt, imported.lastReadAt)
     const latestChapterAt = maxDefined(existing.latestChapterAt, imported.latestChapterAt)
-    return {
-        ...imported,
-        ...existing,
+    const merged: LibraryManga = {
+        ...withoutChapterLink(imported),
+        ...withoutChapterLink(existing),
         // Fill enrichment gaps from the import only when the live record lacks them.
         ...(existing.anilistId === undefined && imported.anilistId !== undefined
             ? { anilistId: imported.anilistId }
@@ -3717,6 +3761,8 @@ function mergeManga(existing: LibraryManga, imported: LibraryManga): LibraryMang
         ...(categories !== undefined ? { categories } : {}),
         // Chapter positions move forward (furthest wins), number+id kept in lockstep.
         ...(read.number !== undefined ? { lastReadChapterNumber: read.number } : {}),
+        // The read chapter's link comes from the same side as its number.
+        ...(read.from?.lastReadChapterUrl !== undefined ? { lastReadChapterUrl: read.from.lastReadChapterUrl } : {}),
         ...(latest.number !== undefined ? { latestChapterNumber: latest.number } : {}),
         ...(read.id !== undefined ? { lastReadChapterId: read.id } : {}),
         ...(latest.id !== undefined ? { latestChapterId: latest.id } : {}),
@@ -3725,6 +3771,12 @@ function mergeManga(existing: LibraryManga, imported: LibraryManga): LibraryMang
         addedAt: Math.min(existing.addedAt, imported.addedAt),
         updatedAt: Math.max(existing.updatedAt, imported.updatedAt)
     }
+    return merged
+}
+
+function withoutChapterLink(m: LibraryManga): LibraryManga {
+    const { lastReadChapterUrl: _link, ...rest } = m
+    return rest
 }
 
 export async function previewImport(value: unknown): Promise<ImportConflict[]> {

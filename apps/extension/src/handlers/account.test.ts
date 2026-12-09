@@ -15,7 +15,7 @@ vi.stubGlobal("fetch", fetchMock)
 const { db } = await import("../database")
 const { getAccountProfile, getTombstones, recordTombstone, clearTombstones, toSyncItem } = await import("../account")
 const { accountHandlers, runAccountSync, applyRemoteItem } = await import("./account")
-const { importDatabase, libraryChangeSignature, updateManga } = await import("../database")
+const { importDatabase, libraryChangeSignature, saveProgress, updateManga } = await import("../database")
 const { libraryHandlers } = await import("./library")
 const { sourceRegistry } = await import("@amr/sources")
 const { fakeSiteAdapter } = await import("../fake-sites")
@@ -2693,5 +2693,169 @@ describe("a pulled title from a site this device has added", () => {
 
         expect(await db.manga.get(DETECTED_ROW)).toMatchObject({ sourceId: DETECTED, lastReadChapterNumber: 7 })
         expect(await db.manga.get(SITE_ROW)).toBeUndefined()
+    })
+})
+
+describe("the read chapter's link through sync", () => {
+    const ID = "mangadex:manga:link"
+    const pulled = (extra: Record<string, unknown>) =>
+        ({
+            clientId: ID,
+            title: "Linked",
+            normalizedTitle: "linked",
+            sourceId: "mangadex",
+            sourceMangaId: "link",
+            mangaUrl: "https://mangadex.org/title/link",
+            clientUpdatedAt: 2000,
+            ...extra
+        }) as never
+    const resume = async () =>
+        (
+            (await libraryHandlers["chapter:resume"]!({ type: "chapter:resume", mangaId: ID } as never, ctx)) as {
+                url?: string
+            }
+        ).url
+
+    beforeEach(async () => {
+        await db.chapters.clear()
+        await db.progress.clear()
+    })
+
+    it("keeps the link a pulled title was read at, and Resume opens it with no chapter rows here", async () => {
+        await applyRemoteItem(
+            pulled({ lastReadChapterNumber: 12, lastReadChapterUrl: "https://reader.test/linked/12", lastReadAt: 1500 })
+        )
+        expect((await db.manga.get(ID))?.lastReadChapterUrl).toBe("https://reader.test/linked/12")
+        expect(await resume()).toBe("https://reader.test/linked/12")
+    })
+
+    it("never keeps a link that is not a web address", async () => {
+        await applyRemoteItem(pulled({ lastReadChapterNumber: 12, lastReadChapterUrl: "javascript:alert(1)" }))
+        expect((await db.manga.get(ID))?.lastReadChapterUrl).toBeUndefined()
+        expect(await resume()).not.toContain("javascript")
+    })
+
+    it("moves to the link a higher pulled number brings, and drops it when that number has none", async () => {
+        await db.manga.put(
+            manga({
+                id: ID,
+                title: "Linked",
+                lastReadChapterNumber: 5,
+                lastReadChapterUrl: "https://a.test/5",
+                updatedAt: 1000
+            })
+        )
+        await applyRemoteItem(
+            pulled({ lastReadChapterNumber: 8, lastReadChapterUrl: "https://b.test/8", lastReadAt: 1900 })
+        )
+        expect(await db.manga.get(ID)).toMatchObject({
+            lastReadChapterNumber: 8,
+            lastReadChapterUrl: "https://b.test/8"
+        })
+        await applyRemoteItem(
+            pulled({ lastReadChapterNumber: 9, lastReadChapterUrl: null, lastReadAt: 2500, clientUpdatedAt: 3000 })
+        )
+        const row = await db.manga.get(ID)
+        expect(row?.lastReadChapterNumber).toBe(9)
+        expect(row?.lastReadChapterUrl).toBeUndefined()
+    })
+
+    it("keeps the link here when the pulled row does not state one", async () => {
+        await db.manga.put(
+            manga({
+                id: ID,
+                title: "Linked",
+                lastReadChapterNumber: 5,
+                lastReadChapterUrl: "https://a.test/5",
+                updatedAt: 1000
+            })
+        )
+        await applyRemoteItem(pulled({ lastReadChapterNumber: 5, lastReadAt: 1500 }))
+        expect((await db.manga.get(ID))?.lastReadChapterUrl).toBe("https://a.test/5")
+    })
+
+    it("takes the link the account keeps with a read number it held back", async () => {
+        await setProtected("account", { token: TOKEN, userId: "u1", lastPushAt: 0, invalid: false, shadowReady: true })
+        await db.manga.put(manga({ id: ID, title: "Linked", lastReadChapterNumber: 5, updatedAt: 1000 }))
+        await db.syncShadow.put(toSyncItem((await db.manga.get(ID))!))
+        await db.manga.update(ID, {
+            lastReadChapterNumber: 6,
+            lastReadChapterUrl: "https://a.test/6",
+            lastReadAt: 4000,
+            updatedAt: 4000
+        })
+        routeFetch({
+            "GET /api/sync/status": () => json(statusBody),
+            "GET /api/sync/v2": () => json({ items: [], nextCursor: null, hasMore: false, serverTime: 5000 }),
+            "POST /api/sync/v2": () =>
+                json({
+                    accepted: [ID],
+                    rejected: [],
+                    invalid: [],
+                    adjusted: [
+                        {
+                            clientId: ID,
+                            fields: ["lastReadChapterNumber"],
+                            server: pulled({
+                                lastReadChapterNumber: 9,
+                                lastReadChapterUrl: "https://b.test/9",
+                                lastReadAt: 4500,
+                                clientUpdatedAt: 4000
+                            })
+                        }
+                    ],
+                    serverTime: 5000
+                })
+        })
+        await runAccountSync()
+        expect(await db.manga.get(ID)).toMatchObject({
+            lastReadChapterNumber: 9,
+            lastReadChapterUrl: "https://b.test/9"
+        })
+        expect(await db.syncShadow.get(ID)).toMatchObject({
+            lastReadChapterNumber: 9,
+            lastReadChapterUrl: "https://b.test/9"
+        })
+    })
+    it("sends a chapter read here with its number and read time, in the same push", async () => {
+        await setProtected("account", { token: TOKEN, userId: "u1", lastPushAt: 0, invalid: false, shadowReady: true })
+        await db.manga.put(manga({ id: ID, title: "Linked", lastReadChapterNumber: 5, updatedAt: 1000 }))
+        await db.syncShadow.put(toSyncItem((await db.manga.get(ID))!))
+        await db.chapters.put({
+            id: "mangadex:chapter:link-6",
+            mangaId: ID,
+            sourceId: "mangadex",
+            title: "Chapter 6",
+            url: "https://mangadex.org/chapter/link-6",
+            sortKey: 6
+        })
+        await saveProgress({
+            mangaId: ID,
+            chapterId: "mangadex:chapter:link-6",
+            pageIndex: 0,
+            pageCount: 1,
+            completed: true,
+            updatedAt: 4000
+        })
+        const pushes: Array<{ items: Array<Record<string, unknown>> }> = []
+        routeFetch({
+            "GET /api/sync/status": () => json(statusBody),
+            "GET /api/sync/v2": () => json({ items: [], nextCursor: null, hasMore: false, serverTime: 5000 }),
+            "POST /api/sync/v2": init => {
+                const body = JSON.parse(init!.body as string) as { items: Array<Record<string, unknown>> }
+                pushes.push(body)
+                return json({ accepted: body.items.map(i => i.clientId), rejected: [], invalid: [], serverTime: 5000 })
+            }
+        })
+        await runAccountSync()
+        expect(pushes.flatMap(p => p.items)).toEqual([
+            expect.objectContaining({
+                clientId: ID,
+                patch: true,
+                lastReadChapterNumber: 6,
+                lastReadChapterUrl: "https://mangadex.org/chapter/link-6",
+                lastReadAt: 4000
+            })
+        ])
     })
 })

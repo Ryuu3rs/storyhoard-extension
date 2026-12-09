@@ -39,6 +39,7 @@ const row: LibraryManga = {
     authors: [],
     status: "ongoing",
     lastReadChapterNumber: 100,
+    lastReadChapterUrl: "https://asurascans.example/chapter/the-breaker-3-100",
     latestChapterNumber: 120,
     lastReadAt: 1793790000000,
     addedAt: 1,
@@ -131,6 +132,33 @@ describe("sync contract payloads", () => {
             "patch",
             "all-mangas-reader-2: apps/extension/src/sync-merge.ts buildPatch, through runAccountSync",
             "One changed field. Absent keys keep the server's value, and null clears.",
+            body
+        )
+    })
+
+    it("a chapter read on a row the server already holds", async () => {
+        await db.manga.put(row)
+        await db.syncShadow.put(toSyncItem(row))
+        await db.manga.update(CLIENT_ID, {
+            lastReadChapterNumber: 101,
+            lastReadChapterUrl: "https://asurascans.example/chapter/the-breaker-3-101",
+            lastReadAt: AT + 1
+        })
+        vi.useFakeTimers({ now: AT + 2, toFake: ["Date"] })
+        const body = await capturePush()
+        vi.useRealTimers()
+        const [item] = (body as { items: Array<Record<string, unknown>> }).items
+        expect(item).toMatchObject({
+            clientId: CLIENT_ID,
+            patch: true,
+            lastReadChapterNumber: 101,
+            lastReadChapterUrl: "https://asurascans.example/chapter/the-breaker-3-101",
+            lastReadAt: AT + 1
+        })
+        checkAgainstFile(
+            "patch-read-chapter",
+            "all-mangas-reader-2: apps/extension/src/sync-merge.ts buildPatch, through runAccountSync",
+            "A chapter read. The chapter link only travels with the read number it belongs to, and with the read time.",
             body
         )
     })
