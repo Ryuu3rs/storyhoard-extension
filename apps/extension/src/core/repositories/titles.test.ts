@@ -262,3 +262,50 @@ describe("keepIdsWithTheirNumbers", () => {
         }
     })
 })
+
+describe("restoring a backup file over the library (importDatabase)", () => {
+    it("the file's position from before a source change does not replace the live source's", async () => {
+        // library:switch keeps the id and moves the title to another source.
+        const live = title("t", {
+            sourceId: "other",
+            latestChapterNumber: 22,
+            latestChapterId: "other:chapter:22",
+            lastReadChapterNumber: 9,
+            lastReadChapterId: "other:chapter:9",
+            chapterNumberingUnreliable: true
+        })
+        // The old source numbered its chapters another way.
+        const file = title("t", {
+            latestChapterNumber: 150,
+            latestChapterId: "t:chapter:150",
+            lastReadChapterNumber: 140,
+            lastReadChapterId: "t:chapter:140",
+            lastReadChapterUrl: `${HOST}/night-walker/140`
+        })
+        const after = (await restoreOver(live, file))!
+        expect(after).toMatchObject({
+            sourceId: "other",
+            latestChapterNumber: 22,
+            latestChapterId: "other:chapter:22",
+            lastReadChapterNumber: 9,
+            lastReadChapterId: "other:chapter:9"
+        })
+    })
+
+    it("an older file does not append the stale version of an edited note", async () => {
+        const after = await restoreOver(
+            title("t", { notes: "Good art, great ending" }),
+            title("t", { notes: "Good art" })
+        )
+        expect(after?.notes).toBe("Good art, great ending")
+    })
+
+    it("a file's note fills a title with none, and restoring it again does not grow it", async () => {
+        await db.manga.put(title("t", { notes: "From the file" }))
+        const envelope = await database.exportDatabase()
+        await db.manga.put(title("t"))
+        await database.importDatabase(envelope)
+        await database.importDatabase(envelope)
+        expect((await db.manga.get("t"))?.notes).toBe("From the file")
+    })
+})

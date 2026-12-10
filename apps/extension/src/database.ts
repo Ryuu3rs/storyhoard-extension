@@ -3555,17 +3555,21 @@ function parseImportData(value: unknown): {
 
 // Merges an imported record onto the live one. The live record is the primary, so an older backup can never
 // revert live identity (sourceId/sourceUrl/mangaUrl/sourceMangaId set by a relink) or replace live values; a
-// field the live record lacks is filled from the file. Field groups follow mergeTitleRows: the further chapter
-// position wins whole, the later reset stamps and read/latest times are kept, the status comes with its stamp.
+// field the live record lacks is filled from the file. Field groups follow mergeTitleRows: within one source the
+// further chapter position wins whole (a file from before a source change keeps the live position), the later
+// reset stamps and read/latest times are kept, the status comes with its stamp. A live note stays as it is: the
+// file's is an older version of it, not a second note.
 function mergeManga(existing: LibraryManga, imported: LibraryManga): LibraryManga {
     const filled: Record<string, unknown> = { ...imported, ...existing }
     for (const group of FIELD_GROUPS) for (const field of group.fields) delete filled[field]
     for (const stamp of RESET_STAMPS) delete filled[stamp]
-    return {
+    const merged: LibraryManga = {
         ...(filled as LibraryManga),
-        ...mergeTitleRows(existing, imported, { sameSource: true }),
+        ...mergeTitleRows(existing, imported, { sameSource: existing.sourceId === imported.sourceId }),
         updatedAt: Math.max(existing.updatedAt, imported.updatedAt)
     }
+    if (existing.notes) merged.notes = existing.notes
+    return merged
 }
 
 export async function previewImport(value: unknown): Promise<ImportConflict[]> {
