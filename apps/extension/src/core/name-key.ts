@@ -1,0 +1,40 @@
+import { normalizeTitle } from "@amr/normalize"
+
+// Words a site adds around a title without making it another work: a leading article, and format or
+// edition labels. Anything else ("Ragnarok", "2", ":re", "Novel") is treated as a different work.
+const LEADING_NOISE = /^the /
+const TRAILING_NOISE = /( (official|manga|manhwa|manhua|webtoon|comics?|colou?red|full colou?r|english|eng))+$/
+
+// Accents on Latin, Greek and Cyrillic letters. In other scripts a mark is a vowel sign, a virama or a
+// voicing mark (Hindi काला and कल, Japanese が and か are different words), so it stays.
+const ACCENTED_LETTER = /([\p{Script=Latin}\p{Script=Greek}\p{Script=Cyrillic}])\p{M}+/gu
+// Anything but a letter, a digit or a mark on one, with any marks left hanging on it.
+const SEPARATOR = /(?:^\p{M}+|[^\p{L}\p{M}\p{N}]\p{M}*)+/gu
+
+// A name reduced to the letters and digits a site cannot get wrong: "Level-Up" and "Level Up",
+// "Reader's" and "Readers", "Pokémon" and "Pokemon" all compare equal.
+export function nameKey(name: string): string {
+    return (
+        normalizeTitle(name)
+            .normalize("NFKD")
+            .replace(/['’`]/g, "")
+            .replace(ACCENTED_LETTER, "$1")
+            // Put back together what the split above took apart (Hangul, kana with a voicing mark).
+            .normalize("NFC")
+            .replace(SEPARATOR, " ")
+            .trim()
+            .replace(LEADING_NOISE, "")
+            .replace(TRAILING_NOISE, "")
+    )
+}
+
+// Short names match too much in Latin script ("Re", "86"), but two characters is a whole title in
+// Chinese, Japanese or Korean.
+export function longEnough(key: string): boolean {
+    return /[^\p{Script=Latin}\p{N} ]/u.test(key) ? key.length >= 2 : key.length >= 3
+}
+
+// Whether a name is long enough to tie two rows together on its own.
+export function isDistinctiveName(name: string): boolean {
+    return longEnough(nameKey(name))
+}

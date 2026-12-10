@@ -1,5 +1,5 @@
-import { normalizeTitle } from "@amr/normalize"
 import type { CatalogTitle } from "./catalog-search"
+import { longEnough, nameKey } from "./core/name-key"
 import { OFFICIAL_SITES_DEFAULT, isOfficialHost, type OfficialSite } from "./official-sources"
 
 // Pure helpers for the search popover's "pick a title, then see where to read it" flow.
@@ -29,40 +29,6 @@ export function titleFacts(title: CatalogTitle): string[] {
     ].filter((fact): fact is string => typeof fact === "string")
 }
 
-// Words a site adds around a title without making it another work: a leading article, and format or
-// edition labels. Anything else ("Ragnarok", "2", ":re", "Novel") is treated as a different work.
-const LEADING_NOISE = /^the /
-const TRAILING_NOISE = /( (official|manga|manhwa|manhua|webtoon|comics?|colou?red|full colou?r|english|eng))+$/
-
-// Accents on Latin, Greek and Cyrillic letters. In other scripts a mark is a vowel sign, a virama or a
-// voicing mark (Hindi काला and कल, Japanese が and か are different words), so it stays.
-const ACCENTED_LETTER = /([\p{Script=Latin}\p{Script=Greek}\p{Script=Cyrillic}])\p{M}+/gu
-// Anything but a letter, a digit or a mark on one, with any marks left hanging on it.
-const SEPARATOR = /(?:^\p{M}+|[^\p{L}\p{M}\p{N}]\p{M}*)+/gu
-
-// A name reduced to the letters and digits a site cannot get wrong: "Level-Up" and "Level Up",
-// "Reader's" and "Readers", "Pokémon" and "Pokemon" all compare equal.
-function nameKey(name: string): string {
-    return (
-        normalizeTitle(name)
-            .normalize("NFKD")
-            .replace(/['’`]/g, "")
-            .replace(ACCENTED_LETTER, "$1")
-            // Put back together what the split above took apart (Hangul, kana with a voicing mark).
-            .normalize("NFC")
-            .replace(SEPARATOR, " ")
-            .trim()
-            .replace(LEADING_NOISE, "")
-            .replace(TRAILING_NOISE, "")
-    )
-}
-
-// Short names match too much in Latin script ("Re", "86"), but two characters is a whole title in
-// Chinese, Japanese or Korean.
-function longEnough(key: string): boolean {
-    return /[^\p{Script=Latin}\p{N} ]/u.test(key) ? key.length >= 2 : key.length >= 3
-}
-
 // Every name a title goes by, as match keys.
 export function matchNames(title: CatalogTitle): string[] {
     return [...new Set([title.title, ...title.altTitles].map(nameKey))].filter(longEnough)
@@ -74,11 +40,6 @@ export function matchNames(title: CatalogTitle): string[] {
 export function resultIsTitle(resultTitle: string, names: readonly string[]): boolean {
     const hit = nameKey(resultTitle)
     return hit.length > 0 && names.includes(hit)
-}
-
-// Whether a name is long enough to tie two rows together on its own.
-export function isDistinctiveName(name: string): boolean {
-    return longEnough(nameKey(name))
 }
 
 type IndexedEntry = {
