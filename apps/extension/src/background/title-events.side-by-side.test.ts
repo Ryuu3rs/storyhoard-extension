@@ -2,7 +2,7 @@ import "fake-indexeddb/auto"
 import type { ChapterRecord, SourceLinkRecord } from "@amr/contracts"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { changeBus, mergeChanges, type ChangeBatch, type ChangeEvent } from "../core/events"
-import { changedTitleFields } from "../core/repositories/title-changes"
+import { changedFields } from "../core/repositories/row-changes"
 import {
     addSyncedManga,
     applyCleanupGroup,
@@ -124,7 +124,7 @@ function diff(before: Snapshot, after: Snapshot): { ids: string[]; fields: strin
     const ids: string[] = []
     const fields = new Set<string>()
     for (const id of new Set([...before.keys(), ...after.keys()])) {
-        const changed = changedTitleFields(before.get(id), after.get(id))
+        const changed = changedFields(before.get(id), after.get(id))
         if (changed.length === 0) continue
         ids.push(id)
         for (const field of changed) fields.add(field)

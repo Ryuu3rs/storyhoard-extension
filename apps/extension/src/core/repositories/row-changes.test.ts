@@ -133,6 +133,15 @@ describe("trackRowWrites", () => {
         expect(emitted()).toEqual([{ table: "manga", ids: [B], fields: ["rating"] }])
     })
 
+    it("reports a broad watch as broadly changed, and lets it cover nested tracks of that store", async () => {
+        await db.transaction("rw", db.chapters, () =>
+            trackRowWrites([{ table: db.chapters, broad: true }], async () => {
+                await trackRowWrites([{ table: db.chapters, titles: [A] }], () => db.chapters.clear())
+            })
+        )
+        expect(emitted()).toEqual([{ table: "chapters" }])
+    })
+
     it("skips a store the surrounding transaction cannot write", async () => {
         let ran = false
         await db.transaction("rw", db.manga, () =>

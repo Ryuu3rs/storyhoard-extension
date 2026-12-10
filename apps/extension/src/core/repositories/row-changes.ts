@@ -7,13 +7,17 @@ type Rows = Map<string, Row | undefined>
 // A store to compare around a write:
 // - keys: the rows with these primary keys;
 // - titles: every row of these titles, through the store's mangaId index (or primary key);
-// - all: the whole store, for rare whole-library writes only. Inside the write's transaction it also stands
-//   in for every tracked write nested in it on the same store, so a clear-and-refill reports its end state.
+// - all: the whole store, for rare whole-library writes only;
+// - broad: no comparison at all, the store is reported as broadly changed once the write commits. Only for
+//   rare bulk writes to stores too large to read twice (import, restore, clear).
+// An all or broad watch inside the write's transaction also stands in for every tracked write nested in it on
+// the same store, so a clear-and-refill reports once.
 export type Watch = {
     table: Table<any, any>
     keys?: readonly string[]
     titles?: readonly string[]
     all?: boolean
+    broad?: boolean
 }
 
 function sameValue(a: unknown, b: unknown): boolean {
@@ -91,6 +95,7 @@ function keyOf(table: Table<any, any>, row: Row): string {
 // let it commit before the write runs.
 function snapshot(watch: Watch): Promise<Rows> {
     const { table } = watch
+    if (watch.broad) return Dexie.Promise.resolve(new Map())
     const byKey = (rows: readonly Row[]): Rows => new Map(rows.map(row => [keyOf(table, row), row]))
     if (watch.all) return table.toArray().then(byKey)
     const keys = watch.keys ?? []
@@ -116,7 +121,7 @@ function snapshots(watches: readonly Watch[]): Promise<Rows[]> {
 }
 
 function isEmpty(watch: Watch): boolean {
-    return !watch.all && !watch.keys?.length && !watch.titles?.length
+    return !watch.all && !watch.broad && !watch.keys?.length && !watch.titles?.length
 }
 
 // Runs a write and, once it commits, reports for each watched store the rows that really changed with their
@@ -126,7 +131,7 @@ export function trackRowWrites<T>(watches: readonly Watch[], write: () => Promis
     const active = watches.filter(watch => !isEmpty(watch) && needsOwnTrack(watch.table))
     if (active.length === 0) return write()
     const outer = outermostTransaction()
-    const covering = active.filter(watch => watch.all).map(watch => watch.table.name)
+    const covering = active.filter(watch => watch.all || watch.broad).map(watch => watch.table.name)
     return afterCommit(async record => {
         const before = await snapshots(active)
         const covered = outer ? (wholeStoreTracked.get(outer) ?? new Set<string>()) : undefined
@@ -142,7 +147,8 @@ export function trackRowWrites<T>(watches: readonly Watch[], write: () => Promis
         }
         const after = await snapshots(active)
         active.forEach((watch, index) => {
-            const event = changeEventFor(watch.table.name as ChangeTable, before[index]!, after[index]!)
+            const table = watch.table.name as ChangeTable
+            const event = watch.broad ? { table } : changeEventFor(table, before[index]!, after[index]!)
             if (event) record(event)
         })
         return result

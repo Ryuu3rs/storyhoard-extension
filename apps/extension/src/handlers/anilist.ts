@@ -1,5 +1,5 @@
 import { normalizeTitle } from "@amr/normalize"
-import { addImportedManga, db, updateManga, type LibraryManga } from "../database"
+import { addImportedManga, db, trackTitles, updateManga, type LibraryManga } from "../database"
 import { getSettings } from "../settings"
 import { neverRead, hasKnownLatest, hasNewerChapters, seriesFinished } from "../reading-status"
 import {
@@ -26,7 +26,6 @@ import { publishLive } from "../live"
 import type { HandlerMap } from "../background/handler-types"
 import { SyncDataPermissionError, syncDataAllowed } from "../sync-data-permission"
 import { setStatus } from "../core/repositories/titles"
-import { trackTitleWrites } from "../core/repositories/title-changes"
 
 let anilistSyncRunning = false
 let anilistSyncAborted = false
@@ -358,7 +357,7 @@ export async function runAniListSync(): Promise<AniListSyncResult> {
                                     nextLatest,
                                     Math.max(manga.lastReadChapterNumber ?? 0, total)
                                 )
-                                await trackTitleWrites(db.manga, [manga.id], () =>
+                                await trackTitles([manga.id], () =>
                                     db.table("manga").update(manga.id, {
                                         status: "completed",
                                         latestChapterNumber: nextLatest,
@@ -375,7 +374,7 @@ export async function runAniListSync(): Promise<AniListSyncResult> {
                             // A cleared override (null) needs the untyped update path -
                             // exactOptionalPropertyTypes rejects readingStatus: undefined in a
                             // typed Partial<LibraryManga>.
-                            await trackTitleWrites(db.manga, [manga.id], () =>
+                            await trackTitles([manga.id], () =>
                                 db.table("manga").update(manga.id, {
                                     readingStatus: local.readingStatus ?? undefined,
                                     readingStatusUpdatedAt: nowMs,
