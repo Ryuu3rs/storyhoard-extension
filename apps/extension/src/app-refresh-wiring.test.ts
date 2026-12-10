@@ -18,3 +18,25 @@ describe("app live refresh wiring", () => {
         expect(app).toContain('subscribeLiveWhenVisible(["siteSessions"], () => void loadSiteSessions())')
     })
 })
+
+describe("app stats loading", () => {
+    const body = (name: string) => {
+        const start = app.indexOf(`async function ${name}() {`)
+        expect(start).toBeGreaterThan(-1)
+        return app.slice(start, app.indexOf("\n    }\n", start))
+    }
+
+    it("does not request stats on load or refresh, only marks them stale", () => {
+        for (const name of ["load", "refresh"]) {
+            expect(body(name)).not.toContain("stats:get")
+            expect(body(name)).toContain("statsStale = true")
+        }
+    })
+
+    it("requests stats only from the Stats tab, once per stale mark", () => {
+        expect(app.match(/type: "stats:get"/g)).toHaveLength(1)
+        expect(app).toMatch(
+            /if \(activeSection === "Stats" && statsStale\) \{\s*statsStale = false\s*void sendRuntimeMessage<typeof stats>\(\{ type: "stats:get" \}\)/
+        )
+    })
+})
