@@ -21,7 +21,7 @@ describe("app live refresh wiring", () => {
     })
 })
 
-describe("app stats loading", () => {
+describe("app section loading", () => {
     const body = (name: string) => {
         const start = app.indexOf(`async function ${name}() {`)
         expect(start).toBeGreaterThan(-1)
@@ -45,6 +45,16 @@ describe("app stats loading", () => {
         expect(app).toMatch(
             /\{:else if nav\.section === "Stats"\}\s*\{#if StatsSection\}\s*<StatsSection\s+\{statsVersion\}/
         )
+    })
+
+    it("loads the Activity section only once Activity is opened", () => {
+        expect(app).not.toMatch(/^\s*import (?!type )[\w{}, ]+ from "\.\/sections\/ActivitySection\.svelte"/m)
+        expect(app.match(/import\("\.\/sections\/ActivitySection\.svelte"\)/g)).toHaveLength(1)
+        expect(app).toMatch(
+            /if \(nav\.section === "Activity" && !ActivitySection\) \{\s*void import\("\.\/sections\/ActivitySection\.svelte"\)/
+        )
+        expect(app).toMatch(/\{:else if nav\.section === "Activity"\}\s*\{#if ActivitySection\}\s*<ActivitySection\s/)
+        expect(app).not.toContain("history:list")
     })
 
     it("requests stats from the open Stats section, once per stale mark", () => {
