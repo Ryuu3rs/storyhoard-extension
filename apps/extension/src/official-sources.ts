@@ -66,6 +66,16 @@ export function isVerifiedOfficialHost(host: string, sites: readonly OfficialSit
     return officialSiteForHost(host, sites)?.verified === true
 }
 
+// Labels a verified official site, never by name. Uses the baked allowlist - fine for labeling, and
+// avoids pulling the background's merged list into the app.
+export function isOfficialUrl(url: string): boolean {
+    try {
+        return isVerifiedOfficialHost(new URL(url).hostname, OFFICIAL_SITES_DEFAULT)
+    } catch {
+        return false
+    }
+}
+
 // Union by normalized domain. Baked is the floor and is never dropped. A feed entry whose domain
 // matches a baked one stays verified; a feed entry with a new domain is added as unverified (overlay
 // yes, offered as a destination no).
