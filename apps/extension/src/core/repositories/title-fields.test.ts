@@ -1597,6 +1597,12 @@ describe("an update check writes and announces exactly what main's did (applyUpd
     const heldSinceTheRunStarted = (stored: Row, listed: ChapterRecord[], profileListed: boolean, stale: boolean) =>
         !profileListed && stale && stored.latestChapterId !== undefined && stored.latestChapterId === topOf(listed)?.id
 
+    const outsideF1 = ({ result, manga, chapters }: Outcome) => {
+        const { advanced: _advanced, ...rest } = result as { advanced: boolean }
+        const { latestChapterAt: _at, updatedAt: _updated, sourceUrl: _url, ...fields } = manga as Row
+        return { result: rest, manga: fields, chapters }
+    }
+
     async function run(
         apply: typeof database.applyUpdateCheckResult,
         stored: Row,
@@ -1660,6 +1666,22 @@ describe("an update check writes and announces exactly what main's did (applyUpd
                                             at: stored.latestChapterAt,
                                             updatedAt: 1000
                                         })
+                                        // Everything else (chapters written, visit rows folded, the baseline flag,
+                                        // every other field) is still main's.
+                                        const theirs = await run(
+                                            mainApplyUpdateCheckResult,
+                                            stored,
+                                            listed,
+                                            rows,
+                                            profileListed,
+                                            baseline,
+                                            snapshot
+                                        )
+                                        if (JSON.stringify(outsideF1(ours)) !== JSON.stringify(outsideF1(theirs))) {
+                                            mismatches.push(
+                                                `excluded: stored ${s} list ${l} rows ${r} profile ${profileListed} baseline ${baseline}`
+                                            )
+                                        }
                                         continue
                                     }
                                     const ours = await run(
@@ -1938,6 +1960,39 @@ describe("the latest high-water mark", () => {
         await db.manga.put(plain(ID))
         await typeLatest(12)
         expect((await db.manga.get(ID))?.latestHighWater).toBeUndefined()
+    })
+
+    // The control for the lapse test above: main, once its own storage high-water has lapsed, announces the same.
+    it("main's check announces 51, 52 and 53 after the same bogus chapter once its own high-water has lapsed", async () => {
+        await db.manga.put(caughtUp())
+        await db.chapters.bulkPut(upTo(50))
+        const mainCheck = async (listed: ChapterRecord[]) => {
+            const row = (await db.manga.get(ID))!
+            return mainApplyUpdateCheckResult({
+                mangaId: ID,
+                chapters: listed,
+                latest: listed[listed.length - 1],
+                previousLatestChapterId: row.latestChapterId,
+                previousLatestChapterNumber: row.latestChapterNumber
+            })
+        }
+        await mainCheck([...upTo(50), at(1000)])
+        await mainCheck(upTo(50))
+        const announced: boolean[] = []
+        for (const n of [51, 52, 53]) announced.push((await mainCheck(upTo(n))).advanced)
+        expect(announced).toEqual([true, true, true])
+    })
+
+    it("an update check and a typed latest neither set nor move placedAt", async () => {
+        await db.manga.put({ ...caughtUp(), placedAt: 1234 })
+        await db.chapters.bulkPut(upTo(50))
+        await check(upTo(51))
+        await typeLatest(40)
+        expect((await db.manga.get(ID))?.placedAt).toBe(1234)
+        const exported = await database.exportDatabase()
+        const row = exported.data.manga.find(m => m.id === ID) as Record<string, unknown>
+        expect(row).not.toHaveProperty("placedAt")
+        expect(row).not.toHaveProperty("latestHighWater")
     })
 
     it("never leaves the device: not in the account row and not in an export", async () => {
