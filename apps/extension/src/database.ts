@@ -130,6 +130,10 @@ export type LibraryManga = MangaRecord & {
     // auto-add caps (handlers/reader.ts), so titles synced, imported or added by hand never use them up.
     // Local to this device: dropped on every export (file, gist, backup) and import, never in the account sync.
     autoAddedAt?: number
+    // When the user moved this title onto its id: a relink to another site, or a merge into it. A removal of
+    // this id the account holds from before then does not take the title; the push re-adds it. Local to this
+    // device like autoAddedAt.
+    placedAt?: number
 }
 
 export type HistoryEvent = {
@@ -889,8 +893,9 @@ export async function getCachedCovers(mangaIds: readonly string[]): Promise<Map<
     return out
 }
 
-export async function clearLibrary(): Promise<void> {
-    await db.transaction(
+// Returns the ids of the titles it cleared. What the account showed for them goes too.
+export async function clearLibrary(): Promise<string[]> {
+    return db.transaction(
         "rw",
         [
             db.manga,
@@ -900,11 +905,14 @@ export async function clearLibrary(): Promise<void> {
             db.historyEvents,
             db.downloads,
             db.covers,
-            db.pageBookmarks
+            db.pageBookmarks,
+            db.syncShadow
         ],
         async () => {
+            const ids = await db.manga.toCollection().primaryKeys()
             await Promise.all([
                 db.manga.clear(),
+                db.syncShadow.clear(),
                 db.sourceLinks.clear(),
                 db.chapters.clear(),
                 db.progress.clear(),
@@ -913,6 +921,7 @@ export async function clearLibrary(): Promise<void> {
                 db.covers.clear(),
                 db.pageBookmarks.clear()
             ])
+            return ids
         }
     )
 }
@@ -943,6 +952,10 @@ export async function forgetSyncShadow(clientId: string): Promise<void> {
     await db.syncShadow.delete(clientId)
 }
 
+export async function forgetSyncShadows(clientIds: readonly string[]): Promise<void> {
+    await db.syncShadow.bulkDelete([...clientIds])
+}
+
 export async function clearSyncShadows(): Promise<void> {
     await db.syncShadow.clear()
 }
@@ -970,6 +983,27 @@ export async function mergeSyncedManga(
     })
 }
 
+// A push answer for one row: the row and what the account last showed for it are read inside one transaction,
+// because a member's edit can land while the push is on the network. `answer` returns the new shadow and the
+// local patch. Returns whether the row changed.
+export async function applySyncAnswer(
+    mangaId: string,
+    answer: (
+        local: LibraryManga,
+        shadow: SyncShadow | undefined
+    ) => { shadow: SyncShadow; patch: Record<string, unknown> }
+): Promise<boolean> {
+    return db.transaction("rw", db.manga, db.syncShadow, async () => {
+        const local = await db.manga.get(mangaId)
+        if (!local) return false
+        const { shadow, patch } = answer(local, await db.syncShadow.get(mangaId))
+        await db.syncShadow.put(shadow)
+        if (Object.keys(patch).length === 0) return false
+        await db.table("manga").update(mangaId, patch)
+        return true
+    })
+}
+
 // The link a row's own address implies. Without a link a title is never checked for updates.
 function impliedSourceLink(row: LibraryManga): SourceLinkRecord | undefined {
     const url = row.mangaUrl
@@ -985,11 +1019,15 @@ function impliedSourceLink(row: LibraryManga): SourceLinkRecord | undefined {
     }
 }
 
-export async function addSyncedManga(record: LibraryManga): Promise<void> {
-    await db.transaction("rw", db.manga, db.sourceLinks, async () => {
+// A pulled title that is not here. Returns false, writing nothing, when a title with its id was added here
+// since the caller looked: that one is merged with the pulled copy instead of replaced by it.
+export async function addSyncedManga(record: LibraryManga): Promise<boolean> {
+    return db.transaction("rw", db.manga, db.sourceLinks, async () => {
+        if (await db.manga.get(record.id)) return false
         await db.manga.put(record)
         const link = impliedSourceLink(record)
         if (link && !(await db.sourceLinks.get(record.id))) await db.sourceLinks.put(link)
+        return true
     })
 }
 
@@ -1393,7 +1431,7 @@ async function promoteOne(
 export async function mergeMangaRecords(
     primaryId: string,
     loserIds: string[],
-    options: { sameSite?: boolean } = {}
+    options: { sameSite?: boolean; placedAt?: number } = {}
 ): Promise<LibraryManga> {
     return db.transaction(
         "rw",
@@ -1646,6 +1684,7 @@ export async function mergeMangaRecords(
                 }
             }
 
+            if (options.placedAt !== undefined) merged = { ...merged, placedAt: options.placedAt }
             await db.manga.put(merged)
             return merged
         }
@@ -3366,8 +3405,8 @@ export async function exportDatabase(): Promise<LibraryExportEnvelope> {
 }
 
 function withoutLocalOnlyFields<T>(row: T): T {
-    if (!row || typeof row !== "object" || !("autoAddedAt" in row)) return row
-    const { autoAddedAt: _local, ...rest } = row as T & { autoAddedAt?: unknown }
+    if (!row || typeof row !== "object" || !("autoAddedAt" in row || "placedAt" in row)) return row
+    const { autoAddedAt: _added, placedAt: _placed, ...rest } = row as T & { autoAddedAt?: unknown; placedAt?: unknown }
     return rest as T
 }
 
@@ -3477,7 +3516,8 @@ const STRIPPABLE_MANGA_FIELDS = new Set([
     "chapterNumberingUnreliable",
     "listBaselinePending",
     "sourceRestoredAt",
-    "autoAddedAt"
+    "autoAddedAt",
+    "placedAt"
 ])
 
 // sourceUrl is opened and fetched, so anything other than a web URL or the app's own amr:

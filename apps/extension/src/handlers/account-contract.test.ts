@@ -3,6 +3,7 @@ import { execSync } from "node:child_process"
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs"
 import path from "node:path"
 import { fakeBrowser } from "wxt/testing"
+import { storageReturnsCopies } from "../test-support/fake-storage"
 import { beforeEach, describe, expect, it, vi } from "vitest"
 import type { LibraryManga } from "../database"
 import { _resetProtectedStoreForTests, setProtected } from "../protected-store"
@@ -14,6 +15,7 @@ beforeEach(() => _resetProtectedStoreForTests())
 // regenerating them with UPDATE_SYNC_FIXTURES=1.
 
 vi.stubGlobal("browser", fakeBrowser)
+storageReturnsCopies()
 const fetchMock = vi.fn<typeof fetch>()
 vi.stubGlobal("fetch", fetchMock)
 

@@ -2,9 +2,15 @@ import "fake-indexeddb/auto"
 import type { ChapterRecord, MangaRecord, SourceLinkRecord } from "@amr/contracts"
 import { SourceRequestError } from "@amr/source-sdk"
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest"
+import { fakeBrowser } from "wxt/testing"
+import { storageReturnsCopies } from "../test-support/fake-storage"
 import { cacheCover, db, listBackups, updateManga } from "../database"
 import type { LibraryManga } from "../database"
 import { statusOf } from "../reading-status"
+
+// Removing, merging or relinking a title parks its removal for the account, which reads the account profile.
+vi.stubGlobal("browser", fakeBrowser)
+storageReturnsCopies()
 
 vi.mock("../sources", async () => {
     const actual = await vi.importActual<typeof import("../sources")>("../sources")

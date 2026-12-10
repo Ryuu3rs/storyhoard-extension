@@ -1,6 +1,7 @@
 import { normalizeTitle } from "@amr/normalize"
 import {
     addSyncedManga,
+    applySyncAnswer,
     clampTimestamp,
     clearSyncShadows,
     createBackup,
@@ -41,6 +42,7 @@ import {
     isCurrentAccountRun,
     recordTombstone,
     StaleAccountSyncError,
+    withAccountLock,
     startAccountRun,
     toSyncItem,
     updateAccountProfile,
@@ -284,7 +286,8 @@ async function promoteQueued(queued: Map<string, string>): Promise<boolean> {
     return changed
 }
 
-async function createFromRemote(item: SyncItem, values: SyncValues): Promise<boolean> {
+// "present" when a title with this id was added here after the caller looked, so nothing was written.
+async function createFromRemote(item: SyncItem, values: SyncValues): Promise<boolean | "present"> {
     // A title added by its Work id alone has no site: its id says which Work it is, so it is rebuilt
     // from that id whatever source the pulled copy names.
     const rowWorkId = workIdOfRowId(item.clientId)
@@ -323,8 +326,7 @@ async function createFromRemote(item: SyncItem, values: SyncValues): Promise<boo
         diag.warn("account-sync", "skipped a pulled row that fails the library schema", { clientId: item.clientId })
         return false
     }
-    await addSyncedManga(row)
-    return true
+    return (await addSyncedManga(row)) || "present"
 }
 
 // Applies one server row by the three-way rules in sync-merge. Local edits survive, a clear can travel,
@@ -346,25 +348,30 @@ export async function applyRemoteItem(raw: SyncItem): Promise<boolean> {
         return removeSyncedMangaUnlessNewer(item.clientId, item.clientUpdatedAt)
     }
     const values = normalizeRemote(item)
-    const present = await db.manga.get(item.clientId)
+    let present = await db.manga.get(item.clientId)
     if (!present) {
         // A removal still waiting to reach the server must not be undone by the row it is about to delete.
         const parked = (await getTombstones())[item.clientId]
         if (parked !== undefined && parked >= item.clientUpdatedAt) return false
         const followed = await followedSiteOf(item.sourceId)
         const created = await createFromRemote(item, values)
-        // A title read on a site before it was added comes back under its detected id. On a device that has
-        // added the site it is moved, or merged, under that site as the add would have done here.
-        if (created && followed && item.sourceId) {
-            if (pendingPromotions) pendingPromotions.set(item.sourceId, followed)
-            else await promotePulled(item.sourceId, followed)
-        } else if (created) {
-            await saveSyncShadow({
-                ...values,
-                ...(item.sourceId ? { accountSourceId: item.sourceId } : {})
-            } as SyncShadow)
+        if (created !== "present") {
+            // A title read on a site before it was added comes back under its detected id. On a device that has
+            // added the site it is moved, or merged, under that site as the add would have done here.
+            if (created && followed && item.sourceId) {
+                if (pendingPromotions) pendingPromotions.set(item.sourceId, followed)
+                else await promotePulled(item.sourceId, followed)
+            } else if (created) {
+                await saveSyncShadow({
+                    ...values,
+                    ...(item.sourceId ? { accountSourceId: item.sourceId } : {})
+                } as SyncShadow)
+            }
+            return created
         }
-        return created
+        // Added here since the look above: the pulled copy merges into it like into any title already here.
+        present = await db.manga.get(item.clientId)
+        if (!present) return false
     }
     // A copy a run left under its detected id, because it stopped before the move, moves with this one.
     if (pendingPromotions && item.sourceId) {
@@ -424,52 +431,59 @@ export async function applyRemoteItem(raw: SyncItem): Promise<boolean> {
 
 // The server took a row but not all of it. Those fields follow the server exactly, without marking the
 // row as changed, so it doesn't push straight back. A number the server held back can be higher or lower
-// than this device's, so no ratchet applies here.
-async function applyServerFields(raw: SyncItem, fields: readonly string[]): Promise<boolean> {
+// than this device's, so no ratchet applies here. `sentFrom` is the row the push was built from: a field
+// edited here since then keeps the edit, which the account has not seen. The shadow still takes the server's
+// value, so that edit goes out with the next push.
+async function applyServerFields(raw: SyncItem, fields: readonly string[], sentFrom: SyncItem): Promise<boolean> {
     const server = parseSyncItem(raw)
-    const local = server && !server.deleted ? await db.manga.get(server.clientId) : undefined
-    if (!server || !local) return false
+    if (!server || server.deleted) return false
     const values = normalizeRemote(server)
-    const otherSource = !!server.sourceId && server.sourceId !== local?.sourceId
-    const taken: Record<string, unknown> = {}
-    for (const field of fields) {
-        // A chapter count held for another source is not this device's to follow.
-        if (field === "latestChapterNumber" && otherSource) continue
-        if (field in values) taken[field] = values[field as keyof SyncValues]
-    }
-    // The link belongs to the number, so a number the server kept brings the link it keeps for it.
-    if ("lastReadChapterNumber" in taken && "lastReadChapterUrl" in values) {
-        taken["lastReadChapterUrl"] = values.lastReadChapterUrl
-    }
-    // For the same chapter the server keeps an empty link rather than take this device's, which only a newer
-    // read replaces. This device keeps its link, and the shadow records it as sent, so it isn't sent again.
-    if (
-        "lastReadChapterUrl" in taken &&
-        taken["lastReadChapterUrl"] == null &&
-        local.lastReadChapterUrl !== undefined &&
-        values.lastReadChapterNumber === local.lastReadChapterNumber
-    ) {
-        taken["lastReadChapterUrl"] = local.lastReadChapterUrl
-    }
-    // Only the fields taken here follow the server. The rest of the server row may hold another device's
-    // edit made after this run's pull, which the next pull must still bring in, so it stays out of the shadow.
-    const previous = await db.syncShadow.get(server.clientId)
-    const stamps = {
-        clientUpdatedAt: values.clientUpdatedAt,
-        readingStatusUpdatedAt: values.readingStatusUpdatedAt ?? null,
-        progressResetAt: values.progressResetAt ?? null,
-        latestResetAt: values.latestResetAt ?? null
-    }
-    const accountSourceId = server.sourceId ? { accountSourceId: server.sourceId } : {}
-    await saveSyncShadow(
-        (previous
-            ? { ...previous, ...taken, ...stamps, ...accountSourceId }
-            : { ...values, ...accountSourceId }) as SyncShadow
-    )
-    const patch = { ...toLocalPatch(taken as SyncValues), ...serverValues(undefined, server) }
-    if (Object.keys(patch).length === 0) return false
-    await patchSyncedManga(server.clientId, patch)
-    return true
+    return applySyncAnswer(server.clientId, (local, previous) => {
+        const otherSource = !!server.sourceId && server.sourceId !== local.sourceId
+        const taken: Record<string, unknown> = {}
+        for (const field of fields) {
+            // A chapter count held for another source is not this device's to follow.
+            if (field === "latestChapterNumber" && otherSource) continue
+            if (field in values) taken[field] = values[field as keyof SyncValues]
+        }
+        // The link belongs to the number, so a number the server kept brings the link it keeps for it.
+        if ("lastReadChapterNumber" in taken && "lastReadChapterUrl" in values) {
+            taken["lastReadChapterUrl"] = values.lastReadChapterUrl
+        }
+        // For the same chapter the server keeps an empty link rather than take this device's, which only a newer
+        // read replaces. This device keeps its link, and the shadow records the link that was sent, so it isn't
+        // sent again; a link read since then still differs from it and goes next time.
+        if (
+            "lastReadChapterUrl" in taken &&
+            taken["lastReadChapterUrl"] == null &&
+            sentFrom.lastReadChapterUrl != null &&
+            values.lastReadChapterNumber === sentFrom.lastReadChapterNumber
+        ) {
+            taken["lastReadChapterUrl"] = sentFrom.lastReadChapterUrl
+        }
+        // Only the fields taken here follow the server. The rest of the server row may hold another device's
+        // edit made after this run's pull, which the next pull must still bring in, so it stays out of the shadow.
+        const stamps = {
+            clientUpdatedAt: values.clientUpdatedAt,
+            readingStatusUpdatedAt: values.readingStatusUpdatedAt ?? null,
+            progressResetAt: values.progressResetAt ?? null,
+            latestResetAt: values.latestResetAt ?? null
+        }
+        const accountSourceId = server.sourceId ? { accountSourceId: server.sourceId } : {}
+        const shadow = (
+            previous ? { ...previous, ...taken, ...stamps, ...accountSourceId } : { ...values, ...accountSourceId }
+        ) as SyncShadow
+        const mine = toSyncItem(local)
+        const editedSince = (field: string) => !same(mine[field as keyof SyncItem], sentFrom[field as keyof SyncItem])
+        // The read number and its link were edited together or not at all.
+        const readEdited = editedSince("lastReadChapterNumber") || editedSince("lastReadChapterUrl")
+        const followed = Object.fromEntries(
+            Object.entries(taken).filter(([field]) =>
+                field === "lastReadChapterNumber" || field === "lastReadChapterUrl" ? !readEdited : !editedSince(field)
+            )
+        )
+        return { shadow, patch: { ...toLocalPatch(followed as SyncValues), ...serverValues(local, server) } }
+    })
 }
 
 // What the server now holds for a row just sent: its values, without the wire's own flags.
@@ -480,11 +494,14 @@ function withoutFlags(row: SyncItem): SyncValues {
 
 // A restore, import or backup pull rewrites rows without the account seeing it, so the copy of what the
 // account showed no longer tells local edits apart. The next sync pulls everything again and the newer
-// row wins, as on a first sync, instead of every restored value going out as a fresh edit.
-export async function resetSyncBaseline(): Promise<void> {
-    await clearSyncShadows()
-    const profile = await getAccountProfile()
-    if (profile.shadowReady) await updateAccountProfile({ shadowReady: false, pullCursor: undefined })
+// row wins, as on a first sync, instead of every restored value going out as a fresh edit. Taken under the
+// account lock, so a running sync cannot write its older profile back over the request.
+export function resetSyncBaseline(): Promise<void> {
+    return withAccountLock(async () => {
+        await clearSyncShadows()
+        const profile = await getAccountProfile()
+        if (profile.shadowReady) await updateAccountProfile({ shadowReady: false, pullCursor: undefined })
+    })
 }
 
 // A title removed and added again starts over everywhere: a device that never saw the removal still holds
@@ -636,6 +653,8 @@ async function syncOnce(run: AccountRun, token: string): Promise<AccountProfile>
         const pulledTo = cursor
         if (pulledTo) await commit(() => updateAccountProfile({ pullCursor: pulledTo }))
 
+        // Rows the account has not taken in this run. A parked removal of a title moved onto one of them waits, so
+        // the old row stays on the account until the new one is there.
         const refused = new Set<string>()
         // What the server took is recorded batch by batch, so a failure partway costs only the rest.
         const pushBatches = async (items: SyncItem[], onResult: (result: PushResult) => Promise<void>) => {
@@ -650,20 +669,26 @@ async function syncOnce(run: AccountRun, token: string): Promise<AccountProfile>
             }
         }
 
+        // What each row held when its push was built, so an answer does not undo an edit made since.
+        const builtFrom = new Map<string, SyncItem>()
         const pushRows = async (rows: SyncItem[]) => {
             const sent = new Map(rows.map(row => [row.clientId, row]))
+            const sentFrom = (row: SyncItem): SyncItem => ({ ...builtFrom.get(row.clientId), ...row })
             const reAdds: SyncItem[] = []
             await pushBatches(rows, async result => {
                 for (const clientId of result.accepted) {
                     const row = sent.get(clientId)
                     if (!row) continue
+                    refused.delete(clientId)
                     const shadow = await db.syncShadow.get(clientId)
                     const sentSource = typeof row.sourceId === "string" ? { accountSourceId: row.sourceId } : {}
                     await saveSyncShadow({ ...shadow, ...withoutFlags(row), ...sentSource } as SyncShadow)
                 }
                 for (const held of result.adjusted ?? []) {
                     if (!sent.has(held.clientId) || held.server?.clientId !== held.clientId) continue
-                    libraryChanged = (await applyServerFields(held.server, held.fields)) || libraryChanged
+                    const row = sent.get(held.clientId)!
+                    libraryChanged =
+                        (await applyServerFields(held.server, held.fields, sentFrom(row))) || libraryChanged
                 }
                 for (const r of result.rejected) {
                     const row = sent.get(r.clientId)
@@ -671,9 +696,10 @@ async function syncOnce(run: AccountRun, token: string): Promise<AccountProfile>
                     if (r.reason === "deleted") {
                         const local = await db.manga.get(r.clientId)
                         if (!local) continue
-                        // Only a title added here after the removal is a real re-add; a row that a background
-                        // write merely touched goes with the removal.
-                        if (local.addedAt > r.server.clientUpdatedAt) {
+                        // Only a title placed here after the removal is a real re-add: added, or moved onto this
+                        // id by the user. A row that a background write merely touched goes with the removal.
+                        if (Math.max(local.addedAt, local.placedAt ?? 0) > r.server.clientUpdatedAt) {
+                            refused.add(r.clientId)
                             reAdds.push({ ...toSyncItem(await stampFreshStart(local)), deleted: false })
                         } else {
                             await forgetSyncShadow(r.clientId)
@@ -686,7 +712,7 @@ async function syncOnce(run: AccountRun, token: string): Promise<AccountProfile>
                         }
                     } else if (r.reason === "held") {
                         const fields = MERGED_FIELDS.filter(field => field in row)
-                        libraryChanged = (await applyServerFields(r.server, fields)) || libraryChanged
+                        libraryChanged = (await applyServerFields(r.server, fields, sentFrom(row))) || libraryChanged
                     } else {
                         libraryChanged = (await applyRemoteItem(r.server)) || libraryChanged
                     }
@@ -725,6 +751,7 @@ async function syncOnce(run: AccountRun, token: string): Promise<AccountProfile>
         const rows: SyncItem[] = []
         for (const manga of library) {
             const current = toSyncItem(manga)
+            builtFrom.set(manga.id, current)
             const shadow = freshReAdds.has(manga.id) ? undefined : shadows.get(manga.id)
             // Undoing a source change leaves updatedAt alone, so a whole row goes out stamped at the undo.
             const whole = {
@@ -750,29 +777,42 @@ async function syncOnce(run: AccountRun, token: string): Promise<AccountProfile>
         if (reAdds.length > 0) await pushRows(reAdds)
 
         // Rows first, so a moved title's old row stays on the account until its new row is safely there.
-        // A parked removal for a title that is back in the library is out of date, so it is dropped.
-        const tombstones = await getTombstones()
-        const moves = await getTombstoneMoves()
-        const settled: Record<string, number> = {}
-        const outgoing: SyncItem[] = []
-        for (const [clientId, at] of Object.entries(tombstones)) {
-            if (localIds.has(clientId)) settled[clientId] = at
-            else if (!refused.has(moves[clientId] ?? "")) {
-                outgoing.push({
-                    clientId,
-                    title: clientId,
-                    normalizedTitle: clientId,
-                    deleted: true,
-                    clientUpdatedAt: at
-                })
+        // A parked removal for a title that is back in the library is out of date, so it is dropped. The parked
+        // list and the library are read again for this, under the account lock: a title removed while the rows
+        // were pushed is gone and its removal goes out, and a removal parked just before its title's delete is
+        // seen only once the delete is done.
+        const { tombstones, outgoing } = await commit(async () => {
+            const tombstones = await getTombstones()
+            const moves = await getTombstoneMoves()
+            const stillHere = new Set(
+                (await db.manga.bulkGet(Object.keys(tombstones))).flatMap(manga => (manga ? [manga.id] : []))
+            )
+            const outOfDate: Record<string, number> = {}
+            const outgoing: SyncItem[] = []
+            for (const [clientId, at] of Object.entries(tombstones)) {
+                if (localIds.has(clientId) && stillHere.has(clientId)) outOfDate[clientId] = at
+                else if (!refused.has(moves[clientId] ?? "")) {
+                    outgoing.push({
+                        clientId,
+                        title: clientId,
+                        normalizedTitle: clientId,
+                        deleted: true,
+                        clientUpdatedAt: at
+                    })
+                }
             }
-        }
-        const settle = async (clientId: string) => {
-            const at = tombstones[clientId]
-            if (at !== undefined) settled[clientId] = at
-            await forgetSyncShadow(clientId)
-        }
+            if (Object.keys(outOfDate).length > 0) await clearTombstones(outOfDate)
+            return { tombstones, outgoing }
+        })
+        // Each batch's removals are cleared as the account answers it, so a later batch failing does not send
+        // them again.
         await pushBatches(outgoing, async result => {
+            const settled: Record<string, number> = {}
+            const settle = async (clientId: string) => {
+                const at = tombstones[clientId]
+                if (at !== undefined) settled[clientId] = at
+                await forgetSyncShadow(clientId)
+            }
             for (const clientId of result.accepted) await settle(clientId)
             for (const r of result.rejected) {
                 await settle(r.clientId)
@@ -780,8 +820,8 @@ async function syncOnce(run: AccountRun, token: string): Promise<AccountProfile>
                     libraryChanged = (await applyRemoteItem(r.server)) || libraryChanged
                 }
             }
+            if (Object.keys(settled).length > 0) await clearTombstones(settled)
         })
-        if (Object.keys(settled).length > 0) await commit(() => clearTombstones(settled))
 
         const community = await getCommunityProfile()
         const shouldLink =

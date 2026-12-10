@@ -1,8 +1,10 @@
 import "fake-indexeddb/auto"
 import { fakeBrowser } from "wxt/testing"
+import { storageReturnsCopies } from "../test-support/fake-storage"
 import { beforeEach, describe, expect, it, vi } from "vitest"
 
 vi.stubGlobal("browser", fakeBrowser)
+storageReturnsCopies()
 vi.stubGlobal(
     "fetch",
     vi.fn(async () => {
