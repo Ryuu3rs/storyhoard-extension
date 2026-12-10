@@ -3620,9 +3620,11 @@ export async function importDatabase(
             const im = data.manga[i]!
             const ex = existing[i]
             // Default to merge (not overwrite) so read progress is never silently lost
-            // when no explicit resolution is chosen. Merge takes Math.max of the manga
-            // record's own chapter-number fields; the progress table below is merged
-            // separately by updatedAt recency, since it isn't covered by mergeManga.
+            // when no explicit resolution is chosen. Within one source mergeManga keeps the
+            // further chapter position of the two; when the live title moved to another source
+            // since the file (Change source keeps the id), the numbers do not compare and the
+            // live source's position stays. The progress table below is merged separately by
+            // updatedAt recency, since it isn't covered by mergeManga.
             const resolution = ex ? (resolutions[im.id] ?? "merge") : "overwrite"
             if (resolution === "skip") {
                 skippedIds.add(im.id)
@@ -3677,7 +3679,7 @@ export async function importDatabase(
             if (sourceLinksToWrite.length > 0) await db.sourceLinks.bulkPut(sourceLinksToWrite)
             if (chaptersToWrite.length > 0) await db.chapters.bulkPut(chaptersToWrite)
             if (candidateProgress.length > 0) {
-                // Progress isn't covered by mergeManga's Math.max logic. Take the fresher
+                // Progress isn't covered by mergeManga's position rules. Take the fresher
                 // record by updatedAt, but ratchet `completed` one-way: a chapter marked
                 // completed locally must never regress to incomplete from an import (matching
                 // saveProgress's own ratchet), even if the imported record is newer.

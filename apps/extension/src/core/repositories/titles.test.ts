@@ -331,6 +331,22 @@ describe("restoring a backup file over the library (importDatabase)", () => {
         })
     })
 
+    it("a file from before a Change source keeps the live source's lower read: the numbers do not compare", async () => {
+        const after = await restoreOver(
+            title("t", { sourceId: "other", lastReadChapterNumber: 5, lastReadAt: 3000, updatedAt: 3000 }),
+            title("t", { lastReadChapterNumber: 40, lastReadAt: 2000, updatedAt: 2000 })
+        )
+        expect(after).toMatchObject({ sourceId: "other", lastReadChapterNumber: 5, lastReadAt: 3000 })
+    })
+
+    it("a same-source file with a further read raises the live one", async () => {
+        const after = await restoreOver(
+            title("t", { lastReadChapterNumber: 5, lastReadAt: 3000, updatedAt: 3000, notes: "Same" }),
+            title("t", { lastReadChapterNumber: 40, lastReadAt: 2000, updatedAt: 2000, notes: "Same" })
+        )
+        expect({ n: after?.lastReadChapterNumber, notes: after?.notes }).toEqual({ n: 40, notes: "Same" })
+    })
+
     it("a file's note the live title lacks is joined, not dropped", async () => {
         const after = await restoreOver(
             title("t", { notes: "Live note", updatedAt: 2000 }),
