@@ -103,6 +103,7 @@
     // title's cover address the way the app's library does.
     let coverSrcs = $state<Record<string, string>>({})
     const covers = new PopupCovers(getCachedCovers)
+    // Cover addresses that failed to load, by address: the same title can still show a different cover.
     let failedCovers = $state<Set<string>>(new Set())
     let permittedOrigins = $state<readonly string[]>(browser.runtime.getManifest().host_permissions ?? [])
     // Held and dismissed start true so the offer never flashes up before they are read.
@@ -132,10 +133,7 @@
         void loadCurrentPage()
         void detectCurrentPage()
         void sendRuntimeMessage<LibraryManga[]>({ type: "library:list" })
-            .then(list => {
-                library = list
-                void loadCovers()
-            })
+            .then(list => showLibrary(list))
             .catch(() => (library = []))
             .finally(() => (libraryLoaded = true))
         const revokeCovers = () => covers.revokeAll()
@@ -311,18 +309,17 @@
         void browser.storage.local.set({ [FOLLOW_ALL_DISMISSED_KEY]: true }).catch(() => undefined)
     }
 
-    // Covers only for the rows the list renders.
-    async function loadCovers(): Promise<void> {
-        coverSrcs = await covers.load(shown)
+    // Covers are read only for the rows the list renders, and before those rows render, so no row starts on
+    // its cover address and then swaps to the cached copy.
+    async function showLibrary(list: LibraryManga[], reload = false): Promise<void> {
+        const rows = visibleRows(popupOverview(list), showAll)
+        coverSrcs = reload ? await covers.reload(rows) : await covers.load(rows)
+        library = list
     }
 
-    async function reloadCovers(): Promise<void> {
-        coverSrcs = await covers.reload(shown)
-    }
-
-    function showAllRows(): void {
+    async function showAllRows(): Promise<void> {
+        coverSrcs = await covers.load(overview)
         showAll = true
-        void loadCovers()
     }
 
     const overview = $derived(popupOverview(library))
@@ -405,8 +402,8 @@
                   ? "Added to your library. This chapter is marked read."
                   : "Already in your library. This chapter is marked read."
             if (result.created) {
-                library = await sendRuntimeMessage<LibraryManga[]>({ type: "library:list" }).catch(() => library)
-                void reloadCovers()
+                const list = await sendRuntimeMessage<LibraryManga[]>({ type: "library:list" }).catch(() => undefined)
+                if (list) void showLibrary(list, true)
             }
         } catch (cause) {
             message = cause instanceof Error ? cause.message : "This title could not be added."
@@ -520,20 +517,21 @@
             {#each shown as m (m.id)}
                 {@const unread = hasNewerChapters(m)}
                 {@const count = newCount(m)}
+                {@const cover = coverSrc(m)}
                 <li>
                     <button
                         type="button"
                         class="row"
                         class:opening={opening === m.id}
                         onclick={() => void openTitle(m)}>
-                        {#if coverSrc(m) && !failedCovers.has(m.id)}
+                        {#if cover && !failedCovers.has(cover)}
                             <img
                                 class="cover"
-                                crossorigin={libraryCoverMode(coverSrc(m), permittedOrigins)}
-                                src={coverSrc(m)}
+                                crossorigin={libraryCoverMode(cover, permittedOrigins)}
+                                src={cover}
                                 alt=""
                                 loading="lazy"
-                                onerror={() => (failedCovers = new Set(failedCovers).add(m.id))} />
+                                onerror={() => (failedCovers = new Set(failedCovers).add(cover))} />
                         {:else}
                             <span class="cover placeholder">{m.title.slice(0, 1)}</span>
                         {/if}

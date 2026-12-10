@@ -100,12 +100,32 @@ describe("popup covers", () => {
         expect(await h.covers.load([row("a")])).toEqual({})
     })
 
+    const popup = () => readFileSync(fileURLToPath(new URL("../entrypoints/popup/App.svelte", import.meta.url)), "utf8")
+
     it("is what the popup uses, over the rendered rows, revoked on reload and unload", () => {
-        const popup = readFileSync(fileURLToPath(new URL("../entrypoints/popup/App.svelte", import.meta.url)), "utf8")
-        expect(popup).toContain("new PopupCovers(getCachedCovers)")
-        expect(popup).not.toContain("URL.createObjectURL")
-        expect(popup).not.toMatch(/covers\.(load|reload)\(library\)/)
-        expect(popup).toContain("covers.reload(")
-        expect(popup).toMatch(/addEventListener\("pagehide", revokeCovers\)/)
+        const source = popup()
+        expect(source).toContain("new PopupCovers(getCachedCovers)")
+        expect(source).not.toContain("URL.createObjectURL")
+        expect(source).not.toMatch(/covers\.(load|reload)\(library\)/)
+        expect(source).toContain("covers.reload(")
+        expect(source).toMatch(/addEventListener\("pagehide", revokeCovers\)/)
+    })
+
+    it("reads the cached covers before the rows they belong to render", () => {
+        const source = popup()
+        const assignments = source.match(/(?<!let )\blibrary = (\w+|\[\])/g) ?? []
+        expect(assignments).toEqual(["library = []", "library = list"])
+        expect(source).toMatch(
+            /coverSrcs = reload \? await covers\.reload\(rows\) : await covers\.load\(rows\)\s*library = list/
+        )
+        expect(source).toMatch(/coverSrcs = await covers\.load\(overview\)\s*showAll = true/)
+        expect(source.match(/showAll = true/g)).toHaveLength(1)
+    })
+
+    it("remembers a failed cover by its address, not by the title", () => {
+        const source = popup()
+        expect(source).toContain("{#if cover && !failedCovers.has(cover)}")
+        expect(source).toContain("onerror={() => (failedCovers = new Set(failedCovers).add(cover))}")
+        expect(source).not.toMatch(/failedCovers\)?\.(has|add)\(m\.id\)/)
     })
 })

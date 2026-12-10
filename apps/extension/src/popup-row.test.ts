@@ -77,7 +77,7 @@ describe("popup overview", () => {
         expect(source).toContain("{#each shown as m (m.id)}")
         expect(source).not.toContain("{#each overview as")
         expect(source).toContain("const unreadCount = $derived(overview.filter(hasNewerChapters).length)")
-        expect(source).toContain("covers.load(shown)")
+        expect(source).toContain("const rows = visibleRows(popupOverview(list), showAll)")
         expect(source).toMatch(
             /\{#if shown\.length < overview\.length\}\s*<button type="button"[^>]*onclick=\{showAllRows\}>Show all \{overview\.length\}<\/button>/
         )
