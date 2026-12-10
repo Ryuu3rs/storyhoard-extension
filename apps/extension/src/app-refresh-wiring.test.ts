@@ -6,6 +6,7 @@ import { describe, expect, it } from "vitest"
 const read = (path: string) => readFileSync(fileURLToPath(new URL(path, import.meta.url)), "utf8")
 const app = read("../entrypoints/app/App.svelte")
 const statsSection = read("../entrypoints/app/sections/StatsSection.svelte")
+const settingsSection = read("../entrypoints/app/sections/SettingsSection.svelte")
 
 describe("app live refresh wiring", () => {
     it("refreshes the library only while the tab is visible, plus once on every return to it", () => {
@@ -55,6 +56,17 @@ describe("app section loading", () => {
         )
         expect(app).toMatch(/\{:else if nav\.section === "Activity"\}\s*\{#if ActivitySection\}\s*<ActivitySection\s/)
         expect(app).not.toContain("history:list")
+    })
+
+    it("loads the Settings section only once Settings is opened, and it saves through the settings store", () => {
+        expect(app).not.toMatch(/^\s*import (?!type )[\w{}, ]+ from "\.\/sections\/SettingsSection\.svelte"/m)
+        expect(app.match(/import\("\.\/sections\/SettingsSection\.svelte"\)/g)).toHaveLength(1)
+        expect(app).toMatch(
+            /if \(nav\.section === "Settings" && !SettingsSection\) \{\s*void import\("\.\/sections\/SettingsSection\.svelte"\)/
+        )
+        expect(app).toMatch(/\{:else if SettingsSection\}\s*<SettingsSection\s/)
+        expect(settingsSection).not.toContain("settings:update")
+        expect(settingsSection).toContain("settingsStore.update(patch)")
     })
 
     it("requests stats from the open Stats section, once per stale mark", () => {
