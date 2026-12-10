@@ -189,3 +189,101 @@ describe("subscribeLive", () => {
         expect(cb).not.toHaveBeenCalled()
     })
 })
+
+describe("subscribeLiveWhenVisible", () => {
+    function installDocumentStub(visibilityState: "visible" | "hidden") {
+        const page = new EventTarget() as EventTarget & { visibilityState: string }
+        page.visibilityState = visibilityState
+        vi.stubGlobal("document", page)
+        return {
+            show() {
+                page.visibilityState = "visible"
+                page.dispatchEvent(new Event("visibilitychange"))
+            },
+            hide() {
+                page.visibilityState = "hidden"
+                page.dispatchEvent(new Event("visibilitychange"))
+            }
+        }
+    }
+    const emitLibrary = (seq: number) =>
+        onChanged.emit({ liveEvent: { newValue: { seq, at: Date.now(), scopes: ["library"] } } }, "session")
+
+    afterEach(() => {
+        vi.unstubAllGlobals()
+    })
+
+    it("does not refresh a hidden tab, and refreshes exactly once when it is shown", async () => {
+        const page = installDocumentStub("hidden")
+        const { subscribeLiveWhenVisible } = await import("./live")
+        const cb = vi.fn()
+        subscribeLiveWhenVisible(["library"], cb)
+
+        for (let seq = 1; seq <= 5; seq++) {
+            emitLibrary(seq)
+            await vi.advanceTimersByTimeAsync(300)
+        }
+        expect(cb).not.toHaveBeenCalled()
+
+        page.show()
+        expect(cb).toHaveBeenCalledTimes(1)
+        await vi.advanceTimersByTimeAsync(300)
+        expect(cb).toHaveBeenCalledTimes(1)
+    })
+
+    it("does not refresh on show when nothing happened while hidden", async () => {
+        const page = installDocumentStub("visible")
+        const { subscribeLiveWhenVisible } = await import("./live")
+        const cb = vi.fn()
+        subscribeLiveWhenVisible(["library"], cb)
+
+        page.hide()
+        page.show()
+        expect(cb).not.toHaveBeenCalled()
+    })
+
+    it("with everyShow, refreshes once per show whether or not events were missed", async () => {
+        const page = installDocumentStub("visible")
+        const { subscribeLiveWhenVisible } = await import("./live")
+        const cb = vi.fn()
+        subscribeLiveWhenVisible(["library"], cb, { everyShow: true })
+
+        page.hide()
+        page.show()
+        expect(cb).toHaveBeenCalledTimes(1)
+
+        page.hide()
+        emitLibrary(1)
+        await vi.advanceTimersByTimeAsync(300)
+        emitLibrary(2)
+        await vi.advanceTimersByTimeAsync(300)
+        page.show()
+        expect(cb).toHaveBeenCalledTimes(2)
+    })
+
+    it("refreshes a visible tab on each event as before", async () => {
+        installDocumentStub("visible")
+        const { subscribeLiveWhenVisible } = await import("./live")
+        const cb = vi.fn()
+        subscribeLiveWhenVisible(["library"], cb)
+
+        emitLibrary(1)
+        await vi.advanceTimersByTimeAsync(300)
+        emitLibrary(2)
+        await vi.advanceTimersByTimeAsync(300)
+        expect(cb).toHaveBeenCalledTimes(2)
+    })
+
+    it("stops listening after unsubscribe", async () => {
+        const page = installDocumentStub("hidden")
+        const { subscribeLiveWhenVisible } = await import("./live")
+        const cb = vi.fn()
+        const unsubscribe = subscribeLiveWhenVisible(["library"], cb, { everyShow: true })
+        emitLibrary(1)
+        await vi.advanceTimersByTimeAsync(300)
+        unsubscribe()
+
+        page.show()
+        expect(cb).not.toHaveBeenCalled()
+    })
+})

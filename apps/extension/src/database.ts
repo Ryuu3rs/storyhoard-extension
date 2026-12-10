@@ -4023,19 +4023,22 @@ export async function seedDatabase(seedEntries: readonly SampleEntry[]): Promise
 }
 
 export async function getLocalStats() {
-    const [manga, progress, history, downloadedChapters, chapters] = await Promise.all([
+    // Only completed reads count anywhere below, so history is read through its type index and only the
+    // chapters a completed progress row points at are fetched.
+    const [manga, progress, history, downloadedChapters] = await Promise.all([
         db.manga.toArray(),
         db.progress.toArray(),
-        db.historyEvents.orderBy("occurredAt").toArray(),
-        db.downloads.count(),
-        db.chapters.toArray()
+        db.historyEvents.where("type").equals("completed").toArray(),
+        db.downloads.count()
     ])
+    const completedChapterIds = [...new Set(progress.filter(item => item.completed).map(item => item.chapterId))]
+    const chapters = await db.chapters.bulkGet(completedChapterIds)
     const mangaCount = manga.length
     // Count DISTINCT completed chapters, not raw progress rows: a leftover placeholder row
     // or a duplicate library entry (both from the Asura slug-rotation class) otherwise
     // inflates the total. Key by (mangaId, chapter number) when the number is known, else the
     // chapter URL, so the same logical chapter counts once across ext-rows and re-slugs.
-    const chapterById = new Map(chapters.map(c => [c.id, c]))
+    const chapterById = new Map(completedChapterIds.map((id, i) => [id, chapters[i]]))
     const completedKeys = new Set<string>()
     for (const item of progress) {
         if (!item.completed) continue
