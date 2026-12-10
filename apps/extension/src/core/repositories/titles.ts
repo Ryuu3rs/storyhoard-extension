@@ -182,13 +182,16 @@ export function setStatus(status: LibraryManga["readingStatus"], at: number): Pa
 
 export type ReadChapter = { chapterId: string; number: number | undefined; url: string | undefined; at: number }
 
-// A chapter was read. The read position only moves forward: an earlier chapter leaves it, and the status,
-// as they are. Otherwise number, link, id and time move together, and reading clears a paused or dropped
-// status, stamped with the time of the read.
+// A chapter was read. The read position only moves forward: an earlier chapter leaves it as it is; otherwise
+// number, link, id and time move together. Any read, an earlier chapter too, clears a paused or dropped status,
+// stamped with the time of the read, unless the status was set after the read (a late progress report), so the
+// status clock never goes back.
 export function recordRead(current: LibraryManga, read: ReadChapter): Partial<LibraryManga> {
     const stored = current.lastReadChapterNumber
     const advances = stored === undefined || (read.number !== undefined && read.number >= stored)
-    const clears = current.readingStatus === "paused" || current.readingStatus === "dropped"
+    const clears =
+        (current.readingStatus === "paused" || current.readingStatus === "dropped") &&
+        read.at >= (current.readingStatusUpdatedAt ?? 0)
     return {
         ...(advances
             ? {

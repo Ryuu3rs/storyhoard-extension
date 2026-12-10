@@ -798,3 +798,71 @@ describe("a status from an import (mergeImportedManga)", () => {
         expect((await db.manga.get(ID))!.readingStatus).toBe("dropped")
     })
 })
+
+describe("typing a chapter number by hand (library:numbers)", () => {
+    const ID = `demo:manga:${SLUG}`
+    const numbers = (extra: Record<string, unknown>) =>
+        libraryHandlers["library:numbers"]!({ type: "library:numbers", mangaId: ID, ...extra } as never, ctx)
+
+    it("a read advanced by hand that clears a pause stamps the clear", async () => {
+        await db.manga.put(
+            plain(ID, {
+                lastReadChapterNumber: 9,
+                readingStatus: "paused",
+                readingStatusUpdatedAt: 700,
+                lastReadAt: 900
+            })
+        )
+        await numbers({ lastReadChapterNumber: 12 })
+        const after = (await db.manga.get(ID))!
+        expect(after.readingStatus).toBeUndefined()
+        expect(after.readingStatusUpdatedAt).toBeGreaterThan(700)
+    })
+
+    it("a typed read number takes its chapter id and drops the old chapter's link", async () => {
+        await db.manga.put(
+            plain(ID, {
+                lastReadChapterNumber: 9,
+                lastReadChapterId: `${ID}:chapter:9`,
+                lastReadChapterUrl: `${HOST}/series/${SLUG}/chapter-9`,
+                lastReadAt: 900
+            })
+        )
+        await db.chapters.bulkPut([chapter(ID, "demo", 9), chapter(ID, "demo", 12)])
+        await numbers({ lastReadChapterNumber: 12 })
+        const after = (await db.manga.get(ID))!
+        expect(after.lastReadChapterNumber).toBe(12)
+        expect(after.lastReadChapterId).toBe(`${ID}:chapter:12`)
+        expect(after.lastReadChapterUrl).not.toBe(`${HOST}/series/${SLUG}/chapter-9`)
+    })
+
+    it("blanking the read number drops its link, so a later unnumbered read cannot resume at the old chapter", async () => {
+        await db.manga.put(
+            plain(ID, {
+                lastReadChapterNumber: 9,
+                lastReadChapterId: `${ID}:chapter:9`,
+                lastReadChapterUrl: `${HOST}/series/${SLUG}/chapter-9`,
+                lastReadAt: 900
+            })
+        )
+        await numbers({ lastReadChapterNumber: null })
+        const blanked = (await db.manga.get(ID))!
+        const special = { ...chapter(ID, "demo", 0), id: `${ID}:chapter:special`, sortKey: Number.POSITIVE_INFINITY }
+        await db.chapters.put(special)
+        await database.saveProgress({
+            mangaId: ID,
+            chapterId: special.id,
+            pageIndex: 0,
+            pageCount: 1,
+            completed: true,
+            updatedAt: 2000
+        })
+        const after = (await db.manga.get(ID))!
+        expect({
+            blankedNumber: blanked.lastReadChapterNumber ?? null,
+            blankedUrl: blanked.lastReadChapterUrl ?? null,
+            afterId: after.lastReadChapterId ?? null,
+            afterUrl: after.lastReadChapterUrl ?? null
+        }).toEqual({ blankedNumber: null, blankedUrl: null, afterId: special.id, afterUrl: null })
+    })
+})

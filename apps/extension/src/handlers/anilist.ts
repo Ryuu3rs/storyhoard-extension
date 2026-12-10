@@ -25,6 +25,7 @@ import { configureAniListAlarm } from "../background/alarms"
 import { publishLive } from "../live"
 import type { HandlerMap } from "../background/handler-types"
 import { SyncDataPermissionError, syncDataAllowed } from "../sync-data-permission"
+import { setStatus } from "../core/repositories/titles"
 
 let anilistSyncRunning = false
 let anilistSyncAborted = false
@@ -255,7 +256,7 @@ export async function runAniListSync(): Promise<AniListSyncResult> {
                 !neverRead(manga) &&
                 manga.readingStatus !== "dropped"
             ) {
-                await updateManga(manga.id, { readingStatus: "dropped" } as Partial<LibraryManga>)
+                await updateManga(manga.id, setStatus("dropped", Date.now()))
                 continue
             }
 

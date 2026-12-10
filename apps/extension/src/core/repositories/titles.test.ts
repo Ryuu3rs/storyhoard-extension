@@ -8,7 +8,7 @@ vi.stubGlobal("browser", fakeBrowser)
 
 const database = await import("../../database")
 const { db, rekeyManga, mergeMangaRecords, saveResolvedChapter } = database
-const { mergeTitleRows } = await import("./titles")
+const { mergeTitleRows, recordRead } = await import("./titles")
 
 const HOST = "https://reader.example.invalid"
 
@@ -167,5 +167,24 @@ describe("mergeTitleRows: the status group", () => {
             title("t", { readingStatus: "dropped", readingStatusUpdatedAt: 3000 })
         )
         expect(after?.readingStatus).toBeUndefined()
+    })
+})
+
+describe("recordRead", () => {
+    it("does not clear a status set after the read, so its clock never goes back", () => {
+        const current = title("t", {
+            lastReadChapterNumber: 9,
+            lastReadAt: 900,
+            readingStatus: "paused",
+            readingStatusUpdatedAt: 5000
+        })
+        const patch = recordRead(current, { chapterId: "c3", number: 3, url: undefined, at: 4000 })
+        expect(patch).not.toHaveProperty("readingStatus")
+        expect(patch).not.toHaveProperty("readingStatusUpdatedAt")
+    })
+
+    it("re-reading an earlier chapter keeps the position and its time", () => {
+        const current = title("t", { lastReadChapterNumber: 9, lastReadChapterId: "c9", lastReadAt: 900 })
+        expect(recordRead(current, { chapterId: "c3", number: 3, url: "u3", at: 4000 })).toEqual({})
     })
 })

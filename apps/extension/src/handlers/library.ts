@@ -60,7 +60,7 @@ import { isPlaceholderCoverUrl, placeholderBlobIds, placeholderCoverIds } from "
 import { isStillSample } from "../sample-rows"
 import { WORK_SOURCE_ID, isWorkId, workRowId, workRowUrl } from "../work-identity"
 import { isChapterLink } from "../chapter-link"
-import { relinkTitle } from "../core/repositories/titles"
+import { relinkTitle, setStatus } from "../core/repositories/titles"
 
 const COVER_BACKFILL_BATCH = 20
 
@@ -1195,7 +1195,7 @@ export const libraryHandlers: HandlerMap = {
         if (advancingRead) {
             patch["lastReadAt"] = now
             if (before?.readingStatus === "paused" || before?.readingStatus === "dropped") {
-                patch["readingStatus"] = undefined
+                Object.assign(patch, setStatus(undefined, now))
             }
         } else if (request.lastReadChapterNumber === null) {
             // Blanking means not started, so the read position's time goes too.
