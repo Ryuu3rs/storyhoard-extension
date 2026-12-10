@@ -2,7 +2,7 @@ import type { ChapterRecord, MangaRecord, SourceLinkRecord } from "@amr/contract
 import { SourceError, UNNUMBERED_SORT_KEY, latestNumberedChapter } from "@amr/source-sdk"
 import { sourceRegistry } from "@amr/sources"
 import { normalizeTitle } from "@amr/normalize"
-import { SITE_BASE, recordTombstone, recordTombstones } from "../account"
+import { SITE_BASE, removeEverywhere } from "../account"
 import { findWeebCover } from "../catalog-search"
 import { sanitizePageText, sanitizeTextList } from "../page-text"
 import { backfillMangaGenres } from "./updates-sources"
@@ -68,12 +68,22 @@ const COVER_BACKFILL_BATCH = 20
 // hits 0).
 const coverBackfillAttempted = new Set<string>()
 
-// Titles gone from the library here go from the account too, or a full pull brings them back. `replacedBy`
-// names the title they were folded into, which must reach the account first.
-async function removedFromAccount(ids: readonly string[], replacedBy?: string): Promise<void> {
-    if (ids.length === 0) return
-    await recordTombstones(ids, replacedBy)
-    await forgetSyncShadows(ids)
+// Titles leaving the library here leave the account too, or a full pull brings them back (see
+// removeEverywhere). `replacedBy` names the title they were folded into, which must reach the account first.
+function removeFromLibraryAndAccount<T>(
+    ids: () => Promise<readonly string[]>,
+    replacedBy: string | undefined,
+    remove: () => Promise<{ removed: readonly string[]; value: T }>
+): Promise<T> {
+    return removeEverywhere(ids, replacedBy, async () => {
+        const outcome = await remove()
+        await forgetSyncShadows(outcome.removed)
+        return outcome
+    })
+}
+
+async function presentIds(ids: readonly string[]): Promise<string[]> {
+    return (await db.manga.bulkGet([...ids])).flatMap(row => (row ? [row.id] : []))
 }
 
 // --- library:cleanup:scan / library:cleanup:apply -------------------------------
@@ -661,11 +671,16 @@ export const libraryHandlers: HandlerMap = {
         // Capture the AniList id before the record is gone, then mirror the removal to
         // AniList (no-op unless membership sync is on). Fire-and-forget so a slow/failed
         // AniList call never blocks or fails the local removal.
-        const existing = await db.manga.get(request.mangaId)
-        await removeManga(request.mangaId)
+        const existing = await removeFromLibraryAndAccount(
+            () => presentIds([request.mangaId]),
+            undefined,
+            async () => {
+                const row = await db.manga.get(request.mangaId)
+                await removeManga(request.mangaId)
+                return { removed: row ? [row.id] : [], value: row }
+            }
+        )
         void removeFromAniList(existing?.anilistId)
-        // Parked until the next account sync pushes it as a tombstone (no-op when unlinked).
-        void recordTombstone(request.mangaId)
         return null
     },
 
@@ -675,7 +690,11 @@ export const libraryHandlers: HandlerMap = {
         // library clear is undoable via data:backup:restore like any other
         // destructive path.
         await createBackup("pre-clear")
-        await removedFromAccount(await clearLibrary())
+        await removeFromLibraryAndAccount(
+            async () => db.manga.toCollection().primaryKeys(),
+            undefined,
+            async () => ({ removed: await clearLibrary(), value: null })
+        )
         return null
     },
 
@@ -741,10 +760,15 @@ export const libraryHandlers: HandlerMap = {
         // first (like library:clear / cleanup:apply) so a wrong merge is recoverable from Data.
         await createBackup("pre-merge")
         const losers = request.loserIds.filter(id => id !== request.primaryId)
-        const present = (await db.manga.bulkGet(losers)).flatMap(row => (row ? [row.id] : []))
-        const merged = await mergeMangaRecords(request.primaryId, request.loserIds)
-        await removedFromAccount(present, request.primaryId)
-        return merged
+        return removeFromLibraryAndAccount(
+            () => presentIds(losers),
+            request.primaryId,
+            async () => {
+                const present = await presentIds(losers)
+                const merged = await mergeMangaRecords(request.primaryId, request.loserIds)
+                return { removed: present, value: merged }
+            }
+        )
     },
 
     // Read-only: no db.manga/db.chapters/etc writes, only reads plus network GETs for
@@ -1023,60 +1047,68 @@ export const libraryHandlers: HandlerMap = {
                     // undone by saveResolvedChapter's unconditional put or by the merge.
                     // saveResolvedChapter and applyCleanupGroup are both pure-IDB, safe to
                     // run inside a Dexie transaction.
-                    const applied = await db.transaction(
-                        "rw",
-                        [
-                            db.manga,
-                            db.sourceLinks,
-                            db.chapters,
-                            db.progress,
-                            db.historyEvents,
-                            db.downloads,
-                            db.pageBookmarks,
-                            db.covers
-                        ],
+                    const applyGroup = () =>
+                        db.transaction(
+                            "rw",
+                            [
+                                db.manga,
+                                db.sourceLinks,
+                                db.chapters,
+                                db.progress,
+                                db.historyEvents,
+                                db.downloads,
+                                db.pageBookmarks,
+                                db.covers
+                            ],
+                            async () => {
+                                const canonicalExists = (await db.manga.get(group.canonicalId)) !== undefined
+                                // The canonical existed when this group's resolution started but
+                                // is gone now - a concurrent library:remove raced the network
+                                // phase above. Respect it; don't resurrect the record
+                                // saveResolvedChapter would otherwise unconditionally recreate.
+                                if (existedAtStart && !canonicalExists) return null
+                                // Re-check losers inside the transaction too - a concurrent
+                                // removal during the network phase above must stick.
+                                const liveLoserIds: string[] = []
+                                for (const id of verifiedLoserIds) {
+                                    if (await db.manga.get(id)) liveLoserIds.push(id)
+                                }
+                                // Nothing left of this group at all - creating the canonical now
+                                // would resurrect a removal rather than legitimately create a new
+                                // record from scratch.
+                                if (!canonicalExists && liveLoserIds.length === 0) return null
+                                await saveResolvedChapter({
+                                    manga: mangaRecord,
+                                    chapter: representativeChapter,
+                                    sourceLink: {
+                                        mangaId: group.canonicalId,
+                                        sourceId: group.sourceId,
+                                        sourceMangaId,
+                                        url: mangaUrl,
+                                        title,
+                                        addedAt: now,
+                                        updatedAt: now
+                                    },
+                                    chapters: canonicalChapters
+                                })
+                                if (liveLoserIds.length > 0) {
+                                    await applyCleanupGroup(group.canonicalId, liveLoserIds, canonicalChapters)
+                                }
+                                return { mergedIds: liveLoserIds, existedBefore: canonicalExists }
+                            }
+                        )
+                    const applied = await removeFromLibraryAndAccount(
+                        () => presentIds(verifiedLoserIds),
+                        group.canonicalId,
                         async () => {
-                            const canonicalExists = (await db.manga.get(group.canonicalId)) !== undefined
-                            // The canonical existed when this group's resolution started but
-                            // is gone now - a concurrent library:remove raced the network
-                            // phase above. Respect it; don't resurrect the record
-                            // saveResolvedChapter would otherwise unconditionally recreate.
-                            if (existedAtStart && !canonicalExists) return null
-                            // Re-check losers inside the transaction too - a concurrent
-                            // removal during the network phase above must stick.
-                            const liveLoserIds: string[] = []
-                            for (const id of verifiedLoserIds) {
-                                if (await db.manga.get(id)) liveLoserIds.push(id)
-                            }
-                            // Nothing left of this group at all - creating the canonical now
-                            // would resurrect a removal rather than legitimately create a new
-                            // record from scratch.
-                            if (!canonicalExists && liveLoserIds.length === 0) return null
-                            await saveResolvedChapter({
-                                manga: mangaRecord,
-                                chapter: representativeChapter,
-                                sourceLink: {
-                                    mangaId: group.canonicalId,
-                                    sourceId: group.sourceId,
-                                    sourceMangaId,
-                                    url: mangaUrl,
-                                    title,
-                                    addedAt: now,
-                                    updatedAt: now
-                                },
-                                chapters: canonicalChapters
-                            })
-                            if (liveLoserIds.length > 0) {
-                                await applyCleanupGroup(group.canonicalId, liveLoserIds, canonicalChapters)
-                            }
-                            return { mergedIds: liveLoserIds, existedBefore: canonicalExists }
+                            const value = await applyGroup()
+                            return { removed: value?.mergedIds ?? [], value }
                         }
                     )
                     if (applied === null) {
                         skippedStale += 1
                         continue
                     }
-                    await removedFromAccount(applied.mergedIds, group.canonicalId)
                     merged += applied.mergedIds.length
                     groupsApplied += 1
                     if (applied.existedBefore) enriched += 1
@@ -1237,8 +1269,15 @@ export const libraryHandlers: HandlerMap = {
             addedAt: now,
             updatedAt: now
         }
-        await relinkMangaWithChapter(request.mangaId, next, newSourceLink, resolved.chapter)
-        if (newId !== request.mangaId) await removedFromAccount([request.mangaId], newId)
+        const moved = newId !== request.mangaId ? [request.mangaId] : []
+        await removeFromLibraryAndAccount(
+            async () => moved,
+            newId,
+            async () => {
+                await relinkMangaWithChapter(request.mangaId, next, newSourceLink, resolved.chapter)
+                return { removed: moved, value: null }
+            }
+        )
         // Fire-and-forget: populate the chapter list for the new source
         const relinkSource = findSource(new URL(request.url))
         scheduleChapterListRefresh(relinkSource, resolved.manga.sourceMangaId, resolved.manga.url, newId)

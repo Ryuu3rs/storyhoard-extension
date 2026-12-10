@@ -170,30 +170,83 @@ function withTombstoneLock<T>(fn: () => Promise<T>): Promise<T> {
 
 // `replacedBy` names the row that took over when a title moved address: its old row must not be
 // deleted from the account until the server has taken the new one.
-export function recordTombstone(mangaId: string, replacedBy?: string, at = Date.now()): Promise<void> {
-    return recordTombstones([mangaId], replacedBy, at)
+export async function recordTombstone(mangaId: string, replacedBy?: string, at = Date.now()): Promise<void> {
+    await recordTombstones([mangaId], replacedBy, at)
 }
 
+type TakeBack = (mangaIds: readonly string[]) => Promise<void>
+
+// Answers a function that takes back the removals parked here for the given ids, as long as no later removal
+// replaced them, and puts back what was parked for them before.
 export async function recordTombstones(
     mangaIds: readonly string[],
     replacedBy?: string,
     at = Date.now()
-): Promise<void> {
-    if (mangaIds.length === 0) return
+): Promise<TakeBack> {
+    const nothing: TakeBack = async () => {}
+    if (mangaIds.length === 0) return nothing
     const profile = await getAccountProfile()
     if (!profile.token) {
         const stored = await browser.storage.local.get(LAST_ACCOUNT_KEY)
-        if (!stored[LAST_ACCOUNT_KEY]) return
+        if (!stored[LAST_ACCOUNT_KEY]) return nothing
     }
+    const before = new Map<string, { at: number | undefined; move: string | undefined }>()
     await withTombstoneLock(async () => {
         const list = await getTombstones()
         const moves = await getTombstoneMoves()
         for (const mangaId of mangaIds) {
+            if (!before.has(mangaId)) before.set(mangaId, { at: list[mangaId], move: moves[mangaId] })
             list[mangaId] = at
             if (replacedBy) moves[mangaId] = replacedBy
             else delete moves[mangaId]
         }
         await browser.storage.local.set({ [TOMBSTONES_KEY]: list, [TOMBSTONE_MOVES_KEY]: moves })
+    })
+    return ids =>
+        withTombstoneLock(async () => {
+            const list = await getTombstones()
+            const moves = await getTombstoneMoves()
+            let changed = false
+            for (const mangaId of ids) {
+                const previous = before.get(mangaId)
+                if (!previous || list[mangaId] !== at) continue
+                if (previous.at === undefined) delete list[mangaId]
+                else list[mangaId] = previous.at
+                if (previous.move === undefined) delete moves[mangaId]
+                else moves[mangaId] = previous.move
+                changed = true
+            }
+            if (changed) await browser.storage.local.set({ [TOMBSTONES_KEY]: list, [TOMBSTONE_MOVES_KEY]: moves })
+        })
+}
+
+// A title leaving the library here must leave the account too. Its removal is parked before the local delete,
+// and both run under the account lock, so a sync never applies a pulled row or settles the parked removals
+// between them. A removal that cannot be parked stops the delete, and a delete that fails takes its removals
+// back. `remove` answers the ids it removed: a parked id it left alone is taken back, and one it removed that
+// was not parked is parked after it. Like a sync write, neither callback may wait on the network.
+export function removeEverywhere<T>(
+    ids: () => Promise<readonly string[]>,
+    replacedBy: string | undefined,
+    remove: () => Promise<{ removed: readonly string[]; value: T }>
+): Promise<T> {
+    return withAccountLock(async () => {
+        const parked = await ids()
+        const takeBack = await recordTombstones(parked, replacedBy)
+        let outcome: { removed: readonly string[]; value: T }
+        try {
+            outcome = await remove()
+        } catch (error) {
+            await takeBack(parked).catch(() => undefined)
+            throw error
+        }
+        const removed = new Set(outcome.removed)
+        await takeBack(parked.filter(id => !removed.has(id)))
+        await recordTombstones(
+            outcome.removed.filter(id => !parked.includes(id)),
+            replacedBy
+        )
+        return outcome.value
     })
 }
 
