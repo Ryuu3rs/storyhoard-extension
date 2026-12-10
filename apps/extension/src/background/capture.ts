@@ -14,6 +14,7 @@ import {
     EXTERNAL_CHAPTER_TITLE,
     findSameSourceTitle,
     foldVisitRows,
+    hasFreshCover,
     isSiteWideUrl,
     recordAnalyticsEvent,
     removeManga,
@@ -220,6 +221,8 @@ async function doCaptureChapter(url: string) {
     const stored = profileSource ? await db.manga.get(resolved.manga.manga.id) : undefined
     const keepStoredIdentity = !!stored && !isPlaceholderTitle(stored.title, resolved.manga.sourceMangaId)
     const needsMetadata = profileSource && !keepStoredIdentity
+    const coverUrl = resolved.manga.manga.coverUrl
+    const coverFresh = coverUrl ? await hasFreshCover(resolved.manga.manga.id, coverUrl) : false
 
     await saveResolvedChapter({
         manga: keepStoredIdentity
@@ -277,12 +280,14 @@ async function doCaptureChapter(url: string) {
     // instead of hotlinking the source CDN on every render. The manga record keeps
     // its real remote coverUrl untouched - a cover-fetch failure here must never
     // fail the capture itself.
-    if (resolved.manga.manga.coverUrl) {
-        try {
-            const blob = await fetchCoverBlob(proxiedCoverUrl(resolved.manga.manga.coverUrl))
-            if (blob) await cacheCover(resolved.manga.manga.id, blob)
-        } catch (error) {
-            console.warn("[AMR] Failed to cache cover", { url: resolved.manga.manga.coverUrl, error })
+    if (coverUrl) {
+        if (!coverFresh) {
+            try {
+                const blob = await fetchCoverBlob(proxiedCoverUrl(coverUrl))
+                if (blob) await cacheCover(resolved.manga.manga.id, blob)
+            } catch (error) {
+                console.warn("[AMR] Failed to cache cover", { url: coverUrl, error })
+            }
         }
     } else if (!profileSource) {
         void fillMissingCover(resolved.manga)

@@ -830,6 +830,16 @@ export async function dropPlaceholderCover(mangaId: string): Promise<void> {
     })
 }
 
+// A capture re-reads the cover only when it may have changed: a new address, no cached image, or one a week old.
+export const COVER_REFRESH_MS = 7 * 86_400_000
+
+export async function hasFreshCover(mangaId: string, coverUrl: string, now = Date.now()): Promise<boolean> {
+    const [row, cover] = await Promise.all([db.manga.get(mangaId), db.covers.get(mangaId)])
+    if (!row || !cover || row.coverUrl !== coverUrl) return false
+    const age = now - cover.cachedAt
+    return age >= 0 && age < COVER_REFRESH_MS
+}
+
 export async function getCachedCover(mangaId: string): Promise<Blob | undefined> {
     return (await db.covers.get(mangaId))?.blob
 }
