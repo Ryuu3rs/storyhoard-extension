@@ -86,10 +86,13 @@ export function buildPatch(current: SyncItem, shadow: SyncValues, now: number): 
 const isNewerStamp = (mine: number | null | undefined, theirs: number | null | undefined): boolean =>
     typeof mine === "number" && mine > (theirs ?? 0)
 
-// Notes from two copies of a title, written apart. Text the first already holds is not repeated: an older
-// copy often carries what the other took from it before.
+// Notes from two copies of a title, written apart. Text one already holds is not repeated: a copy often carries
+// what the other took from it before.
 export function joinNotes(first: string, second: string): string {
-    return `\n\n${first}\n\n`.includes(`\n\n${second}\n\n`) ? first : `${first}\n\n${second}`
+    const holds = (note: string, part: string) => `\n\n${note}\n\n`.includes(`\n\n${part}\n\n`)
+    if (holds(first, second)) return first
+    if (holds(second, first)) return second
+    return `${first}\n\n${second}`
 }
 
 // Fields a reader sets by hand on a title.

@@ -309,3 +309,24 @@ describe("restoring a backup file over the library (importDatabase)", () => {
         expect((await db.manga.get("t"))?.notes).toBe("From the file")
     })
 })
+
+describe("mergeTitleRows: notes and categories", () => {
+    it("joins both copies' notes and unites their categories", () => {
+        const merged = mergeTitleRows(
+            title("p", { notes: "mine", categories: ["a"] }),
+            title("l", { notes: "theirs", categories: ["b"] }),
+            { sameSource: true }
+        )
+        expect(merged.notes).toBe("mine\n\ntheirs")
+        expect(merged.categories).toEqual(["a", "b"])
+    })
+
+    it("does not repeat the primary's note when the other copy's already holds it", () => {
+        const merged = mergeTitleRows(
+            title("p", { notes: "Good art" }),
+            title("l", { notes: "Good art\n\nSlow middle arc" }),
+            { sameSource: true }
+        )
+        expect(merged.notes).toBe("Good art\n\nSlow middle arc")
+    })
+})
