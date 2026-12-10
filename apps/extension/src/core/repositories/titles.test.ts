@@ -8,7 +8,8 @@ vi.stubGlobal("browser", fakeBrowser)
 
 const database = await import("../../database")
 const { db, rekeyManga, mergeMangaRecords, saveResolvedChapter } = database
-const { applyLatest, captureTitle, keepIdsWithTheirNumbers, mergeTitleRows, recordRead } = await import("./titles")
+const { applyLatest, captureTitle, keepIdsWithTheirNumbers, mergeRelinkedTitle, mergeTitleRows, recordRead } =
+    await import("./titles")
 const { libraryMangaSchema } = await import("../../schema")
 
 const HOST = "https://reader.example.invalid"
@@ -444,6 +445,49 @@ describe("addedAt", () => {
         const b = title("b", { addedAt: 70 })
         expect(mergeTitleRows(a, b, { sameSource: true }).addedAt).toBe(50)
         expect(mergeTitleRows(b, a, { sameSource: true }).addedAt).toBe(50)
+    })
+})
+
+describe("addedAt across a capture and a legacy merge", () => {
+    it("a capture over a stored row keeps its add time, so a removal after it is not read as a re-add", async () => {
+        await db.manga.put(title("t", { addedAt: 1000, updatedAt: 1000 }))
+        await saveResolvedChapter({
+            manga: {
+                id: "t",
+                title: "Night Walker",
+                normalizedTitle: "night walker",
+                authors: [],
+                status: "ongoing",
+                addedAt: 9000,
+                updatedAt: 9000
+            },
+            chapter: chapter("t", 3),
+            sourceLink: link("t")
+        })
+        expect((await db.manga.get("t"))?.addedAt).toBe(1000)
+    })
+
+    it("a legacy copy with no addedAt dates a merge from its own clock", () => {
+        const legacy = title("l", { updatedAt: 1000 })
+        delete (legacy as Partial<LibraryManga>).addedAt
+        expect(
+            mergeTitleRows(title("p", { addedAt: 2000, updatedAt: 2000 }), legacy, { sameSource: true }).addedAt
+        ).toBe(1000)
+    })
+})
+
+describe("mergeRelinkedTitle", () => {
+    it("takes the later read whole with its own time; a read from before the copy's reset stays out", () => {
+        const atNewId = title("n", { lastReadChapterNumber: 10, lastReadAt: 1000, lastReadChapterId: "n:chapter:10" })
+        const movingLater = title("n", { lastReadChapterNumber: 12, lastReadAt: 2000 })
+        const later = mergeRelinkedTitle(movingLater, atNewId)
+        expect({ n: later.lastReadChapterNumber, at: later.lastReadAt, id: later.lastReadChapterId }).toEqual({
+            n: 12,
+            at: 2000,
+            id: undefined
+        })
+        const reset = title("n", { lastReadChapterNumber: 2, lastReadAt: 3000, progressResetAt: 3000 })
+        expect(mergeRelinkedTitle(movingLater, reset).lastReadChapterNumber).toBe(2)
     })
 })
 
