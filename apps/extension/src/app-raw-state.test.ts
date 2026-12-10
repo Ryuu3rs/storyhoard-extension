@@ -45,12 +45,12 @@ function rowWrites(source: string): string[] {
 }
 
 describe("library-sized app state is raw", () => {
-    it("declares library, coverSrcs and history as $state.raw", () => {
+    it("declares library, coverSrcs, history and the popup overview as $state.raw", () => {
         expect(libraryStore).toContain("rows = $state.raw<LibraryManga[]>([])")
         expect(app).not.toMatch(/let library\b/)
         expect(app).toContain("let coverSrcs = $state.raw<Record<string, string>>({})")
         expect(activity).toContain("let history = $state.raw<HistoryEntry[]>([])")
-        expect(popup).toContain("let library = $state.raw<LibraryManga[]>([])")
+        expect(popup).toContain("let overview = $state.raw<LibraryOverview>(")
     })
 
     it("never writes into library, coverSrcs or history in place", () => {
@@ -60,7 +60,7 @@ describe("library-sized app state is raw", () => {
             }
         }
         expect(inPlaceWrites(libraryStore, "this\\.rows")).toEqual([])
-        expect(inPlaceWrites(popup, "library")).toEqual([])
+        expect(inPlaceWrites(popup, "overview")).toEqual([])
     })
 
     it("never writes into a library row in place", () => {
