@@ -763,13 +763,17 @@ async function syncOnce(run: AccountRun, token: string): Promise<AccountProfile>
         if (reAdds.length > 0) await pushRows(reAdds)
 
         // Rows first, so a moved title's old row stays on the account until its new row is safely there.
-        // A parked removal for a title that is back in the library is out of date, so it is dropped.
+        // A parked removal for a title that is back in the library is out of date, so it is dropped. The library
+        // is read again for this: a title removed while the rows were pushed is gone, and its removal goes out.
         const tombstones = await getTombstones()
         const moves = await getTombstoneMoves()
-        const settled: Record<string, number> = {}
+        const stillHere = new Set(
+            (await db.manga.bulkGet(Object.keys(tombstones))).flatMap(manga => (manga ? [manga.id] : []))
+        )
+        const outOfDate: Record<string, number> = {}
         const outgoing: SyncItem[] = []
         for (const [clientId, at] of Object.entries(tombstones)) {
-            if (localIds.has(clientId)) settled[clientId] = at
+            if (localIds.has(clientId) && stillHere.has(clientId)) outOfDate[clientId] = at
             else if (!refused.has(moves[clientId] ?? "")) {
                 outgoing.push({
                     clientId,
@@ -780,12 +784,16 @@ async function syncOnce(run: AccountRun, token: string): Promise<AccountProfile>
                 })
             }
         }
-        const settle = async (clientId: string) => {
-            const at = tombstones[clientId]
-            if (at !== undefined) settled[clientId] = at
-            await forgetSyncShadow(clientId)
-        }
+        if (Object.keys(outOfDate).length > 0) await commit(() => clearTombstones(outOfDate))
+        // Each batch's removals are cleared as the account answers it, so a later batch failing does not send
+        // them again.
         await pushBatches(outgoing, async result => {
+            const settled: Record<string, number> = {}
+            const settle = async (clientId: string) => {
+                const at = tombstones[clientId]
+                if (at !== undefined) settled[clientId] = at
+                await forgetSyncShadow(clientId)
+            }
             for (const clientId of result.accepted) await settle(clientId)
             for (const r of result.rejected) {
                 await settle(r.clientId)
@@ -793,8 +801,8 @@ async function syncOnce(run: AccountRun, token: string): Promise<AccountProfile>
                     libraryChanged = (await applyRemoteItem(r.server)) || libraryChanged
                 }
             }
+            if (Object.keys(settled).length > 0) await clearTombstones(settled)
         })
-        if (Object.keys(settled).length > 0) await commit(() => clearTombstones(settled))
 
         const community = await getCommunityProfile()
         const shouldLink =
