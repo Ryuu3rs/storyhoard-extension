@@ -9,6 +9,7 @@ import { isPublicCoverUrl } from "./background/covers"
 import { isChapterLink } from "./chapter-link"
 import { chapterNumberInPath } from "./chapter-number-in-address"
 import { applyLatest, captureTitle, mergeTitleRows, recordRead } from "./core/repositories/titles"
+import { FIELD_GROUPS, RESET_STAMPS } from "./core/repositories/title-fields"
 import { holdPromotion } from "./promotion-lock"
 import { sanitizePageText } from "./page-text"
 import { matchReadChapterId } from "./reconcile-match"
@@ -1830,9 +1831,10 @@ function importPatch(
         candidate.readingStatus !== undefined &&
         !(candidate.readingStatus === "planning" && hasRead)
     ) {
-        // No readingStatusUpdatedAt: a status out of an old file is not a change made now, so status
-        // sync falls back to lastReadAt and a newer AniList status still wins.
+        // The status comes with the file's own stamp, or none: a status out of an old file is not a change made
+        // now, so status sync falls back to lastReadAt and a newer AniList status still wins.
         patch.readingStatus = candidate.readingStatus
+        ;(patch as Record<string, unknown>).readingStatusUpdatedAt = candidate.readingStatusUpdatedAt
     }
     const to = candidate.lastReadChapterNumber
     const from = existing.lastReadChapterNumber
@@ -2005,6 +2007,15 @@ export async function mergeImportedManga(
                     chapters,
                     patch.lastReadChapterNumber
                 )
+                // A raised latest takes the id of its own chapter, or none.
+                const latestNumber = patch.latestChapterNumber
+                if (latestNumber !== undefined) {
+                    const chapterId = chapters.find(c => c.sortKey === latestNumber)?.id
+                    Object.assign(
+                        update,
+                        applyLatest(undefined, { chapterId, number: latestNumber }, now, { isNew: false })
+                    )
+                }
             }
             if (patch.lastReadChapterNumber !== undefined || patch.categories || patch.notes || patch.readingStatus) {
                 update.updatedAt = now
@@ -3510,77 +3521,19 @@ function parseImportData(value: unknown): {
     }
 }
 
-// Picks the further-along chapter position (number + id) as a UNIT from the two
-// records, so a merge never keeps one record's chapter NUMBER next to the other's
-// chapter ID (which desynced "continue reading" from the displayed progress). When
-// only one side has a number, that side's id is used; when neither does, the imported
-// id is kept.
-function furtherPosition(
-    existing: LibraryManga,
-    imported: LibraryManga,
-    numberKey: "lastReadChapterNumber" | "latestChapterNumber",
-    idKey: "lastReadChapterId" | "latestChapterId"
-): { number: number | undefined; id: string | undefined; from: LibraryManga | undefined } {
-    const en = existing[numberKey]
-    const im = imported[numberKey]
-    if (en !== undefined && im !== undefined) {
-        return en >= im
-            ? { number: en, id: existing[idKey], from: existing }
-            : { number: im, id: imported[idKey], from: imported }
-    }
-    if (en !== undefined) return { number: en, id: existing[idKey], from: existing }
-    if (im !== undefined) return { number: im, id: imported[idKey], from: imported }
-    return { number: undefined, id: imported[idKey] ?? existing[idKey], from: undefined }
-}
-
-// Merges an imported record onto the live one. EXISTING wins by default (spread last),
-// so an older backup can never revert live identity (sourceId/sourceUrl/mangaUrl/
-// sourceMangaId set by a relink) or drop live enrichment (anilistId/genres/
-// metadataUpdatedAt) - the old `{ ...imported, <allowlist> }` shape did exactly that,
-// letting every non-allowlisted field take the imported value. Only the fields that
-// genuinely move forward are imported-wins: the furthest chapter position (via
-// furtherPosition), max(updatedAt), max(lastReadAt/latestChapterAt), min(addedAt), and
-// enrichment gaps filled from the import when the live record has none.
+// Merges an imported record onto the live one. The live record is the primary, so an older backup can never
+// revert live identity (sourceId/sourceUrl/mangaUrl/sourceMangaId set by a relink) or replace live values; a
+// field the live record lacks is filled from the file. Field groups follow mergeTitleRows: the further chapter
+// position wins whole, the later reset stamps and read/latest times are kept, the status comes with its stamp.
 function mergeManga(existing: LibraryManga, imported: LibraryManga): LibraryManga {
-    // Categories are a list - union them instead of letting one side's tags silently
-    // disappear just because the other record also had some set.
-    const mergedCategories = [...new Set([...(existing.categories ?? []), ...(imported.categories ?? [])])]
-    const categories = mergedCategories.length > 0 ? mergedCategories : undefined
-    const read = furtherPosition(existing, imported, "lastReadChapterNumber", "lastReadChapterId")
-    const latest = furtherPosition(existing, imported, "latestChapterNumber", "latestChapterId")
-    const lastReadAt = maxDefined(existing.lastReadAt, imported.lastReadAt)
-    const latestChapterAt = maxDefined(existing.latestChapterAt, imported.latestChapterAt)
-    const merged: LibraryManga = {
-        ...withoutChapterLink(imported),
-        ...withoutChapterLink(existing),
-        // Fill enrichment gaps from the import only when the live record lacks them.
-        ...(existing.anilistId === undefined && imported.anilistId !== undefined
-            ? { anilistId: imported.anilistId }
-            : {}),
-        ...(existing.genres === undefined && imported.genres !== undefined ? { genres: imported.genres } : {}),
-        ...(existing.metadataUpdatedAt === undefined && imported.metadataUpdatedAt !== undefined
-            ? { metadataUpdatedAt: imported.metadataUpdatedAt }
-            : {}),
-        ...(existing.coverUrl === undefined && imported.coverUrl !== undefined ? { coverUrl: imported.coverUrl } : {}),
-        ...(categories !== undefined ? { categories } : {}),
-        // Chapter positions move forward (furthest wins), number+id kept in lockstep.
-        ...(read.number !== undefined ? { lastReadChapterNumber: read.number } : {}),
-        // The read chapter's link comes from the same side as its number.
-        ...(read.from?.lastReadChapterUrl !== undefined ? { lastReadChapterUrl: read.from.lastReadChapterUrl } : {}),
-        ...(latest.number !== undefined ? { latestChapterNumber: latest.number } : {}),
-        ...(read.id !== undefined ? { lastReadChapterId: read.id } : {}),
-        ...(latest.id !== undefined ? { latestChapterId: latest.id } : {}),
-        ...(lastReadAt !== undefined ? { lastReadAt } : {}),
-        ...(latestChapterAt !== undefined ? { latestChapterAt } : {}),
-        addedAt: Math.min(existing.addedAt, imported.addedAt),
+    const filled: Record<string, unknown> = { ...imported, ...existing }
+    for (const group of FIELD_GROUPS) for (const field of group.fields) delete filled[field]
+    for (const stamp of RESET_STAMPS) delete filled[stamp]
+    return {
+        ...(filled as LibraryManga),
+        ...mergeTitleRows(existing, imported, { sameSource: true }),
         updatedAt: Math.max(existing.updatedAt, imported.updatedAt)
     }
-    return merged
-}
-
-function withoutChapterLink(m: LibraryManga): LibraryManga {
-    const { lastReadChapterUrl: _link, ...rest } = m
-    return rest
 }
 
 export async function previewImport(value: unknown): Promise<ImportConflict[]> {
