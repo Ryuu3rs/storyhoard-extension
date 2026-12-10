@@ -8,6 +8,7 @@ import { z } from "zod"
 import { isPublicCoverUrl } from "./background/covers"
 import { isChapterLink } from "./chapter-link"
 import { chapterNumberInPath } from "./chapter-number-in-address"
+import { captureTitle } from "./core/repositories/titles"
 import { holdPromotion } from "./promotion-lock"
 import { sanitizePageText } from "./page-text"
 import { matchReadChapterId } from "./reconcile-match"
@@ -1879,12 +1880,6 @@ export async function applyCleanupGroup(
     )
 }
 
-// A title that is really just a chapter label ("<Series> Chapter 129", "Ch. 5", "Episode 12")
-// leaked from a chapter page - used to stop such a string overwriting a real series name.
-export function looksLikeChapterTitle(title: string | undefined): boolean {
-    return typeof title === "string" && /\b(?:chapter|chap|ch|episode|ep)\.?\s*\d+(?:[.-]\d+)?\s*$/i.test(title)
-}
-
 export async function saveResolvedChapter(input: {
     manga: MangaRecord
     chapter: ChapterRecord
@@ -1892,68 +1887,7 @@ export async function saveResolvedChapter(input: {
     chapters?: ChapterRecord[]
 }): Promise<void> {
     await db.transaction("rw", db.manga, db.sourceLinks, db.chapters, async () => {
-        const existing = await db.manga.get(input.manga.id)
-        const manga: LibraryManga = {
-            ...input.manga,
-            sourceId: input.chapter.sourceId,
-            sourceUrl: input.chapter.url,
-            ...(input.sourceLink.sourceMangaId ? { sourceMangaId: input.sourceLink.sourceMangaId } : {}),
-            mangaUrl: input.sourceLink.url,
-            latestChapterId: input.chapter.id,
-            ...(Number.isFinite(input.chapter.sortKey) ? { latestChapterNumber: input.chapter.sortKey } : {}),
-            // Never let a chapter-page-derived "<Series> Chapter N" title overwrite a good
-            // stored series name (Asura's chapter pages leak a chapter-suffixed title past the
-            // adapter strip). Asymmetric: when the STORED title is clean and the incoming one is
-            // chapter-shaped, keep the stored name; when the stored one is itself chapter-shaped
-            // and the incoming is clean, the incoming wins (default), self-healing an already-
-            // renamed entry on its next capture.
-            ...(existing?.title && looksLikeChapterTitle(input.manga.title) && !looksLikeChapterTitle(existing.title)
-                ? { title: existing.title }
-                : {}),
-            // A chapter page that only knows the series id offers that id as the title.
-            ...(existing?.title && input.manga.title === input.sourceLink.sourceMangaId
-                ? { title: existing.title, normalizedTitle: existing.normalizedTitle }
-                : {}),
-            // A chapter page rarely knows the series' cover or status, and not knowing is not news.
-            ...(existing?.coverUrl && !input.manga.coverUrl ? { coverUrl: existing.coverUrl } : {}),
-            ...(existing?.status && existing.status !== "unknown" && input.manga.status === "unknown"
-                ? { status: existing.status }
-                : {}),
-            // Preserve user-controlled and read-progress fields from the existing record
-            // so a re-capture never silently clears ratings, categories, notes, or history.
-            ...(existing?.lastReadChapterId ? { lastReadChapterId: existing.lastReadChapterId } : {}),
-            ...(existing?.lastReadChapterNumber !== undefined
-                ? { lastReadChapterNumber: existing.lastReadChapterNumber }
-                : {}),
-            ...(existing?.lastReadChapterUrl !== undefined ? { lastReadChapterUrl: existing.lastReadChapterUrl } : {}),
-            ...(existing?.lastReadAt !== undefined ? { lastReadAt: existing.lastReadAt } : {}),
-            ...(existing?.manualTracking !== undefined ? { manualTracking: existing.manualTracking } : {}),
-            ...(existing?.onHold !== undefined ? { onHold: existing.onHold } : {}),
-            ...(existing?.readingStatus !== undefined ? { readingStatus: existing.readingStatus } : {}),
-            ...(existing?.categories !== undefined ? { categories: existing.categories } : {}),
-            ...(existing?.nsfw !== undefined ? { nsfw: existing.nsfw } : {}),
-            ...(existing?.notes !== undefined ? { notes: existing.notes } : {}),
-            ...(existing?.readingDirection !== undefined ? { readingDirection: existing.readingDirection } : {}),
-            ...(existing?.pageFit !== undefined ? { pageFit: existing.pageFit } : {}),
-            ...(existing?.pageWidthPct !== undefined ? { pageWidthPct: existing.pageWidthPct } : {}),
-            ...(existing?.noGapContinuous !== undefined ? { noGapContinuous: existing.noGapContinuous } : {}),
-            ...(existing?.continuousScroll !== undefined ? { continuousScroll: existing.continuousScroll } : {}),
-            ...(existing?.readerTheme !== undefined ? { readerTheme: existing.readerTheme } : {}),
-            // Enrichment / sort fields that live only on LibraryManga (the incoming source
-            // MangaRecord can't carry them): preserve them so a re-capture doesn't break
-            // AniList linkage, re-trigger metadata enrichment, or lose the recently-updated
-            // sort timestamp.
-            ...(existing?.anilistId !== undefined ? { anilistId: existing.anilistId } : {}),
-            ...(existing?.genres !== undefined ? { genres: existing.genres } : {}),
-            ...(existing?.metadataUpdatedAt !== undefined ? { metadataUpdatedAt: existing.metadataUpdatedAt } : {}),
-            ...(existing?.latestChapterAt !== undefined ? { latestChapterAt: existing.latestChapterAt } : {}),
-            ...(existing?.chapterNumberingUnreliable !== undefined
-                ? { chapterNumberingUnreliable: existing.chapterNumberingUnreliable }
-                : {}),
-            ...(existing?.workId !== undefined ? { workId: existing.workId } : {}),
-            // rating lives in MangaRecord - prefer existing if the source didn't supply one
-            ...(!input.manga.rating && existing?.rating !== undefined ? { rating: existing.rating } : {})
-        }
+        const manga = captureTitle(await db.manga.get(input.manga.id), input)
         await db.manga.put(manga)
         await db.sourceLinks.put(input.sourceLink)
         await db.chapters.bulkPut(input.chapters ?? [input.chapter])
