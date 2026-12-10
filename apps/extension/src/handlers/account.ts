@@ -511,35 +511,16 @@ function placedHereAt(manga: LibraryManga): number {
 }
 
 // A title removed and added again starts over everywhere: a device that never saw the removal still holds
-// the old progress and status, so the re-add carries a reset at `from`. Reading done after that, here or on
-// another device, still counts. A title added again here starts at the moment it was placed here again; one put
-// back onto an id another device removed starts at that removal, whichever device reaches the account first.
-async function stampFreshStart(manga: LibraryManga, from: number): Promise<LibraryManga> {
+// the old progress and status, so the re-add carries a reset at the moment it was placed here again. Reading
+// done after that, here or on another device, still counts.
+async function stampFreshStart(manga: LibraryManga): Promise<LibraryManga> {
+    const placed = placedHereAt(manga)
     const stamps = {
-        progressResetAt: Math.max(manga.progressResetAt ?? 0, from),
-        readingStatusUpdatedAt: Math.max(manga.readingStatusUpdatedAt ?? 0, from)
+        progressResetAt: Math.max(manga.progressResetAt ?? 0, placed),
+        readingStatusUpdatedAt: Math.max(manga.readingStatusUpdatedAt ?? 0, placed)
     }
     await patchSyncedManga(manga.id, stamps)
     return { ...manga, ...stamps }
-}
-
-// The account kept a title this device's removal came too late for: another device put it back (moved or merged a
-// copy onto it, or added it again) after the removal was made. It starts over at the removal, as it does when that
-// device meets the removal first, so reading from before the removal, still held by a device that has not synced,
-// does not come back with it. The row clock moves past the account's so the whole row goes out. Undefined when the
-// title already starts at or after the removal.
-async function startOverAtRemoval(
-    manga: LibraryManga,
-    removedAt: number,
-    commit: <T>(write: () => Promise<T>) => Promise<T>
-): Promise<LibraryManga | undefined> {
-    if ((manga.progressResetAt ?? 0) >= removedAt && (manga.readingStatusUpdatedAt ?? 0) >= removedAt) return undefined
-    return commit(async () => {
-        const stamped = await stampFreshStart(manga, removedAt)
-        const clock = Math.max(Date.now(), stamped.updatedAt + 1)
-        await patchSyncedManga(manga.id, { updatedAt: clock })
-        return { ...stamped, updatedAt: clock }
-    })
 }
 
 function statusPatch(status: AccountStatus): Partial<AccountProfile> {
@@ -726,8 +707,7 @@ async function syncOnce(run: AccountRun, token: string): Promise<AccountProfile>
                         // id by the user. A row that a background write merely touched goes with the removal.
                         if (placedHereAt(local) > r.server.clientUpdatedAt) {
                             refused.add(r.clientId)
-                            const removedAt = r.server.clientUpdatedAt
-                            reAdds.push({ ...toSyncItem(await stampFreshStart(local, removedAt)), deleted: false })
+                            reAdds.push({ ...toSyncItem(await stampFreshStart(local)), deleted: false })
                         } else {
                             await forgetSyncShadow(r.clientId)
                             await backupBeforePulledDelete()
@@ -758,8 +738,6 @@ async function syncOnce(run: AccountRun, token: string): Promise<AccountProfile>
         const parked = await getTombstones()
         const reAddedHere = library.filter(m => parked[m.id] !== undefined && placedHereAt(m) > parked[m.id]!)
         const freshReAdds = new Set<string>()
-        // Titles the account already holds again, newer than this device's removal: pulled back above.
-        const pulledBack = new Set<string>()
         await pushBatches(
             reAddedHere.map(m => ({
                 clientId: m.id,
@@ -770,19 +748,10 @@ async function syncOnce(run: AccountRun, token: string): Promise<AccountProfile>
             })),
             async result => {
                 for (const clientId of result.accepted) freshReAdds.add(clientId)
-                for (const r of result.rejected) if (r.server && r.server.deleted !== true) pulledBack.add(r.clientId)
             }
         )
         for (const [i, manga] of library.entries()) {
-            if (freshReAdds.has(manga.id)) {
-                library[i] = await commit(() => stampFreshStart(manga, placedHereAt(manga)))
-            } else if (pulledBack.has(manga.id)) {
-                const fresh = await startOverAtRemoval(manga, parked[manga.id]!, commit)
-                if (fresh) {
-                    library[i] = fresh
-                    freshReAdds.add(manga.id)
-                }
-            }
+            if (freshReAdds.has(manga.id)) library[i] = await commit(() => stampFreshStart(manga))
         }
 
         const now = Date.now()
@@ -844,7 +813,6 @@ async function syncOnce(run: AccountRun, token: string): Promise<AccountProfile>
         })
         // Each batch's removals are cleared as the account answers it, so a later batch failing does not send
         // them again.
-        const putBack = new Map<string, number>()
         await pushBatches(outgoing, async result => {
             const settled: Record<string, number> = {}
             const settle = async (clientId: string) => {
@@ -857,20 +825,10 @@ async function syncOnce(run: AccountRun, token: string): Promise<AccountProfile>
                 await settle(r.clientId)
                 if (r.server?.clientId === r.clientId) {
                     libraryChanged = (await applyRemoteItem(r.server)) || libraryChanged
-                    const removedAt = tombstones[r.clientId]
-                    if (r.server.deleted !== true && removedAt !== undefined) putBack.set(r.clientId, removedAt)
                 }
             }
             if (Object.keys(settled).length > 0) await clearTombstones(settled)
         })
-        // A removal the account refused because another device put the title back after it: see startOverAtRemoval.
-        const freshStarts: SyncItem[] = []
-        for (const [clientId, removedAt] of putBack) {
-            const back = await db.manga.get(clientId)
-            const fresh = back && (await startOverAtRemoval(back, removedAt, commit))
-            if (fresh) freshStarts.push({ ...toSyncItem(fresh), deleted: false })
-        }
-        if (freshStarts.length > 0) await pushRows(freshStarts)
 
         const community = await getCommunityProfile()
         const shouldLink =

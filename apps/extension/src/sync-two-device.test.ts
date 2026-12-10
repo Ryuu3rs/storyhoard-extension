@@ -11,17 +11,6 @@ import type { PushResult, SyncItem } from "./account"
 // decisions the real account makes. Each device is a snapshot of the library, its shadows, its account profile
 // and its parked removals, loaded into the one test database while that device acts.
 
-vi.mock("./sources", async importOriginal => ({
-    ...(await importOriginal<typeof import("./sources")>()),
-    resolveChapterUrl: vi.fn(),
-    findSource: vi.fn()
-}))
-vi.mock("./background/covers", async importOriginal => ({
-    ...(await importOriginal<typeof import("./background/covers")>()),
-    fetchCoverBlob: vi.fn()
-}))
-vi.mock("./background/chapter-cache", () => ({ scheduleChapterListRefresh: vi.fn() }))
-
 vi.stubGlobal("browser", fakeBrowser)
 storageReturnsCopies()
 const fetchMock = vi.fn<typeof fetch>()
@@ -33,7 +22,6 @@ const { getTombstones, toSyncItem } = await import("./account")
 const { runAccountSync } = await import("./handlers/account")
 const { libraryHandlers } = await import("./handlers/library")
 const { buildPatch } = await import("./sync-merge")
-const { resolveChapterUrl, findSource } = await import("./sources")
 
 const ctx = { sender: {} as never }
 const TOKEN = "weeb_test_token_1234567890"
@@ -709,105 +697,6 @@ describe("two devices, shuffled orders", () => {
                 ).toMatchObject({
                     lastReadChapterNumber: 3,
                     lastReadChapterUrl: chapterUrl("l", 3)
-                })
-                await settled(device)
-            }
-        }
-    )
-
-    // Three devices hold a title. C reads it further and has not synced, B removes it, and A, not yet knowing, moves
-    // another copy onto it a moment after the removal: a merge into it, or a relink onto it. Owner ruling: the moved
-    // title stays, and it starts over at the removal everywhere, whichever of A and B reaches the account first.
-    // Invariant 2 (order independence), 3 (C's reading from before the removal does not come back), 1 and 7.
-    it.each(
-        cases([
-            "merge, A syncs first",
-            "merge, B syncs first",
-            "relink, A syncs first",
-            "relink, B syncs first"
-        ] as const)
-    )(
-        "a title moved onto one another device removed ends the same in any order, without a third device's older reading ($timing, seed $seed)",
-        async ({ timing, seed }) => {
-            const random = rng(seed)
-            account.pageSize = 1 + Math.floor(random() * 3)
-            const relink = timing.startsWith("relink")
-            const target = relink ? "other:manga:n" : "p"
-            const [a, b] = await startWith(
-                title(target, {
-                    ...(relink ? { sourceId: "other" } : {}),
-                    lastReadChapterNumber: 5,
-                    lastReadChapterUrl: chapterUrl(target, 5)
-                }),
-                title("l", { lastReadChapterNumber: 7, lastReadChapterUrl: chapterUrl("l", 7), rating: 4 }),
-                title("x")
-            )
-            const c = newDevice("C")
-            await sync(c)
-
-            await on(c, () => readHere(target, 60))
-            const removedAt = await on(b, async () => {
-                await removeHere(target)
-                return (await getTombstones())[target]!
-            })
-            tick()
-            const moved = await on(a, async () => {
-                if (relink) {
-                    vi.mocked(resolveChapterUrl).mockResolvedValue({
-                        manga: {
-                            manga: { ...title(target), sourceId: undefined },
-                            sourceId: "other",
-                            sourceMangaId: "n",
-                            url: `https://other.example/manga/n`
-                        },
-                        chapter: {
-                            id: "other:chapter:n:1",
-                            mangaId: target,
-                            sourceId: "other",
-                            title: "Ch 1",
-                            url: "https://other.example/manga/n/ch-1",
-                            sortKey: 1
-                        },
-                        pages: []
-                    } as never)
-                    vi.mocked(findSource).mockReturnValue({ manifest: { id: "other" } } as never)
-                    await libraryHandlers["library:relink"]!(
-                        { type: "library:relink", mangaId: "l", url: "https://other.example/manga/n/ch-1" } as never,
-                        ctx
-                    )
-                } else {
-                    await libraryHandlers["library:merge"]!(
-                        { type: "library:merge", primaryId: target, loserIds: ["l"] } as never,
-                        ctx
-                    )
-                }
-                return (await db.manga.get(target))!
-            })
-            for (const step of shuffle(["A rates x", "C rates x"], random)) {
-                await on(step === "A rates x" ? a : c, () => rateHere("x", step === "A rates x" ? 2 : 3))
-            }
-
-            for (const device of timing.endsWith("A syncs first") ? [a, b] : [b, a]) await sync(device)
-            await sync(c)
-            for (const device of [a, b, c, a, b, c]) await sync(device)
-
-            const read = moved.lastReadChapterNumber
-            expect(read).not.toBe(60)
-            expect([...account.live().keys()].sort()).toEqual([target, "x"].sort())
-            // Both orders start the title over at the removal itself.
-            expect(account.rows.get(target)).toMatchObject({
-                lastReadChapterNumber: read,
-                rating: 4,
-                progressResetAt: removedAt
-            })
-            for (const device of [a, b, c]) {
-                expect(device.manga.map(m => m.id).sort(), device.name).toEqual([target, "x"].sort())
-                expect(
-                    device.manga.find(m => m.id === target),
-                    device.name
-                ).toMatchObject({
-                    lastReadChapterNumber: read,
-                    rating: 4
                 })
                 await settled(device)
             }
