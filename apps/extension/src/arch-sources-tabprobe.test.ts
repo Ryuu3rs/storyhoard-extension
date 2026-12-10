@@ -6,7 +6,7 @@ const fetchChapterHtmlViaTabMock = vi.fn()
 vi.mock("./background/tab-fetch", () => ({
     fetchChapterHtmlViaTab: (...args: unknown[]) => fetchChapterHtmlViaTabMock(...args)
 }))
-vi.mock("./background/chapter-cache", () => ({ scheduleChapterListRefresh: vi.fn() }))
+vi.mock("./features/updates/chapter-cache", () => ({ scheduleChapterListRefresh: vi.fn() }))
 vi.mock("./settings", () => ({ getSettings: async () => ({ language: "en" }) }))
 
 const { buildTabProbeContext } = await import("./arch-sources")

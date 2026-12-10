@@ -17,7 +17,7 @@ vi.mock("@amr/source-engine", async importOriginal => ({
     probeSource: (...args: unknown[]) => probeSourceMock(...args)
 }))
 
-vi.mock("../background/chapter-cache", () => ({ scheduleChapterListRefresh: vi.fn() }))
+vi.mock("../features/updates/chapter-cache", () => ({ scheduleChapterListRefresh: vi.fn() }))
 vi.mock("../settings", () => ({ getSettings: async () => ({ language: "en" }) }))
 
 const injectPanelForTabMock = vi.fn()

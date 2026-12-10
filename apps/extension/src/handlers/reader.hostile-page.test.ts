@@ -2,13 +2,13 @@ import "fake-indexeddb/auto"
 import { beforeEach, describe, expect, it, vi } from "vitest"
 import type { HandlerContext } from "../background/handler-types"
 
-vi.mock("../notifications", () => ({ notifyNewChapters: vi.fn() }))
+vi.mock("../features/updates/notifications", () => ({ notifyNewChapters: vi.fn() }))
 const settings = vi.hoisted(() => ({ autoAdd: true, markReadOnVisit: true, language: "en" }))
 vi.mock("../settings", () => ({ getSettings: async () => ({ ...settings }) }))
 vi.mock("../background/tab-fetch", () => ({ fetchChapterHtmlViaTab: vi.fn() }))
 const scheduleMock = vi.fn()
-vi.mock("../background/chapter-cache", async importOriginal => ({
-    ...(await importOriginal<typeof import("../background/chapter-cache")>()),
+vi.mock("../features/updates/chapter-cache", async importOriginal => ({
+    ...(await importOriginal<typeof import("../features/updates/chapter-cache")>()),
     scheduleChapterListRefresh: (...args: unknown[]) => scheduleMock(...args)
 }))
 vi.stubGlobal("browser", {

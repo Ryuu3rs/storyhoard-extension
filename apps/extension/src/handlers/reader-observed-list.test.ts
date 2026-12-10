@@ -9,7 +9,7 @@ import { recordChanges } from "../test-support/change-recorder"
 const changes = recordChanges()
 
 const notifyNewChaptersMock = vi.fn()
-vi.mock("../notifications", () => ({
+vi.mock("../features/updates/notifications", () => ({
     notifyNewChapters: (...args: unknown[]) => notifyNewChaptersMock(...args)
 }))
 
@@ -17,8 +17,8 @@ vi.mock("../settings", () => ({ getSettings: async () => ({ language: "en" }) })
 vi.mock("../background/tab-fetch", () => ({ fetchChapterHtmlViaTab: vi.fn() }))
 
 const scheduleMock = vi.fn()
-vi.mock("../background/chapter-cache", async importOriginal => ({
-    ...(await importOriginal<typeof import("../background/chapter-cache")>()),
+vi.mock("../features/updates/chapter-cache", async importOriginal => ({
+    ...(await importOriginal<typeof import("../features/updates/chapter-cache")>()),
     scheduleChapterListRefresh: (...args: unknown[]) => scheduleMock(...args)
 }))
 

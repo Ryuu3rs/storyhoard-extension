@@ -6,7 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { db, putVersions, type LibraryManga } from "./database"
 import { _resetProtectedStoreForTests } from "./protected-store"
 
-vi.mock("./background/chapter-cache", () => ({ scheduleChapterListRefresh: vi.fn() }))
+vi.mock("./features/updates/chapter-cache", () => ({ scheduleChapterListRefresh: vi.fn() }))
 vi.mock("./settings", () => ({ getSettings: async () => ({ language: "en" }) }))
 
 const { registerProfile } = await import("./arch-sources")

@@ -1,7 +1,7 @@
 import "fake-indexeddb/auto"
 import { beforeEach, describe, expect, it, vi } from "vitest"
 
-vi.mock("./notifications", () => ({ notifyNewChapters: vi.fn() }))
+vi.mock("./features/updates/notifications", () => ({ notifyNewChapters: vi.fn() }))
 
 const { db, trackExternalChapter } = await import("./database")
 const { chaptersFromObservedList, recordObservedChapters } = await import("./observed-chapter-list")

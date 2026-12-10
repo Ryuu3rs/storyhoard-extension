@@ -13,15 +13,17 @@ vi.mock("../arch-sources", async importOriginal => ({
     ...(await importOriginal<typeof import("../arch-sources")>()),
     captureTabSignals: (...args: unknown[]) => captureTabSignalsMock(...args)
 }))
-vi.mock("../background/chapter-cache", async importOriginal => ({
-    ...(await importOriginal<typeof import("../background/chapter-cache")>()),
+vi.mock("../features/updates/chapter-cache", async importOriginal => ({
+    ...(await importOriginal<typeof import("../features/updates/chapter-cache")>()),
     scheduleChapterListRefresh: vi.fn()
 }))
 vi.mock("../settings", () => ({
     getSettings: async () => ({ language: "en", autoAdd: true, markReadOnVisit: true })
 }))
 const notifyNewChaptersMock = vi.fn()
-vi.mock("../notifications", () => ({ notifyNewChapters: (...args: unknown[]) => notifyNewChaptersMock(...args) }))
+vi.mock("../features/updates/notifications", () => ({
+    notifyNewChapters: (...args: unknown[]) => notifyNewChaptersMock(...args)
+}))
 const fetchChapterHtmlViaTabMock = vi.fn()
 vi.mock("../background/tab-fetch", () => ({
     fetchChapterHtmlViaTab: (...args: unknown[]) => fetchChapterHtmlViaTabMock(...args)
@@ -57,7 +59,7 @@ vi.stubGlobal("browser", {
 
 const { addSourceHandlers } = await import("./add-source")
 const { readerHandlers } = await import("./reader")
-const { checkUpdates } = await import("./updates-sources")
+const { checkUpdates } = await import("../features/updates/handlers")
 const { beginUserSourcesInit } = await import("../background/user-sources-ready")
 const { resyncStoredArchProfiles } = await import("../arch-sources")
 

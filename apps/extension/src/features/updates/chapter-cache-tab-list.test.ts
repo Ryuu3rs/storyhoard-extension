@@ -1,16 +1,16 @@
 import "fake-indexeddb/auto"
 import type { SourceAdapter, SourceChallengeError, SourceChapter } from "@amr/source-sdk"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
-import type { LibraryManga } from "../database"
+import type { LibraryManga } from "../../database"
 
 const fetchChapterHtmlViaTabMock = vi.fn()
-vi.mock("./tab-fetch", () => ({
+vi.mock("../../background/tab-fetch", () => ({
     fetchChapterHtmlViaTab: (...args: unknown[]) => fetchChapterHtmlViaTabMock(...args)
 }))
 
 const listChaptersFromSourceHtmlMock = vi.fn()
 const tabOriginsMock = vi.fn<(sourceId: string) => string[] | undefined>(() => undefined)
-vi.mock("../sources", () => ({
+vi.mock("../../sources", () => ({
     findSource: vi.fn(),
     listChaptersBySource: vi.fn(),
     listChaptersFromSourceHtml: (...args: unknown[]) => listChaptersFromSourceHtmlMock(...args),

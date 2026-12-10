@@ -19,7 +19,7 @@ import { changeBus, type ChangeBatch } from "./core/events"
 
 beforeEach(() => _resetProtectedStoreForTests())
 
-vi.mock("./background/chapter-cache", () => ({ scheduleChapterListRefresh: vi.fn() }))
+vi.mock("./features/updates/chapter-cache", () => ({ scheduleChapterListRefresh: vi.fn() }))
 vi.mock("./settings", () => ({ getSettings: async () => ({ language: "en" }) }))
 
 const { deleteImportedProfile, registerStoredArchProfiles } = await import("./arch-sources")

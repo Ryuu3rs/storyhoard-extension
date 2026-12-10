@@ -4,7 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { db, putArchProfile, type LibraryManga } from "./database"
 
 const scheduleChapterListRefreshMock = vi.fn()
-vi.mock("./background/chapter-cache", () => ({
+vi.mock("./features/updates/chapter-cache", () => ({
     scheduleChapterListRefresh: (...args: unknown[]) => scheduleChapterListRefreshMock(...args)
 }))
 

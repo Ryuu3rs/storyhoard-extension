@@ -16,7 +16,7 @@ vi.mock("../migration/seed-profiles", async importOriginal => ({
     isCommittedSeedProfile: () => false,
     seedIsBundled: () => false
 }))
-vi.mock("../background/chapter-cache", () => ({ scheduleChapterListRefresh: vi.fn() }))
+vi.mock("../features/updates/chapter-cache", () => ({ scheduleChapterListRefresh: vi.fn() }))
 vi.mock("../settings", () => ({ getSettings: async () => ({ language: "en" }) }))
 
 const captureTabSignalsMock = vi.fn()

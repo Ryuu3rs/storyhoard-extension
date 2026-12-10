@@ -17,7 +17,7 @@ import {
     type SourcePageMatch
 } from "@amr/source-sdk"
 import { MAX_GAP, db, dropRenumberedRows, foldVisitRows, isVisitRow, trackTitles } from "./database"
-import { notifyNewChapters } from "./notifications"
+import { notifyNewChapters } from "./features/updates/notifications"
 import { sanitizePageText } from "./page-text"
 
 export const MAX_OBSERVED_ITEMS = 2000

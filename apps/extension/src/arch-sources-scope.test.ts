@@ -9,7 +9,7 @@ import { _resetProtectedStoreForTests, getProtected, setProtected } from "./prot
 
 beforeEach(() => _resetProtectedStoreForTests())
 
-vi.mock("./background/chapter-cache", () => ({ scheduleChapterListRefresh: vi.fn() }))
+vi.mock("./features/updates/chapter-cache", () => ({ scheduleChapterListRefresh: vi.fn() }))
 vi.mock("./settings", () => ({ getSettings: async () => ({ language: "en" }) }))
 
 const {

@@ -9,7 +9,7 @@ vi.mock("../official-sources", async importOriginal => ({
     getCachedOfficialSites: async () => officialSites.list
 }))
 vi.mock("../settings", () => ({ getSettings: async () => ({ language: "en" }) }))
-vi.mock("./chapter-cache", () => ({ scheduleChapterListRefresh: vi.fn() }))
+vi.mock("../features/updates/chapter-cache", () => ({ scheduleChapterListRefresh: vi.fn() }))
 
 const executeScript = vi.fn()
 vi.stubGlobal("browser", { scripting: { executeScript } })

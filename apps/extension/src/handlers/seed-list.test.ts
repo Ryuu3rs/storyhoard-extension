@@ -54,7 +54,9 @@ testSeed.profile = seedProfile
 
 vi.mock("../settings", () => ({ getSettings: async () => ({ language: "en" }) }))
 const notifyNewChaptersMock = vi.fn()
-vi.mock("../notifications", () => ({ notifyNewChapters: (...args: unknown[]) => notifyNewChaptersMock(...args) }))
+vi.mock("../features/updates/notifications", () => ({
+    notifyNewChapters: (...args: unknown[]) => notifyNewChaptersMock(...args)
+}))
 const fetchChapterHtmlViaTabMock = vi.fn()
 vi.mock("../background/tab-fetch", () => ({
     fetchChapterHtmlViaTab: (...args: unknown[]) => fetchChapterHtmlViaTabMock(...args)
@@ -88,7 +90,7 @@ vi.stubGlobal("browser", {
 })
 
 const { addSourceFromTab, deriveSeedListOnVisit, detectSource } = await import("./add-source")
-const { checkUpdates } = await import("./updates-sources")
+const { checkUpdates } = await import("../features/updates/handlers")
 const { beginUserSourcesInit } = await import("../background/user-sources-ready")
 const {
     findUpgradeableSeed,

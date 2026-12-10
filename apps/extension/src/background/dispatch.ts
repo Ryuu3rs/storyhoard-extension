@@ -1,5 +1,5 @@
 import { libraryHandlers } from "../handlers/library"
-import { updatesSourcesHandlers } from "../handlers/updates-sources"
+import { updatesSourcesHandlers } from "../features/updates/handlers"
 import { communityHandlers } from "../handlers/community"
 import { anilistHandlers } from "../handlers/anilist"
 import { dataSyncSettingsHandlers } from "../features/data-sync/data-sync-settings-handlers"

@@ -6,7 +6,7 @@ import { recordChanges } from "../test-support/change-recorder"
 
 const changes = recordChanges()
 const notifyMock = vi.hoisted(() => vi.fn())
-vi.mock("../notifications", () => ({ notifyNewChapters: notifyMock }))
+vi.mock("../features/updates/notifications", () => ({ notifyNewChapters: notifyMock }))
 
 const settings = vi.hoisted(() => ({ autoAdd: true, markReadOnVisit: true, language: "en" }))
 vi.mock("../settings", () => ({ getSettings: async () => ({ ...settings }) }))
@@ -25,8 +25,8 @@ vi.mock("../sources", async importOriginal => {
 })
 
 const scheduleMock = vi.fn()
-vi.mock("../background/chapter-cache", async importOriginal => ({
-    ...(await importOriginal<typeof import("../background/chapter-cache")>()),
+vi.mock("../features/updates/chapter-cache", async importOriginal => ({
+    ...(await importOriginal<typeof import("../features/updates/chapter-cache")>()),
     scheduleChapterListRefresh: (...args: unknown[]) => scheduleMock(...args)
 }))
 

@@ -21,7 +21,7 @@ import { applyClientIdentityRule } from "../src/background/client-identity"
 import { applyImageRefererRule } from "../src/background/image-referer"
 import { applyCoverCookieRules } from "../src/background/cover-cookies"
 import { beginUserSourcesInit, userSourcesReady } from "../src/background/user-sources-ready"
-import { NEW_CHAPTERS_NOTIFICATION_ID } from "../src/notifications"
+import { NEW_CHAPTERS_NOTIFICATION_ID } from "../src/features/updates/notifications"
 import { createBackup, recordAnalyticsEvent } from "../src/database"
 import { openWelcomeOnInstall } from "../src/features/account-sync/link-handoff"
 import { registerSeededSources, runSourceMigrationSeed } from "../src/migration/seed-register"
@@ -63,7 +63,7 @@ import {
     markUpdatePending,
     clearUpdatePending,
     siteAccessChanged
-} from "../src/handlers/updates-sources"
+} from "../src/features/updates/handlers"
 import { runCommunitySync } from "../src/handlers/community"
 import { runAccountSync } from "../src/features/account-sync/account-handlers"
 import { runAniListSync, abortAniListSync } from "../src/handlers/anilist"

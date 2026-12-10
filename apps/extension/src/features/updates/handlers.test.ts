@@ -2,12 +2,12 @@ import "fake-indexeddb/auto"
 import type { ChapterRecord, MangaRecord, SourceLinkRecord } from "@amr/contracts"
 import { SourceChallengeError, SourceError, SourceRequestError } from "@amr/source-sdk"
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest"
-import { registerFakeSites } from "../fake-sites"
-import { db, guardMangaOnCreate, guardMangaOnUpdate, switchMangaSource } from "../database"
-import type { LibraryManga } from "../database"
-import { _resetProtectedStoreForTests, getProtected } from "../protected-store"
-import { recordChanges } from "../test-support/change-recorder"
-import { invalidateAllViews } from "../core/views/keyed-view"
+import { registerFakeSites } from "../../fake-sites"
+import { db, guardMangaOnCreate, guardMangaOnUpdate, switchMangaSource } from "../../database"
+import type { LibraryManga } from "../../database"
+import { _resetProtectedStoreForTests, getProtected } from "../../protected-store"
+import { recordChanges } from "../../test-support/change-recorder"
+import { invalidateAllViews } from "../../core/views/keyed-view"
 // Legacy libraries hold id-sized counts written before the guard existed; repair tests seed them with it off.
 function pauseIdGuard(): void {
     db.manga.hook("creating").unsubscribe(guardMangaOnCreate)
@@ -53,7 +53,7 @@ const {
     rollBackHealedRecipeMock: vi.fn()
 }))
 
-vi.mock("../arch-sources", () => ({
+vi.mock("../../arch-sources", () => ({
     isTrackingOnlySource: (id: string) => trackingOnlyIds.has(id),
     isProfileSource: (id: string) => profileIds.has(id),
     isTabListSource: (id: string) => tabListIds.has(id),
@@ -66,11 +66,11 @@ vi.mock("../arch-sources", () => ({
     rollBackHealedRecipe: rollBackHealedRecipeMock
 }))
 
-vi.mock("../metadata", () => ({
+vi.mock("../../metadata", () => ({
     resolveMetadata: resolveMetadataMock
 }))
 
-vi.mock("../sources", () => ({
+vi.mock("../../sources", () => ({
     listMangaChapters: listMangaChaptersMock,
     findMovedSeriesFor: findMovedSeriesForMock,
     listChaptersForSource: listChaptersForSourceMock,
@@ -88,8 +88,8 @@ vi.mock("../sources", () => ({
     }
 }))
 
-vi.mock("../background/covers", async importOriginal => ({
-    ...(await importOriginal<typeof import("../background/covers")>()),
+vi.mock("../../background/covers", async importOriginal => ({
+    ...(await importOriginal<typeof import("../../background/covers")>()),
     fetchCoverBlob: vi.fn(async () => undefined)
 }))
 
@@ -97,8 +97,8 @@ const changes = recordChanges()
 
 const fakeClock = vi.hoisted(() => ({ active: false, now: 0 }))
 
-vi.mock("../background/handler-types", async importOriginal => {
-    const original = await importOriginal<typeof import("../background/handler-types")>()
+vi.mock("../../background/handler-types", async importOriginal => {
+    const original = await importOriginal<typeof import("../../background/handler-types")>()
     return {
         ...original,
         delay: (ms: number) => {
@@ -111,7 +111,7 @@ vi.mock("../background/handler-types", async importOriginal => {
 
 const MANGAHUB_INTERNAL_ID_MIN = 100_000
 
-vi.mock("../background/chapter-cache", () => ({
+vi.mock("./chapter-cache", () => ({
     purgeStaleMangahubChapterRows: purgeStaleMangahubChapterRowsMock,
     listChaptersViaRenderedTab: listChaptersViaRenderedTabMock,
     MANGAHUB_INTERNAL_ID_MIN
@@ -218,7 +218,7 @@ function makeLink(mangaId: string, sourceId = "mangadex"): SourceLinkRecord {
 
 describe("checkUpdates", () => {
     it("skips manualTracking, onHold, and manga without a sourceLink", async () => {
-        const { checkUpdates } = await import("./updates-sources")
+        const { checkUpdates } = await import("./handlers")
 
         const manual = makeManga({ id: "m-manual", manualTracking: true })
         const onHold = makeManga({ id: "m-hold", onHold: true })
@@ -238,7 +238,7 @@ describe("checkUpdates", () => {
     })
 
     it("checks a synced title that arrived without a link, and keeps the rebuilt link", async () => {
-        const { checkUpdates } = await import("./updates-sources")
+        const { checkUpdates } = await import("./handlers")
         const synced = makeManga({
             id: "m-synced",
             title: "Synced Title",
@@ -273,7 +273,7 @@ describe("checkUpdates", () => {
         }
 
         it("follows it to its new address and counts the title as checked", async () => {
-            const { checkUpdates } = await import("./updates-sources")
+            const { checkUpdates } = await import("./handlers")
             await seedTitle()
             findMovedSeriesForMock.mockResolvedValue({
                 sourceMangaId: "new-name",
@@ -307,7 +307,7 @@ describe("checkUpdates", () => {
         })
 
         it("still reports the failure when the site says nothing about a move", async () => {
-            const { checkUpdates } = await import("./updates-sources")
+            const { checkUpdates } = await import("./handlers")
             await seedTitle()
             findMovedSeriesForMock.mockResolvedValue(null)
             listMangaChaptersMock.mockRejectedValue(failure())
@@ -320,7 +320,7 @@ describe("checkUpdates", () => {
         })
 
         it("does not go looking for a move on any other error", async () => {
-            const { checkUpdates } = await import("./updates-sources")
+            const { checkUpdates } = await import("./handlers")
             await seedTitle()
             listMangaChaptersMock.mockRejectedValue(new SourceRequestError("down", 503))
 
@@ -331,7 +331,7 @@ describe("checkUpdates", () => {
     })
 
     it("records the actual title (not just a count) for a title that needs relinking", async () => {
-        const { checkUpdates } = await import("./updates-sources")
+        const { checkUpdates } = await import("./handlers")
         const noLink = makeManga({ id: "m-nolink", title: "Orphan Title", sourceId: "retired.example" })
         await db.manga.bulkPut([noLink])
         // Intentionally no sourceLink: this is a needs-relink candidate.
@@ -350,7 +350,7 @@ describe("checkUpdates", () => {
     })
 
     it("lists a title on a site the user has not turned back on as needing its site, without reading the site", async () => {
-        const { checkUpdates } = await import("./updates-sources")
+        const { checkUpdates } = await import("./handlers")
         const offSite = makeManga({ id: "m-off", title: "Off Site Title", sourceId: "mangadex" })
         await db.manga.bulkPut([offSite])
         await db.sourceLinks.put(makeLink(offSite.id, "mangadex"))
@@ -370,7 +370,7 @@ describe("checkUpdates", () => {
     })
 
     it("never checks a detected title: no source stands behind it, so it is not a relink case either", async () => {
-        const { checkUpdates } = await import("./updates-sources")
+        const { checkUpdates } = await import("./handlers")
         const detected = makeManga({ id: "detected:site.example:manga:x", sourceId: "detected:site.example" })
         const normal = makeManga({ id: "m-normal" })
         await db.manga.bulkPut([detected, normal])
@@ -386,7 +386,7 @@ describe("checkUpdates", () => {
     })
 
     it("writes an update-check run summary to the diagnostic log (not only on failure)", async () => {
-        const { checkUpdates } = await import("./updates-sources")
+        const { checkUpdates } = await import("./handlers")
         await db.logs.clear()
 
         const normal = makeManga({ id: "m-run" })
@@ -405,13 +405,13 @@ describe("checkUpdates", () => {
 
 describe("checkUpdates cold start", () => {
     afterEach(async () => {
-        const { beginUserSourcesInit } = await import("../background/user-sources-ready")
+        const { beginUserSourcesInit } = await import("../../background/user-sources-ready")
         await beginUserSourcesInit(async () => undefined)
     })
 
     it("does not read or bucket the library until the added sources are registered", async () => {
-        const { beginUserSourcesInit } = await import("../background/user-sources-ready")
-        const { checkUpdates } = await import("./updates-sources")
+        const { beginUserSourcesInit } = await import("../../background/user-sources-ready")
+        const { checkUpdates } = await import("./handlers")
         const normal = makeManga({ id: "m-added" })
         await db.manga.bulkPut([normal])
         await db.sourceLinks.bulkPut([makeLink(normal.id)])
@@ -439,7 +439,7 @@ describe("checkUpdates per-title error handling", () => {
     // ordinary failed+errors bookkeeping - only the bot-blocked branch (see the
     // "checkUpdates bot-block suppression" describe block below) is suppressed.
     it("records an ordinary per-title failure without aborting the rest of the run", async () => {
-        const { checkUpdates } = await import("./updates-sources")
+        const { checkUpdates } = await import("./handlers")
 
         const broken = makeManga({ id: "m-broken", sourceId: "mangadex" })
         const normal = makeManga({ id: "m-normal" })
@@ -480,7 +480,7 @@ describe("checkUpdates per-title error handling", () => {
 // message), not on sourceId - it's a bot-block detector, not a kagane-specific one.
 describe("checkUpdates bot-block suppression (Fix 9)", () => {
     it("does not count a bot-blocked title as failed, still advances checked/done for the rest of the run, and records exactly one skipped-source tally", async () => {
-        const { checkUpdates } = await import("./updates-sources")
+        const { checkUpdates } = await import("./handlers")
 
         const blocked = makeManga({ id: "m-blocked", sourceId: "kagane" })
         const normal = makeManga({ id: "m-normal", sourceId: "mangadex" })
@@ -516,7 +516,7 @@ describe("checkUpdates bot-block suppression (Fix 9)", () => {
     })
 
     it("does not suppress a non-bot-block error even when it comes from the same source as a blocked title", async () => {
-        const { checkUpdates } = await import("./updates-sources")
+        const { checkUpdates } = await import("./handlers")
 
         // The broken title sorts first: once the source refuses, its later titles are skipped for the run.
         const blocked = makeManga({ id: "m-z-blocked", sourceId: "kagane" })
@@ -560,7 +560,7 @@ describe("checkUpdates bot challenges", () => {
     const challenge = (origin = "https://api.reader.example") => new SourceChallengeError(origin, 403)
 
     it("buckets a challenge by the origin that sent it, with a link from the first affected title", async () => {
-        const { checkUpdates } = await import("./updates-sources")
+        const { checkUpdates } = await import("./handlers")
         const one = makeManga({ id: "m-1", title: "First", sourceId: "mangadex" })
         const two = makeManga({ id: "m-2", title: "Second", sourceId: "mangadex" })
         await db.manga.bulkPut([one, two])
@@ -588,7 +588,7 @@ describe("checkUpdates bot challenges", () => {
     })
 
     it("stops asking a site after its first challenge, and still counts and checks everything else", async () => {
-        const { checkUpdates } = await import("./updates-sources")
+        const { checkUpdates } = await import("./handlers")
         const titles = ["m-1", "m-2", "m-3"].map(id => makeManga({ id, title: id, sourceId: "mangadex" }))
         const other = makeManga({ id: "m-4", title: "Other", sourceId: "kagane" })
         await db.manga.bulkPut([...titles, other])
@@ -611,7 +611,7 @@ describe("checkUpdates bot challenges", () => {
     })
 
     it("makes the site eligible for the session setting, which stays off", async () => {
-        const { checkUpdates } = await import("./updates-sources")
+        const { checkUpdates } = await import("./handlers")
         const one = makeManga({ id: "m-1", title: "First", sourceId: "mangadex" })
         await db.manga.put(one)
         await db.sourceLinks.put(makeLink(one.id, "mangadex"))
@@ -625,7 +625,7 @@ describe("checkUpdates bot challenges", () => {
     })
 
     it("sees a challenge an adapter swallowed, rather than reporting nothing new", async () => {
-        const { checkUpdates } = await import("./updates-sources")
+        const { checkUpdates } = await import("./handlers")
         const one = makeManga({ id: "m-1", sourceId: "mangadex" })
         await db.manga.put(one)
         await db.sourceLinks.put(makeLink(one.id, "mangadex"))
@@ -641,7 +641,7 @@ describe("checkUpdates bot challenges", () => {
     })
 
     it("sees a challenge an adapter rewrapped as an ordinary error", async () => {
-        const { checkUpdates } = await import("./updates-sources")
+        const { checkUpdates } = await import("./handlers")
         const one = makeManga({ id: "m-1", sourceId: "mangadex" })
         await db.manga.put(one)
         await db.sourceLinks.put(makeLink(one.id, "mangadex"))
@@ -657,7 +657,7 @@ describe("checkUpdates bot challenges", () => {
     })
 
     it("keeps real chapters when only a later page was challenged", async () => {
-        const { checkUpdates } = await import("./updates-sources")
+        const { checkUpdates } = await import("./handlers")
         const one = makeManga({ id: "m-1", sourceId: "mangadex" })
         await db.manga.put(one)
         await db.sourceLinks.put(makeLink(one.id, "mangadex"))
@@ -683,7 +683,7 @@ describe("checkUpdates bot challenges", () => {
     })
 
     it("lets a tab-list source try its tab first, and prompts only when the tab is challenged too", async () => {
-        const { checkUpdates } = await import("./updates-sources")
+        const { checkUpdates } = await import("./handlers")
         tabListIds.add("mangadex")
         const one = makeManga({ id: "m-1", sourceId: "mangadex" })
         await db.manga.put(one)
@@ -712,7 +712,7 @@ describe("checkUpdates bot challenges", () => {
     })
 
     it("leaves a plain 403 in the skipped bucket with its status as the cause", async () => {
-        const { checkUpdates } = await import("./updates-sources")
+        const { checkUpdates } = await import("./handlers")
         const one = makeManga({ id: "m-1", sourceId: "mangadex" })
         await db.manga.put(one)
         await db.sourceLinks.put(makeLink(one.id, "mangadex"))
@@ -726,7 +726,7 @@ describe("checkUpdates bot challenges", () => {
     })
 
     it("tallies failures and empty lists by cause across titles", async () => {
-        const { checkUpdates } = await import("./updates-sources")
+        const { checkUpdates } = await import("./handlers")
         profileIds.add("mangadex")
         const titles = ["a", "b", "c", "d"].map(id =>
             makeManga({ id: `m-${id}`, sourceId: "mangadex", latestChapterId: "mangadex:chapter:x:1" })
@@ -746,7 +746,7 @@ describe("checkUpdates bot challenges", () => {
     })
 
     it("falls back to the site origin when the title's link is not a web address", async () => {
-        const { checkUpdates } = await import("./updates-sources")
+        const { checkUpdates } = await import("./handlers")
         const one = makeManga({ id: "m-1", sourceId: "mangadex" })
         await db.manga.put(one)
         await db.sourceLinks.put({ ...makeLink(one.id, "mangadex"), url: "javascript:alert(1)" })
@@ -760,7 +760,7 @@ describe("checkUpdates bot challenges", () => {
 
 describe("checkUpdates storage writes", () => {
     it("does not write updateStatus for a scoped (sourceId) check but does for a full check", async () => {
-        const { checkUpdates } = await import("./updates-sources")
+        const { checkUpdates } = await import("./handlers")
 
         const manga = makeManga({ id: "m-1", sourceId: "mangadex" })
         await db.manga.put(manga)
@@ -777,7 +777,7 @@ describe("checkUpdates storage writes", () => {
 
 describe("checkUpdates change reports", () => {
     it("reports the chapters of every title a run advanced", async () => {
-        const { checkUpdates } = await import("./updates-sources")
+        const { checkUpdates } = await import("./handlers")
         const ids = Array.from({ length: 5 }, (_, i) => `adv-${i}`)
         for (const id of ids) {
             await db.manga.put(makeManga({ id, latestChapterId: `${id}:1`, latestChapterNumber: 1 }))
@@ -801,7 +801,7 @@ describe("checkUpdates change reports", () => {
     })
 
     it("reports the chapters and the title whose latest chapter changed", async () => {
-        const { checkUpdates } = await import("./updates-sources")
+        const { checkUpdates } = await import("./handlers")
 
         const manga = makeManga({ id: "m-1", latestChapterId: "old-chapter" })
         await db.manga.put(manga)
@@ -833,7 +833,7 @@ describe("checkUpdates change reports", () => {
     })
 
     it("reports nothing for a title whose stored chapters and latest chapter did not change", async () => {
-        const { checkUpdates } = await import("./updates-sources")
+        const { checkUpdates } = await import("./handlers")
 
         const manga = makeManga({ id: "m-1", latestChapterId: "only-chapter" })
         await db.manga.put(manga)
@@ -860,7 +860,7 @@ describe("checkUpdates change reports", () => {
 
 describe("checkUpdates latestChapterNumber advance gate", () => {
     it("re-points a foreign latestChapterId without counting it as updated when the number did not advance", async () => {
-        const { checkUpdates } = await import("./updates-sources")
+        const { checkUpdates } = await import("./handlers")
 
         const manga = makeManga({ id: "m-1", latestChapterId: "webtoons:ch22", latestChapterNumber: 22 })
         await db.manga.put(manga)
@@ -889,7 +889,7 @@ describe("checkUpdates latestChapterNumber advance gate", () => {
     })
 
     it("counts and reports when the id changed and the number advanced", async () => {
-        const { checkUpdates } = await import("./updates-sources")
+        const { checkUpdates } = await import("./handlers")
 
         const manga = makeManga({ id: "m-1", latestChapterId: "old", latestChapterNumber: 20 })
         await db.manga.put(manga)
@@ -917,7 +917,7 @@ describe("checkUpdates latestChapterNumber advance gate", () => {
     // check's stored per-title high-water keeps 1000 as the previous number for a week, so the real chapters after it
     // are written but not counted as new.
     it.fails("counts the chapters after the first one past a bogus chapter the list took down", async () => {
-        const { checkUpdates } = await import("./updates-sources")
+        const { checkUpdates } = await import("./handlers")
         const id = "mangadex:manga:hw"
         const at = (n: number): ChapterRecord => ({
             id: `${id}:chapter:${n}`,
@@ -946,7 +946,7 @@ describe("checkUpdates latestChapterNumber advance gate", () => {
     })
 
     it("keeps counting an id change whose latest has a non-finite sortKey", async () => {
-        const { checkUpdates } = await import("./updates-sources")
+        const { checkUpdates } = await import("./handlers")
 
         const manga = makeManga({ id: "m-1", latestChapterId: "old", latestChapterNumber: 20 })
         await db.manga.put(manga)
@@ -984,7 +984,7 @@ describe("checkUpdates latestChapterNumber advance gate", () => {
 // the full list so switching the preferred language later re-exposes the others.
 describe("checkUpdates preferred-language gate", () => {
     it("does not advance/notify/count a new chapter that is in a non-preferred language", async () => {
-        const { checkUpdates } = await import("./updates-sources")
+        const { checkUpdates } = await import("./handlers")
 
         const manga = makeManga({ id: "m-1", latestChapterId: "en-20", latestChapterNumber: 20 })
         await db.manga.put(manga)
@@ -1029,7 +1029,7 @@ describe("checkUpdates preferred-language gate", () => {
     })
 
     it("still detects an advance when the new chapter is in the preferred language", async () => {
-        const { checkUpdates } = await import("./updates-sources")
+        const { checkUpdates } = await import("./handlers")
 
         const manga = makeManga({ id: "m-1", latestChapterId: "en-20", latestChapterNumber: 20 })
         await db.manga.put(manga)
@@ -1067,7 +1067,7 @@ describe("checkUpdates preferred-language gate", () => {
     })
 
     it("falls back to the full list for a title translated only in another language (never stranded)", async () => {
-        const { checkUpdates } = await import("./updates-sources")
+        const { checkUpdates } = await import("./handlers")
 
         // Preferred "en", but this title exists only in French. chaptersForLanguage falls
         // back to the full list, so the user still gets update detection rather than a
@@ -1118,7 +1118,7 @@ describe("checkUpdates preferred-language gate", () => {
         }))
 
     it("does not count other languages when the preferred-language chapters were taken down", async () => {
-        const { checkUpdates } = await import("./updates-sources")
+        const { checkUpdates } = await import("./handlers")
         const manga = makeManga({ id: "m-gone", latestChapterId: "en-20", latestChapterNumber: 20 })
         await db.manga.put(manga)
         await db.sourceLinks.put(makeLink(manga.id))
@@ -1141,7 +1141,7 @@ describe("checkUpdates preferred-language gate", () => {
     })
 
     it("brings back down a count other languages already raised", async () => {
-        const { checkUpdates } = await import("./updates-sources")
+        const { checkUpdates } = await import("./handlers")
         const manga = makeManga({ id: "m-raised", latestChapterId: "fr-31", latestChapterNumber: 31 })
         await db.manga.put(manga)
         await db.sourceLinks.put(makeLink(manga.id))
@@ -1173,7 +1173,7 @@ describe("checkUpdates preferred-language gate", () => {
 // though a genuinely numbered, higher chapter was fetched in the same batch.
 describe("checkUpdates unnumbered-chapter guard (Infinity leak class, site 4)", () => {
     it("points latestChapterId/sourceUrl at the highest NUMBERED chapter, ignoring an unnumbered one fetched alongside it", async () => {
-        const { checkUpdates } = await import("./updates-sources")
+        const { checkUpdates } = await import("./handlers")
 
         const manga = makeManga({ id: "m-1", latestChapterId: "old", latestChapterNumber: 5 })
         await db.manga.put(manga)
@@ -1209,7 +1209,7 @@ describe("checkUpdates unnumbered-chapter guard (Infinity leak class, site 4)", 
 
 describe("checkUpdates MangaHub junk-row purge wiring", () => {
     it("calls the shared purge helper for a mangahub title after a successful chapter-list fetch", async () => {
-        const { checkUpdates } = await import("./updates-sources")
+        const { checkUpdates } = await import("./handlers")
 
         const manga = makeManga({ id: "m-mangahub", sourceId: "mangahub" })
         await db.manga.put(manga)
@@ -1236,7 +1236,7 @@ describe("checkUpdates MangaHub junk-row purge wiring", () => {
     })
 
     it("does not call the purge helper for a non-mangahub title", async () => {
-        const { checkUpdates } = await import("./updates-sources")
+        const { checkUpdates } = await import("./handlers")
 
         const manga = makeManga({ id: "m-mangadex", sourceId: "mangadex" })
         await db.manga.put(manga)
@@ -1254,7 +1254,7 @@ describe("repairMangahubChapterNumbers one-shot poisoned-library sweep", () => {
     afterEach(resumeIdGuard)
 
     it("corrects a poisoned mangahub manga's latestChapterNumber even when manualTracking/onHold would make checkUpdates skip it", async () => {
-        const { repairMangahubChapterNumbers } = await import("./updates-sources")
+        const { repairMangahubChapterNumbers } = await import("./handlers")
 
         const poisoned = makeManga({
             id: "mangahub:manga:some-series",
@@ -1303,7 +1303,7 @@ describe("repairMangahubChapterNumbers one-shot poisoned-library sweep", () => {
     })
 
     it("ignores non-mangahub and non-poisoned manga", async () => {
-        const { repairMangahubChapterNumbers } = await import("./updates-sources")
+        const { repairMangahubChapterNumbers } = await import("./handlers")
 
         const healthy = makeManga({
             id: "mangahub:manga:healthy",
@@ -1327,7 +1327,7 @@ describe("repairMangahubChapterNumbers one-shot poisoned-library sweep", () => {
     })
 
     it("sets the one-time completion flag and does not re-fetch on a second invocation", async () => {
-        const { repairMangahubChapterNumbers } = await import("./updates-sources")
+        const { repairMangahubChapterNumbers } = await import("./handlers")
 
         const poisoned = makeManga({
             id: "mangahub:manga:some-series",
@@ -1359,7 +1359,7 @@ describe("repairMangahubChapterNumbers one-shot poisoned-library sweep", () => {
     })
 
     it("locally heals the poisoned number even when the fetch fails (Cloudflare block)", async () => {
-        const { repairMangahubChapterNumbers } = await import("./updates-sources")
+        const { repairMangahubChapterNumbers } = await import("./handlers")
 
         const poisoned = makeManga({
             id: "mangahub:manga:some-series",
@@ -1404,7 +1404,7 @@ describe("repairMangahubChapterNumbers one-shot poisoned-library sweep", () => {
     // Fix 4: guard against writing a freshly-fetched chapter list back to a manga a
     // concurrent library:remove/merge deleted while the network fetch was in flight.
     it("does not write the fetched chapters back when the manga is deleted during the fetch (race guard)", async () => {
-        const { repairMangahubChapterNumbers } = await import("./updates-sources")
+        const { repairMangahubChapterNumbers } = await import("./handlers")
 
         const poisoned = makeManga({
             id: "mangahub:manga:some-series",
@@ -1453,7 +1453,7 @@ describe("repairMangahubChapterNumbers unnumbered-chapter guard (Infinity leak c
     afterEach(resumeIdGuard)
 
     it("repairs latestChapterId to the highest NUMBERED chapter, ignoring an unnumbered one fetched alongside it", async () => {
-        const { repairMangahubChapterNumbers } = await import("./updates-sources")
+        const { repairMangahubChapterNumbers } = await import("./handlers")
 
         const poisoned = makeManga({
             id: "mangahub:manga:some-series",
@@ -1503,7 +1503,7 @@ describe("repairMangahubChapterNumbers initial-query failure (Fix 8)", () => {
     afterEach(resumeIdGuard)
 
     it("does not set the completion flag when the initial poisoned-titles query fails, and retries the query on the next call", async () => {
-        const { repairMangahubChapterNumbers } = await import("./updates-sources")
+        const { repairMangahubChapterNumbers } = await import("./handlers")
 
         const whereSpy = vi.spyOn(db.manga, "filter").mockImplementationOnce(() => {
             throw new Error("query exploded")
@@ -1545,7 +1545,7 @@ describe("repairMangahubChapterNumbers initial-query failure (Fix 8)", () => {
 
 describe("backfillMangaGenres change reports", () => {
     it("reports each title whose genres it filled", async () => {
-        const { backfillMangaGenres } = await import("./updates-sources")
+        const { backfillMangaGenres } = await import("./handlers")
 
         const mangaA = makeManga({ id: "m-a", mangaUrl: "https://mangadex.org/title/a" })
         const mangaB = makeManga({ id: "m-b", mangaUrl: "https://mangadex.org/title/b" })
@@ -1558,7 +1558,7 @@ describe("backfillMangaGenres change reports", () => {
     })
 
     it("reports nothing when nothing needed backfilling", async () => {
-        const { backfillMangaGenres } = await import("./updates-sources")
+        const { backfillMangaGenres } = await import("./handlers")
 
         await backfillMangaGenres()
 
@@ -1566,7 +1566,7 @@ describe("backfillMangaGenres change reports", () => {
     })
 
     it("fills an unknown publication status from the metadata provider", async () => {
-        const { backfillMangaGenres } = await import("./updates-sources")
+        const { backfillMangaGenres } = await import("./handlers")
 
         // A non-MangaDex title with genres + cover already present, only status unknown.
         const m = makeManga({
@@ -1589,7 +1589,7 @@ describe("backfillMangaGenres change reports", () => {
     })
 
     it("does not flip an ongoing title to finished (or rebind anilistId) on a wrong-title fuzzy match", async () => {
-        const { backfillMangaGenres } = await import("./updates-sources")
+        const { backfillMangaGenres } = await import("./handlers")
 
         // Already correctly bound + genuinely ongoing. AniList's fuzzy search returns a
         // DIFFERENT, finished series - no title check would mis-file it as completed and
@@ -1619,7 +1619,7 @@ describe("backfillMangaGenres change reports", () => {
     })
 
     it("upgrades an ongoing title to the catalog's finished status so it can reach Completed (S1)", async () => {
-        const { backfillMangaGenres } = await import("./updates-sources")
+        const { backfillMangaGenres } = await import("./handlers")
 
         // Genres + cover already present, status still "ongoing" from add-time; the series
         // has since finished upstream.
@@ -1640,7 +1640,7 @@ describe("backfillMangaGenres change reports", () => {
     })
 
     it("does not downgrade an ongoing title when the catalog still reports ongoing (S1)", async () => {
-        const { backfillMangaGenres } = await import("./updates-sources")
+        const { backfillMangaGenres } = await import("./handlers")
 
         const m = makeManga({
             id: "m-still-ongoing",
@@ -1658,8 +1658,8 @@ describe("backfillMangaGenres change reports", () => {
     })
 
     it("fetches a catalog cover from an official source through the site's cover route and stores the original", async () => {
-        const { backfillMangaGenres } = await import("./updates-sources")
-        const { fetchCoverBlob } = await import("../background/covers")
+        const { backfillMangaGenres } = await import("./handlers")
+        const { fetchCoverBlob } = await import("../../background/covers")
         const official = "https://uploads.mangadex.org/covers/abc/def.jpg"
 
         const m = makeManga({ id: "m-proxied", sourceId: "reader-example", status: "ongoing", genres: ["Action"] })
@@ -1675,7 +1675,7 @@ describe("backfillMangaGenres change reports", () => {
     })
 
     it("stamps metadataUpdatedAt on a no-match so it is not re-queried next run", async () => {
-        const { backfillMangaGenres } = await import("./updates-sources")
+        const { backfillMangaGenres } = await import("./handlers")
 
         const m = makeManga({ id: "m-nomatch", status: "unknown", genres: ["Action"], coverUrl: "https://cdn/c.jpg" })
         await db.manga.put(m)
@@ -1691,7 +1691,7 @@ describe("backfillMangaGenres change reports", () => {
 
 describe("checkUpdates progress writes", () => {
     it("writes incremental updateProgress and marks it done when the loop finishes", async () => {
-        const { checkUpdates } = await import("./updates-sources")
+        const { checkUpdates } = await import("./handlers")
 
         const mangaA = makeManga({ id: "m-a", title: "Manga A" })
         const mangaB = makeManga({ id: "m-b", title: "Manga B" })
@@ -1712,7 +1712,7 @@ describe("checkUpdates progress writes", () => {
     })
 
     it("records a failure state instead of throwing when loading the library fails", async () => {
-        const { checkUpdates } = await import("./updates-sources")
+        const { checkUpdates } = await import("./handlers")
 
         vi.spyOn(db.manga, "toArray").mockRejectedValueOnce(new Error("db exploded"))
 
@@ -1729,7 +1729,7 @@ describe("checkUpdates progress writes", () => {
 
 describe("updates:check handler", () => {
     it("acks immediately without awaiting the full check, and reports alreadyRunning on a concurrent call", async () => {
-        const { updatesSourcesHandlers } = await import("./updates-sources")
+        const { updatesSourcesHandlers } = await import("./handlers")
 
         const manga = makeManga({ id: "m-1" })
         await db.manga.put(manga)
@@ -1763,7 +1763,7 @@ describe("updates:check handler", () => {
     })
 
     it("re-checks every site named in one message (fix-it Retry now and Turn on)", async () => {
-        const { updatesSourcesHandlers } = await import("./updates-sources")
+        const { updatesSourcesHandlers } = await import("./handlers")
         const handler = updatesSourcesHandlers["updates:check"]
         if (!handler) throw new Error("handler missing")
         await db.manga.put(makeManga({ id: "md-title" }))
@@ -1806,7 +1806,7 @@ describe("updates:check handler", () => {
 
 describe("updates:check handler stale-progress self-healing", () => {
     it("clears a stuck updateProgress from a crashed check and proceeds with a new check", async () => {
-        const { updatesSourcesHandlers } = await import("./updates-sources")
+        const { updatesSourcesHandlers } = await import("./handlers")
 
         const manga = makeManga({ id: "m-1" })
         await db.manga.put(manga)
@@ -1843,7 +1843,7 @@ describe("updates:check handler stale-progress self-healing", () => {
     })
 
     it("treats a recent running updateProgress as still active and reports alreadyRunning", async () => {
-        const { updatesSourcesHandlers } = await import("./updates-sources")
+        const { updatesSourcesHandlers } = await import("./handlers")
 
         // Well within the staleness threshold - a check plausibly still in progress.
         const recentStartedAt = Date.now() - 30 * 1000
@@ -1871,7 +1871,7 @@ describe("updates:check handler stale-progress self-healing", () => {
 
 describe("clearStaleUpdateProgress (startup/install proactive recovery)", () => {
     it("flips a persisted running: true to false, regardless of age", async () => {
-        const { clearStaleUpdateProgress } = await import("./updates-sources")
+        const { clearStaleUpdateProgress } = await import("./handlers")
         // Even a RECENT running record is stale at startup: the in-memory guard is
         // false in a fresh worker, so nothing is actually running to belong to it. A
         // check that crashed the extension mid-update bricked the UI on exactly this.
@@ -1889,7 +1889,7 @@ describe("clearStaleUpdateProgress (startup/install proactive recovery)", () => 
     })
 
     it("is a no-op when there is no progress record or it is already not running", async () => {
-        const { clearStaleUpdateProgress } = await import("./updates-sources")
+        const { clearStaleUpdateProgress } = await import("./handlers")
         await clearStaleUpdateProgress()
         expect(storageLocal.store.get("updateProgress")).toBeUndefined()
 
@@ -1900,7 +1900,7 @@ describe("clearStaleUpdateProgress (startup/install proactive recovery)", () => 
     })
 
     it("does not resurrect a stale snapshot over a check that completed during its read (TOCTOU)", async () => {
-        const { checkUpdates, clearStaleUpdateProgress } = await import("./updates-sources")
+        const { checkUpdates, clearStaleUpdateProgress } = await import("./handlers")
 
         // Genuinely stale record from a crashed prior check.
         await storageLocal.set({ updateProgress: { running: true, done: 3, total: 10, startedAt: 111 } })
@@ -1931,7 +1931,7 @@ describe("clearStaleUpdateProgress (startup/install proactive recovery)", () => 
 
 describe("abortLongRunningTasks covers backfillMangaGenres", () => {
     it("stops the genre backfill loop at the next title", async () => {
-        const { backfillMangaGenres, abortLongRunningTasks } = await import("./updates-sources")
+        const { backfillMangaGenres, abortLongRunningTasks } = await import("./handlers")
 
         for (let i = 0; i < 4; i++) {
             await db.manga.put(makeManga({ id: `g-${i}`, mangaUrl: `https://example.test/${i}`, genres: [] }))
@@ -1948,7 +1948,7 @@ describe("abortLongRunningTasks covers backfillMangaGenres", () => {
     })
 
     it("does not run the cover fetch for a title whose genre fetch triggered the abort", async () => {
-        const { backfillMangaGenres, abortLongRunningTasks } = await import("./updates-sources")
+        const { backfillMangaGenres, abortLongRunningTasks } = await import("./handlers")
 
         // Missing BOTH genres and cover, so both branches would otherwise run for this title.
         await db.manga.put(makeManga({ id: "g-both", mangaUrl: "https://example.test/x", genres: [] }))
@@ -1967,7 +1967,7 @@ describe("abortLongRunningTasks covers backfillMangaGenres", () => {
 
 describe("checkUpdates concurrency guard", () => {
     it("a second concurrent call returns immediately instead of running the loop twice", async () => {
-        const { checkUpdates } = await import("./updates-sources")
+        const { checkUpdates } = await import("./handlers")
 
         const manga = makeManga({ id: "m-1" })
         await db.manga.put(manga)
@@ -1998,7 +1998,7 @@ describe("checkUpdates concurrency guard", () => {
     })
 
     it("two scheduled runs started in the same tick (period and continuation alarms) check a title once", async () => {
-        const { checkScheduledUpdates } = await import("./updates-sources")
+        const { checkScheduledUpdates } = await import("./handlers")
         storageLocal.store.set("settings", { updateIntervalMinutes: 5, autoPauseDays: 0 })
         await db.manga.put(makeManga({ id: "m-1" }))
         await db.sourceLinks.put(makeLink("m-1"))
@@ -2010,7 +2010,7 @@ describe("checkUpdates concurrency guard", () => {
     })
 
     it("a manual Check now landing in the same tick as an alarm run does not start a second loop", async () => {
-        const { checkScheduledUpdates, checkUpdates } = await import("./updates-sources")
+        const { checkScheduledUpdates, checkUpdates } = await import("./handlers")
         storageLocal.store.set("settings", { updateIntervalMinutes: 5, autoPauseDays: 0 })
         await db.manga.put(makeManga({ id: "m-1" }))
         await db.sourceLinks.put(makeLink("m-1"))
@@ -2022,7 +2022,7 @@ describe("checkUpdates concurrency guard", () => {
     })
 
     it("releases the guard when a pending extension update stops the run before it starts", async () => {
-        const { checkUpdates } = await import("./updates-sources")
+        const { checkUpdates } = await import("./handlers")
         await db.manga.put(makeManga({ id: "m-1" }))
         await db.sourceLinks.put(makeLink("m-1"))
         listMangaChaptersMock.mockResolvedValue([])
@@ -2036,7 +2036,7 @@ describe("checkUpdates concurrency guard", () => {
     })
 
     it("abortLongRunningTasks stops the loop at the next title instead of finishing the library", async () => {
-        const { checkUpdates, abortLongRunningTasks } = await import("./updates-sources")
+        const { checkUpdates, abortLongRunningTasks } = await import("./handlers")
 
         for (let i = 0; i < 4; i++) {
             const manga = makeManga({ id: `m-${i}` })
@@ -2059,7 +2059,7 @@ describe("checkUpdates concurrency guard", () => {
     })
 
     it("an aborted check does not publish its partial counts as the library-wide status", async () => {
-        const { checkUpdates, abortLongRunningTasks } = await import("./updates-sources")
+        const { checkUpdates, abortLongRunningTasks } = await import("./handlers")
 
         for (let i = 0; i < 4; i++) {
             const manga = makeManga({ id: `m-${i}` })
@@ -2097,7 +2097,7 @@ describe("checkUpdates source change during a check", () => {
     })
 
     it("keeps only the new source's chapters and its latest chapter after the old fetch returns", async () => {
-        const { checkUpdates } = await import("./updates-sources")
+        const { checkUpdates } = await import("./handlers")
         const oldChapters = [1, 2, 3].map(n => chapter("mangadex", n, "mangadex.org"))
         await db.manga.put(
             makeManga({
@@ -2157,7 +2157,7 @@ describe("checkUpdates source change during a check", () => {
 
 describe("updates:new-chapters handler", () => {
     it("returns chapters newer than lastReadChapterNumber, falling back to the last 3", async () => {
-        const { updatesSourcesHandlers } = await import("./updates-sources")
+        const { updatesSourcesHandlers } = await import("./handlers")
 
         const manga = makeManga({ id: "m-1", lastReadChapterNumber: 3 })
         await db.manga.put(manga)
@@ -2182,7 +2182,7 @@ describe("updates:new-chapters handler", () => {
     })
 
     it("excludes chapters in a non-preferred language from the new-chapters list", async () => {
-        const { updatesSourcesHandlers } = await import("./updates-sources")
+        const { updatesSourcesHandlers } = await import("./handlers")
 
         const manga = makeManga({ id: "m-lang", lastReadChapterNumber: 20 })
         await db.manga.put(manga)
@@ -2229,7 +2229,7 @@ describe("updates:new-chapters handler", () => {
     })
 
     it("falls back to the last 3 chapters when none are newer than lastReadChapterNumber", async () => {
-        const { updatesSourcesHandlers } = await import("./updates-sources")
+        const { updatesSourcesHandlers } = await import("./handlers")
 
         const manga = makeManga({ id: "m-2", lastReadChapterNumber: 10 })
         await db.manga.put(manga)
@@ -2258,7 +2258,7 @@ describe("updates:new-chapters handler", () => {
     // unnumbered chapter (Infinity > sinceKey), so it used to be reported as a "new"
     // chapter on every single update check, forever.
     it("never reports an unnumbered (Infinity sortKey) chapter as newer-than-lastRead, even though Infinity beats any real chapter number", async () => {
-        const { updatesSourcesHandlers } = await import("./updates-sources")
+        const { updatesSourcesHandlers } = await import("./handlers")
 
         const manga = makeManga({ id: "m-3", lastReadChapterNumber: 1 })
         await db.manga.put(manga)
@@ -2311,7 +2311,7 @@ describe("updates:new-chapters handler", () => {
 
 describe("checkExtensionUpdate", () => {
     it("clears a stale extensionUpdate value before fetching fresh data when forced", async () => {
-        const { checkExtensionUpdate } = await import("./updates-sources")
+        const { checkExtensionUpdate } = await import("./handlers")
 
         await storageLocal.set({
             extensionUpdate: {
@@ -2355,7 +2355,7 @@ describe("checkExtensionUpdate", () => {
 // with alreadyRunning until the 15-minute stale timeout.
 describe("checkUpdates mid-loop throw leaves persisted progress not-running (Bug 8)", () => {
     it("resets updateProgress.running to false when db.sourceLinks.get rejects mid-loop", async () => {
-        const { checkUpdates } = await import("./updates-sources")
+        const { checkUpdates } = await import("./handlers")
 
         const manga = makeManga({ id: "m-1" })
         await db.manga.put(manga)
@@ -2376,7 +2376,7 @@ describe("checkUpdates mid-loop throw leaves persisted progress not-running (Bug
 // multi-minute loop that re-defers it.
 describe("pending-update latch (Bug 22)", () => {
     it("checkUpdates early-returns without touching the library when an update is pending", async () => {
-        const { checkUpdates, markUpdatePending } = await import("./updates-sources")
+        const { checkUpdates, markUpdatePending } = await import("./handlers")
 
         const manga = makeManga({ id: "m-1" })
         await db.manga.put(manga)
@@ -2390,7 +2390,7 @@ describe("pending-update latch (Bug 22)", () => {
     })
 
     it("backfillMangaGenres early-returns when an update is pending", async () => {
-        const { backfillMangaGenres, markUpdatePending } = await import("./updates-sources")
+        const { backfillMangaGenres, markUpdatePending } = await import("./handlers")
 
         await db.manga.put(makeManga({ id: "m-1", mangaUrl: "https://mangadex.org/title/a", genres: [] }))
         resolveGenresForMock.mockResolvedValue(["Action"])
@@ -2402,7 +2402,7 @@ describe("pending-update latch (Bug 22)", () => {
     })
 
     it("clearUpdatePending re-enables the checks", async () => {
-        const { checkUpdates, markUpdatePending, clearUpdatePending } = await import("./updates-sources")
+        const { checkUpdates, markUpdatePending, clearUpdatePending } = await import("./handlers")
 
         const manga = makeManga({ id: "m-1" })
         await db.manga.put(manga)
@@ -2419,7 +2419,7 @@ describe("pending-update latch (Bug 22)", () => {
 
 describe("checkUpdates profile-source honesty", () => {
     it("does not count a tracking-only profile title as checked; it gets its own tally and no fetch", async () => {
-        const { checkUpdates } = await import("./updates-sources")
+        const { checkUpdates } = await import("./handlers")
         trackingOnlyIds.add("kagane")
         const tracked = makeManga({ id: "m-tracked", sourceId: "kagane" })
         const normal = makeManga({ id: "m-normal", sourceId: "mangadex" })
@@ -2442,7 +2442,7 @@ describe("checkUpdates profile-source honesty", () => {
     })
 
     it("records an empty chapter list from a profile source, whether or not the title had a chapter yet", async () => {
-        const { checkUpdates } = await import("./updates-sources")
+        const { checkUpdates } = await import("./handlers")
         profileIds.add("kagane")
         const had = makeManga({ id: "m-had", sourceId: "kagane", latestChapterId: "kagane:chapter:x:3" })
         const fresh = makeManga({ id: "m-fresh", sourceId: "kagane" })
@@ -2464,7 +2464,7 @@ describe("checkUpdates profile-source honesty", () => {
     })
 
     it("counts a list that stops below the title's latest chapter and keeps that latest", async () => {
-        const { checkUpdates } = await import("./updates-sources")
+        const { checkUpdates } = await import("./handlers")
         profileIds.add("kagane")
         const title = makeManga({
             id: "m-short",
@@ -2500,7 +2500,7 @@ describe("checkUpdates profile-source honesty", () => {
     })
 
     it("leaves a bundled source as it was: no folding, a list can correct the latest down, no baseline", async () => {
-        const { checkUpdates } = await import("./updates-sources")
+        const { checkUpdates } = await import("./handlers")
         const title = makeManga({
             id: "m-bundled",
             sourceId: "mangadex",
@@ -2546,7 +2546,7 @@ describe("checkUpdates profile-source honesty", () => {
     })
 
     it("does not flag an empty list from a bundled (non-profile) source", async () => {
-        const { checkUpdates } = await import("./updates-sources")
+        const { checkUpdates } = await import("./handlers")
         const had = makeManga({ id: "m-had", sourceId: "mangadex", latestChapterId: "x" })
         await db.manga.put(had)
         await db.sourceLinks.put(makeLink(had.id))
@@ -2577,7 +2577,7 @@ describe("checkUpdates profile-source health", () => {
     }
 
     it("one run of empty lists is not enough to call a site degraded", async () => {
-        const { checkUpdates } = await import("./updates-sources")
+        const { checkUpdates } = await import("./handlers")
         await seedSite()
         listMangaChaptersMock.mockResolvedValue([])
 
@@ -2587,7 +2587,7 @@ describe("checkUpdates profile-source health", () => {
     })
 
     it("two runs of empty lists in a row mark it degraded", async () => {
-        const { checkUpdates } = await import("./updates-sources")
+        const { checkUpdates } = await import("./handlers")
         await seedSite()
         listMangaChaptersMock.mockResolvedValue([])
 
@@ -2599,7 +2599,7 @@ describe("checkUpdates profile-source health", () => {
     })
 
     it("keeps a bundled source out of it", async () => {
-        const { checkUpdates } = await import("./updates-sources")
+        const { checkUpdates } = await import("./handlers")
         await db.manga.put(makeManga({ id: "m-b" }))
         await db.sourceLinks.put(makeLink("m-b"))
         listMangaChaptersMock.mockResolvedValue([])
@@ -2611,7 +2611,7 @@ describe("checkUpdates profile-source health", () => {
     })
 
     it("undoes a heal that goes bad within three runs", async () => {
-        const { checkUpdates } = await import("./updates-sources")
+        const { checkUpdates } = await import("./handlers")
         await seedSite()
         storageLocal.store.set("profileHealth", {
             "lists-site": {
@@ -2659,7 +2659,7 @@ describe("checkUpdates scheduled tab-render sources", () => {
     }
 
     it("renders the page in a tab when the plain fetch comes back empty, and counts a new chapter", async () => {
-        const { checkUpdates } = await import("./updates-sources")
+        const { checkUpdates } = await import("./handlers")
         await trackedTabTitle()
         listMangaChaptersMock.mockResolvedValue([])
         listChaptersViaRenderedTabMock.mockResolvedValue([chapterRow(3), chapterRow(4)])
@@ -2675,7 +2675,7 @@ describe("checkUpdates scheduled tab-render sources", () => {
     })
 
     it("skips a title the render is rate-limiting, without calling it a failure or an empty list", async () => {
-        const { checkUpdates } = await import("./updates-sources")
+        const { checkUpdates } = await import("./handlers")
         await trackedTabTitle()
         listMangaChaptersMock.mockResolvedValue([])
         listChaptersViaRenderedTabMock.mockResolvedValue(undefined)
@@ -2695,7 +2695,7 @@ describe("checkUpdates scheduled tab-render sources", () => {
     })
 
     it("does not render when the plain fetch already lists chapters", async () => {
-        const { checkUpdates } = await import("./updates-sources")
+        const { checkUpdates } = await import("./handlers")
         await trackedTabTitle()
         listMangaChaptersMock.mockResolvedValue([chapterRow(3)])
 
@@ -2705,7 +2705,7 @@ describe("checkUpdates scheduled tab-render sources", () => {
     })
 
     it("reports a render that lists nothing as an empty list, like any profile source", async () => {
-        const { checkUpdates } = await import("./updates-sources")
+        const { checkUpdates } = await import("./handlers")
         await trackedTabTitle()
         listMangaChaptersMock.mockResolvedValue([])
         listChaptersViaRenderedTabMock.mockResolvedValue([])
@@ -2717,7 +2717,7 @@ describe("checkUpdates scheduled tab-render sources", () => {
     })
 
     it("never renders for a profile source that is not on the tab list source", async () => {
-        const { checkUpdates } = await import("./updates-sources")
+        const { checkUpdates } = await import("./handlers")
         profileIds.add("kagane")
         const title = makeManga({ id: "m-fetch", sourceId: "kagane", latestChapterId: "kagane:chapter:abc:3" })
         await db.manga.put(title)
@@ -2730,7 +2730,7 @@ describe("checkUpdates scheduled tab-render sources", () => {
     })
 
     it("leaves an on-visit (tracking-only) source alone in the background: no fetch and no render", async () => {
-        const { checkUpdates } = await import("./updates-sources")
+        const { checkUpdates } = await import("./handlers")
         profileIds.add("kagane")
         trackingOnlyIds.add("kagane")
         const title = makeManga({ id: "m-visit", sourceId: "kagane" })
@@ -2774,7 +2774,7 @@ describe("checkExtensionUpdate signed-artifact gate", () => {
     }
 
     it("Firefox: asks AMO, never GitHub, and stores the public version with the listing link", async () => {
-        const { checkExtensionUpdate } = await import("./updates-sources")
+        const { checkExtensionUpdate } = await import("./handlers")
         vi.stubEnv("BROWSER", "firefox")
         stubAmo({ current_version: { version: "2.0.0", reviewed: "2026-11-26T15:23:32Z" } })
 
@@ -2796,7 +2796,7 @@ describe("checkExtensionUpdate signed-artifact gate", () => {
     })
 
     it("Firefox for Android: links the Android listing", async () => {
-        const { checkExtensionUpdate } = await import("./updates-sources")
+        const { checkExtensionUpdate } = await import("./handlers")
         vi.stubEnv("BROWSER", "firefox")
         const runtime = (globalThis as unknown as { browser: { runtime: Record<string, unknown> } }).browser.runtime
         runtime.getPlatformInfo = async () => ({ os: "android" })
@@ -2810,7 +2810,7 @@ describe("checkExtensionUpdate signed-artifact gate", () => {
     })
 
     it("Firefox: the same version on AMO is not an update", async () => {
-        const { checkExtensionUpdate } = await import("./updates-sources")
+        const { checkExtensionUpdate } = await import("./handlers")
         vi.stubEnv("BROWSER", "firefox")
         const installed = browser.runtime.getManifest().version
         stubAmo({ current_version: { version: installed, reviewed: "2026-11-26T15:23:32Z" } })
@@ -2821,7 +2821,7 @@ describe("checkExtensionUpdate signed-artifact gate", () => {
     })
 
     it("Firefox: a broken or failed AMO answer stores nothing and backs off", async () => {
-        const { checkExtensionUpdate } = await import("./updates-sources")
+        const { checkExtensionUpdate } = await import("./handlers")
         vi.stubEnv("BROWSER", "firefox")
         stubAmo({ current_version: { version: "<script>", reviewed: "nope" } })
         await checkExtensionUpdate(true)
@@ -2836,7 +2836,7 @@ describe("checkExtensionUpdate signed-artifact gate", () => {
     })
 
     it("Firefox: the download handler stays off (AMO is the only install path)", async () => {
-        const { updatesSourcesHandlers } = await import("./updates-sources")
+        const { updatesSourcesHandlers } = await import("./handlers")
         vi.stubEnv("BROWSER", "firefox")
         await storageLocal.set({
             extensionUpdate: { available: true, downloadUrl: "https://github.com/x/ff.xpi", downloadName: "ff.xpi" }
@@ -2848,7 +2848,7 @@ describe("checkExtensionUpdate signed-artifact gate", () => {
     })
 
     it("Chrome Web Store install: never asks GitHub (the store's update_url updates it)", async () => {
-        const { checkExtensionUpdate } = await import("./updates-sources")
+        const { checkExtensionUpdate } = await import("./handlers")
         vi.stubEnv("BROWSER", "chrome")
         stubRelease([{ name: "storyhoard-2.0.0-chrome.zip", browser_download_url: "https://x/cr.zip" }])
         const getManifest = vi
@@ -2866,7 +2866,7 @@ describe("checkExtensionUpdate signed-artifact gate", () => {
     })
 
     it("Chrome: surfaces the update from the -chrome.zip at release time (no signing gate)", async () => {
-        const { checkExtensionUpdate } = await import("./updates-sources")
+        const { checkExtensionUpdate } = await import("./handlers")
         vi.stubEnv("BROWSER", "chrome")
         stubRelease([{ name: "storyhoard-2.0.0-chrome.zip", browser_download_url: "https://x/cr.zip" }])
 
@@ -2884,7 +2884,7 @@ describe("checkExtensionUpdate failure backoff", () => {
     })
 
     async function checkThatNeverHearsBack(): Promise<{ timeoutMs: number[]; url: string }> {
-        const { checkExtensionUpdate } = await import("./updates-sources")
+        const { checkExtensionUpdate } = await import("./handlers")
         const controller = new AbortController()
         const timeoutMs: number[] = []
         const timeout = vi.spyOn(AbortSignal, "timeout").mockImplementation(ms => {
@@ -2924,7 +2924,7 @@ describe("checkExtensionUpdate failure backoff", () => {
     })
 
     it("does not ask GitHub again on the next unforced check after a rate-limited answer", async () => {
-        const { checkExtensionUpdate } = await import("./updates-sources")
+        const { checkExtensionUpdate } = await import("./handlers")
         const fetchMock = vi.fn(async () => ({
             ok: false,
             status: 403,
@@ -2939,7 +2939,7 @@ describe("checkExtensionUpdate failure backoff", () => {
     })
 
     it("does not ask GitHub again on the next unforced check after a network error", async () => {
-        const { checkExtensionUpdate } = await import("./updates-sources")
+        const { checkExtensionUpdate } = await import("./handlers")
         const fetchMock = vi.fn(async () => {
             throw new TypeError("Failed to fetch")
         })
@@ -2952,7 +2952,7 @@ describe("checkExtensionUpdate failure backoff", () => {
     })
 
     it("tries again once the failure backoff has passed, and a forced check always asks", async () => {
-        const { checkExtensionUpdate } = await import("./updates-sources")
+        const { checkExtensionUpdate } = await import("./handlers")
         let now = 1_000_000_000_000
         vi.spyOn(Date, "now").mockImplementation(() => now)
         const fetchMock = vi.fn(async () => ({
@@ -2982,7 +2982,7 @@ describe("extension-update:download host and availability gate", () => {
     })
 
     async function runDownload(stored: Record<string, unknown>) {
-        const { updatesSourcesHandlers } = await import("./updates-sources")
+        const { updatesSourcesHandlers } = await import("./handlers")
         await storageLocal.set({ extensionUpdate: stored })
         const handler = updatesSourcesHandlers["extension-update:download"]
         if (!handler) throw new Error("handler missing")
@@ -3074,7 +3074,7 @@ describe("checkUpdates transient short list", () => {
     })
 
     it("does not count a chapter as new again after the list briefly came back one short", async () => {
-        const { checkUpdates } = await import("./updates-sources")
+        const { checkUpdates } = await import("./handlers")
         const manga = makeManga({
             id: "m-short",
             latestChapterId: "mangadex:ch10",
@@ -3099,7 +3099,7 @@ describe("checkUpdates transient short list", () => {
     })
 
     it("still counts a chapter past the one it had before the short list", async () => {
-        const { checkUpdates } = await import("./updates-sources")
+        const { checkUpdates } = await import("./handlers")
         const manga = makeManga({
             id: "m-short2",
             latestChapterId: "mangadex:ch10",
@@ -3122,7 +3122,7 @@ describe("checkUpdates transient short list", () => {
 
 describe("checkUpdates bot-blocked source is asked once per run", () => {
     it("skips the rest of a source's titles after its first 403 and counts them as skipped", async () => {
-        const { checkUpdates } = await import("./updates-sources")
+        const { checkUpdates } = await import("./handlers")
         const ids = ["m-b1", "m-b2", "m-b3"]
         await db.manga.bulkPut(ids.map(id => makeManga({ id, sourceId: "kagane" })))
         await db.sourceLinks.bulkPut(ids.map(id => makeLink(id, "kagane")))
@@ -3172,7 +3172,7 @@ describe("scheduled update check", () => {
     const run = (fn: () => Promise<unknown>) => fn()
 
     it("checks only due titles, oldest first, and stamps them", async () => {
-        const { checkScheduledUpdates } = await import("./updates-sources")
+        const { checkScheduledUpdates } = await import("./handlers")
         setInterval(5)
         await seed("fresh", "a.test")
         await seed("stale", "b.test")
@@ -3191,7 +3191,7 @@ describe("scheduled update check", () => {
     })
 
     it("does nothing, and leaves the status alone, when nothing is due", async () => {
-        const { checkScheduledUpdates } = await import("./updates-sources")
+        const { checkScheduledUpdates } = await import("./handlers")
         setInterval(60)
         await seed("a", "a.test")
         storageLocal.store.set("updateLastChecked", { a: Date.now() - 1000 })
@@ -3204,7 +3204,7 @@ describe("scheduled update check", () => {
     })
 
     it("reports a scheduled run as what it checked out of the eligible library", async () => {
-        const { checkScheduledUpdates } = await import("./updates-sources")
+        const { checkScheduledUpdates } = await import("./handlers")
         setInterval(5)
         await seed("due", "a.test")
         await seed("not-due", "b.test")
@@ -3220,7 +3220,7 @@ describe("scheduled update check", () => {
     })
 
     it("holds a paused title to the 6 h floor while a reading title is checked", async () => {
-        const { checkScheduledUpdates } = await import("./updates-sources")
+        const { checkScheduledUpdates } = await import("./handlers")
         setInterval(5)
         await seed("reading", "a.test")
         await seed("paused", "b.test", { readingStatus: "paused" })
@@ -3236,7 +3236,7 @@ describe("scheduled update check", () => {
     })
 
     it("never asks one host more than once every 2 seconds", async () => {
-        const { checkScheduledUpdates } = await import("./updates-sources")
+        const { checkScheduledUpdates } = await import("./handlers")
         setInterval(60)
         for (const id of ["a1", "a2", "a3"]) await seed(id, "a.test")
         await seed("b1", "b.test")
@@ -3255,7 +3255,7 @@ describe("scheduled update check", () => {
     })
 
     it("stops at the wall budget and leaves the rest due", async () => {
-        const { checkScheduledUpdates } = await import("./updates-sources")
+        const { checkScheduledUpdates } = await import("./handlers")
         setInterval(5)
         for (let i = 0; i < 100; i++) await seed(`t${i}`, "a.test")
 
@@ -3268,7 +3268,7 @@ describe("scheduled update check", () => {
     })
 
     it("skips a blocking host for the rest of the run, backs it off, and leaves its titles due", async () => {
-        const { checkScheduledUpdates } = await import("./updates-sources")
+        const { checkScheduledUpdates } = await import("./handlers")
         setInterval(5)
         await seed("blocked-1", "a.test")
         await seed("blocked-2", "a.test")
@@ -3293,7 +3293,7 @@ describe("scheduled update check", () => {
     })
 
     it("treats a 429 the same way", async () => {
-        const { checkScheduledUpdates } = await import("./updates-sources")
+        const { checkScheduledUpdates } = await import("./handlers")
         setInterval(5)
         await seed("limited-1", "a.test")
         await seed("limited-2", "a.test")
@@ -3306,7 +3306,7 @@ describe("scheduled update check", () => {
     })
 
     it("checks a backed-off host again once the wait is over, and a success clears it", async () => {
-        const { checkScheduledUpdates } = await import("./updates-sources")
+        const { checkScheduledUpdates } = await import("./handlers")
         setInterval(5)
         await seed("a", "a.test")
         storageLocal.store.set("updateHostBackoff", {
@@ -3323,7 +3323,7 @@ describe("scheduled update check", () => {
     })
 
     it("lets a manual check ignore the schedule and backoff, check everything, and stamp it", async () => {
-        const { checkUpdates } = await import("./updates-sources")
+        const { checkUpdates } = await import("./handlers")
         setInterval(1440)
         await seed("a", "a.test")
         await seed("b", "b.test")
@@ -3344,7 +3344,7 @@ describe("scheduled update check", () => {
     })
 
     it("still checks a title on a working site when 150+ titles sit on a site the user has not turned back on", async () => {
-        const { checkScheduledUpdates } = await import("./updates-sources")
+        const { checkScheduledUpdates } = await import("./handlers")
         setInterval(5)
         noAccessIds.add("kagane")
         for (let i = 0; i < 160; i++) await seed(`a-off-${String(i).padStart(3, "0")}`, "kagane.example", {}, "kagane")
@@ -3366,7 +3366,7 @@ describe("scheduled update check", () => {
     })
 
     it("keeps a failure the last full check found until that title is checked again", async () => {
-        const { checkUpdates, checkScheduledUpdates } = await import("./updates-sources")
+        const { checkUpdates, checkScheduledUpdates } = await import("./handlers")
         setInterval(60)
         await seed("broken", "a.test")
         await seed("fine", "b.test")
@@ -3401,7 +3401,7 @@ describe("scheduled update check", () => {
     })
 
     it("clears a failure once a scheduled run checks that title and it works", async () => {
-        const { checkUpdates, checkScheduledUpdates } = await import("./updates-sources")
+        const { checkUpdates, checkScheduledUpdates } = await import("./handlers")
         setInterval(60)
         await seed("broken", "a.test")
         await seed("other", "b.test")
@@ -3458,7 +3458,7 @@ describe("scheduled slow lane for a degraded site", () => {
         })
 
     it("skips a degraded site whose titles a run read less than a day ago", async () => {
-        const { checkScheduledUpdates } = await import("./updates-sources")
+        const { checkScheduledUpdates } = await import("./handlers")
         degradedRunAgo(2 * HOUR)
 
         await checkScheduledUpdates()
@@ -3467,7 +3467,7 @@ describe("scheduled slow lane for a degraded site", () => {
     })
 
     it("takes it again once a day has passed, and starts the next day from then", async () => {
-        const { checkScheduledUpdates } = await import("./updates-sources")
+        const { checkScheduledUpdates } = await import("./handlers")
         degradedRunAgo(25 * HOUR)
 
         await checkScheduledUpdates()
@@ -3479,7 +3479,7 @@ describe("scheduled slow lane for a degraded site", () => {
     })
 
     it("treats a broken site the same, and leaves a healthy one alone", async () => {
-        const { checkScheduledUpdates } = await import("./updates-sources")
+        const { checkScheduledUpdates } = await import("./handlers")
         storageLocal.store.set("profileHealth", {
             "slow-site": { state: "broken", badRuns: 9, degradedSince: 0, lastRunAt: fakeClock.now - HOUR }
         })
@@ -3494,7 +3494,7 @@ describe("scheduled slow lane for a degraded site", () => {
     })
 
     it("does not hold back Check now", async () => {
-        const { checkUpdates } = await import("./updates-sources")
+        const { checkUpdates } = await import("./handlers")
         degradedRunAgo(2 * HOUR)
 
         await checkUpdates()
@@ -3533,7 +3533,7 @@ describe("scheduled update continuation", () => {
     })
 
     it("queues a follow-up run when the wall budget ends with titles still due", async () => {
-        const { checkScheduledUpdates } = await import("./updates-sources")
+        const { checkScheduledUpdates } = await import("./handlers")
         setInterval(5)
         for (let i = 0; i < 100; i++) await seed(`t${i}`, "a.test")
 
@@ -3545,7 +3545,7 @@ describe("scheduled update continuation", () => {
     })
 
     it("queues a follow-up run when the title cap leaves titles due", async () => {
-        const { checkScheduledUpdates } = await import("./updates-sources")
+        const { checkScheduledUpdates } = await import("./handlers")
         setInterval(5)
         for (let i = 0; i < 160; i++) await seed(`t${i}`, `h${i}.test`)
 
@@ -3555,7 +3555,7 @@ describe("scheduled update continuation", () => {
     })
 
     it("does not count titles on a turned-off site toward the title cap", async () => {
-        const { checkScheduledUpdates } = await import("./updates-sources")
+        const { checkScheduledUpdates } = await import("./handlers")
         setInterval(5)
         noAccessIds.add("mangadex")
         for (let i = 0; i < 160; i++) await seed(`t${i}`, `h${i}.test`)
@@ -3567,7 +3567,7 @@ describe("scheduled update continuation", () => {
     })
 
     it("does not queue one when every due title was checked", async () => {
-        const { checkScheduledUpdates } = await import("./updates-sources")
+        const { checkScheduledUpdates } = await import("./handlers")
         setInterval(5)
         for (let i = 0; i < 3; i++) await seed(`t${i}`, `h${i}.test`)
 
@@ -3577,7 +3577,7 @@ describe("scheduled update continuation", () => {
     })
 
     it("does not queue one when the schedule is Manual", async () => {
-        const { checkScheduledUpdates } = await import("./updates-sources")
+        const { checkScheduledUpdates } = await import("./handlers")
         setInterval(0)
         await seed("a", "a.test")
 
@@ -3588,7 +3588,7 @@ describe("scheduled update continuation", () => {
     })
 
     it("does not queue one when only backed-off hosts remain", async () => {
-        const { checkScheduledUpdates } = await import("./updates-sources")
+        const { checkScheduledUpdates } = await import("./handlers")
         setInterval(5)
         for (let i = 0; i < 100; i++) await seed(`t${i}`, "a.test")
         storageLocal.store.set("updateHostBackoff", {
@@ -3602,7 +3602,7 @@ describe("scheduled update continuation", () => {
     })
 
     it("does not queue one when a block ended the run", async () => {
-        const { checkScheduledUpdates } = await import("./updates-sources")
+        const { checkScheduledUpdates } = await import("./handlers")
         setInterval(5)
         for (let i = 0; i < 100; i++) await seed(`t${i}`, "a.test")
         listMangaChaptersMock.mockRejectedValue(new SourceRequestError("Request failed with status 403", 403))
@@ -3613,7 +3613,7 @@ describe("scheduled update continuation", () => {
     })
 
     it("prunes last-checked entries for titles no longer in the library", async () => {
-        const { checkScheduledUpdates } = await import("./updates-sources")
+        const { checkScheduledUpdates } = await import("./handlers")
         setInterval(5)
         await seed("kept", "a.test")
         storageLocal.store.set("updateLastChecked", {
@@ -3628,7 +3628,7 @@ describe("scheduled update continuation", () => {
     })
 
     it("prunes even when nothing is due", async () => {
-        const { checkScheduledUpdates } = await import("./updates-sources")
+        const { checkScheduledUpdates } = await import("./handlers")
         setInterval(60)
         await seed("kept", "a.test")
         storageLocal.store.set("updateLastChecked", {
@@ -3655,7 +3655,7 @@ describe("scheduled run status counts and link-less titles", () => {
     })
 
     it("keeps needsRelink equal to the real site-off title count across scheduled runs (more than the 200-row cap)", async () => {
-        const { checkUpdates, checkScheduledUpdates } = await import("./updates-sources")
+        const { checkUpdates, checkScheduledUpdates } = await import("./handlers")
         noAccessIds.add("kagane")
         const TITLES = 250
         for (let i = 0; i < TITLES; i++) {
@@ -3683,7 +3683,7 @@ describe("scheduled run status counts and link-less titles", () => {
     })
 
     it("does not let titles without a stored link escape the per-run title cap", async () => {
-        const { checkScheduledUpdates } = await import("./updates-sources")
+        const { checkScheduledUpdates } = await import("./handlers")
         storageLocal.store.set("settings", { updateIntervalMinutes: 5, autoPauseDays: 0 })
         // runBudget(5) => wallMs 150_000, maxTitles 150. Titles synced before addSyncedManga wrote links
         // have a manga row only.
@@ -3700,7 +3700,7 @@ describe("scheduled run status counts and link-less titles", () => {
     })
 
     it("spaces and backs off a title without a stored link on its real host", async () => {
-        const { checkScheduledUpdates } = await import("./updates-sources")
+        const { checkScheduledUpdates } = await import("./handlers")
         for (const id of ["nolink-a", "nolink-b"]) {
             await db.manga.put(makeManga({ id, sourceId: "mangadex", mangaUrl: `https://mangadex.org/title/${id}` }))
         }
@@ -3750,7 +3750,7 @@ describe("statusWithSiteOffTitles", () => {
     }
 
     it("lists the titles waiting for their site before any check has run, without a request", async () => {
-        const { statusWithSiteOffTitles } = await import("./updates-sources")
+        const { statusWithSiteOffTitles } = await import("./handlers")
         await seedLibrary()
 
         const status = (await statusWithSiteOffTitles()) as Status
@@ -3767,7 +3767,7 @@ describe("statusWithSiteOffTitles", () => {
     })
 
     it("stores nothing when no title waits and no check has run", async () => {
-        const { statusWithSiteOffTitles } = await import("./updates-sources")
+        const { statusWithSiteOffTitles } = await import("./handlers")
         await db.manga.put(makeManga({ id: "m-on", sourceId: "kagane" }))
         await db.sourceLinks.put(makeLink("m-on", "kagane"))
 
@@ -3776,7 +3776,7 @@ describe("statusWithSiteOffTitles", () => {
     })
 
     it("agrees with the full check that follows it", async () => {
-        const { checkUpdates, statusWithSiteOffTitles } = await import("./updates-sources")
+        const { checkUpdates, statusWithSiteOffTitles } = await import("./handlers")
         await seedLibrary()
         listMangaChaptersMock.mockResolvedValue([])
         const local = (await statusWithSiteOffTitles()) as Status
@@ -3792,7 +3792,7 @@ describe("statusWithSiteOffTitles", () => {
     })
 
     it("takes a site's titles out once it is turned on, and keeps a check's other rows", async () => {
-        const { checkUpdates, statusWithSiteOffTitles } = await import("./updates-sources")
+        const { checkUpdates, statusWithSiteOffTitles } = await import("./handlers")
         await seedLibrary()
         await db.manga.put(makeManga({ id: "m-nolink", title: "No Link", sourceId: "gone-site" }))
         listMangaChaptersMock.mockResolvedValue([])
@@ -3808,7 +3808,7 @@ describe("statusWithSiteOffTitles", () => {
     })
 
     it("reads the source links in one pass instead of looking each title up", async () => {
-        const { statusWithSiteOffTitles } = await import("./updates-sources")
+        const { statusWithSiteOffTitles } = await import("./handlers")
         await seedLibrary()
         const bulkGet = vi.spyOn(db.sourceLinks, "bulkGet")
         const toArray = vi.spyOn(db.sourceLinks, "toArray")
@@ -3822,13 +3822,13 @@ describe("statusWithSiteOffTitles", () => {
 
     describe("as a view kept current by change events", () => {
         const offIds = async () => {
-            const { statusWithSiteOffTitles } = await import("./updates-sources")
+            const { statusWithSiteOffTitles } = await import("./handlers")
             return ((await statusWithSiteOffTitles()) as Status | null)?.relinkTitles?.map(row => row.mangaId).sort()
         }
         const fullReads = () => [vi.spyOn(db.manga, "toArray"), vi.spyOn(db.sourceLinks, "toArray")]
 
         it("reads only the title a change names, never the whole library again", async () => {
-            const { updateManga } = await import("../database")
+            const { updateManga } = await import("../../database")
             await seedLibrary()
             expect(await offIds()).toEqual(["m-gone", "m-off", "m-off-2"])
 
@@ -3842,7 +3842,7 @@ describe("statusWithSiteOffTitles", () => {
         })
 
         it("reports nothing and works nothing out again for a write that changes nothing", async () => {
-            const { updateManga } = await import("../database")
+            const { updateManga } = await import("../../database")
             await seedLibrary()
             await offIds()
             changes.clear()
@@ -3858,7 +3858,7 @@ describe("statusWithSiteOffTitles", () => {
         })
 
         it("works the titles out again when site access is added or removed", async () => {
-            const { siteAccessChanged } = await import("./updates-sources")
+            const { siteAccessChanged } = await import("./handlers")
             await seedLibrary()
             expect(await offIds()).toEqual(["m-gone", "m-off", "m-off-2"])
 
@@ -3883,8 +3883,8 @@ describe("statusWithSiteOffTitles", () => {
         })
 
         it("keeps a site's titles on the list after its access is taken back mid-build", async () => {
-            const { siteAccessChanged } = await import("./updates-sources")
-            const { updateManga } = await import("../database")
+            const { siteAccessChanged } = await import("./handlers")
+            const { updateManga } = await import("../../database")
             await db.manga.bulkPut([makeManga({ id: "m1" }), makeManga({ id: "m2", sourceId: "kagane" })])
             await db.sourceLinks.bulkPut([makeLink("m1"), makeLink("m2", "kagane")])
             expect(await offIds()).toBeUndefined()
@@ -3914,7 +3914,7 @@ describe("statusWithSiteOffTitles", () => {
         })
 
         it("works the titles out again when the sites the user approved change", async () => {
-            const { approveSiteOrigins, forgetSiteOrigins } = await import("../site-approvals")
+            const { approveSiteOrigins, forgetSiteOrigins } = await import("../../site-approvals")
             await seedLibrary()
             expect(await offIds()).toEqual(["m-gone", "m-off", "m-off-2"])
 
@@ -3928,10 +3928,10 @@ describe("statusWithSiteOffTitles", () => {
         })
 
         it("drops a removed title from the site-off list, the stats and the source labels' counts", async () => {
-            const { removeManga } = await import("../database")
-            const { getLocalStats } = await import("../stats")
-            const { listSourceLabels } = await import("../source-prefs")
-            const { beginUserSourcesInit } = await import("../background/user-sources-ready")
+            const { removeManga } = await import("../../database")
+            const { getLocalStats } = await import("../../stats")
+            const { listSourceLabels } = await import("../../source-prefs")
+            const { beginUserSourcesInit } = await import("../../background/user-sources-ready")
             beginUserSourcesInit(async () => undefined)
             await db.manga.bulkPut([makeManga({ id: "keep", sourceId: "kagane" }), makeManga({ id: "gone" })])
             await db.sourceLinks.bulkPut([makeLink("keep", "kagane"), makeLink("gone")])
@@ -3948,7 +3948,7 @@ describe("statusWithSiteOffTitles", () => {
         })
 
         it("starts again from the stores when a page reads the full list", async () => {
-            const { listTitles } = await import("../library-views")
+            const { listTitles } = await import("../../library-views")
             await seedLibrary()
             expect(await offIds()).toEqual(["m-gone", "m-off", "m-off-2"])
 
@@ -3967,7 +3967,7 @@ describe("Check now heals a count holding a site's chapter id", () => {
     afterEach(resumeIdGuard)
 
     it("moves the latest and read chapter back to real chapters", async () => {
-        const { updatesSourcesHandlers } = await import("./updates-sources")
+        const { updatesSourcesHandlers } = await import("./handlers")
         const handler = updatesSourcesHandlers["updates:check"]
         if (!handler) throw new Error("handler missing")
         const manga = makeManga({ id: "poison-title", latestChapterNumber: 664275, lastReadChapterNumber: 664275 })

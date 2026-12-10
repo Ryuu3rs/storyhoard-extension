@@ -49,7 +49,7 @@ vi.mock("../diag-log", () => ({
     diag: { info: vi.fn(), warn: vi.fn(), error: vi.fn() }
 }))
 
-vi.mock("../background/chapter-cache", () => ({
+vi.mock("../features/updates/chapter-cache", () => ({
     scheduleChapterListRefresh: vi.fn()
 }))
 
@@ -86,7 +86,7 @@ const {
 const { fetchCoverBlob } = await import("../background/covers")
 const { resolveMetadata } = await import("../metadata")
 const { findWeebCover } = await import("../catalog-search")
-const { scheduleChapterListRefresh } = await import("../background/chapter-cache")
+const { scheduleChapterListRefresh } = await import("../features/updates/chapter-cache")
 const { fetchChapterHtmlViaTab } = await import("../background/tab-fetch")
 
 const ctx = { sender: {} } as never

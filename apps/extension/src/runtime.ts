@@ -1,6 +1,6 @@
 import { z } from "zod"
 import { validateUsername } from "@amr/normalize"
-import { isUpdateIntervalMinutes } from "./update-schedule"
+import { isUpdateIntervalMinutes } from "./features/updates/update-schedule"
 import { WORK_ID } from "./work-identity"
 
 export const runtimeRequestSchema = z.discriminatedUnion("type", [

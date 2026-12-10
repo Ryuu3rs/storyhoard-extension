@@ -6,7 +6,7 @@ import type { HandlerContext } from "../../background/handler-types"
 import { createBackup, db, exportDatabase, importDatabase, putArchProfile } from "../../database"
 import type { LibraryManga } from "../../database"
 
-vi.mock("../../background/chapter-cache", () => ({ scheduleChapterListRefresh: vi.fn() }))
+vi.mock("../updates/chapter-cache", () => ({ scheduleChapterListRefresh: vi.fn() }))
 vi.mock("../../settings", () => ({ getSettings: async () => ({ language: "en" }) }))
 
 const store = new Map<string, unknown>()

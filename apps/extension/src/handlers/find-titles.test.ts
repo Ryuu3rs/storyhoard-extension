@@ -14,7 +14,7 @@ const libraryMock = vi.hoisted(() => ({ switch: vi.fn() }))
 const diagMock = vi.hoisted(() => ({ info: vi.fn(), warn: vi.fn(), error: vi.fn() }))
 vi.mock("./library", () => ({ libraryHandlers: { "library:switch": libraryMock.switch } }))
 vi.mock("../diag-log", () => ({ diag: diagMock }))
-vi.mock("../background/chapter-cache", () => ({ scheduleChapterListRefresh: vi.fn() }))
+vi.mock("../features/updates/chapter-cache", () => ({ scheduleChapterListRefresh: vi.fn() }))
 vi.mock("../settings", () => ({ getSettings: vi.fn().mockResolvedValue({ language: "en" }) }))
 
 const { db } = await import("../database")

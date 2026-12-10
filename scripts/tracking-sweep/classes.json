@@ -52,7 +52,7 @@
                 {
                     "id": "N2d",
                     "kind": "unit",
-                    "file": "apps/extension/src/handlers/updates-sources.test.ts",
+                    "file": "apps/extension/src/features/updates/handlers.test.ts",
                     "grep": "corrects a poisoned",
                     "incident": "Check heals a poisoned latest number (#189)"
                 },
@@ -115,28 +115,28 @@
                 {
                     "id": "N6",
                     "kind": "unit",
-                    "file": "apps/extension/src/handlers/updates-sources.test.ts",
+                    "file": "apps/extension/src/features/updates/handlers.test.ts",
                     "grep": "does not advance/notify/count a new chapter that is in a non-preferred language",
                     "incident": "updates counted for other languages (Discord 2026-10-08, #122)"
                 },
                 {
                     "id": "N6b",
                     "kind": "unit",
-                    "file": "apps/extension/src/handlers/updates-sources.test.ts",
+                    "file": "apps/extension/src/features/updates/handlers.test.ts",
                     "grep": "falls back to the full list for a title translated only in another language",
                     "incident": "language filter never strands a title (#122)"
                 },
                 {
                     "id": "N7",
                     "kind": "unit",
-                    "file": "apps/extension/src/background/chapter-cache.test.ts",
+                    "file": "apps/extension/src/features/updates/chapter-cache.test.ts",
                     "grep": "advances to the highest NUMBERED chapter, ignoring an unnumbered chapter",
                     "incident": "bonus chapters do not win the latest number (#104)"
                 },
                 {
                     "id": "N9",
                     "kind": "unit",
-                    "file": "apps/extension/src/handlers/updates-sources.test.ts",
+                    "file": "apps/extension/src/features/updates/handlers.test.ts",
                     "grep": "does not count a chapter as new again after the list briefly came back one short",
                     "incident": "short list does not re-announce a chapter"
                 }

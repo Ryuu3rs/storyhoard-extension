@@ -64,7 +64,7 @@ vi.stubGlobal("browser", {
 const { db } = await import("../database")
 const { readerHandlers } = await import("./reader")
 const { captureChapter } = await import("../background/capture")
-vi.spyOn(await import("../background/chapter-cache"), "scheduleChapterListRefresh").mockImplementation(() => {})
+vi.spyOn(await import("../features/updates/chapter-cache"), "scheduleChapterListRefresh").mockImplementation(() => {})
 
 const mangaId = `${SOURCE_ID}:manga:${SERIES_ID}`
 const tracked: LibraryManga = {

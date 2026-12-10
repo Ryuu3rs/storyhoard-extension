@@ -45,7 +45,7 @@ const { db } = await import("../database")
 const { readerHandlers } = await import("./reader")
 const { captureChapter } = await import("../background/capture")
 
-vi.spyOn(await import("../background/chapter-cache"), "scheduleChapterListRefresh").mockImplementation(() => {})
+vi.spyOn(await import("../features/updates/chapter-cache"), "scheduleChapterListRefresh").mockImplementation(() => {})
 
 // captureChapter's success/external paths call flashAddedBadge(), which touches the
 // WebExtension `browser` global - not present under vitest's node environment (WXT
@@ -334,7 +334,7 @@ describe("chapter:track (mark-read) chapter-list population", () => {
     }
 
     it("does not spawn a crawl when the title already has a cached chapter list", async () => {
-        const { scheduleChapterListRefresh } = await import("../background/chapter-cache")
+        const { scheduleChapterListRefresh } = await import("../features/updates/chapter-cache")
         trackSource()
         const handler = readerHandlers["chapter:track"]!
 
@@ -368,7 +368,7 @@ describe("chapter:track (mark-read) chapter-list population", () => {
     })
 
     it("does not re-crawl a genuine oneshot (one chapter) on a later re-track", async () => {
-        const { scheduleChapterListRefresh } = await import("../background/chapter-cache")
+        const { scheduleChapterListRefresh } = await import("../features/updates/chapter-cache")
         trackSource()
         const handler = readerHandlers["chapter:track"]!
 
@@ -383,7 +383,7 @@ describe("chapter:track (mark-read) chapter-list population", () => {
     })
 
     it("populates the list on a first track, the only path left when auto-add is off", async () => {
-        const { scheduleChapterListRefresh } = await import("../background/chapter-cache")
+        const { scheduleChapterListRefresh } = await import("../features/updates/chapter-cache")
         trackSource()
         vi.mocked(scheduleChapterListRefresh).mockClear()
 

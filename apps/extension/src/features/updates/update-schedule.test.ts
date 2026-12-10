@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest"
-import type { LibraryManga } from "./database"
+import type { LibraryManga } from "../../database"
 import {
     HostQueue,
     isBackedOff,

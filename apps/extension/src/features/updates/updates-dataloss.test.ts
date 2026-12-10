@@ -1,9 +1,9 @@
 import "fake-indexeddb/auto"
 import type { ChapterRecord, MangaRecord, SourceLinkRecord } from "@amr/contracts"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
-import { applyUpdateCheckResult, db } from "../database"
-import type { LibraryManga } from "../database"
-import { recordChanges } from "../test-support/change-recorder"
+import { applyUpdateCheckResult, db } from "../../database"
+import type { LibraryManga } from "../../database"
+import { recordChanges } from "../../test-support/change-recorder"
 
 // Regression "tripwire" for a reported data-loss symptom: updating 0.17->0.19 and
 // running an update check appeared to reset a MangaDex title's read progress.
@@ -32,11 +32,11 @@ const {
     notifyNewChaptersMock: vi.fn()
 }))
 
-vi.mock("../metadata", () => ({
+vi.mock("../../metadata", () => ({
     resolveMetadata: resolveMetadataMock
 }))
 
-vi.mock("../sources", () => ({
+vi.mock("../../sources", () => ({
     listMangaChapters: listMangaChaptersMock,
     listChaptersForSource: listChaptersForSourceMock,
     checkSourcePermission: vi.fn(),
@@ -53,20 +53,20 @@ vi.mock("../sources", () => ({
     }
 }))
 
-vi.mock("../background/covers", async importOriginal => ({
-    ...(await importOriginal<typeof import("../background/covers")>()),
+vi.mock("../../background/covers", async importOriginal => ({
+    ...(await importOriginal<typeof import("../../background/covers")>()),
     fetchCoverBlob: vi.fn(async () => undefined)
 }))
 
 const changes = recordChanges()
 
-vi.mock("../notifications", () => ({
+vi.mock("./notifications", () => ({
     notifyNewChapters: notifyNewChaptersMock
 }))
 
 const MANGAHUB_INTERNAL_ID_MIN = 100_000
 
-vi.mock("../background/chapter-cache", () => ({
+vi.mock("./chapter-cache", () => ({
     purgeStaleMangahubChapterRows: purgeStaleMangahubChapterRowsMock,
     MANGAHUB_INTERNAL_ID_MIN
 }))
@@ -170,7 +170,7 @@ const LAST_READ_NUMBER = 5
 
 describe("update check never resets read progress (MangaDex data-loss tripwire)", () => {
     it("leaves lastReadChapterId/Number/At byte-identical when new chapters are discovered (public checkUpdates path)", async () => {
-        const { checkUpdates } = await import("./updates-sources")
+        const { checkUpdates } = await import("./handlers")
 
         const manga = makeManga({
             id: "md-read-progress",

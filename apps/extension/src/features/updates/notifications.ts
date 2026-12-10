@@ -1,5 +1,5 @@
-import { sanitizePageText } from "./page-text"
-import { getSettings } from "./settings"
+import { sanitizePageText } from "../../page-text"
+import { getSettings } from "../../settings"
 
 export const MAX_NOTIFIED_TITLE_LENGTH = 60
 

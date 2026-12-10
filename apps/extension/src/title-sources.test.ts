@@ -21,7 +21,7 @@ vi.mock("./sources", async () => {
     return { ...actual, ...sourcesMock }
 })
 vi.mock("./diag-log", () => ({ diag: { info: vi.fn(), warn: vi.fn(), error: vi.fn() } }))
-vi.mock("./background/chapter-cache", () => ({ scheduleChapterListRefresh: vi.fn() }))
+vi.mock("./features/updates/chapter-cache", () => ({ scheduleChapterListRefresh: vi.fn() }))
 vi.mock("./settings", () => ({ getSettings: vi.fn().mockResolvedValue({ language: "en" }) }))
 
 const { db, listBackups, removeManga } = await import("./database")

@@ -19,7 +19,7 @@ vi.mock("../background/covers", async importOriginal => ({
     fetchCoverBlob: vi.fn()
 }))
 
-vi.mock("../background/chapter-cache", () => ({ scheduleChapterListRefresh: vi.fn() }))
+vi.mock("../features/updates/chapter-cache", () => ({ scheduleChapterListRefresh: vi.fn() }))
 
 vi.mock("./anilist", async importOriginal => ({
     ...(await importOriginal<typeof import("./anilist")>()),

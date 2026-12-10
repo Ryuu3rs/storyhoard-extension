@@ -9,7 +9,7 @@ const create = vi.fn().mockResolvedValue("id")
 ;(fakeBrowser as unknown as { notifications: unknown }).notifications = { create, clear: vi.fn() }
 
 const { notifyNewChapters } = await import("./notifications")
-const { updateSettings } = await import("./settings")
+const { updateSettings } = await import("../../settings")
 
 beforeEach(async () => {
     fakeBrowser.reset()

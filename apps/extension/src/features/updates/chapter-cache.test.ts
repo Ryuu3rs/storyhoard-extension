@@ -2,23 +2,23 @@ import "fake-indexeddb/auto"
 import type { ChapterRecord } from "@amr/contracts"
 import { SourceChallengeError } from "@amr/source-sdk"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
-import { db, type LibraryManga } from "../database"
-import { recordChanges } from "../test-support/change-recorder"
+import { db, type LibraryManga } from "../../database"
+import { recordChanges } from "../../test-support/change-recorder"
 
 const fetchChapterHtmlViaTabMock = vi.fn()
-vi.mock("./tab-fetch", () => ({
+vi.mock("../../background/tab-fetch", () => ({
     fetchChapterHtmlViaTab: (...args: unknown[]) => fetchChapterHtmlViaTabMock(...args)
 }))
 
 const settingsLanguage = vi.hoisted(() => ({ value: "en" as string | undefined }))
-vi.mock("../settings", () => ({
+vi.mock("../../settings", () => ({
     getSettings: async () => ({ language: settingsLanguage.value })
 }))
 
 const tabOriginsMock = vi.fn<(sourceId: string) => string[] | undefined>(() => undefined)
 const listChaptersBySourceMock = vi.fn()
 const listChaptersFromSourceHtmlMock = vi.fn()
-vi.mock("../sources", () => ({
+vi.mock("../../sources", () => ({
     // findSource is only referenced in chapter-cache.ts's type positions
     // (ReturnType<typeof findSource>), never called - fakeSource() below builds
     // the values these tests pass in directly.

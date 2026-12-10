@@ -12,7 +12,7 @@ import {
     restoreSourceLink,
     updateManga,
     type LibraryManga
-} from "../database"
+} from "../../database"
 import {
     chaptersForLanguage,
     checkSourcePermission,
@@ -22,18 +22,18 @@ import {
     resolveCoverFor,
     resolveGenresFor,
     searchManga
-} from "../sources"
-import { fetchCoverBlob } from "../background/covers"
-import { isPublicCoverUrl } from "../core/cover-url"
-import { proxiedCoverUrl } from "../cover-crossorigin"
-import { resolveMetadata } from "../metadata"
-import { diag } from "../diag-log"
-import { getSettings } from "../settings"
-import { recordChallengedSites } from "../site-session"
-import { updateCheckCause, type RelinkReason } from "../update-check-cause"
-import { mergeSiteOffTitles, mergeSourceStatus, mergeTitleStatus, type MergeableStatus } from "../update-status-merge"
-import { isNewerVersion } from "../update-check"
-import { AMO_ADDON_API_URL, amoListingUrl, parseAmoAddon, type FirefoxStoreUpdate } from "../firefox-store-update"
+} from "../../sources"
+import { fetchCoverBlob } from "../../background/covers"
+import { isPublicCoverUrl } from "../../core/cover-url"
+import { proxiedCoverUrl } from "../../cover-crossorigin"
+import { resolveMetadata } from "../../metadata"
+import { diag } from "../../diag-log"
+import { getSettings } from "../../settings"
+import { recordChallengedSites } from "../../site-session"
+import { updateCheckCause, type RelinkReason } from "./update-check-cause"
+import { mergeSiteOffTitles, mergeSourceStatus, mergeTitleStatus, type MergeableStatus } from "./update-status-merge"
+import { isNewerVersion } from "../../update-check"
+import { AMO_ADDON_API_URL, amoListingUrl, parseAmoAddon, type FirefoxStoreUpdate } from "../../firefox-store-update"
 import {
     HostQueue,
     hostOf,
@@ -46,33 +46,33 @@ import {
     type HostBackoff,
     type LastChecked,
     type RunBudget
-} from "../update-schedule"
-import { EXTENSION_UPDATE_INTERVAL_HOURS, GITHUB_RELEASES_URL, scheduleUpdateContinuation } from "../background/alarms"
+} from "./update-schedule"
+import {
+    EXTENSION_UPDATE_INTERVAL_HOURS,
+    GITHUB_RELEASES_URL,
+    scheduleUpdateContinuation
+} from "../../background/alarms"
 import {
     isProfileSource,
     isTabListSource,
     isTrackingOnlySource,
     lacksSiteAccess,
     rollBackHealedRecipe
-} from "../arch-sources"
-import { inSlowLane, readProfileHealth, recordProfileRuns, type ProfileRunObservation } from "../profile-health"
-import { isDetectedSourceId } from "../detected-site"
-import { isBotBlocked } from "../background/capture"
-import { followMovedSeries, isSeriesGone } from "../background/moved-series"
-import {
-    MANGAHUB_INTERNAL_ID_MIN,
-    listChaptersViaRenderedTab,
-    purgeStaleMangahubChapterRows
-} from "../background/chapter-cache"
-import { delay, type HandlerMap } from "../background/handler-types"
-import { userSourcesReady } from "../background/user-sources-ready"
-import { KeyedView, ViewSummary, titleKeys } from "../core/views/keyed-view"
-import { onSiteApprovalsChanged } from "../site-approvals"
-import { titleRows } from "../library-views"
-import { UNLISTED_SOURCE_LABEL } from "../core/source-labels"
-import { listSourceLabels, listSourcePingTargets, onSourceDomain } from "../source-prefs"
-import { notifyNewChapters } from "../notifications"
-import { selfUpdateAllowed } from "../self-update"
+} from "../../arch-sources"
+import { inSlowLane, readProfileHealth, recordProfileRuns, type ProfileRunObservation } from "../../profile-health"
+import { isDetectedSourceId } from "../../detected-site"
+import { isBotBlocked } from "../../background/capture"
+import { followMovedSeries, isSeriesGone } from "../../background/moved-series"
+import { MANGAHUB_INTERNAL_ID_MIN, listChaptersViaRenderedTab, purgeStaleMangahubChapterRows } from "./chapter-cache"
+import { delay, type HandlerMap } from "../../background/handler-types"
+import { userSourcesReady } from "../../background/user-sources-ready"
+import { KeyedView, ViewSummary, titleKeys } from "../../core/views/keyed-view"
+import { onSiteApprovalsChanged } from "../../site-approvals"
+import { titleRows } from "../../library-views"
+import { UNLISTED_SOURCE_LABEL } from "../../core/source-labels"
+import { listSourceLabels, listSourcePingTargets, onSourceDomain } from "../../source-prefs"
+import { notifyNewChapters } from "./notifications"
+import { selfUpdateAllowed } from "../../self-update"
 
 // Failed titles kept in the stored status, enough for the fix-it page to list each one.
 const ERROR_ROWS_CAP = 200

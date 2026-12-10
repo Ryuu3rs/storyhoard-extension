@@ -2,14 +2,14 @@ import "fake-indexeddb/auto"
 import { sourceRegistry } from "@amr/sources"
 import { fakeBrowser } from "wxt/testing"
 import { beforeEach, describe, expect, it, vi } from "vitest"
-import type { HandlerContext } from "../background/handler-types"
+import type { HandlerContext } from "../../background/handler-types"
 
 vi.stubGlobal("browser", fakeBrowser)
 
-const { db } = await import("../database")
-const { updatesSourcesHandlers } = await import("./updates-sources")
-const { beginUserSourcesInit } = await import("../background/user-sources-ready")
-const { invalidateAllViews } = await import("../core/views/keyed-view")
+const { db } = await import("../../database")
+const { updatesSourcesHandlers } = await import("./handlers")
+const { beginUserSourcesInit } = await import("../../background/user-sources-ready")
+const { invalidateAllViews } = await import("../../core/views/keyed-view")
 
 const ctx: HandlerContext = { sender: {} as HandlerContext["sender"] }
 

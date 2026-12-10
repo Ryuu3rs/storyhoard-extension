@@ -6,10 +6,10 @@ import {
     type SourceAdapter,
     type SourceChapter
 } from "@amr/source-sdk"
-import { chaptersForUpdateCheck, db, trackKeys, trackTitles, type LibraryManga } from "../database"
-import { getSettings } from "../settings"
-import { findSource, listChaptersBySource, listChaptersFromSourceHtml, tabOriginsForSource } from "../sources"
-import { fetchChapterHtmlViaTab } from "./tab-fetch"
+import { chaptersForUpdateCheck, db, trackKeys, trackTitles, type LibraryManga } from "../../database"
+import { getSettings } from "../../settings"
+import { findSource, listChaptersBySource, listChaptersFromSourceHtml, tabOriginsForSource } from "../../sources"
+import { fetchChapterHtmlViaTab } from "../../background/tab-fetch"
 
 // Manga IDs currently having their chapter list refreshed, mapped to the in-flight
 // refresh promise - dedupes concurrent calls for the same manga (e.g. capturing

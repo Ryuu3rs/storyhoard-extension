@@ -6,7 +6,7 @@ import { removeEverywhere } from "../features/account-sync/account"
 import { SITE_BASE } from "../core/config"
 import { findWeebCover } from "../catalog-search"
 import { sanitizePageText, sanitizeTextList } from "../page-text"
-import { backfillMangaGenres } from "./updates-sources"
+import { backfillMangaGenres } from "../features/updates/handlers"
 import {
     db,
     addImportedManga,
@@ -48,7 +48,7 @@ import { getSettings } from "../settings"
 import { isBotBlocked } from "../background/capture"
 import { ensureOwnSourceVersions } from "../work-versions"
 import { libraryOverview, listTitles, titlesByIds, withDisplayValues } from "../library-views"
-import { scheduleChapterListRefresh } from "../background/chapter-cache"
+import { scheduleChapterListRefresh } from "../features/updates/chapter-cache"
 import { fetchCoverBlob } from "../background/covers"
 import { isPublicCoverUrl } from "../core/cover-url"
 import { proxiedCoverUrl } from "../cover-crossorigin"

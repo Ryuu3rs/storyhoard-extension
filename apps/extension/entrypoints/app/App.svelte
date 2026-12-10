@@ -28,8 +28,8 @@
     import { PROFILE_HEALTH_KEY, sanitizeProfileHealth, type ProfileHealth } from "../../src/profile-health"
     import type { Suggestion } from "../../src/suggestions"
     import { coverCrossOrigin, proxiedCoverUrl } from "../../src/cover-crossorigin"
-    import { repairMangahubChapterNumbers } from "../../src/handlers/updates-sources"
-    import { formatUpdateFailureLog } from "../../src/updates-failure-log"
+    import { repairMangahubChapterNumbers } from "../../src/features/updates/handlers"
+    import { formatUpdateFailureLog } from "../../src/features/updates/updates-failure-log"
     import {
         COMMUNITY_DATA_PERMISSION,
         communityConfigured,

@@ -20,8 +20,8 @@ vi.mock("@amr/source-engine", async importOriginal => ({
     probeSource: (...args: unknown[]) => probeSourceMock(...args)
 }))
 
-vi.mock("../background/chapter-cache", async importOriginal => ({
-    ...(await importOriginal<typeof import("../background/chapter-cache")>()),
+vi.mock("../features/updates/chapter-cache", async importOriginal => ({
+    ...(await importOriginal<typeof import("../features/updates/chapter-cache")>()),
     scheduleChapterListRefresh: vi.fn()
 }))
 const settingsGate = vi.hoisted(() => ({ wait: undefined as Promise<void> | undefined }))
@@ -31,7 +31,7 @@ vi.mock("../settings", () => ({
         return { language: "en", autoAdd: true, markReadOnVisit: true }
     }
 }))
-vi.mock("../notifications", () => ({ notifyNewChapters: vi.fn() }))
+vi.mock("../features/updates/notifications", () => ({ notifyNewChapters: vi.fn() }))
 vi.mock("../background/tab-fetch", () => ({ fetchChapterHtmlViaTab: vi.fn() }))
 
 const injectPanelForTabMock = vi.fn()

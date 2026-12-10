@@ -22,7 +22,7 @@ vi.stubGlobal("browser", {
 
 const { db } = await import("../database")
 const { readerHandlers } = await import("./reader")
-vi.spyOn(await import("../background/chapter-cache"), "scheduleChapterListRefresh").mockImplementation(() => {})
+vi.spyOn(await import("../features/updates/chapter-cache"), "scheduleChapterListRefresh").mockImplementation(() => {})
 
 const HOST = "https://idsite.example"
 const mangaId = "idsite:manga:demo"
