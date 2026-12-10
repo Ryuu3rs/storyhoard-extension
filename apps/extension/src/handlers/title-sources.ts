@@ -10,8 +10,8 @@ import {
 import { cancelFind, findAvailability, findTitlesOnSource } from "../find-on-source"
 import { diag } from "../diag-log"
 import { buildAdoptRequest, hasNoSite } from "../find-source"
-import { getCachedOfficialSites } from "../official-sources"
-import { getSourceById } from "../sources"
+import { getCachedOfficialSites } from "../features/sources/official-sources"
+import { getSourceById } from "../features/sources/sources"
 import {
     linkAnotherSite,
     listTitleSources,

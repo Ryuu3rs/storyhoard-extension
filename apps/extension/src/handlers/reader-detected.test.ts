@@ -10,11 +10,11 @@ vi.mock("../features/updates/notifications", () => ({ notifyNewChapters: notifyM
 
 const settings = vi.hoisted(() => ({ autoAdd: true, markReadOnVisit: true, language: "en" }))
 vi.mock("../settings", () => ({ getSettings: async () => ({ ...settings }) }))
-vi.mock("../background/tab-fetch", () => ({ fetchChapterHtmlViaTab: vi.fn() }))
+vi.mock("../features/sources/tab-fetch", () => ({ fetchChapterHtmlViaTab: vi.fn() }))
 
 const findSourceProbe = vi.hoisted(() => ({ run: undefined as (() => void) | undefined }))
-vi.mock("../sources", async importOriginal => {
-    const actual = await importOriginal<typeof import("../sources")>()
+vi.mock("../features/sources/sources", async importOriginal => {
+    const actual = await importOriginal<typeof import("../features/sources/sources")>()
     return {
         ...actual,
         findSource: (...args: Parameters<typeof actual.findSource>) => {
@@ -43,7 +43,7 @@ vi.stubGlobal("fetch", fetchSpy)
 
 const { db } = await import("../database")
 const { readerHandlers } = await import("./reader")
-const { chapterListForUrl } = await import("../arch-sources")
+const { chapterListForUrl } = await import("../features/sources/arch-sources")
 const { handlers } = await import("../background/dispatch")
 
 const ctx: HandlerContext = { sender: {} as HandlerContext["sender"] }

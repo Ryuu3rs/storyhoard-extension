@@ -10,13 +10,13 @@ const mocks = vi.hoisted(() => ({
     resolveCoverFor: vi.fn()
 }))
 
-vi.mock("../sources", () => ({
+vi.mock("../features/sources/sources", () => ({
     findSource: mocks.findSource,
     resolveChapterUrl: mocks.resolveChapterUrl,
     resolveMangaMetadata: mocks.resolveMangaMetadata,
     resolveCoverFor: mocks.resolveCoverFor
 }))
-vi.mock("../arch-sources", () => ({ isProfileSource: () => false }))
+vi.mock("../features/sources/arch-sources", () => ({ isProfileSource: () => false }))
 vi.mock("../settings", () => ({ getSettings: async () => ({ autoAdd: true, markReadOnVisit: true }) }))
 vi.mock("../features/updates/chapter-cache", () => ({ scheduleChapterListRefresh: vi.fn() }))
 vi.mock("./covers", () => ({ fetchCoverBlob: vi.fn() }))

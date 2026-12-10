@@ -29,7 +29,7 @@ const adapter = createAdapterFromProfile(parsed.profile)
 
 const sources = vi.hoisted(() => ({ resolveMangaMetadata: vi.fn() }))
 
-vi.mock("../sources", () => ({
+vi.mock("../features/sources/sources", () => ({
     findSource: (url: URL) => (adapter.match(url) === "none" ? undefined : adapter),
     resolveChapterUrl: async (url: string) =>
         adapter.resolveChapter(
@@ -43,7 +43,7 @@ vi.mock("../sources", () => ({
     resolveMangaMetadata: sources.resolveMangaMetadata,
     resolveCoverFor: vi.fn(async () => undefined)
 }))
-vi.mock("../arch-sources", () => ({ isProfileSource: () => true }))
+vi.mock("../features/sources/arch-sources", () => ({ isProfileSource: () => true }))
 vi.mock("../settings", () => ({ getSettings: async () => ({ autoAdd: true, markReadOnVisit: true }) }))
 vi.mock("../features/updates/chapter-cache", () => ({ scheduleChapterListRefresh: vi.fn() }))
 vi.mock("./covers", () => ({ fetchCoverBlob: vi.fn() }))

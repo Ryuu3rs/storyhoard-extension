@@ -43,7 +43,7 @@ import {
     resolveCoverFor,
     resolveMangaUrl,
     tabOriginsForSource
-} from "../sources"
+} from "../features/sources/sources"
 import { getSettings } from "../settings"
 import { isBotBlocked } from "../background/capture"
 import { ensureOwnSourceVersions } from "../work-versions"
@@ -54,7 +54,7 @@ import { isPublicCoverUrl } from "../core/cover-url"
 import { proxiedCoverUrl } from "../cover-crossorigin"
 import { resolveMetadata } from "../metadata"
 import { diag } from "../diag-log"
-import { fetchChapterHtmlViaTab } from "../background/tab-fetch"
+import { fetchChapterHtmlViaTab } from "../features/sources/tab-fetch"
 import { matchReadChapterId } from "../core/chapter-number"
 import { matchReadChapterByUrl } from "../reconcile-match"
 import { removeFromAniList } from "./anilist"

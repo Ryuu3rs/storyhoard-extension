@@ -11,12 +11,12 @@
 import "@amr/contracts"
 import { sourceRegistry } from "@amr/sources"
 import { runtimeRequestSchema, type RuntimeRequest } from "../src/runtime"
-import { searchMangaStreaming } from "../src/sources"
+import { searchMangaStreaming } from "../src/features/sources/sources"
 import { success, failure, type HandlerContext } from "../src/background/handler-types"
 import { clearAddedBadge, ADD_BADGE_ALARM_NAME, repairSiteWideStubs } from "../src/background/capture"
 import { handleTabUpdated, forgetTab } from "../src/background/tab-updated"
 import { onPermissionsAdded } from "../src/background/follow-all"
-import { onSiteGrantAdded } from "../src/background/site-grant"
+import { onSiteGrantAdded } from "../src/features/sources/site-grant"
 import { applyClientIdentityRule } from "../src/background/client-identity"
 import { applyImageRefererRule } from "../src/background/image-referer"
 import { applyCoverCookieRules } from "../src/background/cover-cookies"
@@ -24,7 +24,7 @@ import { beginUserSourcesInit, userSourcesReady } from "../src/background/user-s
 import { NEW_CHAPTERS_NOTIFICATION_ID } from "../src/features/updates/notifications"
 import { createBackup, recordAnalyticsEvent } from "../src/database"
 import { openWelcomeOnInstall } from "../src/features/account-sync/link-handoff"
-import { registerSeededSources, runSourceMigrationSeed } from "../src/migration/seed-register"
+import { registerSeededSources, runSourceMigrationSeed } from "../src/features/sources/seed-register"
 import { removeUntouchedSamples } from "../src/migration/sample-cleanup"
 import { noteInstallDataChoice } from "../src/community"
 import {
@@ -48,12 +48,12 @@ import {
     configureAnalyticsAlarm,
     configureOfficialSitesAlarm
 } from "../src/background/alarms"
-import { refreshOfficialSites } from "../src/official-sources"
+import { refreshOfficialSites } from "../src/features/sources/official-sources"
 import { flushUsageAnalytics } from "../src/background/analytics-flush"
 import { dropStaleAnalyticsInstallId, restartUsageWindowOnUpdate } from "../src/analytics-usage"
 import { restartUsageWindow } from "../src/core/usage-window"
-import { initUserSources } from "../src/arch-sources"
-import { loadSiteSessions } from "../src/site-session"
+import { initUserSources } from "../src/features/sources/arch-sources"
+import { loadSiteSessions } from "../src/features/sources/site-session"
 import {
     checkScheduledUpdates,
     checkExtensionUpdate,
@@ -72,7 +72,7 @@ import { getSettings } from "../src/settings"
 import { handlers } from "../src/background/dispatch"
 import { changeBus, forwardChangesToPages } from "../src/core/events"
 import { assertSenderMayRequest, fromExtensionOrigin } from "../src/background/sender-gate"
-import { closeLeftoverInternalTabs } from "../src/background/tab-fetch"
+import { closeLeftoverInternalTabs } from "../src/features/sources/tab-fetch"
 import { lockStorageToExtension } from "../src/background/storage-access"
 import { protectedStoreReady } from "../src/protected-store"
 

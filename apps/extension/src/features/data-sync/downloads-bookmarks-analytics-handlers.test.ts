@@ -8,11 +8,11 @@ import { _resetProtectedStoreForTests, setProtected } from "../../protected-stor
 
 beforeEach(() => _resetProtectedStoreForTests())
 
-vi.mock("../../sources", () => ({
+vi.mock("../sources/sources", () => ({
     resolveChapterUrl: vi.fn()
 }))
 
-import { resolveChapterUrl } from "../../sources"
+import { resolveChapterUrl } from "../sources/sources"
 import { downloadsBookmarksAnalyticsHandlers } from "./downloads-bookmarks-analytics-handlers"
 
 const ctx = {} as HandlerContext

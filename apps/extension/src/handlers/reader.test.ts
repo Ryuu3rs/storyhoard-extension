@@ -12,7 +12,7 @@ const findSourceMock = vi.fn()
 const getSourceByIdMock = vi.fn()
 const resolveMangaMetadataMock = vi.fn()
 
-vi.mock("../sources", () => ({
+vi.mock("../features/sources/sources", () => ({
     findSource: (...args: unknown[]) => findSourceMock(...args),
     getSourceById: (...args: unknown[]) => getSourceByIdMock(...args),
     resolveChapterUrl: (...args: unknown[]) => resolveChapterUrlMock(...args),
@@ -26,7 +26,7 @@ vi.mock("../sources", () => ({
 }))
 
 const fetchChapterHtmlViaTabMock = vi.fn()
-vi.mock("../background/tab-fetch", () => ({
+vi.mock("../features/sources/tab-fetch", () => ({
     fetchChapterHtmlViaTab: (...args: unknown[]) => fetchChapterHtmlViaTabMock(...args)
 }))
 

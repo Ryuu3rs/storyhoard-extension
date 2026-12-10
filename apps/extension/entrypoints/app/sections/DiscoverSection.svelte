@@ -2,7 +2,7 @@
     import { tick, type Snippet } from "svelte"
     import type { LibraryManga } from "../../../src/ui/row-types"
     import { sendRuntimeMessage } from "../../../src/runtime"
-    import { sourceOrigins } from "../../../src/permissions"
+    import { sourceOrigins } from "../../../src/features/sources/permissions"
     import { groupSearchResultsIntoWorks } from "../../../src/search-grouping"
     import {
         catalogKey,
@@ -25,7 +25,7 @@
         getCachedOfficialSites,
         isOfficialUrl,
         type OfficialSite
-    } from "../../../src/official-sources"
+    } from "../../../src/features/sources/official-sources"
     import type { Suggestion } from "../../../src/suggestions"
     import {
         discoverItemAsTitle,

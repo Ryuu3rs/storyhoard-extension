@@ -15,7 +15,7 @@
     import { hasNoSite } from "../../../src/find-source"
     import { sendRuntimeMessage } from "../../../src/runtime"
     import { runSettled } from "../../../src/bulk"
-    import { patternCoversUrl, sourceOrigins } from "../../../src/permissions"
+    import { patternCoversUrl, sourceOrigins } from "../../../src/features/sources/permissions"
     import { pruneSelectionToVisible } from "../../../src/library-selection"
     import {
         LIBRARY_SORTS,

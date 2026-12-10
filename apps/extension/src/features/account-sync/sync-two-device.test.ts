@@ -11,8 +11,8 @@ import type { PushResult, SyncItem } from "./account"
 // decisions the real account makes. Each device is a snapshot of the library, its shadows, its account profile
 // and its parked removals, loaded into the one test database while that device acts.
 
-vi.mock("../../sources", async importOriginal => ({
-    ...(await importOriginal<typeof import("../../sources")>()),
+vi.mock("../sources/sources", async importOriginal => ({
+    ...(await importOriginal<typeof import("../sources/sources")>()),
     resolveChapterUrl: vi.fn(),
     findSource: vi.fn()
 }))
@@ -33,7 +33,7 @@ const { getTombstones, toSyncItem } = await import("./account")
 const { runAccountSync } = await import("./account-handlers")
 const { libraryHandlers } = await import("../../handlers/library")
 const { buildPatch } = await import("./sync-merge")
-const { resolveChapterUrl, findSource } = await import("../../sources")
+const { resolveChapterUrl, findSource } = await import("../sources/sources")
 const database = await import("../../database")
 
 const ctx = { sender: {} as never }

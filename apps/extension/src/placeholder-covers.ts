@@ -5,7 +5,7 @@
 import { normalizeTitle } from "@amr/normalize"
 import { SITE_BASE } from "./core/config"
 import { isAnimatedBlob } from "./animated-image"
-import { isHostnameTitle } from "./fix-it-groups"
+import { isHostnameTitle } from "./features/sources/fix-it-groups"
 
 type CoverRow = {
     id: string

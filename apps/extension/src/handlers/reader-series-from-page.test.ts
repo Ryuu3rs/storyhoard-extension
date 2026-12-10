@@ -37,7 +37,7 @@ const chapterPage = `<html><head><meta property="og:title" content="Chapter 42 |
 
 const settings = vi.hoisted(() => ({ language: "en", autoAdd: false, markReadOnVisit: true }))
 
-vi.mock("../sources", () => ({
+vi.mock("../features/sources/sources", () => ({
     findSource: (url: URL) => (adapter.match(url) === "none" ? undefined : adapter),
     getSourceById: vi.fn(),
     resolveChapterUrl: async (url: string) =>

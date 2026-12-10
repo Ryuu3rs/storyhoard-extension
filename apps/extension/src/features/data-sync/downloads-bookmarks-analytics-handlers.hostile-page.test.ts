@@ -5,7 +5,7 @@ import { ANALYTICS_MAX, db, recordAnalyticsEvent } from "../../database"
 import type { HandlerContext } from "../../background/handler-types"
 import { assertSenderMayRequest } from "../../background/sender-gate"
 
-vi.mock("../../sources", () => ({ resolveChapterUrl: vi.fn() }))
+vi.mock("../sources/sources", () => ({ resolveChapterUrl: vi.fn() }))
 vi.stubGlobal("browser", { runtime: { getURL: (p: string) => `chrome-extension://amr-id/${p}` } })
 
 import {

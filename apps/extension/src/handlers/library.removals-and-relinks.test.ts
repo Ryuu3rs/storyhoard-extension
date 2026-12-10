@@ -6,8 +6,8 @@ import type { LibraryManga } from "../database"
 import type { PushResult, SyncItem } from "../features/account-sync/account"
 import { storageReturnsCopies } from "../test-support/fake-storage"
 
-vi.mock("../sources", async importOriginal => ({
-    ...(await importOriginal<typeof import("../sources")>()),
+vi.mock("../features/sources/sources", async importOriginal => ({
+    ...(await importOriginal<typeof import("../features/sources/sources")>()),
     resolveChapterUrl: vi.fn(),
     resolveCoverFor: vi.fn(),
     listChaptersBySource: vi.fn(),
@@ -40,7 +40,8 @@ const { runAccountSync, resetSyncBaseline, linkAccountWithToken } =
     await import("../features/account-sync/account-handlers")
 const { libraryHandlers } = await import("./library")
 const { registerFakeSites } = await import("../fake-sites")
-const { resolveChapterUrl, resolveCoverFor, listChaptersBySource, findSource } = await import("../sources")
+const { resolveChapterUrl, resolveCoverFor, listChaptersBySource, findSource } =
+    await import("../features/sources/sources")
 const { fetchCoverBlob } = await import("../background/covers")
 const { removeFromAniList } = await import("./anilist")
 

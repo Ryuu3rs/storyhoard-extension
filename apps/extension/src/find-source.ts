@@ -6,7 +6,7 @@
 // switchMangaSource still does the in-place partial update that preserves
 // workId/rating/categories/notes/progress and remaps the read chapter by number.
 
-import type { MangaSearchResult } from "./sources"
+import type { MangaSearchResult } from "./features/sources/sources"
 import type { RuntimeRequest } from "./runtime"
 import { WORK_SOURCE_ID } from "./work-identity"
 

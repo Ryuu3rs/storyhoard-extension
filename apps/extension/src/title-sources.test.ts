@@ -16,8 +16,8 @@ const sourcesMock = vi.hoisted(() => ({
     resolveChapterUrl: vi.fn(),
     resolveMangaUrl: vi.fn()
 }))
-vi.mock("./sources", async () => {
-    const actual = await vi.importActual<typeof import("./sources")>("./sources")
+vi.mock("./features/sources/sources", async () => {
+    const actual = await vi.importActual<typeof import("./features/sources/sources")>("./features/sources/sources")
     return { ...actual, ...sourcesMock }
 })
 vi.mock("./diag-log", () => ({ diag: { info: vi.fn(), warn: vi.fn(), error: vi.fn() } }))

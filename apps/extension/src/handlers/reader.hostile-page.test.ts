@@ -5,7 +5,7 @@ import type { HandlerContext } from "../background/handler-types"
 vi.mock("../features/updates/notifications", () => ({ notifyNewChapters: vi.fn() }))
 const settings = vi.hoisted(() => ({ autoAdd: true, markReadOnVisit: true, language: "en" }))
 vi.mock("../settings", () => ({ getSettings: async () => ({ ...settings }) }))
-vi.mock("../background/tab-fetch", () => ({ fetchChapterHtmlViaTab: vi.fn() }))
+vi.mock("../features/sources/tab-fetch", () => ({ fetchChapterHtmlViaTab: vi.fn() }))
 const scheduleMock = vi.fn()
 vi.mock("../features/updates/chapter-cache", async importOriginal => ({
     ...(await importOriginal<typeof import("../features/updates/chapter-cache")>()),

@@ -6,7 +6,7 @@ import { db, type LibraryManga } from "../../database"
 import { recordChanges } from "../../test-support/change-recorder"
 
 const fetchChapterHtmlViaTabMock = vi.fn()
-vi.mock("../../background/tab-fetch", () => ({
+vi.mock("../sources/tab-fetch", () => ({
     fetchChapterHtmlViaTab: (...args: unknown[]) => fetchChapterHtmlViaTabMock(...args)
 }))
 
@@ -18,7 +18,7 @@ vi.mock("../../settings", () => ({
 const tabOriginsMock = vi.fn<(sourceId: string) => string[] | undefined>(() => undefined)
 const listChaptersBySourceMock = vi.fn()
 const listChaptersFromSourceHtmlMock = vi.fn()
-vi.mock("../../sources", () => ({
+vi.mock("../sources/sources", () => ({
     // findSource is only referenced in chapter-cache.ts's type positions
     // (ReturnType<typeof findSource>), never called - fakeSource() below builds
     // the values these tests pass in directly.

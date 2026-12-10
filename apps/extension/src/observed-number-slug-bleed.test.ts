@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest"
 import { chaptersFromObservedList } from "./observed-chapter-list"
-import { detectedPageFor } from "./detected-site"
+import { detectedPageFor } from "./features/sources/detected-site"
 
 const u = (s: string) => new URL(s)
 

@@ -9,8 +9,8 @@ import { _resetProtectedStoreForTests } from "./protected-store"
 vi.mock("./features/updates/chapter-cache", () => ({ scheduleChapterListRefresh: vi.fn() }))
 vi.mock("./settings", () => ({ getSettings: async () => ({ language: "en" }) }))
 
-const { registerProfile } = await import("./arch-sources")
-const { clearSourceResponseCaches } = await import("./sources")
+const { registerProfile } = await import("./features/sources/arch-sources")
+const { clearSourceResponseCaches } = await import("./features/sources/sources")
 const { workKeyOf } = await import("./work-identity")
 const { cancelFind, findTitlesOnSource, pageNamesTitle, slugFromName, slugGuesses } = await import("./find-on-source")
 const { recordMirrorVersions } = await import("./work-versions")

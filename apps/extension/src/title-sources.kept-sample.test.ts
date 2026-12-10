@@ -5,8 +5,8 @@ import { beforeEach, describe, expect, it, vi } from "vitest"
 vi.stubGlobal("browser", fakeBrowser)
 
 const sourcesMock = vi.hoisted(() => ({ getSourceById: vi.fn() }))
-vi.mock("./sources", async () => {
-    const actual = await vi.importActual<typeof import("./sources")>("./sources")
+vi.mock("./features/sources/sources", async () => {
+    const actual = await vi.importActual<typeof import("./features/sources/sources")>("./features/sources/sources")
     return { ...actual, ...sourcesMock }
 })
 

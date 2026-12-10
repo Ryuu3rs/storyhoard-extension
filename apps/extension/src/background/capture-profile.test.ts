@@ -31,12 +31,12 @@ vi.mock("../database", () => ({
     EXTERNAL_CHAPTER_TITLE: "External chapter",
     recordLog: vi.fn(async () => {})
 }))
-vi.mock("../sources", () => ({
+vi.mock("../features/sources/sources", () => ({
     findSource: mocks.findSource,
     resolveChapterUrl: mocks.resolveChapterUrl,
     resolveMangaMetadata: mocks.resolveMangaMetadata
 }))
-vi.mock("../arch-sources", () => ({ isProfileSource: mocks.isProfileSource }))
+vi.mock("../features/sources/arch-sources", () => ({ isProfileSource: mocks.isProfileSource }))
 vi.mock("../settings", () => ({ getSettings: async () => ({ autoAdd: true, markReadOnVisit: true }) }))
 vi.mock("../features/updates/chapter-cache", () => ({ scheduleChapterListRefresh: vi.fn() }))
 vi.mock("./covers", () => ({ fetchCoverBlob: mocks.fetchCoverBlob }))

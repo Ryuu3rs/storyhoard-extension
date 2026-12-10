@@ -16,8 +16,8 @@ import {
 // come out split (part from one side, part from another, or part dropped), and no field the reader owns
 // may be lost.
 
-vi.mock("../../sources", async importOriginal => ({
-    ...(await importOriginal<typeof import("../../sources")>()),
+vi.mock("../../features/sources/sources", async importOriginal => ({
+    ...(await importOriginal<typeof import("../../features/sources/sources")>()),
     resolveChapterUrl: vi.fn(),
     findSource: vi.fn(),
     listChaptersForSource: vi.fn()
@@ -36,7 +36,7 @@ const { buildPatch, latestRuleSide, mergePulled } = await import("../../features
 const { applyRemoteItem } = await import("../../features/account-sync/account-handlers")
 const { libraryHandlers } = await import("../../handlers/library")
 const { captureTitle, mergeRelinkedTitle, mergeTitleRows } = await import("./titles")
-const { resolveChapterUrl, findSource, listChaptersForSource } = await import("../../sources")
+const { resolveChapterUrl, findSource, listChaptersForSource } = await import("../../features/sources/sources")
 
 type Row = Partial<LibraryManga>
 const HOST = "https://reader.example.invalid"

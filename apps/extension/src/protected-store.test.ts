@@ -11,7 +11,7 @@ const { getAccountProfile, updateAccountProfile } = await import("./features/acc
 const { getAniListConfig, setAniListConfig } = await import("./anilist")
 const { getSyncConfig, setSyncConfig } = await import("./features/data-sync/sync")
 const { getCommunityProfile, updateCommunityProfile } = await import("./community")
-const { approveSiteOrigins, holdsChosenAccess } = await import("./site-approvals")
+const { approveSiteOrigins, holdsChosenAccess } = await import("./features/sources/site-approvals")
 
 beforeEach(async () => {
     fakeBrowser.reset()

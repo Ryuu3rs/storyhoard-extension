@@ -1,15 +1,15 @@
 <script lang="ts">
     import { onMount } from "svelte"
     import { sendRuntimeMessage } from "../../src/runtime"
-    import { UPDATE_MODE_LABEL, type UpdateMode } from "../../src/update-mode"
-    import { allSitesPermission } from "../../src/permissions"
+    import { UPDATE_MODE_LABEL, type UpdateMode } from "../../src/features/sources/update-mode"
+    import { allSitesPermission } from "../../src/features/sources/permissions"
     import {
         FOLLOW_ALL_DISMISSED_KEY,
         FOLLOW_ALL_INTENT_KEY,
         shouldOfferFollowAll,
         type FollowAllIntent
     } from "../../src/follow-all-offer"
-    import { SITE_GRANT_INTENT_KEY, type SiteGrantIntent } from "../../src/site-grant-intent"
+    import { SITE_GRANT_INTENT_KEY, type SiteGrantIntent } from "../../src/features/sources/site-grant-intent"
     import { getCachedCovers } from "../../src/database"
     import type { LibraryManga, LibraryOverview } from "../../src/ui/row-types"
     import { hasNewerChapters } from "../../src/reading-status"

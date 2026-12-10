@@ -5,7 +5,7 @@
     import { sendRuntimeMessage } from "../../../src/runtime"
     import { isStillSample as isSeedData } from "../../../src/core/sample-rows"
     import { proxiedCoverUrl } from "../../../src/cover-crossorigin"
-    import { isOfficialUrl } from "../../../src/official-sources"
+    import { isOfficialUrl } from "../../../src/features/sources/official-sources"
     import { openExternal } from "../../../src/open-external"
     import { normTitle } from "../../../src/reconcile-match"
     import { entryNeedsSource, hasNoSite, isFlaggedForRelink } from "../../../src/find-source"

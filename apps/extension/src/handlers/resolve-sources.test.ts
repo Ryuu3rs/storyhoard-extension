@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from "vitest"
 
-vi.mock("../sources", () => ({
+vi.mock("../features/sources/sources", () => ({
     listChaptersBySource: vi.fn(),
     chaptersForLanguage: <T extends { language?: string }>(chapters: T[], language: string) => {
         const matched = chapters.filter(c => !c.language || c.language === language)
@@ -13,7 +13,7 @@ vi.mock("../background/analytics-flush", () => ({ usageStatsAllowed: vi.fn(async
 const fetchMock = vi.fn(async (_url: string, _init?: RequestInit) => Response.json({ results: [] }))
 vi.stubGlobal("fetch", fetchMock)
 
-const { listChaptersBySource } = await import("../sources")
+const { listChaptersBySource } = await import("../features/sources/sources")
 const { usageStatsAllowed } = await import("../background/analytics-flush")
 const { resolveSourcesHandlers } = await import("./resolve-sources")
 

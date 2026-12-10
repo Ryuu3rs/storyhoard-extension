@@ -26,14 +26,14 @@ import {
 } from "../database"
 import { diag } from "../diag-log"
 import { ADD_AVAILABLE_BADGE } from "../follow-all-offer"
-import { isHostnameTitle } from "../fix-it-groups"
-import { isProfileSource } from "../arch-sources"
-import { findSource, resolveChapterUrl, resolveCoverFor, resolveMangaMetadata } from "../sources"
+import { isHostnameTitle } from "../features/sources/fix-it-groups"
+import { isProfileSource } from "../features/sources/arch-sources"
+import { findSource, resolveChapterUrl, resolveCoverFor, resolveMangaMetadata } from "../features/sources/sources"
 import { getSettings } from "../settings"
 import { scheduleChapterListRefresh } from "../features/updates/chapter-cache"
 import { fetchCoverBlob } from "./covers"
 import { proxiedCoverUrl } from "../cover-crossorigin"
-import { adoptFormerSeriesEntries } from "./moved-series"
+import { adoptFormerSeriesEntries } from "../features/sources/moved-series"
 import { seriesNameFromPage, type PageNameSignals } from "../series-name"
 
 // URLs currently being captured - deduplicate concurrent calls for the same URL

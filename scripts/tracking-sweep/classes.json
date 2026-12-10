@@ -450,7 +450,7 @@
                 {
                     "id": "T3",
                     "kind": "unit",
-                    "file": "apps/extension/src/fix-it-groups.test.ts",
+                    "file": "apps/extension/src/features/sources/fix-it-groups.test.ts",
                     "grep": "does not take a dotted real title for a hostname",
                     "incident": "title named after the hostname (owner log 2026-11-26, #215 for the heal)"
                 },

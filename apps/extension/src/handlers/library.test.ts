@@ -12,8 +12,8 @@ import { statusOf } from "../reading-status"
 vi.stubGlobal("browser", fakeBrowser)
 storageReturnsCopies()
 
-vi.mock("../sources", async () => {
-    const actual = await vi.importActual<typeof import("../sources")>("../sources")
+vi.mock("../features/sources/sources", async () => {
+    const actual = await vi.importActual<typeof import("../features/sources/sources")>("../features/sources/sources")
     return {
         ...actual,
         resolveChapterUrl: vi.fn(),
@@ -56,7 +56,7 @@ vi.mock("../features/updates/chapter-cache", () => ({
 // isBotBlocked (imported by the handler from ../background/capture) is
 // deliberately left unmocked - it's a pure function and these tests exercise
 // its real bot-block-detection logic against SourceRequestError instances.
-vi.mock("../background/tab-fetch", () => ({
+vi.mock("../features/sources/tab-fetch", () => ({
     fetchChapterHtmlViaTab: vi.fn()
 }))
 
@@ -82,12 +82,12 @@ const {
     listChaptersBySource,
     findSource,
     resolveCoverFor
-} = await import("../sources")
+} = await import("../features/sources/sources")
 const { fetchCoverBlob } = await import("../background/covers")
 const { resolveMetadata } = await import("../metadata")
 const { findWeebCover } = await import("../catalog-search")
 const { scheduleChapterListRefresh } = await import("../features/updates/chapter-cache")
-const { fetchChapterHtmlViaTab } = await import("../background/tab-fetch")
+const { fetchChapterHtmlViaTab } = await import("../features/sources/tab-fetch")
 
 const ctx = { sender: {} } as never
 

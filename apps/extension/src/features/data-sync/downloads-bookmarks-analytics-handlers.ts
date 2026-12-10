@@ -13,7 +13,7 @@ import {
     saveDownload,
     toggleBookmark
 } from "../../database"
-import { resolveChapterUrl } from "../../sources"
+import { resolveChapterUrl } from "../sources/sources"
 import { getAniListConfig } from "../../anilist"
 import { getSyncConfig } from "./sync"
 import { getCommunityProfile } from "../../community"

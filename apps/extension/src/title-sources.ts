@@ -8,13 +8,19 @@ import {
     trackKeys,
     type LibraryManga
 } from "./database"
-import { isDetectedSourceId } from "./detected-site"
+import { isDetectedSourceId } from "./features/sources/detected-site"
 import { hasNoSite } from "./find-source"
-import { getCachedOfficialSites } from "./official-sources"
+import { getCachedOfficialSites } from "./features/sources/official-sources"
 import { matchReadChapterId } from "./core/chapter-number"
 import { isStillSample } from "./core/sample-rows"
-import { listSourceLabels } from "./source-prefs"
-import { findSource, getSourceById, listChaptersForSource, resolveChapterUrl, resolveMangaUrl } from "./sources"
+import { listSourceLabels } from "./features/sources/source-prefs"
+import {
+    findSource,
+    getSourceById,
+    listChaptersForSource,
+    resolveChapterUrl,
+    resolveMangaUrl
+} from "./features/sources/sources"
 import { ownSourceVersion, recordMirrorVersions, versionIdFor } from "./work-versions"
 import { workKeyOf } from "./work-identity"
 

@@ -36,7 +36,7 @@ vi.mock("../../metadata", () => ({
     resolveMetadata: resolveMetadataMock
 }))
 
-vi.mock("../../sources", () => ({
+vi.mock("../sources/sources", () => ({
     listMangaChapters: listMangaChaptersMock,
     listChaptersForSource: listChaptersForSourceMock,
     checkSourcePermission: vi.fn(),

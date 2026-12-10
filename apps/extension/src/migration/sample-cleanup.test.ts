@@ -13,8 +13,8 @@ beforeEach(() => _resetProtectedStoreForTests())
 // manga rows "seed-*" with covers at "/sample-covers/*.jpg", plus the seed profile rows 0.32.2's seed-register
 // wrote for every non-official sourceId they use. The store build ships neither the covers nor the button.
 // Test files are not part of any build output, so the lab sample library and the real seed are the fixtures.
-vi.mock("./seed-profiles", async importOriginal => ({
-    ...(await importOriginal<typeof import("./seed-profiles")>()),
+vi.mock("../features/sources/seed-profiles", async importOriginal => ({
+    ...(await importOriginal<typeof import("../features/sources/seed-profiles")>()),
     loadSeedProfiles: () => new Map(),
     isCommittedSeedProfile: () => false,
     seedIsBundled: () => false
@@ -28,9 +28,9 @@ vi.mock("../features/data-sync/sync", async importOriginal => ({
     pullFromGist: (...args: unknown[]) => pullFromGistMock(...args)
 }))
 
-const { initUserSources } = await import("../arch-sources")
-const { runSourceMigrationSeed } = await import("./seed-register")
-const { fixItHandlers } = await import("../handlers/fix-it")
+const { initUserSources } = await import("../features/sources/arch-sources")
+const { runSourceMigrationSeed } = await import("../features/sources/seed-register")
+const { fixItHandlers } = await import("../features/sources/fix-it-handlers")
 const { removeUntouchedSamples, SAMPLE_CLEANUP_FLAG } = await import("./sample-cleanup")
 const { isKeptSample } = await import("../core/sample-rows")
 const { dataSyncSettingsHandlers } = await import("../features/data-sync/data-sync-settings-handlers")

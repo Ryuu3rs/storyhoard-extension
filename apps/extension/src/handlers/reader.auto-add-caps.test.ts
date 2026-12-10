@@ -5,7 +5,7 @@ import type { HandlerContext } from "../background/handler-types"
 vi.mock("../features/updates/notifications", () => ({ notifyNewChapters: vi.fn() }))
 const settings = vi.hoisted(() => ({ autoAdd: true, markReadOnVisit: true, language: "en" }))
 vi.mock("../settings", () => ({ getSettings: async () => ({ ...settings }) }))
-vi.mock("../background/tab-fetch", () => ({ fetchChapterHtmlViaTab: vi.fn() }))
+vi.mock("../features/sources/tab-fetch", () => ({ fetchChapterHtmlViaTab: vi.fn() }))
 vi.stubGlobal("browser", {
     action: {
         setBadgeBackgroundColor: vi.fn().mockResolvedValue(undefined),

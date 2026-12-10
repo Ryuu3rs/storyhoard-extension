@@ -22,14 +22,14 @@ import {
     resolveCoverFor,
     resolveGenresFor,
     searchManga
-} from "../../sources"
+} from "../sources/sources"
 import { fetchCoverBlob } from "../../background/covers"
 import { isPublicCoverUrl } from "../../core/cover-url"
 import { proxiedCoverUrl } from "../../cover-crossorigin"
 import { resolveMetadata } from "../../metadata"
 import { diag } from "../../diag-log"
 import { getSettings } from "../../settings"
-import { recordChallengedSites } from "../../site-session"
+import { recordChallengedSites } from "../sources/site-session"
 import { updateCheckCause, type RelinkReason } from "./update-check-cause"
 import { mergeSiteOffTitles, mergeSourceStatus, mergeTitleStatus, type MergeableStatus } from "./update-status-merge"
 import { isNewerVersion } from "../self-update/update-check"
@@ -63,19 +63,19 @@ import {
     isTrackingOnlySource,
     lacksSiteAccess,
     rollBackHealedRecipe
-} from "../../arch-sources"
-import { inSlowLane, readProfileHealth, recordProfileRuns, type ProfileRunObservation } from "../../profile-health"
-import { isDetectedSourceId } from "../../detected-site"
+} from "../sources/arch-sources"
+import { inSlowLane, readProfileHealth, recordProfileRuns, type ProfileRunObservation } from "../sources/profile-health"
+import { isDetectedSourceId } from "../sources/detected-site"
 import { isBotBlocked } from "../../background/capture"
-import { followMovedSeries, isSeriesGone } from "../../background/moved-series"
+import { followMovedSeries, isSeriesGone } from "../sources/moved-series"
 import { MANGAHUB_INTERNAL_ID_MIN, listChaptersViaRenderedTab, purgeStaleMangahubChapterRows } from "./chapter-cache"
 import { delay, type HandlerMap } from "../../background/handler-types"
 import { userSourcesReady } from "../../background/user-sources-ready"
 import { KeyedView, ViewSummary, titleKeys } from "../../core/views/keyed-view"
-import { onSiteApprovalsChanged } from "../../site-approvals"
+import { onSiteApprovalsChanged } from "../sources/site-approvals"
 import { titleRows } from "../../library-views"
 import { UNLISTED_SOURCE_LABEL } from "../../core/source-labels"
-import { listSourceLabels, listSourcePingTargets, onSourceDomain } from "../../source-prefs"
+import { listSourceLabels, listSourcePingTargets, onSourceDomain } from "../sources/source-prefs"
 import { notifyNewChapters } from "./notifications"
 import { selfUpdateAllowed } from "../self-update/self-update"
 

@@ -10,13 +10,13 @@
     import { account } from "../../src/ui/stores/account.svelte"
     import { onDestroy, onMount, tick, untrack } from "svelte"
     import { sendRuntimeMessage } from "../../src/runtime"
-    import { allSitesPermission, sourceOrigins } from "../../src/permissions"
+    import { allSitesPermission, sourceOrigins } from "../../src/features/sources/permissions"
     import {
         libraryAccessGap,
         libraryAccessMessage,
         type LibraryAccessGap,
         type SiteAccessState
-    } from "../../src/library-site-access"
+    } from "../../src/features/sources/library-site-access"
     import { getCachedCovers } from "../../src/database"
     import {
         FIXIT_HIDDEN_KEY,
@@ -24,8 +24,12 @@
         groupUpdateProblems,
         hasFixItWork,
         relinkCandidates
-    } from "../../src/fix-it-groups"
-    import { PROFILE_HEALTH_KEY, sanitizeProfileHealth, type ProfileHealth } from "../../src/profile-health"
+    } from "../../src/features/sources/fix-it-groups"
+    import {
+        PROFILE_HEALTH_KEY,
+        sanitizeProfileHealth,
+        type ProfileHealth
+    } from "../../src/features/sources/profile-health"
     import type { Suggestion } from "../../src/suggestions"
     import { coverCrossOrigin, proxiedCoverUrl } from "../../src/cover-crossorigin"
     import { repairMangahubChapterNumbers } from "../../src/features/updates/handlers"

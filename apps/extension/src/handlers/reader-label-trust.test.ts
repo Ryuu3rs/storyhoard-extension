@@ -4,7 +4,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest"
 import type { LibraryManga } from "../database"
 
 const findSourceMock = vi.fn()
-vi.mock("../sources", () => ({
+vi.mock("../features/sources/sources", () => ({
     findSource: (...args: unknown[]) => findSourceMock(...args),
     getSourceById: vi.fn(),
     resolveChapterUrl: vi.fn(),

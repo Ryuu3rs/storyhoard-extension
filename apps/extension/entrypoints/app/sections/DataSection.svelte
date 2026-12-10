@@ -130,7 +130,7 @@
     import { SITE_BASE } from "../../../src/core/config"
     import { LabSampleRow } from "../../../src/lab-ui"
     import { sendRuntimeMessage } from "../../../src/runtime"
-    import { syncOrigins } from "../../../src/permissions"
+    import { syncOrigins } from "../../../src/features/sources/permissions"
     import { migrateLegacyImport } from "../../../src/legacy-import"
     import { encryptBackup, decryptBackup } from "../../../src/features/data-sync/backup-crypto"
     import { dataSafety, whenText } from "../../../src/features/data-sync/data-safety"

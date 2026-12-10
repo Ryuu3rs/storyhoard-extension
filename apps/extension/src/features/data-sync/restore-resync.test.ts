@@ -32,7 +32,7 @@ function installBrowser(): void {
 }
 
 const { dataSyncSettingsHandlers } = await import("./data-sync-settings-handlers")
-const { isProfileSource, listImportedProfiles, registerStoredArchProfiles } = await import("../../arch-sources")
+const { isProfileSource, listImportedProfiles, registerStoredArchProfiles } = await import("../sources/arch-sources")
 
 const ctx: HandlerContext = { sender: {} as HandlerContext["sender"] }
 const ORIGIN = "https://example-scans.net"

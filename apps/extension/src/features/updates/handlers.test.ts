@@ -53,7 +53,7 @@ const {
     rollBackHealedRecipeMock: vi.fn()
 }))
 
-vi.mock("../../arch-sources", () => ({
+vi.mock("../sources/arch-sources", () => ({
     isTrackingOnlySource: (id: string) => trackingOnlyIds.has(id),
     isProfileSource: (id: string) => profileIds.has(id),
     isTabListSource: (id: string) => tabListIds.has(id),
@@ -70,7 +70,7 @@ vi.mock("../../metadata", () => ({
     resolveMetadata: resolveMetadataMock
 }))
 
-vi.mock("../../sources", () => ({
+vi.mock("../sources/sources", () => ({
     listMangaChapters: listMangaChaptersMock,
     findMovedSeriesFor: findMovedSeriesForMock,
     listChaptersForSource: listChaptersForSourceMock,
@@ -3914,7 +3914,7 @@ describe("statusWithSiteOffTitles", () => {
         })
 
         it("works the titles out again when the sites the user approved change", async () => {
-            const { approveSiteOrigins, forgetSiteOrigins } = await import("../../site-approvals")
+            const { approveSiteOrigins, forgetSiteOrigins } = await import("../sources/site-approvals")
             await seedLibrary()
             expect(await offIds()).toEqual(["m-gone", "m-off", "m-off-2"])
 
@@ -3930,7 +3930,7 @@ describe("statusWithSiteOffTitles", () => {
         it("drops a removed title from the site-off list, the stats and the source labels' counts", async () => {
             const { removeManga } = await import("../../database")
             const { getLocalStats } = await import("../../stats")
-            const { listSourceLabels } = await import("../../source-prefs")
+            const { listSourceLabels } = await import("../sources/source-prefs")
             const { beginUserSourcesInit } = await import("../../background/user-sources-ready")
             beginUserSourcesInit(async () => undefined)
             await db.manga.bulkPut([makeManga({ id: "keep", sourceId: "kagane" }), makeManga({ id: "gone" })])

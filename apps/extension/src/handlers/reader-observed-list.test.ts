@@ -14,7 +14,7 @@ vi.mock("../features/updates/notifications", () => ({
 }))
 
 vi.mock("../settings", () => ({ getSettings: async () => ({ language: "en" }) }))
-vi.mock("../background/tab-fetch", () => ({ fetchChapterHtmlViaTab: vi.fn() }))
+vi.mock("../features/sources/tab-fetch", () => ({ fetchChapterHtmlViaTab: vi.fn() }))
 
 const scheduleMock = vi.fn()
 vi.mock("../features/updates/chapter-cache", async importOriginal => ({
@@ -31,7 +31,7 @@ vi.stubGlobal("browser", {
 
 const { db } = await import("../database")
 const { readerHandlers } = await import("./reader")
-const { registerProfile, chapterListForUrl } = await import("../arch-sources")
+const { registerProfile, chapterListForUrl } = await import("../features/sources/arch-sources")
 const { MAX_OBSERVED_ITEMS } = await import("../observed-chapter-list")
 
 const ctx: HandlerContext = { sender: {} as HandlerContext["sender"] }
