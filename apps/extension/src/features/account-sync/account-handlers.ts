@@ -12,13 +12,13 @@ import {
     mergeSyncedManga,
     patchSyncedManga,
     promoteDetectedManga,
-    recordAnalyticsEvent,
     removeSyncedMangaUnlessNewer,
     sanitizeMangaRow,
     saveSyncShadow,
     type LibraryManga,
     type SyncShadow
 } from "../../database"
+import { recordAnalyticsEvent } from "../../core/repositories/analytics"
 import { libraryMangaSchema } from "../../core/validate"
 import { isPublicCoverUrl } from "../../core/cover-url"
 import { isChapterLink } from "../../core/chapter-link"

@@ -7,12 +7,12 @@ import {
     listVersionsByWork,
     listWorkOverrides,
     putChapters,
-    recordAnalyticsEvent,
     saveProgress,
     saveReaderResolvedChapter,
     trackExternalChapter,
     updateManga
 } from "../../database"
+import { recordAnalyticsEvent } from "../../core/repositories/analytics"
 import { chapterNumberInPath } from "../../core/chapter-number"
 import { diag } from "../../diag-log"
 import { OPAQUE_ID_MIN, parseChapterLabel } from "@amr/source-sdk"

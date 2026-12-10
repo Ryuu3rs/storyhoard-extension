@@ -2,17 +2,16 @@ import { SourceError } from "@amr/source-sdk"
 import {
     bookmarkedPagesForChapter,
     db,
-    getAnalyticsSummary,
     getDownload,
     getLogs,
     listBookmarks,
     listDownloads,
-    recordAnalyticsEvent,
     removeBookmark,
     removeDownload,
     saveDownload,
     toggleBookmark
 } from "../../database"
+import { getAnalyticsSummary, recordAnalyticsEvent } from "../../core/repositories/analytics"
 import { resolveChapterUrl } from "../sources/sources"
 import { getAniListConfig } from "../anilist/anilist"
 import { getSyncConfig } from "./sync"

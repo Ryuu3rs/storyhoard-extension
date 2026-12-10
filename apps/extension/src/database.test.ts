@@ -16,7 +16,6 @@ import {
     db,
     exportDatabase,
     fixupDanglingChapterIds,
-    getAnalyticsSummary,
     getCachedCovers,
     importDatabase,
     libraryChangeSignature,
@@ -25,7 +24,6 @@ import {
     putArchProfile,
     mergeMangaRecords,
     putChapters,
-    recordAnalyticsEvent,
     rekeyManga,
     remapExternalChapterProgress,
     removeManga,
@@ -39,6 +37,7 @@ import {
     toggleBookmark,
     trackExternalChapter
 } from "./database"
+import { getAnalyticsSummary, recordAnalyticsEvent } from "./core/repositories/analytics"
 import type { LibraryManga, PageBookmark } from "./database"
 // Legacy libraries hold id-sized counts written before the guard existed; repair tests seed them with it off.
 function pauseIdGuard(): void {

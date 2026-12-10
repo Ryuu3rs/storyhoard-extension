@@ -15,7 +15,7 @@
 
 import { apiRedeemHandoff } from "./account"
 import { SITE_BASE } from "../../core/config"
-import { recordAnalyticsEvent } from "../../database"
+import { recordAnalyticsEvent } from "../../core/repositories/analytics"
 import { linkAccountWithToken } from "./account-handlers"
 import { getProtected, removeProtected, setProtected } from "../../core/protected-store"
 import { getSettings } from "../../settings"

@@ -15,6 +15,8 @@ const mocks = vi.hoisted(() => ({
     fetchCoverBlob: vi.fn()
 }))
 
+vi.mock("../../core/repositories/analytics", () => ({ recordAnalyticsEvent: mocks.recordAnalyticsEvent }))
+
 vi.mock("../../database", () => ({
     db: { manga: { get: mocks.mangaGet } },
     saveResolvedChapter: mocks.saveResolvedChapter,
@@ -23,7 +25,6 @@ vi.mock("../../database", () => ({
     cacheCover: mocks.cacheCover,
     trackExternalChapter: mocks.trackExternalChapter,
     findSameSourceTitle: vi.fn(async () => undefined),
-    recordAnalyticsEvent: mocks.recordAnalyticsEvent,
     chapterUrlWithoutPage: (url: string) => url,
     createBackup: vi.fn(),
     removeManga: vi.fn(),

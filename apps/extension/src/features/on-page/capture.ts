@@ -15,7 +15,6 @@ import {
     findSameSourceTitle,
     foldVisitRows,
     isSiteWideUrl,
-    recordAnalyticsEvent,
     removeManga,
     saveProgress,
     saveResolvedChapter,
@@ -24,6 +23,7 @@ import {
     trackTitles,
     type LibraryManga
 } from "../../database"
+import { recordAnalyticsEvent } from "../../core/repositories/analytics"
 import { diag } from "../../diag-log"
 import { ADD_AVAILABLE_BADGE } from "./follow-all-offer"
 import { isHostnameTitle } from "../sources/fix-it-groups"

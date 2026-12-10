@@ -15,7 +15,9 @@ const linkAccountWithToken = vi.fn()
 vi.mock("./account-handlers", () => ({ linkAccountWithToken: (...a: unknown[]) => linkAccountWithToken(...a) }))
 
 const recordAnalyticsEvent = vi.fn()
-vi.mock("../../database", () => ({ recordAnalyticsEvent: (...a: unknown[]) => recordAnalyticsEvent(...a) }))
+vi.mock("../../core/repositories/analytics", () => ({
+    recordAnalyticsEvent: (...a: unknown[]) => recordAnalyticsEvent(...a)
+}))
 
 const getSettings = vi.fn()
 vi.mock("../../settings", () => ({ getSettings: () => getSettings() }))
