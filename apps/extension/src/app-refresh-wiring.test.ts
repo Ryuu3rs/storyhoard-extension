@@ -10,6 +10,7 @@ const settingsSection = read("../entrypoints/app/sections/SettingsSection.svelte
 const dataSection = read("../entrypoints/app/sections/DataSection.svelte")
 const sourcesSection = read("../entrypoints/app/sections/SourcesSection.svelte")
 const discoverSection = read("../entrypoints/app/sections/DiscoverSection.svelte")
+const titleDrawer = read("../entrypoints/app/sections/TitleDrawer.svelte")
 
 describe("app live refresh wiring", () => {
     it("refreshes the library only while the tab is visible, plus once on every return to it", () => {
@@ -152,6 +153,33 @@ describe("app section loading", () => {
         )
         expect(discoverSection).toMatch(/const asked = request\s*if \(!asked\) return/)
         expect(discoverSection).not.toContain('nav.section === "Discover"')
+    })
+
+    it("fetches the title drawer when the page is idle and on any open, so a title never waits on it", () => {
+        expect(app).not.toMatch(/^\s*import (?!type )[\w{}, ]+ from "\.\/sections\/TitleDrawer\.svelte"/m)
+        expect(app.match(/import\("\.\/sections\/TitleDrawer\.svelte"\)/g)).toHaveLength(1)
+        expect(app).toMatch(/requestIdleCallback\(loadTitleDrawer, \{ timeout: 2000 \}\)/)
+        expect(app).toMatch(/if \(detailManga && !TitleDrawer\) loadTitleDrawer\(\)/)
+        expect(app).toMatch(
+            /\{#if detailManga\}\s*\{#if TitleDrawer\}\s*<TitleDrawer\s+bind:library\s+bind:detailManga\s/
+        )
+        expect(app).toContain("nav.handleOpenTitle(")
+    })
+
+    it("lets the title drawer own its merge, mirrors, notes and per-title settings", () => {
+        expect(titleDrawer).toContain('type: "library:merge"')
+        for (const type of [
+            "work:record-mirrors",
+            "library:note",
+            "library:nsfw",
+            "library:reading-prefs",
+            "manga:genres",
+            "community:manga-stats"
+        ]) {
+            expect(app).not.toContain(`type: "${type}"`)
+            expect(titleDrawer).toContain(`type: "${type}"`)
+        }
+        expect(titleDrawer).toMatch(/onDestroy\(\(\) => \{\s*noteDraftForId = null\s*noteDraft = ""/)
     })
 
     it("still stops a running find on page close after the Sources section is left", () => {
