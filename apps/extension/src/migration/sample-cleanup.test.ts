@@ -32,7 +32,7 @@ const { initUserSources } = await import("../arch-sources")
 const { runSourceMigrationSeed } = await import("./seed-register")
 const { fixItHandlers } = await import("../handlers/fix-it")
 const { removeUntouchedSamples, SAMPLE_CLEANUP_FLAG } = await import("./sample-cleanup")
-const { isKeptSample } = await import("../sample-rows")
+const { isKeptSample } = await import("../core/sample-rows")
 const { dataSyncSettingsHandlers } = await import("../handlers/data-sync-settings")
 const { getTombstones, updateAccountProfile } = await import("../account")
 

@@ -8,7 +8,7 @@ import { draftProfileFromChapterPage, parseProfile, type SiteProfile } from "@am
 import { isProfileSource, narrowedSeedProfile } from "./arch-sources"
 import { db, putArchProfile, type LibraryManga } from "./database"
 import { OFFICIAL_SITES_DEFAULT, isOfficialHost } from "./official-sources"
-import { isStillSample } from "./sample-rows"
+import { isStillSample } from "./core/sample-rows"
 import { isAddableUrl, isPublicSuffixHost } from "./source-scope"
 import { getSourceById } from "./sources"
 
