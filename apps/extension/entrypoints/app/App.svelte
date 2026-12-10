@@ -68,7 +68,6 @@
         type LibraryStatus
     } from "../../src/library-controls"
     import { countStatuses, statusFacts, statusMatches } from "../../src/status-filter"
-    import { subscribeLiveWhenVisible } from "../../src/live"
     import { isValidUrl, openExternal } from "../../src/open-external"
     import ChangeSourceDialog from "./ChangeSourceDialog.svelte"
     import type ActivitySectionComponent from "./sections/ActivitySection.svelte"
@@ -94,6 +93,7 @@
     import { nav, sections, type Section } from "../../src/ui/stores/nav.svelte"
     import { settingsStore } from "../../src/ui/stores/settings.svelte"
     import { sources } from "../../src/ui/stores/sources.svelte"
+    import { libraryStore } from "../../src/ui/stores/library.svelte"
     import { suggestions as suggestionsStore } from "../../src/ui/stores/suggestions.svelte"
     import { keepFocusIn } from "../../src/focus-trap"
     import type { SourceCandidate } from "../../src/title-sources"
@@ -150,7 +150,6 @@
         void browser.tabs.create({ url: `${WEEB_SITE_URL}/join` })
     }
 
-    let library = $state.raw<LibraryManga[]>([])
     const settings = $derived(settingsStore.value)
     const showCommunityLink = $derived((settings?.showCommunity ?? true) && siteReachable)
     // Local optimistic mirrors of specific settings controls - driven synchronously by
@@ -169,9 +168,6 @@
     // filtering, so keep it in sync with settings on every load/refresh.
     let autoPauseDays = $state(0)
     let loading = $state(true)
-    // Set once the first library load has answered, so nothing that depends on the library's size paints
-    // a guess first.
-    let libraryLoaded = $state(false)
     let query = $state("")
     let librarySort = $state<
         "updates-first" | "recent-read" | "recent-added" | "recently-updated" | "title" | "latest-chapter"
@@ -304,7 +300,7 @@
             bulkWorking = false
         }
         const removedIds = new Set(succeeded)
-        library = library.filter(m => !removedIds.has(m.id))
+        libraryStore.rows = libraryStore.rows.filter(m => !removedIds.has(m.id))
         if (failed.length > 0) {
             selectedIds = new Set([...selectedIds].filter(id => !removedIds.has(id)))
             bulkMessage = `Removed ${removedIds.size} of ${ids.length}. ${failed.length} failed - still selected, try again.`
@@ -328,7 +324,10 @@
         // locally and cleared from the selection.
         bulkWorking = true
         const pending = new Map(
-            ids.map(id => [id, [...new Set([...(library.find(x => x.id === id)?.categories ?? []), ...tags])]])
+            ids.map(id => [
+                id,
+                [...new Set([...(libraryStore.rows.find(x => x.id === id)?.categories ?? []), ...tags])]
+            ])
         )
         let succeeded: string[] = []
         let failed: string[] = []
@@ -340,7 +339,9 @@
             bulkWorking = false
         }
         const done = new Set(succeeded)
-        library = library.map(x => (done.has(x.id) ? applyCategories(x, x.id, pending.get(x.id)!) : x))
+        libraryStore.rows = libraryStore.rows.map(x =>
+            done.has(x.id) ? applyCategories(x, x.id, pending.get(x.id)!) : x
+        )
         if (failed.length > 0) {
             selectedIds = new Set([...selectedIds].filter(id => !done.has(id)))
             bulkMessage = `Tagged ${done.size} of ${ids.length}. ${failed.length} failed - still selected, try again.`
@@ -368,7 +369,7 @@
             bulkWorking = false
         }
         const updatedIds = new Set(succeeded)
-        library = library.map(m => (updatedIds.has(m.id) ? { ...m, manualTracking: on } : m))
+        libraryStore.rows = libraryStore.rows.map(m => (updatedIds.has(m.id) ? { ...m, manualTracking: on } : m))
         if (failed.length > 0) {
             selectedIds = new Set([...selectedIds].filter(id => !updatedIds.has(id)))
             bulkMessage = `Updated ${updatedIds.size} of ${ids.length}. ${failed.length} failed - still selected, try again.`
@@ -383,7 +384,7 @@
     // Titles with no known latest chapter can't be caught up and are skipped, not failed.
     async function bulkCaughtUp() {
         const ids = selectedVisibleIds()
-        const byId = new Map(library.map(m => [m.id, m]))
+        const byId = new Map(libraryStore.rows.map(m => [m.id, m]))
         const actionable = ids.filter(id => byId.get(id)?.latestChapterNumber !== undefined)
         bulkMessage = ""
         bulkWorking = true
@@ -403,7 +404,7 @@
             bulkWorking = false
         }
         const done = new Set(succeeded)
-        library = library.map(m => {
+        libraryStore.rows = libraryStore.rows.map(m => {
             if (!done.has(m.id) || m.latestChapterNumber === undefined) return m
             return {
                 ...m,
@@ -442,7 +443,7 @@
             bulkWorking = false
         }
         const done = new Set(succeeded)
-        library = library.map(m => {
+        libraryStore.rows = libraryStore.rows.map(m => {
             if (!done.has(m.id)) return m
             if (kind === "on-hold") return { ...m, onHold: true }
             if (kind === "clear") {
@@ -474,7 +475,7 @@
     // may also have drifted (a stale "... Chapter N" or a hash-in-slug) - the title key alone
     // misses those. Cross-source same-title entries still group as before.
     const duplicateGroups = $derived.by(() => {
-        const items = library.filter(m => !isSeedData(m))
+        const items = libraryStore.rows.filter(m => !isSeedData(m))
         const parent = new Map<string, string>()
         const find = (x: string): string => {
             const p = parent.get(x)
@@ -569,7 +570,7 @@
             // instead of waiting on the full refresh() round-trip (the old code left the row
             // sitting there for a beat and made Merge feel like it did nothing).
             const gone = new Set(loserIds)
-            library = library.filter(m => !gone.has(m.id))
+            libraryStore.rows = libraryStore.rows.filter(m => !gone.has(m.id))
             clearSelection()
         } catch (error) {
             suggestionsStore.showToast(`Merge failed: ${error instanceof Error ? error.message : String(error)}`)
@@ -671,7 +672,7 @@
     const showRestoreBanner = $derived(
         !loading &&
             !restoreBannerDismissed &&
-            library.length === 0 &&
+            libraryStore.rows.length === 0 &&
             Boolean(account.syncStatus?.hasToken) &&
             !importWorking
     )
@@ -968,7 +969,7 @@
     function reconcileDetailManga() {
         const openDetailId = detailManga?.id
         if (openDetailId) {
-            const updated = library.find(m => m.id === openDetailId)
+            const updated = libraryStore.rows.find(m => m.id === openDetailId)
             if (updated) detailManga = updated
         }
     }
@@ -981,7 +982,7 @@
     // page is pointed at the same row. Labels are re-read because a new source can take a new number.
     async function onSourceChanged(mangaId: string) {
         await load()
-        detailManga = library.find(m => m.id === mangaId) ?? null
+        detailManga = libraryStore.rows.find(m => m.id === mangaId) ?? null
         reconcileIds = reconcileIds.filter(rid => rid !== mangaId)
         sourcesRefresh += 1
         void sendRuntimeMessage({ type: "library:covers:backfill", mangaId }).catch(() => {})
@@ -1002,7 +1003,7 @@
     // summary's per-title list (where Re-link / Check mirrors live).
     onMount(() =>
         nav.handleOpenTitle(mangaId => {
-            const manga = library.find(m => m.id === mangaId)
+            const manga = libraryStore.rows.find(m => m.id === mangaId)
             if (manga) detailManga = manga
         })
     )
@@ -1066,9 +1067,7 @@
         // A hidden tab skips live refreshes. When a dashboard tab that's already open regains focus (e.g. the
         // reader's "back to dashboard" refocuses it rather than opening a fresh one), it picks up the reading
         // session's changes with one cheap indexed re-query, without re-triggering the cover backfill cascade.
-        unsubscribeLive = subscribeLiveWhenVisible(["library", "chapters", "progress", "all"], () => void refresh(), {
-            everyShow: true
-        })
+        unsubscribeLive = libraryStore.listen(() => void refresh())
         // Probe the companion site once. A no-cors HEAD resolves (opaquely) when the site
         // answers and rejects when it's unreachable, gating the Community links either way.
         void fetch(WEEB_SITE_URL, { method: "HEAD", mode: "no-cors", credentials: "omit" })
@@ -1083,7 +1082,7 @@
             const params = new URLSearchParams(window.location.search)
             const openId = params.get("open")
             if (openId) {
-                const target = library.find(m => m.id === openId)
+                const target = libraryStore.rows.find(m => m.id === openId)
                 if (target) openSeriesPage(target)
                 window.history.replaceState(null, "", window.location.pathname)
             }
@@ -1209,7 +1208,7 @@
     // cachedAt is unchanged keep their existing URL untouched, same as before.
     async function loadCachedCovers() {
         // A saved image is the source's, so it must not hide a cover the account has fixed.
-        const records = await getCachedCovers(library.filter(m => !m.displayCoverUrl).map(m => m.id))
+        const records = await getCachedCovers(libraryStore.rows.filter(m => !m.displayCoverUrl).map(m => m.id))
         const next: Record<string, string> = {}
         const nextCachedAt: Record<string, number> = {}
         // Revoke only after coverSrcs points at the replacement URLs, so no
@@ -1366,10 +1365,10 @@
         loading = true
         try {
             const [nextLibrary, nextSettings] = await Promise.all([
-                sendRuntimeMessage<LibraryManga[]>({ type: "library:list" }),
+                libraryStore.list(),
                 sendRuntimeMessage<AppSettings>({ type: "settings:get" })
             ])
-            library = nextLibrary
+            libraryStore.rows = nextLibrary
             settingsStore.set(nextSettings)
             updateIntervalSelection = nextSettings.updateIntervalMinutes
             noGapSelection = nextSettings.noGapContinuous
@@ -1394,7 +1393,7 @@
             // and a hostname-style sourceId (contains ".") were imported from an unknown
             // source. Adapter IDs like "madara"/"mangadex" never contain dots, so this
             // correctly skips titles the user deliberately marked manual.
-            const libraryNeedsAttention = library
+            const libraryNeedsAttention = libraryStore.rows
                 .filter(m => m.manualTracking && m.sourceId.includes(".") && !isReadOnlyDiscoverAdd(m))
                 .map(m => m.id)
             if (libraryNeedsAttention.length > 0) {
@@ -1402,7 +1401,7 @@
             }
         } finally {
             loading = false
-            libraryLoaded = true
+            libraryStore.loaded = true
         }
         reconcileDetailManga()
         void loadCachedCovers()
@@ -1414,20 +1413,16 @@
     // refocus-triggered refresh() racing a live-event-triggered one could
     // otherwise let the slower response's stale library data land last and
     // clobber the newer one.
-    let refreshGeneration = 0
-
     async function refresh() {
-        refreshGeneration += 1
-        const generation = refreshGeneration
+        const ticket = libraryStore.ticket()
         const [nextLibrary, nextSettings] = await Promise.all([
-            sendRuntimeMessage<LibraryManga[]>({ type: "library:list" }),
+            libraryStore.list(),
             sendRuntimeMessage<AppSettings>({ type: "settings:get" })
         ])
         // A newer refresh() call started while this one was in flight - let it win.
-        if (generation !== refreshGeneration) return
+        if (!libraryStore.isCurrent(ticket)) return
 
-        library = nextLibrary
-        libraryLoaded = true
+        libraryStore.set(nextLibrary)
         settingsStore.set(nextSettings)
         updateIntervalSelection = nextSettings.updateIntervalMinutes
         noGapSelection = nextSettings.noGapContinuous
@@ -1447,7 +1442,7 @@
         void sendRuntimeMessage<typeof extensionUpdate>({ type: "extension-update:check" }).then(result => {
             if (result) extensionUpdate = result
         })
-        const libraryNeedsAttention = library
+        const libraryNeedsAttention = libraryStore.rows
             .filter(m => m.manualTracking && m.sourceId.includes(".") && !isReadOnlyDiscoverAdd(m))
             .map(m => m.id)
         if (libraryNeedsAttention.length > 0) {
@@ -1536,7 +1531,7 @@
 
     async function remove(mangaId: string) {
         await sendRuntimeMessage({ type: "library:remove", mangaId })
-        library = library.filter(m => m.id !== mangaId)
+        libraryStore.rows = libraryStore.rows.filter(m => m.id !== mangaId)
     }
 
     // The "open the site first" notice: a site the user closed it for stays closed; a different site asking
@@ -1564,7 +1559,7 @@
 
     async function stopChecking(mangaId: string) {
         await sendRuntimeMessage({ type: "library:manual", mangaId, manual: true })
-        library = library.map(m => (m.id === mangaId ? { ...m, manualTracking: true } : m))
+        libraryStore.rows = libraryStore.rows.map(m => (m.id === mangaId ? { ...m, manualTracking: true } : m))
     }
 
     function applyCategories<T extends { id: string; categories?: string[] }>(item: T, id: string, next?: string[]): T {
@@ -1579,7 +1574,7 @@
         const deduped = [...new Set(categories.map(c => c.trim()).filter(Boolean))]
         await sendRuntimeMessage({ type: "library:categories", mangaId: manga.id, categories: deduped })
         const next = deduped.length > 0 ? deduped : undefined
-        library = library.map(m => applyCategories(m, manga.id, next))
+        libraryStore.rows = libraryStore.rows.map(m => applyCategories(m, manga.id, next))
         if (detailManga && detailManga.id === manga.id) detailManga = applyCategories(detailManga, manga.id, next)
     }
 
@@ -1600,7 +1595,7 @@
         const next = manga.rating === value ? 0 : value
         await sendRuntimeMessage({ type: "library:rate", mangaId: manga.id, rating: next })
         const nextRating = next === 0 ? undefined : next
-        library = library.map(m => (m.id === manga.id ? { ...m, rating: nextRating } : m))
+        libraryStore.rows = libraryStore.rows.map(m => (m.id === manga.id ? { ...m, rating: nextRating } : m))
         if (detailManga && detailManga.id === manga.id) detailManga = { ...detailManga, rating: nextRating }
         if (next > 0) {
             void sendRuntimeMessage({ type: "community:rate", mangaTitle: manga.title, rating: next }).catch(() => {})
@@ -1663,7 +1658,7 @@
         nav.section === "Library" && libraryAccess.origins.length > 0 && !libraryAccessHidden
     )
     const libraryAccessText = $derived(libraryAccessMessage(libraryAccess.sourceIds.length))
-    const librarySourceKey = $derived([...new Set(library.map(manga => manga.sourceId))].sort().join("\n"))
+    const librarySourceKey = $derived([...new Set(libraryStore.rows.map(manga => manga.sourceId))].sort().join("\n"))
 
     async function refreshLibraryAccess() {
         const run = ++libraryAccessRun
@@ -1835,7 +1830,9 @@
         updateProgress && updateProgress.total > 0 ? Math.round((updateProgress.done / updateProgress.total) * 100) : 0
     )
 
-    const librarySources = $derived([...new Set(library.filter(m => !isSeedData(m)).map(m => m.sourceId))].sort())
+    const librarySources = $derived(
+        [...new Set(libraryStore.rows.filter(m => !isSeedData(m)).map(m => m.sourceId))].sort()
+    )
 
     async function checkForExtensionUpdate() {
         checkingExtUpdate = true
@@ -1901,13 +1898,6 @@
         nav.section = "Discover"
         discoverRequest = { find: title, ...(searchTitles ? { searchTitles } : {}) }
     }
-    // Library titles are re-read after Discover adds one, guarded like refresh() so a slower
-    // response never lands over a newer one.
-    async function reloadLibraryList() {
-        const generation = ++refreshGeneration
-        const nextLibrary = await sendRuntimeMessage<LibraryManga[]>({ type: "library:list" })
-        if (generation === refreshGeneration) library = nextLibrary
-    }
 
     async function readChapter(chapterUrl: string) {
         // On-site reading: open the chapter on the source itself, not the retired in-app reader.
@@ -1915,16 +1905,19 @@
     }
 
     const allCategories = $derived(
-        [...new Set(library.flatMap(m => m.categories ?? []))].sort((a, b) => a.localeCompare(b))
+        [...new Set(libraryStore.rows.flatMap(m => m.categories ?? []))].sort((a, b) => a.localeCompare(b))
     )
 
     // Genres come from the source (backfilled per-title), unlike tags which are user-created.
-    const allGenres = $derived([...new Set(library.flatMap(m => m.genres ?? []))].sort((a, b) => a.localeCompare(b)))
+    const allGenres = $derived(
+        [...new Set(libraryStore.rows.flatMap(m => m.genres ?? []))].sort((a, b) => a.localeCompare(b))
+    )
 
     // Tag organisation: counts per tag, plus rename/delete across the whole library.
     const tagCounts = $derived.by(() => {
         const counts = new Map<string, number>()
-        for (const m of library) for (const tag of m.categories ?? []) counts.set(tag, (counts.get(tag) ?? 0) + 1)
+        for (const m of libraryStore.rows)
+            for (const tag of m.categories ?? []) counts.set(tag, (counts.get(tag) ?? 0) + 1)
         return [...counts.entries()].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))
     })
     let tagBusy = $state(false)
@@ -1933,7 +1926,7 @@
         if (!newTag || newTag === oldTag) return
         tagBusy = true
         try {
-            for (const m of library.filter(x => (x.categories ?? []).includes(oldTag))) {
+            for (const m of libraryStore.rows.filter(x => (x.categories ?? []).includes(oldTag))) {
                 await commitCategories(
                     m,
                     (m.categories ?? []).map(t => (t === oldTag ? newTag : t))
@@ -1949,7 +1942,7 @@
     async function deleteTag(tag: string) {
         tagBusy = true
         try {
-            for (const m of library.filter(x => (x.categories ?? []).includes(tag))) await removeTag(m, tag)
+            for (const m of libraryStore.rows.filter(x => (x.categories ?? []).includes(tag))) await removeTag(m, tag)
             // Same reasoning as renameTag - a deleted tag can't stay the active filter,
             // or the library view is stuck on "no titles match" with no way to clear it
             // (the category dropdown itself disappears once no tags remain).
@@ -1990,7 +1983,7 @@
 
     const visibleLibrary = $derived.by(() => {
         const q = query.trim().toLowerCase()
-        const filtered = library.filter(
+        const filtered = libraryStore.rows.filter(
             m =>
                 m.normalizedTitle.includes(q) &&
                 (!categoryFilter || (m.categories ?? []).includes(categoryFilter)) &&
@@ -2041,14 +2034,15 @@
     // Collapsible "Tools" menu in the library toolbar (Manage tags / covers / Find sources / etc).
     let toolsOpen = $state(false)
     const missingCoverCount = $derived(
-        library.filter(m => !isSeedData(m) && ((!coverSrcs[m.id] && !m.coverUrl) || failedCovers.has(m.id))).length
+        libraryStore.rows.filter(m => !isSeedData(m) && ((!coverSrcs[m.id] && !m.coverUrl) || failedCovers.has(m.id)))
+            .length
     )
     let libraryFilter = $state<LibraryStatus>("updates")
     // People open the library to read what is new. With nothing new, opening on an empty list would look
     // like a lost library, so the first load falls back. After that the filter is left alone.
     let libraryFilterSettled = false
     $effect(() => {
-        if (libraryFilterSettled || library.length === 0) return
+        if (libraryFilterSettled || libraryStore.rows.length === 0) return
         libraryFilterSettled = true
         if (libraryFilter === "updates" && (statusCounts["updates"] ?? 0) === 0) libraryFilter = "ongoing"
     })
@@ -2058,7 +2052,7 @@
     const statusCountBase = $derived.by(() => {
         const q = query.trim().toLowerCase()
         const now = Date.now()
-        return library.filter(
+        return libraryStore.rows.filter(
             m =>
                 m.normalizedTitle.includes(q) &&
                 (!categoryFilter || (m.categories ?? []).includes(categoryFilter)) &&
@@ -2104,7 +2098,7 @@
     // filter and the current status. Only read while the sheet is open.
     const facetBase = $derived.by(() => {
         const q = query.trim().toLowerCase()
-        return library.filter(m => m.normalizedTitle.includes(q) && matchesStatus(m, libraryFilter))
+        return libraryStore.rows.filter(m => m.normalizedTitle.includes(q) && matchesStatus(m, libraryFilter))
     })
     function facetCount(skip: FilterTokenKey, test: (m: LibraryManga) => boolean): number {
         const now = Date.now()
@@ -2308,18 +2302,18 @@
             lastReadChapterNumber: latest,
             ...(manga.latestChapterId ? { lastReadChapterId: manga.latestChapterId } : {})
         })
-        library = library.map(m => (m.id === manga.id ? caughtUp(m) : m))
+        libraryStore.rows = libraryStore.rows.map(m => (m.id === manga.id ? caughtUp(m) : m))
         if (detailManga?.id === manga.id) detailManga = caughtUp(detailManga)
     }
 
     const unreadPool = $derived(
-        library.filter(m => {
+        libraryStore.rows.filter(m => {
             const status = effectiveReadingStatus(m, { autoPauseDays, now: Date.now() })
             return status !== "completed" && status !== "on-hold" && status !== "dropped"
         })
     )
     function surpriseMe() {
-        const pool = unreadPool.length > 0 ? unreadPool : library
+        const pool = unreadPool.length > 0 ? unreadPool : libraryStore.rows
         if (pool.length === 0) return
         const pick = pool[Math.floor(Math.random() * pool.length)]
         // Surprise Me is a navigation action, not a card click - it should always
@@ -2341,7 +2335,7 @@
             .filter(s => !q || s.toLowerCase().includes(q))
             .map(s => ({ kind: "tab", label: s, section: s }))
         if (!q) return tabs
-        const titles: PaletteItem[] = library
+        const titles: PaletteItem[] = libraryStore.rows
             .filter(m => m.title.toLowerCase().includes(q))
             .slice(0, 8)
             .map(m => ({ kind: "manga", label: m.title, manga: m }))
@@ -2533,7 +2527,7 @@
     // is kept for display, and up to three owning titles are collected as examples.
     const genreBreakdown = $derived.by(() => {
         const counts = new Map<string, { name: string; count: number; titles: string[] }>()
-        for (const m of library) {
+        for (const m of libraryStore.rows) {
             const seen = new Set<string>()
             for (const genre of m.genres ?? []) {
                 const key = genre.toLocaleLowerCase("en")
@@ -2973,14 +2967,14 @@
         {#if nav.section === "Discover"}
             {#if DiscoverSection}
                 <DiscoverSection
-                    {library}
-                    {libraryLoaded}
+                    library={libraryStore.rows}
+                    libraryLoaded={libraryStore.loaded}
                     {hasPermission}
                     {onboardingDismissed}
                     {dismissOnboarding}
                     {onboardGrant}
                     {load}
-                    {reloadLibraryList}
+                    reloadLibraryList={() => libraryStore.reload()}
                     {read}
                     {readChapter}
                     {coverHue}
@@ -3251,7 +3245,7 @@
                                 <button
                                     type="button"
                                     role="menuitem"
-                                    disabled={library.length === 0}
+                                    disabled={libraryStore.rows.length === 0}
                                     onclick={() => {
                                         surpriseMe()
                                         toolsOpen = false
@@ -3898,7 +3892,7 @@
         {:else if nav.section === "Activity"}
             {#if ActivitySection}
                 <ActivitySection
-                    {library}
+                    library={libraryStore.rows}
                     {coverSrcs}
                     {autoPauseDays}
                     {checkingUpdates}
@@ -3924,7 +3918,7 @@
                 <SourcesSection
                     bind:sourcesPage
                     bind:searchDisabledSourceIds
-                    {library}
+                    library={libraryStore.rows}
                     {remove}
                     {stopChecking}
                     {hasPermission}
@@ -3950,7 +3944,7 @@
         {:else if nav.section === "Data"}
             {#if DataSection}
                 <DataSection
-                    {library}
+                    library={libraryStore.rows}
                     {load}
                     {refresh}
                     {backfillCovers}
@@ -3969,7 +3963,7 @@
             <SettingsSection
                 jumpTo={settingsJump}
                 onjumped={() => (settingsJump = null)}
-                onlibrarycleared={() => (library = [])}
+                onlibrarycleared={() => (libraryStore.rows = [])}
                 {startSignIn}
                 {allSitesGranted}
                 {followedSitesLost}
@@ -4006,7 +4000,7 @@
 {#if detailManga}
     {#if TitleDrawer}
         <TitleDrawer
-            bind:library
+            bind:library={libraryStore.rows}
             bind:detailManga
             bind:openSourceError
             {updateStatus}

@@ -14,9 +14,10 @@ const titleDrawer = read("../entrypoints/app/sections/TitleDrawer.svelte")
 
 describe("app live refresh wiring", () => {
     it("refreshes the library only while the tab is visible, plus once on every return to it", () => {
-        expect(app).toMatch(
-            /subscribeLiveWhenVisible\(\["library", "chapters", "progress", "all"\], \(\) => void refresh\(\), \{\s*everyShow: true\s*\}\)/
-        )
+        const store = read("./ui/stores/library.svelte.ts")
+        expect(store).toContain('LIBRARY_SCOPES: LiveScope[] = ["library", "chapters", "progress", "all"]')
+        expect(store).toMatch(/subscribeLiveWhenVisible\(LIBRARY_SCOPES, reload, \{ everyShow: true \}\)/)
+        expect(app).toContain("unsubscribeLive = libraryStore.listen(() => void refresh())")
         expect(app).not.toMatch(/\bsubscribeLive\(/)
         expect(app).not.toMatch(/addEventListener\("visibilitychange"/)
     })
@@ -161,7 +162,7 @@ describe("app section loading", () => {
         expect(app).toMatch(/requestIdleCallback\(loadTitleDrawer, \{ timeout: 2000 \}\)/)
         expect(app).toMatch(/if \(detailManga && !TitleDrawer\) loadTitleDrawer\(\)/)
         expect(app).toMatch(
-            /\{#if detailManga\}\s*\{#if TitleDrawer\}\s*<TitleDrawer\s+bind:library\s+bind:detailManga\s/
+            /\{#if detailManga\}\s*\{#if TitleDrawer\}\s*<TitleDrawer\s+bind:library=\{libraryStore\.rows\}\s+bind:detailManga\s/
         )
         expect(app).toContain("nav.handleOpenTitle(")
     })
