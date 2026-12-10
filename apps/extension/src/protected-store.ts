@@ -40,15 +40,18 @@ let ready: Promise<void> | undefined
 
 async function moveFromStorageLocal(): Promise<void> {
     const legacy = await browser.storage.local.get([...PROTECTED_KEYS])
-    await store.transaction("rw", store.kv, async () => {
-        if (await store.kv.get(MOVED_FLAG)) return
-        for (const key of PROTECTED_KEYS) {
-            if (legacy[key] !== undefined && (await store.kv.get(key)) === undefined) {
-                await store.kv.put({ key, value: legacy[key] })
+    // Moved on an earlier start: a read is enough, and no write transaction is opened.
+    if (!(await store.kv.get(MOVED_FLAG))) {
+        await store.transaction("rw", store.kv, async () => {
+            if (await store.kv.get(MOVED_FLAG)) return
+            for (const key of PROTECTED_KEYS) {
+                if (legacy[key] !== undefined && (await store.kv.get(key)) === undefined) {
+                    await store.kv.put({ key, value: legacy[key] })
+                }
             }
-        }
-        await store.kv.put({ key: MOVED_FLAG, value: Date.now() })
-    })
+            await store.kv.put({ key: MOVED_FLAG, value: Date.now() })
+        })
+    }
     const left = PROTECTED_KEYS.filter(key => legacy[key] !== undefined)
     if (left.length > 0) await browser.storage.local.remove(left)
 }
