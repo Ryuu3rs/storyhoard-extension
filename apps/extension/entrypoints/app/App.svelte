@@ -14,7 +14,8 @@
         effectiveReadingStatus
     } from "../../src/reading-status"
     import type { AppSettings } from "../../src/settings"
-    import { SITE_BASE, type AccountProfile } from "../../src/account"
+    import { SITE_BASE } from "../../src/account"
+    import { account, type AniListStatus, type SyncStatus } from "../../src/ui/stores/account.svelte"
     import { IMPORT_FORMATS } from "../../src/import"
     import { onDestroy, onMount, tick, untrack } from "svelte"
     import { sendRuntimeMessage } from "../../src/runtime"
@@ -136,24 +137,6 @@
     import { normalizeTitle } from "@amr/normalize"
     import type { SourceCandidate } from "../../src/title-sources"
     import { entryNeedsSource, hasNoSite, isCatalogAdd, isFlaggedForRelink } from "../../src/find-source"
-
-    type SyncStatus = {
-        hasToken: boolean
-        gistId?: string
-        autoSync: boolean
-        lastPushedAt?: number
-        lastPulledAt?: number
-    }
-
-    type AniListStatus = {
-        hasToken: boolean
-        autoSync: boolean
-        syncMembership: boolean
-        statusPush?: boolean
-        statusPull?: boolean
-        lastSyncAt?: number
-        viewerName?: string
-    }
 
     let sidebarRemembered = $state(primedSidebarCollapsed())
     let windowWidth = $state(window.innerWidth)
@@ -926,14 +909,12 @@
     // $state, not module-scope, so it can't leak across separate invocations).
     let coverProgress = $state<{ done: number; total: number } | undefined>()
 
-    let syncStatus = $state<SyncStatus | undefined>()
     let syncToken = $state("")
     let syncGistId = $state("")
     let syncMessage = $state("")
     let syncing = $state(false)
     let restoreBannerDismissed = $state(false)
 
-    let anilistStatus = $state<AniListStatus | undefined>()
     let anilistToken = $state("")
     let anilistMessage = $state("")
     let anilistSyncing = $state(false)
@@ -1165,7 +1146,11 @@
     }
 
     const showRestoreBanner = $derived(
-        !loading && !restoreBannerDismissed && library.length === 0 && Boolean(syncStatus?.hasToken) && !importWorking
+        !loading &&
+            !restoreBannerDismissed &&
+            library.length === 0 &&
+            Boolean(account.syncStatus?.hasToken) &&
+            !importWorking
     )
 
     let reconcileIds = $state<string[]>([])
@@ -2048,8 +2033,8 @@
             // keep the default sort
         }
         await loadSyncStatus()
-        await loadAniListStatus()
-        await loadAccountStatus()
+        await account.loadAniList()
+        await account.loadAccount()
         await loadSourcesList()
         try {
             const stored = (await browser.storage.local.get("updateProgress"))["updateProgress"] as
@@ -2167,12 +2152,8 @@
 
     // keepGistId: leave the Gist ID field alone (a background refresh while the user may be typing in it).
     async function loadSyncStatus(keepGistId = false) {
-        try {
-            syncStatus = await sendRuntimeMessage<SyncStatus>({ type: "sync:status" })
-            if (!keepGistId) syncGistId = syncStatus.gistId ?? ""
-        } catch {
-            // sync optional
-        }
+        const status = await account.loadSync()
+        if (status && !keepGistId) syncGistId = status.gistId ?? ""
     }
 
     async function saveSyncToken() {
@@ -2185,40 +2166,27 @@
                 : "GitHub access was not granted."
             return
         }
-        syncDataGranted = true
-        syncStatus = await sendRuntimeMessage<SyncStatus>({ type: "sync:config", config: { token } })
+        account.syncDataGranted = true
+        account.syncStatus = await sendRuntimeMessage<SyncStatus>({ type: "sync:config", config: { token } })
         syncToken = ""
         syncMessage = "Token saved."
     }
 
     async function saveGistId() {
-        syncStatus = await sendRuntimeMessage<SyncStatus>({
+        account.syncStatus = await sendRuntimeMessage<SyncStatus>({
             type: "sync:config",
             config: { gistId: syncGistId.trim() }
         })
     }
 
     async function toggleAutoSync(on: boolean) {
-        if (on) syncDataGranted = await requestSyncData()
+        if (on) account.syncDataGranted = await requestSyncData()
         try {
-            syncStatus = await sendRuntimeMessage<SyncStatus>({ type: "sync:config", config: { autoSync: on } })
+            account.syncStatus = await sendRuntimeMessage<SyncStatus>({ type: "sync:config", config: { autoSync: on } })
         } catch {
-            if (syncStatus) syncStatus = { ...syncStatus }
+            if (account.syncStatus) account.syncStatus = { ...account.syncStatus }
         }
     }
-
-    // weeb.ltd account link: a device token pasted from the site's Account page. Sync runs
-    // on link, on demand, and every 30 minutes via the account alarm.
-    let accountProfile = $state<AccountProfile | undefined>()
-    let accountToken = $state("")
-    let accountBusy = $state(false)
-    let accountMessage = $state("")
-    const accountLinked = $derived(Boolean(accountProfile?.token))
-    // On Firefox, account sync, the GitHub backup and AniList list sync send nothing until Firefox's
-    // browsingActivity data permission is granted. Every click that turns one on asks for it first.
-    let syncDataGranted = $state(!import.meta.env.FIREFOX)
-    const syncInUse = $derived(accountLinked || Boolean(syncStatus?.hasToken) || Boolean(anilistStatus?.hasToken))
-    const showSyncDataPrompt = $derived(import.meta.env.FIREFOX && syncInUse && !syncDataGranted)
 
     // --- Data page: safety band, service cards, one open settings panel ---
     let dataOpen = $state<"weeb" | "anilist" | "gist" | null>(null)
@@ -2231,8 +2199,8 @@
         dataNow = Date.now()
         void loadBackups()
         void loadSyncStatus(dataOpen === "gist")
-        void loadAniListStatus()
-        void loadAccountStatus()
+        void account.loadAniList()
+        void account.loadAccount()
     }
     $effect(() => {
         if (nav.section !== "Data") return
@@ -2247,22 +2215,22 @@
                 snapshots: { count: backupsList.length, newestAt: backupsList[0]?.createdAt },
                 autoBackup: settings?.autoBackup !== false,
                 account: {
-                    linked: accountLinked,
-                    invalid: accountProfile?.invalid,
-                    problem: accountProfile?.syncProblem,
-                    lastSyncAt: accountProfile?.lastSyncAt
+                    linked: account.linked,
+                    invalid: account.profile?.invalid,
+                    problem: account.profile?.syncProblem,
+                    lastSyncAt: account.profile?.lastSyncAt
                 },
                 gist: {
-                    hasToken: Boolean(syncStatus?.hasToken),
-                    autoSync: Boolean(syncStatus?.autoSync),
-                    lastPushedAt: syncStatus?.lastPushedAt
+                    hasToken: Boolean(account.syncStatus?.hasToken),
+                    autoSync: Boolean(account.syncStatus?.autoSync),
+                    lastPushedAt: account.syncStatus?.lastPushedAt
                 },
                 anilist: {
-                    hasToken: Boolean(anilistStatus?.hasToken),
-                    autoSync: Boolean(anilistStatus?.autoSync),
-                    lastSyncAt: anilistStatus?.lastSyncAt
+                    hasToken: Boolean(account.anilistStatus?.hasToken),
+                    autoSync: Boolean(account.anilistStatus?.autoSync),
+                    lastSyncAt: account.anilistStatus?.lastSyncAt
                 },
-                syncBlocked: showSyncDataPrompt
+                syncBlocked: account.showSyncDataPrompt
             },
             dataNow
         )
@@ -2293,46 +2261,15 @@
             void tick().then(() => dataStatusEl?.scrollIntoView({ behavior: "smooth", block: "nearest" }))
         }
     })
-    async function allowSyncData() {
-        syncDataGranted = await requestSyncData()
-        if (!syncDataGranted) return
-        if (accountLinked) {
-            accountProfile = await sendRuntimeMessage<AccountProfile>({ type: "account:sync" }).catch(
-                () => accountProfile
-            )
-        }
-    }
-    // Scales = weeb.ltd reward coins. The footer shows the live balance when an account is linked,
-    // and a plain 0 otherwise. The effect re-fetches whenever the link state flips (link/unlink/sync).
-    let scalesBalance = $state(0)
+    // The wallet chip re-fetches whenever the link state flips (link/unlink/sync).
     $effect(() => {
-        if (!accountLinked) {
-            scalesBalance = 0
-            return
-        }
-        void (async () => {
-            try {
-                const res = await sendRuntimeMessage<{ linked: boolean; balance: number }>({
-                    type: "account:wallet"
-                })
-                scalesBalance = res.balance ?? 0
-            } catch {
-                scalesBalance = 0
-            }
-        })()
+        void account.linked
+        untrack(() => void account.refreshWallet())
     })
-    // The Settings sign-in nudge is shown until the user links an account or dismisses it.
-    // Dismissal persists so it never nags on every visit; the sidebar Sign-in button stays.
-    let accountNudgeDismissed = $state(false)
-    const showAccountNudge = $derived(!accountLinked && !accountNudgeDismissed)
     // A one-off "make an account to auto-back-up" hint shown right after a manual import - the
     // highest-intent moment to convert. Not persisted; clears when they act or leave Data.
     let showImportBackupHint = $state(false)
 
-    function dismissAccountNudge() {
-        accountNudgeDismissed = true
-        void browser.storage.local.set({ accountNudgeDismissed: true })
-    }
     // Jump to the account section in Settings (token paste + link-device + site link live there).
     function openAccount() {
         nav.section = "Settings"
@@ -2346,71 +2283,8 @@
         void openAccount()
     }
 
-    async function loadAccountStatus() {
-        try {
-            accountProfile = await sendRuntimeMessage<AccountProfile>({ type: "account:status" })
-        } catch {
-            // account link optional
-        }
-        try {
-            const stored = await browser.storage.local.get("accountNudgeDismissed")
-            accountNudgeDismissed = stored["accountNudgeDismissed"] === true
-        } catch {
-            // default to showing the nudge
-        }
-    }
-
-    async function linkAccount() {
-        const token = accountToken.trim()
-        if (!token) return
-        syncDataGranted = await requestSyncData()
-        accountBusy = true
-        accountMessage = ""
-        try {
-            accountProfile = await sendRuntimeMessage<AccountProfile>({ type: "account:link", token })
-            accountToken = ""
-            accountMessage =
-                accountProfile.syncProblem === "permission"
-                    ? `Linked as ${accountProfile.name ?? "your account"}. Sync waits until Firefox allows it.`
-                    : `Linked as ${accountProfile.name ?? "your account"}. First sync done.`
-        } catch (cause) {
-            accountMessage = cause instanceof Error ? cause.message : "Link failed."
-        } finally {
-            accountBusy = false
-        }
-    }
-
-    async function unlinkAccount() {
-        if (!confirm("Unlink this device from your weeb.ltd account? Your local library stays as it is.")) return
-        accountProfile = await sendRuntimeMessage<AccountProfile>({ type: "account:unlink" })
-        accountMessage = "Unlinked."
-    }
-
-    async function syncAccountNow() {
-        syncDataGranted = await requestSyncData()
-        accountBusy = true
-        accountMessage = ""
-        try {
-            accountProfile = await sendRuntimeMessage<AccountProfile>({ type: "account:sync" })
-            accountMessage = accountProfile.invalid
-                ? "This link token was revoked on the site. Create a new one to re-link."
-                : accountProfile.syncProblem === "permission"
-                  ? "Firefox has not allowed StoryHoard to send your reading history, so nothing was synced."
-                  : accountProfile.syncProblem === "suspended"
-                    ? "Your weeb.ltd account is suspended, so sync is paused. Your library here is safe."
-                    : accountProfile.syncProblem === "failed"
-                      ? "Sync failed. It will try again on its own."
-                      : `Synced ${accountProfile.itemCount ?? 0} titles.`
-            await load()
-        } catch (cause) {
-            accountMessage = cause instanceof Error ? cause.message : "Sync failed."
-        } finally {
-            accountBusy = false
-        }
-    }
-
     async function pushSync() {
-        syncDataGranted = await requestSyncData()
+        account.syncDataGranted = await requestSyncData()
         syncing = true
         syncMessage = ""
         try {
@@ -2441,78 +2315,78 @@
         }
     }
 
-    async function loadAniListStatus() {
-        try {
-            anilistStatus = await sendRuntimeMessage<AniListStatus>({ type: "anilist:status" })
-        } catch {
-            // AniList sync optional
-        }
-    }
-
     async function saveAniListToken() {
         const token = anilistToken.trim()
         if (!token) return
-        syncDataGranted = await requestSyncData()
+        account.syncDataGranted = await requestSyncData()
         anilistMessage = ""
         try {
             // graphql.anilist.co is a required host permission, so no runtime grant needed.
-            anilistStatus = await sendRuntimeMessage<AniListStatus>({ type: "anilist:config", config: { token } })
+            account.anilistStatus = await sendRuntimeMessage<AniListStatus>({
+                type: "anilist:config",
+                config: { token }
+            })
             anilistToken = ""
-            anilistMessage = anilistStatus.viewerName ? `Connected as ${anilistStatus.viewerName}.` : "Token saved."
+            anilistMessage = account.anilistStatus.viewerName
+                ? `Connected as ${account.anilistStatus.viewerName}.`
+                : "Token saved."
         } catch (cause) {
             anilistMessage = cause instanceof Error ? cause.message : "That token was not accepted."
         }
     }
 
     async function disconnectAniList() {
-        anilistStatus = await sendRuntimeMessage<AniListStatus>({ type: "anilist:config", config: { token: "" } })
+        account.anilistStatus = await sendRuntimeMessage<AniListStatus>({
+            type: "anilist:config",
+            config: { token: "" }
+        })
         anilistMessage = "Disconnected."
     }
 
-    // On a failed config write, reassign anilistStatus (unchanged values) so Svelte
+    // On a failed config write, reassign account.anilistStatus (unchanged values) so Svelte
     // re-asserts the checkbox to its true state instead of leaving it visually flipped
     // from the user's click.
     async function toggleAniListAutoSync(on: boolean) {
-        if (on) syncDataGranted = await requestSyncData()
+        if (on) account.syncDataGranted = await requestSyncData()
         try {
-            anilistStatus = await sendRuntimeMessage<AniListStatus>({
+            account.anilistStatus = await sendRuntimeMessage<AniListStatus>({
                 type: "anilist:config",
                 config: { autoSync: on }
             })
         } catch (cause) {
             anilistMessage = cause instanceof Error ? cause.message : "Could not update auto-sync."
-            if (anilistStatus) anilistStatus = { ...anilistStatus }
+            if (account.anilistStatus) account.anilistStatus = { ...account.anilistStatus }
         }
     }
 
     async function toggleAniListMembership(on: boolean) {
-        if (on) syncDataGranted = await requestSyncData()
+        if (on) account.syncDataGranted = await requestSyncData()
         try {
-            anilistStatus = await sendRuntimeMessage<AniListStatus>({
+            account.anilistStatus = await sendRuntimeMessage<AniListStatus>({
                 type: "anilist:config",
                 config: { syncMembership: on }
             })
         } catch (cause) {
             anilistMessage = cause instanceof Error ? cause.message : "Could not update membership sync."
-            if (anilistStatus) anilistStatus = { ...anilistStatus }
+            if (account.anilistStatus) account.anilistStatus = { ...account.anilistStatus }
         }
     }
 
     async function toggleAniListStatusSync(dir: "statusPush" | "statusPull", on: boolean) {
-        if (on && dir === "statusPush") syncDataGranted = await requestSyncData()
+        if (on && dir === "statusPush") account.syncDataGranted = await requestSyncData()
         try {
-            anilistStatus = await sendRuntimeMessage<AniListStatus>({
+            account.anilistStatus = await sendRuntimeMessage<AniListStatus>({
                 type: "anilist:config",
                 config: { [dir]: on }
             })
         } catch (cause) {
             anilistMessage = cause instanceof Error ? cause.message : "Could not update status sync."
-            if (anilistStatus) anilistStatus = { ...anilistStatus }
+            if (account.anilistStatus) account.anilistStatus = { ...account.anilistStatus }
         }
     }
 
     async function syncAniListNow() {
-        syncDataGranted = await requestSyncData()
+        account.syncDataGranted = await requestSyncData()
         anilistSyncing = true
         anilistMessage = ""
         try {
@@ -3198,11 +3072,11 @@
 
     onMount(() => {
         void refreshAllSites()
-        void syncDataAllowed().then(allowed => (syncDataGranted = allowed))
+        void syncDataAllowed().then(allowed => (account.syncDataGranted = allowed))
         const onPermissionsChanged = () => {
             void refreshAllSites()
             void refreshLibraryAccess()
-            void syncDataAllowed().then(allowed => (syncDataGranted = allowed))
+            void syncDataAllowed().then(allowed => (account.syncDataGranted = allowed))
         }
         browser.permissions.onAdded.addListener(onPermissionsChanged)
         browser.permissions.onRemoved.addListener(onPermissionsChanged)
@@ -3463,7 +3337,7 @@
         }
         // Highest-intent moment to convert: they just showed they care about their list. Nudge a
         // free account for automatic cloud backup - only if they aren't already linked.
-        if (!accountLinked) showImportBackupHint = true
+        if (!account.linked) showImportBackupHint = true
         void backfillCovers()
     }
 
@@ -3582,7 +3456,7 @@
             readerImportMessage = importedMsg
             // High-intent moment (they just brought a whole library across) - nudge a free account
             // for automatic cloud backup, same as a normal import.
-            if (!accountLinked) showImportBackupHint = true
+            if (!account.linked) showImportBackupHint = true
             void backfillCovers()
             // Auto-resolve sources in the background: adopt a live reader source for the
             // tracking-only rows the import left behind, but only on a high-confidence
@@ -4616,7 +4490,7 @@
     function allowCommunityData(enabled: boolean): Promise<boolean> {
         if (!import.meta.env.FIREFOX) return Promise.resolve(true)
         if (!enabled) {
-            return releaseCommunityData(syncInUse).then(
+            return releaseCommunityData(account.syncInUse).then(
                 () => true,
                 () => true
             )
@@ -4666,14 +4540,14 @@
         consentRequested = false
         const wasOn = communityOptedIn(communityProfile)
         communityProfile = await sendRuntimeMessage<CommunityProfile>({ type: "community:decline" })
-        if (import.meta.env.FIREFOX && wasOn) await releaseCommunityData(syncInUse).catch(() => {})
+        if (import.meta.env.FIREFOX && wasOn) await releaseCommunityData(account.syncInUse).catch(() => {})
     }
     async function deleteCommunityData() {
         deleteDataWorking = true
         try {
             const wasOn = communityOptedIn(communityProfile)
             communityProfile = await sendRuntimeMessage<CommunityProfile>({ type: "community:delete-data" })
-            if (import.meta.env.FIREFOX && wasOn) await releaseCommunityData(syncInUse).catch(() => {})
+            if (import.meta.env.FIREFOX && wasOn) await releaseCommunityData(account.syncInUse).catch(() => {})
             deleteDataConfirm = false
         } finally {
             deleteDataWorking = false
@@ -5417,7 +5291,7 @@
             {/each}
         </nav>
         <div class="sidebar-footer">
-            <div class="scales-indicator" class:unlinked={!accountLinked}>
+            <div class="scales-indicator" class:unlinked={!account.linked}>
                 <svg
                     width="14"
                     height="14"
@@ -5431,12 +5305,12 @@
                     style="flex-shrink:0"
                     ><circle cx="8" cy="8" r="6" /><path d="M18.09 10.37A6 6 0 1 1 10.34 18" /><path
                         d="M7 6h1v4" /><path d="m16.71 13.88.7.71-2.82 2.82" /></svg>
-                <span class="scales-count">{accountLinked ? scalesBalance : 0}</span>
-                {#if !accountLinked}<span class="scales-state">not linked</span>{/if}
+                <span class="scales-count">{account.linked ? account.walletBalance : 0}</span>
+                {#if !account.linked}<span class="scales-state">not linked</span>{/if}
                 <span class="scales-tip" role="tooltip">
                     <strong>Scales</strong> are weeb.ltd reward coins. Earn them by reading and tracking your manga,
                     then spend them in the Scales shop.
-                    {#if !accountLinked}
+                    {#if !account.linked}
                         Join weeb.ltd and link your account below to collect and see your balance.
                     {/if}
                 </span>
@@ -5445,11 +5319,11 @@
             <button
                 type="button"
                 class="signin-btn signin-footer"
-                class:linked={accountLinked}
-                onclick={() => (accountLinked ? void openAccount() : startSignIn())}>
-                <NavIcon name={accountLinked ? "Account" : "SignIn"} size={16} />
+                class:linked={account.linked}
+                onclick={() => (account.linked ? void openAccount() : startSignIn())}>
+                <NavIcon name={account.linked ? "Account" : "SignIn"} size={16} />
                 <span class="rail-label"
-                    >{#if accountLinked}{accountProfile?.name ?? "Account"}{:else}Sign in{/if}</span>
+                    >{#if account.linked}{account.profile?.name ?? "Account"}{:else}Sign in{/if}</span>
             </button>
             <button
                 type="button"
@@ -5517,7 +5391,7 @@
                 </div>
             </div>
         {/if}
-        {#if showSyncDataPrompt}
+        {#if account.showSyncDataPrompt}
             <div class="announce announce-warning" role="status">
                 <div class="announce-body">
                     <strong>Firefox needs your permission to sync</strong>
@@ -5525,7 +5399,7 @@
                         >Your weeb.ltd account sync, GitHub backup and AniList list sync send your reading history
                         (titles, chapter links and progress). Nothing is sent until you allow it.</span>
                 </div>
-                <button type="button" class="btn-sm" onclick={() => void allowSyncData()}>Allow</button>
+                <button type="button" class="btn-sm" onclick={() => void account.allowSyncData()}>Allow</button>
             </div>
         {/if}
         <UsageNotice onsettings={next => settingsStore.set(next)} onsettled={shown => (usageNoticeShown = shown)} />
@@ -6304,7 +6178,7 @@
                         </p>
                     {:else}
                         <div class="disc-empty">
-                            {#if !accountLinked}
+                            {#if !account.linked}
                                 <div class="disc-signup">
                                     <p class="disc-signup-title">Never lose your library</p>
                                     <p class="muted">
@@ -8055,12 +7929,12 @@
                     <h2>{safetyReport.headline}</h2>
                     <p class="muted">{safetyReport.summary}</p>
                     <div class="dc-band-acts">
-                        {#if showSyncDataPrompt}
-                            <button type="button" onclick={() => void allowSyncData()}>Allow sending</button>
+                        {#if account.showSyncDataPrompt}
+                            <button type="button" onclick={() => void account.allowSyncData()}>Allow sending</button>
                         {/if}
                         <button
                             type="button"
-                            class={showSyncDataPrompt ? "btn-outline" : ""}
+                            class={account.showSyncDataPrompt ? "btn-outline" : ""}
                             onclick={() => void exportData()}>
                             <svg class="dc-ic" viewBox="0 0 24 24" aria-hidden="true"
                                 ><path d="M12 4v11M7 10l5 5 5-5M5 20h14"></path></svg>
@@ -8181,7 +8055,7 @@
                 {:else if dataMessage}
                     <p class="notice" role="status" aria-live="polite">{dataMessage}</p>
                 {/if}
-                {#if showImportBackupHint && !accountLinked}
+                {#if showImportBackupHint && !account.linked}
                     <div class="import-backup-hint">
                         <span
                             >Keep this safe: a free weeb.ltd account backs your library up automatically and syncs it
@@ -8233,24 +8107,24 @@
                             <span class="dc-pill ok"><span class="dot"></span>Linked</span>
                         {/if}
                     </div>
-                    {#if accountLinked && accountProfile}
+                    {#if account.linked && account.profile}
                         <dl class="dc-facts">
                             <dt>Account</dt>
-                            <dd>{accountProfile.name ?? "Linked"}</dd>
+                            <dd>{account.profile.name ?? "Linked"}</dd>
                             <dt>On the account</dt>
-                            <dd>{accountProfile.itemCount ?? 0} titles</dd>
+                            <dd>{account.profile.itemCount ?? 0} titles</dd>
                             <dt>Last sync</dt>
                             <dd>
-                                {accountProfile.lastSyncAt ? whenText(accountProfile.lastSyncAt, dataNow) : "Not yet"}
+                                {account.profile.lastSyncAt ? whenText(account.profile.lastSyncAt, dataNow) : "Not yet"}
                             </dd>
                         </dl>
                         <div class="acts">
                             <button
                                 type="button"
                                 class="btn-sm"
-                                onclick={() => void syncAccountNow()}
-                                disabled={accountBusy || accountProfile.invalid}>
-                                {accountBusy ? "Syncing…" : "Sync now"}
+                                onclick={() => void account.syncNow(load)}
+                                disabled={account.busy || account.profile.invalid}>
+                                {account.busy ? "Syncing…" : "Sync now"}
                             </button>
                             <button
                                 type="button"
@@ -8289,21 +8163,24 @@
                             <span class="dc-pill ok"><span class="dot"></span>Connected</span>
                         {/if}
                     </div>
-                    {#if anilistStatus?.hasToken}
+                    {#if account.anilistStatus?.hasToken}
                         <dl class="dc-facts">
                             <dt>Account</dt>
-                            <dd>{anilistStatus.viewerName ?? "Connected"}</dd>
+                            <dd>{account.anilistStatus.viewerName ?? "Connected"}</dd>
                             <dt>Progress</dt>
-                            <dd>{anilistStatus.autoSync ? "Auto, every few hours" : "When you sync"}</dd>
+                            <dd>{account.anilistStatus.autoSync ? "Auto, every few hours" : "When you sync"}</dd>
                             <dt>Status</dt>
                             <dd>
-                                Push {anilistStatus.statusPush ? "on" : "off"}, pull {anilistStatus.statusPull
+                                Push {account.anilistStatus.statusPush ? "on" : "off"}, pull {account.anilistStatus
+                                    .statusPull
                                     ? "on"
                                     : "off"}
                             </dd>
                             <dt>Last sync</dt>
                             <dd>
-                                {anilistStatus.lastSyncAt ? whenText(anilistStatus.lastSyncAt, dataNow) : "Not yet"}
+                                {account.anilistStatus.lastSyncAt
+                                    ? whenText(account.anilistStatus.lastSyncAt, dataNow)
+                                    : "Not yet"}
                             </dd>
                         </dl>
                         <div class="acts">
@@ -8347,21 +8224,29 @@
                             <span class="dc-pill idle">Not set up</span>
                         {:else if safetyReport.services.gist === "warn"}
                             <span class="dc-pill warn"
-                                ><span class="dot"></span>{syncStatus?.autoSync ? "Auto-sync" : "Manual"}</span>
-                        {:else if syncStatus?.autoSync}
+                                ><span class="dot"></span>{account.syncStatus?.autoSync ? "Auto-sync" : "Manual"}</span>
+                        {:else if account.syncStatus?.autoSync}
                             <span class="dc-pill ok"><span class="dot"></span>Auto-sync</span>
                         {:else}
                             <span class="dc-pill idle">Manual</span>
                         {/if}
                     </div>
-                    {#if syncStatus?.hasToken}
+                    {#if account.syncStatus?.hasToken}
                         <dl class="dc-facts">
                             <dt>Gist</dt>
-                            <dd>{syncStatus.gistId ? shortGistId(syncStatus.gistId) : "New on first push"}</dd>
+                            <dd>
+                                {account.syncStatus.gistId
+                                    ? shortGistId(account.syncStatus.gistId)
+                                    : "New on first push"}
+                            </dd>
                             <dt>Auto-sync</dt>
-                            <dd>{syncStatus.autoSync ? "Hourly" : "Off"}</dd>
+                            <dd>{account.syncStatus.autoSync ? "Hourly" : "Off"}</dd>
                             <dt>Last push</dt>
-                            <dd>{syncStatus.lastPushedAt ? whenText(syncStatus.lastPushedAt, dataNow) : "Not yet"}</dd>
+                            <dd>
+                                {account.syncStatus.lastPushedAt
+                                    ? whenText(account.syncStatus.lastPushedAt, dataNow)
+                                    : "Not yet"}
+                            </dd>
                         </dl>
                         <div class="acts">
                             <button type="button" class="btn-sm" onclick={pushSync} disabled={syncing}>Push</button>
@@ -8394,30 +8279,30 @@
                 <section class="dc-panel" aria-label="weeb.ltd account settings">
                     <div class="ph">
                         <h3>weeb.ltd account</h3>
-                        {#if accountLinked && accountProfile}
+                        {#if account.linked && account.profile}
                             <span class="muted">
-                                Linked{accountProfile.name ? ` as ${accountProfile.name}` : ""}
-                                {#if accountProfile.invalid}· token revoked{/if}
-                                {#if accountProfile.syncProblem === "suspended"}
+                                Linked{account.profile.name ? ` as ${account.profile.name}` : ""}
+                                {#if account.profile.invalid}· token revoked{/if}
+                                {#if account.profile.syncProblem === "suspended"}
                                     · account suspended, sync paused
-                                {:else if accountProfile.syncProblem === "failed"}
+                                {:else if account.profile.syncProblem === "failed"}
                                     · last sync failed
-                                {:else if accountProfile.syncProblem === "permission"}
+                                {:else if account.profile.syncProblem === "permission"}
                                     · waiting for Firefox to allow sending
                                 {/if}
                             </span>
                             <div class="end">
                                 <button type="button" class="btn-sm btn-outline" onclick={() => void openAccount()}
                                     >More in Settings</button>
-                                <button type="button" class="btn-sm btn-outline" onclick={() => void unlinkAccount()}
+                                <button type="button" class="btn-sm btn-outline" onclick={() => void account.unlink()}
                                     >Unlink</button>
                             </div>
                         {/if}
                     </div>
-                    {#if accountLinked && accountProfile}
+                    {#if account.linked && account.profile}
                         <p class="muted">
-                            {accountProfile.lastSyncAt
-                                ? `Last synced ${new Date(accountProfile.lastSyncAt).toLocaleString()} · ${accountProfile.itemCount ?? 0} titles on the account.`
+                            {account.profile.lastSyncAt
+                                ? `Last synced ${new Date(account.profile.lastSyncAt).toLocaleString()} · ${account.profile.itemCount ?? 0} titles on the account.`
                                 : "Not synced yet."}
                         </p>
                     {:else}
@@ -8436,15 +8321,15 @@
                                     type="password"
                                     placeholder="weeb_…"
                                     aria-label="weeb.ltd link token"
-                                    bind:value={accountToken}
+                                    bind:value={account.linkToken}
                                     onkeydown={e => {
-                                        if (e.key === "Enter") void linkAccount()
+                                        if (e.key === "Enter") void account.link()
                                     }} />
                                 <button
                                     type="button"
-                                    onclick={() => void linkAccount()}
-                                    disabled={!accountToken.trim() || accountBusy}>
-                                    {accountBusy ? "Linking…" : "Link"}
+                                    onclick={() => void account.link()}
+                                    disabled={!account.linkToken.trim() || account.busy}>
+                                    {account.busy ? "Linking…" : "Link"}
                                 </button>
                             </div>
                         </div>
@@ -8456,10 +8341,11 @@
                 <section class="dc-panel" aria-label="AniList settings">
                     <div class="ph">
                         <h3>AniList settings</h3>
-                        {#if anilistStatus?.hasToken}
+                        {#if account.anilistStatus?.hasToken}
                             <span class="muted">
-                                {anilistStatus.viewerName ? `Connected as ${anilistStatus.viewerName}.` : "Connected."} Token
-                                stored locally on this device only.
+                                {account.anilistStatus.viewerName
+                                    ? `Connected as ${account.anilistStatus.viewerName}.`
+                                    : "Connected."} Token stored locally on this device only.
                             </span>
                             <div class="end">
                                 <button
@@ -8469,7 +8355,7 @@
                             </div>
                         {/if}
                     </div>
-                    {#if !anilistStatus?.hasToken}
+                    {#if !account.anilistStatus?.hasToken}
                         <ol class="anilist-steps" style="margin:0;padding-left:20px;line-height:1.9;max-width:640px">
                             <li>
                                 Open
@@ -8553,7 +8439,7 @@
                                     <input
                                         type="checkbox"
                                         aria-label="Auto-sync progress to AniList"
-                                        checked={anilistStatus?.autoSync ?? false}
+                                        checked={account.anilistStatus?.autoSync ?? false}
                                         onchange={e => void toggleAniListAutoSync(e.currentTarget.checked)} />
                                     <span class="track"></span>
                                 </label>
@@ -8570,7 +8456,7 @@
                                     <input
                                         type="checkbox"
                                         aria-label="Push status to AniList"
-                                        checked={anilistStatus?.statusPush ?? false}
+                                        checked={account.anilistStatus?.statusPush ?? false}
                                         onchange={e =>
                                             void toggleAniListStatusSync("statusPush", e.currentTarget.checked)} />
                                     <span class="track"></span>
@@ -8588,7 +8474,7 @@
                                     <input
                                         type="checkbox"
                                         aria-label="Pull status from AniList"
-                                        checked={anilistStatus?.statusPull ?? false}
+                                        checked={account.anilistStatus?.statusPull ?? false}
                                         onchange={e =>
                                             void toggleAniListStatusSync("statusPull", e.currentTarget.checked)} />
                                     <span class="track"></span>
@@ -8607,7 +8493,7 @@
                                     <input
                                         type="checkbox"
                                         aria-label="Sync library membership with AniList"
-                                        checked={anilistStatus?.syncMembership ?? false}
+                                        checked={account.anilistStatus?.syncMembership ?? false}
                                         onchange={e => void toggleAniListMembership(e.currentTarget.checked)} />
                                     <span class="track"></span>
                                 </label>
@@ -8619,8 +8505,8 @@
                                 <p class="muted">
                                     Pushes each title's chapter progress (whole numbers). Never lowers your AniList
                                     progress.
-                                    {anilistStatus?.lastSyncAt
-                                        ? `Last synced ${new Date(anilistStatus.lastSyncAt).toLocaleString()}.`
+                                    {account.anilistStatus?.lastSyncAt
+                                        ? `Last synced ${new Date(account.anilistStatus.lastSyncAt).toLocaleString()}.`
                                         : ""}
                                 </p>
                             </div>
@@ -8683,8 +8569,8 @@
                     <div class="ph">
                         <h3>GitHub Gist sync</h3>
                         <span class="muted">
-                            {syncStatus?.lastPushedAt
-                                ? `Last pushed ${new Date(syncStatus.lastPushedAt).toLocaleString()}.`
+                            {account.syncStatus?.lastPushedAt
+                                ? `Last pushed ${new Date(account.syncStatus.lastPushedAt).toLocaleString()}.`
                                 : "Not pushed yet."}
                         </span>
                         <div class="end">
@@ -8692,14 +8578,14 @@
                                 type="button"
                                 class="btn-sm"
                                 onclick={pushSync}
-                                disabled={!syncStatus?.hasToken || syncing}>
+                                disabled={!account.syncStatus?.hasToken || syncing}>
                                 Push
                             </button>
                             <button
                                 type="button"
                                 class="btn-sm btn-outline"
                                 onclick={pullSync}
-                                disabled={!syncStatus?.hasToken || !syncStatus?.gistId || syncing}>
+                                disabled={!account.syncStatus?.hasToken || !account.syncStatus?.gistId || syncing}>
                                 Pull
                             </button>
                         </div>
@@ -8710,14 +8596,14 @@
                                 <p class="row-label">Personal access token</p>
                                 <p class="muted">
                                     A token with the <code>gist</code> scope. Stored locally on this device only.
-                                    {syncStatus?.hasToken ? " A token is saved." : ""}
+                                    {account.syncStatus?.hasToken ? " A token is saved." : ""}
                                 </p>
                             </div>
                             <div class="sync-token">
                                 <input
                                     type="password"
                                     aria-label="GitHub personal access token"
-                                    placeholder={syncStatus?.hasToken ? "••••••• (saved)" : "ghp_…"}
+                                    placeholder={account.syncStatus?.hasToken ? "••••••• (saved)" : "ghp_…"}
                                     bind:value={syncToken} />
                                 <button type="button" onclick={saveSyncToken} disabled={!syncToken.trim()}>Save</button>
                             </div>
@@ -8743,8 +8629,8 @@
                                 <input
                                     type="checkbox"
                                     aria-label="Auto-sync to the gist"
-                                    checked={syncStatus?.autoSync ?? false}
-                                    disabled={!syncStatus?.hasToken}
+                                    checked={account.syncStatus?.autoSync ?? false}
+                                    disabled={!account.syncStatus?.hasToken}
                                     onchange={e => void toggleAutoSync(e.currentTarget.checked)} />
                                 <span class="track"></span>
                             </label>
@@ -8752,7 +8638,7 @@
                     </div>
                 </section>
             {/if}
-            {#if accountMessage}<p class="notice">{accountMessage}</p>{/if}
+            {#if account.message}<p class="notice">{account.message}</p>{/if}
             {#if syncMessage}<p class="notice">{syncMessage}</p>{/if}
             {#if anilistMessage}<p class="notice">{anilistMessage}</p>{/if}
 
@@ -9107,8 +8993,6 @@
                 jumpTo={settingsJump}
                 onjumped={() => (settingsJump = null)}
                 onlibrarycleared={() => (library = [])}
-                {showAccountNudge}
-                {dismissAccountNudge}
                 {startSignIn}
                 {allSitesGranted}
                 {followedSitesLost}
@@ -9128,13 +9012,7 @@
                 {checkForExtensionUpdate}
                 {usageDataGranted}
                 {setUsageAnalytics}
-                {accountProfile}
-                {accountBusy}
-                {accountMessage}
-                bind:accountToken
-                {linkAccount}
-                {unlinkAccount}
-                {syncAccountNow}
+                reloadLibrary={load}
                 {communityProfile}
                 bind:communityUsernameInput
                 {communityRegisterError}

@@ -67,7 +67,6 @@
 </script>
 
 <script lang="ts">
-    import type { AccountProfile } from "../../../src/account"
     import { SITE_BASE } from "../../../src/account"
     import { analyticsConfigured } from "../../../src/analytics-usage"
     import { communityConfigured } from "../../../src/community"
@@ -75,14 +74,13 @@
     import { DATA_COLLECTED, POLICY_URL, PRIVACY_POLICY, USAGE_ANALYTICS_LINE } from "../../../src/privacy-policy"
     import { sendRuntimeMessage } from "../../../src/runtime"
     import type { AppSettings } from "../../../src/settings"
+    import { account } from "../../../src/ui/stores/account.svelte"
     import { settingsStore } from "../../../src/ui/stores/settings.svelte"
 
     let {
         jumpTo,
         onjumped,
         onlibrarycleared,
-        showAccountNudge,
-        dismissAccountNudge,
         startSignIn,
         allSitesGranted,
         followedSitesLost,
@@ -102,13 +100,6 @@
         checkForExtensionUpdate,
         usageDataGranted,
         setUsageAnalytics,
-        accountProfile,
-        accountBusy,
-        accountMessage,
-        accountToken = $bindable(),
-        linkAccount,
-        unlinkAccount,
-        syncAccountNow,
         communityProfile,
         communityUsernameInput = $bindable(),
         communityRegisterError,
@@ -117,13 +108,12 @@
         requestCommunityConsent,
         deleteDataConfirm = $bindable(),
         deleteDataWorking,
-        deleteCommunityData
+        deleteCommunityData,
+        reloadLibrary
     }: {
         jumpTo: SettingsSectionId | null
         onjumped: () => void
         onlibrarycleared: () => void
-        showAccountNudge: boolean
-        dismissAccountNudge: () => void
         startSignIn: () => void
         allSitesGranted: boolean
         followedSitesLost: boolean
@@ -143,13 +133,6 @@
         checkForExtensionUpdate: () => Promise<void>
         usageDataGranted: boolean
         setUsageAnalytics: (input: HTMLInputElement) => Promise<void>
-        accountProfile: AccountProfile | undefined
-        accountBusy: boolean
-        accountMessage: string
-        accountToken: string
-        linkAccount: () => Promise<void>
-        unlinkAccount: () => Promise<void>
-        syncAccountNow: () => Promise<void>
         communityProfile: SettingsCommunityProfile | null
         communityUsernameInput: string
         communityRegisterError: string
@@ -159,6 +142,7 @@
         deleteDataConfirm: boolean
         deleteDataWorking: boolean
         deleteCommunityData: () => Promise<void>
+        reloadLibrary: () => Promise<void>
     } = $props()
 
     const settings = $derived(settingsStore.value)
@@ -221,9 +205,10 @@
 </script>
 
 <h1>Settings</h1>
-{#if showAccountNudge}
+{#if account.showNudge}
     <div class="account-nudge">
-        <button type="button" class="account-nudge-x" aria-label="Dismiss" onclick={dismissAccountNudge}>✕</button>
+        <button type="button" class="account-nudge-x" aria-label="Dismiss" onclick={() => account.dismissNudge()}
+            >✕</button>
         <p class="account-nudge-title">Get more from your library</p>
         <p class="muted">
             A free weeb.ltd account syncs your library across devices, keeps an automatic cloud backup, and unlocks
@@ -753,34 +738,34 @@
                 <p class="muted">Sync your library across browsers and devices through your weeb.ltd account.</p>
             </header>
             <div class="settings-grid">
-                {#if accountProfile?.token}
+                {#if account.profile?.token}
                     <div class="settings-row" hidden={!settingMatches("weeb.ltd account")}>
                         <div>
                             <p class="row-label">
-                                Linked{accountProfile.name ? ` as ${accountProfile.name}` : ""}
-                                {#if accountProfile.invalid}<span class="muted"> · token revoked</span>{/if}
-                                {#if accountProfile.syncProblem === "suspended"}<span class="muted">
+                                Linked{account.profile.name ? ` as ${account.profile.name}` : ""}
+                                {#if account.profile.invalid}<span class="muted"> · token revoked</span>{/if}
+                                {#if account.profile.syncProblem === "suspended"}<span class="muted">
                                         · account suspended, sync paused</span
-                                    >{:else if accountProfile.syncProblem === "failed"}<span class="muted">
+                                    >{:else if account.profile.syncProblem === "failed"}<span class="muted">
                                         · last sync failed</span
-                                    >{:else if accountProfile.syncProblem === "permission"}<span class="muted">
+                                    >{:else if account.profile.syncProblem === "permission"}<span class="muted">
                                         · waiting for Firefox to allow sending</span
                                     >{/if}
                             </p>
                             <p class="muted">
-                                {accountProfile.lastSyncAt
-                                    ? `Last synced ${new Date(accountProfile.lastSyncAt).toLocaleString()} · ${accountProfile.itemCount ?? 0} titles on the account.`
+                                {account.profile.lastSyncAt
+                                    ? `Last synced ${new Date(account.profile.lastSyncAt).toLocaleString()} · ${account.profile.itemCount ?? 0} titles on the account.`
                                     : "Not synced yet."}
                             </p>
                         </div>
                         <div class="sync-actions">
                             <button
                                 type="button"
-                                onclick={() => void syncAccountNow()}
-                                disabled={accountBusy || accountProfile.invalid}>
-                                {accountBusy ? "Syncing…" : "Sync now"}
+                                onclick={() => void account.syncNow(reloadLibrary)}
+                                disabled={account.busy || account.profile.invalid}>
+                                {account.busy ? "Syncing…" : "Sync now"}
                             </button>
-                            <button type="button" class="btn-outline" onclick={() => void unlinkAccount()}
+                            <button type="button" class="btn-outline" onclick={() => void account.unlink()}
                                 >Unlink</button>
                         </div>
                     </div>
@@ -799,21 +784,21 @@
                             <input
                                 type="password"
                                 placeholder="weeb_…"
-                                bind:value={accountToken}
+                                bind:value={account.linkToken}
                                 onkeydown={e => {
-                                    if (e.key === "Enter") void linkAccount()
+                                    if (e.key === "Enter") void account.link()
                                 }} />
                             <button
                                 type="button"
-                                onclick={() => void linkAccount()}
-                                disabled={!accountToken.trim() || accountBusy}>
-                                {accountBusy ? "Linking…" : "Link"}
+                                onclick={() => void account.link()}
+                                disabled={!account.linkToken.trim() || account.busy}>
+                                {account.busy ? "Linking…" : "Link"}
                             </button>
                         </div>
                     </div>
                 {/if}
             </div>
-            {#if accountMessage}<p class="notice">{accountMessage}</p>{/if}
+            {#if account.message}<p class="notice">{account.message}</p>{/if}
         </section>
         <section
             id="settings-community"
