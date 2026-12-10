@@ -134,6 +134,8 @@ export class ViewSummary<T> {
     readonly #views: readonly KeyedView<unknown>[]
     readonly #build: () => T | Promise<T>
     #built: { versions: string; value: T } | undefined
+    // Goes up with each invalidate(), so a build that was running when one landed is not kept.
+    #invalidations = 0
 
     constructor(views: readonly KeyedView<any>[], build: () => T | Promise<T>) {
         this.#views = views
@@ -145,13 +147,16 @@ export class ViewSummary<T> {
         await Promise.all(this.#views.map(view => view.read()))
         const versions = this.#views.map(view => view.version).join(":")
         if (this.#built?.versions === versions) return this.#built.value
+        const invalidations = this.#invalidations
         const value = await this.#build()
-        this.#built = { versions, value }
+        // An outside input changed while this build ran and may not be in it: the next read builds again.
+        if (this.#invalidations === invalidations) this.#built = { versions, value }
         return value
     }
 
     // Drops the built value, for an input outside the views that changed.
     invalidate(): void {
+        this.#invalidations += 1
         this.#built = undefined
     }
 }

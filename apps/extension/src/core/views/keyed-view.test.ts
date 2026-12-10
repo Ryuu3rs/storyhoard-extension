@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest"
 import { createChangeBus } from "../events"
-import { KeyedView, ViewSummary, titleKeys, type KeyedViewSource } from "./keyed-view"
+import { KeyedView, ViewSummary, rowKeys, titleKeys, type KeyedViewSource } from "./keyed-view"
 
 function fakeStore(initial: Record<string, number>) {
     const rows = new Map(Object.entries(initial))
@@ -190,5 +190,47 @@ describe("ViewSummary", () => {
         total.invalidate()
         await total.read()
         expect(build).toHaveBeenCalledTimes(4)
+    })
+})
+
+describe("ViewSummary.invalidate during a build", () => {
+    it("builds again after an outside input changed mid-build", async () => {
+        const bus = createChangeBus()
+        const view = new KeyedView<number>(
+            {
+                tables: ["manga"],
+                keysOf: rowKeys,
+                loadAll: async () => new Map([["a", 1]]),
+                load: async () => new Map()
+            },
+            bus
+        )
+        let input = "before"
+        let release!: () => void
+        const held = new Promise<void>(resolve => (release = resolve))
+        let building!: () => void
+        const started = new Promise<void>(resolve => (building = resolve))
+        let first = true
+        const summary = new ViewSummary([view], async () => {
+            const seen = input
+            if (first) {
+                first = false
+                building()
+                await held
+            }
+            return seen
+        })
+
+        const inFlight = summary.read()
+        await started
+        // The outside input changes and its owner says so, as siteAccessChanged() does.
+        input = "after"
+        summary.invalidate()
+        release()
+        expect(await inFlight).toBe("before")
+
+        // The invalidate was for a change the in-flight build never saw.
+        expect(await summary.read()).toBe("after")
+        view.dispose()
     })
 })
