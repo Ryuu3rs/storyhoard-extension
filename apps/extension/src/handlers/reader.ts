@@ -43,7 +43,7 @@ import { getSettings } from "../settings"
 import { DETECTED_SOURCE_PREFIX, detectedPageFor } from "../detected-site"
 import { registrableDomain } from "../source-scope"
 import { sanitizePageText } from "../page-text"
-import { holdPromotion } from "../promotion-lock"
+import { holdPromotion } from "../core/promotion-lock"
 import {
     ensureChapterListRefreshed,
     MANGAHUB_INTERNAL_ID_MIN,
