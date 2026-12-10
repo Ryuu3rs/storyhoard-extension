@@ -237,3 +237,37 @@ describe("getLocalStats as views kept current by change events", () => {
         expect(historyWhere).not.toHaveBeenCalled()
     })
 })
+
+describe("a chapter finished in the reader", () => {
+    it("counts in the stats without a full read", async () => {
+        await db.manga.put(title("r1"))
+        await db.chapters.put({
+            id: "r1:c1",
+            mangaId: "r1",
+            sourceId: "s",
+            url: "https://a/r1/ch-1",
+            title: "Chapter 1",
+            sortKey: 1
+        })
+        invalidateAllViews()
+        const before = await getLocalStats()
+        expect([before.completedChapters, before.readingDays]).toEqual([0, 0])
+        const progressScan = vi.spyOn(db.progress, "toArray")
+        onTestFinished(() => {
+            vi.restoreAllMocks()
+        })
+
+        await saveProgress({
+            mangaId: "r1",
+            chapterId: "r1:c1",
+            pageIndex: 9,
+            pageCount: 10,
+            completed: true,
+            updatedAt: Date.now()
+        })
+
+        const after = await getLocalStats()
+        expect([after.completedChapters, after.readingDays, after.completedSeries]).toEqual([1, 1, 0])
+        expect(progressScan).not.toHaveBeenCalled()
+    })
+})

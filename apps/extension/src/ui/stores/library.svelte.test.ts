@@ -189,4 +189,41 @@ describe("library store updates from change batches", () => {
 
         expect(libraryStore.rows[0]!.updatedAt).toBe(3)
     })
+    it("drops the old row and shows the new one when a batch names both ids of a rekeyed title", async () => {
+        const { libraryStore } = await freshStore()
+        libraryStore.set([at("old", 5), at("other", 1)])
+        sendRuntimeMessage.mockImplementation(async (request: { type: string; ids?: string[] }) => {
+            if (request.type !== "library:rows") throw new Error(`unexpected ${request.type}`)
+            return request.ids!.includes("new") ? [at("new", 6)] : []
+        })
+
+        await libraryStore.update([{ table: "manga", ids: ["old", "new"] }])
+
+        expect(libraryStore.rows.map(row => row.id)).toEqual(["new", "other"])
+    })
+
+    it("reads the whole list for more than 200 titles", async () => {
+        const { libraryStore } = await freshStore()
+        sendRuntimeMessage.mockResolvedValue([at("a", 1)])
+
+        await libraryStore.update([{ table: "manga", ids: Array.from({ length: 201 }, (_, i) => `t${i}`) }])
+
+        expect(sendRuntimeMessage).toHaveBeenCalledWith({ type: "library:list" })
+        expect(sendRuntimeMessage).not.toHaveBeenCalledWith(expect.objectContaining({ type: "library:rows" }))
+    })
+
+    it("never lands a patch over a full read that started after it", async () => {
+        const { libraryStore } = await freshStore()
+        libraryStore.set([at("a", 2, "a0")])
+        let answerRows!: (rows: LibraryManga[]) => void
+        sendRuntimeMessage.mockImplementation((request: { type: string }) => {
+            if (request.type === "library:rows") return new Promise(resolve => (answerRows = resolve))
+            return Promise.resolve([at("a", 3, "a2")])
+        })
+        const patch = libraryStore.update([{ table: "manga", ids: ["a"] }])
+        await libraryStore.reload()
+        answerRows([at("a", 2, "a1")])
+        await patch
+        expect(libraryStore.rows.map(row => row.title)).toEqual(["a2"])
+    })
 })

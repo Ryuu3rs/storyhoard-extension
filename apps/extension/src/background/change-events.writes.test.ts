@@ -5,6 +5,7 @@ import { changeBus, mergeChanges, type ChangeBatch, type ChangeEvent, type Chang
 import {
     db,
     putChapters,
+    rekeyManga,
     removeManga,
     saveLinkedChapters,
     saveProgress,
@@ -16,7 +17,7 @@ import {
 import type { LibraryManga } from "../database"
 import { _resetProtectedStoreForTests, getProtected } from "../protected-store"
 import { updateSettings } from "../settings"
-import { wakesLibrary, wakesReaderChapters } from "../page-refresh"
+import { changedRows, wakesLibrary, wakesReaderChapters } from "../page-refresh"
 import { recordChallengedSites, setSiteSession } from "../site-session"
 
 // Writes report what they change (ECO_EXTENSION_ARCHITECTURE.md section 8, M4). Each case runs the real
@@ -344,4 +345,15 @@ describe("writes report what they change", () => {
             }
         })
     }
+})
+
+describe("a rekeyed title", () => {
+    it("names both ids, so an open page drops the old row and reads the new one", async () => {
+        await seedTitle()
+        const next = { ...manga, id: "src-a:manga:renamed", updatedAt: 6 } as LibraryManga
+
+        const { emitted } = await runWrite(() => rekeyManga(TITLE, next, { ...sourceLink, mangaId: next.id }))
+
+        expect([...(changedRows(emitted) as string[])].sort()).toEqual([next.id, TITLE].sort())
+    })
 })
