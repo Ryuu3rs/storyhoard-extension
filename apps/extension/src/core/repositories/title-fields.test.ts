@@ -1086,3 +1086,61 @@ describe("relinking to another site, onto a copy or not (library:relink)", () =>
         expect(await db.chapters.get(`${OLD}:chapter:12`)).toBeUndefined()
     })
 })
+
+describe("one title twice in an import file (mergeImportedManga)", () => {
+    it("folds the read and latest groups whole", async () => {
+        const a = "demo:manga:a"
+        const b = "demo:manga:b"
+        await database.mergeImportedManga([
+            plain(a, {
+                lastReadChapterNumber: 5,
+                lastReadChapterId: `${a}:chapter:5`,
+                lastReadChapterUrl: `${HOST}/series/a/chapter-5`,
+                lastReadAt: 500,
+                latestChapterNumber: 5,
+                latestChapterId: `${a}:chapter:5`
+            }),
+            plain(b, {
+                lastReadChapterNumber: 9,
+                lastReadChapterId: `${b}:chapter:9`,
+                lastReadChapterUrl: `${HOST}/series/b/chapter-9`,
+                lastReadAt: 400,
+                latestChapterNumber: 9,
+                latestChapterId: `${b}:chapter:9`
+            })
+        ])
+        expect(await db.manga.get(a)).toMatchObject({
+            lastReadChapterNumber: 9,
+            lastReadChapterId: `${b}:chapter:9`,
+            lastReadChapterUrl: `${HOST}/series/b/chapter-9`,
+            lastReadAt: 500,
+            latestChapterNumber: 9,
+            latestChapterId: `${b}:chapter:9`
+        })
+    })
+
+    it("raising the read number from an import drops the old chapter's link", async () => {
+        const ID = `demo:manga:${SLUG}`
+        const nine = chapter(ID, "demo", 9)
+        await db.chapters.put(nine)
+        await db.manga.put(
+            plain(ID, {
+                lastReadChapterNumber: 9,
+                lastReadChapterId: nine.id,
+                lastReadChapterUrl: nine.url,
+                lastReadAt: 900,
+                latestChapterNumber: 9,
+                latestChapterId: nine.id
+            })
+        )
+        const candidate = plain(ID, { lastReadChapterNumber: 30, lastReadAt: 3000, updatedAt: 3000 })
+        await database.mergeImportedManga([candidate], { mergeMatches: true, raiseProgress: true })
+        const after = (await db.manga.get(ID))!
+        expect(after.lastReadChapterNumber).toBe(30)
+        // What the account is sent for chapter 30.
+        expect({ stored: after.lastReadChapterUrl, sent: toSyncItem(after).lastReadChapterUrl }).toEqual({
+            stored: undefined,
+            sent: null
+        })
+    })
+})

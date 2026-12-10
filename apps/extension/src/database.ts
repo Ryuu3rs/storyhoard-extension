@@ -11,6 +11,7 @@ import { chapterNumberInPath } from "./chapter-number-in-address"
 import {
     applyLatest,
     captureTitle,
+    foldFurtherRead,
     keepIdsWithTheirNumbers,
     mergeRelinkedTitle,
     mergeTitleRows,
@@ -1894,10 +1895,7 @@ function differentWork(a: LibraryManga, b: LibraryManga): boolean {
 function foldIntoPending(pending: LibraryManga, copy: LibraryManga): void {
     const read = copy.lastReadChapterNumber
     if (finitePositive(read) && (pending.lastReadChapterNumber === undefined || read > pending.lastReadChapterNumber)) {
-        pending.lastReadChapterNumber = read
-        pending.latestChapterNumber = Math.max(pending.latestChapterNumber ?? 0, read)
-        if (copy.lastReadAt !== undefined)
-            pending.lastReadAt = maxDefined(pending.lastReadAt, copy.lastReadAt) as number
+        foldFurtherRead(pending, copy)
     }
     const categories = [...new Set([...(pending.categories ?? []), ...(copy.categories ?? [])])]
     if (categories.length > 0) pending.categories = categories

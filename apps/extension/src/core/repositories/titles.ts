@@ -278,6 +278,23 @@ export function relinkTitle(existing: LibraryManga, site: RelinkSite, at: number
     return row as LibraryManga
 }
 
+// A later copy of a title in one import file read further than the row about to be written: its read position
+// comes whole (number, link and id) with the later read time, and the latest rises to at least that chapter,
+// taking the chapter's id with it.
+export function foldFurtherRead(pending: LibraryManga, copy: LibraryManga): void {
+    const row = pending as Fields
+    const at = laterOf(pending.lastReadAt, copy.lastReadAt)
+    setGroup(row, READ_GROUP.fields, copy)
+    setValue(row, "lastReadAt", at)
+    const read = copy.lastReadChapterNumber
+    if (read !== undefined && (pending.latestChapterNumber === undefined || pending.latestChapterNumber < read)) {
+        setGroup(row, ["latestChapterNumber", "latestChapterId"], {
+            latestChapterNumber: read,
+            ...(copy.lastReadChapterId !== undefined ? { latestChapterId: copy.lastReadChapterId } : {})
+        })
+    }
+}
+
 // A title relinked to another site lands on a copy already at its new id. That copy's chapter positions are in
 // the new site's numbering, with chapter rows that stay, so it owns them; everything else merges as usual.
 export function mergeRelinkedTitle(moving: LibraryManga, atNewId: LibraryManga): LibraryManga {
