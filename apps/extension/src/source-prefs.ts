@@ -50,10 +50,14 @@ async function gatherKnownSources(): Promise<Map<string, KnownSource>> {
         return entry
     }
 
-    for (const id of (await db.manga.orderBy("sourceId").uniqueKeys()) as string[]) {
-        if (typeof id !== "string" || id === "") continue
-        touch(id).usage += await db.manga.where("sourceId").equals(id).count()
+    const titles = await db.manga.toArray()
+    const titleCounts = new Map<string, number>()
+    for (const title of titles) {
+        if (typeof title.sourceId !== "string" || title.sourceId === "") continue
+        titleCounts.set(title.sourceId, (titleCounts.get(title.sourceId) ?? 0) + 1)
     }
+    // Sorted as the sourceId index orders its keys, so numbers are handed out exactly as before.
+    for (const id of [...titleCounts.keys()].sort()) touch(id).usage += titleCounts.get(id)!
     // A title's own ranking row only repeats the title counted above, so one left behind after the title
     // moved or was removed does not keep its source listed. Neither does any ranking row of a detected site,
     // which only ever ranks its own titles.
@@ -85,14 +89,14 @@ async function gatherKnownSources(): Promise<Map<string, KnownSource>> {
         }
     }
     const links = new Map<string, URL[][]>()
-    await db.manga.each(title => {
-        if (typeof title.sourceId !== "string" || !known.has(title.sourceId)) return
+    for (const title of titles) {
+        if (typeof title.sourceId !== "string" || !known.has(title.sourceId)) continue
         const urls = [webUrl(title.mangaUrl), webUrl(title.sourceUrl)].filter((u): u is URL => u !== undefined)
-        if (urls.length === 0) return
+        if (urls.length === 0) continue
         const list = links.get(title.sourceId) ?? []
         list.push(urls)
         links.set(title.sourceId, list)
-    })
+    }
     for (const entry of known.values()) {
         const titles = links.get(entry.id) ?? []
         // A source with no domain of its own answers wherever its titles point.
@@ -185,7 +189,12 @@ function newRows(known: Map<string, KnownSource>, stored: readonly SourcePref[],
 // Hands a place in the order to every source seen for the first time, after all existing ones, and
 // returns the rows for the sources that exist now. Rows for sources that no longer exist stay stored
 // (so their place returns with them) but take no number.
+// The write lock is taken only when there is a new row to store; the rows are read again under it.
 async function syncPrefs(known: Map<string, KnownSource>, also?: string): Promise<SourcePref[]> {
+    const current = await db.sourcePrefs.toArray()
+    if (newRows(known, current, also).length === 0) {
+        return sortSourcePrefs(current).filter(p => known.has(p.sourceId))
+    }
     return db.transaction("rw", db.sourcePrefs, async () => {
         const stored = await db.sourcePrefs.toArray()
         const added = newRows(known, stored, also)
@@ -194,7 +203,21 @@ async function syncPrefs(known: Map<string, KnownSource>, also?: string): Promis
     })
 }
 
-export async function listSourceLabels(): Promise<SourceLabelInfo[]> {
+// Callers that ask while a list is being built share it. A rename or move drops it, so the list they return
+// after their write is built fresh.
+let labelsInFlight: Promise<SourceLabelInfo[]> | undefined
+
+export function listSourceLabels(): Promise<SourceLabelInfo[]> {
+    if (!labelsInFlight) {
+        const run = buildSourceLabels().finally(() => {
+            if (labelsInFlight === run) labelsInFlight = undefined
+        })
+        labelsInFlight = run
+    }
+    return labelsInFlight
+}
+
+async function buildSourceLabels(): Promise<SourceLabelInfo[]> {
     const known = await gatherKnownSources()
     const stored = await syncPrefs(known)
     const placed = new Set(stored.map(p => p.sourceId))
@@ -261,6 +284,7 @@ export async function setSourceName(sourceId: string, rawName: string | null): P
         const { name: _drop, ...rest } = row
         await db.sourcePrefs.put({ ...rest, ...(name !== undefined ? { name } : {}), updatedAt: Date.now() })
     })
+    labelsInFlight = undefined
 }
 
 // Moves one source to a one-based place. Every source is then marked as ordered by the user.
@@ -285,6 +309,7 @@ export async function moveSource(sourceId: string, to: number): Promise<void> {
         ].map((row, position) => ({ ...row, position }))
         await db.sourcePrefs.bulkPut(rows)
     })
+    labelsInFlight = undefined
 }
 
 // The sources the user has put in an order, best first. Empty until they reorder, so the ranker keeps
