@@ -220,7 +220,9 @@ describe("mergeTitleRows: reset stamps and positions", () => {
         expect(merged).not.toHaveProperty("latestChapterId")
     })
 
-    it("a latest with no detection time, captured after the other copy's lowering, still rises", () => {
+    // Sync's own rule: a newer reset wins outright. Telling a capture made after the reset apart from a latest
+    // from before it needs latest high-water + latest clock (follow-up PR).
+    it("a newer lowering on the other copy wins over a latest captured since, as in sync", () => {
         const lowered = title("p", {
             latestChapterNumber: 48,
             latestChapterId: "p:chapter:48",
@@ -241,7 +243,8 @@ describe("mergeTitleRows: reset stamps and positions", () => {
             sourceLink: link("l")
         })
         expect(visited.latestChapterAt).toBeUndefined()
-        expect(mergeTitleRows(lowered, visited, { sameSource: true }).latestChapterNumber).toBe(55)
+        expect(mergeTitleRows(lowered, visited, { sameSource: true }).latestChapterNumber).toBe(48)
+        expect(mergeTitleRows(visited, lowered, { sameSource: true }).latestChapterNumber).toBe(48)
     })
 
     it("a latest with no detection time, on a row last written before the other copy's lowering, stays out", () => {

@@ -32,9 +32,10 @@ const { _resetProtectedStoreForTests } = await import("../../protected-store")
 const database = await import("../../database")
 const { db } = database
 const { toSyncItem } = await import("../../account")
-const { buildPatch } = await import("../../sync-merge")
+const { buildPatch, mergePulled } = await import("../../sync-merge")
 const { applyRemoteItem } = await import("../../handlers/account")
 const { libraryHandlers } = await import("../../handlers/library")
+const { captureTitle, mergeTitleRows } = await import("./titles")
 const { resolveChapterUrl, findSource, listChaptersForSource } = await import("../../sources")
 
 type Row = Partial<LibraryManga>
@@ -1705,5 +1706,74 @@ describe("an update check against the run's snapshot and earlier writes", () => 
         expect((await checkWithSnapshot(live, upTo(51), at(51))).advanced).toBe(true)
         expect((await db.manga.get(ID))?.latestChapterAt).toBeDefined()
         expect((await checkWithSnapshot((await db.manga.get(ID))!, upTo(51), at(51))).advanced).toBe(false)
+    })
+})
+
+describe("the latest group in a merge follows sync's rule (applyLatestRule)", () => {
+    const ID = `demo:manga:${SLUG}`
+    const OTHER = `demo:manga:${SLUG}-copy`
+
+    it("rating the other copy after the reset does not bring back its old latest in a dedupe merge", async () => {
+        const primary = plain(ID, {
+            latestChapterNumber: 40,
+            latestChapterId: `${ID}:chapter:40`,
+            latestResetAt: 2000,
+            updatedAt: 2000
+        })
+        const other = plain(OTHER, { latestChapterNumber: 50, latestChapterId: `${OTHER}:chapter:50`, updatedAt: 1000 })
+        await db.manga.bulkPut([primary, other])
+        await libraryHandlers["library:rate"]!({ type: "library:rate", mangaId: OTHER, rating: 4 } as never, ctx)
+        const rated = (await db.manga.get(OTHER))!
+        expect(rated.updatedAt).toBeGreaterThan(2000)
+        const sync = mergePulled(
+            { latestChapterNumber: 40, latestResetAt: 2000 },
+            undefined,
+            { latestChapterNumber: 50, clientUpdatedAt: rated.updatedAt },
+            2000
+        )
+        expect(sync.kept).toContain("latestChapterNumber")
+        expect((await database.mergeMangaRecords(ID, [OTHER])).latestChapterNumber).toBe(40)
+    })
+
+    it("a capture since the reset merges the same way whether or not the copy has an older detection time", () => {
+        const primary = plain(ID, {
+            latestChapterNumber: 40,
+            latestChapterId: `${ID}:chapter:40`,
+            latestResetAt: 2000,
+            updatedAt: 2000
+        })
+        const capture = {
+            manga: { ...capturedManga(OTHER), updatedAt: 3000 },
+            chapter: chapter(OTHER, "demo", 55),
+            sourceLink: sourceLink(OTHER, "demo")
+        }
+        const noClock = captureTitle(
+            plain(OTHER, { latestChapterNumber: 50, latestChapterId: `${OTHER}:chapter:50`, updatedAt: 1000 }),
+            capture
+        )
+        const withClock = captureTitle(
+            plain(OTHER, {
+                latestChapterNumber: 50,
+                latestChapterId: `${OTHER}:chapter:50`,
+                latestChapterAt: 1000,
+                updatedAt: 1000
+            }),
+            capture
+        )
+        expect([noClock.latestChapterNumber, withClock.latestChapterNumber]).toEqual([55, 55])
+        // Sync keeps the newer reset whole, so both merges keep 40.
+        expect({
+            noClock: mergeTitleRows(primary, noClock, { sameSource: true }).latestChapterNumber,
+            withClock: mergeTitleRows(primary, withClock, { sameSource: true }).latestChapterNumber
+        }).toEqual({ noClock: 40, withClock: 40 })
+    })
+
+    it("a newer reset wins in either order, and equal reset stamps compare by number", () => {
+        const lowered = plain(ID, { latestChapterNumber: 40, latestResetAt: 2000, updatedAt: 2000 })
+        const older = plain(OTHER, { latestChapterNumber: 50, updatedAt: 2000, latestResetAt: 1000 })
+        expect(mergeTitleRows(lowered, older, { sameSource: true }).latestChapterNumber).toBe(40)
+        expect(mergeTitleRows(older, lowered, { sameSource: true }).latestChapterNumber).toBe(40)
+        const sameStamp = plain(OTHER, { latestChapterNumber: 50, latestResetAt: 2000, updatedAt: 500 })
+        expect(mergeTitleRows(lowered, sameStamp, { sameSource: true }).latestChapterNumber).toBe(50)
     })
 })

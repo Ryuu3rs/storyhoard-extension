@@ -1,6 +1,6 @@
 import type { ChapterRecord, MangaRecord, SourceLinkRecord } from "@amr/contracts"
 import type { LibraryManga } from "../../database"
-import { joinNotes } from "../../sync-merge"
+import { joinNotes, latestRuleSide } from "../../sync-merge"
 import {
     CAPTURE_KEEPS,
     DISPLAY_OVERRIDES,
@@ -115,25 +115,20 @@ type PositionGroup = typeof READ_GROUP | typeof LATEST_GROUP
 const holdsPosition = (group: PositionGroup, row: Partial<LibraryManga>): boolean =>
     group.fields.some(field => field !== group.clock && row[field] !== undefined)
 
-const RESET_OF = { read: "progressResetAt", latest: "latestResetAt" } as const
-
-// A copy's position from before the other copy's later reset: the reset lowered it on purpose, so it does not
-// come back. A read with no time counts as older, as in sync. The latest's clock only moves when an update check
-// finds a new chapter (a capture or a typed number never sets it), so a latest without one is dated by its row's
-// clock instead: a row last written by the reset is older than it, and one written after it (a capture since)
-// may still rise.
-function undoneByReset(group: PositionGroup, side: LibraryManga, resetter: LibraryManga): boolean {
-    const resetAt = resetter[RESET_OF[group.name]]
-    if (resetAt === undefined || resetAt <= (side[RESET_OF[group.name]] ?? 0)) return false
-    const at = side[group.clock] ?? (group.name === "latest" ? side.updatedAt : undefined)
-    return (at ?? 0) <= resetAt
+// A read from before the other copy's later progress reset: the reset lowered it on purpose, so it does not come
+// back. A read with no time counts as older, as in sync.
+function readUndoneByReset(side: LibraryManga, resetter: LibraryManga): boolean {
+    const resetAt = resetter.progressResetAt
+    if (resetAt === undefined || resetAt <= (side.progressResetAt ?? 0)) return false
+    return (side.lastReadAt ?? 0) <= resetAt
 }
 
-// Which copy's chapter position (number, id and link together) a merge keeps. A copy's position from before
-// the other copy's later reset is left out whole. Within one source the further one wins and the primary wins
+// Which copy's chapter position (number, id and link together) a merge keeps. A read from before the other copy's
+// later reset is left out whole. Within one source the further read wins; the latest follows sync's own rule (a
+// newer reset wins outright, otherwise the higher number), so a merge and a pull never disagree. The primary wins
 // a tie, filling what it lacks from the other copy, which holds the same chapter. Across sources the numbers do
-// not compare, so the primary's position stays and the other's only fills a title that has none. The clock
-// keeps the later time of the two.
+// not compare, so the primary's position stays and the other's only fills a title that has none. The clock keeps
+// the later time of the two, unless a reset decided the latest: then it comes whole from the winner.
 function mergePosition(
     row: Fields,
     group: PositionGroup,
@@ -141,14 +136,20 @@ function mergePosition(
     other: LibraryManga,
     sameSource: boolean
 ): void {
-    if (undoneByReset(group, other, primary)) return setGroup(row, group.fields, primary)
-    if (undoneByReset(group, primary, other)) return setGroup(row, group.fields, other)
+    if (group.name === "read") {
+        if (readUndoneByReset(other, primary)) return setGroup(row, group.fields, primary)
+        if (readUndoneByReset(primary, other)) return setGroup(row, group.fields, other)
+    }
     const key = group.fields[0]
     const mine = primary[key] as number | undefined
     const theirs = other[key] as number | undefined
     const members = group.fields.filter(field => field !== group.clock)
     let winner: LibraryManga = primary
-    if (sameSource && theirs !== undefined && (mine === undefined || theirs > mine)) winner = other
+    if (sameSource && group.name === "latest") {
+        const side = latestRuleSide(primary, other)
+        if (side === "remote" || (side === undefined && !holdsPosition(group, primary))) winner = other
+        if ((primary.latestResetAt ?? 0) !== (other.latestResetAt ?? 0)) return setGroup(row, group.fields, winner)
+    } else if (sameSource && theirs !== undefined && (mine === undefined || theirs > mine)) winner = other
     else if (!holdsPosition(group, primary)) winner = other
     setGroup(row, members, winner)
     if (sameSource && winner === primary && mine !== undefined && mine === theirs) {
@@ -315,8 +316,8 @@ export function foldFurtherRead(pending: LibraryManga, copy: LibraryManga): void
 // Which of two copies' read positions is the reader's last: a copy's read from before the other's later reset
 // stays out; otherwise the later read wins, the further one on a tie, and the copy at the new id on a full tie.
 function lastRead(atNewId: LibraryManga, moving: LibraryManga): LibraryManga {
-    if (!holdsPosition(READ_GROUP, moving) || undoneByReset(READ_GROUP, moving, atNewId)) return atNewId
-    if (!holdsPosition(READ_GROUP, atNewId) || undoneByReset(READ_GROUP, atNewId, moving)) return moving
+    if (!holdsPosition(READ_GROUP, moving) || readUndoneByReset(moving, atNewId)) return atNewId
+    if (!holdsPosition(READ_GROUP, atNewId) || readUndoneByReset(atNewId, moving)) return moving
     const mine = atNewId.lastReadAt ?? -Infinity
     const theirs = moving.lastReadAt ?? -Infinity
     if (mine !== theirs) return theirs > mine ? moving : atNewId

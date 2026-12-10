@@ -266,6 +266,20 @@ function applyChapterLinkRule(
     }
 }
 
+// Which side's newest known chapter wins by the rule below: "remote", "local", or undefined when they agree.
+// Merges of two copies of a title use it too, so a merge and a pull never disagree.
+type LatestValues = { latestChapterNumber?: number | null | undefined; latestResetAt?: number | null | undefined }
+
+export function latestRuleSide(local: LatestValues, remote: LatestValues): "local" | "remote" | undefined {
+    const changes: Record<string, unknown> = {}
+    const kept: MergedField[] = []
+    const values = (side: LatestValues) =>
+        ({ latestChapterNumber: side.latestChapterNumber, latestResetAt: side.latestResetAt }) as SyncValues
+    applyLatestRule(values(local), values(remote), changes, kept)
+    if ("latestChapterNumber" in changes) return "remote"
+    return kept.includes("latestChapterNumber") ? "local" : undefined
+}
+
 // Same shape for the newest known chapter, with its own reset stamp for repairs and update checks.
 function applyLatestRule(
     local: SyncValues,
