@@ -162,4 +162,29 @@ describe("afterCommit", () => {
         expect(log).toEqual(["sub-transaction done", "emit"])
         expect(emits).toHaveLength(1)
     })
+
+    it("nested in another afterCommit inside a transaction, keeps the transaction open after it returns", async () => {
+        const { bus, emits } = recordingBus([])
+
+        await testDb.transaction("rw", testDb.rows, () =>
+            afterCommit(async record => {
+                await testDb.rows.get("a")
+                await afterCommit(async inner => {
+                    await testDb.rows.get("b")
+                    await testDb.rows.put({ id: "b", value: 2 })
+                    inner({ table: "manga", ids: ["b"] })
+                }, bus)
+                await testDb.rows.put({ id: "a", value: 1 })
+                record({ table: "manga", ids: ["a"] })
+            }, bus)
+        )
+
+        expect(await testDb.rows.count()).toBe(2)
+        expect(
+            emits
+                .flat()
+                .flatMap(event => event.ids)
+                .sort()
+        ).toEqual(["a", "b"])
+    })
 })
