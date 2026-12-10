@@ -1,6 +1,6 @@
 import "fake-indexeddb/auto"
 import { fakeBrowser } from "wxt/testing"
-import { storageReturnsCopies } from "../test-support/fake-storage"
+import { storageReturnsCopies } from "../../test-support/fake-storage"
 import { beforeEach, describe, expect, it, vi } from "vitest"
 
 // Firefox build, usage analytics granted (technicalAndInteraction ticked at install), account linked,
@@ -16,12 +16,12 @@ vi.stubGlobal("fetch", fetchMock)
 const granted = new Set<string>()
 const categories = (p: unknown) => (p as { data_collection?: string[] }).data_collection ?? []
 
-const { db, recordAnalyticsEvent } = await import("../database")
-const { getAccountProfile, updateAccountProfile } = await import("../account")
-const { runAccountSync } = await import("./account")
-const { markUsageNoticeShown } = await import("../analytics-usage")
-const { noteInstallDataChoice } = await import("../community")
-const { flushUsageAnalytics, usageStatsAllowed } = await import("../background/analytics-flush")
+const { db, recordAnalyticsEvent } = await import("../../database")
+const { getAccountProfile, updateAccountProfile } = await import("./account")
+const { runAccountSync } = await import("./account-handlers")
+const { markUsageNoticeShown } = await import("../../analytics-usage")
+const { noteInstallDataChoice } = await import("../../community")
+const { flushUsageAnalytics, usageStatsAllowed } = await import("../../background/analytics-flush")
 
 const json = (body: unknown, status = 200) =>
     new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } })

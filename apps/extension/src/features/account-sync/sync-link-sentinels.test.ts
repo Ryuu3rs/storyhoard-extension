@@ -1,10 +1,10 @@
 import "fake-indexeddb/auto"
 import { fakeBrowser } from "wxt/testing"
-import { storageReturnsCopies } from "./test-support/fake-storage"
+import { storageReturnsCopies } from "../../test-support/fake-storage"
 import { beforeEach, describe, expect, it, vi } from "vitest"
 import { OPAQUE_ID_MIN } from "@amr/source-sdk"
-import type { LibraryManga, SyncShadow } from "./database"
-import { _resetProtectedStoreForTests, setProtected } from "./protected-store"
+import type { LibraryManga, SyncShadow } from "../../database"
+import { _resetProtectedStoreForTests, setProtected } from "../../protected-store"
 
 beforeEach(() => _resetProtectedStoreForTests())
 
@@ -14,11 +14,11 @@ storageReturnsCopies()
 const fetchMock = vi.fn<typeof fetch>()
 vi.stubGlobal("fetch", fetchMock)
 
-const { db, saveProgress } = await import("./database")
+const { db, saveProgress } = await import("../../database")
 const { toSyncItem, startAccountRun, isCurrentAccountRun, commitForAccountRun, changeAccount, StaleAccountSyncError } =
     await import("./account")
-const { runAccountSync, applyRemoteItem, normalizeRemote, parseSyncItem } = await import("./handlers/account")
-const { libraryHandlers } = await import("./handlers/library")
+const { runAccountSync, applyRemoteItem, normalizeRemote, parseSyncItem } = await import("./account-handlers")
+const { libraryHandlers } = await import("../../handlers/library")
 const { buildPatch, dirtyFields, mergePulled } = await import("./sync-merge")
 
 const ctx = { sender: {} as never }

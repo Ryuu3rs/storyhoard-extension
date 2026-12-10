@@ -2,7 +2,7 @@ import type { ChapterRecord, MangaRecord, SourceLinkRecord } from "@amr/contract
 import { SourceError, UNNUMBERED_SORT_KEY, latestNumberedChapter } from "@amr/source-sdk"
 import { sourceRegistry } from "@amr/sources"
 import { normalizeTitle } from "@amr/normalize"
-import { removeEverywhere } from "../account"
+import { removeEverywhere } from "../features/account-sync/account"
 import { SITE_BASE } from "../core/config"
 import { findWeebCover } from "../catalog-search"
 import { sanitizePageText, sanitizeTextList } from "../page-text"

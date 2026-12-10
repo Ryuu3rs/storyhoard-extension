@@ -350,49 +350,49 @@
                 {
                     "id": "Y2",
                     "kind": "unit",
-                    "file": "apps/extension/src/handlers/account.test.ts",
+                    "file": "apps/extension/src/features/account-sync/account-handlers.test.ts",
                     "grep": "pushes only rows that differ from what the account showed",
                     "incident": "rating and status never crossed devices (2026-09-19)"
                 },
                 {
                     "id": "Y2b",
                     "kind": "unit",
-                    "file": "apps/extension/src/handlers/account.test.ts",
+                    "file": "apps/extension/src/features/account-sync/account-handlers.test.ts",
                     "grep": "does not regress updatedAt when a user edit lands during applyRemoteItem",
                     "incident": "remote apply raced a user edit (#106)"
                 },
                 {
                     "id": "Y3",
                     "kind": "unit",
-                    "file": "apps/extension/src/handlers/account.test.ts",
+                    "file": "apps/extension/src/features/account-sync/account-handlers.test.ts",
                     "grep": "clearTombstones only removes ids whose timestamp still matches",
                     "incident": "removed title resurrected (2026-09-11)"
                 },
                 {
                     "id": "Y3b",
                     "kind": "unit",
-                    "file": "apps/extension/src/handlers/account.test.ts",
+                    "file": "apps/extension/src/features/account-sync/account-handlers.test.ts",
                     "grep": "keeps a removal the server did not accept, and sends it again",
                     "incident": "removal lost when the server refused it"
                 },
                 {
                     "id": "Y3c",
                     "kind": "unit",
-                    "file": "apps/extension/src/handlers/account.test.ts",
+                    "file": "apps/extension/src/features/account-sync/account-handlers.test.ts",
                     "grep": "applies pulled items: creates, updates newer, removes tombstoned, keeps newer local edits",
                     "incident": "pull applies removals and keeps newer local edits"
                 },
                 {
                     "id": "Y4",
                     "kind": "unit",
-                    "file": "apps/extension/src/handlers/account.test.ts",
+                    "file": "apps/extension/src/features/account-sync/account-handlers.test.ts",
                     "grep": "carries readingStatusUpdatedAt across a device through the sync contract",
                     "incident": "status clobbered across devices (#106)"
                 },
                 {
                     "id": "Y4b",
                     "kind": "unit",
-                    "file": "apps/extension/src/handlers/account.test.ts",
+                    "file": "apps/extension/src/features/account-sync/account-handlers.test.ts",
                     "grep": "follows the keyset cursor across pages and stores the final cursor",
                     "incident": "pull cursor kept across pages (#106)"
                 },

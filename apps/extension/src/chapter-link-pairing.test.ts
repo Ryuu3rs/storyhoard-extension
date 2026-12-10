@@ -15,8 +15,8 @@ const fetchMock = vi.fn<typeof fetch>()
 vi.stubGlobal("fetch", fetchMock)
 
 const { db, rekeyManga, mergeMangaRecords, saveProgress, saveResolvedChapter } = await import("./database")
-const { toSyncItem } = await import("./account")
-const { applyRemoteItem } = await import("./handlers/account")
+const { toSyncItem } = await import("./features/account-sync/account")
+const { applyRemoteItem } = await import("./features/account-sync/account-handlers")
 const { libraryHandlers } = await import("./handlers/library")
 const { isChapterLink, MAX_CHAPTER_LINK } = await import("./chapter-link")
 

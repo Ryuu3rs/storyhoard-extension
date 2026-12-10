@@ -14,10 +14,10 @@ vi.stubGlobal(
 
 const { db, seedDatabase } = await import("../database")
 const { sampleEntries } = await import("../lab/sample-library")
-const { toSyncItem } = await import("../account")
+const { toSyncItem } = await import("../features/account-sync/account")
 const { removeUntouchedSamples } = await import("./sample-cleanup")
 const { isKeptSample } = await import("../core/sample-rows")
-const { applyRemoteItem } = await import("../handlers/account")
+const { applyRemoteItem } = await import("../features/account-sync/account-handlers")
 
 const DAY = 86_400_000
 

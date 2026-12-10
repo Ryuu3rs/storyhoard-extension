@@ -1,6 +1,6 @@
 import "fake-indexeddb/auto"
 import { beforeEach, describe, expect, it, vi } from "vitest"
-import { _resetProtectedStoreForTests } from "./protected-store"
+import { _resetProtectedStoreForTests } from "../../protected-store"
 
 beforeEach(() => _resetProtectedStoreForTests())
 
@@ -12,13 +12,13 @@ vi.mock("./account", () => ({
 }))
 
 const linkAccountWithToken = vi.fn()
-vi.mock("./handlers/account", () => ({ linkAccountWithToken: (...a: unknown[]) => linkAccountWithToken(...a) }))
+vi.mock("./account-handlers", () => ({ linkAccountWithToken: (...a: unknown[]) => linkAccountWithToken(...a) }))
 
 const recordAnalyticsEvent = vi.fn()
-vi.mock("./database", () => ({ recordAnalyticsEvent: (...a: unknown[]) => recordAnalyticsEvent(...a) }))
+vi.mock("../../database", () => ({ recordAnalyticsEvent: (...a: unknown[]) => recordAnalyticsEvent(...a) }))
 
 const getSettings = vi.fn()
-vi.mock("./settings", () => ({ getSettings: () => getSettings() }))
+vi.mock("../../settings", () => ({ getSettings: () => getSettings() }))
 
 const store = new Map<string, unknown>()
 const tabsCreate = vi.fn()

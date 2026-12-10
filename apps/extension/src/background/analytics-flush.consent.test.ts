@@ -13,7 +13,7 @@ vi.stubGlobal("fetch", fetchMock)
 
 const { db, recordAnalyticsEvent } = await import("../database")
 const { updateSettings } = await import("../settings")
-const { clearAccountProfile, updateAccountProfile } = await import("../account")
+const { clearAccountProfile, updateAccountProfile } = await import("../features/account-sync/account")
 const { finishUsageNotice, getUsageNoticeState, markUsageNoticeShown } = await import("../analytics-usage")
 const { flushUsageAnalytics, usageStatsAllowed } = await import("./analytics-flush")
 

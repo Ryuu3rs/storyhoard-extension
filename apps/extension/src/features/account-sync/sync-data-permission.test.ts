@@ -1,8 +1,8 @@
 import "fake-indexeddb/auto"
 import { fakeBrowser } from "wxt/testing"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
-import type { LibraryManga } from "./database"
-import { _resetProtectedStoreForTests, setProtected } from "./protected-store"
+import type { LibraryManga } from "../../database"
+import { _resetProtectedStoreForTests, setProtected } from "../../protected-store"
 
 const contains = vi.fn<(permissions: unknown) => Promise<boolean>>()
 const request = vi.fn<(permissions: unknown) => Promise<boolean>>()
@@ -10,10 +10,10 @@ vi.stubGlobal("browser", { ...fakeBrowser, permissions: { contains, request } })
 const fetchMock = vi.fn<typeof fetch>()
 vi.stubGlobal("fetch", fetchMock)
 
-const { db } = await import("./database")
-const { runAccountSync } = await import("./handlers/account")
-const { runAniListSync, removeFromAniList } = await import("./handlers/anilist")
-const { pushToGist } = await import("./sync")
+const { db } = await import("../../database")
+const { runAccountSync } = await import("./account-handlers")
+const { runAniListSync, removeFromAniList } = await import("../../handlers/anilist")
+const { pushToGist } = await import("../../sync")
 const { requestSyncData, syncDataAllowed } = await import("./sync-data-permission")
 
 const json = (body: unknown) =>

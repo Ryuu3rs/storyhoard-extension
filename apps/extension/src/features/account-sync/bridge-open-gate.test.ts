@@ -55,7 +55,7 @@ describe("createOpenGate", () => {
 
 describe("weeb bridge", () => {
     const bridge = readFileSync(
-        fileURLToPath(new URL("../entrypoints/weeb-bridge.content.ts", import.meta.url)),
+        fileURLToPath(new URL("../../../entrypoints/weeb-bridge.content.ts", import.meta.url)),
         "utf8"
     )
 

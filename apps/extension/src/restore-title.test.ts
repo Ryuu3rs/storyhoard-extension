@@ -8,7 +8,7 @@ vi.stubGlobal("browser", fakeBrowser)
 storageReturnsCopies()
 
 const { db, createBackup, restoreTitleFromBackup } = await import("./database")
-const { applyRemoteItem } = await import("./handlers/account")
+const { applyRemoteItem } = await import("./features/account-sync/account-handlers")
 
 const T0 = 1_700_000_000_000
 const T_SWITCH = T0 + 60_000

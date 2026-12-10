@@ -1,6 +1,6 @@
-import type { AccountProfile } from "../../account"
+import type { AccountProfile } from "../../features/account-sync/account"
 import { sendRuntimeMessage } from "../../runtime"
-import { requestSyncData } from "../../sync-data-permission"
+import { requestSyncData } from "../../features/account-sync/sync-data-permission"
 
 export type SyncStatus = {
     hasToken: boolean

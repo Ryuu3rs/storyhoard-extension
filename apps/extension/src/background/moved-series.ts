@@ -1,6 +1,6 @@
 import { SourceRequestError, type SourceManga } from "@amr/source-sdk"
 import type { SourceLinkRecord } from "@amr/contracts"
-import { removeEverywhere } from "../account"
+import { removeEverywhere } from "../features/account-sync/account"
 import { db, moveMangaToNewAddress, type LibraryManga } from "../database"
 import { diag } from "../diag-log"
 import { findMovedSeriesFor, listMangaChapters } from "../sources"

@@ -7,7 +7,7 @@ vi.stubGlobal("browser", fakeBrowser)
 
 const { _resetProtectedStoreForTests, getProtected, PROTECTED_KEYS, protectedStoreReady, setProtected } =
     await import("./protected-store")
-const { getAccountProfile, updateAccountProfile } = await import("./account")
+const { getAccountProfile, updateAccountProfile } = await import("./features/account-sync/account")
 const { getAniListConfig, setAniListConfig } = await import("./anilist")
 const { getSyncConfig, setSyncConfig } = await import("./sync")
 const { getCommunityProfile, updateCommunityProfile } = await import("./community")
@@ -108,7 +108,7 @@ describe("the secrets stay out of storage.local, where content scripts can reach
 // A new worker or page: same database, fresh modules that have not checked storage.local yet.
 async function freshWorker() {
     vi.resetModules()
-    return { ...(await import("./account")), ...(await import("./sync")) }
+    return { ...(await import("./features/account-sync/account")), ...(await import("./sync")) }
 }
 
 async function withRawStore(change: (kv: Table<{ key: string; value: unknown }, string>) => Promise<unknown>) {

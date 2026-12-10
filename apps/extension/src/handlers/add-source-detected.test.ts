@@ -56,7 +56,7 @@ vi.stubGlobal("browser", {
 const { addSourceHandlers } = await import("./add-source")
 const { readerHandlers } = await import("./reader")
 const { beginUserSourcesInit } = await import("../background/user-sources-ready")
-const { getTombstoneMoves, getTombstones } = await import("../account")
+const { getTombstoneMoves, getTombstones } = await import("../features/account-sync/account")
 
 const CHAPTER_URL = "https://reader.example/manga/demo-title/chapter-2"
 const PROFILE_ID = "reader.example"

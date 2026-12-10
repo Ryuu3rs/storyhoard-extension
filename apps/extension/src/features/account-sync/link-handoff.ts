@@ -14,11 +14,11 @@
 //   grants a web page nothing until the feature is turned on.
 
 import { apiRedeemHandoff } from "./account"
-import { SITE_BASE } from "./core/config"
-import { recordAnalyticsEvent } from "./database"
-import { linkAccountWithToken } from "./handlers/account"
-import { getProtected, removeProtected, setProtected } from "./protected-store"
-import { getSettings } from "./settings"
+import { SITE_BASE } from "../../core/config"
+import { recordAnalyticsEvent } from "../../database"
+import { linkAccountWithToken } from "./account-handlers"
+import { getProtected, removeProtected, setProtected } from "../../protected-store"
+import { getSettings } from "../../settings"
 
 export const WEEB_ORIGIN = "https://weeb.ltd"
 

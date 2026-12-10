@@ -134,7 +134,7 @@
     import { migrateLegacyImport } from "../../../src/legacy-import"
     import { encryptBackup, decryptBackup } from "../../../src/backup-crypto"
     import { dataSafety, whenText } from "../../../src/data-safety"
-    import { requestSyncData } from "../../../src/sync-data-permission"
+    import { requestSyncData } from "../../../src/features/account-sync/sync-data-permission"
     import { copyText } from "../../../src/ui/copy-text"
     import { account, type AniListStatus, type SyncStatus } from "../../../src/ui/stores/account.svelte"
     import { nav } from "../../../src/ui/stores/nav.svelte"

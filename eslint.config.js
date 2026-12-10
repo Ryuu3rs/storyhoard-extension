@@ -101,7 +101,7 @@ export default tseslint.config(
         // stops the untransacted multi-step-write bug class from creeping back in.
         // (The Math.max guard is repeated here because a file's `no-restricted-syntax`
         // config does not merge across blocks - the later, more-specific block wins.)
-        files: ["apps/extension/src/handlers/**/*.ts"],
+        files: ["apps/extension/src/handlers/**/*.ts", "apps/extension/src/features/**/*handlers.ts"],
         ignores: ["apps/extension/src/handlers/**/*.test.ts"],
         rules: {
             "no-restricted-syntax": [
@@ -145,7 +145,14 @@ export default tseslint.config(
         rules: {
             "no-restricted-imports": [
                 "error",
-                { patterns: [{ regex: "^\\.\\./\\.\\./(?!(database|sync-merge)$)", message: CORE_IMPORT_MESSAGE }] }
+                {
+                    patterns: [
+                        {
+                            regex: "^\\.\\./\\.\\./(?!(database|features/account-sync/sync-merge)$)",
+                            message: CORE_IMPORT_MESSAGE
+                        }
+                    ]
+                }
             ]
         }
     },
@@ -161,7 +168,12 @@ export default tseslint.config(
             "no-restricted-imports": [
                 "warn",
                 {
-                    patterns: [{ regex: "(^|/)src/(database|background|handlers)(/|$)", message: PAGE_IMPORT_MESSAGE }]
+                    patterns: [
+                        {
+                            regex: "(^|/)src/(database|background|handlers)(/|$)|(^|/)src/features/[^/]+/[^/]*handlers$",
+                            message: PAGE_IMPORT_MESSAGE
+                        }
+                    ]
                 }
             ]
         }

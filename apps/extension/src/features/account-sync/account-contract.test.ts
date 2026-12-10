@@ -3,10 +3,10 @@ import { execSync } from "node:child_process"
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs"
 import path from "node:path"
 import { fakeBrowser } from "wxt/testing"
-import { storageReturnsCopies } from "../test-support/fake-storage"
+import { storageReturnsCopies } from "../../test-support/fake-storage"
 import { beforeEach, describe, expect, it, vi } from "vitest"
-import type { LibraryManga } from "../database"
-import { _resetProtectedStoreForTests, setProtected } from "../protected-store"
+import type { LibraryManga } from "../../database"
+import { _resetProtectedStoreForTests, setProtected } from "../../protected-store"
 
 beforeEach(() => _resetProtectedStoreForTests())
 
@@ -19,11 +19,11 @@ storageReturnsCopies()
 const fetchMock = vi.fn<typeof fetch>()
 vi.stubGlobal("fetch", fetchMock)
 
-const { db } = await import("../database")
-const { recordTombstone, toSyncItem } = await import("../account")
-const { runAccountSync } = await import("./account")
+const { db } = await import("../../database")
+const { recordTombstone, toSyncItem } = await import("./account")
+const { runAccountSync } = await import("./account-handlers")
 
-const FIXTURES = path.resolve(__dirname, "../../fixtures/sync/extension")
+const FIXTURES = path.resolve(__dirname, "../../../fixtures/sync/extension")
 const CLIENT_ID = "asurascans:manga:the-breaker-3"
 const AT = 1793793600000
 
@@ -83,7 +83,7 @@ function checkAgainstFile(name: string, source: string, note: string, body: unkn
     if (process.env.UPDATE_SYNC_FIXTURES) {
         mkdirSync(FIXTURES, { recursive: true })
         const version = (
-            JSON.parse(readFileSync(path.resolve(__dirname, "../../package.json"), "utf8")) as { version: string }
+            JSON.parse(readFileSync(path.resolve(__dirname, "../../../package.json"), "utf8")) as { version: string }
         ).version
         const fixture = {
             client: "extension",
@@ -114,7 +114,7 @@ describe("sync contract payloads", () => {
         await db.manga.put(row)
         checkAgainstFile(
             "full-row",
-            "all-mangas-reader-2: apps/extension/src/handlers/account.ts runAccountSync, through toSyncItem",
+            "all-mangas-reader-2: apps/extension/src/features/account-sync/account-handlers.ts runAccountSync, through toSyncItem",
             "One library row as runAccountSync posts it. Unset keys are null. There is no deleted key, and no progressPercent, owned, author or mediaType.",
             await capturePush()
         )
@@ -132,7 +132,7 @@ describe("sync contract payloads", () => {
         expect(item).not.toHaveProperty("title")
         checkAgainstFile(
             "patch",
-            "all-mangas-reader-2: apps/extension/src/sync-merge.ts buildPatch, through runAccountSync",
+            "all-mangas-reader-2: apps/extension/src/features/account-sync/sync-merge.ts buildPatch, through runAccountSync",
             "One changed field. Absent keys keep the server's value, and null clears.",
             body
         )
@@ -159,7 +159,7 @@ describe("sync contract payloads", () => {
         })
         checkAgainstFile(
             "patch-read-chapter",
-            "all-mangas-reader-2: apps/extension/src/sync-merge.ts buildPatch, through runAccountSync",
+            "all-mangas-reader-2: apps/extension/src/features/account-sync/sync-merge.ts buildPatch, through runAccountSync",
             "A chapter read. The chapter link only travels with the read number it belongs to, and with the read time.",
             body
         )
@@ -181,7 +181,7 @@ describe("sync contract payloads", () => {
         vi.useRealTimers()
         checkAgainstFile(
             "tombstone",
-            "all-mangas-reader-2: apps/extension/src/handlers/account.ts runAccountSync, the parked removals",
+            "all-mangas-reader-2: apps/extension/src/features/account-sync/account-handlers.ts runAccountSync, the parked removals",
             "A parked removal. The local row is already gone, so the clientId stands in for both title fields.",
             body
         )

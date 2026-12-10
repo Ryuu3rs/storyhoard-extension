@@ -1,6 +1,6 @@
 import type { ChapterRecord, MangaRecord, SourceLinkRecord } from "@amr/contracts"
 import type { LibraryManga } from "../../database"
-import { isNewerStamp, joinNotes, latestRuleSide } from "../../sync-merge"
+import { isNewerStamp, joinNotes, latestRuleSide } from "../../features/account-sync/sync-merge"
 import {
     CAPTURE_KEEPS,
     DISPLAY_OVERRIDES,

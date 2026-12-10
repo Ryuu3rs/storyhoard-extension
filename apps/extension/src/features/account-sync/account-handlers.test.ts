@@ -1,10 +1,10 @@
 import "fake-indexeddb/auto"
 import { fakeBrowser } from "wxt/testing"
-import { storageReturnsCopies } from "../test-support/fake-storage"
+import { storageReturnsCopies } from "../../test-support/fake-storage"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
-import type { LibraryManga } from "../database"
-import type { AccountProfile } from "../account"
-import { _resetProtectedStoreForTests, setProtected } from "../protected-store"
+import type { LibraryManga } from "../../database"
+import type { AccountProfile } from "./account"
+import { _resetProtectedStoreForTests, setProtected } from "../../protected-store"
 
 beforeEach(() => _resetProtectedStoreForTests())
 
@@ -14,13 +14,13 @@ storageReturnsCopies()
 const fetchMock = vi.fn<typeof fetch>()
 vi.stubGlobal("fetch", fetchMock)
 
-const { db } = await import("../database")
-const { getAccountProfile, getTombstones, recordTombstone, clearTombstones, toSyncItem } = await import("../account")
-const { accountHandlers, runAccountSync, applyRemoteItem } = await import("./account")
-const { importDatabase, libraryChangeSignature, saveProgress, updateManga } = await import("../database")
-const { libraryHandlers } = await import("./library")
+const { db } = await import("../../database")
+const { getAccountProfile, getTombstones, recordTombstone, clearTombstones, toSyncItem } = await import("./account")
+const { accountHandlers, runAccountSync, applyRemoteItem } = await import("./account-handlers")
+const { importDatabase, libraryChangeSignature, saveProgress, updateManga } = await import("../../database")
+const { libraryHandlers } = await import("../../handlers/library")
 const { sourceRegistry } = await import("@amr/sources")
-const { fakeSiteAdapter } = await import("../fake-sites")
+const { fakeSiteAdapter } = await import("../../fake-sites")
 
 const ctx = { sender: {} as never }
 const TOKEN = "weeb_test_token_1234567890"
@@ -148,7 +148,7 @@ describe("account:link", () => {
     })
 
     it("does not link the community id of an opt-in that has not accepted the current consent card", async () => {
-        const { updateCommunityProfile } = await import("../community")
+        const { updateCommunityProfile } = await import("../../community")
         await updateCommunityProfile({
             enabled: true,
             userId: "reader-abc-123",
@@ -168,7 +168,7 @@ describe("account:link", () => {
     })
 
     it("links the community id once when community features are on", async () => {
-        const { CONSENT_VERSION, updateCommunityProfile } = await import("../community")
+        const { CONSENT_VERSION, updateCommunityProfile } = await import("../../community")
         await updateCommunityProfile({
             enabled: true,
             userId: "reader-abc-123",
@@ -509,7 +509,7 @@ describe("applyRemoteItem", () => {
     })
 
     it("carries readingStatusUpdatedAt across a device through the sync contract", async () => {
-        const { toSyncItem } = await import("../account")
+        const { toSyncItem } = await import("./account")
         const wire = toSyncItem(
             manga({ id: "m1", title: "Drop", readingStatus: "dropped", readingStatusUpdatedAt: 5000, updatedAt: 5000 })
         )
@@ -522,7 +522,7 @@ describe("applyRemoteItem", () => {
     })
 
     it("keeps the auto-add stamp on this device only", async () => {
-        const { toSyncItem } = await import("../account")
+        const { toSyncItem } = await import("./account")
         const wire = toSyncItem(
             manga({ id: "auto", title: "Auto", mangaUrl: "https://example.test/auto", autoAddedAt: 5000 } as never)
         )
@@ -534,7 +534,7 @@ describe("applyRemoteItem", () => {
     })
 
     it("carries a title added by its Work id to another device, with no site and its Work id", async () => {
-        const { toSyncItem } = await import("../account")
+        const { toSyncItem } = await import("./account")
         const wire = toSyncItem(
             manga({
                 id: "weeb:work:w_only-1",
@@ -620,7 +620,7 @@ describe("applyRemoteItem", () => {
     })
 
     it("does not regress updatedAt when a user edit lands during applyRemoteItem (TOCTOU)", async () => {
-        const { updateManga } = await import("../database")
+        const { updateManga } = await import("../../database")
         await db.manga.put(manga({ id: "m1", title: "One", updatedAt: 100 }))
         const server = { clientId: "m1", title: "One", normalizedTitle: "one", clientUpdatedAt: 200 } as never
 
@@ -643,7 +643,7 @@ describe("applyRemoteItem", () => {
 
 describe("runAccountSync re-link race", () => {
     it("keeps the re-link reset when a prior sync finishes afterwards", async () => {
-        const { updateAccountProfile, getAccountProfile } = await import("../account")
+        const { updateAccountProfile, getAccountProfile } = await import("./account")
         await updateAccountProfile({
             token: "old_token_000000000000",
             lastPushAt: 100,
@@ -696,7 +696,7 @@ describe("an account change while a sync waits on the network", () => {
         json({ ...statusBody, userId: bearer(init) === NEW ? "u2" : "u1", name: bearer(init) === NEW ? "Two" : "Ryu" })
 
     async function linkedTo(token: string, extra: Partial<AccountProfile> = {}) {
-        const { updateAccountProfile } = await import("../account")
+        const { updateAccountProfile } = await import("./account")
         await updateAccountProfile({ token, userId: "u1", invalid: false, autoSync: true, shadowReady: true, ...extra })
     }
 
@@ -1384,7 +1384,7 @@ describe("hostile or malformed account payloads", () => {
             manga({ id: "placed", title: "Placed", updatedAt: 10, placedAt: FAR_FUTURE }),
             manga({ id: "fine", title: "Fine", updatedAt: 10, placedAt: 5 })
         ])
-        const { healFutureUpdatedAt } = await import("../database")
+        const { healFutureUpdatedAt } = await import("../../database")
         await healFutureUpdatedAt(Date.now())
 
         expect((await db.manga.get("placed"))!.placedAt).toBeLessThanOrEqual(Date.now())
@@ -1537,8 +1537,8 @@ describe("hostile or malformed account payloads", () => {
 
 describe("re-link during a sync", () => {
     it("a 401 for the old token does not mark a fresh link invalid, and the new link syncs once it ends", async () => {
-        const { updateAccountProfile, getAccountProfile } = await import("../account")
-        const { accountAlarmName } = await import("../background/alarms")
+        const { updateAccountProfile, getAccountProfile } = await import("./account")
+        const { accountAlarmName } = await import("../../background/alarms")
         const OLD = "old_token_000000000000"
         const NEW = "new_token_111111111111"
         await updateAccountProfile({ token: OLD, lastPushAt: 0, invalid: false, autoSync: true, shadowReady: true })
@@ -1924,7 +1924,7 @@ describe("restores and failures after the pull", () => {
     }
 
     it("a restored older row takes the account's newer value instead of pushing its own", async () => {
-        const { resetSyncBaseline } = await import("./account")
+        const { resetSyncBaseline } = await import("./account-handlers")
         const restored = manga({ id: "r1", title: "R1", updatedAt: 100, notes: "older" })
         await db.manga.put(restored)
         await db.syncShadow.put({ ...toSyncItem(restored), notes: "newer", clientUpdatedAt: 500 })
@@ -1990,7 +1990,7 @@ describe("restores and failures after the pull", () => {
     })
 
     it("sends nothing while Firefox has not granted the data permission", async () => {
-        const permission = await import("../sync-data-permission")
+        const permission = await import("./sync-data-permission")
         const spy = vi.spyOn(permission, "syncDataAllowed").mockResolvedValue(false)
         await linkedShadow()
         await db.manga.put(manga({ id: "m1", title: "One", updatedAt: 10 }))
@@ -2184,7 +2184,7 @@ describe("review fixes (account sync)", () => {
     })
 
     it("a title removed and added again here before a sync starts fresh on the account", async () => {
-        const { removeManga } = await import("../database")
+        const { removeManga } = await import("../../database")
         const old = manga({ id: "re", title: "Re", updatedAt: 100, addedAt: 50, lastReadChapterNumber: 50 })
         await db.manga.put(old)
         await db.syncShadow.put(toSyncItem(old))

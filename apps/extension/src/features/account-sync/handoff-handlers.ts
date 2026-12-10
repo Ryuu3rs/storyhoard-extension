@@ -3,8 +3,8 @@
 // messages. The real sender origin comes from the browser as ctx.sender.url, which a page cannot
 // forge, and is re-checked against https://weeb.ltd inside handleHandoffMessage; the whole path is
 // also inert unless the linkHandoff flag is on. See ECO_EXT_HANDOFF_PROTOCOL.md.
-import { fromExtensionPage, type HandlerMap } from "../background/handler-types"
-import { confirmPendingLink, discardPendingLink, handleHandoffMessage, pendingLinkHandle } from "../link-handoff"
+import { fromExtensionPage, type HandlerMap } from "../../background/handler-types"
+import { confirmPendingLink, discardPendingLink, handleHandoffMessage, pendingLinkHandle } from "./link-handoff"
 
 function senderOrigin(ctx: { sender?: { url?: string } }): string {
     try {

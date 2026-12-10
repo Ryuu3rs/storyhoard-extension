@@ -7,7 +7,7 @@
 // A restore, file import or gist pull can bring samples back with their sample covers, so the same pass
 // runs after each of those too. Store builds only.
 
-import { recordTombstone } from "../account"
+import { recordTombstone } from "../features/account-sync/account"
 import { resyncStoredArchProfiles, rowOrigin } from "../arch-sources"
 import { LAB_BUILD } from "../build-flavor"
 import { createBackup, db, trackKeys, trackTitles, type LibraryManga } from "../database"

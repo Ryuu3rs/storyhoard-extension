@@ -4,7 +4,7 @@ import { storageReturnsCopies } from "../test-support/fake-storage"
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest"
 import type { ChapterRecord, MangaRecord } from "@amr/contracts"
 import type { LibraryManga } from "../database"
-import type { SyncItem } from "../account"
+import type { SyncItem } from "../features/account-sync/account"
 
 vi.mock("../sources", async importOriginal => ({
     ...(await importOriginal<typeof import("../sources")>()),
@@ -28,8 +28,8 @@ vi.stubGlobal("fetch", fetchMock)
 
 const { _resetProtectedStoreForTests, setProtected } = await import("../protected-store")
 const { db } = await import("../database")
-const { getTombstones, getTombstoneMoves, toSyncItem } = await import("../account")
-const { runAccountSync } = await import("./account")
+const { getTombstones, getTombstoneMoves, toSyncItem } = await import("../features/account-sync/account")
+const { runAccountSync } = await import("../features/account-sync/account-handlers")
 const { libraryHandlers } = await import("./library")
 const { registerFakeSites } = await import("../fake-sites")
 const { resolveChapterUrl, resolveCoverFor, listChaptersBySource, findSource } = await import("../sources")

@@ -14,7 +14,7 @@ vi.mock("../sources", () => ({
     findMovedSeriesFor: mocks.findMovedSeriesFor,
     listMangaChapters: mocks.listMangaChapters
 }))
-vi.mock("../account", () => ({
+vi.mock("../features/account-sync/account", () => ({
     removeEverywhere: async (
         ids: () => Promise<readonly string[]>,
         replacedBy: string | undefined,

@@ -1,20 +1,20 @@
 import "fake-indexeddb/auto"
 import { fakeBrowser } from "wxt/testing"
-import { storageReturnsCopies } from "../test-support/fake-storage"
+import { storageReturnsCopies } from "../../test-support/fake-storage"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
-import type { LibraryManga } from "../database"
-import type { AccountProfile, SyncItem } from "../account"
+import type { LibraryManga } from "../../database"
+import type { AccountProfile, SyncItem } from "./account"
 
 vi.stubGlobal("browser", fakeBrowser)
 storageReturnsCopies()
 const fetchMock = vi.fn<typeof fetch>()
 vi.stubGlobal("fetch", fetchMock)
 
-const { _resetProtectedStoreForTests, setProtected } = await import("../protected-store")
-const { db, saveProgress } = await import("../database")
-const { toSyncItem } = await import("../account")
-const { runAccountSync } = await import("./account")
-const { libraryHandlers } = await import("./library")
+const { _resetProtectedStoreForTests, setProtected } = await import("../../protected-store")
+const { db, saveProgress } = await import("../../database")
+const { toSyncItem } = await import("./account")
+const { runAccountSync } = await import("./account-handlers")
+const { libraryHandlers } = await import("../../handlers/library")
 
 const ctx = { sender: {} as never }
 const TOKEN = "weeb_test_token_1234567890"

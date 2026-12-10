@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from "vitest"
 
 const confirmPendingLink = vi.fn()
-vi.mock("../link-handoff", () => ({
+vi.mock("./link-handoff", () => ({
     confirmPendingLink: (...a: unknown[]) => confirmPendingLink(...a),
     discardPendingLink: vi.fn(),
     handleHandoffMessage: vi.fn(),
@@ -10,7 +10,7 @@ vi.mock("../link-handoff", () => ({
 
 vi.stubGlobal("browser", { runtime: { getURL: (p: string) => `chrome-extension://ext/${p}` } })
 
-const { handoffHandlers } = await import("./handoff")
+const { handoffHandlers } = await import("./handoff-handlers")
 
 const appPage = { sender: { url: "chrome-extension://ext/app.html?confirmLink=1" } } as never
 

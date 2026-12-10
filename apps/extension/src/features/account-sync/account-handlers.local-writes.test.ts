@@ -1,17 +1,17 @@
 import "fake-indexeddb/auto"
 import { fakeBrowser } from "wxt/testing"
-import { storageReturnsCopies } from "../test-support/fake-storage"
+import { storageReturnsCopies } from "../../test-support/fake-storage"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
-import type { LibraryManga } from "../database"
-import type { AccountProfile, SyncItem } from "../account"
+import type { LibraryManga } from "../../database"
+import type { AccountProfile, SyncItem } from "./account"
 
 // Lets a test run code between updateAccountProfile's read and its write of the profile.
 const hooks = vi.hoisted(() => ({
     beforeAccountWrite: undefined as undefined | ((value: unknown) => Promise<void> | void)
 }))
 
-vi.mock("../protected-store", async importOriginal => {
-    const real = await importOriginal<typeof import("../protected-store")>()
+vi.mock("../../protected-store", async importOriginal => {
+    const real = await importOriginal<typeof import("../../protected-store")>()
     return {
         ...real,
         setProtected: async (key: string, value: unknown) => {
@@ -26,10 +26,10 @@ storageReturnsCopies()
 const fetchMock = vi.fn<typeof fetch>()
 vi.stubGlobal("fetch", fetchMock)
 
-const { _resetProtectedStoreForTests, setProtected } = await import("../protected-store")
-const { db } = await import("../database")
-const { getAccountProfile } = await import("../account")
-const { runAccountSync, applyRemoteItem, resetSyncBaseline } = await import("./account")
+const { _resetProtectedStoreForTests, setProtected } = await import("../../protected-store")
+const { db } = await import("../../database")
+const { getAccountProfile } = await import("./account")
+const { runAccountSync, applyRemoteItem, resetSyncBaseline } = await import("./account-handlers")
 
 const TOKEN = "weeb_test_token_1234567890"
 const ID = "demo:manga:local"

@@ -34,7 +34,7 @@ const { fixItHandlers } = await import("../handlers/fix-it")
 const { removeUntouchedSamples, SAMPLE_CLEANUP_FLAG } = await import("./sample-cleanup")
 const { isKeptSample } = await import("../core/sample-rows")
 const { dataSyncSettingsHandlers } = await import("../handlers/data-sync-settings")
-const { getTombstones, updateAccountProfile } = await import("../account")
+const { getTombstones, updateAccountProfile } = await import("../features/account-sync/account")
 
 const committedSeed = new Map(
     (seedJson as { profiles: unknown[] }).profiles

@@ -23,7 +23,7 @@ import {
 import { resolveMetadata } from "../metadata"
 import { configureAniListAlarm } from "../background/alarms"
 import type { HandlerMap } from "../background/handler-types"
-import { SyncDataPermissionError, syncDataAllowed } from "../sync-data-permission"
+import { SyncDataPermissionError, syncDataAllowed } from "../features/account-sync/sync-data-permission"
 import { setStatus } from "../core/repositories/titles"
 
 let anilistSyncRunning = false

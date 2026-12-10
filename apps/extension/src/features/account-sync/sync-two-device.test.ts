@@ -1,8 +1,8 @@
 import "fake-indexeddb/auto"
 import { fakeBrowser } from "wxt/testing"
-import { storageReturnsCopies } from "./test-support/fake-storage"
+import { storageReturnsCopies } from "../../test-support/fake-storage"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
-import type { LibraryManga, SyncShadow } from "./database"
+import type { LibraryManga, SyncShadow } from "../../database"
 import type { PushResult, SyncItem } from "./account"
 
 // Two devices against one in-memory account, run in seeded shuffled orders and checked against the sync
@@ -11,30 +11,30 @@ import type { PushResult, SyncItem } from "./account"
 // decisions the real account makes. Each device is a snapshot of the library, its shadows, its account profile
 // and its parked removals, loaded into the one test database while that device acts.
 
-vi.mock("./sources", async importOriginal => ({
-    ...(await importOriginal<typeof import("./sources")>()),
+vi.mock("../../sources", async importOriginal => ({
+    ...(await importOriginal<typeof import("../../sources")>()),
     resolveChapterUrl: vi.fn(),
     findSource: vi.fn()
 }))
-vi.mock("./background/covers", async importOriginal => ({
-    ...(await importOriginal<typeof import("./background/covers")>()),
+vi.mock("../../background/covers", async importOriginal => ({
+    ...(await importOriginal<typeof import("../../background/covers")>()),
     fetchCoverBlob: vi.fn()
 }))
-vi.mock("./background/chapter-cache", () => ({ scheduleChapterListRefresh: vi.fn() }))
+vi.mock("../../background/chapter-cache", () => ({ scheduleChapterListRefresh: vi.fn() }))
 
 vi.stubGlobal("browser", fakeBrowser)
 storageReturnsCopies()
 const fetchMock = vi.fn<typeof fetch>()
 vi.stubGlobal("fetch", fetchMock)
 
-const { _resetProtectedStoreForTests, getProtected, setProtected } = await import("./protected-store")
-const { db } = await import("./database")
+const { _resetProtectedStoreForTests, getProtected, setProtected } = await import("../../protected-store")
+const { db } = await import("../../database")
 const { getTombstones, toSyncItem } = await import("./account")
-const { runAccountSync } = await import("./handlers/account")
-const { libraryHandlers } = await import("./handlers/library")
+const { runAccountSync } = await import("./account-handlers")
+const { libraryHandlers } = await import("../../handlers/library")
 const { buildPatch } = await import("./sync-merge")
-const { resolveChapterUrl, findSource } = await import("./sources")
-const database = await import("./database")
+const { resolveChapterUrl, findSource } = await import("../../sources")
+const database = await import("../../database")
 
 const ctx = { sender: {} as never }
 const TOKEN = "weeb_test_token_1234567890"

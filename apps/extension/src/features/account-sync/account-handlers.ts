@@ -18,10 +18,10 @@ import {
     saveSyncShadow,
     type LibraryManga,
     type SyncShadow
-} from "../database"
-import { libraryMangaSchema } from "../schema"
-import { isPublicCoverUrl } from "../core/cover-url"
-import { isChapterLink } from "../chapter-link"
+} from "../../database"
+import { libraryMangaSchema } from "../../schema"
+import { isPublicCoverUrl } from "../../core/cover-url"
+import { isChapterLink } from "../../chapter-link"
 import {
     AccountAuthError,
     AccountSuspendedError,
@@ -51,17 +51,17 @@ import {
     type AccountStatus,
     type PushResult,
     type SyncItem
-} from "../account"
-import { accountAlarmName, configureAccountAlarm } from "../background/alarms"
-import { userSourcesReady } from "../background/user-sources-ready"
-import { isDetectedSourceId } from "../detected-site"
-import { diag } from "../diag-log"
-import { fromExtensionPage, type HandlerMap } from "../background/handler-types"
-import { communityAllowed, getCommunityProfile } from "../community"
-import { followedSourceForDetected, identifyUnder } from "../sources"
-import { syncDataAllowed } from "../sync-data-permission"
-import { buildPatch, MERGED_FIELDS, mergePulled, same, type SyncValues } from "../sync-merge"
-import { WORK_SOURCE_ID, isWorkId, workIdOfRowId, workRowUrl } from "../work-identity"
+} from "./account"
+import { accountAlarmName, configureAccountAlarm } from "../../background/alarms"
+import { userSourcesReady } from "../../background/user-sources-ready"
+import { isDetectedSourceId } from "../../detected-site"
+import { diag } from "../../diag-log"
+import { fromExtensionPage, type HandlerMap } from "../../background/handler-types"
+import { communityAllowed, getCommunityProfile } from "../../community"
+import { followedSourceForDetected, identifyUnder } from "../../sources"
+import { syncDataAllowed } from "./sync-data-permission"
+import { buildPatch, MERGED_FIELDS, mergePulled, same, type SyncValues } from "./sync-merge"
+import { WORK_SOURCE_ID, isWorkId, workIdOfRowId, workRowUrl } from "../../work-identity"
 
 const PUSH_BATCH = 400
 const MAX_PULL_PAGES = 200

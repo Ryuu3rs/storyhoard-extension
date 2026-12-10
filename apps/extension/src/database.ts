@@ -24,7 +24,7 @@ import { holdPromotion } from "./core/promotion-lock"
 import { isDistinctiveName } from "./core/name-key"
 import { isStillSample } from "./core/sample-rows"
 import { sanitizeSourceName, type SourcePref } from "./core/source-labels"
-import { laterCopyValues, type SyncValues } from "./sync-merge"
+import { laterCopyValues, type SyncValues } from "./features/account-sync/sync-merge"
 import {
     envelopeStructureSchema,
     historyEventSchema,
