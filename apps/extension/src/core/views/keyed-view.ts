@@ -124,6 +124,11 @@ export function titleKeys(event: ChangeEvent, fields?: ReadonlySet<string>): Vie
     return keys ?? "all"
 }
 
+// The keys of a store keyed by its own primary key: the ids the event names, or all of them.
+export function rowKeys(event: ChangeEvent): ViewKeys {
+    return event.ids ?? "all"
+}
+
 // A value built from keyed views, built again only when one of them changed since the last build.
 export class ViewSummary<T> {
     readonly #views: readonly KeyedView<unknown>[]

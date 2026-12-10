@@ -2,7 +2,17 @@ import { matchesSourceDomain } from "@amr/source-sdk"
 import { sourceRegistry } from "@amr/sources"
 import { isDetectedSourceId, DETECTED_SOURCE_PREFIX } from "./detected-site"
 import { rowOrigin } from "./arch-sources"
-import { db, listArchProfileRows, trackKeys, trackStores } from "./database"
+import {
+    db,
+    listArchProfileRows,
+    trackKeys,
+    trackStores,
+    type LibraryManga,
+    type StoredArchProfile,
+    type VersionRecord
+} from "./database"
+import { KeyedView, ViewSummary, rowKeys } from "./core/views/keyed-view"
+import { titleRows } from "./library-views"
 import { getCachedOfficialSites, isOfficialHost } from "./official-sources"
 import {
     appendNewSources,
@@ -37,9 +47,67 @@ function profileFields(profile: unknown): { id?: string; name?: string; domains:
     }
 }
 
+// Every title row by id, every ranking row and every added-site profile, kept current by change events.
+const versionRows = new KeyedView<VersionRecord>({
+    tables: ["versions"],
+    keysOf: rowKeys,
+    loadAll: async () => new Map((await db.versions.toArray()).map(row => [row.id, row])),
+    load: async ids =>
+        new Map((await db.versions.bulkGet([...ids])).flatMap(row => (row ? [[row.id, row] as const] : [])))
+})
+const profileRows = new KeyedView<StoredArchProfile>({
+    tables: ["archProfiles"],
+    keysOf: rowKeys,
+    loadAll: async () => new Map((await listArchProfileRows()).map(row => [row.id, row])),
+    load: async ids =>
+        new Map((await db.archProfiles.bulkGet([...ids])).flatMap(row => (row ? [[row.id, row] as const] : [])))
+})
+
+type TitleLink = { sourceId?: string; urls: URL[] }
+
+// A title's source and its parsed links, worked out once per stored row: a row a change replaced is a new object.
+const titleLinks = new WeakMap<LibraryManga, TitleLink>()
+function linksOf(title: LibraryManga): TitleLink {
+    let entry = titleLinks.get(title)
+    if (!entry) {
+        entry = {
+            ...(typeof title.sourceId === "string" && title.sourceId !== "" ? { sourceId: title.sourceId } : {}),
+            urls: [webUrl(title.mangaUrl), webUrl(title.sourceUrl)].filter((u): u is URL => u !== undefined)
+        }
+        titleLinks.set(title, entry)
+    }
+    return entry
+}
+
+const sortedValues = <T>(rows: ReadonlyMap<string, T>): T[] => [...rows.keys()].sort().map(key => rows.get(key)!)
+
+// Built again only when a title, ranking row or added site changed, or the registry's adapters did.
+const knownSources = new ViewSummary([titleRows, versionRows, profileRows], async () =>
+    gatherKnownSources(
+        sortedValues(await titleRows.read()),
+        sortedValues(await versionRows.read()),
+        sortedValues(await profileRows.read())
+    )
+)
+let knownRegistry: readonly unknown[] = []
+
+async function readKnownSources(): Promise<ReadonlyMap<string, Readonly<KnownSource>>> {
+    const registry = sourceRegistry.list()
+    if (registry.length !== knownRegistry.length || registry.some((adapter, i) => adapter !== knownRegistry[i])) {
+        knownSources.invalidate()
+        knownRegistry = registry
+    }
+    return knownSources.read()
+}
+
 // Every source the user has or could see: titles filed under it, ranked versions, added sites, and the
-// bundled registry. The registry is last in line when numbers are first handed out.
-async function gatherKnownSources(): Promise<Map<string, KnownSource>> {
+// bundled registry. The registry is last in line when numbers are first handed out. Each list is in id order,
+// the order the stores keep them in.
+function gatherKnownSources(
+    titles: readonly LibraryManga[],
+    versions: readonly VersionRecord[],
+    profiles: readonly StoredArchProfile[]
+): Map<string, KnownSource> {
     const known = new Map<string, KnownSource>()
     const touch = (id: string): KnownSource => {
         let entry = known.get(id)
@@ -50,11 +118,10 @@ async function gatherKnownSources(): Promise<Map<string, KnownSource>> {
         return entry
     }
 
-    const titles = await db.manga.toArray()
     const titleCounts = new Map<string, number>()
     for (const title of titles) {
-        if (typeof title.sourceId !== "string" || title.sourceId === "") continue
-        titleCounts.set(title.sourceId, (titleCounts.get(title.sourceId) ?? 0) + 1)
+        const { sourceId } = linksOf(title)
+        if (sourceId !== undefined) titleCounts.set(sourceId, (titleCounts.get(sourceId) ?? 0) + 1)
     }
     // Sorted as the sourceId index orders its keys, so numbers are handed out exactly as before.
     for (const id of [...titleCounts.keys()].sort()) touch(id).usage += titleCounts.get(id)!
@@ -62,13 +129,13 @@ async function gatherKnownSources(): Promise<Map<string, KnownSource>> {
     // moved or was removed does not keep its source listed. Neither does any ranking row of a detected site,
     // which only ever ranks its own titles.
     const ranked = new Set<string>()
-    await db.versions.each(v => {
+    for (const v of versions) {
         if (v.observedVia !== "own-source" && !isDetectedSourceId(v.sourceId)) ranked.add(v.sourceId)
-    })
+    }
     for (const id of ranked) {
         if (typeof id === "string" && id !== "") touch(id).usage += 1
     }
-    for (const row of await listArchProfileRows()) {
+    for (const row of profiles) {
         if (rowOrigin(row) !== "user") continue
         const fields = profileFields(row.profile)
         const entry = touch(fields.id ?? row.id)
@@ -90,12 +157,11 @@ async function gatherKnownSources(): Promise<Map<string, KnownSource>> {
     }
     const links = new Map<string, URL[][]>()
     for (const title of titles) {
-        if (typeof title.sourceId !== "string" || !known.has(title.sourceId)) continue
-        const urls = [webUrl(title.mangaUrl), webUrl(title.sourceUrl)].filter((u): u is URL => u !== undefined)
-        if (urls.length === 0) continue
-        const list = links.get(title.sourceId) ?? []
+        const { sourceId, urls } = linksOf(title)
+        if (sourceId === undefined || !known.has(sourceId) || urls.length === 0) continue
+        const list = links.get(sourceId) ?? []
         list.push(urls)
-        links.set(title.sourceId, list)
+        links.set(sourceId, list)
     }
     for (const entry of known.values()) {
         const titles = links.get(entry.id) ?? []
@@ -149,7 +215,7 @@ function mostUsed(counts: Map<string, number>): string | undefined {
 }
 
 // The site the user's own saved titles on this source point at most, www and bare counted together.
-function usedHost(source: KnownSource): string | undefined {
+function usedHost(source: Readonly<KnownSource>): string | undefined {
     const counts = new Map<string, number>()
     for (const [origin, count] of source.origins) {
         const host = bareHost(new URL(origin).hostname)
@@ -159,7 +225,7 @@ function usedHost(source: KnownSource): string | undefined {
 }
 
 // The exact address (scheme, host and port) the user's titles use most on that site.
-function usedOrigin(source: KnownSource): string | undefined {
+function usedOrigin(source: Readonly<KnownSource>): string | undefined {
     const host = usedHost(source)
     if (!host) return undefined
     return mostUsed(new Map([...source.origins].filter(([origin]) => bareHost(new URL(origin).hostname) === host)))
@@ -167,17 +233,21 @@ function usedOrigin(source: KnownSource): string | undefined {
 
 // The address shown beside a source: the host the user's own saved titles point at most, else the
 // first domain the source answers on.
-function shownHost(source: KnownSource): string | undefined {
+function shownHost(source: Readonly<KnownSource>): string | undefined {
     return usedHost(source) ?? source.domains[0]?.replace(/^www\./, "")
 }
 
-function firstSeenOrder(known: Map<string, KnownSource>, ids: string[]): string[] {
+function firstSeenOrder(known: ReadonlyMap<string, Readonly<KnownSource>>, ids: string[]): string[] {
     return [...ids].sort((a, b) => known.get(b)!.usage - known.get(a)!.usage || (a < b ? -1 : a > b ? 1 : 0))
 }
 
 // Only sources the user actually has take a stored place, so a site they add next is numbered right
 // after their own, not after the bundled ones they never touch. `also` forces one more id in.
-function newRows(known: Map<string, KnownSource>, stored: readonly SourcePref[], also?: string): SourcePref[] {
+function newRows(
+    known: ReadonlyMap<string, Readonly<KnownSource>>,
+    stored: readonly SourcePref[],
+    also?: string
+): SourcePref[] {
     const have = new Set(stored.map(p => p.sourceId))
     const fresh = firstSeenOrder(
         known,
@@ -190,7 +260,7 @@ function newRows(known: Map<string, KnownSource>, stored: readonly SourcePref[],
 // returns the rows for the sources that exist now. Rows for sources that no longer exist stay stored
 // (so their place returns with them) but take no number.
 // The write lock is taken only when there is a new row to store; the rows are read again under it.
-async function syncPrefs(known: Map<string, KnownSource>, also?: string): Promise<SourcePref[]> {
+async function syncPrefs(known: ReadonlyMap<string, Readonly<KnownSource>>, also?: string): Promise<SourcePref[]> {
     const current = await db.sourcePrefs.toArray()
     if (newRows(known, current, also).length === 0) {
         return sortSourcePrefs(current).filter(p => known.has(p.sourceId))
@@ -224,7 +294,7 @@ export function listSourceLabels(): Promise<SourceLabelInfo[]> {
 }
 
 async function buildSourceLabels(): Promise<SourceLabelInfo[]> {
-    const known = await gatherKnownSources()
+    const known = await readKnownSources()
     const stored = await syncPrefs(known)
     const placed = new Set(stored.map(p => p.sourceId))
     const unplaced = [...known.keys()].filter(id => !placed.has(id)).sort()
@@ -256,7 +326,7 @@ async function buildSourceLabels(): Promise<SourceLabelInfo[]> {
             official,
             ...(suggestion ? { suggestion } : {}),
             ...(host ? { host } : {}),
-            domains: source.domains,
+            domains: [...source.domains],
             registered: source.registered || !source.addedSite
         }
     })
@@ -267,10 +337,10 @@ export type SourcePingTarget = { id: string; used: boolean; origin?: string; dom
 // What the reachability check may knock on for each source: its own domains, and the address on one of them
 // the user's titles use most. Never an address from a title link outside those domains.
 export async function listSourcePingTargets(): Promise<SourcePingTarget[]> {
-    const known = await gatherKnownSources()
+    const known = await readKnownSources()
     return [...known.values()].map(source => {
         const origin = usedOrigin(source)
-        return { id: source.id, used: source.usage > 0, ...(origin ? { origin } : {}), domains: source.domains }
+        return { id: source.id, used: source.usage > 0, ...(origin ? { origin } : {}), domains: [...source.domains] }
     })
 }
 
@@ -280,7 +350,7 @@ export async function labelForSource(sourceId: string): Promise<string> {
 }
 
 export async function setSourceName(sourceId: string, rawName: string | null): Promise<void> {
-    const known = await gatherKnownSources()
+    const known = await readKnownSources()
     if (!known.has(sourceId)) throw new Error("Unknown source")
     await syncPrefs(known, sourceId)
     const name = rawName === null ? undefined : sanitizeSourceName(rawName)
@@ -297,13 +367,17 @@ export async function setSourceName(sourceId: string, rawName: string | null): P
 
 // Moves one source to a one-based place. Every source is then marked as ordered by the user.
 export async function moveSource(sourceId: string, to: number): Promise<void> {
-    const known = await gatherKnownSources()
+    const known = await readKnownSources()
     if (!known.has(sourceId)) throw new Error("Unknown source")
     await trackStores(["sourcePrefs"], () => moveSourceRows(known, sourceId, to))
     labelsInFlight = undefined
 }
 
-async function moveSourceRows(known: Map<string, KnownSource>, sourceId: string, to: number): Promise<void> {
+async function moveSourceRows(
+    known: ReadonlyMap<string, Readonly<KnownSource>>,
+    sourceId: string,
+    to: number
+): Promise<void> {
     await db.transaction("rw", db.sourcePrefs, async () => {
         const stored = await db.sourcePrefs.toArray()
         const all = sortSourcePrefs([...stored, ...newRows(known, stored, sourceId)])

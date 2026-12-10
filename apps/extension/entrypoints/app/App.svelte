@@ -620,7 +620,6 @@
 
     onMount(async () => {
         void sources.loadAdded()
-        void sources.loadLabels()
         // A hidden tab keeps the changes it hears and refreshes once when shown. A dashboard tab that is already
         // open and regains focus (e.g. the reader's "back to dashboard" refocuses it rather than opening a fresh
         // one) also re-reads once, with a cheap indexed query and without re-triggering the cover backfill.
@@ -632,6 +631,8 @@
             .catch(() => {})
         void loadAnnouncements()
         await load()
+        // After the full list, which starts the background's views afresh, so the labels match the rows.
+        void sources.loadLabels()
         // Deep-link from the weeb.ltd site ("Open in StoryHoard"): the bridge opens
         // /app.html?open=<library-id> after adding + resolving the title, so land the
         // user on that title's page. Cleared from the URL so a reload doesn't reopen it.
