@@ -94,6 +94,7 @@
     import { settingsStore } from "../../src/ui/stores/settings.svelte"
     import { sources } from "../../src/ui/stores/sources.svelte"
     import { libraryStore } from "../../src/ui/stores/library.svelte"
+    import { libraryPage } from "../../src/ui/stores/library-page.svelte"
     import { suggestions as suggestionsStore } from "../../src/ui/stores/suggestions.svelte"
     import { keepFocusIn } from "../../src/focus-trap"
     import type { SourceCandidate } from "../../src/title-sources"
@@ -177,94 +178,48 @@
     function persistLibrarySort() {
         void browser.storage.local.set({ librarySort })
     }
-    let categoryFilter = $state("")
     // Reveals the rename/delete tag manager inline in the Library (replaces the old
     // dedicated Tags tab, which was mostly a redundant filtered-library view).
     let manageTags = $state(false)
     let genreFilter = $state("")
-    let sourceFilter = $state("")
     let ratingFilter = $state(0)
     let updatedSinceFilter = $state(0)
     let showFiltersPanel = $state(false)
-    let selectMode = $state(false)
-    let selectedIds = $state<Set<string>>(new Set())
     let bulkCategory = $state("")
-    let bulkMessage = $state("")
     let bulkWorking = $state(false)
-
-    function toggleSelect(id: string) {
-        const next = new Set(selectedIds)
-        if (next.has(id)) next.delete(id)
-        else next.add(id)
-        selectedIds = next
-        disarmBulkRemove()
-    }
-
-    function clearSelection() {
-        selectedIds = new Set()
-        selectMode = false
-        bulkMessage = ""
-        disarmBulkRemove()
-    }
 
     // Select (or, if they're all already selected, deselect) every title on the current
     // page - the rows actually rendered (pagedLibrary), not the whole filtered set. Bulk
     // actions must never reach a title the user can't see, so a selection can only ever
     // contain rendered rows; use "Load more" to bring more into range, then select again.
     function toggleSelectAllVisible() {
-        const allSelected = pagedLibrary.length > 0 && pagedLibrary.every(m => selectedIds.has(m.id))
-        const next = new Set(selectedIds)
+        const allSelected = pagedLibrary.length > 0 && pagedLibrary.every(m => libraryPage.selectedIds.has(m.id))
+        const next = new Set(libraryPage.selectedIds)
         for (const m of pagedLibrary) {
             if (allSelected) next.delete(m.id)
             else next.add(m.id)
         }
-        selectedIds = next
-        disarmBulkRemove()
+        libraryPage.selectedIds = next
+        libraryPage.disarmBulkRemove()
     }
-
-    // Remove is irreversible and acts on a whole selection, so it takes two clicks: the
-    // first arms it (showing exactly how many titles are about to go), the second runs
-    // it. Arming lapses on a timer, on Cancel, and whenever the selection or the visible
-    // set changes underneath it - so a count the user read can never be the count that
-    // actually gets deleted.
-    let bulkRemoveArmed = $state(false)
-    let bulkRemoveArmTimer: ReturnType<typeof setTimeout> | undefined
-    // The exact id set the confirm was armed against. The second click only deletes if
-    // the current on-screen selection still equals this - so ANY change between arm and
-    // confirm (a filter change, a partial-failure re-selection from another bulk action,
-    // a background refresh) forces a fresh arm instead of deleting a set the user never
-    // confirmed. This content check is the authoritative guard; the explicit disarm calls
-    // elsewhere are just for immediate visual feedback.
-    let bulkRemoveArmedKey = ""
-    const BULK_REMOVE_ARM_MS = 5000
 
     function selectionKey(ids: string[]): string {
         return [...ids].sort().join("\n")
     }
 
-    function disarmBulkRemove() {
-        bulkRemoveArmed = false
-        bulkRemoveArmedKey = ""
-        if (bulkRemoveArmTimer) clearTimeout(bulkRemoveArmTimer)
-        bulkRemoveArmTimer = undefined
-    }
-
     function requestBulkRemove() {
         if (bulkWorking) return
         const current = selectedVisibleIds()
-        if (!bulkRemoveArmed || selectionKey(current) !== bulkRemoveArmedKey) {
+        if (!libraryPage.isArmedFor(selectionKey(current))) {
             // First click, or the selection changed under an existing arm: (re-)arm.
             if (current.length === 0) {
-                disarmBulkRemove()
+                libraryPage.disarmBulkRemove()
                 return
             }
-            bulkRemoveArmed = true
-            bulkRemoveArmedKey = selectionKey(current)
-            if (bulkRemoveArmTimer) clearTimeout(bulkRemoveArmTimer)
-            bulkRemoveArmTimer = setTimeout(disarmBulkRemove, BULK_REMOVE_ARM_MS)
+            libraryPage.armBulkRemove(selectionKey(current))
             return
         }
-        disarmBulkRemove()
+        libraryPage.disarmBulkRemove()
         void bulkRemove()
     }
 
@@ -275,7 +230,7 @@
     function selectedVisibleIds(): string[] {
         return [
             ...pruneSelectionToVisible(
-                selectedIds,
+                libraryPage.selectedIds,
                 pagedLibrary.map(m => m.id)
             )
         ]
@@ -288,7 +243,7 @@
     // user can see what didn't go through and retry just those.
     async function bulkRemove() {
         const ids = selectedVisibleIds()
-        bulkMessage = ""
+        libraryPage.bulkMessage = ""
         bulkWorking = true
         let succeeded: string[] = []
         let failed: string[] = []
@@ -302,10 +257,10 @@
         const removedIds = new Set(succeeded)
         libraryStore.rows = libraryStore.rows.filter(m => !removedIds.has(m.id))
         if (failed.length > 0) {
-            selectedIds = new Set([...selectedIds].filter(id => !removedIds.has(id)))
-            bulkMessage = `Removed ${removedIds.size} of ${ids.length}. ${failed.length} failed - still selected, try again.`
+            libraryPage.selectedIds = new Set([...libraryPage.selectedIds].filter(id => !removedIds.has(id)))
+            libraryPage.bulkMessage = `Removed ${removedIds.size} of ${ids.length}. ${failed.length} failed - still selected, try again.`
         } else {
-            clearSelection()
+            libraryPage.clearSelection()
         }
     }
 
@@ -316,7 +271,7 @@
             .filter(Boolean)
         if (tags.length === 0 || bulkWorking) return
         const ids = selectedVisibleIds()
-        bulkMessage = ""
+        libraryPage.bulkMessage = ""
         // Hold bulkWorking like bulkRemove/bulkManual so a concurrent Remove can't run
         // against the same selection while this loop is mid-flight, and use runSettled so
         // one failing id neither throws out of the loop (aborting the rest) nor claims the
@@ -343,11 +298,11 @@
             done.has(x.id) ? applyCategories(x, x.id, pending.get(x.id)!) : x
         )
         if (failed.length > 0) {
-            selectedIds = new Set([...selectedIds].filter(id => !done.has(id)))
-            bulkMessage = `Tagged ${done.size} of ${ids.length}. ${failed.length} failed - still selected, try again.`
+            libraryPage.selectedIds = new Set([...libraryPage.selectedIds].filter(id => !done.has(id)))
+            libraryPage.bulkMessage = `Tagged ${done.size} of ${ids.length}. ${failed.length} failed - still selected, try again.`
         } else {
             bulkCategory = ""
-            clearSelection()
+            libraryPage.clearSelection()
         }
     }
 
@@ -357,7 +312,7 @@
     // manga is manual (or not) when the write never landed.
     async function bulkManual(on: boolean) {
         const ids = selectedVisibleIds()
-        bulkMessage = ""
+        libraryPage.bulkMessage = ""
         bulkWorking = true
         let succeeded: string[] = []
         let failed: string[] = []
@@ -371,10 +326,10 @@
         const updatedIds = new Set(succeeded)
         libraryStore.rows = libraryStore.rows.map(m => (updatedIds.has(m.id) ? { ...m, manualTracking: on } : m))
         if (failed.length > 0) {
-            selectedIds = new Set([...selectedIds].filter(id => !updatedIds.has(id)))
-            bulkMessage = `Updated ${updatedIds.size} of ${ids.length}. ${failed.length} failed - still selected, try again.`
+            libraryPage.selectedIds = new Set([...libraryPage.selectedIds].filter(id => !updatedIds.has(id)))
+            libraryPage.bulkMessage = `Updated ${updatedIds.size} of ${ids.length}. ${failed.length} failed - still selected, try again.`
         } else {
-            clearSelection()
+            libraryPage.clearSelection()
         }
     }
 
@@ -386,7 +341,7 @@
         const ids = selectedVisibleIds()
         const byId = new Map(libraryStore.rows.map(m => [m.id, m]))
         const actionable = ids.filter(id => byId.get(id)?.latestChapterNumber !== undefined)
-        bulkMessage = ""
+        libraryPage.bulkMessage = ""
         bulkWorking = true
         let succeeded: string[] = []
         let failed: string[] = []
@@ -413,10 +368,10 @@
             }
         })
         if (failed.length > 0) {
-            selectedIds = new Set([...selectedIds].filter(id => !done.has(id)))
-            bulkMessage = `Marked ${done.size} caught up. ${failed.length} failed - still selected, try again.`
+            libraryPage.selectedIds = new Set([...libraryPage.selectedIds].filter(id => !done.has(id)))
+            libraryPage.bulkMessage = `Marked ${done.size} caught up. ${failed.length} failed - still selected, try again.`
         } else {
-            clearSelection()
+            libraryPage.clearSelection()
         }
     }
 
@@ -424,7 +379,7 @@
     // select equivalent of the detail modal's status buttons.
     async function bulkStatus(kind: "on-hold" | "planning" | "dropped" | "clear") {
         const ids = selectedVisibleIds()
-        bulkMessage = ""
+        libraryPage.bulkMessage = ""
         bulkWorking = true
         let succeeded: string[] = []
         let failed: string[] = []
@@ -453,10 +408,10 @@
             return { ...m, readingStatus: kind }
         })
         if (failed.length > 0) {
-            selectedIds = new Set([...selectedIds].filter(id => !done.has(id)))
-            bulkMessage = `Updated ${done.size}. ${failed.length} failed - still selected, try again.`
+            libraryPage.selectedIds = new Set([...libraryPage.selectedIds].filter(id => !done.has(id)))
+            libraryPage.bulkMessage = `Updated ${done.size}. ${failed.length} failed - still selected, try again.`
         } else {
-            clearSelection()
+            libraryPage.clearSelection()
         }
     }
 
@@ -571,7 +526,7 @@
             // sitting there for a beat and made Merge feel like it did nothing).
             const gone = new Set(loserIds)
             libraryStore.rows = libraryStore.rows.filter(m => !gone.has(m.id))
-            clearSelection()
+            libraryPage.clearSelection()
         } catch (error) {
             suggestionsStore.showToast(`Merge failed: ${error instanceof Error ? error.message : String(error)}`)
         } finally {
@@ -1187,7 +1142,7 @@
         unsubscribeLive?.()
         componentAlive = false
         if (updateLogCopyTimer) clearTimeout(updateLogCopyTimer)
-        if (bulkRemoveArmTimer) clearTimeout(bulkRemoveArmTimer)
+        libraryPage.disarmBulkRemove()
         // Full revoke-everything sweep so nothing leaks when the tab closes -
         // loadCachedCovers only revokes URLs for ids that drop out of the library
         // between refreshes, not the ones still current when the component unmounts.
@@ -1482,8 +1437,8 @@
     function openSeriesPage(manga: LibraryManga, e?: MouseEvent) {
         // auxclick fires for right-click too - don't hijack the context menu.
         if (e?.button === 2) return
-        if (selectMode) {
-            toggleSelect(manga.id)
+        if (libraryPage.selectMode) {
+            libraryPage.toggleSelect(manga.id)
             return
         }
         openExternal(manga.mangaUrl ?? manga.sourceUrl, e?.button !== 1)
@@ -1517,8 +1472,8 @@
     function read(manga: LibraryManga, event?: MouseEvent) {
         // auxclick fires for right-click too - don't hijack the context menu.
         if (event?.button === 2) return
-        if (selectMode) {
-            toggleSelect(manga.id)
+        if (libraryPage.selectMode) {
+            libraryPage.toggleSelect(manga.id)
             return
         }
         if (event && (event.ctrlKey || event.metaKey || event.button === 1)) {
@@ -1934,7 +1889,7 @@
             }
             // A tag currently used as the active filter no longer matches anything once
             // renamed away - follow the rename so the view doesn't silently go empty.
-            if (categoryFilter === oldTag) categoryFilter = newTag
+            if (libraryPage.categoryFilter === oldTag) libraryPage.categoryFilter = newTag
         } finally {
             tagBusy = false
         }
@@ -1946,13 +1901,13 @@
             // Same reasoning as renameTag - a deleted tag can't stay the active filter,
             // or the library view is stuck on "no titles match" with no way to clear it
             // (the category dropdown itself disappears once no tags remain).
-            if (categoryFilter === tag) categoryFilter = ""
+            if (libraryPage.categoryFilter === tag) libraryPage.categoryFilter = ""
         } finally {
             tagBusy = false
         }
     }
     function filterByTag(tag: string) {
-        categoryFilter = tag
+        libraryPage.categoryFilter = tag
         nav.section = "Library"
     }
 
@@ -1963,21 +1918,21 @@
     }
 
     function matchesFilter(m: LibraryManga): boolean {
-        if (sourceFilter && m.sourceId !== sourceFilter) return false
+        if (libraryPage.sourceFilter && m.sourceId !== libraryPage.sourceFilter) return false
         if (ratingFilter > 0 && (m.rating ?? 0) < ratingFilter) return false
         if (updatedSinceFilter > 0 && m.updatedAt < Date.now() - updatedSinceFilter * 86_400_000) return false
         return matchesStatus(m, libraryFilter)
     }
 
     const advancedFilterCount = $derived(
-        (sourceFilter ? 1 : 0) + (ratingFilter > 0 ? 1 : 0) + (updatedSinceFilter > 0 ? 1 : 0)
+        (libraryPage.sourceFilter ? 1 : 0) + (ratingFilter > 0 ? 1 : 0) + (updatedSinceFilter > 0 ? 1 : 0)
     )
 
     function clearAdvancedFilters() {
-        sourceFilter = ""
+        libraryPage.sourceFilter = ""
         ratingFilter = 0
         updatedSinceFilter = 0
-        categoryFilter = ""
+        libraryPage.categoryFilter = ""
         genreFilter = ""
     }
 
@@ -1986,7 +1941,7 @@
         const filtered = libraryStore.rows.filter(
             m =>
                 m.normalizedTitle.includes(q) &&
-                (!categoryFilter || (m.categories ?? []).includes(categoryFilter)) &&
+                (!libraryPage.categoryFilter || (m.categories ?? []).includes(libraryPage.categoryFilter)) &&
                 (!genreFilter || (m.genres ?? []).includes(genreFilter)) &&
                 matchesFilter(m)
         )
@@ -2025,7 +1980,9 @@
     // "Find better sources" scope: an explicit Select-mode selection when there is one,
     // otherwise the currently visible (filtered) library minus manually-tracked titles.
     const relinkScopeIds = $derived(
-        selectedIds.size > 0 ? [...selectedIds] : visibleLibrary.filter(m => !m.manualTracking).map(m => m.id)
+        libraryPage.selectedIds.size > 0
+            ? [...libraryPage.selectedIds]
+            : visibleLibrary.filter(m => !m.manualTracking).map(m => m.id)
     )
 
     // Library view: grid (covers) or list (rows), with a user-set page size so
@@ -2055,9 +2012,9 @@
         return libraryStore.rows.filter(
             m =>
                 m.normalizedTitle.includes(q) &&
-                (!categoryFilter || (m.categories ?? []).includes(categoryFilter)) &&
+                (!libraryPage.categoryFilter || (m.categories ?? []).includes(libraryPage.categoryFilter)) &&
                 (!genreFilter || (m.genres ?? []).includes(genreFilter)) &&
-                (!sourceFilter || m.sourceId === sourceFilter) &&
+                (!libraryPage.sourceFilter || m.sourceId === libraryPage.sourceFilter) &&
                 (ratingFilter === 0 || (m.rating ?? 0) >= ratingFilter) &&
                 (updatedSinceFilter === 0 || m.updatedAt >= now - updatedSinceFilter * 86_400_000)
         )
@@ -2076,21 +2033,23 @@
     let showAddUrl = $state(false)
     let showAllGenres = $state(false)
     const GENRES_SHOWN = 12
-    const libraryFilterCount = $derived(advancedFilterCount + (categoryFilter ? 1 : 0) + (genreFilter ? 1 : 0))
+    const libraryFilterCount = $derived(
+        advancedFilterCount + (libraryPage.categoryFilter ? 1 : 0) + (genreFilter ? 1 : 0)
+    )
     const libraryTokens = $derived(
         filterTokens({
-            tag: categoryFilter,
+            tag: libraryPage.categoryFilter,
             genre: genreFilter,
-            source: sourceFilter,
-            sourceLabel: sourceFilter ? sourceName(sourceFilter) : "",
+            source: libraryPage.sourceFilter,
+            sourceLabel: libraryPage.sourceFilter ? sourceName(libraryPage.sourceFilter) : "",
             rating: ratingFilter,
             updatedDays: updatedSinceFilter
         })
     )
     function clearFilterToken(key: FilterTokenKey) {
-        if (key === "tag") categoryFilter = ""
+        if (key === "tag") libraryPage.categoryFilter = ""
         else if (key === "genre") genreFilter = ""
-        else if (key === "source") sourceFilter = ""
+        else if (key === "source") libraryPage.sourceFilter = ""
         else if (key === "rating") ratingFilter = 0
         else updatedSinceFilter = 0
     }
@@ -2104,9 +2063,14 @@
         const now = Date.now()
         let n = 0
         for (const m of facetBase) {
-            if (skip !== "tag" && categoryFilter && !(m.categories ?? []).includes(categoryFilter)) continue
+            if (
+                skip !== "tag" &&
+                libraryPage.categoryFilter &&
+                !(m.categories ?? []).includes(libraryPage.categoryFilter)
+            )
+                continue
             if (skip !== "genre" && genreFilter && !(m.genres ?? []).includes(genreFilter)) continue
-            if (skip !== "source" && sourceFilter && m.sourceId !== sourceFilter) continue
+            if (skip !== "source" && libraryPage.sourceFilter && m.sourceId !== libraryPage.sourceFilter) continue
             if (skip !== "rating" && ratingFilter > 0 && (m.rating ?? 0) < ratingFilter) continue
             if (skip !== "updated" && updatedSinceFilter > 0 && m.updatedAt < now - updatedSinceFilter * 86_400_000)
                 continue
@@ -2193,7 +2157,7 @@
         void tick().then(() => list?.querySelectorAll<HTMLElement>('[role="tab"]')[next]?.focus())
     }
     function startSelecting() {
-        selectMode = true
+        libraryPage.selectMode = true
         toolsOpen = false
     }
     // A click anywhere outside an open Library menu or the sheet closes it.
@@ -2222,17 +2186,19 @@
     let libraryPageSize = $state(50)
     let libraryLimit = $state(50)
     const pagedLibrary = $derived(visibleLibrary.slice(0, libraryLimit))
-    const allVisibleSelected = $derived(pagedLibrary.length > 0 && pagedLibrary.every(m => selectedIds.has(m.id)))
+    const allVisibleSelected = $derived(
+        pagedLibrary.length > 0 && pagedLibrary.every(m => libraryPage.selectedIds.has(m.id))
+    )
     $effect(() => {
         // Reset paging whenever the FILTERED VIEW changes. Deliberately depends only on
         // the filter/search/sort inputs - not selectedIds - so selecting a title doesn't
         // collapse a "Load more" back to the first page.
         void query
-        void categoryFilter
+        void libraryPage.categoryFilter
         void genreFilter
         void librarySort
         void libraryFilter
-        void sourceFilter
+        void libraryPage.sourceFilter
         void ratingFilter
         void updatedSinceFilter
         libraryLimit = libraryPageSize
@@ -2246,14 +2212,14 @@
         // fresh array on any unrelated background refresh (a capture/update elsewhere), so
         // disarming unconditionally would silently cancel an active confirm mid-window.
         // pruneSelectionToVisible returns a subset, so a size match means an exact match.
-        if (selectedIds.size > 0) {
+        if (libraryPage.selectedIds.size > 0) {
             const pruned = pruneSelectionToVisible(
-                selectedIds,
+                libraryPage.selectedIds,
                 pagedLibrary.map(m => m.id)
             )
-            if (pruned.size !== selectedIds.size) {
-                selectedIds = pruned
-                disarmBulkRemove()
+            if (pruned.size !== libraryPage.selectedIds.size) {
+                libraryPage.selectedIds = pruned
+                libraryPage.disarmBulkRemove()
             }
         }
     })
@@ -2318,7 +2284,7 @@
         const pick = pool[Math.floor(Math.random() * pool.length)]
         // Surprise Me is a navigation action, not a card click - it should always
         // open the pick, even if select mode happens to be active.
-        if (selectMode) clearSelection()
+        if (libraryPage.selectMode) libraryPage.clearSelection()
         if (pick) read(pick)
     }
 
@@ -2346,7 +2312,7 @@
         else {
             // The palette is a navigation shortcut - jumping to a title should always
             // open it, even if select mode happens to be active in the library view.
-            if (selectMode) clearSelection()
+            if (libraryPage.selectMode) libraryPage.clearSelection()
             read(item.manga)
         }
         paletteOpen = false
@@ -3005,9 +2971,9 @@
                     {#if libraryAccessNote}<span class="update-hint">{libraryAccessNote}</span>{/if}
                 </div>
             {/if}
-            {#if selectMode}
+            {#if libraryPage.selectMode}
                 <div class="lib-ctxbar" role="group" aria-label="Selected titles">
-                    <span class="lib-ctx-n" aria-live="polite">{selectedIds.size} selected</span>
+                    <span class="lib-ctx-n" aria-live="polite">{libraryPage.selectedIds.size} selected</span>
                     <button
                         type="button"
                         class="btn-sm btn-outline"
@@ -3023,12 +2989,12 @@
                     <button
                         type="button"
                         class="btn-sm"
-                        disabled={selectedIds.size === 0 || !bulkCategory.trim() || bulkWorking}
+                        disabled={libraryPage.selectedIds.size === 0 || !bulkCategory.trim() || bulkWorking}
                         onclick={() => void bulkAddCategory()}>Add tags</button>
                     <select
                         class="lib-ctx-select"
                         aria-label="Set status for selected"
-                        disabled={selectedIds.size === 0 || bulkWorking}
+                        disabled={libraryPage.selectedIds.size === 0 || bulkWorking}
                         onchange={e => {
                             const v = e.currentTarget.value
                             e.currentTarget.value = ""
@@ -3043,38 +3009,42 @@
                     <button
                         type="button"
                         class="btn-sm btn-outline"
-                        disabled={selectedIds.size === 0 || bulkWorking}
+                        disabled={libraryPage.selectedIds.size === 0 || bulkWorking}
                         title="Set each selected title's progress to its latest chapter"
                         onclick={() => void bulkCaughtUp()}>{bulkWorking ? "Working…" : "Mark caught up"}</button>
                     <button
                         type="button"
                         class="btn-sm btn-outline"
-                        disabled={selectedIds.size === 0 || bulkWorking}
+                        disabled={libraryPage.selectedIds.size === 0 || bulkWorking}
                         onclick={() => void bulkManual(true)}>{bulkWorking ? "Working…" : "Mark manual"}</button>
                     <button
                         type="button"
                         class="btn-sm btn-outline"
-                        disabled={selectedIds.size === 0 || bulkWorking}
+                        disabled={libraryPage.selectedIds.size === 0 || bulkWorking}
                         onclick={() => void bulkManual(false)}>{bulkWorking ? "Working…" : "Unmark manual"}</button>
                     <button
                         type="button"
                         class="btn-sm lib-ctx-remove confirm-remove-btn"
-                        class:armed={bulkRemoveArmed}
-                        disabled={selectedIds.size === 0 || bulkWorking}
+                        class:armed={libraryPage.bulkRemoveArmed}
+                        disabled={libraryPage.selectedIds.size === 0 || bulkWorking}
                         onclick={requestBulkRemove}
                         >{bulkWorking
                             ? "Working…"
-                            : bulkRemoveArmed
-                              ? `Confirm remove ${selectedIds.size}`
+                            : libraryPage.bulkRemoveArmed
+                              ? `Confirm remove ${libraryPage.selectedIds.size}`
                               : "Remove"}</button>
-                    {#if bulkRemoveArmed && !bulkWorking}
-                        <button type="button" class="btn-sm btn-outline" onclick={disarmBulkRemove}>Cancel</button>
+                    {#if libraryPage.bulkRemoveArmed && !bulkWorking}
+                        <button type="button" class="btn-sm btn-outline" onclick={libraryPage.disarmBulkRemove}
+                            >Cancel</button>
                     {/if}
                     <span class="lib-ctx-gap"></span>
-                    <button type="button" class="btn-sm btn-quiet lib-ctx-done" onclick={clearSelection}>Done</button>
-                    {#if selectedIds.size === 0}<p class="muted lib-ctx-note">Click titles to pick them.</p>{/if}
-                    {#if bulkMessage}<p class="notice lib-ctx-note" role="status" aria-live="polite">
-                            {bulkMessage}
+                    <button type="button" class="btn-sm btn-quiet lib-ctx-done" onclick={libraryPage.clearSelection}
+                        >Done</button>
+                    {#if libraryPage.selectedIds.size === 0}<p class="muted lib-ctx-note">
+                            Click titles to pick them.
+                        </p>{/if}
+                    {#if libraryPage.bulkMessage}<p class="notice lib-ctx-note" role="status" aria-live="polite">
+                            {libraryPage.bulkMessage}
                         </p>{/if}
                 </div>
             {:else}
@@ -3309,9 +3279,11 @@
                                                 <button
                                                     type="button"
                                                     class="chip"
-                                                    class:active={categoryFilter === cat}
-                                                    aria-pressed={categoryFilter === cat}
-                                                    onclick={() => (categoryFilter = categoryFilter === cat ? "" : cat)}
+                                                    class:active={libraryPage.categoryFilter === cat}
+                                                    aria-pressed={libraryPage.categoryFilter === cat}
+                                                    onclick={() =>
+                                                        (libraryPage.categoryFilter =
+                                                            libraryPage.categoryFilter === cat ? "" : cat)}
                                                     >{cat}<span class="chip-count">{tagFacetCounts[cat] ?? 0}</span
                                                     ></button>
                                             {/each}
@@ -3378,16 +3350,18 @@
                                             <button
                                                 type="button"
                                                 class="chip"
-                                                class:active={!sourceFilter}
-                                                aria-pressed={!sourceFilter}
-                                                onclick={() => (sourceFilter = "")}>Any</button>
+                                                class:active={!libraryPage.sourceFilter}
+                                                aria-pressed={!libraryPage.sourceFilter}
+                                                onclick={() => (libraryPage.sourceFilter = "")}>Any</button>
                                             {#each librarySources as sid (sid)}
                                                 <button
                                                     type="button"
                                                     class="chip"
-                                                    class:active={sourceFilter === sid}
-                                                    aria-pressed={sourceFilter === sid}
-                                                    onclick={() => (sourceFilter = sourceFilter === sid ? "" : sid)}
+                                                    class:active={libraryPage.sourceFilter === sid}
+                                                    aria-pressed={libraryPage.sourceFilter === sid}
+                                                    onclick={() =>
+                                                        (libraryPage.sourceFilter =
+                                                            libraryPage.sourceFilter === sid ? "" : sid)}
                                                     >{sourceName(sid)}<span class="chip-count"
                                                         >{sourceFacetCounts[sid] ?? 0}</span
                                                     ></button>
@@ -3502,7 +3476,7 @@
                 </div>
             </div>
             <div class="lib-tokens">
-                {#if selectMode && query.trim()}
+                {#if libraryPage.selectMode && query.trim()}
                     <button
                         type="button"
                         class="lib-token"
@@ -3711,7 +3685,7 @@
             {:else if libraryView === "grid"}
                 <div class="poster-grid">
                     {#each pagedLibrary as manga (manga.id)}
-                        <article class:selected={selectMode && selectedIds.has(manga.id)}>
+                        <article class:selected={libraryPage.selectMode && libraryPage.selectedIds.has(manga.id)}>
                             <div class="poster-wrap">
                                 <button
                                     type="button"
@@ -3762,9 +3736,11 @@
                                             discoverSimilarTo(manga.title)
                                         }}>≈</button>
                                 {/if}
-                                {#if selectMode}
-                                    <span class="select-check" class:on={selectedIds.has(manga.id)} aria-hidden="true"
-                                        >{selectedIds.has(manga.id) ? "✓" : ""}</span>
+                                {#if libraryPage.selectMode}
+                                    <span
+                                        class="select-check"
+                                        class:on={libraryPage.selectedIds.has(manga.id)}
+                                        aria-hidden="true">{libraryPage.selectedIds.has(manga.id) ? "✓" : ""}</span>
                                 {/if}
                             </div>
                             <p class="poster-title">{manga.title}</p>
@@ -3795,12 +3771,14 @@
                 <div class="list-view">
                     {#each pagedLibrary as manga (manga.id)}
                         {@const status = effectiveReadingStatus(manga, { autoPauseDays, now: Date.now() })}
-                        <div class="list-row" class:selected={selectMode && selectedIds.has(manga.id)}>
-                            {#if selectMode}
+                        <div
+                            class="list-row"
+                            class:selected={libraryPage.selectMode && libraryPage.selectedIds.has(manga.id)}>
+                            {#if libraryPage.selectMode}
                                 <span
                                     class="select-check list-select-check"
-                                    class:on={selectedIds.has(manga.id)}
-                                    aria-hidden="true">{selectedIds.has(manga.id) ? "✓" : ""}</span>
+                                    class:on={libraryPage.selectedIds.has(manga.id)}
+                                    aria-hidden="true">{libraryPage.selectedIds.has(manga.id) ? "✓" : ""}</span>
                             {/if}
                             <button
                                 type="button"
@@ -3937,7 +3915,7 @@
                     findOn={sourcesFindOn}
                     onfindstarted={() => (sourcesFindOn = null)}
                     showLibraryFor={id => {
-                        sourceFilter = id
+                        libraryPage.sourceFilter = id
                         nav.section = "Library"
                     }} />
             {/if}
