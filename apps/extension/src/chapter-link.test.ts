@@ -1,7 +1,8 @@
 import "fake-indexeddb/auto"
 import { beforeEach, describe, expect, it } from "vitest"
 import { MAX_CHAPTER_LINK, isChapterLink } from "./core/chapter-link"
-import { db, exportDatabase, importDatabase, saveProgress, type LibraryManga } from "./database"
+import { db, exportDatabase, importDatabase, type LibraryManga } from "./database"
+import { saveProgress } from "./core/repositories/progress"
 
 // The read chapter's address belongs to the read number. Every write path keeps the pair true: a read stores
 // the chapter's address, and any change of the number that names no address clears the old one.

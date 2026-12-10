@@ -15,13 +15,13 @@ import {
     foldVisitRows,
     isSiteWideUrl,
     removeManga,
-    saveProgress,
     saveResolvedChapter,
     trackExternalChapter,
     updateManga,
     trackTitles,
     type LibraryManga
 } from "../../database"
+import { saveProgress } from "../../core/repositories/progress"
 import { cacheCover } from "../../core/repositories/covers"
 import { recordAnalyticsEvent } from "../../core/repositories/analytics"
 import { diag } from "../../diag-log"

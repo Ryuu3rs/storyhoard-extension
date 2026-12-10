@@ -11,7 +11,6 @@ import {
     db,
     addImportedManga,
     applyCleanupGroup,
-    clearHistory,
     clearLibrary,
     createBackup,
     forgetSyncShadows,
@@ -29,6 +28,7 @@ import {
     updateManga,
     type LibraryManga
 } from "../../database"
+import { clearHistory } from "../../core/repositories/history"
 import { cacheCover, dropCachedCover, dropPlaceholderCover } from "../../core/repositories/covers"
 import { getActivityCalendar, getLocalStats } from "../stats/stats"
 import {

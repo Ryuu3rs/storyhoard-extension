@@ -27,13 +27,13 @@ import {
     removeManga,
     restoreBackup,
     saveLinkedChapters,
-    saveProgress,
     saveReaderResolvedChapter,
     saveResolvedChapter,
     seedDatabase,
     switchMangaSource,
     trackExternalChapter
 } from "./database"
+import { saveProgress } from "./core/repositories/progress"
 import { cacheCover, getCachedCovers } from "./core/repositories/covers"
 import { toggleBookmark } from "./core/repositories/bookmarks"
 import { getAnalyticsSummary, recordAnalyticsEvent } from "./core/repositories/analytics"

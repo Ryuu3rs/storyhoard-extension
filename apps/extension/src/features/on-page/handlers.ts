@@ -7,11 +7,11 @@ import {
     listVersionsByWork,
     listWorkOverrides,
     putChapters,
-    saveProgress,
     saveReaderResolvedChapter,
     trackExternalChapter,
     updateManga
 } from "../../database"
+import { saveProgress } from "../../core/repositories/progress"
 import { recordAnalyticsEvent } from "../../core/repositories/analytics"
 import { chapterNumberInPath } from "../../core/chapter-number"
 import { diag } from "../../diag-log"

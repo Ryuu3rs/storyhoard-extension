@@ -21,10 +21,11 @@ vi.mock("../../core/repositories/logs", () => ({ recordLog: vi.fn(async () => {}
 
 vi.mock("../../core/repositories/covers", () => ({ cacheCover: mocks.cacheCover }))
 
+vi.mock("../../core/repositories/progress", () => ({ saveProgress: mocks.saveProgress }))
+
 vi.mock("../../database", () => ({
     db: { manga: { get: mocks.mangaGet } },
     saveResolvedChapter: mocks.saveResolvedChapter,
-    saveProgress: mocks.saveProgress,
     updateManga: mocks.updateManga,
     trackExternalChapter: mocks.trackExternalChapter,
     findSameSourceTitle: vi.fn(async () => undefined),

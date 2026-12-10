@@ -14,7 +14,8 @@ storageReturnsCopies()
 const fetchMock = vi.fn<typeof fetch>()
 vi.stubGlobal("fetch", fetchMock)
 
-const { db, saveProgress } = await import("../../database")
+const { db } = await import("../../database")
+const { saveProgress } = await import("../../core/repositories/progress")
 const { toSyncItem, startAccountRun, isCurrentAccountRun, commitForAccountRun, changeAccount, StaleAccountSyncError } =
     await import("./account")
 const { runAccountSync, applyRemoteItem, normalizeRemote, parseSyncItem } = await import("./account-handlers")

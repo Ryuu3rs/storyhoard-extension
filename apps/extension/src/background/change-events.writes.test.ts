@@ -8,11 +8,11 @@ import {
     rekeyManga,
     removeManga,
     saveLinkedChapters,
-    saveProgress,
     saveReaderResolvedChapter,
     saveResolvedChapter,
     updateManga
 } from "../database"
+import { saveProgress } from "../core/repositories/progress"
 import { toggleBookmark } from "../core/repositories/bookmarks"
 import type { LibraryManga } from "../database"
 import { _resetProtectedStoreForTests, getProtected } from "../core/protected-store"

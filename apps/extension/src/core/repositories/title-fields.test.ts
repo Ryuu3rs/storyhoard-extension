@@ -31,6 +31,7 @@ vi.stubGlobal("fetch", fetchMock)
 const { _resetProtectedStoreForTests } = await import("../protected-store")
 const database = await import("../../database")
 const { db } = database
+const progress = await import("./progress")
 const { toSyncItem } = await import("../../features/account-sync/account")
 const { buildPatch, latestRuleSide, mergePulled } = await import("../../features/account-sync/sync-merge")
 const { applyRemoteItem } = await import("../../features/account-sync/account-handlers")
@@ -483,7 +484,7 @@ describe("reading a chapter (saveProgress)", () => {
         await db.manga.put(before)
         const read = chapter(ID, "demo", 12)
         await db.chapters.put(read)
-        await database.saveProgress({
+        await progress.saveProgress({
             mangaId: ID,
             chapterId: read.id,
             pageIndex: 0,
@@ -877,7 +878,7 @@ describe("typing a chapter number by hand (library:numbers)", () => {
         const blanked = (await db.manga.get(ID))!
         const special = { ...chapter(ID, "demo", 0), id: `${ID}:chapter:special`, sortKey: Number.POSITIVE_INFINITY }
         await db.chapters.put(special)
-        await database.saveProgress({
+        await progress.saveProgress({
             mangaId: ID,
             chapterId: special.id,
             pageIndex: 0,
@@ -1067,7 +1068,7 @@ describe("this device's chapter ids on a pull (applyRemoteItem)", () => {
                 updatedAt: 2000
             }
             const read = () =>
-                database.saveProgress({
+                progress.saveProgress({
                     mangaId: ID,
                     chapterId: twelve.id,
                     pageIndex: 0,
@@ -1336,7 +1337,7 @@ describe("what the fixes send to the account", () => {
         const before = plain(ID, { readingStatus: "paused", readingStatusUpdatedAt: 1000 })
         await db.manga.put(before)
         await db.chapters.put(chapter(ID, "demo", 4))
-        await database.saveProgress({
+        await progress.saveProgress({
             mangaId: ID,
             chapterId: `${ID}:chapter:4`,
             pageIndex: 0,

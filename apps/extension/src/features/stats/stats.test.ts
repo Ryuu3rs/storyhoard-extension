@@ -1,7 +1,8 @@
 import "fake-indexeddb/auto"
 import { beforeEach, describe, expect, it, onTestFinished, vi } from "vitest"
 import { invalidateAllViews } from "../../core/views/keyed-view"
-import { db, saveProgress, updateManga, type LibraryManga } from "../../database"
+import { db, updateManga, type LibraryManga } from "../../database"
+import { saveProgress } from "../../core/repositories/progress"
 import { getActivityCalendar, getLocalStats } from "./stats"
 import { recordChanges } from "../../test-support/change-recorder"
 

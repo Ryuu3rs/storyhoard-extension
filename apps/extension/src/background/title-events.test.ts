@@ -32,7 +32,6 @@ import {
     replaceArchProfileRecipe,
     restoreBackup,
     saveLinkedChapters,
-    saveProgress,
     saveReaderResolvedChapter,
     saveResolvedChapter,
     seedDatabase,
@@ -41,6 +40,7 @@ import {
     updateManga,
     type LibraryManga
 } from "../database"
+import { saveProgress } from "../core/repositories/progress"
 import { dropPlaceholderCover } from "../core/repositories/covers"
 import { recordObservedChapters } from "../features/on-page/observed-chapter-list"
 import { wakesLibrary } from "../ui/page-refresh"

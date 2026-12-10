@@ -6,11 +6,11 @@ import {
     exportDatabase,
     importDatabase,
     applyUpdateCheckResult,
-    saveProgress,
     fixupDanglingChapterIds,
     mergeMangaRecords,
     type LibraryManga
 } from "./database"
+import { saveProgress } from "./core/repositories/progress"
 
 function manga(o: Partial<LibraryManga> = {}): LibraryManga {
     const base: MangaRecord = {
