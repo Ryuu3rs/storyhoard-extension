@@ -1,5 +1,6 @@
 import "fake-indexeddb/auto"
 import { fakeBrowser } from "wxt/testing"
+import { storageReturnsCopies } from "../test-support/fake-storage"
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest"
 import type { ChapterRecord, MangaRecord } from "@amr/contracts"
 import type { LibraryManga } from "../database"
@@ -21,6 +22,7 @@ vi.mock("../background/covers", async importOriginal => ({
 vi.mock("../background/chapter-cache", () => ({ scheduleChapterListRefresh: vi.fn() }))
 
 vi.stubGlobal("browser", fakeBrowser)
+storageReturnsCopies()
 const fetchMock = vi.fn<typeof fetch>()
 vi.stubGlobal("fetch", fetchMock)
 

@@ -1,5 +1,6 @@
 import "fake-indexeddb/auto"
 import { fakeBrowser } from "wxt/testing"
+import { storageReturnsCopies } from "./test-support/fake-storage"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import type { LibraryManga, SyncShadow } from "./database"
 import type { PushResult, SyncItem } from "./account"
@@ -11,6 +12,7 @@ import type { PushResult, SyncItem } from "./account"
 // and its parked removals, loaded into the one test database while that device acts.
 
 vi.stubGlobal("browser", fakeBrowser)
+storageReturnsCopies()
 const fetchMock = vi.fn<typeof fetch>()
 vi.stubGlobal("fetch", fetchMock)
 

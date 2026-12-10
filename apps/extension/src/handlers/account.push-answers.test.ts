@@ -1,10 +1,12 @@
 import "fake-indexeddb/auto"
 import { fakeBrowser } from "wxt/testing"
+import { storageReturnsCopies } from "../test-support/fake-storage"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import type { LibraryManga } from "../database"
 import type { AccountProfile, SyncItem } from "../account"
 
 vi.stubGlobal("browser", fakeBrowser)
+storageReturnsCopies()
 const fetchMock = vi.fn<typeof fetch>()
 vi.stubGlobal("fetch", fetchMock)
 
