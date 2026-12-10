@@ -36,7 +36,7 @@ describe("app stats loading", () => {
     it("requests stats only from the Stats tab, once per stale mark", () => {
         expect(app.match(/type: "stats:get"/g)).toHaveLength(1)
         expect(app).toMatch(
-            /if \(activeSection === "Stats" && statsStale\) \{\s*statsStale = false\s*void sendRuntimeMessage<typeof stats>\(\{ type: "stats:get" \}\)/
+            /if \(nav\.section === "Stats" && statsStale\) \{\s*statsStale = false\s*void sendRuntimeMessage<typeof stats>\(\{ type: "stats:get" \}\)/
         )
     })
 })

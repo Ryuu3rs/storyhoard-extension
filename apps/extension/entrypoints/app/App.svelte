@@ -135,7 +135,8 @@
         saveSidebarCollapsed,
         toggleSidebar
     } from "../../src/sidebar-pref"
-    import { primedStartSection } from "../../src/start-page"
+    import { nav, sections, type Section } from "../../src/ui/stores/nav.svelte"
+    import { settingsStore } from "../../src/ui/stores/settings.svelte"
     import { keepFocusIn } from "../../src/focus-trap"
     import { uniqueBy } from "../../src/unique"
     import { normalizeTitle } from "@amr/normalize"
@@ -160,8 +161,6 @@
         viewerName?: string
     }
 
-    const sections = ["Discover", "Library", "Activity", "Stats", "Sources", "Data", "Settings"] as const
-    let activeSection = $state<(typeof sections)[number]>(primedStartSection())
     let sidebarRemembered = $state(primedSidebarCollapsed())
     let windowWidth = $state(window.innerWidth)
     let sidebarNarrowExpanded = $state(false)
@@ -193,7 +192,7 @@
     let sourcesPage = $state<"sites" | "fix" | "relink">("sites")
     function openSourcesPage(page: "sites" | "fix" | "relink") {
         sourcesPage = page
-        activeSection = "Sources"
+        nav.section = "Sources"
     }
 
     // weeb.ltd companion site. The Community nav entry + footer link only show when the user
@@ -290,7 +289,7 @@
         return { destroy: () => io.disconnect() }
     }
     let library = $state.raw<LibraryManga[]>([])
-    let settings = $state<AppSettings | undefined>()
+    const settings = $derived(settingsStore.value)
     const showCommunityLink = $derived((settings?.showCommunity ?? true) && siteReachable)
     // Local optimistic mirrors of specific settings controls - driven synchronously by
     // user interaction rather than by the settings:update round trip, so the displayed
@@ -1081,7 +1080,7 @@
     // refresh marks it stale and the tab fetches it again when it is next opened.
     let statsStale = $state(false)
     $effect(() => {
-        if (activeSection === "Stats" && statsStale) {
+        if (nav.section === "Stats" && statsStale) {
             statsStale = false
             void sendRuntimeMessage<typeof stats>({ type: "stats:get" }).then(result => {
                 stats = result
@@ -1794,12 +1793,15 @@
         }
     }
 
-    // Open a needs-relink title straight into its detail (where Re-link / Check mirrors live), from
-    // the update-check summary's per-title list.
-    function openRelinkTitle(mangaId: string) {
-        const manga = library.find(m => m.id === mangaId)
-        if (manga) detailManga = manga
-    }
+    // Opens a library title straight into its detail, e.g. a needs-relink title from the update-check
+    // summary's per-title list (where Re-link / Check mirrors live).
+    onMount(() =>
+        nav.handleOpenTitle(mangaId => {
+            const manga = library.find(m => m.id === mangaId)
+            if (manga) detailManga = manga
+        })
+    )
+    onMount(() => settingsStore.listen())
 
     let hasPermission = $state(false)
     let onboardingDismissed = $state(true)
@@ -2089,7 +2091,7 @@
 
     // Auto-refresh history every time the tab is opened.
     $effect(() => {
-        if (activeSection === "Activity" && activityTab === "History") void loadHistory()
+        if (nav.section === "Activity" && activityTab === "History") void loadHistory()
     })
 
     $effect(() => {
@@ -2161,7 +2163,7 @@
             // The toolbar popup's "Find my other titles here", right after a site is added.
             const findOn = params.get("findOn")
             if (findOn) {
-                activeSection = "Sources"
+                nav.section = "Sources"
                 window.history.replaceState(null, "", window.location.pathname)
                 void findTitlesHere(findOn)
             }
@@ -2386,7 +2388,7 @@
         void loadAccountStatus()
     }
     $effect(() => {
-        if (activeSection !== "Data") return
+        if (nav.section !== "Data") return
         untrack(refreshDataState)
         const timer = setInterval(refreshDataState, 60_000)
         return () => clearInterval(timer)
@@ -2440,7 +2442,7 @@
             libScanIds.length > 0
     )
     $effect(() => {
-        if (dataStatusShown && activeSection === "Data") {
+        if (dataStatusShown && nav.section === "Data") {
             void tick().then(() => dataStatusEl?.scrollIntoView({ behavior: "smooth", block: "nearest" }))
         }
     })
@@ -2486,7 +2488,7 @@
     }
     // Jump to the account section in Settings (token paste + link-device + site link live there).
     async function openAccount() {
-        activeSection = "Settings"
+        nav.section = "Settings"
         await tick()
         jumpToSettings("account")
     }
@@ -2785,14 +2787,16 @@
     async function load() {
         loading = true
         try {
-            ;[library, settings] = await Promise.all([
+            const [nextLibrary, nextSettings] = await Promise.all([
                 sendRuntimeMessage<LibraryManga[]>({ type: "library:list" }),
                 sendRuntimeMessage<AppSettings>({ type: "settings:get" })
             ])
-            updateIntervalSelection = settings.updateIntervalMinutes
-            noGapSelection = settings.noGapContinuous
-            autoPauseDays = settings.autoPauseDays ?? 0
-            searchDisabledSourceIds = settings.searchDisabledSourceIds ?? []
+            library = nextLibrary
+            settingsStore.set(nextSettings)
+            updateIntervalSelection = nextSettings.updateIntervalMinutes
+            noGapSelection = nextSettings.noGapContinuous
+            autoPauseDays = nextSettings.autoPauseDays ?? 0
+            searchDisabledSourceIds = nextSettings.searchDisabledSourceIds ?? []
 
             void loadUnresolved()
             statsStale = true
@@ -2846,14 +2850,14 @@
 
         library = nextLibrary
         libraryLoaded = true
-        settings = nextSettings
-        updateIntervalSelection = settings.updateIntervalMinutes
-        noGapSelection = settings.noGapContinuous
-        autoPauseDays = settings.autoPauseDays ?? 0
+        settingsStore.set(nextSettings)
+        updateIntervalSelection = nextSettings.updateIntervalMinutes
+        noGapSelection = nextSettings.noGapContinuous
+        autoPauseDays = nextSettings.autoPauseDays ?? 0
         void loadSourceLabels()
         void loadSourcesList()
         void loadAddedSources()
-        searchDisabledSourceIds = settings.searchDisabledSourceIds ?? []
+        searchDisabledSourceIds = nextSettings.searchDisabledSourceIds ?? []
         statsStale = true
         void sendRuntimeMessage<typeof updateStatus>({ type: "updates:get" }).then(result => {
             updateStatus = result
@@ -3263,22 +3267,13 @@
     }
 
     async function changeAutoAdd(enabled: boolean) {
-        try {
-            settings = await sendRuntimeMessage<AppSettings>({
-                type: "settings:update",
-                settings: { autoAdd: enabled }
-            })
-        } catch {
-            if (settings) settings = { ...settings }
-        }
+        await updateSetting({ autoAdd: enabled })
     }
 
     async function updateSetting(patch: Partial<AppSettings>) {
         try {
-            settings = await sendRuntimeMessage<AppSettings>({ type: "settings:update", settings: patch })
-        } catch {
-            if (settings) settings = { ...settings }
-        }
+            await settingsStore.update(patch)
+        } catch {}
     }
 
     // On Firefox the browser's data permission decides too, and asking for it has to happen in the click.
@@ -3329,7 +3324,7 @@
     // On the Library page this banner asks for the sites itself, so the general "turn your sites back on"
     // notice steps aside while it shows.
     const libraryAccessShown = $derived(
-        activeSection === "Library" && libraryAccess.origins.length > 0 && !libraryAccessHidden
+        nav.section === "Library" && libraryAccess.origins.length > 0 && !libraryAccessHidden
     )
     const libraryAccessText = $derived(libraryAccessMessage(libraryAccess.sourceIds.length))
     const librarySourceKey = $derived([...new Set(library.map(manga => manga.sourceId))].sort().join("\n"))
@@ -3635,7 +3630,7 @@
                 (meta.needsAttention.length > 0
                     ? ` ${meta.needsAttention.length} titles need a live source - see below.`
                     : "")
-            if (meta.needsAttention.length > 0) activeSection = "Data"
+            if (meta.needsAttention.length > 0) nav.section = "Data"
         } else {
             dataMessage = `Imported ${result.manga} manga and ${result.chapters} chapters.${invalidNote}`
         }
@@ -3880,10 +3875,7 @@
         // Update the local selection synchronously, before the await, so the <select>
         // never appears to reset/go blank while the round trip is in flight.
         updateIntervalSelection = next
-        settings = await sendRuntimeMessage<AppSettings>({
-            type: "settings:update",
-            settings: { updateIntervalMinutes: next }
-        })
+        await settingsStore.update({ updateIntervalMinutes: next })
         updateIntervalSaved = true
         if (updateIntervalSavedTimer) clearTimeout(updateIntervalSavedTimer)
         updateIntervalSavedTimer = setTimeout(() => {
@@ -3893,10 +3885,7 @@
 
     async function changeNoGapContinuous(enabled: boolean) {
         noGapSelection = enabled
-        settings = await sendRuntimeMessage<AppSettings>({
-            type: "settings:update",
-            settings: { noGapContinuous: enabled }
-        })
+        await settingsStore.update({ noGapContinuous: enabled })
         noGapSelectionSaved = true
         if (noGapSelectionSavedTimer) clearTimeout(noGapSelectionSavedTimer)
         noGapSelectionSavedTimer = setTimeout(() => {
@@ -4098,7 +4087,7 @@
     function searchSourcesFor(term: string) {
         const q = term.trim()
         if (!q) return
-        activeSection = "Discover"
+        nav.section = "Discover"
         browseQuery = q
         doSearch()
     }
@@ -4282,7 +4271,7 @@
     }
     function filterByTag(tag: string) {
         categoryFilter = tag
-        activeSection = "Library"
+        nav.section = "Library"
     }
 
     // The status-chip predicate for a given filter value, independent of the active chip and of
@@ -4538,7 +4527,7 @@
         return () => document.removeEventListener("pointerdown", close)
     })
     $effect(() => {
-        if (activeSection !== "Library") {
+        if (nav.section !== "Library") {
             untrack(() => {
                 toolsOpen = false
                 moreStatusOpen = false
@@ -4657,7 +4646,7 @@
 
     // Command palette (Ctrl/Cmd-K): jump to a tab or a library title.
     type PaletteItem =
-        | { kind: "tab"; label: string; section: (typeof sections)[number] }
+        | { kind: "tab"; label: string; section: Section }
         | { kind: "manga"; label: string; manga: LibraryManga }
     let paletteOpen = $state(false)
     let mainNav = $state<HTMLElement>()
@@ -4675,7 +4664,7 @@
         return [...tabs, ...titles]
     })
     function runPalette(item: PaletteItem) {
-        if (item.kind === "tab") activeSection = item.section
+        if (item.kind === "tab") nav.section = item.section
         else {
             // The palette is a navigation shortcut - jumping to a title should always
             // open it, even if select mode happens to be active in the library view.
@@ -4731,7 +4720,7 @@
     let activity = $state<Array<{ date: string; count: number }>>([])
     let activityLoaded = $state(false)
     $effect(() => {
-        if (activeSection === "Stats" && !activityLoaded) {
+        if (nav.section === "Stats" && !activityLoaded) {
             activityLoaded = true
             void sendRuntimeMessage<Array<{ date: string; count: number }>>({ type: "activity:get" })
                 .then(d => (activity = d))
@@ -4760,7 +4749,7 @@
     let analyticsSummary = $state<AnalyticsSummary | null>(null)
     let analyticsLoaded = $state(false)
     $effect(() => {
-        if (activeSection === "Stats" && !analyticsLoaded) {
+        if (nav.section === "Stats" && !analyticsLoaded) {
             analyticsLoaded = true
             void sendRuntimeMessage<AnalyticsSummary>({ type: "analytics:summary" })
                 .then(d => (analyticsSummary = d))
@@ -4810,7 +4799,7 @@
     let consentRequested = $state(false)
     let consentCard = $state<HTMLElement>()
     const showConsentCard = $derived(
-        (activeSection === "Stats" || activeSection === "Settings") &&
+        (nav.section === "Stats" || nav.section === "Settings") &&
             communityProfile !== null &&
             (consentRequested ||
                 (communityConfigured &&
@@ -4820,7 +4809,7 @@
                     communityProfile.consentVersion < CONSENT_VERSION))
     )
     $effect(() => {
-        if ((activeSection === "Stats" || activeSection === "Settings") && !communityLoaded) {
+        if ((nav.section === "Stats" || nav.section === "Settings") && !communityLoaded) {
             communityLoaded = true
             void sendRuntimeMessage<CommunityProfile>({ type: "community:status" })
                 .then(p => (communityProfile = p))
@@ -5149,7 +5138,7 @@
         // One load attempt per visit to the tab: the flag guards against re-firing while
         // we stay on the tab, and resets when we leave, so a failed first load retries on
         // the next visit (and a success revalidates cheaply via the cached handler).
-        if (activeSection === "Discover") {
+        if (nav.section === "Discover") {
             if (!suggestionsRequestedForVisit) {
                 suggestionsRequestedForVisit = true
                 void loadSuggestions(false)
@@ -5168,7 +5157,7 @@
     let seriesRequestedForVisit = $state(false)
     let seriesPopOpen = $state(false)
     $effect(() => {
-        if (activeSection === "Library") {
+        if (nav.section === "Library") {
             if (!seriesRequestedForVisit) {
                 seriesRequestedForVisit = true
                 void loadNextInSeries()
@@ -5203,7 +5192,7 @@
             .map(t => t.trim())
             .filter(Boolean)
         const uniq = [...new Set(list)]
-        activeSection = "Discover"
+        nav.section = "Discover"
         suggestionSearchQueue = uniq.slice(1)
         browseQuery = uniq[0] ?? title
         doSearch()
@@ -5349,7 +5338,7 @@
     )
     function discoverSimilarTo(title: string) {
         discoverFocus = title
-        activeSection = "Discover"
+        nav.section = "Discover"
         suggestionsShown = SUGGESTIONS_PAGE
         if (!suggestionsRequestedForVisit && suggestions.length === 0) void loadSuggestions(false)
     }
@@ -5534,7 +5523,7 @@
     }
 
     $effect(() => {
-        if (activeSection === "Sources" && !pingedOnce && (sourcesList.length > 0 || orderedSourceInfos.length > 0))
+        if (nav.section === "Sources" && !pingedOnce && (sourcesList.length > 0 || orderedSourceInfos.length > 0))
             untrack(() => void pingSources())
     })
 
@@ -5553,7 +5542,7 @@
     const relinkTitleRows = $derived(relinkCandidates(updateProblems))
     const relinkCount = $derived(Math.max(relinkTitleRows.length, relinkTotal))
     const sourcesProblemCount = $derived(Math.max(fixProblemCount, relinkTotal))
-    const onFixUpdates = $derived(activeSection === "Sources" && sourcesPage === "fix")
+    const onFixUpdates = $derived(nav.section === "Sources" && sourcesPage === "fix")
     const lastCheckLine = $derived(
         updateStatus?.checkedAt
             ? updateStatus.scheduled
@@ -5591,7 +5580,7 @@
     function showSourceTitles(id: string) {
         sourceMenuId = null
         sourceFilter = id
-        activeSection = "Library"
+        nav.section = "Library"
     }
     $effect(() => {
         if (!sourceMenuId) return
@@ -5675,9 +5664,9 @@
             {#each sections as section}
                 <button
                     type="button"
-                    class:active={activeSection === section}
-                    aria-current={activeSection === section ? "page" : undefined}
-                    onclick={() => (activeSection = section)}>
+                    class:active={nav.section === section}
+                    aria-current={nav.section === section ? "page" : undefined}
+                    onclick={() => (nav.section = section)}>
                     <NavIcon name={section} />
                     <span class="rail-label">{section}</span>
                     {#if section === "Sources" && sourcesProblemCount > 0}
@@ -5766,7 +5755,7 @@
         </div>
     </aside>
 
-    <main class:full={activeSection === "Discover" || activeSection === "Settings"}>
+    <main class:full={nav.section === "Discover" || nav.section === "Settings"}>
         {#if !onFixUpdates && siteGateNotice.length > 0}
             {@const waiting = siteGateNotice.reduce((n, row) => n + row.count, 0)}
             <div class="slim-notice" role="status" data-site-gate-notice>
@@ -5815,7 +5804,7 @@
                 <button type="button" class="btn-sm" onclick={() => void allowSyncData()}>Allow</button>
             </div>
         {/if}
-        <UsageNotice onsettings={next => (settings = next)} onsettled={shown => (usageNoticeShown = shown)} />
+        <UsageNotice onsettings={next => settingsStore.set(next)} onsettled={shown => (usageNoticeShown = shown)} />
         {#if showConsentCard}
             <div class="consent-card" role="region" aria-label="Community features" bind:this={consentCard}>
                 <div class="consent-body">
@@ -5988,7 +5977,7 @@
                 {@render sugActions(s)}
             </article>
         {/snippet}
-        {#if activeSection === "Discover"}
+        {#if nav.section === "Discover"}
             {#if !hasPermission && !onboardingDismissed}
                 <div class="onboarding">
                     <h2>Welcome to StoryHoard</h2>
@@ -6637,13 +6626,13 @@
                                         {suggestionsLoading ? "Refreshing…" : "Refresh"}
                                     </button>
                                 {/if}
-                                <button type="button" class="btn-sm" onclick={() => (activeSection = "Data")}>
+                                <button type="button" class="btn-sm" onclick={() => (nav.section = "Data")}>
                                     Import a backup (JSON)
                                 </button>
-                                <button type="button" class="btn-sm" onclick={() => (activeSection = "Data")}>
+                                <button type="button" class="btn-sm" onclick={() => (nav.section = "Data")}>
                                     Connect an AniList list
                                 </button>
-                                <button type="button" class="btn-sm" onclick={() => (activeSection = "Sources")}>
+                                <button type="button" class="btn-sm" onclick={() => (nav.section = "Sources")}>
                                     Browse sources
                                 </button>
                             </div>
@@ -6843,7 +6832,7 @@
                     </p>
                 {/if}
             {/if}
-        {:else if activeSection === "Library"}
+        {:else if nav.section === "Library"}
             {#if libraryAccessShown}
                 <div class="update-banner" role="status" data-library-site-access>
                     <span>{libraryAccessText}</span>
@@ -7082,7 +7071,7 @@
                                     disabled={relinkScopeIds.length === 0}
                                     onclick={() => {
                                         libScanIds = relinkScopeIds
-                                        activeSection = "Data"
+                                        nav.section = "Data"
                                         toolsOpen = false
                                     }}>
                                     Find better sources ({relinkScopeIds.length})
@@ -7743,7 +7732,7 @@
                     </button>
                 </div>
             {/if}
-        {:else if activeSection === "Activity"}
+        {:else if nav.section === "Activity"}
             <div class="activity-tabs">
                 <button type="button" class:active={activityTab === "Updates"} onclick={() => (activityTab = "Updates")}
                     >Reading</button>
@@ -7811,7 +7800,7 @@
                                         type="button"
                                         class="continue-cover"
                                         aria-label="Open {manga.title}"
-                                        onclick={() => openRelinkTitle(manga.id)}>
+                                        onclick={() => nav.openTitle(manga.id)}>
                                         {#if coverSrcs[manga.id] ?? manga.coverUrl}
                                             <img src={proxiedCoverUrl(coverSrcs[manga.id] ?? manga.coverUrl)} alt="" />
                                         {:else}
@@ -8000,7 +7989,7 @@
                     </div>
                 {/if}
             {/if}
-        {:else if activeSection === "Stats"}
+        {:else if nav.section === "Stats"}
             <div class="stat-row">
                 <div class="stat-box"><strong>{stats?.completedChapters ?? 0}</strong><span>Completed</span></div>
                 <div class="stat-box"><strong>{stats?.mangaCount ?? 0}</strong><span>Saved</span></div>
@@ -8288,11 +8277,11 @@
             {:else if !communityProfile?.userId}
                 <p class="shelf-label" style="margin-top:36px">Community</p>
                 <p class="muted">
-                    Set a community username in <button class="link-btn" onclick={() => (activeSection = "Settings")}
+                    Set a community username in <button class="link-btn" onclick={() => (nav.section = "Settings")}
                         >Settings</button> to join the leaderboard.
                 </p>
             {/if}
-        {:else if activeSection === "Sources"}
+        {:else if nav.section === "Sources"}
             <div class="settings-shell sources-shell">
                 <aside class="settings-rail">
                     <nav aria-label="Sources pages">
@@ -8335,7 +8324,7 @@
                                     {sourceName}
                                     {siteSessions}
                                     onSetSiteSession={(origin, enabled) => void setSiteSession(origin, enabled)}
-                                    onOpenTitle={openRelinkTitle}
+                                    onOpenTitle={id => nav.openTitle(id)}
                                     onCopyLog={() => void copyUpdateFailureLog()}
                                     copyLabel={updateLogCopyState === "ok"
                                         ? "Copied ✓"
@@ -8387,8 +8376,7 @@
                                             <button
                                                 type="button"
                                                 class="fixit-title"
-                                                onclick={() => openRelinkTitle(row.mangaId)}
-                                                >{name || "Untitled"}</button>
+                                                onclick={() => nav.openTitle(row.mangaId)}>{name || "Untitled"}</button>
                                             <span class="muted"
                                                 >{row.sourceId
                                                     ? `${sourceName(row.sourceId)} · `
@@ -8397,7 +8385,7 @@
                                                 type="button"
                                                 class="btn-sm btn-outline"
                                                 aria-label="Relink {name || 'this title'}"
-                                                onclick={() => openRelinkTitle(row.mangaId)}>Relink</button>
+                                                onclick={() => nav.openTitle(row.mangaId)}>Relink</button>
                                         </div>
                                     {/each}
                                 </div>
@@ -8457,7 +8445,7 @@
                             </div>
                             <p class="muted sources-schedule">
                                 {scheduleSummary}
-                                <button type="button" class="link-btn" onclick={() => (activeSection = "Settings")}
+                                <button type="button" class="link-btn" onclick={() => (nav.section = "Settings")}
                                     >Change</button>
                             </p>
                             {#if showAddSiteHelp}
@@ -8473,7 +8461,7 @@
                                         <button
                                             type="button"
                                             class="link-btn"
-                                            onclick={() => (activeSection = "Settings")}>
+                                            onclick={() => (nav.section = "Settings")}>
                                             Open Settings
                                         </button>
                                     </p>
@@ -8853,7 +8841,7 @@
                     {/if}
                 </div>
             </div>
-        {:else if activeSection === "Data"}
+        {:else if nav.section === "Data"}
             <h1>Data</h1>
             <section class="dc-band" aria-label="Library safety">
                 <div class="dc-verdict">
