@@ -1,5 +1,5 @@
 <script lang="ts">
-    import type { LibraryManga } from "../../src/database"
+    import type { LibraryManga } from "../../src/ui/row-types"
     import { AMR_KOFI_URL } from "../../src/support"
     import { isStillSample } from "../../src/core/sample-rows"
     import { selfUpdateAllowed } from "../../src/self-update"

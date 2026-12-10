@@ -10,7 +10,8 @@
         type FollowAllIntent
     } from "../../src/follow-all-offer"
     import { SITE_GRANT_INTENT_KEY, type SiteGrantIntent } from "../../src/site-grant-intent"
-    import { getCachedCovers, type LibraryManga } from "../../src/database"
+    import { getCachedCovers } from "../../src/database"
+    import type { LibraryManga } from "../../src/ui/row-types"
     import { hasNewerChapters, neverRead } from "../../src/reading-status"
     import { rowSubtitle } from "../../src/popup-row"
     import { libraryCoverMode, proxiedCoverUrl } from "../../src/cover-crossorigin"

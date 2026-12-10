@@ -1,5 +1,5 @@
 <script lang="ts">
-    import type { LibraryManga } from "../../src/database"
+    import type { LibraryManga } from "../../src/ui/row-types"
     import type { ResolveResult } from "../../src/source-resolver"
     import { sendRuntimeMessage } from "../../src/runtime"
     import { sources } from "../../src/ui/stores/sources.svelte"

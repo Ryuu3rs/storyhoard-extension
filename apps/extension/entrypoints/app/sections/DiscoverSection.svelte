@@ -1,6 +1,6 @@
 <script module lang="ts">
     import { tick, type Snippet } from "svelte"
-    import type { LibraryManga } from "../../../src/database"
+    import type { LibraryManga } from "../../../src/ui/row-types"
     import { sendRuntimeMessage } from "../../../src/runtime"
     import { sourceOrigins } from "../../../src/permissions"
     import { groupSearchResultsIntoWorks } from "../../../src/search-grouping"
