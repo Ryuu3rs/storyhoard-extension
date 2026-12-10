@@ -866,3 +866,35 @@ describe("typing a chapter number by hand (library:numbers)", () => {
         }).toEqual({ blankedNumber: null, blankedUrl: null, afterId: special.id, afterUrl: null })
     })
 })
+
+describe("typing a latest chapter number by hand (library:numbers)", () => {
+    const ID = `demo:manga:${SLUG}`
+    const numbers = (latestChapterNumber: number | null) =>
+        libraryHandlers["library:numbers"]!({ type: "library:numbers", mangaId: ID, latestChapterNumber } as never, ctx)
+
+    it("a typed latest number takes its chapter id with it", async () => {
+        await db.manga.put(plain(ID, { latestChapterNumber: 20, latestChapterId: `${ID}:chapter:20` }))
+        await db.chapters.bulkPut([chapter(ID, "demo", 20), chapter(ID, "demo", 25)])
+        await numbers(25)
+        expect(await db.manga.get(ID)).toMatchObject({ latestChapterNumber: 25, latestChapterId: `${ID}:chapter:25` })
+    })
+
+    it("a typed latest number with no chapter of that number drops the old id and stamps a lowering", async () => {
+        await db.manga.put(plain(ID, { latestChapterNumber: 20, latestChapterId: `${ID}:chapter:20` }))
+        await db.chapters.put(chapter(ID, "demo", 20))
+        await numbers(18)
+        const after = (await db.manga.get(ID))!
+        expect(after.latestChapterNumber).toBe(18)
+        expect(after.latestChapterId).toBeUndefined()
+        expect(after.latestResetAt).toBeTypeOf("number")
+    })
+
+    it("blanking the latest number drops its chapter id too", async () => {
+        await db.manga.put(plain(ID, { latestChapterNumber: 20, latestChapterId: `${ID}:chapter:20` }))
+        await numbers(null)
+        const after = (await db.manga.get(ID))!
+        expect(after.latestChapterNumber).toBeUndefined()
+        expect(after.latestChapterId).toBeUndefined()
+        expect(after.latestResetAt).toBeTypeOf("number")
+    })
+})
