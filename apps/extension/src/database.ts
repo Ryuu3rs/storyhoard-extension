@@ -943,6 +943,10 @@ export async function forgetSyncShadow(clientId: string): Promise<void> {
     await db.syncShadow.delete(clientId)
 }
 
+export async function forgetSyncShadows(clientIds: readonly string[]): Promise<void> {
+    await db.syncShadow.bulkDelete([...clientIds])
+}
+
 export async function clearSyncShadows(): Promise<void> {
     await db.syncShadow.clear()
 }

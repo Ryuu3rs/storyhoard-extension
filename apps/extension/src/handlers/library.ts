@@ -2,7 +2,7 @@ import type { ChapterRecord, MangaRecord, SourceLinkRecord } from "@amr/contract
 import { SourceError, UNNUMBERED_SORT_KEY, latestNumberedChapter } from "@amr/source-sdk"
 import { sourceRegistry } from "@amr/sources"
 import { normalizeTitle } from "@amr/normalize"
-import { SITE_BASE, recordTombstone } from "../account"
+import { SITE_BASE, recordTombstone, recordTombstones } from "../account"
 import { findWeebCover } from "../catalog-search"
 import { sanitizePageText, sanitizeTextList } from "../page-text"
 import { backfillMangaGenres } from "./updates-sources"
@@ -16,6 +16,7 @@ import {
     createBackup,
     dropCachedCover,
     dropPlaceholderCover,
+    forgetSyncShadows,
     getActivityCalendar,
     getLocalStats,
     humanizeSlug,
@@ -66,6 +67,14 @@ const COVER_BACKFILL_BATCH = 20
 // doesn't loop forever. Cleared when a full backfill pass completes (remaining
 // hits 0).
 const coverBackfillAttempted = new Set<string>()
+
+// Titles gone from the library here go from the account too, or a full pull brings them back. `replacedBy`
+// names the title they were folded into, which must reach the account first.
+async function removedFromAccount(ids: readonly string[], replacedBy?: string): Promise<void> {
+    if (ids.length === 0) return
+    await recordTombstones(ids, replacedBy)
+    await forgetSyncShadows(ids)
+}
 
 // --- library:cleanup:scan / library:cleanup:apply -------------------------------
 //
@@ -731,7 +740,11 @@ export const libraryHandlers: HandlerMap = {
         // and the duplicate grouping can union two DISTINCT series that share a title. Snapshot
         // first (like library:clear / cleanup:apply) so a wrong merge is recoverable from Data.
         await createBackup("pre-merge")
-        return mergeMangaRecords(request.primaryId, request.loserIds)
+        const losers = request.loserIds.filter(id => id !== request.primaryId)
+        const present = (await db.manga.bulkGet(losers)).flatMap(row => (row ? [row.id] : []))
+        const merged = await mergeMangaRecords(request.primaryId, request.loserIds)
+        await removedFromAccount(present, request.primaryId)
+        return merged
     },
 
     // Read-only: no db.manga/db.chapters/etc writes, only reads plus network GETs for
@@ -1053,19 +1066,18 @@ export const libraryHandlers: HandlerMap = {
                                 },
                                 chapters: canonicalChapters
                             })
-                            let mergedCount = 0
                             if (liveLoserIds.length > 0) {
                                 await applyCleanupGroup(group.canonicalId, liveLoserIds, canonicalChapters)
-                                mergedCount = liveLoserIds.length
                             }
-                            return { mergedCount, existedBefore: canonicalExists }
+                            return { mergedIds: liveLoserIds, existedBefore: canonicalExists }
                         }
                     )
                     if (applied === null) {
                         skippedStale += 1
                         continue
                     }
-                    merged += applied.mergedCount
+                    await removedFromAccount(applied.mergedIds, group.canonicalId)
+                    merged += applied.mergedIds.length
                     groupsApplied += 1
                     if (applied.existedBefore) enriched += 1
 
@@ -1226,6 +1238,7 @@ export const libraryHandlers: HandlerMap = {
             updatedAt: now
         }
         await relinkMangaWithChapter(request.mangaId, next, newSourceLink, resolved.chapter)
+        if (newId !== request.mangaId) await removedFromAccount([request.mangaId], newId)
         // Fire-and-forget: populate the chapter list for the new source
         const relinkSource = findSource(new URL(request.url))
         scheduleChapterListRefresh(relinkSource, resolved.manga.sourceMangaId, resolved.manga.url, newId)

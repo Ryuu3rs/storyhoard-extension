@@ -168,7 +168,16 @@ function withTombstoneLock<T>(fn: () => Promise<T>): Promise<T> {
 
 // `replacedBy` names the row that took over when a title moved address: its old row must not be
 // deleted from the account until the server has taken the new one.
-export async function recordTombstone(mangaId: string, replacedBy?: string, at = Date.now()): Promise<void> {
+export function recordTombstone(mangaId: string, replacedBy?: string, at = Date.now()): Promise<void> {
+    return recordTombstones([mangaId], replacedBy, at)
+}
+
+export async function recordTombstones(
+    mangaIds: readonly string[],
+    replacedBy?: string,
+    at = Date.now()
+): Promise<void> {
+    if (mangaIds.length === 0) return
     const profile = await getAccountProfile()
     if (!profile.token) {
         const stored = await browser.storage.local.get(LAST_ACCOUNT_KEY)
@@ -176,10 +185,12 @@ export async function recordTombstone(mangaId: string, replacedBy?: string, at =
     }
     await withTombstoneLock(async () => {
         const list = await getTombstones()
-        list[mangaId] = at
         const moves = await getTombstoneMoves()
-        if (replacedBy) moves[mangaId] = replacedBy
-        else delete moves[mangaId]
+        for (const mangaId of mangaIds) {
+            list[mangaId] = at
+            if (replacedBy) moves[mangaId] = replacedBy
+            else delete moves[mangaId]
+        }
         await browser.storage.local.set({ [TOMBSTONES_KEY]: list, [TOMBSTONE_MOVES_KEY]: moves })
     })
 }
