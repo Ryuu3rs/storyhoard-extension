@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest"
 import { parseCatalogTitle } from "./catalog-search"
-import { libraryEntryFor, matchNames, resultIsTitle } from "./search-view"
+import { indexLibrary, libraryEntryFor, matchNames, resultIsTitle } from "./search-view"
 import { withoutOwned, type WeebDiscoverRail } from "./weeb-discover"
 
 // In Indic, Thai and Burmese the marks are the vowels, not accents, so they stay in a name key.
@@ -31,7 +31,7 @@ describe("name keys keep the vowels of abugida scripts", () => {
                 }
             ]
         }
-        expect(withoutOwned([rail], [kaala])).toHaveLength(1)
+        expect(withoutOwned([rail], indexLibrary([kaala]))).toHaveLength(1)
     })
 
     it("keeps the voicing mark of kana but still folds accents on Latin and Cyrillic letters", () => {

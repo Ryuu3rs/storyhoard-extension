@@ -95,7 +95,7 @@
     // A site just added that the app can look through for the rest of the library.
     let findOnSourceId = $state<string | null>(null)
     let busy = $state(false)
-    let library = $state<LibraryManga[]>([])
+    let library = $state.raw<LibraryManga[]>([])
     let libraryLoaded = $state(false)
     let opening = $state<string | null>(null)
     // The cached cover blobs the app renders from (read straight out of IndexedDB), falling back to the

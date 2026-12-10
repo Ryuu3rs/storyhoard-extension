@@ -5,7 +5,7 @@
 import { isPublicCoverUrl, publicCoverOrNull } from "./core/cover-url"
 import type { CatalogMediaType, CatalogTitle } from "./catalog-search"
 import { sanitizePageText, sanitizeTextList } from "./page-text"
-import { indexLibrary, ownedEntry } from "./search-view"
+import { ownedEntry, type LibraryIndex } from "./search-view"
 import { isWorkId } from "./work-identity"
 
 export const WEEB_RAILS = ["trending", "seasonal", "staff", "community", "genre"] as const
@@ -354,21 +354,10 @@ export function discoverItemAsTitle(item: WeebDiscoverItem): CatalogTitle {
     }
 }
 
-type OwnedEntry = {
-    title: string
-    anilistId?: number | undefined
-    workId?: string | undefined
-    altTitles?: readonly string[] | undefined
-}
-
 // Drops every item already in the library, by AniList id, Work id or any of its names, the same rule the
-// search page uses for "In library". Rails left empty are dropped too.
-export function withoutOwned<T extends OwnedEntry>(
-    rails: readonly WeebDiscoverRail[],
-    library: readonly T[]
-): WeebDiscoverRail[] {
-    // A title added from Discover keeps its other names, so it matches under any of them.
-    const owned = indexLibrary(library)
+// search page uses for "In library". Rails left empty are dropped too. A title added from Discover keeps
+// its other names, so it matches under any of them.
+export function withoutOwned<T>(rails: readonly WeebDiscoverRail[], owned: LibraryIndex<T>): WeebDiscoverRail[] {
     return rails
         .map(rail => ({
             ...rail,

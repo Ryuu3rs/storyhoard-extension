@@ -22,6 +22,16 @@ export function hasNewerChapters(manga: LibraryManga): boolean {
     return !!(manga.latestChapterId && manga.lastReadChapterId && manga.latestChapterId !== manga.lastReadChapterId)
 }
 
+// Updates-list / "Updated"-chip membership: newer chapters, OR a never-opened title
+// that has any chapter to read. Kept distinct from hasNewerChapters so the badge and
+// the Updates list can disagree on the never-read case exactly as they did before.
+export function hasUpdates(manga: LibraryManga): boolean {
+    return (
+        hasNewerChapters(manga) ||
+        (neverRead(manga) && (manga.latestChapterId !== undefined || manga.latestChapterNumber !== undefined))
+    )
+}
+
 // How many chapters are out past the read one, for a "N new" count. Part chapters (61.3 past 61) count as
 // one, so a title with a newer chapter never reads as up to date.
 export function unreadChapterCount(manga: LibraryManga): number {

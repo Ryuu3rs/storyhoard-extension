@@ -13,7 +13,7 @@ const SEPARATOR = /(?:^\p{M}+|[^\p{L}\p{M}\p{N}]\p{M}*)+/gu
 
 // A name reduced to the letters and digits a site cannot get wrong: "Level-Up" and "Level Up",
 // "Reader's" and "Readers", "Pokémon" and "Pokemon" all compare equal.
-export function nameKey(name: string): string {
+function computeNameKey(name: string): string {
     return (
         normalizeTitle(name)
             .normalize("NFKD")
@@ -26,6 +26,20 @@ export function nameKey(name: string): string {
             .replace(LEADING_NOISE, "")
             .replace(TRAILING_NOISE, "")
     )
+}
+
+// The same names come back on every search, Discover render and library index, so keys are kept; the
+// oldest go first once the map is full.
+const NAME_KEY_LIMIT = 20_000
+const nameKeys = new Map<string, string>()
+
+export function nameKey(name: string): string {
+    const known = nameKeys.get(name)
+    if (known !== undefined) return known
+    const key = computeNameKey(name)
+    if (nameKeys.size >= NAME_KEY_LIMIT) nameKeys.delete(nameKeys.keys().next().value!)
+    nameKeys.set(name, key)
+    return key
 }
 
 // Short names match too much in Latin script ("Re", "86"), but two characters is a whole title in
