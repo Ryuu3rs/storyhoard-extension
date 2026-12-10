@@ -118,12 +118,12 @@
     import { countStatuses, statusFacts, statusMatches } from "../../src/status-filter"
     import { subscribeLiveWhenVisible } from "../../src/live"
     import { isValidUrl, openExternal } from "../../src/open-external"
-    import ActivityHeatmap from "./ActivityHeatmap.svelte"
     import ImportReconcile from "./ImportReconcile.svelte"
     import FindSource from "./FindSource.svelte"
     import FixIt from "./FixIt.svelte"
     import TitleSources from "./TitleSources.svelte"
     import ChangeSourceDialog from "./ChangeSourceDialog.svelte"
+    import type StatsSectionComponent from "./sections/StatsSection.svelte"
     import { stripSlugHash } from "@amr/source-engine"
     import CoverLoader from "./CoverLoader.svelte"
     import UsageNotice from "./UsageNotice.svelte"
@@ -1051,40 +1051,13 @@
     let addUrl = $state("")
     let addMessage = $state("")
     let adding = $state(false)
-    let stats = $state<{
-        mangaCount: number
-        completedChapters: number
-        readingDays: number
-        currentStreak: number
-        longestStreak: number
-        chaptersThisWeek: number
-        chaptersToday: number
-        ratedCount?: number
-        categoriesCount?: number
-        downloadedChapters?: number
-        sourcesUsed?: number
-        completedSeries?: number
-        estimatedMinutes?: number
-        minutesThisWeek?: number
-        achievements: Array<{
-            id: string
-            title: string
-            description: string
-            unlocked: boolean
-            progress: number
-            target: number
-            category?: string
-        }>
-    }>()
-    // stats:get scans the progress and history tables, so it runs only while the Stats tab is open. A load or
-    // refresh marks it stale and the tab fetches it again when it is next opened.
-    let statsStale = $state(false)
+    // The Stats section loads when first opened. A load or refresh bumps statsVersion, which tells it its numbers
+    // are stale; it fetches them again only while it shows.
+    let statsVersion = $state(0)
+    let StatsSection = $state.raw<typeof StatsSectionComponent | null>(null)
     $effect(() => {
-        if (nav.section === "Stats" && statsStale) {
-            statsStale = false
-            void sendRuntimeMessage<typeof stats>({ type: "stats:get" }).then(result => {
-                stats = result
-            })
+        if (nav.section === "Stats" && !StatsSection) {
+            void import("./sections/StatsSection.svelte").then(loaded => (StatsSection = loaded.default))
         }
     })
 
@@ -2799,7 +2772,7 @@
             searchDisabledSourceIds = nextSettings.searchDisabledSourceIds ?? []
 
             void loadUnresolved()
-            statsStale = true
+            statsVersion += 1
             void sendRuntimeMessage<typeof updateStatus>({ type: "updates:get" }).then(result => {
                 updateStatus = result
             })
@@ -2858,7 +2831,7 @@
         void loadSourcesList()
         void loadAddedSources()
         searchDisabledSourceIds = nextSettings.searchDisabledSourceIds ?? []
-        statsStale = true
+        statsVersion += 1
         void sendRuntimeMessage<typeof updateStatus>({ type: "updates:get" }).then(result => {
             updateStatus = result
         })
@@ -4716,47 +4689,6 @@
         if (detailManga && detailManga.id === manga.id) detailManga = applyNote(detailManga, manga.id, note)
     }
 
-    // Reading-activity heatmap (Stats tab).
-    let activity = $state<Array<{ date: string; count: number }>>([])
-    let activityLoaded = $state(false)
-    $effect(() => {
-        if (nav.section === "Stats" && !activityLoaded) {
-            activityLoaded = true
-            void sendRuntimeMessage<Array<{ date: string; count: number }>>({ type: "activity:get" })
-                .then(d => (activity = d))
-                .catch(() => (activity = []))
-        }
-    })
-
-    type AnalyticsSummary = {
-        days: number
-        captureOk: number
-        captureErrors: number
-        readerOpened: number
-        onSiteTrack: number
-        directResolves: number
-        tabResolves: number
-        readerRate: number
-        errorRate: number
-        topSources: Array<{ sourceId: string; count: number }>
-        topErrors: Array<{ sourceId: string; count: number }>
-        errorTypes: Array<{ type: string; count: number }>
-        panelActions: Array<{ action: string; count: number }>
-        topGenres: Array<{ genre: string; count: number }>
-        topAuthors: Array<{ author: string; count: number }>
-        statusBreakdown: Array<{ status: string; count: number }>
-    }
-    let analyticsSummary = $state<AnalyticsSummary | null>(null)
-    let analyticsLoaded = $state(false)
-    $effect(() => {
-        if (nav.section === "Stats" && !analyticsLoaded) {
-            analyticsLoaded = true
-            void sendRuntimeMessage<AnalyticsSummary>({ type: "analytics:summary" })
-                .then(d => (analyticsSummary = d))
-                .catch(() => {})
-        }
-    })
-
     type CommunityProfile = {
         enabled: boolean
         username: string
@@ -5457,16 +5389,6 @@
             return false
         }
     }
-    const achievementsByCategory = $derived.by(() => {
-        const groups = new Map<string, NonNullable<typeof stats>["achievements"]>()
-        for (const a of stats?.achievements ?? []) {
-            const key = a.category ?? "General"
-            const arr = groups.get(key) ?? []
-            arr.push(a)
-            groups.set(key, arr)
-        }
-        return [...groups.entries()]
-    })
 
     function openSourceSite(src: { homepage?: string; domains: string[] }) {
         openExternal(src.homepage ?? (src.domains[0] ? `https://${src.domains[0]}` : undefined))
@@ -7990,296 +7912,14 @@
                 {/if}
             {/if}
         {:else if nav.section === "Stats"}
-            <div class="stat-row">
-                <div class="stat-box"><strong>{stats?.completedChapters ?? 0}</strong><span>Completed</span></div>
-                <div class="stat-box"><strong>{stats?.mangaCount ?? 0}</strong><span>Saved</span></div>
-                <div class="stat-box">
-                    <strong>{stats?.readingDays ?? 0}</strong><span>Active days (all-time)</span>
-                </div>
-            </div>
-            <div class="stat-row">
-                <div class="stat-box"><strong>{stats?.currentStreak ?? 0}</strong><span>Day streak</span></div>
-                <div class="stat-box"><strong>{stats?.longestStreak ?? 0}</strong><span>Longest streak</span></div>
-                <div class="stat-box"><strong>{stats?.chaptersThisWeek ?? 0}</strong><span>This week</span></div>
-            </div>
-            <div class="stat-row">
-                <div class="stat-box"><strong>{stats?.completedSeries ?? 0}</strong><span>Series done</span></div>
-                <div class="stat-box"><strong>{stats?.sourcesUsed ?? 0}</strong><span>Sources</span></div>
-                <div class="stat-box"><strong>{stats?.downloadedChapters ?? 0}</strong><span>Offline</span></div>
-                <div class="stat-box"><strong>{stats?.ratedCount ?? 0}</strong><span>Rated</span></div>
-            </div>
-            <div class="stat-row">
-                <div class="stat-box">
-                    <strong>
-                        {#if (stats?.estimatedMinutes ?? 0) >= 60}
-                            {Math.round((stats?.estimatedMinutes ?? 0) / 60)}h
-                        {:else}
-                            {stats?.estimatedMinutes ?? 0}m
-                        {/if}
-                    </strong>
-                    <span>Time read</span>
-                </div>
-                <div class="stat-box"><strong>{stats?.minutesThisWeek ?? 0}m</strong><span>This week</span></div>
-            </div>
-            {#if settings && settings.dailyGoal > 0}
-                {@const today = stats?.chaptersToday ?? 0}
-                {@const pct = Math.min(100, Math.round((today / settings.dailyGoal) * 100))}
-                <div class="goal-card">
-                    <div class="goal-head">
-                        <span class="row-label">Today's goal</span>
-                        <span class="muted"
-                            >{today} / {settings.dailyGoal} chapters{today >= settings.dailyGoal ? " ✓" : ""}</span>
-                    </div>
-                    <div class="goal-bar"><div class="goal-fill" style="width:{pct}%"></div></div>
-                </div>
-            {/if}
-            <p class="shelf-label" style="margin-top:24px">Top genres</p>
-            {#if genreBreakdown.length === 0}
-                <p class="muted">Genres fill in as titles are enriched.</p>
-            {:else}
-                {@const topCount = genreBreakdown[0]?.count ?? 1}
-                <div class="insights-genre-grid">
-                    {#each genreBreakdown.slice(0, 10) as g, i}
-                        <div class="genre-entry">
-                            <div class="genre-bar-row">
-                                <span class="genre-label">{g.name}</span>
-                                <div class="genre-bar-track">
-                                    <div
-                                        class="genre-bar-fill"
-                                        style="width:{topCount > 0 ? Math.round((g.count / topCount) * 100) : 0}%">
-                                    </div>
-                                </div>
-                                <span class="genre-count muted">{g.count}</span>
-                            </div>
-                            {#if i < 5}
-                                <p class="genre-examples muted">{g.titles.join(", ")}</p>
-                            {/if}
-                        </div>
-                    {/each}
-                </div>
-            {/if}
-
-            <p class="shelf-label" style="margin-top:24px">Reading activity</p>
-            <ActivityHeatmap data={activity} />
-
-            <p class="muted" style="margin-top:24px">
-                {stats?.achievements.filter(a => a.unlocked).length ?? 0} / {stats?.achievements.length ?? 0} unlocked
-            </p>
-            {#each achievementsByCategory as [category, items]}
-                <p class="shelf-label ach-category">
-                    {category}
-                    <span class="muted">{items.filter(a => a.unlocked).length}/{items.length}</span>
-                </p>
-                <div class="achievement-list">
-                    {#each items as a}
-                        <div class="achievement" class:unlocked={a.unlocked}>
-                            <span class="ach-icon">{a.unlocked ? "★" : "☆"}</span>
-                            <div class="ach-body">
-                                <p class="ach-title">{a.title}</p>
-                                <p class="muted">{a.description}</p>
-                                {#if !a.unlocked}
-                                    <div class="progress-track">
-                                        <div
-                                            class="progress-fill"
-                                            style="width:{a.target > 0
-                                                ? Math.min(100, (a.progress / a.target) * 100)
-                                                : 0}%">
-                                        </div>
-                                    </div>
-                                    <span class="ach-progress muted">{a.progress} / {a.target}</span>
-                                {/if}
-                            </div>
-                        </div>
-                    {/each}
-                </div>
-            {/each}
-
-            {#if analyticsSummary}
-                <p class="shelf-label" style="margin-top:32px">
-                    Usage insights <span class="muted">(last {analyticsSummary.days} days)</span>
-                </p>
-                <div class="stat-row">
-                    <div class="stat-box">
-                        <strong>{analyticsSummary.captureOk}</strong><span>Chapters captured</span>
-                    </div>
-                    <div class="stat-box">
-                        <strong>{analyticsSummary.readerRate}%</strong><span>Opened to read</span>
-                    </div>
-                    <div class="stat-box">
-                        <strong>{analyticsSummary.onSiteTrack}</strong><span>Marked on-site</span>
-                    </div>
-                    <div class="stat-box" class:stat-warn={analyticsSummary.errorRate > 10}>
-                        <strong>{analyticsSummary.errorRate}%</strong><span>Capture error rate</span>
-                    </div>
-                </div>
-                <div class="stat-row">
-                    <div class="stat-box">
-                        <strong>{analyticsSummary.directResolves}</strong><span>Direct resolves</span>
-                    </div>
-                    <div class="stat-box" class:stat-warn={analyticsSummary.tabResolves > 0}>
-                        <strong>{analyticsSummary.tabResolves}</strong><span>Tab fallbacks (CF)</span>
-                    </div>
-                </div>
-                {#if analyticsSummary.topSources.length > 0}
-                    <p class="shelf-label" style="margin-top:16px">Top sources</p>
-                    <div class="insights-list">
-                        {#each analyticsSummary.topSources as s}
-                            <div class="insights-row">
-                                <span class="insights-label">{sourceName(s.sourceId)}</span>
-                                <span class="insights-count">{s.count}</span>
-                            </div>
-                        {/each}
-                    </div>
-                {/if}
-                {#if analyticsSummary.topErrors.length > 0}
-                    <p class="shelf-label" style="margin-top:16px">Sources with errors</p>
-                    <div class="insights-list">
-                        {#each analyticsSummary.topErrors as s}
-                            <div class="insights-row insights-row-warn">
-                                <span class="insights-label">{sourceName(s.sourceId)}</span>
-                                <span class="insights-count">{s.count} errors</span>
-                            </div>
-                        {/each}
-                    </div>
-                {/if}
-                {#if analyticsSummary.errorTypes.length > 0}
-                    <p class="shelf-label" style="margin-top:12px">Error breakdown</p>
-                    <div class="insights-list">
-                        {#each analyticsSummary.errorTypes as e}
-                            <div class="insights-row insights-row-warn">
-                                <span class="insights-label"
-                                    >{e.type === "bot-block"
-                                        ? "CF / bot block"
-                                        : e.type === "not-found"
-                                          ? "404 not found"
-                                          : e.type === "network"
-                                            ? "Network / timeout"
-                                            : e.type}</span>
-                                <span class="insights-count">{e.count}</span>
-                            </div>
-                        {/each}
-                    </div>
-                {/if}
-                {#if analyticsSummary.panelActions.length > 0}
-                    <p class="shelf-label" style="margin-top:16px">Panel button usage</p>
-                    <div class="insights-list">
-                        {#each analyticsSummary.panelActions as a}
-                            <div class="insights-row">
-                                <span class="insights-label">{a.action}</span>
-                                <span class="insights-count">{a.count}</span>
-                            </div>
-                        {/each}
-                    </div>
-                {/if}
-                {#if analyticsSummary.topGenres.length > 0}
-                    <p class="shelf-label" style="margin-top:16px">
-                        Top genres <span class="muted">(from library titles with fetched genres)</span>
-                    </p>
-                    <div class="insights-genre-grid">
-                        {#each analyticsSummary.topGenres as g}
-                            {@const max = analyticsSummary.topGenres[0]?.count ?? 1}
-                            <div class="genre-bar-row">
-                                <span class="genre-label">{g.genre}</span>
-                                <div class="genre-bar-track">
-                                    <div class="genre-bar-fill" style="width:{Math.round((g.count / max) * 100)}%">
-                                    </div>
-                                </div>
-                                <span class="genre-count muted">{g.count}</span>
-                            </div>
-                        {/each}
-                    </div>
-                {/if}
-                {#if analyticsSummary.topAuthors.length > 0}
-                    <p class="shelf-label" style="margin-top:16px">Top authors</p>
-                    <div class="insights-list">
-                        {#each analyticsSummary.topAuthors as a}
-                            <div class="insights-row">
-                                <span class="insights-label">{a.author}</span>
-                                <span class="insights-count">{a.count} titles</span>
-                            </div>
-                        {/each}
-                    </div>
-                {/if}
-                {#if analyticsSummary.statusBreakdown.length > 0}
-                    <p class="shelf-label" style="margin-top:16px">Library by status</p>
-                    <div class="insights-list">
-                        {#each [...analyticsSummary.statusBreakdown].sort((a, b) => b.count - a.count) as s}
-                            <div class="insights-row">
-                                <span class="insights-label" style="text-transform:capitalize">{s.status}</span>
-                                <span class="insights-count">{s.count} titles</span>
-                            </div>
-                        {/each}
-                    </div>
-                {/if}
-            {/if}
-
-            {#if communityProfile?.communityStats}
-                <p class="shelf-label" style="margin-top:36px">Community</p>
-                {#if communityProfile.communityRank}
-                    <div class="stat-row">
-                        <div class="stat-box">
-                            <strong>#{communityProfile.communityRank}</strong><span>Your rank this week</span>
-                        </div>
-                        <div class="stat-box">
-                            <strong>{communityProfile.communityStats.totalUsers}</strong><span>Total readers</span>
-                        </div>
-                    </div>
-                {:else if communityProfile.userId}
-                    <p class="muted">Read more chapters to appear on the leaderboard.</p>
-                {:else if communityProfile.enabled}
-                    <p class="muted">Set a username in Settings to join the community.</p>
-                {/if}
-                {#if communityProfile.communityStats.leaderboard.length > 0}
-                    <p class="shelf-label" style="margin-top:16px">Weekly leaderboard</p>
-                    <div class="insights-list">
-                        {#each communityProfile.communityStats.leaderboard.slice(0, 10) as entry}
-                            <div
-                                class="insights-row"
-                                class:insights-row-highlight={entry.username === communityProfile.username}>
-                                <span class="insights-label">#{entry.rank} {entry.username}</span>
-                                <span class="insights-count">{entry.chaptersWeek} ch</span>
-                            </div>
-                        {/each}
-                    </div>
-                {/if}
-                {#if communityProfile.communityStats.trendingManga.length > 0}
-                    <p class="shelf-label" style="margin-top:16px">Trending this week</p>
-                    <div class="insights-list">
-                        {#each communityProfile.communityStats.trendingManga.slice(0, 5) as manga}
-                            <div class="insights-row">
-                                <span class="insights-label">{manga.title}</span>
-                                <span class="insights-count">{manga.count} readers</span>
-                            </div>
-                        {/each}
-                    </div>
-                {/if}
-                {#if communityProfile.recommendations.length > 0}
-                    <p class="shelf-label" style="margin-top:16px">Recommended for you</p>
-                    <div class="insights-list">
-                        {#each communityProfile.recommendations as rec}
-                            <div class="insights-row">
-                                <span class="insights-label">{rec.title}</span>
-                                <span class="insights-count muted">{sourceName(rec.sourceId)}</span>
-                            </div>
-                        {/each}
-                    </div>
-                {/if}
-            {:else if communityProfile?.enabled && communityProfile.userId}
-                <p class="shelf-label" style="margin-top:36px">Community</p>
-                <p class="muted">Syncing your reading history… stats appear after the first sync completes.</p>
-                <button
-                    class="btn-outline btn-sm"
-                    style="margin-top:8px"
-                    disabled={communitySyncing}
-                    onclick={() => void syncNow()}>
-                    {communitySyncing ? "Syncing…" : "Sync now"}
-                </button>
-            {:else if !communityProfile?.userId}
-                <p class="shelf-label" style="margin-top:36px">Community</p>
-                <p class="muted">
-                    Set a community username in <button class="link-btn" onclick={() => (nav.section = "Settings")}
-                        >Settings</button> to join the leaderboard.
-                </p>
+            {#if StatsSection}
+                <StatsSection
+                    {statsVersion}
+                    {genreBreakdown}
+                    {communityProfile}
+                    {communitySyncing}
+                    {syncNow}
+                    {sourceName} />
             {/if}
         {:else if nav.section === "Sources"}
             <div class="settings-shell sources-shell">

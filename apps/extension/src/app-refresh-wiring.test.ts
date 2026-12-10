@@ -3,7 +3,9 @@ import { fileURLToPath } from "node:url"
 import { describe, expect, it } from "vitest"
 
 // App.svelte is not mounted under vitest, so these pin the refresh wiring at source level.
-const app = readFileSync(fileURLToPath(new URL("../entrypoints/app/App.svelte", import.meta.url)), "utf8")
+const read = (path: string) => readFileSync(fileURLToPath(new URL(path, import.meta.url)), "utf8")
+const app = read("../entrypoints/app/App.svelte")
+const statsSection = read("../entrypoints/app/sections/StatsSection.svelte")
 
 describe("app live refresh wiring", () => {
     it("refreshes the library only while the tab is visible, plus once on every return to it", () => {
@@ -29,14 +31,26 @@ describe("app stats loading", () => {
     it("does not request stats on load or refresh, only marks them stale", () => {
         for (const name of ["load", "refresh"]) {
             expect(body(name)).not.toContain("stats:get")
-            expect(body(name)).toContain("statsStale = true")
+            expect(body(name)).toContain("statsVersion += 1")
         }
+        expect(app).not.toContain("stats:get")
     })
 
-    it("requests stats only from the Stats tab, once per stale mark", () => {
-        expect(app.match(/type: "stats:get"/g)).toHaveLength(1)
+    it("loads the Stats section only once Stats is opened", () => {
+        expect(app).not.toMatch(/^\s*import (?!type )[\w{}, ]+ from "\.\/sections\/StatsSection\.svelte"/m)
+        expect(app.match(/import\("\.\/sections\/StatsSection\.svelte"\)/g)).toHaveLength(1)
         expect(app).toMatch(
-            /if \(nav\.section === "Stats" && statsStale\) \{\s*statsStale = false\s*void sendRuntimeMessage<typeof stats>\(\{ type: "stats:get" \}\)/
+            /if \(nav\.section === "Stats" && !StatsSection\) \{\s*void import\("\.\/sections\/StatsSection\.svelte"\)/
+        )
+        expect(app).toMatch(
+            /\{:else if nav\.section === "Stats"\}\s*\{#if StatsSection\}\s*<StatsSection\s+\{statsVersion\}/
+        )
+    })
+
+    it("requests stats from the open Stats section, once per stale mark", () => {
+        expect(statsSection.match(/type: "stats:get"/g)).toHaveLength(1)
+        expect(statsSection).toMatch(
+            /if \(statsVersion !== statsLoadedVersion\) \{\s*statsLoadedVersion = statsVersion\s*void sendRuntimeMessage<typeof stats>\(\{ type: "stats:get" \}\)/
         )
     })
 })

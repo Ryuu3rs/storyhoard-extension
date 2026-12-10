@@ -1,4 +1,4 @@
-import { readFileSync } from "node:fs"
+import { readdirSync, readFileSync } from "node:fs"
 import { fileURLToPath } from "node:url"
 import { fakeBrowser } from "wxt/testing"
 import { beforeEach, describe, expect, it, vi } from "vitest"
@@ -77,6 +77,9 @@ describe("official sites stay unnamed", () => {
     const NAMES = /MangaDex|WEBTOON|MANGA Plus|Tapas|Comikey|INKR/
     const FILES = [
         "../entrypoints/app/App.svelte",
+        ...readdirSync(fileURLToPath(new URL("../entrypoints/app/sections/", import.meta.url)))
+            .filter(name => name.endsWith(".svelte"))
+            .map(name => `../entrypoints/app/sections/${name}`),
         "./background/inject-chapter-prompt.ts",
         "./official-sources.ts",
         "../../../README.md"
