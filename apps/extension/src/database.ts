@@ -8,14 +8,14 @@ import { z } from "zod"
 import { isPublicCoverUrl } from "./background/covers"
 import { isChapterLink } from "./chapter-link"
 import { chapterNumberInPath } from "./chapter-number-in-address"
-import { captureTitle } from "./core/repositories/titles"
+import { captureTitle, mergeTitleRows } from "./core/repositories/titles"
 import { holdPromotion } from "./promotion-lock"
 import { sanitizePageText } from "./page-text"
 import { matchReadChapterId } from "./reconcile-match"
 import { isDistinctiveName } from "./search-view"
 import { isStillSample } from "./sample-rows"
 import { sanitizeSourceName, type SourcePref } from "./source-labels"
-import { joinNotes, laterCopyValues, type SyncValues } from "./sync-merge"
+import { laterCopyValues, type SyncValues } from "./sync-merge"
 import {
     envelopeStructureSchema,
     historyEventSchema,
@@ -1112,72 +1112,9 @@ export async function rekeyManga(oldId: string, next: LibraryManga, newSourceLin
             }
             // Check if canonical new ID already exists (duplicate created by a prior capture)
             const existing = await db.manga.get(next.id)
-            if (existing) {
-                // Merge preserved user fields from whichever record has them. Build with
-                // conditional spreads so we never assign `undefined` to an optional field
-                // (exactOptionalPropertyTypes is on).
-                const mergedLastReadNumber = maxDefined(existing.lastReadChapterNumber, next.lastReadChapterNumber)
-                const mergedLastReadAt = maxDefined(existing.lastReadAt, next.lastReadAt)
-                const lastReadChapterId = next.lastReadChapterId ?? existing.lastReadChapterId
-                // The link follows the read number it belongs to: from the copy whose number wins.
-                const existingReadAhead =
-                    existing.lastReadChapterNumber !== undefined &&
-                    (next.lastReadChapterNumber === undefined ||
-                        existing.lastReadChapterNumber > next.lastReadChapterNumber)
-                const lastReadChapterUrl = existingReadAhead
-                    ? existing.lastReadChapterUrl
-                    : (next.lastReadChapterUrl ??
-                      (existing.lastReadChapterNumber === next.lastReadChapterNumber
-                          ? existing.lastReadChapterUrl
-                          : undefined))
-                const rating = next.rating ?? existing.rating
-                // Categories are a list - union them instead of letting one side's tags
-                // silently disappear just because the other record also had some set.
-                const mergedCategories = [...new Set([...(existing.categories ?? []), ...(next.categories ?? [])])]
-                const categories = mergedCategories.length > 0 ? mergedCategories : undefined
-                const notes = next.notes ?? existing.notes
-                const nsfw = next.nsfw ?? existing.nsfw
-                const manualTracking = next.manualTracking ?? existing.manualTracking
-                const onHold = next.onHold ?? existing.onHold
-                const readingStatus = next.readingStatus ?? existing.readingStatus
-                const readingDirection = next.readingDirection ?? existing.readingDirection
-                const pageFit = next.pageFit ?? existing.pageFit
-                const pageWidthPct = next.pageWidthPct ?? existing.pageWidthPct
-                const noGapContinuous = next.noGapContinuous ?? existing.noGapContinuous
-                const continuousScroll = next.continuousScroll ?? existing.continuousScroll
-                const readerTheme = next.readerTheme ?? existing.readerTheme
-                const workId = next.workId ?? existing.workId
-                // Enrichment: adopt whichever side has it (see mergeMangaRecords) so a relink-merge
-                // into a non-enriched row keeps AniList linkage + cached genres.
-                const anilistId = next.anilistId ?? existing.anilistId
-                const genres = next.genres ?? existing.genres
-                const metadataUpdatedAt = next.metadataUpdatedAt ?? existing.metadataUpdatedAt
-                next = {
-                    ...withoutChapterLink(next),
-                    addedAt: Math.min(existing.addedAt, next.addedAt),
-                    ...(mergedLastReadNumber !== undefined ? { lastReadChapterNumber: mergedLastReadNumber } : {}),
-                    ...(lastReadChapterUrl !== undefined ? { lastReadChapterUrl } : {}),
-                    ...(lastReadChapterId !== undefined ? { lastReadChapterId } : {}),
-                    ...(mergedLastReadAt !== undefined ? { lastReadAt: mergedLastReadAt } : {}),
-                    ...(rating !== undefined ? { rating } : {}),
-                    ...(categories !== undefined ? { categories } : {}),
-                    ...(notes !== undefined ? { notes } : {}),
-                    ...(nsfw !== undefined ? { nsfw } : {}),
-                    ...(manualTracking !== undefined ? { manualTracking } : {}),
-                    ...(onHold !== undefined ? { onHold } : {}),
-                    ...(readingStatus !== undefined ? { readingStatus } : {}),
-                    ...(readingDirection !== undefined ? { readingDirection } : {}),
-                    ...(pageFit !== undefined ? { pageFit } : {}),
-                    ...(pageWidthPct !== undefined ? { pageWidthPct } : {}),
-                    ...(noGapContinuous !== undefined ? { noGapContinuous } : {}),
-                    ...(continuousScroll !== undefined ? { continuousScroll } : {}),
-                    ...(readerTheme !== undefined ? { readerTheme } : {}),
-                    ...(anilistId !== undefined ? { anilistId } : {}),
-                    ...(genres !== undefined ? { genres } : {}),
-                    ...(metadataUpdatedAt !== undefined ? { metadataUpdatedAt } : {}),
-                    ...(workId !== undefined ? { workId } : {})
-                }
-            }
+            // Both copies are at the new id now, so they share a source: the moving copy is the primary and
+            // the one already there fills and advances it.
+            if (existing) next = mergeTitleRows(next, existing, { sameSource: true })
             await db.manga.put(next)
             await db.manga.delete(oldId)
             // Delete old-source chapters - URLs are stale by definition after relink
@@ -1471,123 +1408,11 @@ export async function mergeMangaRecords(
 
             for (const loser of loserRecords) {
                 const loserId = loser.id
-                // Chapter numbers are only comparable within a single source: different
-                // sources split/number the same manga's chapters differently (see the
-                // chapterNumberingUnreliable comment on LibraryManga). Maxing across sources
-                // let a loser's higher-but-differently-numbered count inflate the primary,
-                // which the next update check then silently reverted while mis-reporting the
-                // title as updated (its id-change branch always fires for a carried foreign
-                // chapter id) - see checkUpdates's "advanced" gate for the other half of this
-                // fix. So: max within the same source (a true re-added duplicate), but
-                // across sources the primary's own number+id pairs win, and a loser's pair
-                // is only adopted to fill a slot where the primary has neither a number nor
-                // an id. Losers are processed same-source-first (see the sort above this
-                // loop) so a later same-source loser's legitimate max can't reintroduce a
-                // cross-source dangling id into a slot an earlier cross-source loser filled.
-                // Note: lastReadChapterNumber inflated by a past cross-source merge before
-                // this fix landed self-heals the next time the user reads any chapter of
-                // the title (saveProgress overwrites both the number and id from real
-                // progress) - no migration is attempted here.
+                // Chapter numbers are only comparable within a single source (see chapterNumberingUnreliable):
+                // within one, the further position wins; across sources the primary's stays and a loser's only
+                // fills a title with none (mergeTitleRows).
                 const sameSource = options.sameSite === true || loser.sourceId === merged.sourceId
-                const fillLastRead =
-                    !sameSource && merged.lastReadChapterNumber === undefined && merged.lastReadChapterId === undefined
-                const fillLatest =
-                    !sameSource && merged.latestChapterNumber === undefined && merged.latestChapterId === undefined
-                const mergedLastReadNumber = sameSource
-                    ? maxDefined(merged.lastReadChapterNumber, loser.lastReadChapterNumber)
-                    : fillLastRead
-                      ? loser.lastReadChapterNumber
-                      : merged.lastReadChapterNumber
-                const mergedLatestNumber = sameSource
-                    ? maxDefined(merged.latestChapterNumber, loser.latestChapterNumber)
-                    : fillLatest
-                      ? loser.latestChapterNumber
-                      : merged.latestChapterNumber
-                const loserLatestWins = sameSource
-                    ? loser.latestChapterId !== undefined &&
-                      ((loser.latestChapterNumber ?? 0) > (merged.latestChapterNumber ?? 0) ||
-                          merged.latestChapterId === undefined)
-                    : fillLatest && loser.latestChapterId !== undefined
-                const loserLastReadWins = sameSource
-                    ? loser.lastReadChapterId !== undefined &&
-                      ((loser.lastReadChapterNumber ?? 0) > (merged.lastReadChapterNumber ?? 0) ||
-                          merged.lastReadChapterId === undefined)
-                    : fillLastRead && loser.lastReadChapterId !== undefined
-                // Same-source: if the number advanced to the loser's higher value but the
-                // loser carried no id to bring along, the primary's old id now points at a
-                // LOWER chapter than the number claims - clear it (self-heals on next read)
-                // rather than leave number and id desynced.
-                const clearLatestId =
-                    sameSource && !loserLatestWins && mergedLatestNumber !== merged.latestChapterNumber
-                const clearLastReadId =
-                    sameSource && !loserLastReadWins && mergedLastReadNumber !== merged.lastReadChapterNumber
-                const mergedLastReadAt = maxDefined(merged.lastReadAt, loser.lastReadAt)
-                // The link follows the read number it belongs to.
-                const lastReadChapterUrl =
-                    mergedLastReadNumber !== merged.lastReadChapterNumber
-                        ? loser.lastReadChapterUrl
-                        : (merged.lastReadChapterUrl ??
-                          (loser.lastReadChapterNumber === mergedLastReadNumber ? loser.lastReadChapterUrl : undefined))
-                const mergedCategories = [...new Set([...(merged.categories ?? []), ...(loser.categories ?? [])])]
-                const categories = mergedCategories.length > 0 ? mergedCategories : undefined
-                // Notes: if both sides have non-empty notes, join them (never silently drop one side's notes just
-                // because the other also had some); otherwise whichever side has notes wins.
-                const notes =
-                    merged.notes && loser.notes ? joinNotes(merged.notes, loser.notes) : (merged.notes ?? loser.notes)
-                const rating = merged.rating ?? loser.rating
-                const nsfw = merged.nsfw ?? loser.nsfw
-                const manualTracking = merged.manualTracking ?? loser.manualTracking
-                const onHold = merged.onHold ?? loser.onHold
-                const readingStatus = merged.readingStatus ?? loser.readingStatus
-                const readingDirection = merged.readingDirection ?? loser.readingDirection
-                const pageFit = merged.pageFit ?? loser.pageFit
-                const pageWidthPct = merged.pageWidthPct ?? loser.pageWidthPct
-                const noGapContinuous = merged.noGapContinuous ?? loser.noGapContinuous
-                const continuousScroll = merged.continuousScroll ?? loser.continuousScroll
-                const readerTheme = merged.readerTheme ?? loser.readerTheme
-                const workId = merged.workId ?? loser.workId
-                // Enrichment fields: adopt the loser's when the primary lacks them, matching
-                // mergeManga + saveResolvedChapter - otherwise merging a duplicate into a
-                // non-enriched primary loses AniList linkage + cached genres (Discover seeds off them).
-                const anilistId = merged.anilistId ?? loser.anilistId
-                const genres = merged.genres ?? loser.genres
-                const metadataUpdatedAt = merged.metadataUpdatedAt ?? loser.metadataUpdatedAt
-
-                merged = {
-                    ...withoutChapterLink(merged),
-                    addedAt: Math.min(merged.addedAt, loser.addedAt),
-                    ...(mergedLastReadNumber !== undefined ? { lastReadChapterNumber: mergedLastReadNumber } : {}),
-                    ...(lastReadChapterUrl !== undefined ? { lastReadChapterUrl } : {}),
-                    ...(mergedLatestNumber !== undefined ? { latestChapterNumber: mergedLatestNumber } : {}),
-                    ...(loserLatestWins
-                        ? { latestChapterId: loser.latestChapterId }
-                        : clearLatestId
-                          ? { latestChapterId: undefined }
-                          : {}),
-                    ...(loserLastReadWins
-                        ? { lastReadChapterId: loser.lastReadChapterId }
-                        : clearLastReadId
-                          ? { lastReadChapterId: undefined }
-                          : {}),
-                    ...(mergedLastReadAt !== undefined ? { lastReadAt: mergedLastReadAt } : {}),
-                    ...(categories !== undefined ? { categories } : {}),
-                    ...(notes !== undefined ? { notes } : {}),
-                    ...(rating !== undefined ? { rating } : {}),
-                    ...(nsfw !== undefined ? { nsfw } : {}),
-                    ...(manualTracking !== undefined ? { manualTracking } : {}),
-                    ...(onHold !== undefined ? { onHold } : {}),
-                    ...(readingStatus !== undefined ? { readingStatus } : {}),
-                    ...(readingDirection !== undefined ? { readingDirection } : {}),
-                    ...(pageFit !== undefined ? { pageFit } : {}),
-                    ...(pageWidthPct !== undefined ? { pageWidthPct } : {}),
-                    ...(noGapContinuous !== undefined ? { noGapContinuous } : {}),
-                    ...(continuousScroll !== undefined ? { continuousScroll } : {}),
-                    ...(readerTheme !== undefined ? { readerTheme } : {}),
-                    ...(anilistId !== undefined ? { anilistId } : {}),
-                    ...(genres !== undefined ? { genres } : {}),
-                    ...(metadataUpdatedAt !== undefined ? { metadataUpdatedAt } : {}),
-                    ...(workId !== undefined ? { workId } : {})
-                }
+                merged = mergeTitleRows(merged, loser, { sameSource })
 
                 // A same-source copy numbers its chapters like the primary: carry each chapter's read mark and
                 // history onto the primary's matching chapter, and keep the copy's chapters the primary does not

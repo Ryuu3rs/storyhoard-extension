@@ -1,8 +1,22 @@
 import type { ChapterRecord, MangaRecord, SourceLinkRecord } from "@amr/contracts"
 import type { LibraryManga } from "../../database"
-import { CAPTURE_KEEPS, type TitleField } from "./title-fields"
+import { joinNotes } from "../../sync-merge"
+import {
+    CAPTURE_KEEPS,
+    DISPLAY_OVERRIDES,
+    LATEST_GROUP,
+    READ_GROUP,
+    RESET_STAMPS,
+    STATUS_GROUP,
+    USER_FIELDS,
+    type FieldGroup,
+    type TitleField
+} from "./title-fields"
 
 type Fields = Record<string, unknown>
+
+const laterOf = (a: number | undefined, b: number | undefined): number | undefined =>
+    a === undefined ? b : b === undefined ? a : Math.max(a, b)
 
 // Writes every field of the group from `from`, removing the ones it does not hold, so no field of the
 // group is left behind from the row it is written over.
@@ -81,4 +95,74 @@ export function captureTitle(existing: LibraryManga | undefined, input: CaptureI
 // leaked from a chapter page - used to stop such a string overwriting a real series name.
 export function looksLikeChapterTitle(title: string | undefined): boolean {
     return typeof title === "string" && /\b(?:chapter|chap|ch|episode|ep)\.?\s*\d+(?:[.-]\d+)?\s*$/i.test(title)
+}
+
+type PositionGroup = typeof READ_GROUP | typeof LATEST_GROUP
+
+const holdsPosition = (group: PositionGroup, row: Partial<LibraryManga>): boolean =>
+    group.fields.some(field => field !== group.clock && row[field] !== undefined)
+
+// Which copy's chapter position (number, id and link together) a merge keeps. Within one source the further
+// one wins and the primary wins a tie, filling what it lacks from the other copy, which holds the same chapter.
+// Across sources the numbers do not compare, so the primary's position stays and the other's only fills a
+// title that has none. The clock keeps the later time of the two.
+function mergePosition(
+    row: Fields,
+    group: PositionGroup,
+    primary: LibraryManga,
+    other: LibraryManga,
+    sameSource: boolean
+): void {
+    const key = group.fields[0]
+    const mine = primary[key] as number | undefined
+    const theirs = other[key] as number | undefined
+    const members = group.fields.filter(field => field !== group.clock)
+    let winner: LibraryManga = primary
+    if (sameSource && theirs !== undefined && (mine === undefined || theirs > mine)) winner = other
+    else if (!holdsPosition(group, primary)) winner = other
+    setGroup(row, members, winner)
+    if (sameSource && winner === primary && mine !== undefined && mine === theirs) {
+        for (const field of members) if (row[field] === undefined) setValue(row, field, other[field])
+    }
+    setValue(row, group.clock, laterOf(primary[group.clock], other[group.clock]))
+}
+
+function mergeStatus(row: Fields, primary: LibraryManga, other: LibraryManga): void {
+    if (primary.readingStatus !== undefined) return setGroup(row, STATUS_GROUP.fields, primary)
+    if (other.readingStatus !== undefined) return setGroup(row, STATUS_GROUP.fields, other)
+    // Neither holds a status: the later clear is the one that counts.
+    setValue(row, "readingStatusUpdatedAt", laterOf(primary.readingStatusUpdatedAt, other.readingStatusUpdatedAt))
+}
+
+const holdsGroup = (group: FieldGroup, row: Partial<LibraryManga>) => group.fields.some(f => row[f] !== undefined)
+
+// Two copies of one title become one. The primary keeps its identity and source; each field group comes
+// whole from the copy whose key value wins (the further chapter within one source, the status with its own
+// stamp, the display overrides as a pair), the reset stamps keep the later one, and a field the reader owns
+// that the primary lacks is filled from the other copy. Notes are joined and categories united, so neither
+// copy's text or tags are lost.
+export function mergeTitleRows(
+    primary: LibraryManga,
+    other: LibraryManga,
+    { sameSource }: { sameSource: boolean }
+): LibraryManga {
+    const row: Fields = { ...primary }
+    for (const field of USER_FIELDS) if (row[field] === undefined) setValue(row, field, other[field])
+
+    mergePosition(row, READ_GROUP, primary, other, sameSource)
+    mergePosition(row, LATEST_GROUP, primary, other, sameSource)
+    mergeStatus(row, primary, other)
+    setGroup(row, DISPLAY_OVERRIDES.fields, holdsGroup(DISPLAY_OVERRIDES, primary) ? primary : other)
+    for (const stamp of RESET_STAMPS) setValue(row, stamp, laterOf(primary[stamp], other[stamp]))
+
+    const categories = [...new Set([...(primary.categories ?? []), ...(other.categories ?? [])])]
+    setValue(row, "categories", categories.length > 0 ? categories : undefined)
+    // Both copies' notes are kept rather than one silently dropped.
+    setValue(
+        row,
+        "notes",
+        primary.notes && other.notes ? joinNotes(primary.notes, other.notes) : (primary.notes ?? other.notes)
+    )
+    row["addedAt"] = Math.min(primary.addedAt, other.addedAt)
+    return row as LibraryManga
 }
