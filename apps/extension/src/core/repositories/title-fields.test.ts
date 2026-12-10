@@ -32,6 +32,7 @@ const { _resetProtectedStoreForTests } = await import("../../protected-store")
 const database = await import("../../database")
 const { db } = database
 const { toSyncItem } = await import("../../account")
+const { buildPatch } = await import("../../sync-merge")
 const { applyRemoteItem } = await import("../../handlers/account")
 const { libraryHandlers } = await import("../../handlers/library")
 const { resolveChapterUrl, findSource, listChaptersForSource } = await import("../../sources")
@@ -1290,5 +1291,49 @@ describe("odd chapter numbers", () => {
             plain(ID, { lastReadChapterId: "old-id", lastReadChapterUrl: `${HOST}/series/${SLUG}/chapter-9` })
         )
         expect((await db.manga.get(ID))!).not.toHaveProperty("lastReadChapterUrl")
+    })
+})
+
+describe("what the fixes send to the account", () => {
+    const ID = `demo:manga:${SLUG}`
+
+    it("a read after a status was set clears it with the read's stamp, and the clear is sent", async () => {
+        const before = plain(ID, { readingStatus: "paused", readingStatusUpdatedAt: 1000 })
+        await db.manga.put(before)
+        await db.chapters.put(chapter(ID, "demo", 4))
+        await database.saveProgress({
+            mangaId: ID,
+            chapterId: `${ID}:chapter:4`,
+            pageIndex: 0,
+            pageCount: 1,
+            completed: true,
+            updatedAt: 2000
+        })
+        const cleared = (await db.manga.get(ID))!
+        expect(cleared.readingStatus).toBeUndefined()
+        expect(cleared.readingStatusUpdatedAt).toBe(2000)
+        expect(buildPatch(toSyncItem(cleared), toSyncItem(before) as never, 9999)).toMatchObject({
+            readingStatus: null,
+            readingStatusUpdatedAt: 2000
+        })
+    })
+
+    it("an imported status without a stamp over a stamped clear is still sent, stamped at the push", async () => {
+        const local = plain(ID, { readingStatusUpdatedAt: 900 })
+        await db.manga.put(local)
+        await database.mergeImportedManga([plain(ID, { readingStatus: "dropped", updatedAt: 2000 })], {
+            mergeMatches: true
+        })
+        const after = (await db.manga.get(ID))!
+        expect(after).toMatchObject({ readingStatus: "dropped", readingStatusUpdatedAt: 900 })
+        expect(buildPatch(toSyncItem(after), toSyncItem(local) as never, 9999)).toMatchObject({
+            readingStatus: "dropped",
+            readingStatusUpdatedAt: 9999
+        })
+    })
+
+    it("chapter ids never reach the account, so dropping one on a pull cannot make a push", () => {
+        const item = toSyncItem(plain(ID, { lastReadChapterId: "x", latestChapterId: "y" })) as Record<string, unknown>
+        expect("lastReadChapterId" in item || "latestChapterId" in item).toBe(false)
     })
 })

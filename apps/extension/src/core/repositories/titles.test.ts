@@ -548,3 +548,38 @@ describe("mergeTitleRows: the read group", () => {
         expect(merged).not.toHaveProperty("lastReadChapterUrl")
     })
 })
+
+describe("merges and reads that must not loop or go back", () => {
+    it("a late progress report older than a dropped status leaves the status and its clock", () => {
+        const before = title("t", { readingStatus: "dropped", readingStatusUpdatedAt: 3000 })
+        const patch = recordRead(before, { chapterId: "c", number: 4, url: undefined, at: 2000 })
+        expect("readingStatus" in patch || "readingStatusUpdatedAt" in patch).toBe(false)
+    })
+
+    it("a merge takes the later status stamp whole in either order, so a later clear wins", () => {
+        const paused = title("p", { readingStatus: "paused", readingStatusUpdatedAt: 500 })
+        const clearedLater = title("l", { readingStatusUpdatedAt: 900 })
+        for (const [p, o] of [
+            [paused, clearedLater],
+            [clearedLater, paused]
+        ] as const) {
+            const merged = mergeTitleRows(p, o, { sameSource: true })
+            expect({ s: merged.readingStatus, at: merged.readingStatusUpdatedAt }).toEqual({ s: undefined, at: 900 })
+        }
+    })
+
+    it("merging the merged row again with either copy changes nothing", () => {
+        const a = title("t", {
+            lastReadChapterNumber: 9,
+            lastReadAt: 900,
+            readingStatus: "paused",
+            readingStatusUpdatedAt: 700,
+            progressResetAt: 600,
+            notes: "A"
+        })
+        const b = title("t", { lastReadChapterNumber: 12, lastReadAt: 1200, readingStatusUpdatedAt: 800, notes: "B" })
+        const once = mergeTitleRows(a, b, { sameSource: true })
+        expect(mergeTitleRows(once, a, { sameSource: true })).toEqual(once)
+        expect(mergeTitleRows(once, b, { sameSource: true })).toEqual(once)
+    })
+})
