@@ -49,7 +49,7 @@ function resumeIdGuard(): void {
     db.manga.hook("creating", guardMangaOnCreate)
     db.manga.hook("updating", guardMangaOnUpdate)
 }
-import { exportEnvelopeSchema } from "./schema"
+import { exportEnvelopeSchema } from "./core/validate"
 import { sampleEntries } from "./lab/sample-library"
 
 const manga: MangaRecord = {

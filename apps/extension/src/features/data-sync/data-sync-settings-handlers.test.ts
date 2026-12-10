@@ -3,7 +3,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest"
 import type { HandlerContext } from "../../background/handler-types"
 import { db } from "../../database"
 import type { LibraryManga } from "../../database"
-import { _resetProtectedStoreForTests, getProtected, setProtected } from "../../protected-store"
+import { _resetProtectedStoreForTests, getProtected, setProtected } from "../../core/protected-store"
 
 beforeEach(() => _resetProtectedStoreForTests())
 

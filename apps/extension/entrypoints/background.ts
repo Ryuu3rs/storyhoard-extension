@@ -74,7 +74,7 @@ import { changeBus, forwardChangesToPages } from "../src/core/events"
 import { assertSenderMayRequest, fromExtensionOrigin } from "../src/background/sender-gate"
 import { closeLeftoverInternalTabs } from "../src/features/sources/tab-fetch"
 import { lockStorageToExtension } from "../src/background/storage-access"
-import { protectedStoreReady } from "../src/protected-store"
+import { protectedStoreReady } from "../src/core/protected-store"
 
 export default defineBackground(() => {
     forwardChangesToPages(changeBus)

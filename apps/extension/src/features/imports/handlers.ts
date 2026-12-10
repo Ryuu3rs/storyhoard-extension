@@ -10,7 +10,7 @@ import {
 } from "../../database"
 import { getImportFormat, type ImportedManga } from "./"
 import { buildAdoptRequest, entryNeedsSource } from "../titles/find-source"
-import { sanitizePageText } from "../../page-text"
+import { sanitizePageText } from "../../core/page-text"
 import { resolveSource } from "../titles/source-resolver"
 import { libraryHandlers } from "../library/handlers"
 

@@ -14,7 +14,7 @@ import {
     setSiteSession,
     siteSessionOrigins
 } from "./site-session"
-import { _resetProtectedStoreForTests, getProtected, setProtected } from "../../protected-store"
+import { _resetProtectedStoreForTests, getProtected, setProtected } from "../../core/protected-store"
 import { changeBus, type ChangeBatch } from "../../core/events"
 
 beforeEach(() => _resetProtectedStoreForTests())

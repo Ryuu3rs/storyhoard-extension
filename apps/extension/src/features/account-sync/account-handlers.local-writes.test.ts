@@ -10,8 +10,8 @@ const hooks = vi.hoisted(() => ({
     beforeAccountWrite: undefined as undefined | ((value: unknown) => Promise<void> | void)
 }))
 
-vi.mock("../../protected-store", async importOriginal => {
-    const real = await importOriginal<typeof import("../../protected-store")>()
+vi.mock("../../core/protected-store", async importOriginal => {
+    const real = await importOriginal<typeof import("../../core/protected-store")>()
     return {
         ...real,
         setProtected: async (key: string, value: unknown) => {
@@ -26,7 +26,7 @@ storageReturnsCopies()
 const fetchMock = vi.fn<typeof fetch>()
 vi.stubGlobal("fetch", fetchMock)
 
-const { _resetProtectedStoreForTests, setProtected } = await import("../../protected-store")
+const { _resetProtectedStoreForTests, setProtected } = await import("../../core/protected-store")
 const { db } = await import("../../database")
 const { getAccountProfile } = await import("./account")
 const { runAccountSync, applyRemoteItem, resetSyncBaseline } = await import("./account-handlers")

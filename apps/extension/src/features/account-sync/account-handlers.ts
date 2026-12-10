@@ -19,9 +19,9 @@ import {
     type LibraryManga,
     type SyncShadow
 } from "../../database"
-import { libraryMangaSchema } from "../../schema"
+import { libraryMangaSchema } from "../../core/validate"
 import { isPublicCoverUrl } from "../../core/cover-url"
-import { isChapterLink } from "../../chapter-link"
+import { isChapterLink } from "../../core/chapter-link"
 import {
     AccountAuthError,
     AccountSuspendedError,
@@ -61,7 +61,7 @@ import { communityAllowed, getCommunityProfile } from "../community/community"
 import { followedSourceForDetected, identifyUnder } from "../sources/sources"
 import { syncDataAllowed } from "./sync-data-permission"
 import { buildPatch, MERGED_FIELDS, mergePulled, same, type SyncValues } from "./sync-merge"
-import { WORK_SOURCE_ID, isWorkId, workIdOfRowId, workRowUrl } from "../../work-identity"
+import { WORK_SOURCE_ID, isWorkId, workIdOfRowId, workRowUrl } from "../../core/work-identity"
 
 const PUSH_BATCH = 400
 const MAX_PULL_PAGES = 200

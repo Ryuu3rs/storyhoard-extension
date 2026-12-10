@@ -8,7 +8,7 @@
 //
 // The record lives in the protected store, which no restore, import, sync path or page can write.
 
-import { getProtected, setProtected } from "../../protected-store"
+import { getProtected, setProtected } from "../../core/protected-store"
 
 async function approvedOrigins(): Promise<Set<string>> {
     try {

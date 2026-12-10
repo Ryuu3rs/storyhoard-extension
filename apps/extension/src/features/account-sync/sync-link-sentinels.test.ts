@@ -4,7 +4,7 @@ import { storageReturnsCopies } from "../../test-support/fake-storage"
 import { beforeEach, describe, expect, it, vi } from "vitest"
 import { OPAQUE_ID_MIN } from "@amr/source-sdk"
 import type { LibraryManga, SyncShadow } from "../../database"
-import { _resetProtectedStoreForTests, setProtected } from "../../protected-store"
+import { _resetProtectedStoreForTests, setProtected } from "../../core/protected-store"
 
 beforeEach(() => _resetProtectedStoreForTests())
 

@@ -31,7 +31,7 @@ storageReturnsCopies()
 const fetchMock = vi.fn<typeof fetch>()
 vi.stubGlobal("fetch", fetchMock)
 
-const { _resetProtectedStoreForTests, setProtected } = await import("../../protected-store")
+const { _resetProtectedStoreForTests, setProtected } = await import("../../core/protected-store")
 const { db, restoreBackup, exportDatabase, createBackup, mergeMangaRecords, applyCleanupGroup } =
     await import("../../database")
 const { getTombstones, recordTombstone, toSyncItem, removeEverywhere } = await import("../account-sync/account")

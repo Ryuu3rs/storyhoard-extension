@@ -1,6 +1,6 @@
 import "fake-indexeddb/auto"
 import { beforeEach, describe, expect, it, vi } from "vitest"
-import { _resetProtectedStoreForTests } from "../../protected-store"
+import { _resetProtectedStoreForTests } from "../../core/protected-store"
 
 beforeEach(() => _resetProtectedStoreForTests())
 

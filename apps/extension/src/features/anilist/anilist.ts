@@ -5,7 +5,7 @@
 // metadata/anilist.ts and need no token.
 
 import type { MangaStatus } from "../metadata/provider"
-import { getProtected, setProtected } from "../../protected-store"
+import { getProtected, setProtected } from "../../core/protected-store"
 
 const GRAPHQL = "https://graphql.anilist.co"
 

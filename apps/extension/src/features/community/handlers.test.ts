@@ -2,7 +2,7 @@ import "fake-indexeddb/auto"
 import { fakeBrowser } from "wxt/testing"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import type { LibraryManga } from "../../database"
-import { _resetProtectedStoreForTests } from "../../protected-store"
+import { _resetProtectedStoreForTests } from "../../core/protected-store"
 
 beforeEach(() => _resetProtectedStoreForTests())
 

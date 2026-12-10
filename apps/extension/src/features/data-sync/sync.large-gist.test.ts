@@ -1,7 +1,7 @@
 import "fake-indexeddb/auto"
 import { fakeBrowser } from "wxt/testing"
 import { beforeEach, describe, expect, it, vi } from "vitest"
-import { _resetProtectedStoreForTests, getProtected, setProtected } from "../../protected-store"
+import { _resetProtectedStoreForTests, getProtected, setProtected } from "../../core/protected-store"
 
 beforeEach(() => _resetProtectedStoreForTests())
 

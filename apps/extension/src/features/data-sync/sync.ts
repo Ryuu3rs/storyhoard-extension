@@ -3,7 +3,7 @@
 // push uploads the full human-readable JSON export; pull imports it (bulkPut
 // merge). Last push wins at the gist level - per-record LWW merge is future work.
 
-import { getProtected, setProtected } from "../../protected-store"
+import { getProtected, setProtected } from "../../core/protected-store"
 import { SyncDataPermissionError, syncDataAllowed } from "../account-sync/sync-data-permission"
 
 const GIST_FILENAME = "amr-library.json"

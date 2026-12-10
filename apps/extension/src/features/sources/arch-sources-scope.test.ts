@@ -5,7 +5,7 @@ import { sourceRegistry } from "@amr/sources"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { db, putArchProfile } from "../../database"
 import { loadSeedProfiles } from "./seed-profiles"
-import { _resetProtectedStoreForTests, getProtected, setProtected } from "../../protected-store"
+import { _resetProtectedStoreForTests, getProtected, setProtected } from "../../core/protected-store"
 
 beforeEach(() => _resetProtectedStoreForTests())
 

@@ -4,7 +4,7 @@ import { storageReturnsCopies } from "./test-support/fake-storage"
 import { beforeEach, describe, expect, it, vi } from "vitest"
 import type { ChapterRecord, SourceLinkRecord } from "@amr/contracts"
 import type { LibraryManga } from "./database"
-import { _resetProtectedStoreForTests } from "./protected-store"
+import { _resetProtectedStoreForTests } from "./core/protected-store"
 
 // The read chapter's link always belongs to the read number, through every path that merges, moves or
 // captures a title, and only links the account would store are kept.
@@ -18,7 +18,7 @@ const { db, rekeyManga, mergeMangaRecords, saveProgress, saveResolvedChapter } =
 const { toSyncItem } = await import("./features/account-sync/account")
 const { applyRemoteItem } = await import("./features/account-sync/account-handlers")
 const { libraryHandlers } = await import("./features/library/handlers")
-const { isChapterLink, MAX_CHAPTER_LINK } = await import("./chapter-link")
+const { isChapterLink, MAX_CHAPTER_LINK } = await import("./core/chapter-link")
 
 const ctx = { sender: {} as never }
 const HOST = "https://reader.example.invalid"

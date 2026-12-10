@@ -12,7 +12,7 @@ import { resyncStoredArchProfiles, rowOrigin } from "../sources/arch-sources"
 import { LAB_BUILD } from "../../build-flavor"
 import { createBackup, db, trackKeys, trackTitles, type LibraryManga } from "../../database"
 import { SAMPLE_ID_PREFIX, hasSampleCover, isStillSample } from "../../core/sample-rows"
-import { workKeyOf } from "../../work-identity"
+import { workKeyOf } from "../../core/work-identity"
 
 export const SAMPLE_CLEANUP_FLAG = "sampleCleanupV1"
 

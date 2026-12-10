@@ -15,7 +15,7 @@ import {
     updateManga
 } from "../database"
 import type { LibraryManga } from "../database"
-import { _resetProtectedStoreForTests, getProtected } from "../protected-store"
+import { _resetProtectedStoreForTests, getProtected } from "../core/protected-store"
 import { updateSettings } from "../settings"
 import { changedRows, wakesLibrary, wakesReaderChapters } from "../ui/page-refresh"
 import { recordChallengedSites, setSiteSession } from "../features/sources/site-session"

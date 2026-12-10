@@ -2,7 +2,7 @@ import "fake-indexeddb/auto"
 import { fakeBrowser } from "wxt/testing"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import type { LibraryManga } from "../../database"
-import { _resetProtectedStoreForTests, setProtected } from "../../protected-store"
+import { _resetProtectedStoreForTests, setProtected } from "../../core/protected-store"
 
 const contains = vi.fn<(permissions: unknown) => Promise<boolean>>()
 const request = vi.fn<(permissions: unknown) => Promise<boolean>>()

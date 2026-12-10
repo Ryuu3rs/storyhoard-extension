@@ -1,9 +1,9 @@
 import { restartUsageWindow } from "../../core/usage-window"
 import { isPublicCoverUrl } from "../../core/cover-url"
 import { SITE_BASE } from "../../core/config"
-import { isChapterLink } from "../../chapter-link"
+import { isChapterLink } from "../../core/chapter-link"
 import type { LibraryManga } from "../../database"
-import { getProtected, removeProtected, setProtected } from "../../protected-store"
+import { getProtected, removeProtected, setProtected } from "../../core/protected-store"
 
 const TOMBSTONES_KEY = "accountTombstones"
 const TOMBSTONE_MOVES_KEY = "accountTombstoneMoves"

@@ -5,7 +5,7 @@ import seedJson from "@amr/sources/migration-seed.json"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { createBackup, db, exportDatabase, linkMangaToUrl, putArchProfile, seedDatabase } from "../../database"
 import { sampleEntries } from "../../lab/sample-library"
-import { _resetProtectedStoreForTests } from "../../protected-store"
+import { _resetProtectedStoreForTests } from "../../core/protected-store"
 
 beforeEach(() => _resetProtectedStoreForTests())
 

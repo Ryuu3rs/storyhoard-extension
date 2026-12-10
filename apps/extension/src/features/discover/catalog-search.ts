@@ -4,8 +4,8 @@
 // where to read is worked out afterwards on the user's own sites.
 
 import { publicCoverOrNull } from "../../core/cover-url"
-import { sanitizePageText, sanitizeTextList } from "../../page-text"
-import { isWorkId } from "../../work-identity"
+import { sanitizePageText, sanitizeTextList } from "../../core/page-text"
+import { isWorkId } from "../../core/work-identity"
 
 export type CatalogMediaType = "manga" | "manhwa" | "manhua" | "webtoon" | "novel" | "book"
 export type CatalogStatus = "releasing" | "finished" | "hiatus" | "cancelled" | "upcoming"

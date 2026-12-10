@@ -21,7 +21,7 @@ import {
     setPreferredSource
 } from "./title-sources"
 import { keptSourceVersion, recordMirrorVersions } from "./work-versions"
-import { workKeyOf } from "../../work-identity"
+import { workKeyOf } from "../../core/work-identity"
 import { libraryHandlers } from "../library/handlers"
 import type { HandlerMap } from "../../background/handler-types"
 

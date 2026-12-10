@@ -1,4 +1,4 @@
-import { workKeyOf } from "../../work-identity"
+import { workKeyOf } from "../../core/work-identity"
 import { versionIdFor } from "./work-versions"
 import type { LibraryManga, VersionRecord, WorkOverride } from "../../database"
 

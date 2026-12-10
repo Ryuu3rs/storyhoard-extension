@@ -3,7 +3,7 @@ import { fakeBrowser } from "wxt/testing"
 import { storageReturnsCopies } from "../../test-support/fake-storage"
 import { beforeEach, describe, expect, it, vi } from "vitest"
 import type { LibraryManga } from "../../database"
-import { _resetProtectedStoreForTests, setProtected } from "../../protected-store"
+import { _resetProtectedStoreForTests, setProtected } from "../../core/protected-store"
 
 beforeEach(() => _resetProtectedStoreForTests())
 

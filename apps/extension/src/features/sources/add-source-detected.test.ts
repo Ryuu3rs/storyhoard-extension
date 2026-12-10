@@ -5,7 +5,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest"
 import { fakeBrowser } from "wxt/testing"
 import type { HandlerContext } from "../../background/handler-types"
 import { db } from "../../database"
-import { _resetProtectedStoreForTests, setProtected } from "../../protected-store"
+import { _resetProtectedStoreForTests, setProtected } from "../../core/protected-store"
 import { storageReturnsCopies } from "../../test-support/fake-storage"
 
 const captureTabSignalsMock = vi.fn()

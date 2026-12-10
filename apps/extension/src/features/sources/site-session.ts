@@ -3,7 +3,7 @@
 // outside site profiles, settings, backups and sync, so no imported data and no page can ever set it.
 
 import { afterCommit } from "../../core/events"
-import { getProtected, setProtected } from "../../protected-store"
+import { getProtected, setProtected } from "../../core/protected-store"
 
 type SeenSite = { seenAt: number; openUrl: string; sampleTitle: string }
 type SiteSessionStore = { seen: Record<string, SeenSite>; enabled: Record<string, number> }

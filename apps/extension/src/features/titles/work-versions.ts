@@ -1,7 +1,7 @@
 import { sourceRegistry } from "@amr/sources"
 import { getCachedOfficialSites, isOfficialHost, type OfficialSite } from "../sources/official-sources"
 import { hasNoSite } from "./find-source"
-import { workKeyOf } from "../../work-identity"
+import { workKeyOf } from "../../core/work-identity"
 import {
     db,
     isHttpUrl,

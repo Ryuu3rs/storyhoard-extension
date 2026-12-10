@@ -28,7 +28,7 @@ vi.stubGlobal("browser", fakeBrowser)
 const fetchMock = vi.fn<typeof fetch>()
 vi.stubGlobal("fetch", fetchMock)
 
-const { _resetProtectedStoreForTests } = await import("../../protected-store")
+const { _resetProtectedStoreForTests } = await import("../protected-store")
 const database = await import("../../database")
 const { db } = database
 const { toSyncItem } = await import("../../features/account-sync/account")

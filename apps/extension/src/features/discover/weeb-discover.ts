@@ -4,9 +4,9 @@
 
 import { isPublicCoverUrl, publicCoverOrNull } from "../../core/cover-url"
 import type { CatalogMediaType, CatalogTitle } from "./catalog-search"
-import { sanitizePageText, sanitizeTextList } from "../../page-text"
+import { sanitizePageText, sanitizeTextList } from "../../core/page-text"
 import { ownedEntry, type LibraryIndex } from "./search-view"
-import { isWorkId } from "../../work-identity"
+import { isWorkId } from "../../core/work-identity"
 
 export const WEEB_RAILS = ["trending", "seasonal", "staff", "community", "genre"] as const
 export type WeebRailId = (typeof WEEB_RAILS)[number]

@@ -5,7 +5,7 @@ import { normalizeTitle } from "@amr/normalize"
 import { removeEverywhere } from "../account-sync/account"
 import { SITE_BASE } from "../../core/config"
 import { findWeebCover } from "../discover/catalog-search"
-import { sanitizePageText, sanitizeTextList } from "../../page-text"
+import { sanitizePageText, sanitizeTextList } from "../../core/page-text"
 import { backfillMangaGenres } from "../updates/handlers"
 import {
     db,
@@ -61,8 +61,8 @@ import { removeFromAniList } from "../anilist/handlers"
 import { contentScriptPage, fromContentScript, type HandlerMap } from "../../background/handler-types"
 import { isPlaceholderCoverUrl, placeholderBlobIds, placeholderCoverIds } from "./placeholder-covers"
 import { isStillSample } from "../../core/sample-rows"
-import { WORK_SOURCE_ID, isWorkId, workRowId, workRowUrl } from "../../work-identity"
-import { isChapterLink } from "../../chapter-link"
+import { WORK_SOURCE_ID, isWorkId, workRowId, workRowUrl } from "../../core/work-identity"
+import { isChapterLink } from "../../core/chapter-link"
 import { relinkTitle, setStatus } from "../../core/repositories/titles"
 
 const COVER_BACKFILL_BATCH = 20

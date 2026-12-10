@@ -14,7 +14,7 @@ import { hasNoSite } from "./find-source"
 import { isStillSample } from "../../core/sample-rows"
 import { seriesNameFromTitle } from "../on-page/series-name"
 import { findSeriesOnSource, getSourceById } from "../sources/sources"
-import { titleKey, workKeyOf } from "../../work-identity"
+import { titleKey, workKeyOf } from "../../core/work-identity"
 
 export type FoundTitle = {
     mangaId: string

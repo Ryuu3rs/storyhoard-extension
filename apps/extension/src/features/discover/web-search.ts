@@ -1,5 +1,5 @@
 import type { CatalogMediaType } from "./catalog-search"
-import { sanitizePageText } from "../../page-text"
+import { sanitizePageText } from "../../core/page-text"
 
 // "Search the web" hands a title's name to the browser's own default search engine, in a new tab. The
 // extension never picks the engine and never sees the results. It needs the optional "search" permission,

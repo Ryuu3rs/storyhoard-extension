@@ -22,7 +22,7 @@ import {
     resolveMangaUrl
 } from "../sources/sources"
 import { ownSourceVersion, recordMirrorVersions, versionIdFor } from "./work-versions"
-import { workKeyOf } from "../../work-identity"
+import { workKeyOf } from "../../core/work-identity"
 
 export type TitleSourceRow = {
     id: string

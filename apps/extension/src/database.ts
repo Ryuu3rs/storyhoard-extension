@@ -6,7 +6,7 @@ import { OPAQUE_ID_MIN, isNumberedChapter, sanitizePageText } from "@amr/source-
 import Dexie, { type EntityTable, type Table } from "dexie"
 import { z } from "zod"
 import { isPublicCoverUrl } from "./core/cover-url"
-import { isChapterLink } from "./chapter-link"
+import { isChapterLink } from "./core/chapter-link"
 import { chapterNumberInPath, matchReadChapterId } from "./core/chapter-number"
 import { afterCommit, type RecordChange } from "./core/events"
 import { trackRowWrites } from "./core/repositories/row-changes"
@@ -31,7 +31,7 @@ import {
     importChapterSchema,
     libraryMangaSchema,
     pageBookmarkSchema
-} from "./schema"
+} from "./core/validate"
 
 export interface CoverCacheRecord {
     mangaId: string

@@ -5,7 +5,7 @@ import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } 
 import { registerFakeSites } from "../../fake-sites"
 import { db, guardMangaOnCreate, guardMangaOnUpdate, switchMangaSource } from "../../database"
 import type { LibraryManga } from "../../database"
-import { _resetProtectedStoreForTests, getProtected } from "../../protected-store"
+import { _resetProtectedStoreForTests, getProtected } from "../../core/protected-store"
 import { recordChanges } from "../../test-support/change-recorder"
 import { invalidateAllViews } from "../../core/views/keyed-view"
 // Legacy libraries hold id-sized counts written before the guard existed; repair tests seed them with it off.

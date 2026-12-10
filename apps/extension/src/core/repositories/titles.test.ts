@@ -10,7 +10,7 @@ const database = await import("../../database")
 const { db, rekeyManga, mergeMangaRecords, saveResolvedChapter } = database
 const { applyLatest, captureTitle, keepIdsWithTheirNumbers, mergeRelinkedTitle, mergeTitleRows, recordRead } =
     await import("./titles")
-const { libraryMangaSchema } = await import("../../schema")
+const { libraryMangaSchema } = await import("../validate")
 
 const HOST = "https://reader.example.invalid"
 

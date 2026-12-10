@@ -16,7 +16,7 @@ import {
 import { chapterNumberInPath } from "../../core/chapter-number"
 import { diag } from "../../diag-log"
 import { OPAQUE_ID_MIN, parseChapterLabel } from "@amr/source-sdk"
-import { workKeyOf } from "../../work-identity"
+import { workKeyOf } from "../../core/work-identity"
 import { getRankedSourceOrder, labelForSource } from "../sources/source-prefs"
 import { rankWorkVersions, shouldShowBetterHint, withDerivedCanonical, type VersionCtx } from "../titles/work-ranking"
 import { recordMirrorVersions, versionIdFor } from "../titles/work-versions"
@@ -42,7 +42,7 @@ import {
 import { getSettings } from "../../settings"
 import { DETECTED_SOURCE_PREFIX, detectedPageFor } from "../sources/detected-site"
 import { registrableDomain } from "../sources/source-scope"
-import { sanitizePageText } from "../../page-text"
+import { sanitizePageText } from "../../core/page-text"
 import { holdPromotion } from "../../core/promotion-lock"
 import {
     ensureChapterListRefreshed,

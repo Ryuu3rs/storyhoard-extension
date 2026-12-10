@@ -8,7 +8,7 @@
 
 import type { MangaSearchResult } from "../sources/sources"
 import type { RuntimeRequest } from "../../runtime"
-import { WORK_SOURCE_ID } from "../../work-identity"
+import { WORK_SOURCE_ID } from "../../core/work-identity"
 
 type SourceResolveRequest = Extract<RuntimeRequest, { type: "source:resolve" }>
 type LibrarySwitchRequest = Extract<RuntimeRequest, { type: "library:switch" }>

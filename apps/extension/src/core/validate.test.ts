@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest"
-import { exportEnvelopeSchema, importChapterSchema, pageBookmarkSchema } from "./schema"
+import { exportEnvelopeSchema, importChapterSchema, pageBookmarkSchema } from "./validate"
 
 function validEnvelope() {
     return {

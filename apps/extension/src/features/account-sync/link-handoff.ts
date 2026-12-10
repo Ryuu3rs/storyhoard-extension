@@ -17,7 +17,7 @@ import { apiRedeemHandoff } from "./account"
 import { SITE_BASE } from "../../core/config"
 import { recordAnalyticsEvent } from "../../database"
 import { linkAccountWithToken } from "./account-handlers"
-import { getProtected, removeProtected, setProtected } from "../../protected-store"
+import { getProtected, removeProtected, setProtected } from "../../core/protected-store"
 import { getSettings } from "../../settings"
 
 export const WEEB_ORIGIN = "https://weeb.ltd"

@@ -6,7 +6,7 @@ import { isCatalogAdd } from "../titles/find-source"
 import { libraryOverview, listTitles, withDisplayValues } from "./library-views"
 import { getLocalStats } from "../stats/stats"
 import { hasNewerChapters, neverRead } from "./reading-status"
-import { WORK_SOURCE_ID } from "../../work-identity"
+import { WORK_SOURCE_ID } from "../../core/work-identity"
 import { recordChanges } from "../../test-support/change-recorder"
 
 const changes = recordChanges()

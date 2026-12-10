@@ -4,7 +4,7 @@ import { storageReturnsCopies } from "../../test-support/fake-storage"
 import { beforeEach, describe, expect, it, vi } from "vitest"
 import type { LibraryManga } from "../../database"
 import type { SyncItem } from "./account"
-import { _resetProtectedStoreForTests, setProtected } from "../../protected-store"
+import { _resetProtectedStoreForTests, setProtected } from "../../core/protected-store"
 
 vi.stubGlobal("browser", fakeBrowser)
 storageReturnsCopies()

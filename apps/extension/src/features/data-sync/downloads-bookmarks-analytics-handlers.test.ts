@@ -4,7 +4,7 @@ import type { ResolvedChapter } from "@amr/source-sdk"
 import { beforeEach, describe, expect, it, vi } from "vitest"
 import { db } from "../../database"
 import type { HandlerContext } from "../../background/handler-types"
-import { _resetProtectedStoreForTests, setProtected } from "../../protected-store"
+import { _resetProtectedStoreForTests, setProtected } from "../../core/protected-store"
 
 beforeEach(() => _resetProtectedStoreForTests())
 
