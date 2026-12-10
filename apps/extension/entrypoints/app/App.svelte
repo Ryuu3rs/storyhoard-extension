@@ -17,7 +17,7 @@
         type LibraryAccessGap,
         type SiteAccessState
     } from "../../src/features/sources/library-site-access"
-    import { getCachedCovers } from "../../src/database"
+    import { getCachedCovers } from "../../src/core/repositories/covers"
     import {
         FIXIT_HIDDEN_KEY,
         countFixProblems,

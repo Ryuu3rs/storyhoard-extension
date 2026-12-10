@@ -11,12 +11,9 @@ import {
     db,
     addImportedManga,
     applyCleanupGroup,
-    cacheCover,
     clearHistory,
     clearLibrary,
     createBackup,
-    dropCachedCover,
-    dropPlaceholderCover,
     forgetSyncShadows,
     humanizeSlug,
     isHttpUrl,
@@ -32,6 +29,7 @@ import {
     updateManga,
     type LibraryManga
 } from "../../database"
+import { cacheCover, dropCachedCover, dropPlaceholderCover } from "../../core/repositories/covers"
 import { getActivityCalendar, getLocalStats } from "../stats/stats"
 import {
     chaptersForLanguage,

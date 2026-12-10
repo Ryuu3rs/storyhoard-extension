@@ -13,7 +13,6 @@ import {
     clearLibrary,
     createBackup,
     db,
-    dropPlaceholderCover,
     dropRenumberedRows,
     exportDatabase,
     fixupDanglingChapterIds,
@@ -42,6 +41,7 @@ import {
     updateManga,
     type LibraryManga
 } from "../database"
+import { dropPlaceholderCover } from "../core/repositories/covers"
 import { recordObservedChapters } from "../features/on-page/observed-chapter-list"
 import { wakesLibrary } from "../ui/page-refresh"
 

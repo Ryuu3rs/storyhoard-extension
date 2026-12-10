@@ -4,7 +4,6 @@ import { isNumberedChapter, latestNumberedChapter, SourceChallengeError, SourceR
 import { normalizeTitle } from "@amr/normalize"
 import {
     applyUpdateCheckResult,
-    cacheCover,
     chaptersForUpdateCheck,
     clampIdSizedChapterNumbers,
     db,
@@ -13,6 +12,7 @@ import {
     updateManga,
     type LibraryManga
 } from "../../database"
+import { cacheCover } from "../../core/repositories/covers"
 import {
     chaptersForLanguage,
     checkSourcePermission,

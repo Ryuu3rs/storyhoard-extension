@@ -19,12 +19,13 @@ vi.mock("../../core/repositories/analytics", () => ({ recordAnalyticsEvent: mock
 
 vi.mock("../../core/repositories/logs", () => ({ recordLog: vi.fn(async () => {}) }))
 
+vi.mock("../../core/repositories/covers", () => ({ cacheCover: mocks.cacheCover }))
+
 vi.mock("../../database", () => ({
     db: { manga: { get: mocks.mangaGet } },
     saveResolvedChapter: mocks.saveResolvedChapter,
     saveProgress: mocks.saveProgress,
     updateManga: mocks.updateManga,
-    cacheCover: mocks.cacheCover,
     trackExternalChapter: mocks.trackExternalChapter,
     findSameSourceTitle: vi.fn(async () => undefined),
     chapterUrlWithoutPage: (url: string) => url,

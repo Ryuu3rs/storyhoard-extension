@@ -8,7 +8,6 @@ import {
     addImportedManga,
     applyCleanupGroup,
     applyUpdateCheckResult,
-    cacheCover,
     clampIdSizedChapterNumbers,
     guardMangaOnCreate,
     guardMangaOnUpdate,
@@ -16,7 +15,6 @@ import {
     db,
     exportDatabase,
     fixupDanglingChapterIds,
-    getCachedCovers,
     importDatabase,
     libraryChangeSignature,
     listArchProfiles,
@@ -36,6 +34,7 @@ import {
     switchMangaSource,
     trackExternalChapter
 } from "./database"
+import { cacheCover, getCachedCovers } from "./core/repositories/covers"
 import { toggleBookmark } from "./core/repositories/bookmarks"
 import { getAnalyticsSummary, recordAnalyticsEvent } from "./core/repositories/analytics"
 import type { LibraryManga, PageBookmark } from "./database"

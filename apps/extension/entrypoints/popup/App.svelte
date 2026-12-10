@@ -10,7 +10,7 @@
         type FollowAllIntent
     } from "../../src/features/on-page/follow-all-offer"
     import { SITE_GRANT_INTENT_KEY, type SiteGrantIntent } from "../../src/features/sources/site-grant-intent"
-    import { getCachedCovers } from "../../src/database"
+    import { getCachedCovers } from "../../src/core/repositories/covers"
     import type { LibraryManga, LibraryOverview } from "../../src/ui/row-types"
     import { hasNewerChapters } from "../../src/features/library/reading-status"
     import { rowSubtitle } from "../../src/features/library/popup-row"

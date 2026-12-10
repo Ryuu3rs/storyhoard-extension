@@ -7,7 +7,6 @@ import {
     type SourceManga
 } from "@amr/source-sdk"
 import {
-    cacheCover,
     chapterUrlWithoutPage,
     createBackup,
     db,
@@ -23,6 +22,7 @@ import {
     trackTitles,
     type LibraryManga
 } from "../../database"
+import { cacheCover } from "../../core/repositories/covers"
 import { recordAnalyticsEvent } from "../../core/repositories/analytics"
 import { diag } from "../../diag-log"
 import { ADD_AVAILABLE_BADGE } from "./follow-all-offer"

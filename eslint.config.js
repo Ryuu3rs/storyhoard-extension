@@ -169,7 +169,7 @@ export default tseslint.config(
                 {
                     patterns: [
                         {
-                            regex: "(^|/)src/(database|background|handlers)(/|$)|(^|/)src/features/[^/]+/[^/]*handlers$",
+                            regex: "(^|/)src/(database|background|handlers|core/db|core/repositories)(/|$)|(^|/)src/features/[^/]+/[^/]*handlers$",
                             message: PAGE_IMPORT_MESSAGE
                         }
                     ]
