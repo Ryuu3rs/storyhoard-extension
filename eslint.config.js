@@ -39,7 +39,7 @@ export default tseslint.config(
     },
     ...svelte.configs["flat/recommended"],
     {
-        files: ["**/*.svelte"],
+        files: ["**/*.svelte", "**/*.svelte.ts"],
         languageOptions: {
             parserOptions: { parser: tseslint.parser },
             globals: { ...globals.browser, ...wxtGlobals }
