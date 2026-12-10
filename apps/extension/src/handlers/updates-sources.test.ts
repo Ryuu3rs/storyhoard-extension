@@ -3748,6 +3748,11 @@ describe("statusWithSiteOffTitles", () => {
         noAccessIds.add("mangadex")
     }
 
+    beforeEach(async () => {
+        const { dropSiteOffMemo } = await import("./updates-sources")
+        dropSiteOffMemo()
+    })
+
     it("lists the titles waiting for their site before any check has run, without a request", async () => {
         const { statusWithSiteOffTitles } = await import("./updates-sources")
         await seedLibrary()
@@ -3804,6 +3809,94 @@ describe("statusWithSiteOffTitles", () => {
         expect(status.relinkTitles?.map(row => row.mangaId).sort()).toEqual(["m-gone", "m-nolink"])
         expect(status.needsRelink).toEqual({ "gone-site": 2 })
         expect(stored()).toEqual(status)
+    })
+
+    describe("memo", () => {
+        const offIds = async () => {
+            const { statusWithSiteOffTitles } = await import("./updates-sources")
+            return ((await statusWithSiteOffTitles()) as Status).relinkTitles?.map(row => row.mangaId).sort()
+        }
+
+        it("reuses the worked-out titles until something drops them", async () => {
+            await seedLibrary()
+            const scan = vi.spyOn(db.manga, "toArray")
+            expect(await offIds()).toEqual(["m-gone", "m-off", "m-off-2"])
+            expect(await offIds()).toEqual(["m-gone", "m-off", "m-off-2"])
+            expect(scan).toHaveBeenCalledTimes(1)
+        })
+
+        it.each([[["library"]], [["chapters"]], [["all"]], [["chapters", "library"]]] as const)(
+            "is dropped by a %j publish",
+            async scopes => {
+                const { dropSiteOffMemoFor } = await import("./updates-sources")
+                await seedLibrary()
+                expect(await offIds()).toEqual(["m-gone", "m-off", "m-off-2"])
+
+                await db.manga.delete("m-off-2")
+                expect(await offIds()).toEqual(["m-gone", "m-off", "m-off-2"])
+                dropSiteOffMemoFor([...scopes])
+
+                expect(await offIds()).toEqual(["m-gone", "m-off"])
+            }
+        )
+
+        it("is kept on a progress or site-session publish", async () => {
+            const { dropSiteOffMemoFor } = await import("./updates-sources")
+            await seedLibrary()
+            await offIds()
+            const scan = vi.spyOn(db.manga, "toArray")
+
+            dropSiteOffMemoFor(["progress"])
+            dropSiteOffMemoFor(["siteSessions"])
+            await offIds()
+
+            expect(scan).not.toHaveBeenCalled()
+        })
+
+        it("is dropped when site access is added or removed", async () => {
+            const { dropSiteOffMemo } = await import("./updates-sources")
+            await seedLibrary()
+            expect(await offIds()).toEqual(["m-gone", "m-off", "m-off-2"])
+
+            noAccessIds.delete("mangadex")
+            expect(await offIds()).toEqual(["m-gone", "m-off", "m-off-2"])
+            dropSiteOffMemo()
+
+            expect(await offIds()).toEqual(["m-gone"])
+        })
+
+        it("is worked out again when the registry's adapters change", async () => {
+            await seedLibrary()
+            expect(await offIds()).toEqual(["m-gone", "m-off", "m-off-2"])
+
+            const unregister = registerFakeSites("gone-site")
+            try {
+                expect(await offIds()).toEqual(["m-off", "m-off-2"])
+            } finally {
+                unregister()
+            }
+            expect(await offIds()).toEqual(["m-gone", "m-off", "m-off-2"])
+        })
+
+        it("does not keep a result that was being worked out when it was dropped", async () => {
+            const { dropSiteOffMemo, dropSiteOffMemoFor } = await import("./updates-sources")
+            await seedLibrary()
+            const realToArray = db.manga.toArray.bind(db.manga)
+            const droppedMidway = async () => {
+                const rows = await realToArray()
+                dropSiteOffMemoFor(["library"])
+                return rows
+            }
+            vi.spyOn(db.manga, "toArray").mockImplementationOnce(droppedMidway as unknown as typeof db.manga.toArray)
+            await offIds()
+            const scan = vi.spyOn(db.manga, "toArray")
+            scan.mockClear()
+
+            await offIds()
+
+            expect(scan).toHaveBeenCalledTimes(1)
+            dropSiteOffMemo()
+        })
     })
 })
 

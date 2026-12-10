@@ -1,6 +1,12 @@
 import type { SourceLinkRecord } from "@amr/contracts"
 import { sourceRegistry } from "@amr/sources"
-import { isNumberedChapter, latestNumberedChapter, SourceChallengeError, SourceRequestError } from "@amr/source-sdk"
+import {
+    isNumberedChapter,
+    latestNumberedChapter,
+    SourceChallengeError,
+    SourceRequestError,
+    type SourceAdapter
+} from "@amr/source-sdk"
 import { normalizeTitle } from "@amr/normalize"
 import {
     applyUpdateCheckResult,
@@ -67,7 +73,7 @@ import { delay, type HandlerMap } from "../background/handler-types"
 import { userSourcesReady } from "../background/user-sources-ready"
 import { UNLISTED_SOURCE_LABEL } from "../source-labels"
 import { listSourceLabels, listSourcePingTargets, onSourceDomain } from "../source-prefs"
-import { publishLive } from "../live"
+import { publishLive, type LiveScope } from "../live"
 import { notifyNewChapters } from "../notifications"
 import { selfUpdateAllowed } from "../self-update"
 
@@ -287,6 +293,45 @@ function siteOffCheck(): (sourceId: string) => Promise<boolean> {
     }
 }
 
+type SiteOffRow = { mangaId: string; title: string; sourceId: string; reason: RelinkReason }
+
+// The site-off titles last worked out from the library. Kept while the registry holds the same adapters, and
+// dropped on any library, chapters or "all" publish and whenever site access is added or removed.
+let siteOffMemo: { rows: SiteOffRow[]; registry: readonly SourceAdapter[] } | undefined
+let siteOffGeneration = 0
+
+export function dropSiteOffMemo(): void {
+    siteOffMemo = undefined
+    siteOffGeneration += 1
+}
+
+const SITE_OFF_SCOPES: ReadonlySet<LiveScope> = new Set<LiveScope>(["library", "chapters", "all"])
+
+export function dropSiteOffMemoFor(scopes: readonly LiveScope[]): void {
+    if (scopes.some(scope => SITE_OFF_SCOPES.has(scope))) dropSiteOffMemo()
+}
+
+const sameAdapters = (a: readonly SourceAdapter[], b: readonly SourceAdapter[]) =>
+    a.length === b.length && a.every((adapter, i) => adapter === b[i])
+
+async function siteOffRows(): Promise<SiteOffRow[]> {
+    const registry = sourceRegistry.list()
+    if (siteOffMemo && sameAdapters(siteOffMemo.registry, registry)) return siteOffMemo.rows
+    const generation = siteOffGeneration
+    const siteIsOff = siteOffCheck()
+    const manga = (await db.manga.toArray()).filter(isCheckable)
+    const links = await db.sourceLinks.bulkGet(manga.map(item => item.id))
+    const rows: SiteOffRow[] = []
+    for (const [i, item] of manga.entries()) {
+        const link = links[i] ?? (await restoreSourceLink(item.id))
+        if (link && (await siteIsOff(link.sourceId))) {
+            rows.push({ mangaId: item.id, title: item.title, sourceId: link.sourceId, reason: "site-off" })
+        }
+    }
+    if (generation === siteOffGeneration) siteOffMemo = { rows, registry }
+    return rows
+}
+
 // The stored status with its site-off titles worked out from the library, without a request, so the app shows
 // which sites to turn back on the first time it opens after an update instead of after the next check.
 export async function statusWithSiteOffTitles(): Promise<MergeableStatus | null> {
@@ -294,16 +339,7 @@ export async function statusWithSiteOffTitles(): Promise<MergeableStatus | null>
     const read = async () =>
         (await browser.storage.local.get("updateStatus"))["updateStatus"] as MergeableStatus | undefined
     if (updateCheckRunning) return (await read()) ?? null
-    const siteIsOff = siteOffCheck()
-    const manga = (await db.manga.toArray()).filter(isCheckable)
-    const links = await db.sourceLinks.bulkGet(manga.map(item => item.id))
-    const rows: Array<{ mangaId: string; title: string; sourceId: string; reason: RelinkReason }> = []
-    for (const [i, item] of manga.entries()) {
-        const link = links[i] ?? (await restoreSourceLink(item.id))
-        if (link && (await siteIsOff(link.sourceId))) {
-            rows.push({ mangaId: item.id, title: item.title, sourceId: link.sourceId, reason: "site-off" })
-        }
-    }
+    const rows = await siteOffRows()
     const previous = await read()
     if (updateCheckRunning || (!previous && rows.length === 0)) return previous ?? null
     const merged = mergeSiteOffTitles(previous, rows)
