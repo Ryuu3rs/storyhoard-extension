@@ -331,12 +331,31 @@ describe("restoring a backup file over the library (importDatabase)", () => {
         })
     })
 
-    it("an older file does not append the stale version of an edited note", async () => {
+    it("a file's note the live title lacks is joined, not dropped", async () => {
         const after = await restoreOver(
-            title("t", { notes: "Good art, great ending" }),
+            title("t", { notes: "Live note", updatedAt: 2000 }),
+            title("t", { notes: "Note written on the other profile", updatedAt: 1500 })
+        )
+        expect(after?.notes).toBe("Live note\n\nNote written on the other profile")
+    })
+
+    it("a file's note the live note already holds is not repeated", async () => {
+        const after = await restoreOver(
+            title("t", { notes: "Good art\n\nSlow middle arc" }),
             title("t", { notes: "Good art" })
         )
-        expect(after?.notes).toBe("Good art, great ending")
+        expect(after?.notes).toBe("Good art\n\nSlow middle arc")
+    })
+
+    it("restoring a file with another note twice does not grow the note", async () => {
+        await db.manga.put(title("t", { notes: "From the file" }))
+        const envelope = await database.exportDatabase()
+        await db.manga.put(title("t", { notes: "Live note" }))
+        await database.importDatabase(envelope)
+        const once = (await db.manga.get("t"))?.notes
+        await database.importDatabase(envelope)
+        expect(once).toBe("Live note\n\nFrom the file")
+        expect((await db.manga.get("t"))?.notes).toBe(once)
     })
 
     it("a file's note fills a title with none, and restoring it again does not grow it", async () => {
