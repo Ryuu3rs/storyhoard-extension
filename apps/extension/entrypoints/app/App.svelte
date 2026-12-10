@@ -7601,6 +7601,8 @@
                                     {#if (coverSrcs[manga.id] ?? manga.coverUrl) && !failedCovers.has(manga.id)}<img
                                             src={proxiedCoverUrl(coverSrcs[manga.id] ?? manga.coverUrl)}
                                             alt={manga.title}
+                                            loading="lazy"
+                                            decoding="async"
                                             data-source={manga.sourceId}
                                             class:nsfw-blur={manga.nsfw && (settings?.blurNsfw ?? true)}
                                             onerror={() => coverFailed(manga.id)} />{:else}<span
@@ -7689,6 +7691,8 @@
                                 {#if (coverSrcs[manga.id] ?? manga.coverUrl) && !failedCovers.has(manga.id)}<img
                                         src={proxiedCoverUrl(coverSrcs[manga.id] ?? manga.coverUrl)}
                                         alt=""
+                                        loading="lazy"
+                                        decoding="async"
                                         data-source={manga.sourceId}
                                         class:nsfw-blur={manga.nsfw && (settings?.blurNsfw ?? true)}
                                         onerror={() => coverFailed(manga.id)} />{:else}<span
