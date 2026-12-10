@@ -1,7 +1,7 @@
 import "fake-indexeddb/auto"
 import type { ChapterRecord, MangaRecord, SourceLinkRecord } from "@amr/contracts"
 import { afterEach, beforeEach, describe, expect, it } from "vitest"
-import { mergeChanges, type ChangeEvent, type ChangeTable } from "../core/events"
+import { changeBus, mergeChanges, type ChangeBatch, type ChangeEvent, type ChangeTable } from "../core/events"
 import {
     db,
     putChapters,
@@ -14,8 +14,9 @@ import {
     updateManga
 } from "../database"
 import type { LibraryManga } from "../database"
-import type { LiveScope } from "../live"
+import { _resetProtectedStoreForTests, getProtected } from "../protected-store"
 import { updateSettings } from "../settings"
+import { recordChallengedSites, setSiteSession } from "../site-session"
 import { liveFromBatch } from "./live-bridge"
 import { MUTATION_SCOPES } from "./mutation-scopes"
 
@@ -23,6 +24,7 @@ import { MUTATION_SCOPES } from "./mutation-scopes"
 // database write a message handler or hand publish makes, derives the change events from what actually
 // changed in the stores, maps them through the live bridge, and compares that with what the old system
 // publishes for the same write: the MUTATION_SCOPES entry plus the request's mangaId, or the hand publish.
+// Pages that moved to forwarded change events (core/events/pages.ts) count as woken by the events.
 
 const TITLE = "src-a:manga:t1"
 const OTHER = "src-a:manga:t2"
@@ -75,6 +77,8 @@ async function snapshot(): Promise<Snapshot> {
     }
     const settings = JSON.stringify(settingsStore["settings"] ?? null)
     tables.set("settings", new Map([["settings", { row: null, json: settings }]]))
+    const sessions = JSON.stringify((await getProtected("siteSessions")) ?? null)
+    tables.set("siteSessions", new Map([["siteSessions", { row: null, json: sessions }]]))
     return tables
 }
 
@@ -109,7 +113,8 @@ function diffEvents(before: Snapshot, after: Snapshot): ChangeEvent[] {
     return events
 }
 
-type Publish = { scopes: LiveScope[]; mangaIds?: string[] } | null
+// Scopes are plain strings so a retired scope ("siteSessions") can still describe the old publish.
+type Publish = { scopes: string[]; mangaIds?: string[] } | null
 
 async function runWrite(write: () => Promise<unknown>): Promise<{ events: ChangeEvent[]; publish: Publish }> {
     const before = await snapshot()
@@ -129,15 +134,25 @@ function oldFromTable(type: keyof typeof MUTATION_SCOPES, mangaId?: string): Pub
     return { scopes: [...scopes], ...(mangaId ? { mangaIds: [mangaId] } : {}) }
 }
 
-// The pages that subscribe today (entrypoints/app/App.svelte and entrypoints/reader/App.svelte).
-function woken(publish: Publish, readerTitle: string): string[] {
-    if (!publish) return []
-    const has = (scope: LiveScope) => publish.scopes.includes(scope) || publish.scopes.includes("all")
-    const out: string[] = []
-    if (["library", "chapters", "progress"].some(scope => has(scope as LiveScope))) out.push("app")
-    if (has("siteSessions")) out.push("app:siteSessions")
-    if (has("chapters") && (!publish.mangaIds || publish.mangaIds.includes(readerTitle))) out.push("reader")
-    return out
+// Pages listening for forwarded change events, and the stores they listen for.
+const CHANGE_SUBSCRIBERS: { page: string; tables: ChangeTable[] }[] = [
+    { page: "app:siteSessions", tables: ["siteSessions"] }
+]
+
+// The pages that subscribe today (entrypoints/app/App.svelte and entrypoints/reader/App.svelte), woken by
+// a live publish and, for the new system, by the forwarded change events.
+function woken(publish: Publish, readerTitle: string, events: ChangeEvent[] = []): string[] {
+    const out = new Set<string>()
+    if (publish) {
+        const has = (scope: string) => publish.scopes.includes(scope) || publish.scopes.includes("all")
+        if (["library", "chapters", "progress"].some(has)) out.add("app")
+        if (has("siteSessions")) out.add("app:siteSessions")
+        if (has("chapters") && (!publish.mangaIds || publish.mangaIds.includes(readerTitle))) out.add("reader")
+    }
+    for (const { page, tables } of CHANGE_SUBSCRIBERS) {
+        if (events.some(event => tables.includes(event.table))) out.add(page)
+    }
+    return [...out]
 }
 
 function sorted(publish: Publish) {
@@ -153,6 +168,8 @@ async function seedTitle(id = TITLE) {
     })
 }
 
+const SITE = { origin: "https://source-a.test", openUrl: "https://source-a.test/title/t1", sampleTitle: "First" }
+
 beforeEach(async () => {
     await Promise.all(db.tables.map(table => table.clear()))
     settingsStore = {}
@@ -160,11 +177,18 @@ beforeEach(async () => {
     globalThis.browser = {
         storage: {
             local: {
-                get: async (key: string) => (key in settingsStore ? { [key]: settingsStore[key] } : {}),
-                set: async (items: Record<string, unknown>) => Object.assign(settingsStore, items)
+                get: async (keys: string | string[]) =>
+                    Object.fromEntries(
+                        (Array.isArray(keys) ? keys : [keys])
+                            .filter(key => key in settingsStore)
+                            .map(key => [key, settingsStore[key]])
+                    ),
+                set: async (items: Record<string, unknown>) => Object.assign(settingsStore, items),
+                remove: async (keys: string[]) => keys.forEach(key => delete settingsStore[key])
             }
         }
     }
+    await _resetProtectedStoreForTests()
 })
 
 afterEach(() => {
@@ -320,6 +344,21 @@ const cases: Case[] = [
         write: () => updateManga("src-a:manga:missing", { rating: 2 } as Partial<LibraryManga>),
         old: () => oldFromTable("library:rate", "src-a:manga:missing"),
         newDiffers: { publish: null, reason: "nothing changed, so nothing is sent" }
+    },
+    {
+        name: "site sessions: a check records a challenged site (retired hand publish)",
+        touches: ["siteSessions"],
+        write: () => recordChallengedSites([SITE]),
+        old: () => ({ scopes: ["siteSessions"] }),
+        newDiffers: { publish: null, reason: "the app hears it as a forwarded change event, not a live publish" }
+    },
+    {
+        name: "site-session:set turns a session on (retired hand publish)",
+        touches: ["siteSessions"],
+        seed: () => recordChallengedSites([SITE]),
+        write: () => setSiteSession(SITE.origin, true),
+        old: () => ({ scopes: ["siteSessions"] }),
+        newDiffers: { publish: null, reason: "the app hears it as a forwarded change event, not a live publish" }
     }
 ]
 
@@ -334,14 +373,39 @@ describe("change events beside the old live publishes", () => {
             expect(sorted(fresh)).toEqual(sorted(testCase.newDiffers ? testCase.newDiffers.publish : old))
 
             // No page the old publish woke is missed, unless nothing it reads changed.
-            if (fresh !== null) {
+            if (events.length > 0) {
                 for (const reader of [TITLE, OTHER]) {
                     const missed = woken(old, reader)
                         .filter(page => page !== "reader" || readerNeedsWake(events, reader))
-                        .filter(page => !woken(fresh, reader).includes(page))
+                        .filter(page => !woken(fresh, reader, events).includes(page))
                     expect(missed, `pages missed for a reader on ${reader}`).toEqual([])
                 }
             }
+        })
+    }
+})
+
+// The writers moved to change events must report exactly the stores the diff sees them change.
+describe("moved writers report what they change", () => {
+    const moved: { name: string; seed?: () => Promise<unknown>; write: () => Promise<unknown> }[] = [
+        { name: "settings:update", write: () => updateSettings({ autoAdd: false }) },
+        { name: "site session record", write: () => recordChallengedSites([SITE]) },
+        {
+            name: "site-session:set",
+            seed: () => recordChallengedSites([SITE]),
+            write: () => setSiteSession(SITE.origin, true)
+        }
+    ]
+    for (const writer of moved) {
+        it(writer.name, async () => {
+            await writer.seed?.()
+            changeBus.flush()
+            const batches: ChangeBatch[] = []
+            const stop = changeBus.subscribe(batch => batches.push(batch))
+            const { events } = await runWrite(writer.write)
+            changeBus.flush()
+            stop()
+            expect(batches.flat().map(event => event.table)).toEqual(events.map(event => event.table))
         })
     }
 })
