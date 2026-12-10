@@ -2,7 +2,7 @@ import { matchesSourceDomain } from "@amr/source-sdk"
 import { sourceRegistry } from "@amr/sources"
 import { isDetectedSourceId, DETECTED_SOURCE_PREFIX } from "./detected-site"
 import { rowOrigin } from "./arch-sources"
-import { db, listArchProfileRows } from "./database"
+import { db, listArchProfileRows, trackKeys, trackStores } from "./database"
 import { getCachedOfficialSites, isOfficialHost } from "./official-sources"
 import {
     appendNewSources,
@@ -198,7 +198,13 @@ async function syncPrefs(known: Map<string, KnownSource>, also?: string): Promis
     return db.transaction("rw", db.sourcePrefs, async () => {
         const stored = await db.sourcePrefs.toArray()
         const added = newRows(known, stored, also)
-        if (added.length > 0) await db.sourcePrefs.bulkPut(added)
+        if (added.length > 0) {
+            await trackKeys(
+                "sourcePrefs",
+                added.map(p => p.sourceId),
+                () => db.sourcePrefs.bulkPut(added)
+            )
+        }
         return sortSourcePrefs([...stored, ...added]).filter(p => known.has(p.sourceId))
     })
 }
@@ -278,12 +284,14 @@ export async function setSourceName(sourceId: string, rawName: string | null): P
     if (!known.has(sourceId)) throw new Error("Unknown source")
     await syncPrefs(known, sourceId)
     const name = rawName === null ? undefined : sanitizeSourceName(rawName)
-    await db.transaction("rw", db.sourcePrefs, async () => {
-        const row = await db.sourcePrefs.get(sourceId)
-        if (!row) return
-        const { name: _drop, ...rest } = row
-        await db.sourcePrefs.put({ ...rest, ...(name !== undefined ? { name } : {}), updatedAt: Date.now() })
-    })
+    await trackKeys("sourcePrefs", [sourceId], () =>
+        db.transaction("rw", db.sourcePrefs, async () => {
+            const row = await db.sourcePrefs.get(sourceId)
+            if (!row) return
+            const { name: _drop, ...rest } = row
+            await db.sourcePrefs.put({ ...rest, ...(name !== undefined ? { name } : {}), updatedAt: Date.now() })
+        })
+    )
     labelsInFlight = undefined
 }
 
@@ -291,6 +299,11 @@ export async function setSourceName(sourceId: string, rawName: string | null): P
 export async function moveSource(sourceId: string, to: number): Promise<void> {
     const known = await gatherKnownSources()
     if (!known.has(sourceId)) throw new Error("Unknown source")
+    await trackStores(["sourcePrefs"], () => moveSourceRows(known, sourceId, to))
+    labelsInFlight = undefined
+}
+
+async function moveSourceRows(known: Map<string, KnownSource>, sourceId: string, to: number): Promise<void> {
     await db.transaction("rw", db.sourcePrefs, async () => {
         const stored = await db.sourcePrefs.toArray()
         const all = sortSourcePrefs([...stored, ...newRows(known, stored, sourceId)])
@@ -309,7 +322,6 @@ export async function moveSource(sourceId: string, to: number): Promise<void> {
         ].map((row, position) => ({ ...row, position }))
         await db.sourcePrefs.bulkPut(rows)
     })
-    labelsInFlight = undefined
 }
 
 // The sources the user has put in an order, best first. Empty until they reorder, so the ranker keeps

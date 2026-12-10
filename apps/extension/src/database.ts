@@ -739,7 +739,10 @@ export type TrackedStore =
     | "sourceLinks"
     | "covers"
     | "workOverrides"
-export type TitleStore = Exclude<TrackedStore, "workOverrides">
+    | "sourcePrefs"
+    | "versions"
+    | "archProfiles"
+export type TitleStore = Exclude<TrackedStore, "workOverrides" | "sourcePrefs" | "versions" | "archProfiles">
 export const TITLE_STORES: readonly TitleStore[] = [
     "sourceLinks",
     "chapters",
@@ -799,7 +802,7 @@ async function holdBackFirstLists(sourceId: string): Promise<void> {
 
 // ARCH TRACK A (experimental): CRUD for user-imported source profiles.
 export async function putArchProfile(id: string, profile: unknown, origin: ArchProfileOrigin = "user"): Promise<void> {
-    await db.archProfiles.put({ id, profile, importedAt: Date.now(), origin })
+    await trackKeys("archProfiles", [id], () => db.archProfiles.put({ id, profile, importedAt: Date.now(), origin }))
 }
 
 // An imported or pulled row must never replace a local one with less: a seed (recognition-only) row
@@ -824,13 +827,15 @@ export async function storeDerivedSeedList(
     derivedList: unknown,
     isStillSeed: (row: StoredArchProfile) => boolean
 ): Promise<boolean> {
-    return db.transaction("rw", db.archProfiles, db.manga, async () => {
-        const row = await db.archProfiles.get(id)
-        if (!row || !isStillSeed(row)) return false
-        await db.archProfiles.put({ ...row, origin: "seed", derivedList })
-        await holdBackFirstLists(id)
-        return true
-    })
+    return trackKeys("archProfiles", [id], () =>
+        db.transaction("rw", db.archProfiles, db.manga, async () => {
+            const row = await db.archProfiles.get(id)
+            if (!row || !isStillSeed(row)) return false
+            await db.archProfiles.put({ ...row, origin: "seed", derivedList })
+            await holdBackFirstLists(id)
+            return true
+        })
+    )
 }
 
 // Replace a user-added site's profile with the one a re-read of its list produced, holding back each title's
@@ -840,13 +845,15 @@ export async function storeReprobedSiteProfile(
     profile: unknown,
     isUnchanged: (row: StoredArchProfile) => boolean
 ): Promise<boolean> {
-    return db.transaction("rw", db.archProfiles, db.manga, async () => {
-        const row = await db.archProfiles.get(id)
-        if (!row || !isUnchanged(row)) return false
-        await db.archProfiles.put({ ...row, profile })
-        await holdBackFirstLists(id)
-        return true
-    })
+    return trackKeys("archProfiles", [id], () =>
+        db.transaction("rw", db.archProfiles, db.manga, async () => {
+            const row = await db.archProfiles.get(id)
+            if (!row || !isUnchanged(row)) return false
+            await db.archProfiles.put({ ...row, profile })
+            await holdBackFirstLists(id)
+            return true
+        })
+    )
 }
 
 // Rewrite a profile row's chapter-list recipe, holding back each title's first list from counting as new
@@ -856,14 +863,16 @@ export async function replaceArchProfileRecipe(
     id: string,
     change: (row: StoredArchProfile) => StoredArchProfile | undefined
 ): Promise<boolean> {
-    return db.transaction("rw", db.archProfiles, db.manga, async () => {
-        const row = await db.archProfiles.get(id)
-        const next = row ? change(row) : undefined
-        if (!next || next.id !== id) return false
-        await db.archProfiles.put(next)
-        await holdBackFirstLists(id)
-        return true
-    })
+    return trackKeys("archProfiles", [id], () =>
+        db.transaction("rw", db.archProfiles, db.manga, async () => {
+            const row = await db.archProfiles.get(id)
+            const next = row ? change(row) : undefined
+            if (!next || next.id !== id) return false
+            await db.archProfiles.put(next)
+            await holdBackFirstLists(id)
+            return true
+        })
+    )
 }
 
 export async function listArchProfiles(): Promise<unknown[]> {
@@ -875,7 +884,7 @@ export async function listArchProfileRows(): Promise<StoredArchProfile[]> {
 }
 
 export async function deleteArchProfile(id: string): Promise<void> {
-    await db.archProfiles.delete(id)
+    await trackKeys("archProfiles", [id], () => db.archProfiles.delete(id))
 }
 
 // ARCH TRACK A: version-pool CRUD. latestChapterNumber is sanitized to finite-or-absent on write,
@@ -890,11 +899,16 @@ function sanitizeVersion(v: VersionRecord): VersionRecord {
 }
 
 export async function putVersion(version: VersionRecord): Promise<void> {
-    await db.versions.put(sanitizeVersion(version))
+    await trackKeys("versions", [version.id], () => db.versions.put(sanitizeVersion(version)))
 }
 
 export async function putVersions(versions: VersionRecord[]): Promise<void> {
-    if (versions.length > 0) await db.versions.bulkPut(versions.map(sanitizeVersion))
+    if (versions.length === 0) return
+    await trackKeys(
+        "versions",
+        versions.map(v => v.id),
+        () => db.versions.bulkPut(versions.map(sanitizeVersion))
+    )
 }
 
 export async function listVersionsByWork(workKey: string): Promise<VersionRecord[]> {
@@ -906,13 +920,13 @@ export async function listAllVersions(): Promise<VersionRecord[]> {
 }
 
 export async function deleteVersion(id: string): Promise<void> {
-    await db.versions.delete(id)
+    await trackKeys("versions", [id], () => db.versions.delete(id))
 }
 
 // Drop every version row for a source - used when a user-imported source/profile is removed so the
 // ranker stops surfacing a version that can no longer be opened.
 export async function deleteVersionsForSource(sourceId: string): Promise<void> {
-    await db.versions.where("sourceId").equals(sourceId).delete()
+    await trackStores(["versions"], () => db.versions.where("sourceId").equals(sourceId).delete())
 }
 
 export async function putWorkOverride(override: WorkOverride): Promise<void> {
@@ -1190,7 +1204,9 @@ async function deleteMangaRows(row: LibraryManga | undefined, mangaId: string): 
     // The title's own ranking row (see versionIdFor); a mirror row for the same work is left alone.
     const ownVersionId = row?.sourceMangaId ? `${row.sourceId}:${row.sourceMangaId}` : mangaId
     const ownVersion = await db.versions.get(ownVersionId)
-    if (ownVersion?.observedVia === "own-source") await db.versions.delete(ownVersionId)
+    if (ownVersion?.observedVia === "own-source") {
+        await trackKeys("versions", [ownVersionId], () => db.versions.delete(ownVersionId))
+    }
     await db.manga.delete(mangaId)
     await db.sourceLinks.delete(mangaId)
     await db.chapters.where("mangaId").equals(mangaId).delete()
@@ -1370,9 +1386,13 @@ export async function promoteDetectedManga(
 // The ranking rows go. The replacing site takes the earlier of the two places, and a name or ranking the user
 // gave the detected source when it has none of its own.
 async function retireEmptiedSource(fromSourceId: string, toSourceId: string): Promise<void> {
+    await trackKeys("sourcePrefs", [fromSourceId, toSourceId], () => retireEmptiedSourceRows(fromSourceId, toSourceId))
+}
+
+async function retireEmptiedSourceRows(fromSourceId: string, toSourceId: string): Promise<void> {
     await db.transaction("rw", [db.manga, db.versions, db.sourcePrefs], async () => {
         if ((await db.manga.where("sourceId").equals(fromSourceId).count()) > 0) return
-        await db.versions.where("sourceId").equals(fromSourceId).delete()
+        await trackStores(["versions"], () => db.versions.where("sourceId").equals(fromSourceId).delete())
         const left = await db.sourcePrefs.get(fromSourceId)
         if (!left) return
         const taker = await db.sourcePrefs.get(toSourceId)
@@ -1426,7 +1446,8 @@ async function promoteOne(
             const row = await db.manga.get(rowId)
             if (!row?.sourceMangaId) return undefined
             // The detected copy's ranking row (see versionIdFor); the moved title gets its own from the library.
-            await db.versions.delete(`${row.sourceId}:${row.sourceMangaId}`)
+            const detectedVersionId = `${row.sourceId}:${row.sourceMangaId}`
+            await trackKeys("versions", [detectedVersionId], () => db.versions.delete(detectedVersionId))
             let sourceMangaId = row.sourceMangaId
             let mangaUrl = row.mangaUrl
             if (identify) {
@@ -3946,7 +3967,10 @@ export async function importDatabase(
             ["progress", candidateProgress],
             ["historyEvents", historyToWrite],
             ["pageBookmarks", bookmarksToWrite],
-            ["workOverrides", data.workOverrides]
+            ["workOverrides", data.workOverrides],
+            ["archProfiles", data.archProfiles],
+            ["versions", data.versions],
+            ["sourcePrefs", data.sourcePrefs]
         ]),
         () =>
             db.transaction(
@@ -4199,11 +4223,16 @@ export async function restoreTitleFromBackup(backupId: number, mangaId: string):
                     leftId && leftId !== restoredId ? data.versions.find(v => v.id === leftId) : undefined
                 if (leftBefore && leftBefore.observedVia !== "own-source") {
                     const live = await db.versions.get(leftBefore.id)
-                    await db.versions.put({ ...(live ?? leftBefore), observedVia: leftBefore.observedVia })
+                    await trackKeys("versions", [leftBefore.id], () =>
+                        db.versions.put({ ...(live ?? leftBefore), observedVia: leftBefore.observedVia })
+                    )
                 }
                 const back = await db.versions.get(restoredId)
-                if (back && back.observedVia !== "own-source")
-                    await db.versions.put({ ...back, observedVia: "own-source" })
+                if (back && back.observedVia !== "own-source") {
+                    await trackKeys("versions", [restoredId], () =>
+                        db.versions.put({ ...back, observedVia: "own-source" })
+                    )
+                }
                 await db.chapters.where("mangaId").equals(mangaId).delete()
                 await db.chapters.bulkPut(chapters)
                 await db.sourceLinks.delete(mangaId)
@@ -4304,7 +4333,10 @@ export async function restoreBackup(id: number): Promise<{ manga: number; chapte
                 "pageBookmarks",
                 "workOverrides",
                 "downloads",
-                "covers"
+                "covers",
+                "archProfiles",
+                "versions",
+                "sourcePrefs"
             ])
     )
 }

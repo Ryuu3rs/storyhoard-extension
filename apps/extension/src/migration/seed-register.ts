@@ -29,7 +29,7 @@
 
 import type { SiteProfile } from "@amr/source-engine"
 import { registerStoredArchProfiles } from "../arch-sources"
-import { db, putArchProfile } from "../database"
+import { db, putArchProfile, trackKeys } from "../database"
 import { OFFICIAL_SITES_DEFAULT, isOfficialHost } from "../official-sources"
 import { canonical, loadSeedProfiles } from "./seed-profiles"
 
@@ -142,12 +142,14 @@ export async function rollbackSourceMigrationSeed(): Promise<{ removed: string[]
     const seed = loadSeedProfiles()
     for (const id of flag.seeded) {
         const expected = seed.get(id)
-        const deleted = await db.transaction("rw", db.archProfiles, async () => {
-            const row = await db.archProfiles.get(id)
-            if (!row || !expected || canonical(row.profile) !== canonical(expected)) return false
-            await db.archProfiles.delete(id)
-            return true
-        })
+        const deleted = await trackKeys("archProfiles", [id], () =>
+            db.transaction("rw", db.archProfiles, async () => {
+                const row = await db.archProfiles.get(id)
+                if (!row || !expected || canonical(row.profile) !== canonical(expected)) return false
+                await db.archProfiles.delete(id)
+                return true
+            })
+        )
         ;(deleted ? removed : kept).push(id)
     }
     await browser.storage.local.remove(MIGRATED_SOURCES_FLAG)
