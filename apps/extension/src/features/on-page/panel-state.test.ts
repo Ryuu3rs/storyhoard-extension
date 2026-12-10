@@ -123,7 +123,7 @@ describe("the inline copies in the panel match the exported helpers", () => {
     }
 
     it("chapterUrlWithoutPage and what it depends on", () => {
-        const database = read("../database.ts")
+        const database = read("../../database.ts")
         expect(functionText(panel, "chapterUrlWithoutPage")).toBe(functionText(database, "chapterUrlWithoutPage"))
         for (const constant of ["NON_TITLE_SEGMENTS", "OPAQUE_ID"]) {
             const line = (source: string) =>

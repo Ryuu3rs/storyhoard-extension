@@ -19,17 +19,17 @@ const mocks = vi.hoisted(() => ({
     getSettings: vi.fn()
 }))
 
-vi.mock("../features/sources/arch-sources", () => ({
+vi.mock("../sources/arch-sources", () => ({
     captureTabSignals: mocks.captureTabSignals,
     findUpgradeableSeed: mocks.findUpgradeableSeed
 }))
-vi.mock("../features/sources/add-source-handlers", () => ({
+vi.mock("../sources/add-source-handlers", () => ({
     knownSourceFor: mocks.knownSourceFor,
     addSourceFromTab: mocks.addSourceFromTab,
     deriveSeedListOnVisit: mocks.deriveSeedListOnVisit
 }))
-vi.mock("../settings", () => ({ getSettings: mocks.getSettings }))
-vi.mock("../features/sources/sources", () => ({ findSource: mocks.findSource }))
+vi.mock("../../settings", () => ({ getSettings: mocks.getSettings }))
+vi.mock("../sources/sources", () => ({ findSource: mocks.findSource }))
 vi.mock("./capture", () => ({
     captureChapter: mocks.captureChapter,
     clearAddAvailableBadge: mocks.clearAddAvailableBadge,
@@ -37,11 +37,11 @@ vi.mock("./capture", () => ({
     setAddAvailableBadge: mocks.setAddAvailableBadge
 }))
 vi.mock("./panel-injection", () => ({ injectPanelForTab: mocks.injectPanelForTab }))
-vi.mock("../features/sources/tab-fetch", () => ({
+vi.mock("../sources/tab-fetch", () => ({
     isInternalTab: mocks.isInternalTab,
     isInternalUrl: mocks.isInternalUrl
 }))
-vi.mock("./user-sources-ready", () => ({ userSourcesReady: mocks.userSourcesReady }))
+vi.mock("../../background/user-sources-ready", () => ({ userSourcesReady: mocks.userSourcesReady }))
 
 const { handleTabUpdated, forgetTab, recheckTab } = await import("./tab-updated")
 

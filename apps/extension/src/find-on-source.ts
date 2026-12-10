@@ -17,7 +17,7 @@ import { isDetectedSourceId } from "./features/sources/detected-site"
 import { diag } from "./diag-log"
 import { hasNoSite } from "./find-source"
 import { isStillSample } from "./core/sample-rows"
-import { seriesNameFromTitle } from "./series-name"
+import { seriesNameFromTitle } from "./features/on-page/series-name"
 import { findSeriesOnSource, getSourceById } from "./features/sources/sources"
 import { titleKey, workKeyOf } from "./work-identity"
 

@@ -2,23 +2,23 @@ import "fake-indexeddb/auto"
 import { draftProfileFromChapterPage, parseProfile, type SiteProfile } from "@amr/source-engine"
 import { sourceRegistry } from "@amr/sources"
 import { beforeEach, describe, expect, it, vi } from "vitest"
-import type { HandlerContext } from "../background/handler-types"
-import type { LibraryManga } from "../database"
-import { recordChanges } from "../test-support/change-recorder"
+import type { HandlerContext } from "../../background/handler-types"
+import type { LibraryManga } from "../../database"
+import { recordChanges } from "../../test-support/change-recorder"
 
 const changes = recordChanges()
 
 const notifyNewChaptersMock = vi.fn()
-vi.mock("../features/updates/notifications", () => ({
+vi.mock("../updates/notifications", () => ({
     notifyNewChapters: (...args: unknown[]) => notifyNewChaptersMock(...args)
 }))
 
-vi.mock("../settings", () => ({ getSettings: async () => ({ language: "en" }) }))
-vi.mock("../features/sources/tab-fetch", () => ({ fetchChapterHtmlViaTab: vi.fn() }))
+vi.mock("../../settings", () => ({ getSettings: async () => ({ language: "en" }) }))
+vi.mock("../sources/tab-fetch", () => ({ fetchChapterHtmlViaTab: vi.fn() }))
 
 const scheduleMock = vi.fn()
-vi.mock("../features/updates/chapter-cache", async importOriginal => ({
-    ...(await importOriginal<typeof import("../features/updates/chapter-cache")>()),
+vi.mock("../updates/chapter-cache", async importOriginal => ({
+    ...(await importOriginal<typeof import("../updates/chapter-cache")>()),
     scheduleChapterListRefresh: (...args: unknown[]) => scheduleMock(...args)
 }))
 
@@ -29,10 +29,10 @@ vi.stubGlobal("browser", {
     }
 })
 
-const { db } = await import("../database")
-const { readerHandlers } = await import("./reader")
-const { registerProfile, chapterListForUrl } = await import("../features/sources/arch-sources")
-const { MAX_OBSERVED_ITEMS } = await import("../observed-chapter-list")
+const { db } = await import("../../database")
+const { readerHandlers } = await import("./handlers")
+const { registerProfile, chapterListForUrl } = await import("../sources/arch-sources")
+const { MAX_OBSERVED_ITEMS } = await import("./observed-chapter-list")
 
 const ctx: HandlerContext = { sender: {} as HandlerContext["sender"] }
 

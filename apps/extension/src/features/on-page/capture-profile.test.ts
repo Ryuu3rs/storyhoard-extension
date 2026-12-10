@@ -15,7 +15,7 @@ const mocks = vi.hoisted(() => ({
     fetchCoverBlob: vi.fn()
 }))
 
-vi.mock("../database", () => ({
+vi.mock("../../database", () => ({
     db: { manga: { get: mocks.mangaGet } },
     saveResolvedChapter: mocks.saveResolvedChapter,
     saveProgress: mocks.saveProgress,
@@ -31,15 +31,15 @@ vi.mock("../database", () => ({
     EXTERNAL_CHAPTER_TITLE: "External chapter",
     recordLog: vi.fn(async () => {})
 }))
-vi.mock("../features/sources/sources", () => ({
+vi.mock("../sources/sources", () => ({
     findSource: mocks.findSource,
     resolveChapterUrl: mocks.resolveChapterUrl,
     resolveMangaMetadata: mocks.resolveMangaMetadata
 }))
-vi.mock("../features/sources/arch-sources", () => ({ isProfileSource: mocks.isProfileSource }))
-vi.mock("../settings", () => ({ getSettings: async () => ({ autoAdd: true, markReadOnVisit: true }) }))
-vi.mock("../features/updates/chapter-cache", () => ({ scheduleChapterListRefresh: vi.fn() }))
-vi.mock("./covers", () => ({ fetchCoverBlob: mocks.fetchCoverBlob }))
+vi.mock("../sources/arch-sources", () => ({ isProfileSource: mocks.isProfileSource }))
+vi.mock("../../settings", () => ({ getSettings: async () => ({ autoAdd: true, markReadOnVisit: true }) }))
+vi.mock("../updates/chapter-cache", () => ({ scheduleChapterListRefresh: vi.fn() }))
+vi.mock("../../background/covers", () => ({ fetchCoverBlob: mocks.fetchCoverBlob }))
 
 const { captureChapter } = await import("./capture")
 

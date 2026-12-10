@@ -2,8 +2,8 @@ import "fake-indexeddb/auto"
 import type { ChapterRecord } from "@amr/contracts"
 import { SourceRequestError } from "@amr/source-sdk"
 import { beforeEach, describe, expect, it, vi } from "vitest"
-import type { HandlerContext } from "../background/handler-types"
-import type { LibraryManga } from "../database"
+import type { HandlerContext } from "../../background/handler-types"
+import type { LibraryManga } from "../../database"
 
 const resolveChapterUrlMock = vi.fn()
 const resolveChapterFromHtmlMock = vi.fn()
@@ -12,7 +12,7 @@ const findSourceMock = vi.fn()
 const getSourceByIdMock = vi.fn()
 const resolveMangaMetadataMock = vi.fn()
 
-vi.mock("../features/sources/sources", () => ({
+vi.mock("../sources/sources", () => ({
     findSource: (...args: unknown[]) => findSourceMock(...args),
     getSourceById: (...args: unknown[]) => getSourceByIdMock(...args),
     resolveChapterUrl: (...args: unknown[]) => resolveChapterUrlMock(...args),
@@ -26,26 +26,26 @@ vi.mock("../features/sources/sources", () => ({
 }))
 
 const fetchChapterHtmlViaTabMock = vi.fn()
-vi.mock("../features/sources/tab-fetch", () => ({
+vi.mock("../sources/tab-fetch", () => ({
     fetchChapterHtmlViaTab: (...args: unknown[]) => fetchChapterHtmlViaTabMock(...args)
 }))
 
 const getSettingsMock = vi.fn()
-vi.mock("../settings", () => ({
+vi.mock("../../settings", () => ({
     getSettings: (...args: unknown[]) => getSettingsMock(...args)
 }))
 // Default so handlers that read settings.language (chapter:siblings, reader:chapters)
 // always get an object; individual tests override with their own resolved value.
 getSettingsMock.mockResolvedValue({ language: "en" })
 
-const { recordChanges } = await import("../test-support/change-recorder")
+const { recordChanges } = await import("../../test-support/change-recorder")
 const changes = recordChanges()
 
-const { db } = await import("../database")
-const { readerHandlers } = await import("./reader")
-const { captureChapter } = await import("../background/capture")
+const { db } = await import("../../database")
+const { readerHandlers } = await import("./handlers")
+const { captureChapter } = await import("./capture")
 
-vi.spyOn(await import("../features/updates/chapter-cache"), "scheduleChapterListRefresh").mockImplementation(() => {})
+vi.spyOn(await import("../updates/chapter-cache"), "scheduleChapterListRefresh").mockImplementation(() => {})
 
 // captureChapter's success/external paths call flashAddedBadge(), which touches the
 // WebExtension `browser` global - not present under vitest's node environment (WXT
@@ -334,7 +334,7 @@ describe("chapter:track (mark-read) chapter-list population", () => {
     }
 
     it("does not spawn a crawl when the title already has a cached chapter list", async () => {
-        const { scheduleChapterListRefresh } = await import("../features/updates/chapter-cache")
+        const { scheduleChapterListRefresh } = await import("../updates/chapter-cache")
         trackSource()
         const handler = readerHandlers["chapter:track"]!
 
@@ -368,7 +368,7 @@ describe("chapter:track (mark-read) chapter-list population", () => {
     })
 
     it("does not re-crawl a genuine oneshot (one chapter) on a later re-track", async () => {
-        const { scheduleChapterListRefresh } = await import("../features/updates/chapter-cache")
+        const { scheduleChapterListRefresh } = await import("../updates/chapter-cache")
         trackSource()
         const handler = readerHandlers["chapter:track"]!
 
@@ -383,7 +383,7 @@ describe("chapter:track (mark-read) chapter-list population", () => {
     })
 
     it("populates the list on a first track, the only path left when auto-add is off", async () => {
-        const { scheduleChapterListRefresh } = await import("../features/updates/chapter-cache")
+        const { scheduleChapterListRefresh } = await import("../updates/chapter-cache")
         trackSource()
         vi.mocked(scheduleChapterListRefresh).mockClear()
 

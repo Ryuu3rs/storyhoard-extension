@@ -14,8 +14,8 @@ vi.mock("./sources", async importOriginal => ({
     ...(await importOriginal<typeof import("./sources")>()),
     getSourceById: vi.fn(() => ({ manifest: { id: "site" } }))
 }))
-vi.mock("../../background/capture", async importOriginal => ({
-    ...(await importOriginal<typeof import("../../background/capture")>()),
+vi.mock("../on-page/capture", async importOriginal => ({
+    ...(await importOriginal<typeof import("../on-page/capture")>()),
     refreshExternalMangaMetadata: vi.fn()
 }))
 vi.mock("../../handlers/library", () => ({ libraryHandlers: { "library:switch": vi.fn(async () => ({})) } }))
@@ -23,7 +23,7 @@ vi.mock("../../handlers/library", () => ({ libraryHandlers: { "library:switch": 
 const { db, exportDatabase, importDatabase } = await import("../../database")
 const { resolveSource } = await import("../../source-resolver")
 const { libraryHandlers } = await import("../../handlers/library")
-const { refreshExternalMangaMetadata } = await import("../../background/capture")
+const { refreshExternalMangaMetadata } = await import("../on-page/capture")
 const { approveSiteOrigins } = await import("./site-approvals")
 const { validateProfileScope } = await import("./source-scope")
 const { parseProfile } = await import("@amr/source-engine")

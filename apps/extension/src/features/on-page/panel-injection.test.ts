@@ -4,18 +4,18 @@ import { sourceRegistry } from "@amr/sources"
 import { beforeEach, describe, expect, it, vi } from "vitest"
 
 const officialSites = vi.hoisted(() => ({ list: [] as Array<{ domain: string; name: string; verified: boolean }> }))
-vi.mock("../features/sources/official-sources", async importOriginal => ({
-    ...(await importOriginal<typeof import("../features/sources/official-sources")>()),
+vi.mock("../sources/official-sources", async importOriginal => ({
+    ...(await importOriginal<typeof import("../sources/official-sources")>()),
     getCachedOfficialSites: async () => officialSites.list
 }))
-vi.mock("../settings", () => ({ getSettings: async () => ({ language: "en" }) }))
-vi.mock("../features/updates/chapter-cache", () => ({ scheduleChapterListRefresh: vi.fn() }))
+vi.mock("../../settings", () => ({ getSettings: async () => ({ language: "en" }) }))
+vi.mock("../updates/chapter-cache", () => ({ scheduleChapterListRefresh: vi.fn() }))
 
 const executeScript = vi.fn()
 vi.stubGlobal("browser", { scripting: { executeScript } })
 
 const { injectPanelForTab } = await import("./panel-injection")
-const { registerProfile } = await import("../features/sources/arch-sources")
+const { registerProfile } = await import("../sources/arch-sources")
 
 const PAGE = "https://reader.example/manga/demo-title/chapter-2"
 

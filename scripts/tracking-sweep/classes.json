@@ -17,14 +17,14 @@
                 {
                     "id": "N1b",
                     "kind": "unit",
-                    "file": "apps/extension/src/observed-chapter-list.test.ts",
+                    "file": "apps/extension/src/features/on-page/observed-chapter-list.test.ts",
                     "grep": "moves a volume-numbered row to its chapter number",
                     "incident": "stored rows repair themselves after the volume fix (0.33.1 #185)"
                 },
                 {
                     "id": "N1c",
                     "kind": "unit",
-                    "file": "apps/extension/src/chapter-row-moves.test.ts",
+                    "file": "apps/extension/src/features/on-page/chapter-row-moves.test.ts",
                     "grep": "keeps the read state on the chapter the user actually read",
                     "incident": "renumbered rows keep the read chapter (0.33.1 #185)"
                 },
@@ -45,7 +45,7 @@
                 {
                     "id": "N2c",
                     "kind": "unit",
-                    "file": "apps/extension/src/chapter-row-moves.test.ts",
+                    "file": "apps/extension/src/features/on-page/chapter-row-moves.test.ts",
                     "grep": "moves an id-numbered visit's history onto the listed row",
                     "incident": "id-numbered visit healed onto the real row (#189)"
                 },
@@ -59,7 +59,7 @@
                 {
                     "id": "N2e",
                     "kind": "unit",
-                    "file": "apps/extension/src/handlers/reader-detected.test.ts",
+                    "file": "apps/extension/src/features/on-page/reader-detected.test.ts",
                     "grep": "numbers an opaque-id chapter from the page label",
                     "incident": "opaque-id chapter numbered from its label (#189, #195)"
                 },
@@ -80,7 +80,7 @@
                 {
                     "id": "N4b",
                     "kind": "unit",
-                    "file": "apps/extension/src/handlers/reader-label-trust.test.ts",
+                    "file": "apps/extension/src/features/on-page/reader-label-trust.test.ts",
                     "grep": "the document.title fallback of a series named with a number",
                     "incident": "series named with a number is not the chapter (#154)"
                 },
@@ -94,7 +94,7 @@
                 {
                     "id": "N5b",
                     "kind": "unit",
-                    "file": "apps/extension/src/handlers/reader-detected.test.ts",
+                    "file": "apps/extension/src/features/on-page/reader-detected.test.ts",
                     "grep": "records the visit from the page title's 第N話 label",
                     "incident": "CJK chapter labels recorded on a visit (#195)"
                 },
@@ -195,7 +195,7 @@
                 {
                     "id": "D4",
                     "kind": "unit",
-                    "file": "apps/extension/src/background/panel-state.test.ts",
+                    "file": "apps/extension/src/features/on-page/panel-state.test.ts",
                     "grep": "never claims success before anything resolves",
                     "incident": "first-load race (#126)"
                 },
@@ -216,7 +216,7 @@
                 {
                     "id": "D5b",
                     "kind": "unit",
-                    "file": "apps/extension/src/background/inject-chapter-prompt.test.ts",
+                    "file": "apps/extension/src/features/on-page/inject-chapter-prompt.test.ts",
                     "grep": "goes to the next chapter once the mark is saved",
                     "incident": "Mark & next waits for the save"
                 },
@@ -257,7 +257,7 @@
                 {
                     "id": "V1",
                     "kind": "unit",
-                    "file": "apps/extension/src/background/capture-profile.test.ts",
+                    "file": "apps/extension/src/features/on-page/capture-profile.test.ts",
                     "grep": "keeps a real stored title and cover on a re-capture",
                     "incident": "capture of a cover-less chapter page wiped the cover (0.32.0)"
                 },
@@ -429,21 +429,21 @@
                 {
                     "id": "T1",
                     "kind": "unit",
-                    "file": "apps/extension/src/background/capture.test.ts",
+                    "file": "apps/extension/src/features/on-page/capture.test.ts",
                     "grep": "does not treat a real series title as a placeholder",
                     "incident": "URL-style names instead of real titles (Discord 2026-10-06)"
                 },
                 {
                     "id": "T1b",
                     "kind": "unit",
-                    "file": "apps/extension/src/series-name.test.ts",
+                    "file": "apps/extension/src/features/on-page/series-name.test.ts",
                     "grep": "takes the site's name off, from og:site_name or the host",
                     "incident": "site name kept in the series name"
                 },
                 {
                     "id": "T2",
                     "kind": "unit",
-                    "file": "apps/extension/src/background/capture.test.ts",
+                    "file": "apps/extension/src/features/on-page/capture.test.ts",
                     "grep": "placeholder named after the title number",
                     "incident": "\"Title No:\" shown instead of the title (Discord 2026-11-05)"
                 },
@@ -457,7 +457,7 @@
                 {
                     "id": "T4",
                     "kind": "unit",
-                    "file": "apps/extension/src/background/capture-page-name.test.ts",
+                    "file": "apps/extension/src/features/on-page/capture-page-name.test.ts",
                     "grep": "is named from the slug without its per-series hash",
                     "incident": "slug plus hash used as the name (#177)"
                 },
@@ -492,7 +492,7 @@
                 {
                     "id": "T7",
                     "kind": "unit",
-                    "file": "apps/extension/src/background/capture.test.ts",
+                    "file": "apps/extension/src/features/on-page/capture.test.ts",
                     "grep": "accepts a genuinely hyphenated single-token display title",
                     "incident": "hyphenated real title rejected as a slug (#104)"
                 },
@@ -506,7 +506,7 @@
                 {
                     "id": "T10b",
                     "kind": "unit",
-                    "file": "apps/extension/src/background/capture-moved-slug.test.ts",
+                    "file": "apps/extension/src/features/on-page/capture-moved-slug.test.ts",
                     "grep": "advances the tracked title's read position instead of starting a second title",
                     "incident": "moved slug stays on the tracked title (#203)"
                 }

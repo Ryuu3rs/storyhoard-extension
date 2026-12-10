@@ -1,15 +1,15 @@
-import { isProfileSource, renderedSelectorsOf } from "../features/sources/arch-sources"
-import { LAB_BUILD } from "../build-flavor"
-import { detectedPageFor } from "../features/sources/detected-site"
-import { findSource } from "../features/sources/sources"
-import { getSettings } from "../settings"
-import { AMR_KOFI_URL, AMR_SUPPORT_LABEL } from "../support"
-import { getCachedOfficialSites, isOfficialHost } from "../features/sources/official-sources"
+import { isProfileSource, renderedSelectorsOf } from "../sources/arch-sources"
+import { LAB_BUILD } from "../../build-flavor"
+import { detectedPageFor } from "../sources/detected-site"
+import { findSource } from "../sources/sources"
+import { getSettings } from "../../settings"
+import { AMR_KOFI_URL, AMR_SUPPORT_LABEL } from "../../support"
+import { getCachedOfficialSites, isOfficialHost } from "../sources/official-sources"
 import { injectChapterPrompt, type ChapterPromptSupport } from "./inject-chapter-prompt"
 import type { PanelMode } from "./panel-state"
 import { popupGuardMain } from "./popup-guard"
 import { dm5ContinuousScrollMain } from "./paginated-reader"
-import { labSiteNavHint } from "../lab/site-nav"
+import { labSiteNavHint } from "../../lab/site-nav"
 
 // Put the on-site panel (and its main-world helpers) on a chapter page of a recognised source.
 // Resolves false when the URL is not a chapter page of any registered source. Used when a navigation

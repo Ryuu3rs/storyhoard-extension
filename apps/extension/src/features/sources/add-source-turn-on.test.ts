@@ -26,7 +26,7 @@ vi.mock("./arch-sources", async importOriginal => ({
 }))
 
 const injectPanelForTabMock = vi.fn()
-vi.mock("../../background/panel-injection", () => ({
+vi.mock("../on-page/panel-injection", () => ({
     injectPanelForTab: (...args: unknown[]) => injectPanelForTabMock(...args)
 }))
 

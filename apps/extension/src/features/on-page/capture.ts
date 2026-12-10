@@ -23,18 +23,18 @@ import {
     updateManga,
     trackTitles,
     type LibraryManga
-} from "../database"
-import { diag } from "../diag-log"
-import { ADD_AVAILABLE_BADGE } from "../follow-all-offer"
-import { isHostnameTitle } from "../features/sources/fix-it-groups"
-import { isProfileSource } from "../features/sources/arch-sources"
-import { findSource, resolveChapterUrl, resolveCoverFor, resolveMangaMetadata } from "../features/sources/sources"
-import { getSettings } from "../settings"
-import { scheduleChapterListRefresh } from "../features/updates/chapter-cache"
-import { fetchCoverBlob } from "./covers"
-import { proxiedCoverUrl } from "../cover-crossorigin"
-import { adoptFormerSeriesEntries } from "../features/sources/moved-series"
-import { seriesNameFromPage, type PageNameSignals } from "../series-name"
+} from "../../database"
+import { diag } from "../../diag-log"
+import { ADD_AVAILABLE_BADGE } from "./follow-all-offer"
+import { isHostnameTitle } from "../sources/fix-it-groups"
+import { isProfileSource } from "../sources/arch-sources"
+import { findSource, resolveChapterUrl, resolveCoverFor, resolveMangaMetadata } from "../sources/sources"
+import { getSettings } from "../../settings"
+import { scheduleChapterListRefresh } from "../updates/chapter-cache"
+import { fetchCoverBlob } from "../../background/covers"
+import { proxiedCoverUrl } from "../../cover-crossorigin"
+import { adoptFormerSeriesEntries } from "../sources/moved-series"
+import { seriesNameFromPage, type PageNameSignals } from "./series-name"
 
 // URLs currently being captured - deduplicate concurrent calls for the same URL
 // (e.g. rapid navigation events or the same URL from multiple listener paths).

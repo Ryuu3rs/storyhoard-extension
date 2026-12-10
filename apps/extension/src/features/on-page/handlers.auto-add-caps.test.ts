@@ -1,11 +1,11 @@
 import "fake-indexeddb/auto"
 import { beforeEach, describe, expect, it, vi } from "vitest"
-import type { HandlerContext } from "../background/handler-types"
+import type { HandlerContext } from "../../background/handler-types"
 
-vi.mock("../features/updates/notifications", () => ({ notifyNewChapters: vi.fn() }))
+vi.mock("../updates/notifications", () => ({ notifyNewChapters: vi.fn() }))
 const settings = vi.hoisted(() => ({ autoAdd: true, markReadOnVisit: true, language: "en" }))
-vi.mock("../settings", () => ({ getSettings: async () => ({ ...settings }) }))
-vi.mock("../features/sources/tab-fetch", () => ({ fetchChapterHtmlViaTab: vi.fn() }))
+vi.mock("../../settings", () => ({ getSettings: async () => ({ ...settings }) }))
+vi.mock("../sources/tab-fetch", () => ({ fetchChapterHtmlViaTab: vi.fn() }))
 vi.stubGlobal("browser", {
     action: {
         setBadgeBackgroundColor: vi.fn().mockResolvedValue(undefined),
@@ -18,9 +18,9 @@ vi.stubGlobal(
     vi.fn(() => Promise.reject(new Error("no network")))
 )
 
-const { db, exportDatabase, importDatabase } = await import("../database")
+const { db, exportDatabase, importDatabase } = await import("../../database")
 const { readerHandlers, MAX_AUTO_ADDED_PER_SITE_PER_HOUR, MAX_AUTO_ADDED_PER_SITE_PER_DAY, MAX_AUTO_ADDED_PER_HOUR } =
-    await import("./reader")
+    await import("./handlers")
 
 const senderFor = (url: string) => ({ sender: { url, tab: { url } } }) as unknown as HandlerContext
 const trackDetected = (url: string, extra: { markRead?: boolean } = {}) =>

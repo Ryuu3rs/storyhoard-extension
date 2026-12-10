@@ -1,7 +1,7 @@
-import { FOLLOW_ALL_INTENT_KEY, liveFollowAllIntent } from "../follow-all-offer"
-import { ALL_SITES_ORIGIN, allSitesPermission } from "../features/sources/permissions"
-import { updateSettings } from "../settings"
-import type { HandlerMap } from "./handler-types"
+import { FOLLOW_ALL_INTENT_KEY, liveFollowAllIntent } from "./follow-all-offer"
+import { ALL_SITES_ORIGIN, allSitesPermission } from "../sources/permissions"
+import { updateSettings } from "../../settings"
+import type { HandlerMap } from "../../background/handler-types"
 import { recheckTab } from "./tab-updated"
 
 // The grant event and the popup's own message can both arrive for one click; runs are queued so the second

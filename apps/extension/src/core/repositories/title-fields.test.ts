@@ -1437,7 +1437,7 @@ describe("what an update check announces (applyUpdateCheckResult)", () => {
     })
 
     it("a page-observed list announces its own advance, so the later check loses nothing", async () => {
-        const { recordObservedChapters } = await import("../../observed-chapter-list")
+        const { recordObservedChapters } = await import("../../features/on-page/observed-chapter-list")
         await db.manga.put(caughtUp())
         await db.chapters.bulkPut(upTo(50))
         expect((await recordObservedChapters({ mangaId: ID, chapters: upTo(51) })).advanced).toBe(true)
@@ -1678,7 +1678,7 @@ describe("an update check against the run's snapshot and earlier writes", () => 
     it.fails(
         "a chapter a page-observed list already announced is not announced again by a run that started before it",
         async () => {
-            const { recordObservedChapters } = await import("../../observed-chapter-list")
+            const { recordObservedChapters } = await import("../../features/on-page/observed-chapter-list")
             const snapshot = caughtUp()
             await db.manga.put(snapshot)
             await db.chapters.bulkPut(upTo(50))
@@ -1718,7 +1718,7 @@ describe("an update check against the run's snapshot and earlier writes", () => 
     })
 
     it("a profile-listed check reads the latest inside its transaction, so the observed path's announce is not repeated", async () => {
-        const { recordObservedChapters } = await import("../../observed-chapter-list")
+        const { recordObservedChapters } = await import("../../features/on-page/observed-chapter-list")
         const snapshot = caughtUp()
         await db.manga.put(snapshot)
         await db.chapters.bulkPut(upTo(50))

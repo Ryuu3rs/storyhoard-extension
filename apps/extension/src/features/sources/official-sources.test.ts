@@ -91,7 +91,7 @@ describe("official sites stay unnamed", () => {
         ...readdirSync(fileURLToPath(new URL("../../../entrypoints/app/sections/", import.meta.url)))
             .filter(name => name.endsWith(".svelte"))
             .map(name => `../../../entrypoints/app/sections/${name}`),
-        "../../background/inject-chapter-prompt.ts",
+        "../on-page/inject-chapter-prompt.ts",
         "./official-sources.ts",
         "../../../../../README.md"
     ]

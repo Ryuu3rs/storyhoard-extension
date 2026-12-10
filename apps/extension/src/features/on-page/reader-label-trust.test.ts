@@ -1,10 +1,10 @@
 import "fake-indexeddb/auto"
 import type { ChapterRecord } from "@amr/contracts"
 import { beforeEach, describe, expect, it, vi } from "vitest"
-import type { LibraryManga } from "../database"
+import type { LibraryManga } from "../../database"
 
 const findSourceMock = vi.fn()
-vi.mock("../features/sources/sources", () => ({
+vi.mock("../sources/sources", () => ({
     findSource: (...args: unknown[]) => findSourceMock(...args),
     getSourceById: vi.fn(),
     resolveChapterUrl: vi.fn(),
@@ -14,15 +14,15 @@ vi.mock("../features/sources/sources", () => ({
     chaptersForLanguage: <T>(chapters: T[]) => chapters,
     tabOriginsForSource: () => undefined
 }))
-vi.mock("../settings", () => ({ getSettings: vi.fn().mockResolvedValue({ language: "en", autoAdd: true }) }))
+vi.mock("../../settings", () => ({ getSettings: vi.fn().mockResolvedValue({ language: "en", autoAdd: true }) }))
 vi.stubGlobal("browser", {
     runtime: { getURL: () => "chrome-extension://ext/" },
     action: { setBadgeBackgroundColor: vi.fn(), setBadgeText: vi.fn() }
 })
 
-const { db } = await import("../database")
-const { readerHandlers } = await import("./reader")
-vi.spyOn(await import("../features/updates/chapter-cache"), "scheduleChapterListRefresh").mockImplementation(() => {})
+const { db } = await import("../../database")
+const { readerHandlers } = await import("./handlers")
+vi.spyOn(await import("../updates/chapter-cache"), "scheduleChapterListRefresh").mockImplementation(() => {})
 
 const HOST = "https://idsite.example"
 const mangaId = "idsite:manga:demo"

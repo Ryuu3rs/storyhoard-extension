@@ -45,7 +45,7 @@ import {
     tabOriginsForSource
 } from "../features/sources/sources"
 import { getSettings } from "../settings"
-import { isBotBlocked } from "../background/capture"
+import { isBotBlocked } from "../features/on-page/capture"
 import { ensureOwnSourceVersions } from "../work-versions"
 import { libraryOverview, listTitles, titlesByIds, withDisplayValues } from "../library-views"
 import { scheduleChapterListRefresh } from "../features/updates/chapter-cache"

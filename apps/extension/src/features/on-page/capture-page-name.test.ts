@@ -1,7 +1,7 @@
 import "fake-indexeddb/auto"
 import { beforeEach, describe, expect, it, vi } from "vitest"
 import { createAdapterFromProfile, parseProfile } from "@amr/source-engine"
-import { db, type LibraryManga } from "../database"
+import { db, type LibraryManga } from "../../database"
 
 const SOURCE_ID = "reader-demo.net"
 const ORIGIN = "https://reader-demo.net"
@@ -29,7 +29,7 @@ const adapter = createAdapterFromProfile(parsed.profile)
 
 const sources = vi.hoisted(() => ({ resolveMangaMetadata: vi.fn() }))
 
-vi.mock("../features/sources/sources", () => ({
+vi.mock("../sources/sources", () => ({
     findSource: (url: URL) => (adapter.match(url) === "none" ? undefined : adapter),
     resolveChapterUrl: async (url: string) =>
         adapter.resolveChapter(
@@ -43,10 +43,10 @@ vi.mock("../features/sources/sources", () => ({
     resolveMangaMetadata: sources.resolveMangaMetadata,
     resolveCoverFor: vi.fn(async () => undefined)
 }))
-vi.mock("../features/sources/arch-sources", () => ({ isProfileSource: () => true }))
-vi.mock("../settings", () => ({ getSettings: async () => ({ autoAdd: true, markReadOnVisit: true }) }))
-vi.mock("../features/updates/chapter-cache", () => ({ scheduleChapterListRefresh: vi.fn() }))
-vi.mock("./covers", () => ({ fetchCoverBlob: vi.fn() }))
+vi.mock("../sources/arch-sources", () => ({ isProfileSource: () => true }))
+vi.mock("../../settings", () => ({ getSettings: async () => ({ autoAdd: true, markReadOnVisit: true }) }))
+vi.mock("../updates/chapter-cache", () => ({ scheduleChapterListRefresh: vi.fn() }))
+vi.mock("../../background/covers", () => ({ fetchCoverBlob: vi.fn() }))
 
 const { captureChapter, nameTitleFromPage, nameTitleFromTab, refreshExternalMangaMetadata } = await import("./capture")
 

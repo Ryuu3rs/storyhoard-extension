@@ -8,7 +8,7 @@ vi.mock("./tab-fetch", () => ({
 }))
 vi.mock("../updates/chapter-cache", () => ({ scheduleChapterListRefresh: vi.fn() }))
 vi.mock("../../settings", () => ({ getSettings: async () => ({ language: "en" }) }))
-vi.mock("../../background/panel-injection", () => ({ injectPanelForTab: vi.fn() }))
+vi.mock("../on-page/panel-injection", () => ({ injectPanelForTab: vi.fn() }))
 
 const { probeListTier } = await import("./add-source-handlers")
 

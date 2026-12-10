@@ -8,7 +8,7 @@
         FOLLOW_ALL_INTENT_KEY,
         shouldOfferFollowAll,
         type FollowAllIntent
-    } from "../../src/follow-all-offer"
+    } from "../../src/features/on-page/follow-all-offer"
     import { SITE_GRANT_INTENT_KEY, type SiteGrantIntent } from "../../src/features/sources/site-grant-intent"
     import { getCachedCovers } from "../../src/database"
     import type { LibraryManga, LibraryOverview } from "../../src/ui/row-types"

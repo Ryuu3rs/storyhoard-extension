@@ -1,7 +1,7 @@
 import "fake-indexeddb/auto"
 import { beforeEach, describe, expect, it, vi } from "vitest"
 import { createAdapterFromProfile, parseProfile } from "@amr/source-engine"
-import { db, type LibraryManga } from "../database"
+import { db, type LibraryManga } from "../../database"
 
 const SOURCE_ID = "comics-example"
 const ORIGIN = "https://comics.example"
@@ -29,7 +29,7 @@ const adapter = createAdapterFromProfile(parsed.profile)
 
 const settings = vi.hoisted(() => ({ autoAdd: true, markReadOnVisit: true }))
 
-vi.mock("../features/sources/sources", () => ({
+vi.mock("../sources/sources", () => ({
     findSource: (url: URL) => (adapter.match(url) === "none" ? undefined : adapter),
     resolveChapterUrl: async (url: string) =>
         adapter.resolveChapter(
@@ -43,10 +43,10 @@ vi.mock("../features/sources/sources", () => ({
     resolveMangaMetadata: vi.fn(async () => undefined),
     resolveCoverFor: vi.fn(async () => undefined)
 }))
-vi.mock("../features/sources/arch-sources", () => ({ isProfileSource: () => true }))
-vi.mock("../settings", () => ({ getSettings: async () => settings }))
-vi.mock("../features/updates/chapter-cache", () => ({ scheduleChapterListRefresh: vi.fn() }))
-vi.mock("./covers", () => ({ fetchCoverBlob: vi.fn() }))
+vi.mock("../sources/arch-sources", () => ({ isProfileSource: () => true }))
+vi.mock("../../settings", () => ({ getSettings: async () => settings }))
+vi.mock("../updates/chapter-cache", () => ({ scheduleChapterListRefresh: vi.fn() }))
+vi.mock("../../background/covers", () => ({ fetchCoverBlob: vi.fn() }))
 
 const { captureChapter } = await import("./capture")
 
@@ -176,7 +176,7 @@ describe("Merge into, for a second copy started at a moved address", () => {
     }
 
     it("keeps the copy's per-chapter read marks on the kept title's matching chapters", async () => {
-        const { mergeMangaRecords } = await import("../database")
+        const { mergeMangaRecords } = await import("../../database")
         await seedCopy()
 
         await mergeMangaRecords(idOf(OLD), [idOf(NEW)])
@@ -186,7 +186,7 @@ describe("Merge into, for a second copy started at a moved address", () => {
     })
 
     it("leaves no progress or history row on the kept title pointing at a chapter that no longer exists", async () => {
-        const { mergeMangaRecords } = await import("../database")
+        const { mergeMangaRecords } = await import("../../database")
         await seedCopy()
 
         await mergeMangaRecords(idOf(OLD), [idOf(NEW)])
@@ -201,7 +201,7 @@ describe("Merge into, for a second copy started at a moved address", () => {
     })
 
     it("the next visit to the new address lands on the kept title instead of starting the copy again", async () => {
-        const { mergeMangaRecords } = await import("../database")
+        const { mergeMangaRecords } = await import("../../database")
         await seedCopy()
         await mergeMangaRecords(idOf(OLD), [idOf(NEW)])
 

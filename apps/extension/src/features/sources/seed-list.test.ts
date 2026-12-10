@@ -61,7 +61,7 @@ const fetchChapterHtmlViaTabMock = vi.fn()
 vi.mock("./tab-fetch", () => ({
     fetchChapterHtmlViaTab: (...args: unknown[]) => fetchChapterHtmlViaTabMock(...args)
 }))
-vi.mock("../../background/panel-injection", () => ({ injectPanelForTab: vi.fn(async () => true) }))
+vi.mock("../on-page/panel-injection", () => ({ injectPanelForTab: vi.fn(async () => true) }))
 
 const storage = new Map<string, unknown>()
 const permissions = {

@@ -35,7 +35,7 @@ vi.mock("../updates/notifications", () => ({ notifyNewChapters: vi.fn() }))
 vi.mock("./tab-fetch", () => ({ fetchChapterHtmlViaTab: vi.fn() }))
 
 const injectPanelForTabMock = vi.fn()
-vi.mock("../../background/panel-injection", () => ({
+vi.mock("../on-page/panel-injection", () => ({
     injectPanelForTab: (...args: unknown[]) => injectPanelForTabMock(...args)
 }))
 
@@ -54,7 +54,7 @@ vi.stubGlobal("browser", {
 })
 
 const { addSourceHandlers } = await import("./add-source-handlers")
-const { readerHandlers } = await import("../../handlers/reader")
+const { readerHandlers } = await import("../on-page/handlers")
 const { beginUserSourcesInit } = await import("../../background/user-sources-ready")
 const { getTombstoneMoves, getTombstones } = await import("../account-sync/account")
 

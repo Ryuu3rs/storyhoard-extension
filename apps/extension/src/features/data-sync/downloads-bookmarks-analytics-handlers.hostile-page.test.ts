@@ -87,7 +87,7 @@ describe("analytics:record from a page", () => {
     })
 
     it("accepts every action name the panel itself records", () => {
-        const panel = readFileSync(new URL("../../background/inject-chapter-prompt.ts", import.meta.url), "utf8")
+        const panel = readFileSync(new URL("../on-page/inject-chapter-prompt.ts", import.meta.url), "utf8")
         const handler = readFileSync(new URL("./downloads-bookmarks-analytics-handlers.ts", import.meta.url), "utf8")
         const actions = [...panel.matchAll(/\btrack\("([a-z-]+)"\)/g)].map(match => match[1]!)
         expect(actions.length).toBeGreaterThan(5)

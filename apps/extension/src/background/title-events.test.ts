@@ -42,7 +42,7 @@ import {
     updateManga,
     type LibraryManga
 } from "../database"
-import { recordObservedChapters } from "../observed-chapter-list"
+import { recordObservedChapters } from "../features/on-page/observed-chapter-list"
 import { wakesLibrary } from "../page-refresh"
 
 // Title writes report what they change (ECO_EXTENSION_ARCHITECTURE.md section 8, M4). Each case runs a real

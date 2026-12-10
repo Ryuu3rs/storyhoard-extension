@@ -1,7 +1,7 @@
 import "fake-indexeddb/auto"
 import { beforeEach, describe, expect, it, vi } from "vitest"
 import { SourceChallengeError } from "@amr/source-sdk"
-import { db, type LibraryManga } from "../database"
+import { db, type LibraryManga } from "../../database"
 
 const mocks = vi.hoisted(() => ({
     findSource: vi.fn(),
@@ -10,16 +10,16 @@ const mocks = vi.hoisted(() => ({
     resolveCoverFor: vi.fn()
 }))
 
-vi.mock("../features/sources/sources", () => ({
+vi.mock("../sources/sources", () => ({
     findSource: mocks.findSource,
     resolveChapterUrl: mocks.resolveChapterUrl,
     resolveMangaMetadata: mocks.resolveMangaMetadata,
     resolveCoverFor: mocks.resolveCoverFor
 }))
-vi.mock("../features/sources/arch-sources", () => ({ isProfileSource: () => false }))
-vi.mock("../settings", () => ({ getSettings: async () => ({ autoAdd: true, markReadOnVisit: true }) }))
-vi.mock("../features/updates/chapter-cache", () => ({ scheduleChapterListRefresh: vi.fn() }))
-vi.mock("./covers", () => ({ fetchCoverBlob: vi.fn() }))
+vi.mock("../sources/arch-sources", () => ({ isProfileSource: () => false }))
+vi.mock("../../settings", () => ({ getSettings: async () => ({ autoAdd: true, markReadOnVisit: true }) }))
+vi.mock("../updates/chapter-cache", () => ({ scheduleChapterListRefresh: vi.fn() }))
+vi.mock("../../background/covers", () => ({ fetchCoverBlob: vi.fn() }))
 
 const { captureChapter, repairSiteWideStubs } = await import("./capture")
 

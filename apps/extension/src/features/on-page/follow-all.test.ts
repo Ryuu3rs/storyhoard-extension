@@ -1,11 +1,11 @@
 import { beforeEach, describe, expect, it, vi } from "vitest"
 
 const mocks = vi.hoisted(() => ({ updateSettings: vi.fn(), recheckTab: vi.fn() }))
-vi.mock("../settings", () => ({ updateSettings: mocks.updateSettings }))
+vi.mock("../../settings", () => ({ updateSettings: mocks.updateSettings }))
 vi.mock("./tab-updated", () => ({ recheckTab: mocks.recheckTab }))
 
 const { completeFollowAll, followAllHandlers, onPermissionsAdded } = await import("./follow-all")
-const { FOLLOW_ALL_INTENT_KEY } = await import("../follow-all-offer")
+const { FOLLOW_ALL_INTENT_KEY } = await import("./follow-all-offer")
 
 let store: Record<string, unknown> = {}
 const permissions = { contains: vi.fn() }

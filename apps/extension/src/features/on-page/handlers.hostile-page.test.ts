@@ -1,14 +1,14 @@
 import "fake-indexeddb/auto"
 import { beforeEach, describe, expect, it, vi } from "vitest"
-import type { HandlerContext } from "../background/handler-types"
+import type { HandlerContext } from "../../background/handler-types"
 
-vi.mock("../features/updates/notifications", () => ({ notifyNewChapters: vi.fn() }))
+vi.mock("../updates/notifications", () => ({ notifyNewChapters: vi.fn() }))
 const settings = vi.hoisted(() => ({ autoAdd: true, markReadOnVisit: true, language: "en" }))
-vi.mock("../settings", () => ({ getSettings: async () => ({ ...settings }) }))
-vi.mock("../features/sources/tab-fetch", () => ({ fetchChapterHtmlViaTab: vi.fn() }))
+vi.mock("../../settings", () => ({ getSettings: async () => ({ ...settings }) }))
+vi.mock("../sources/tab-fetch", () => ({ fetchChapterHtmlViaTab: vi.fn() }))
 const scheduleMock = vi.fn()
-vi.mock("../features/updates/chapter-cache", async importOriginal => ({
-    ...(await importOriginal<typeof import("../features/updates/chapter-cache")>()),
+vi.mock("../updates/chapter-cache", async importOriginal => ({
+    ...(await importOriginal<typeof import("../updates/chapter-cache")>()),
     scheduleChapterListRefresh: (...args: unknown[]) => scheduleMock(...args)
 }))
 vi.stubGlobal("browser", {
@@ -24,10 +24,10 @@ vi.stubGlobal(
     vi.fn(() => Promise.reject(new Error("no network in this test")))
 )
 
-const { db } = await import("../database")
-const { handlers } = await import("../background/dispatch")
-const { assertSenderMayRequest } = await import("../background/sender-gate")
-const { MAX_AUTO_ADDED_PER_SITE_PER_HOUR } = await import("./reader")
+const { db } = await import("../../database")
+const { handlers } = await import("../../background/dispatch")
+const { assertSenderMayRequest } = await import("../../background/sender-gate")
+const { MAX_AUTO_ADDED_PER_SITE_PER_HOUR } = await import("./handlers")
 
 const EXTENSION_BASE = "chrome-extension://amr-id/"
 // A content script running on a page the attacker controls. sender.url and sender.tab.url are both the

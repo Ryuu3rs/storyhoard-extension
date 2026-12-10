@@ -5,7 +5,7 @@
 // moment...") being taken for the series.
 
 import { stripSlugHash } from "@amr/source-engine"
-import { sanitizePageText } from "./page-text"
+import { sanitizePageText } from "../../page-text"
 
 export type PageNameSignals = {
     ogTitle?: string | undefined

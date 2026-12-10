@@ -1,20 +1,20 @@
 import "fake-indexeddb/auto"
 import Dexie from "dexie"
 import { beforeEach, describe, expect, it, vi } from "vitest"
-import type { HandlerContext } from "../background/handler-types"
-import { recordChanges } from "../test-support/change-recorder"
+import type { HandlerContext } from "../../background/handler-types"
+import { recordChanges } from "../../test-support/change-recorder"
 
 const changes = recordChanges()
 const notifyMock = vi.hoisted(() => vi.fn())
-vi.mock("../features/updates/notifications", () => ({ notifyNewChapters: notifyMock }))
+vi.mock("../updates/notifications", () => ({ notifyNewChapters: notifyMock }))
 
 const settings = vi.hoisted(() => ({ autoAdd: true, markReadOnVisit: true, language: "en" }))
-vi.mock("../settings", () => ({ getSettings: async () => ({ ...settings }) }))
-vi.mock("../features/sources/tab-fetch", () => ({ fetchChapterHtmlViaTab: vi.fn() }))
+vi.mock("../../settings", () => ({ getSettings: async () => ({ ...settings }) }))
+vi.mock("../sources/tab-fetch", () => ({ fetchChapterHtmlViaTab: vi.fn() }))
 
 const findSourceProbe = vi.hoisted(() => ({ run: undefined as (() => void) | undefined }))
-vi.mock("../features/sources/sources", async importOriginal => {
-    const actual = await importOriginal<typeof import("../features/sources/sources")>()
+vi.mock("../sources/sources", async importOriginal => {
+    const actual = await importOriginal<typeof import("../sources/sources")>()
     return {
         ...actual,
         findSource: (...args: Parameters<typeof actual.findSource>) => {
@@ -25,8 +25,8 @@ vi.mock("../features/sources/sources", async importOriginal => {
 })
 
 const scheduleMock = vi.fn()
-vi.mock("../features/updates/chapter-cache", async importOriginal => ({
-    ...(await importOriginal<typeof import("../features/updates/chapter-cache")>()),
+vi.mock("../updates/chapter-cache", async importOriginal => ({
+    ...(await importOriginal<typeof import("../updates/chapter-cache")>()),
     scheduleChapterListRefresh: (...args: unknown[]) => scheduleMock(...args)
 }))
 
@@ -41,10 +41,10 @@ vi.stubGlobal("browser", {
 const fetchSpy = vi.fn(() => Promise.reject(new Error("a detected page must never cause a network request")))
 vi.stubGlobal("fetch", fetchSpy)
 
-const { db } = await import("../database")
-const { readerHandlers } = await import("./reader")
-const { chapterListForUrl } = await import("../features/sources/arch-sources")
-const { handlers } = await import("../background/dispatch")
+const { db } = await import("../../database")
+const { readerHandlers } = await import("./handlers")
+const { chapterListForUrl } = await import("../sources/arch-sources")
+const { handlers } = await import("../../background/dispatch")
 
 const ctx: HandlerContext = { sender: {} as HandlerContext["sender"] }
 
@@ -540,7 +540,7 @@ describe("a hostile page on a detected site", () => {
     })
 
     it("cannot mint an unbounded number of titles by walking its own address, nor with a Mark read click", async () => {
-        const { MAX_AUTO_ADDED_PER_SITE_PER_HOUR } = await import("./reader")
+        const { MAX_AUTO_ADDED_PER_SITE_PER_HOUR } = await import("./handlers")
         for (let i = 0; i < 60; i++) await trackDetected(`${EVIL}/manga/spam-title-${i}/chapter-1`)
         const count = () => db.manga.where("sourceId").equals("detected:evil-reader.example").count()
         expect(await count()).toBe(MAX_AUTO_ADDED_PER_SITE_PER_HOUR)
@@ -554,7 +554,7 @@ describe("a hostile page on a detected site", () => {
     })
 
     it("caps auto-added titles per site per day too", async () => {
-        const { MAX_AUTO_ADDED_PER_SITE_PER_DAY } = await import("./reader")
+        const { MAX_AUTO_ADDED_PER_SITE_PER_DAY } = await import("./handlers")
         const now = Date.now()
         await db.manga.bulkPut(
             Array.from({ length: MAX_AUTO_ADDED_PER_SITE_PER_DAY }, (_, i) => ({
@@ -576,7 +576,7 @@ describe("a hostile page on a detected site", () => {
 
 describe("work:track-detected holds the promotion lock for its write", () => {
     it("carries the new row with a move that starts right before the write, never leaving a detected row", async () => {
-        const { promoteDetectedManga } = await import("../database")
+        const { promoteDetectedManga } = await import("../../database")
         let moving: Promise<number> | undefined
         let checks = 0
         findSourceProbe.run = () => {

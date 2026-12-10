@@ -9,7 +9,7 @@ vi.mock("./add-source-handlers", () => ({
     addSourceFromTab: mocks.addSourceFromTab,
     turnOnSiteFromTab: mocks.turnOnSiteFromTab
 }))
-vi.mock("../../background/capture", () => ({ captureChapter: mocks.captureChapter }))
+vi.mock("../on-page/capture", () => ({ captureChapter: mocks.captureChapter }))
 
 const { completeSiteGrant, onSiteGrantAdded } = await import("./site-grant")
 const { SITE_GRANT_INTENT_KEY, liveSiteGrantIntent } = await import("./site-grant-intent")

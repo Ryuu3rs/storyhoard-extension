@@ -27,7 +27,7 @@ vi.mock("./arch-sources", async importOriginal => ({
 }))
 vi.mock("../../settings", () => ({ getSettings: async () => ({ language: "en" }) }))
 vi.mock("./tab-fetch", () => ({ fetchChapterHtmlViaTab: vi.fn(async () => Promise.reject(new Error())) }))
-vi.mock("../../background/panel-injection", () => ({ injectPanelForTab: vi.fn(async () => true) }))
+vi.mock("../on-page/panel-injection", () => ({ injectPanelForTab: vi.fn(async () => true) }))
 vi.mock("../updates/chapter-cache", () => ({ scheduleChapterListRefresh: vi.fn() }))
 
 const storage = new Map<string, unknown>()

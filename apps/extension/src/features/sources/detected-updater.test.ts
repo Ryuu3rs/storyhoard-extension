@@ -28,7 +28,7 @@ const fetchChapterHtmlViaTabMock = vi.fn()
 vi.mock("./tab-fetch", () => ({
     fetchChapterHtmlViaTab: (...args: unknown[]) => fetchChapterHtmlViaTabMock(...args)
 }))
-vi.mock("../../background/panel-injection", () => ({ injectPanelForTab: vi.fn(async () => true) }))
+vi.mock("../on-page/panel-injection", () => ({ injectPanelForTab: vi.fn(async () => true) }))
 
 const storage = new Map<string, unknown>()
 const permissions = {
@@ -58,7 +58,7 @@ vi.stubGlobal("browser", {
 })
 
 const { addSourceHandlers } = await import("./add-source-handlers")
-const { readerHandlers } = await import("../../handlers/reader")
+const { readerHandlers } = await import("../on-page/handlers")
 const { checkUpdates } = await import("../updates/handlers")
 const { beginUserSourcesInit } = await import("../../background/user-sources-ready")
 const { resyncStoredArchProfiles } = await import("./arch-sources")

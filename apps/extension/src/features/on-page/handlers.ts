@@ -12,14 +12,14 @@ import {
     saveReaderResolvedChapter,
     trackExternalChapter,
     updateManga
-} from "../database"
-import { chapterNumberInPath } from "../core/chapter-number"
-import { diag } from "../diag-log"
+} from "../../database"
+import { chapterNumberInPath } from "../../core/chapter-number"
+import { diag } from "../../diag-log"
 import { OPAQUE_ID_MIN, parseChapterLabel } from "@amr/source-sdk"
-import { workKeyOf } from "../work-identity"
-import { getRankedSourceOrder, labelForSource } from "../features/sources/source-prefs"
-import { rankWorkVersions, shouldShowBetterHint, withDerivedCanonical, type VersionCtx } from "../work-ranking"
-import { recordMirrorVersions, versionIdFor } from "../work-versions"
+import { workKeyOf } from "../../work-identity"
+import { getRankedSourceOrder, labelForSource } from "../sources/source-prefs"
+import { rankWorkVersions, shouldShowBetterHint, withDerivedCanonical, type VersionCtx } from "../../work-ranking"
+import { recordMirrorVersions, versionIdFor } from "../../work-versions"
 import { looksLikeReaderPage } from "@amr/source-engine"
 import {
     captureTabSignals,
@@ -27,9 +27,9 @@ import {
     isProfileSource,
     isTextNumberedSource,
     renderedSelectorsOf
-} from "../features/sources/arch-sources"
-import { chaptersFromObservedList, observedTargetOf, recordObservedChapters } from "../observed-chapter-list"
-import { getCachedOfficialSites, isOfficialHost, isVerifiedOfficialHost } from "../features/sources/official-sources"
+} from "../sources/arch-sources"
+import { chaptersFromObservedList, observedTargetOf, recordObservedChapters } from "./observed-chapter-list"
+import { getCachedOfficialSites, isOfficialHost, isVerifiedOfficialHost } from "../sources/official-sources"
 import {
     chaptersForLanguage,
     findSource,
@@ -38,19 +38,19 @@ import {
     resolveChapterFromHtml,
     resolveChapterUrl,
     tabOriginsForSource
-} from "../features/sources/sources"
-import { getSettings } from "../settings"
-import { DETECTED_SOURCE_PREFIX, detectedPageFor } from "../features/sources/detected-site"
-import { registrableDomain } from "../features/sources/source-scope"
-import { sanitizePageText } from "../page-text"
-import { holdPromotion } from "../core/promotion-lock"
+} from "../sources/sources"
+import { getSettings } from "../../settings"
+import { DETECTED_SOURCE_PREFIX, detectedPageFor } from "../sources/detected-site"
+import { registrableDomain } from "../sources/source-scope"
+import { sanitizePageText } from "../../page-text"
+import { holdPromotion } from "../../core/promotion-lock"
 import {
     ensureChapterListRefreshed,
     MANGAHUB_INTERNAL_ID_MIN,
     mineAndCacheEpisodesFromHtml,
     scheduleChapterListRefresh
-} from "../features/updates/chapter-cache"
-import { fetchChapterHtmlViaTab } from "../features/sources/tab-fetch"
+} from "../updates/chapter-cache"
+import { fetchChapterHtmlViaTab } from "../sources/tab-fetch"
 import {
     captureChapter,
     isBotBlocked,
@@ -58,15 +58,15 @@ import {
     isSlugLikeTitle,
     nameTitleFromPage,
     refreshExternalMangaMetadata
-} from "../background/capture"
-import { adoptFormerSeriesEntries } from "../features/sources/moved-series"
+} from "./capture"
+import { adoptFormerSeriesEntries } from "../sources/moved-series"
 import {
     contentScriptPage,
     fromContentScript,
     fromExtensionPage,
     type HandlerContext,
     type HandlerMap
-} from "../background/handler-types"
+} from "../../background/handler-types"
 
 // A content script names a page in its request, but only the document it runs in can vouch for that page:
 // the panel on one site must never read or record chapters, lists or titles of another site. Extension

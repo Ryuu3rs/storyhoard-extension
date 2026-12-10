@@ -1,7 +1,7 @@
 import "fake-indexeddb/auto"
 import { beforeEach, describe, expect, it, vi } from "vitest"
 import { createAdapterFromProfile, parseProfile } from "@amr/source-engine"
-import type { LibraryManga } from "../database"
+import type { LibraryManga } from "../../database"
 
 // A site whose chapter address is a bare id ("/chapters/<id>"): only the chapter page names the series,
 // by linking back to it. The host is made up.
@@ -37,7 +37,7 @@ const chapterPage = `<html><head><meta property="og:title" content="Chapter 42 |
 
 const settings = vi.hoisted(() => ({ language: "en", autoAdd: false, markReadOnVisit: true }))
 
-vi.mock("../features/sources/sources", () => ({
+vi.mock("../sources/sources", () => ({
     findSource: (url: URL) => (adapter.match(url) === "none" ? undefined : adapter),
     getSourceById: vi.fn(),
     resolveChapterUrl: async (url: string) =>
@@ -55,16 +55,16 @@ vi.mock("../features/sources/sources", () => ({
     chaptersForLanguage: <T>(chapters: T[]) => chapters,
     tabOriginsForSource: () => undefined
 }))
-vi.mock("../settings", () => ({ getSettings: async () => settings }))
+vi.mock("../../settings", () => ({ getSettings: async () => settings }))
 vi.stubGlobal("browser", {
     runtime: { getURL: () => "chrome-extension://ext/" },
     action: { setBadgeBackgroundColor: vi.fn(), setBadgeText: vi.fn() }
 })
 
-const { db } = await import("../database")
-const { readerHandlers } = await import("./reader")
-const { captureChapter } = await import("../background/capture")
-vi.spyOn(await import("../features/updates/chapter-cache"), "scheduleChapterListRefresh").mockImplementation(() => {})
+const { db } = await import("../../database")
+const { readerHandlers } = await import("./handlers")
+const { captureChapter } = await import("./capture")
+vi.spyOn(await import("../updates/chapter-cache"), "scheduleChapterListRefresh").mockImplementation(() => {})
 
 const mangaId = `${SOURCE_ID}:manga:${SERIES_ID}`
 const tracked: LibraryManga = {

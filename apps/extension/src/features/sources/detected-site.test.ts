@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest"
-import { chaptersFromObservedList } from "../../observed-chapter-list"
+import { chaptersFromObservedList } from "../on-page/observed-chapter-list"
 import { detectedPageFor, detectedSourceIdFor, isDetectedSourceId, siteIdForHost } from "./detected-site"
 
 const SLUG_PAGE = "https://reader.example/manga/demo-title/chapter-4"
