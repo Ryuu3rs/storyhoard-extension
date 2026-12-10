@@ -219,6 +219,44 @@ describe("mergeTitleRows: reset stamps and positions", () => {
         expect(merged).not.toHaveProperty("latestChapterId")
     })
 
+    it("a latest with no detection time, captured after the other copy's lowering, still rises", () => {
+        const lowered = title("p", {
+            latestChapterNumber: 48,
+            latestChapterId: "p:chapter:48",
+            latestChapterAt: 500,
+            latestResetAt: 1000
+        })
+        const visited = captureTitle(undefined, {
+            manga: {
+                id: "l",
+                title: "Night Walker",
+                normalizedTitle: "night walker",
+                authors: [],
+                status: "ongoing",
+                addedAt: 2000,
+                updatedAt: 2000
+            },
+            chapter: chapter("l", 55),
+            sourceLink: link("l")
+        })
+        expect(visited.latestChapterAt).toBeUndefined()
+        expect(mergeTitleRows(lowered, visited, { sameSource: true }).latestChapterNumber).toBe(55)
+    })
+
+    it("a read before the other copy's reset stays out and one after it counts, in either order", () => {
+        const reset = title("p", { lastReadChapterNumber: 3, lastReadAt: 1000, progressResetAt: 1000 })
+        const before = title("l", { lastReadChapterNumber: 10, lastReadAt: 900 })
+        const after = title("l", { lastReadChapterNumber: 10, lastReadAt: 1500 })
+        for (const [p, o, want] of [
+            [reset, before, 3],
+            [before, reset, 3],
+            [reset, after, 10],
+            [after, reset, 10]
+        ] as const) {
+            expect(mergeTitleRows(p, o, { sameSource: true }).lastReadChapterNumber).toBe(want)
+        }
+    })
+
     it("a chapter read after the other copy's reset still counts", () => {
         const merged = mergeTitleRows(
             title("p", { progressResetAt: 5000 }),

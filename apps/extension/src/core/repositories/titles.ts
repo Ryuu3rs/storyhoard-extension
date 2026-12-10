@@ -117,11 +117,15 @@ const holdsPosition = (group: PositionGroup, row: Partial<LibraryManga>): boolea
 const RESET_OF = { read: "progressResetAt", latest: "latestResetAt" } as const
 
 // A copy's position from before the other copy's later reset: the reset lowered it on purpose, so it does not
-// come back. As in sync, a position with no time counts as older.
+// come back. A read with no time counts as older, as in sync. The latest's clock only moves when an update check
+// finds a new chapter (a capture or a typed number never sets it), so a latest without one is not known to be
+// older and is compared as usual.
 function undoneByReset(group: PositionGroup, side: LibraryManga, resetter: LibraryManga): boolean {
     const resetAt = resetter[RESET_OF[group.name]]
     if (resetAt === undefined || resetAt <= (side[RESET_OF[group.name]] ?? 0)) return false
-    return (side[group.clock] ?? 0) <= resetAt
+    const at = side[group.clock]
+    if (at === undefined) return group.name === "read"
+    return at <= resetAt
 }
 
 // Which copy's chapter position (number, id and link together) a merge keeps. A copy's position from before
