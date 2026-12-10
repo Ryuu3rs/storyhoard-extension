@@ -1,7 +1,16 @@
+import type { ChangeBatch } from "../../core/events"
 import { subscribeChangesWhenVisible } from "../../core/events/pages"
-import type { LibraryManga } from "../../database"
-import { LIBRARY_TABLES, PAGE_DEBOUNCE_MS, wakesLibrary } from "../../page-refresh"
+import { LIBRARY_TABLES, PAGE_DEBOUNCE_MS, changedRows, wakesLibrary } from "../../page-refresh"
 import { sendRuntimeMessage } from "../../runtime"
+import type { LibraryManga } from "../row-types"
+
+// The order the full list comes in: newest change first, and for the same time the larger id first, as the
+// updatedAt index reads backwards. A row without a time is not in that index, so not in the list.
+function listOrder(a: LibraryManga, b: LibraryManga): number {
+    return b.updatedAt - a.updatedAt || (a.id < b.id ? 1 : a.id > b.id ? -1 : 0)
+}
+
+const listed = (row: LibraryManga) => typeof row.updatedAt === "number" && !Number.isNaN(row.updatedAt)
 
 class LibraryStore {
     // Rows are replaced whole, never edited in place, so a raw array is enough and much cheaper to track.
@@ -9,11 +18,23 @@ class LibraryStore {
     // Set once the first list has answered, so nothing that depends on the library's size paints a guess first.
     loaded = $state(false)
     #generation = 0
+    // Full reads started, and the ones still waiting for an answer.
+    #fullReads = 0
+    #fullReadsWaiting = 0
+    // The latest row request per title, so an older answer for a title never lands over a newer one.
+    #rowRequest = 0
+    readonly #latestRowRequest = new Map<string, number>()
 
     // A full read of every row. Callers that apply the answer later take a ticket first and check it is still
     // current, so a slower older answer never lands over a newer one.
-    list(): Promise<LibraryManga[]> {
-        return sendRuntimeMessage<LibraryManga[]>({ type: "library:list" })
+    async list(): Promise<LibraryManga[]> {
+        this.#fullReads += 1
+        this.#fullReadsWaiting += 1
+        try {
+            return await sendRuntimeMessage<LibraryManga[]>({ type: "library:list" })
+        } finally {
+            this.#fullReadsWaiting -= 1
+        }
     }
 
     ticket(): number {
@@ -36,14 +57,51 @@ class LibraryStore {
         if (this.isCurrent(ticket)) this.set(next)
     }
 
+    // Brings the rows up to date after a change batch (none: after an unknown change). A batch that changed no
+    // title asks for nothing, one that names its titles asks for just those rows, anything else reads every
+    // row. Resolves false when a newer full read made this one's answer stale.
+    async update(batch?: ChangeBatch): Promise<boolean> {
+        const changed = changedRows(batch)
+        if (changed === "none") return true
+        // A full read already on its way may have read before this change; reading again settles it.
+        if (changed === "all" || this.#fullReadsWaiting > 0) {
+            const ticket = this.ticket()
+            const next = await this.list()
+            if (!this.isCurrent(ticket)) return false
+            this.set(next)
+            return true
+        }
+        await this.#patch(changed)
+        return true
+    }
+
+    async #patch(ids: readonly string[]): Promise<void> {
+        const fullReads = this.#fullReads
+        const request = ++this.#rowRequest
+        for (const id of ids) this.#latestRowRequest.set(id, request)
+        const found = await sendRuntimeMessage<LibraryManga[]>({ type: "library:rows", ids: [...ids] })
+        const mine = ids.filter(id => this.#latestRowRequest.get(id) === request)
+        for (const id of mine) this.#latestRowRequest.delete(id)
+        // A full read started since then answers with these rows as fresh or fresher.
+        if (fullReads !== this.#fullReads || mine.length === 0) return
+        const patched = new Set(mine)
+        const byId = new Map(found.map(row => [row.id, row]))
+        const next = this.rows.filter(row => !patched.has(row.id))
+        for (const id of mine) {
+            const row = byId.get(id)
+            if (row && listed(row)) next.push(row)
+        }
+        this.rows = next.sort(listOrder)
+    }
+
     // Change events for anything the library shows, only while this tab is visible, plus once on every return
-    // to it. Every event is a full reload for now. Patching just the rows an event names by id (and keeping the
-    // full reload for bulk events) belongs here when that lands.
-    listen(reload: () => void): () => void {
+    // to it (with no batch: anything may have changed).
+    listen(onChange: (batch?: ChangeBatch) => void): () => void {
         return subscribeChangesWhenVisible(
             LIBRARY_TABLES,
             batch => {
-                if (!batch || wakesLibrary(batch)) reload()
+                if (!batch) onChange()
+                else if (wakesLibrary(batch)) onChange(batch)
             },
             { debounceMs: PAGE_DEBOUNCE_MS, everyShow: true }
         )

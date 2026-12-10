@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest"
-import { wakesLibrary, wakesReaderChapters } from "./page-refresh"
+import { ROW_PATCH_LIMIT, changedRows, wakesLibrary, wakesReaderChapters } from "./page-refresh"
 
 describe("wakesLibrary", () => {
     it("wakes for a change to any store the library shows", () => {
@@ -46,5 +46,23 @@ describe("wakesReaderChapters", () => {
                 "t1"
             )
         ).toBe(false)
+    })
+})
+
+describe("changedRows", () => {
+    it("names the titles a precise title change touched", () => {
+        expect(changedRows([{ table: "manga", ids: ["t1", "t2"], fields: ["title"] }])).toEqual(["t1", "t2"])
+    })
+
+    it("changes no row for a change to another store or to background-only fields", () => {
+        expect(changedRows([{ table: "progress", ids: ["p"], titleIds: ["t1"] }, { table: "chapters" }])).toBe("none")
+        expect(changedRows([{ table: "manga", ids: ["t1"], fields: ["listBaselinePending"] }])).toBe("none")
+    })
+
+    it("asks for every row after a broad change, a very large one, or none at all", () => {
+        expect(changedRows(undefined)).toBe("all")
+        expect(changedRows([{ table: "manga" }])).toBe("all")
+        const many = Array.from({ length: ROW_PATCH_LIMIT + 1 }, (_, i) => `t${i}`)
+        expect(changedRows([{ table: "manga", ids: many }])).toBe("all")
     })
 })
