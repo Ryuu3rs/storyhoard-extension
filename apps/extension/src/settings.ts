@@ -1,3 +1,5 @@
+import { afterCommit } from "./core/events"
+import { holdSettings } from "./core/settings-lock"
 import { restartUsageWindow } from "./core/usage-window"
 import {
     DEFAULT_UPDATE_INTERVAL_MINUTES,
@@ -144,11 +146,21 @@ export async function getSettings(): Promise<AppSettings> {
     }
 }
 
-export async function updateSettings(patch: Partial<AppSettings>): Promise<AppSettings> {
-    const before = await getSettings()
-    const settings = { ...before, ...patch }
-    await browser.storage.local.set({ [settingsKey]: settings })
-    // Turning usage analytics back on starts a new window: nothing recorded while it was off is sent.
-    if (settings.usageAnalytics && !before.usageAnalytics) await restartUsageWindow()
-    return settings
+// Locked read-modify-write. Reports the fields whose value changed once the write is stored, and nothing
+// when the patch changed nothing.
+export function updateSettings(patch: Partial<AppSettings>): Promise<AppSettings> {
+    return holdSettings(() =>
+        afterCommit(async record => {
+            const before = await getSettings()
+            const settings = { ...before, ...patch }
+            await browser.storage.local.set({ [settingsKey]: settings })
+            const fields = (Object.keys(settings) as (keyof AppSettings)[]).filter(
+                key => JSON.stringify(settings[key]) !== JSON.stringify(before[key])
+            )
+            if (fields.length > 0) record({ table: "settings", fields })
+            // Turning usage analytics back on starts a new window: nothing recorded while it was off is sent.
+            if (settings.usageAnalytics && !before.usageAnalytics) await restartUsageWindow()
+            return settings
+        })
+    )
 }
