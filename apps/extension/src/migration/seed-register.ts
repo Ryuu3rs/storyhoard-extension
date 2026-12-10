@@ -76,9 +76,7 @@ async function seedOne(id: string, profile: SiteProfile): Promise<boolean> {
     })
 }
 
-// Re-apply stored profiles for ids with no bundled adapter. The in-memory registry is rebuilt on
-// every service-worker start (which, unlike onStartup, also happens after an idle suspend), so the
-// background calls this at top level each time. Never displaces a bundled adapter.
+// Re-apply stored profiles for ids with no bundled adapter. Never displaces a bundled adapter.
 export function registerSeededSources(): Promise<void> {
     return registerStoredArchProfiles({ onlyUnresolved: true })
 }
@@ -125,9 +123,9 @@ async function run(): Promise<SeedRunResult> {
         alreadyDone: written.length === 0 && (flag !== undefined || used.size === 0)
     }
 
-    // In-memory registry is rebuilt every service-worker start, so registration runs every time,
-    // but only for ids with no bundled adapter - a bundled adapter is never displaced.
-    await registerSeededSources()
+    // Rows that were already stored were registered when the worker started (initUserSources); only
+    // the rows this run wrote are new to the registry. Never displaces a bundled adapter.
+    if (written.length > 0) await registerSeededSources()
     return result
 }
 

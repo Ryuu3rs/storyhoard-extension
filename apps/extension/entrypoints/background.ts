@@ -24,7 +24,7 @@ import { beginUserSourcesInit, userSourcesReady } from "../src/background/user-s
 import { NEW_CHAPTERS_NOTIFICATION_ID } from "../src/notifications"
 import { createBackup, recordAnalyticsEvent } from "../src/database"
 import { openWelcomeOnInstall } from "../src/link-handoff"
-import { registerSeededSources, runSourceMigrationSeed } from "../src/migration/seed-register"
+import { runSourceMigrationSeed } from "../src/migration/seed-register"
 import { removeUntouchedSamples } from "../src/migration/sample-cleanup"
 import { noteInstallDataChoice } from "../src/community"
 import {
@@ -81,11 +81,11 @@ export default defineBackground(() => {
     // The in-memory registry is rebuilt on every worker start (including an idle wake), so profile
     // registration starts first and every tab/message handler below waits on this promise before it
     // consults the registry. Without the wait, a worker woken by a navigation sees an already-added
-    // site as unknown. Both calls re-register stored profiles; a bundled adapter is never displaced.
+    // site as unknown. initUserSources re-registers every stored profile, seeded ones included; a bundled
+    // adapter is never displaced.
     beginUserSourcesInit(() =>
         Promise.all([
             initUserSources(),
-            registerSeededSources(),
             applyClientIdentityRule(),
             applyImageRefererRule(),
             applyCoverCookieRules(),
