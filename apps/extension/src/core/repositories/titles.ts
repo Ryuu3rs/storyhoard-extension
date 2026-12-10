@@ -102,10 +102,21 @@ type PositionGroup = typeof READ_GROUP | typeof LATEST_GROUP
 const holdsPosition = (group: PositionGroup, row: Partial<LibraryManga>): boolean =>
     group.fields.some(field => field !== group.clock && row[field] !== undefined)
 
-// Which copy's chapter position (number, id and link together) a merge keeps. Within one source the further
-// one wins and the primary wins a tie, filling what it lacks from the other copy, which holds the same chapter.
-// Across sources the numbers do not compare, so the primary's position stays and the other's only fills a
-// title that has none. The clock keeps the later time of the two.
+const RESET_OF = { read: "progressResetAt", latest: "latestResetAt" } as const
+
+// A copy's position from before the other copy's later reset: the reset lowered it on purpose, so it does not
+// come back. As in sync, a position with no time counts as older.
+function undoneByReset(group: PositionGroup, side: LibraryManga, resetter: LibraryManga): boolean {
+    const resetAt = resetter[RESET_OF[group.name]]
+    if (resetAt === undefined || resetAt <= (side[RESET_OF[group.name]] ?? 0)) return false
+    return (side[group.clock] ?? 0) <= resetAt
+}
+
+// Which copy's chapter position (number, id and link together) a merge keeps. A copy's position from before
+// the other copy's later reset is left out whole. Within one source the further one wins and the primary wins
+// a tie, filling what it lacks from the other copy, which holds the same chapter. Across sources the numbers do
+// not compare, so the primary's position stays and the other's only fills a title that has none. The clock
+// keeps the later time of the two.
 function mergePosition(
     row: Fields,
     group: PositionGroup,
@@ -113,6 +124,8 @@ function mergePosition(
     other: LibraryManga,
     sameSource: boolean
 ): void {
+    if (undoneByReset(group, other, primary)) return setGroup(row, group.fields, primary)
+    if (undoneByReset(group, primary, other)) return setGroup(row, group.fields, other)
     const key = group.fields[0]
     const mine = primary[key] as number | undefined
     const theirs = other[key] as number | undefined

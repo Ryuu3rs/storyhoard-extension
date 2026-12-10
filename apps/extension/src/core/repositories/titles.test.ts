@@ -188,3 +188,42 @@ describe("recordRead", () => {
         expect(recordRead(current, { chapterId: "c3", number: 3, url: "u3", at: 4000 })).toEqual({})
     })
 })
+
+describe("mergeTitleRows: reset stamps and positions", () => {
+    it("a same-source merge does not undo a progress reset with a position read before it", () => {
+        const merged = mergeTitleRows(
+            title("p", { progressResetAt: 5000 }),
+            title("l", {
+                lastReadChapterNumber: 50,
+                lastReadChapterId: "l:chapter:50",
+                lastReadChapterUrl: `${HOST}/night-walker/50`,
+                lastReadAt: 1000
+            }),
+            { sameSource: true }
+        )
+        expect({ reset: merged.progressResetAt, read: merged.lastReadChapterNumber }).toEqual({
+            reset: 5000,
+            read: undefined
+        })
+        expect(merged).not.toHaveProperty("lastReadChapterId")
+    })
+
+    it("a same-source merge does not undo a latest lowering with a latest detected before it", () => {
+        const merged = mergeTitleRows(
+            title("p", { latestChapterNumber: 10, latestResetAt: 5000 }),
+            title("l", { latestChapterNumber: 80, latestChapterId: "l:chapter:80", latestChapterAt: 1000 }),
+            { sameSource: true }
+        )
+        expect({ reset: merged.latestResetAt, latest: merged.latestChapterNumber }).toEqual({ reset: 5000, latest: 10 })
+        expect(merged).not.toHaveProperty("latestChapterId")
+    })
+
+    it("a chapter read after the other copy's reset still counts", () => {
+        const merged = mergeTitleRows(
+            title("p", { progressResetAt: 5000 }),
+            title("l", { lastReadChapterNumber: 3, lastReadChapterId: "l:chapter:3", lastReadAt: 6000 }),
+            { sameSource: true }
+        )
+        expect(merged).toMatchObject({ lastReadChapterNumber: 3, lastReadChapterId: "l:chapter:3", lastReadAt: 6000 })
+    })
+})
