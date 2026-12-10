@@ -970,6 +970,27 @@ export async function mergeSyncedManga(
     })
 }
 
+// A push answer for one row: the row and what the account last showed for it are read inside one transaction,
+// because a member's edit can land while the push is on the network. `answer` returns the new shadow and the
+// local patch. Returns whether the row changed.
+export async function applySyncAnswer(
+    mangaId: string,
+    answer: (
+        local: LibraryManga,
+        shadow: SyncShadow | undefined
+    ) => { shadow: SyncShadow; patch: Record<string, unknown> }
+): Promise<boolean> {
+    return db.transaction("rw", db.manga, db.syncShadow, async () => {
+        const local = await db.manga.get(mangaId)
+        if (!local) return false
+        const { shadow, patch } = answer(local, await db.syncShadow.get(mangaId))
+        await db.syncShadow.put(shadow)
+        if (Object.keys(patch).length === 0) return false
+        await db.table("manga").update(mangaId, patch)
+        return true
+    })
+}
+
 // The link a row's own address implies. Without a link a title is never checked for updates.
 function impliedSourceLink(row: LibraryManga): SourceLinkRecord | undefined {
     const url = row.mangaUrl

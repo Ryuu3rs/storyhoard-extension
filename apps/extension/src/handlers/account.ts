@@ -1,6 +1,7 @@
 import { normalizeTitle } from "@amr/normalize"
 import {
     addSyncedManga,
+    applySyncAnswer,
     clampTimestamp,
     clearSyncShadows,
     createBackup,
@@ -424,52 +425,58 @@ export async function applyRemoteItem(raw: SyncItem): Promise<boolean> {
 
 // The server took a row but not all of it. Those fields follow the server exactly, without marking the
 // row as changed, so it doesn't push straight back. A number the server held back can be higher or lower
-// than this device's, so no ratchet applies here.
-async function applyServerFields(raw: SyncItem, fields: readonly string[]): Promise<boolean> {
+// than this device's, so no ratchet applies here. `sentFrom` is the row the push was built from: a field
+// edited here since then keeps the edit, which the account has not seen. The shadow still takes the server's
+// value, so that edit goes out with the next push.
+async function applyServerFields(raw: SyncItem, fields: readonly string[], sentFrom: SyncItem): Promise<boolean> {
     const server = parseSyncItem(raw)
-    const local = server && !server.deleted ? await db.manga.get(server.clientId) : undefined
-    if (!server || !local) return false
+    if (!server || server.deleted) return false
     const values = normalizeRemote(server)
-    const otherSource = !!server.sourceId && server.sourceId !== local?.sourceId
-    const taken: Record<string, unknown> = {}
-    for (const field of fields) {
-        // A chapter count held for another source is not this device's to follow.
-        if (field === "latestChapterNumber" && otherSource) continue
-        if (field in values) taken[field] = values[field as keyof SyncValues]
-    }
-    // The link belongs to the number, so a number the server kept brings the link it keeps for it.
-    if ("lastReadChapterNumber" in taken && "lastReadChapterUrl" in values) {
-        taken["lastReadChapterUrl"] = values.lastReadChapterUrl
-    }
-    // For the same chapter the server keeps an empty link rather than take this device's, which only a newer
-    // read replaces. This device keeps its link, and the shadow records it as sent, so it isn't sent again.
-    if (
-        "lastReadChapterUrl" in taken &&
-        taken["lastReadChapterUrl"] == null &&
-        local.lastReadChapterUrl !== undefined &&
-        values.lastReadChapterNumber === local.lastReadChapterNumber
-    ) {
-        taken["lastReadChapterUrl"] = local.lastReadChapterUrl
-    }
-    // Only the fields taken here follow the server. The rest of the server row may hold another device's
-    // edit made after this run's pull, which the next pull must still bring in, so it stays out of the shadow.
-    const previous = await db.syncShadow.get(server.clientId)
-    const stamps = {
-        clientUpdatedAt: values.clientUpdatedAt,
-        readingStatusUpdatedAt: values.readingStatusUpdatedAt ?? null,
-        progressResetAt: values.progressResetAt ?? null,
-        latestResetAt: values.latestResetAt ?? null
-    }
-    const accountSourceId = server.sourceId ? { accountSourceId: server.sourceId } : {}
-    await saveSyncShadow(
-        (previous
-            ? { ...previous, ...taken, ...stamps, ...accountSourceId }
-            : { ...values, ...accountSourceId }) as SyncShadow
-    )
-    const patch = { ...toLocalPatch(taken as SyncValues), ...serverValues(undefined, server) }
-    if (Object.keys(patch).length === 0) return false
-    await patchSyncedManga(server.clientId, patch)
-    return true
+    return applySyncAnswer(server.clientId, (local, previous) => {
+        const otherSource = !!server.sourceId && server.sourceId !== local.sourceId
+        const taken: Record<string, unknown> = {}
+        for (const field of fields) {
+            // A chapter count held for another source is not this device's to follow.
+            if (field === "latestChapterNumber" && otherSource) continue
+            if (field in values) taken[field] = values[field as keyof SyncValues]
+        }
+        // The link belongs to the number, so a number the server kept brings the link it keeps for it.
+        if ("lastReadChapterNumber" in taken && "lastReadChapterUrl" in values) {
+            taken["lastReadChapterUrl"] = values.lastReadChapterUrl
+        }
+        // For the same chapter the server keeps an empty link rather than take this device's, which only a newer
+        // read replaces. This device keeps its link, and the shadow records it as sent, so it isn't sent again.
+        if (
+            "lastReadChapterUrl" in taken &&
+            taken["lastReadChapterUrl"] == null &&
+            local.lastReadChapterUrl !== undefined &&
+            values.lastReadChapterNumber === local.lastReadChapterNumber
+        ) {
+            taken["lastReadChapterUrl"] = local.lastReadChapterUrl
+        }
+        // Only the fields taken here follow the server. The rest of the server row may hold another device's
+        // edit made after this run's pull, which the next pull must still bring in, so it stays out of the shadow.
+        const stamps = {
+            clientUpdatedAt: values.clientUpdatedAt,
+            readingStatusUpdatedAt: values.readingStatusUpdatedAt ?? null,
+            progressResetAt: values.progressResetAt ?? null,
+            latestResetAt: values.latestResetAt ?? null
+        }
+        const accountSourceId = server.sourceId ? { accountSourceId: server.sourceId } : {}
+        const shadow = (
+            previous ? { ...previous, ...taken, ...stamps, ...accountSourceId } : { ...values, ...accountSourceId }
+        ) as SyncShadow
+        const mine = toSyncItem(local)
+        const editedSince = (field: string) => !same(mine[field as keyof SyncItem], sentFrom[field as keyof SyncItem])
+        // The read number and its link were edited together or not at all.
+        const readEdited = editedSince("lastReadChapterNumber") || editedSince("lastReadChapterUrl")
+        const followed = Object.fromEntries(
+            Object.entries(taken).filter(([field]) =>
+                field === "lastReadChapterNumber" || field === "lastReadChapterUrl" ? !readEdited : !editedSince(field)
+            )
+        )
+        return { shadow, patch: { ...toLocalPatch(followed as SyncValues), ...serverValues(local, server) } }
+    })
 }
 
 // What the server now holds for a row just sent: its values, without the wire's own flags.
@@ -650,8 +657,11 @@ async function syncOnce(run: AccountRun, token: string): Promise<AccountProfile>
             }
         }
 
+        // What each row held when its push was built, so an answer does not undo an edit made since.
+        const builtFrom = new Map<string, SyncItem>()
         const pushRows = async (rows: SyncItem[]) => {
             const sent = new Map(rows.map(row => [row.clientId, row]))
+            const sentFrom = (row: SyncItem): SyncItem => ({ ...builtFrom.get(row.clientId), ...row })
             const reAdds: SyncItem[] = []
             await pushBatches(rows, async result => {
                 for (const clientId of result.accepted) {
@@ -663,7 +673,9 @@ async function syncOnce(run: AccountRun, token: string): Promise<AccountProfile>
                 }
                 for (const held of result.adjusted ?? []) {
                     if (!sent.has(held.clientId) || held.server?.clientId !== held.clientId) continue
-                    libraryChanged = (await applyServerFields(held.server, held.fields)) || libraryChanged
+                    const row = sent.get(held.clientId)!
+                    libraryChanged =
+                        (await applyServerFields(held.server, held.fields, sentFrom(row))) || libraryChanged
                 }
                 for (const r of result.rejected) {
                     const row = sent.get(r.clientId)
@@ -686,7 +698,7 @@ async function syncOnce(run: AccountRun, token: string): Promise<AccountProfile>
                         }
                     } else if (r.reason === "held") {
                         const fields = MERGED_FIELDS.filter(field => field in row)
-                        libraryChanged = (await applyServerFields(r.server, fields)) || libraryChanged
+                        libraryChanged = (await applyServerFields(r.server, fields, sentFrom(row))) || libraryChanged
                     } else {
                         libraryChanged = (await applyRemoteItem(r.server)) || libraryChanged
                     }
@@ -725,6 +737,7 @@ async function syncOnce(run: AccountRun, token: string): Promise<AccountProfile>
         const rows: SyncItem[] = []
         for (const manga of library) {
             const current = toSyncItem(manga)
+            builtFrom.set(manga.id, current)
             const shadow = freshReAdds.has(manga.id) ? undefined : shadows.get(manga.id)
             // Undoing a source change leaves updatedAt alone, so a whole row goes out stamped at the undo.
             const whole = {
