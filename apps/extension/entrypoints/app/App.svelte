@@ -48,7 +48,7 @@
         finishUsageNotice,
         firefoxDataGranted,
         USAGE_DATA_PERMISSION
-    } from "../../src/analytics-usage"
+    } from "../../src/features/stats/analytics-usage"
     import { syncDataAllowed } from "../../src/features/account-sync/sync-data-permission"
     import { DATA_COLLECTED, CONSENT_SUMMARY, POLICY_URL } from "../../src/privacy-policy"
     import { isValidUrl, openExternal } from "../../src/open-external"

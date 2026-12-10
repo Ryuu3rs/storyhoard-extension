@@ -1,7 +1,7 @@
 import "fake-indexeddb/auto"
 import { fakeBrowser } from "wxt/testing"
 import { beforeEach, describe, expect, it, vi } from "vitest"
-import { _resetProtectedStoreForTests, setProtected } from "../protected-store"
+import { _resetProtectedStoreForTests, setProtected } from "../../protected-store"
 
 beforeEach(() => _resetProtectedStoreForTests())
 
@@ -11,10 +11,10 @@ vi.stubEnv("VITE_ANALYTICS_API_URL", "https://analytics.example.test")
 const fetchMock = vi.fn(async (_url: string, _init?: RequestInit) => new Response("{}", { status: 200 }))
 vi.stubGlobal("fetch", fetchMock)
 
-const { db, recordAnalyticsEvent } = await import("../database")
-const { updateSettings } = await import("../settings")
-const { clearAccountProfile, updateAccountProfile } = await import("../features/account-sync/account")
-const { finishUsageNotice, getUsageNoticeState, markUsageNoticeShown } = await import("../analytics-usage")
+const { db, recordAnalyticsEvent } = await import("../../database")
+const { updateSettings } = await import("../../settings")
+const { clearAccountProfile, updateAccountProfile } = await import("../account-sync/account")
+const { finishUsageNotice, getUsageNoticeState, markUsageNoticeShown } = await import("./analytics-usage")
 const { flushUsageAnalytics, usageStatsAllowed } = await import("./analytics-flush")
 
 const sentEvents = () =>
@@ -195,7 +195,7 @@ describe("usage analytics payload", () => {
     })
 
     it("an update removes the old install id and leaves the watermarks to the flush", async () => {
-        const { dropStaleAnalyticsInstallId } = await import("../analytics-usage")
+        const { dropStaleAnalyticsInstallId } = await import("./analytics-usage")
         await fakeBrowser.storage.local.set({
             analyticsInstallId: "old-install-id",
             analyticsUnconfirmedWatermark: 5,

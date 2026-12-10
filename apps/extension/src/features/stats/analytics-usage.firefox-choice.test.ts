@@ -1,7 +1,7 @@
 import "fake-indexeddb/auto"
 import { fakeBrowser } from "wxt/testing"
 import { beforeEach, describe, expect, it, vi } from "vitest"
-import { _resetProtectedStoreForTests } from "./protected-store"
+import { _resetProtectedStoreForTests } from "../../protected-store"
 
 beforeEach(() => _resetProtectedStoreForTests())
 
@@ -15,12 +15,12 @@ vi.stubGlobal("fetch", fetchMock)
 const granted = new Set<string>()
 const categories = (p: unknown) => (p as { data_collection: string[] }).data_collection
 
-const { db, recordAnalyticsEvent } = await import("./database")
-const community = await import("./community")
-const { updateSettings } = await import("./settings")
-const { flushUsageAnalytics } = await import("./background/analytics-flush")
+const { db, recordAnalyticsEvent } = await import("../../database")
+const community = await import("../../community")
+const { updateSettings } = await import("../../settings")
+const { flushUsageAnalytics } = await import("./analytics-flush")
 const { chooseUsageData, markUsageNoticeShown, finishUsageNotice } = await import("./analytics-usage")
-const { restartUsageWindow } = await import("./core/usage-window")
+const { restartUsageWindow } = await import("../../core/usage-window")
 
 const sentEvents = () =>
     fetchMock.mock.calls.flatMap(([, init]) => (JSON.parse(String(init?.body)) as { events: unknown[] }).events)

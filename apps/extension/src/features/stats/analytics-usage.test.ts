@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest"
 import { buildUsageBatch, usageAnalyticsEnabled } from "./analytics-usage"
-import { defaultSettings } from "./settings"
+import { defaultSettings } from "../../settings"
 
 describe("buildUsageBatch", () => {
     it("aggregates allowlisted events by name with a count and the UTC day of the latest ts", () => {

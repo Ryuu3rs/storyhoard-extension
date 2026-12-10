@@ -1,4 +1,4 @@
-import { getAccountProfile } from "../features/account-sync/account"
+import { getAccountProfile } from "../account-sync/account"
 import {
     analyticsConfigured,
     apiSendUsage,
@@ -9,10 +9,10 @@ import {
     usageRequests,
     usageWatermarkFor,
     type UsagePlatform
-} from "../analytics-usage"
-import { advanceUsageWatermark, getUsageWatermarks, setUsageWatermark } from "../core/usage-window"
-import { db } from "../database"
-import { getSettings } from "../settings"
+} from "./analytics-usage"
+import { advanceUsageWatermark, getUsageWatermarks, setUsageWatermark } from "../../core/usage-window"
+import { db } from "../../database"
+import { getSettings } from "../../settings"
 
 const platform: UsagePlatform = import.meta.env.BROWSER === "firefox" ? "firefox" : "chrome"
 

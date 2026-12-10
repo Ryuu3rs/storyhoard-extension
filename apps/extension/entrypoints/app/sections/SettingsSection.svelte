@@ -68,7 +68,7 @@
 
 <script lang="ts">
     import { SITE_BASE } from "../../../src/core/config"
-    import { analyticsConfigured } from "../../../src/analytics-usage"
+    import { analyticsConfigured } from "../../../src/features/stats/analytics-usage"
     import { communityConfigured } from "../../../src/community"
     import { openExternal } from "../../../src/open-external"
     import { DATA_COLLECTED, POLICY_URL, PRIVACY_POLICY, USAGE_ANALYTICS_LINE } from "../../../src/privacy-policy"

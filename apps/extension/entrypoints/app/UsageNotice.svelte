@@ -7,7 +7,7 @@
         firefoxDataGranted,
         getUsageNoticeState,
         markUsageNoticeShown
-    } from "../../src/analytics-usage"
+    } from "../../src/features/stats/analytics-usage"
     import { USAGE_ANALYTICS_LINE } from "../../src/privacy-policy"
     import { sendRuntimeMessage } from "../../src/runtime"
     import type { AppSettings } from "../../src/settings"

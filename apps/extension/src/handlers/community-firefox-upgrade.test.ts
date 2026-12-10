@@ -31,7 +31,7 @@ const { db } = await import("../database")
 const community = await import("../community")
 const apiSyncEvents = vi.mocked(community.apiSyncEvents)
 const { communityHandlers, runCommunitySync } = await import("./community")
-const { firefoxDataGranted } = await import("../analytics-usage")
+const { firefoxDataGranted } = await import("../features/stats/analytics-usage")
 
 // What a 0.32.2 Firefox user who accepted community features can hold: the old optional set.
 const GRANTED_ON_0322 = new Set<string>()

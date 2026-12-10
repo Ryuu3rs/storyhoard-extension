@@ -1,6 +1,6 @@
 import { getAccountProfile } from "../features/account-sync/account"
 import { getAniListConfig } from "../features/anilist/anilist"
-import { analyticsConfigured } from "../analytics-usage"
+import { analyticsConfigured } from "../features/stats/analytics-usage"
 import { getCommunityProfile } from "../community"
 import { selfUpdateAllowed } from "../features/self-update/self-update"
 import { getSettings } from "../settings"

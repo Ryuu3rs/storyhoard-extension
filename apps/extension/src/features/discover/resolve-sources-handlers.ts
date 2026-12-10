@@ -1,5 +1,5 @@
 import { SITE_BASE } from "../../core/config"
-import { usageStatsAllowed } from "../../background/analytics-flush"
+import { usageStatsAllowed } from "../stats/analytics-flush"
 import { summarizeChapters } from "./chapter-summary"
 import { getSettings } from "../../settings"
 import { chaptersForLanguage, listChaptersBySource } from "../sources/sources"

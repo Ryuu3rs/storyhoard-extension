@@ -49,8 +49,8 @@ import {
     configureOfficialSitesAlarm
 } from "../src/background/alarms"
 import { refreshOfficialSites } from "../src/features/sources/official-sources"
-import { flushUsageAnalytics } from "../src/background/analytics-flush"
-import { dropStaleAnalyticsInstallId, restartUsageWindowOnUpdate } from "../src/analytics-usage"
+import { flushUsageAnalytics } from "../src/features/stats/analytics-flush"
+import { dropStaleAnalyticsInstallId, restartUsageWindowOnUpdate } from "../src/features/stats/analytics-usage"
 import { restartUsageWindow } from "../src/core/usage-window"
 import { initUserSources } from "../src/features/sources/arch-sources"
 import { loadSiteSessions } from "../src/features/sources/site-session"

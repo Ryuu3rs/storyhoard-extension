@@ -8,13 +8,13 @@ vi.mock("../sources/sources", () => ({
     }
 }))
 vi.mock("../../settings", () => ({ getSettings: vi.fn(async () => ({ language: "en" })) }))
-vi.mock("../../background/analytics-flush", () => ({ usageStatsAllowed: vi.fn(async () => true) }))
+vi.mock("../stats/analytics-flush", () => ({ usageStatsAllowed: vi.fn(async () => true) }))
 
 const fetchMock = vi.fn(async (_url: string, _init?: RequestInit) => Response.json({ results: [] }))
 vi.stubGlobal("fetch", fetchMock)
 
 const { listChaptersBySource } = await import("../sources/sources")
-const { usageStatsAllowed } = await import("../../background/analytics-flush")
+const { usageStatsAllowed } = await import("../stats/analytics-flush")
 const { resolveSourcesHandlers } = await import("./resolve-sources-handlers")
 
 const ctx = {} as never

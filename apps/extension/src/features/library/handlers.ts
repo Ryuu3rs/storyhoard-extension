@@ -32,7 +32,7 @@ import {
     updateManga,
     type LibraryManga
 } from "../../database"
-import { getActivityCalendar, getLocalStats } from "../../stats"
+import { getActivityCalendar, getLocalStats } from "../stats/stats"
 import {
     chaptersForLanguage,
     findSource,

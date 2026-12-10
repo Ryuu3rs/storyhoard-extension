@@ -3929,7 +3929,7 @@ describe("statusWithSiteOffTitles", () => {
 
         it("drops a removed title from the site-off list, the stats and the source labels' counts", async () => {
             const { removeManga } = await import("../../database")
-            const { getLocalStats } = await import("../../stats")
+            const { getLocalStats } = await import("../stats/stats")
             const { listSourceLabels } = await import("../sources/source-prefs")
             const { beginUserSourcesInit } = await import("../../background/user-sources-ready")
             beginUserSourcesInit(async () => undefined)

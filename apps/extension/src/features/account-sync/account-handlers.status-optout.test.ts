@@ -19,9 +19,9 @@ const categories = (p: unknown) => (p as { data_collection?: string[] }).data_co
 const { db, recordAnalyticsEvent } = await import("../../database")
 const { getAccountProfile, updateAccountProfile } = await import("./account")
 const { runAccountSync } = await import("./account-handlers")
-const { markUsageNoticeShown } = await import("../../analytics-usage")
+const { markUsageNoticeShown } = await import("../stats/analytics-usage")
 const { noteInstallDataChoice } = await import("../../community")
-const { flushUsageAnalytics, usageStatsAllowed } = await import("../../background/analytics-flush")
+const { flushUsageAnalytics, usageStatsAllowed } = await import("../stats/analytics-flush")
 
 const json = (body: unknown, status = 200) =>
     new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } })

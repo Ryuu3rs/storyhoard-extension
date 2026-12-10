@@ -19,10 +19,10 @@ const fetchMock = vi.fn(async (_url: string, init?: RequestInit) => {
 })
 vi.stubGlobal("fetch", fetchMock)
 
-const { db, recordAnalyticsEvent } = await import("../database")
+const { db, recordAnalyticsEvent } = await import("../../database")
 const { ALLOWED_USAGE_EVENTS, MAX_EVENTS_PER_REQUEST, markUsageNoticeShown, usageRequests } =
-    await import("../analytics-usage")
-const { getUsageWatermark } = await import("../core/usage-window")
+    await import("./analytics-usage")
+const { getUsageWatermark } = await import("../../core/usage-window")
 const { flushUsageAnalytics } = await import("./analytics-flush")
 
 const batches = () =>
@@ -199,7 +199,7 @@ describe("the first flush after an update from a build with a second watermark",
     })
 
     it("a window restart drops the gap with everything else before it", async () => {
-        const { restartUsageWindow } = await import("../core/usage-window")
+        const { restartUsageWindow } = await import("../../core/usage-window")
         const now = Date.now()
         await fakeBrowser.storage.local.set({ analyticsUsageWatermark: now, analyticsUnconfirmedWatermark: now - 10 })
         await recordAnalyticsEvent({ event: "install", ts: now - 5 })

@@ -15,8 +15,8 @@ const categories = (p: unknown) => (p as { data_collection?: string[] }).data_co
 const { db, recordAnalyticsEvent } = await import("../database")
 const community = await import("../community")
 const { communityHandlers } = await import("./community")
-const { markUsageNoticeShown } = await import("../analytics-usage")
-const { flushUsageAnalytics, usageStatsAllowed } = await import("../background/analytics-flush")
+const { markUsageNoticeShown } = await import("../features/stats/analytics-usage")
+const { flushUsageAnalytics, usageStatsAllowed } = await import("../features/stats/analytics-flush")
 
 const analyticsCalls = () => fetchMock.mock.calls.filter(([url]) => String(url).includes("/api/analytics"))
 
