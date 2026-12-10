@@ -32,6 +32,7 @@ const {
     profileIds,
     tabListIds,
     noAccessIds,
+    accessHold,
     listChaptersViaRenderedTabMock,
     rollBackHealedRecipeMock
 } = vi.hoisted(() => ({
@@ -46,6 +47,8 @@ const {
     profileIds: new Set<string>(),
     tabListIds: new Set<string>(),
     noAccessIds: new Set<string>(),
+    // When set, each site-access answer is taken at the call and given only once the hold ends.
+    accessHold: { hold: undefined as Promise<void> | undefined, started: undefined as (() => void) | undefined },
     listChaptersViaRenderedTabMock: vi.fn(),
     rollBackHealedRecipeMock: vi.fn()
 }))
@@ -54,7 +57,12 @@ vi.mock("../arch-sources", () => ({
     isTrackingOnlySource: (id: string) => trackingOnlyIds.has(id),
     isProfileSource: (id: string) => profileIds.has(id),
     isTabListSource: (id: string) => tabListIds.has(id),
-    lacksSiteAccess: async (id: string) => noAccessIds.has(id),
+    lacksSiteAccess: async (id: string) => {
+        const answer = noAccessIds.has(id)
+        accessHold.started?.()
+        if (accessHold.hold) await accessHold.hold
+        return answer
+    },
     rollBackHealedRecipe: rollBackHealedRecipeMock
 }))
 
@@ -168,6 +176,8 @@ beforeEach(async () => {
     profileIds.clear()
     tabListIds.clear()
     noAccessIds.clear()
+    accessHold.hold = undefined
+    accessHold.started = undefined
     listChaptersViaRenderedTabMock.mockReset()
     rollBackHealedRecipeMock.mockReset()
 })
@@ -3813,7 +3823,7 @@ describe("statusWithSiteOffTitles", () => {
     describe("as a view kept current by change events", () => {
         const offIds = async () => {
             const { statusWithSiteOffTitles } = await import("./updates-sources")
-            return ((await statusWithSiteOffTitles()) as Status).relinkTitles?.map(row => row.mangaId).sort()
+            return ((await statusWithSiteOffTitles()) as Status | null)?.relinkTitles?.map(row => row.mangaId).sort()
         }
         const fullReads = () => [vi.spyOn(db.manga, "toArray"), vi.spyOn(db.sourceLinks, "toArray")]
 
@@ -3870,6 +3880,71 @@ describe("statusWithSiteOffTitles", () => {
                 unregister()
             }
             expect(await offIds()).toEqual(["m-gone", "m-off", "m-off-2"])
+        })
+
+        it("keeps a site's titles on the list after its access is taken back mid-build", async () => {
+            const { siteAccessChanged } = await import("./updates-sources")
+            const { updateManga } = await import("../database")
+            await db.manga.bulkPut([makeManga({ id: "m1" }), makeManga({ id: "m2", sourceId: "kagane" })])
+            await db.sourceLinks.bulkPut([makeLink("m1"), makeLink("m2", "kagane")])
+            expect(await offIds()).toBeUndefined()
+
+            // A title change makes the next read build the list again.
+            await updateManga("m2", { title: "m2 renamed" })
+            let release!: () => void
+            accessHold.hold = new Promise<void>(resolve => (release = resolve))
+            let building!: () => void
+            const started = new Promise<void>(resolve => (building = resolve))
+            accessHold.started = () => building()
+
+            const inFlight = offIds()
+            await started
+            // Both sites' access is taken back while the build waits on its first answer; no re-registration
+            // follows a removal, so only the permission event says so.
+            noAccessIds.add("mangadex")
+            noAccessIds.add("kagane")
+            siteAccessChanged()
+            accessHold.started = undefined
+            accessHold.hold = undefined
+            release()
+            // m1's site was answered before the removal, m2's after it.
+            expect(await inFlight).toEqual(["m2"])
+
+            expect(await offIds()).toEqual(["m1", "m2"])
+        })
+
+        it("works the titles out again when the sites the user approved change", async () => {
+            const { approveSiteOrigins, forgetSiteOrigins } = await import("../site-approvals")
+            await seedLibrary()
+            expect(await offIds()).toEqual(["m-gone", "m-off", "m-off-2"])
+
+            noAccessIds.delete("mangadex")
+            await approveSiteOrigins(["https://mangadex.example/*"])
+            expect(await offIds()).toEqual(["m-gone"])
+
+            noAccessIds.add("mangadex")
+            await forgetSiteOrigins(["https://mangadex.example/*"])
+            expect(await offIds()).toEqual(["m-gone", "m-off", "m-off-2"])
+        })
+
+        it("drops a removed title from the site-off list, the stats and the source labels' counts", async () => {
+            const { removeManga } = await import("../database")
+            const { getLocalStats } = await import("../stats")
+            const { listSourceLabels } = await import("../source-prefs")
+            const { beginUserSourcesInit } = await import("../background/user-sources-ready")
+            beginUserSourcesInit(async () => undefined)
+            await db.manga.bulkPut([makeManga({ id: "keep", sourceId: "kagane" }), makeManga({ id: "gone" })])
+            await db.sourceLinks.bulkPut([makeLink("keep", "kagane"), makeLink("gone")])
+            noAccessIds.add("mangadex")
+            expect((await getLocalStats()).mangaCount).toBe(2)
+            expect(await offIds()).toEqual(["gone"])
+            expect((await listSourceLabels()).find(info => info.id === "mangadex")?.used).toBe(true)
+
+            await removeManga("gone")
+
+            expect((await getLocalStats()).mangaCount).toBe(1)
+            expect(await offIds()).toEqual([])
+            expect((await listSourceLabels()).find(info => info.id === "mangadex")?.used).not.toBe(true)
         })
 
         it("starts again from the stores when a page reads the full list", async () => {

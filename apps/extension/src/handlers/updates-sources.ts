@@ -67,6 +67,7 @@ import {
 import { delay, type HandlerMap } from "../background/handler-types"
 import { userSourcesReady } from "../background/user-sources-ready"
 import { KeyedView, ViewSummary, titleKeys } from "../core/views/keyed-view"
+import { onSiteApprovalsChanged } from "../site-approvals"
 import { titleRows } from "../library-views"
 import { UNLISTED_SOURCE_LABEL } from "../core/source-labels"
 import { listSourceLabels, listSourcePingTargets, onSourceDomain } from "../source-prefs"
@@ -323,6 +324,8 @@ let siteOffRegistry: readonly unknown[] = []
 export function siteAccessChanged(): void {
     siteOffTitles.invalidate()
 }
+// Whether a site counts as on also depends on the sites the user approved in this browser.
+onSiteApprovalsChanged(siteAccessChanged)
 
 async function siteOffRows(): Promise<SiteOffRow[]> {
     const registry = sourceRegistry.list()
