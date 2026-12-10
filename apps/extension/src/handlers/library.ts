@@ -58,6 +58,7 @@ import { publishLive } from "../live"
 import { isPlaceholderCoverUrl, placeholderBlobIds, placeholderCoverIds } from "../placeholder-covers"
 import { isStillSample } from "../sample-rows"
 import { WORK_SOURCE_ID, isWorkId, workRowId, workRowUrl } from "../work-identity"
+import { isChapterLink } from "../chapter-link"
 
 const COVER_BACKFILL_BATCH = 20
 
@@ -1524,13 +1525,15 @@ export const libraryHandlers: HandlerMap = {
             if (next) return { url: next.url }
         }
         // The read chapter by its row, unless that row names another number than the progress (a number
-        // edited by hand before the row followed it); then the row with the read number.
+        // edited by hand before the row followed it, or a higher number pulled from another device); then
+        // the row with the read number, then the read number's own link, which a pull brings with it.
         const byId = manga.lastReadChapterId ? await db.chapters.get(manga.lastReadChapterId) : undefined
+        const byIdUsable = byId?.url !== undefined && isHttpUrl(byId.url)
         const readRow =
-            byId?.url && isHttpUrl(byId.url) && (!hasRead || byId.sortKey === read)
-                ? byId
-                : (numbered.find(c => c.sortKey === read) ?? (byId?.url && isHttpUrl(byId.url) ? byId : undefined))
+            byIdUsable && (!hasRead || byId!.sortKey === read) ? byId : numbered.find(c => c.sortKey === read)
         if (readRow) return { url: readRow.url }
+        if (hasRead && isChapterLink(manga.lastReadChapterUrl)) return { url: manga.lastReadChapterUrl }
+        if (byIdUsable) return { url: byId!.url }
         if (hasRead) {
             const { language } = await getSettings()
             const reached = chaptersForLanguage(numbered, language)

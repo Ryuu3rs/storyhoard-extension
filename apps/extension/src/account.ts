@@ -1,5 +1,6 @@
 import { restartUsageWindow } from "./analytics-usage"
 import { isPublicCoverUrl } from "./background/covers"
+import { isChapterLink } from "./chapter-link"
 import type { LibraryManga } from "./database"
 import { getProtected, removeProtected, setProtected } from "./protected-store"
 
@@ -50,6 +51,62 @@ export async function getAccountProfile(): Promise<AccountProfile> {
     return { ...defaultProfile, ...((await getProtected<Partial<AccountProfile>>("account")) ?? {}) }
 }
 
+// Every link, re-link (also of the same account) and unlink starts a new account generation. A sync run belongs
+// to the generation it started in. Once that has ended, a reply the run is still waiting for must not touch the
+// library, the shadows, the parked removals or the profile, so each of those writes takes the account lock and
+// checks the generation inside it. Network waits stay outside the lock.
+let generation = 0
+let generationRequests = new AbortController()
+let accountLock: Promise<unknown> = Promise.resolve()
+
+function withAccountLock<T>(fn: () => Promise<T>): Promise<T> {
+    const next = accountLock.then(fn, fn)
+    accountLock = next.then(
+        () => {},
+        () => {}
+    )
+    return next
+}
+
+export class StaleAccountSyncError extends Error {
+    constructor() {
+        super("The account changed while this sync was running.")
+    }
+}
+
+export type AccountRun = { generation: number; signal: AbortSignal; profile: AccountProfile }
+
+export function startAccountRun(): Promise<AccountRun> {
+    return withAccountLock(async () => ({
+        generation,
+        signal: generationRequests.signal,
+        profile: await getAccountProfile()
+    }))
+}
+
+export function isCurrentAccountRun(run: Pick<AccountRun, "generation">): boolean {
+    return run.generation === generation
+}
+
+// Runs a local write for a sync run, or throws StaleAccountSyncError once the account changed. The write must
+// not wait on the network or take this lock again.
+export function commitForAccountRun<T>(run: Pick<AccountRun, "generation">, write: () => Promise<T>): Promise<T> {
+    return withAccountLock(async () => {
+        if (run.generation !== generation) throw new StaleAccountSyncError()
+        return write()
+    })
+}
+
+// Ends the current generation, cancels its requests, then applies the account change while no sync write runs.
+export function changeAccount<T>(change: () => Promise<T>): Promise<T> {
+    return withAccountLock(async () => {
+        generation++
+        generationRequests.abort()
+        generationRequests = new AbortController()
+        return change()
+    })
+}
+
 function usageOptOutApplies(profile: AccountProfile): boolean {
     return Boolean(profile.token && !profile.invalid && profile.analyticsOptOut === true)
 }
@@ -70,12 +127,14 @@ export async function updateAccountProfile(patch: Partial<AccountProfile>): Prom
 
 // Remembers which account the device was on, so removals made while unlinked reach that account on
 // a re-link and never another one.
-export async function clearAccountProfile(): Promise<AccountProfile> {
-    const before = await getAccountProfile()
-    if (before.userId) await browser.storage.local.set({ [LAST_ACCOUNT_KEY]: before.userId })
-    await removeProtected("account")
-    await endUsageOptOut(before, defaultProfile)
-    return { ...defaultProfile }
+export function clearAccountProfile(): Promise<AccountProfile> {
+    return changeAccount(async () => {
+        const before = await getAccountProfile()
+        if (before.userId) await browser.storage.local.set({ [LAST_ACCOUNT_KEY]: before.userId })
+        await removeProtected("account")
+        await endUsageOptOut(before, defaultProfile)
+        return { ...defaultProfile }
+    })
 }
 
 // A different account must not inherit this device's parked removals or refused rows.
@@ -184,6 +243,8 @@ export type SyncItem = {
     latestResetAt?: number | null
     rating?: number | null
     lastReadChapterNumber?: number | null
+    // The read chapter's address. It belongs to lastReadChapterNumber and only travels with it.
+    lastReadChapterUrl?: string | null
     latestChapterNumber?: number | null
     lastReadAt?: number | null
     // User-owned library metadata + per-title reader overrides. Synced so a library carries
@@ -237,6 +298,8 @@ export function toSyncItem(m: LibraryManga): SyncItem {
         latestResetAt: m.latestResetAt ?? null,
         rating: m.rating ?? null,
         lastReadChapterNumber: m.lastReadChapterNumber ?? null,
+        lastReadChapterUrl:
+            m.lastReadChapterNumber !== undefined && isChapterLink(m.lastReadChapterUrl) ? m.lastReadChapterUrl : null,
         latestChapterNumber: m.latestChapterNumber ?? null,
         lastReadAt: m.lastReadAt ?? null,
         notes: m.notes ?? null,
@@ -333,22 +396,34 @@ export type PushResult = {
     preview?: boolean
 }
 
-export function apiPush(token: string, items: SyncItem[], preview = false): Promise<PushResult> {
+export function apiPush(token: string, items: SyncItem[], preview = false, signal?: AbortSignal): Promise<PushResult> {
     const q = preview ? "?preview=1" : ""
-    return request<PushResult>(token, `/api/sync/v2${q}`, { method: "POST", body: JSON.stringify({ items }) })
+    return request<PushResult>(token, `/api/sync/v2${q}`, {
+        method: "POST",
+        body: JSON.stringify({ items }),
+        ...(signal ? { signal } : {})
+    })
 }
 
 // One keyset page of a V2 pull. Loop on `hasMore`, passing `nextCursor` back in, until it is false;
 // persist the final cursor so the next sync resumes strictly after the last row seen.
 export type PullPage = { items: SyncItem[]; nextCursor: string | null; hasMore: boolean; serverTime: number }
 
-export function apiPull(token: string, cursor?: string): Promise<PullPage> {
+export function apiPull(token: string, cursor?: string, signal?: AbortSignal): Promise<PullPage> {
     const q = cursor ? `?cursor=${encodeURIComponent(cursor)}` : ""
-    return request<PullPage>(token, `/api/sync/v2${q}`)
+    return request<PullPage>(token, `/api/sync/v2${q}`, signal ? { signal } : {})
 }
 
 // Ties this device's anonymous community id (amr-api) to the account so the site can own the
 // community history. Only sent when community features are enabled here.
-export function apiLinkCommunity(token: string, communityUserId: string): Promise<{ ok: boolean }> {
-    return request(token, "/api/sync/link", { method: "POST", body: JSON.stringify({ communityUserId }) })
+export function apiLinkCommunity(
+    token: string,
+    communityUserId: string,
+    signal?: AbortSignal
+): Promise<{ ok: boolean }> {
+    return request(token, "/api/sync/link", {
+        method: "POST",
+        body: JSON.stringify({ communityUserId }),
+        ...(signal ? { signal } : {})
+    })
 }
