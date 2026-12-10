@@ -1,0 +1,102 @@
+import "fake-indexeddb/auto"
+import { fakeBrowser } from "wxt/testing"
+import { beforeEach, describe, expect, it, vi } from "vitest"
+import type { ChapterRecord, SourceLinkRecord } from "@amr/contracts"
+import type { LibraryManga } from "../../database"
+
+vi.stubGlobal("browser", fakeBrowser)
+
+const { db, rekeyManga, mergeMangaRecords, saveResolvedChapter } = await import("../../database")
+
+const HOST = "https://reader.example.invalid"
+
+const title = (id: string, extra: Partial<LibraryManga> = {}): LibraryManga => ({
+    id,
+    title: "Night Walker",
+    normalizedTitle: "night walker",
+    authors: [],
+    status: "ongoing",
+    sourceId: "demo",
+    sourceUrl: `${HOST}/series/night-walker`,
+    addedAt: 1,
+    updatedAt: 1,
+    ...extra
+})
+
+const chapter = (mangaId: string, n: number): ChapterRecord => ({
+    id: `${mangaId}:chapter:${n}`,
+    mangaId,
+    sourceId: "demo",
+    title: `Chapter ${n}`,
+    url: `${HOST}/night-walker/${n}`,
+    sortKey: n
+})
+
+const link = (mangaId: string): SourceLinkRecord => ({
+    mangaId,
+    sourceId: "demo",
+    url: `${HOST}/series/night-walker`,
+    addedAt: 1,
+    updatedAt: 1
+})
+
+const clocks = {
+    readingStatusUpdatedAt: 700,
+    progressResetAt: 600,
+    latestResetAt: 650,
+    displayTitle: "Shown Name",
+    displayCoverUrl: "https://covers.example.invalid/c.jpg"
+}
+
+beforeEach(async () => {
+    fakeBrowser.reset()
+    await Promise.all([db.manga.clear(), db.chapters.clear(), db.sourceLinks.clear()])
+})
+
+describe("chapter capture (saveResolvedChapter)", () => {
+    const capture = (n: number) =>
+        saveResolvedChapter({
+            manga: {
+                id: "t",
+                title: "Night Walker",
+                normalizedTitle: "night walker",
+                authors: [],
+                status: "ongoing",
+                addedAt: 1,
+                updatedAt: 2
+            },
+            chapter: chapter("t", n),
+            sourceLink: link("t")
+        })
+
+    it("does not lower the latest chapter number when an earlier chapter is revisited", async () => {
+        await db.manga.put(title("t", { latestChapterNumber: 10, latestChapterId: "t:chapter:10" }))
+        await capture(3)
+        expect(await db.manga.get("t")).toMatchObject({ latestChapterNumber: 10, latestChapterId: "t:chapter:10" })
+    })
+
+    it("keeps the sync clocks and the account's display overrides", async () => {
+        await db.manga.put(title("t", { readingStatus: "dropped", ...clocks }))
+        await capture(3)
+        expect(await db.manga.get("t")).toMatchObject({ readingStatus: "dropped", ...clocks })
+    })
+})
+
+describe("rekeyManga merging into a row that already exists", () => {
+    it("keeps readingStatus together with its stamp and the display overrides", async () => {
+        await db.manga.put(title("demo:manga:new", { readingStatus: "paused", ...clocks }))
+        await db.manga.put(title("demo:manga:old"))
+        const old = (await db.manga.get("demo:manga:old"))!
+        await rekeyManga("demo:manga:old", { ...old, id: "demo:manga:new" }, link("demo:manga:new"))
+        expect(await db.manga.get("demo:manga:new")).toMatchObject({ readingStatus: "paused", ...clocks })
+    })
+})
+
+describe("mergeMangaRecords", () => {
+    it("adopts the loser's reading status together with its stamp", async () => {
+        await db.manga.put(title("p"))
+        await db.manga.put(title("l", { readingStatus: "dropped", readingStatusUpdatedAt: 700 }))
+        const merged = await mergeMangaRecords("p", ["l"])
+        expect(merged).toMatchObject({ readingStatus: "dropped", readingStatusUpdatedAt: 700 })
+    })
+})
