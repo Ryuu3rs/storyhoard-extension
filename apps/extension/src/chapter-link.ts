@@ -5,6 +5,7 @@ export const MAX_CHAPTER_LINK = 2000
 
 export function isChapterLink(v: unknown): v is string {
     if (typeof v !== "string" || v.length > MAX_CHAPTER_LINK || !/^https?:\/\//i.test(v)) return false
+    if (/[\u0000-\u001f\u007f]/.test(v)) return false
     try {
         new URL(v)
         return true

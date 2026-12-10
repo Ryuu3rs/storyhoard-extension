@@ -645,18 +645,22 @@ export function guardMangaOnUpdate(
 
 // The link belongs to the read number: a write that changes the number without naming a link of its own
 // clears it, so Resume never opens a chapter other than the one the number says. A link given without a
-// number to belong to is dropped.
+// number to belong to is dropped, and so is one that came with a number the guard refused: it points at
+// that refused chapter, not at the number the title keeps.
 function chapterLinkOnUpdate(
     changes: Partial<LibraryManga>,
     current: Partial<LibraryManga>,
     keptNumbers: Record<string, number | undefined> | undefined
-): Record<string, undefined> | undefined {
-    const number =
-        keptNumbers && "lastReadChapterNumber" in keptNumbers
-            ? current.lastReadChapterNumber
-            : "lastReadChapterNumber" in changes
-              ? changes.lastReadChapterNumber
-              : current.lastReadChapterNumber
+): Record<string, string | undefined> | undefined {
+    const numberRefused = keptNumbers !== undefined && "lastReadChapterNumber" in keptNumbers
+    if (numberRefused && "lastReadChapterUrl" in changes) {
+        return { lastReadChapterUrl: current.lastReadChapterUrl }
+    }
+    const number = numberRefused
+        ? current.lastReadChapterNumber
+        : "lastReadChapterNumber" in changes
+          ? changes.lastReadChapterNumber
+          : current.lastReadChapterNumber
     if ("lastReadChapterUrl" in changes) {
         const url = changes.lastReadChapterUrl
         return url !== undefined && (number === undefined || !isChapterLink(url))
@@ -1076,6 +1080,17 @@ export async function rekeyManga(oldId: string, next: LibraryManga, newSourceLin
                 const mergedLastReadNumber = maxDefined(existing.lastReadChapterNumber, next.lastReadChapterNumber)
                 const mergedLastReadAt = maxDefined(existing.lastReadAt, next.lastReadAt)
                 const lastReadChapterId = next.lastReadChapterId ?? existing.lastReadChapterId
+                // The link follows the read number it belongs to: from the copy whose number wins.
+                const existingReadAhead =
+                    existing.lastReadChapterNumber !== undefined &&
+                    (next.lastReadChapterNumber === undefined ||
+                        existing.lastReadChapterNumber > next.lastReadChapterNumber)
+                const lastReadChapterUrl = existingReadAhead
+                    ? existing.lastReadChapterUrl
+                    : (next.lastReadChapterUrl ??
+                      (existing.lastReadChapterNumber === next.lastReadChapterNumber
+                          ? existing.lastReadChapterUrl
+                          : undefined))
                 const rating = next.rating ?? existing.rating
                 // Categories are a list - union them instead of letting one side's tags
                 // silently disappear just because the other record also had some set.
@@ -1099,9 +1114,10 @@ export async function rekeyManga(oldId: string, next: LibraryManga, newSourceLin
                 const genres = next.genres ?? existing.genres
                 const metadataUpdatedAt = next.metadataUpdatedAt ?? existing.metadataUpdatedAt
                 next = {
-                    ...next,
+                    ...withoutChapterLink(next),
                     addedAt: Math.min(existing.addedAt, next.addedAt),
                     ...(mergedLastReadNumber !== undefined ? { lastReadChapterNumber: mergedLastReadNumber } : {}),
+                    ...(lastReadChapterUrl !== undefined ? { lastReadChapterUrl } : {}),
                     ...(lastReadChapterId !== undefined ? { lastReadChapterId } : {}),
                     ...(mergedLastReadAt !== undefined ? { lastReadAt: mergedLastReadAt } : {}),
                     ...(rating !== undefined ? { rating } : {}),
@@ -1467,6 +1483,12 @@ export async function mergeMangaRecords(
                 const clearLastReadId =
                     sameSource && !loserLastReadWins && mergedLastReadNumber !== merged.lastReadChapterNumber
                 const mergedLastReadAt = maxDefined(merged.lastReadAt, loser.lastReadAt)
+                // The link follows the read number it belongs to.
+                const lastReadChapterUrl =
+                    mergedLastReadNumber !== merged.lastReadChapterNumber
+                        ? loser.lastReadChapterUrl
+                        : (merged.lastReadChapterUrl ??
+                          (loser.lastReadChapterNumber === mergedLastReadNumber ? loser.lastReadChapterUrl : undefined))
                 const mergedCategories = [...new Set([...(merged.categories ?? []), ...(loser.categories ?? [])])]
                 const categories = mergedCategories.length > 0 ? mergedCategories : undefined
                 // Notes: if both sides have non-empty notes, join them (never silently drop one side's notes just
@@ -1493,9 +1515,10 @@ export async function mergeMangaRecords(
                 const metadataUpdatedAt = merged.metadataUpdatedAt ?? loser.metadataUpdatedAt
 
                 merged = {
-                    ...merged,
+                    ...withoutChapterLink(merged),
                     addedAt: Math.min(merged.addedAt, loser.addedAt),
                     ...(mergedLastReadNumber !== undefined ? { lastReadChapterNumber: mergedLastReadNumber } : {}),
+                    ...(lastReadChapterUrl !== undefined ? { lastReadChapterUrl } : {}),
                     ...(mergedLatestNumber !== undefined ? { latestChapterNumber: mergedLatestNumber } : {}),
                     ...(loserLatestWins
                         ? { latestChapterId: loser.latestChapterId }
@@ -1863,6 +1886,7 @@ export async function saveResolvedChapter(input: {
             ...(existing?.lastReadChapterNumber !== undefined
                 ? { lastReadChapterNumber: existing.lastReadChapterNumber }
                 : {}),
+            ...(existing?.lastReadChapterUrl !== undefined ? { lastReadChapterUrl: existing.lastReadChapterUrl } : {}),
             ...(existing?.lastReadAt !== undefined ? { lastReadAt: existing.lastReadAt } : {}),
             ...(existing?.manualTracking !== undefined ? { manualTracking: existing.manualTracking } : {}),
             ...(existing?.onHold !== undefined ? { onHold: existing.onHold } : {}),

@@ -409,6 +409,13 @@ export async function applyRemoteItem(raw: SyncItem): Promise<boolean> {
                 saved.latestChapterNumber = mine.latestChapterNumber ?? null
             }
         }
+        // A server from before the read chapter's link sends none, so it holds no link newer than this device's:
+        // the shadow takes the link this row ends up with, or every sync would push it again.
+        if (!("lastReadChapterUrl" in values)) {
+            const number =
+                "lastReadChapterNumber" in changes ? changes.lastReadChapterNumber : mine.lastReadChapterNumber
+            saved.lastReadChapterUrl = number === mine.lastReadChapterNumber ? (mine.lastReadChapterUrl ?? null) : null
+        }
         const patch = { ...toLocalPatch(changes), ...serverValues(local, item) }
         if (Object.keys(changes).length > 0) patch["updatedAt"] = Math.max(local.updatedAt, item.clientUpdatedAt)
         return patch
@@ -433,6 +440,16 @@ async function applyServerFields(raw: SyncItem, fields: readonly string[]): Prom
     // The link belongs to the number, so a number the server kept brings the link it keeps for it.
     if ("lastReadChapterNumber" in taken && "lastReadChapterUrl" in values) {
         taken["lastReadChapterUrl"] = values.lastReadChapterUrl
+    }
+    // For the same chapter the server keeps an empty link rather than take this device's, which only a newer
+    // read replaces. This device keeps its link, and the shadow records it as sent, so it isn't sent again.
+    if (
+        "lastReadChapterUrl" in taken &&
+        taken["lastReadChapterUrl"] == null &&
+        local.lastReadChapterUrl !== undefined &&
+        values.lastReadChapterNumber === local.lastReadChapterNumber
+    ) {
+        taken["lastReadChapterUrl"] = local.lastReadChapterUrl
     }
     // Only the fields taken here follow the server. The rest of the server row may hold another device's
     // edit made after this run's pull, which the next pull must still bring in, so it stays out of the shadow.
