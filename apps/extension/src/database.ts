@@ -1,6 +1,5 @@
 import type { ChapterRecord, MangaRecord, ReadingProgress, SourceLinkRecord } from "@amr/contracts"
 import { normalizeTitle } from "@amr/normalize"
-import { seriesNameFromSlug } from "@amr/source-engine"
 import { OPAQUE_ID_MIN, isNumberedChapter, sanitizePageText } from "@amr/source-sdk"
 import Dexie, { type EntityTable, type Table } from "dexie"
 import { isChapterLink } from "./core/chapter-link"
@@ -24,6 +23,22 @@ import { recordFirstTitleAdded } from "./core/repositories/analytics"
 import { saveProgress } from "./core/repositories/progress"
 import type { SyncShadow } from "./core/repositories/shadows"
 import { exportDatabase, sanitizeMangaRow } from "./core/repositories/backups"
+import {
+    sameHostSlug,
+    isVisitRow,
+    chapterUrlWithoutPage,
+    normalizedSlugOf,
+    OPAQUE_ID,
+    isSiteWideUrl,
+    startsWithUrlPrefix,
+    deriveSlug,
+    humanizeSlug,
+    placeholderSlug,
+    deriveMangaUrl,
+    MAX_GAP,
+    VOLATILE_PARAMS,
+    EXTERNAL_CHAPTER_TITLE
+} from "./core/chapter-urls"
 
 export interface CoverCacheRecord {
     mangaId: string
@@ -2288,150 +2303,6 @@ async function clampIdSizedRows(mangaId: string): Promise<boolean> {
         }
         return true
     })
-}
-
-const MANGA_PATH_MARKERS = ["manga", "comic", "comics", "series", "manhwa", "manhua", "title", "read"]
-// First path segments that name a chapter/reading context, never a title. Sites like
-// MangaDex address chapters as /chapter/<opaque-id> with no series slug anywhere in the
-// path, so the segments[0] fallback below would hand back "chapter" as the "slug" for
-// EVERY title on the source - collapsing them all onto one record via sameHostSlug. Treat
-// these as "no reliable slug" (null) instead.
-const NON_TITLE_SEGMENTS = new Set(["chapter", "chapters", "chap", "viewer", "episode", "episodes", "reader"])
-const WEBTOONS_HOSTNAMES = new Set(["www.webtoons.com", "webtoons.com"])
-
-export const EXTERNAL_CHAPTER_TITLE = "External chapter"
-
-// A chapter id with no meaning in it: a UUID or a long hex string. Its digits are never a chapter number.
-const OPAQUE_ID = /^(?:[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}|[0-9a-f]{16,})$/i
-
-// Some readers keep the page in the address (/chapter/<opaque id>/<page>), so it changes on every page turn
-// while the chapter stays the same. A readable slug is left alone: /chapter/<series>/12 can be chapter 12.
-export function chapterUrlWithoutPage(url: string): string {
-    const parsed = new URL(url)
-    const segments = parsed.pathname.split("/").filter(Boolean)
-    const [marker, id, page] = segments.slice(-3)
-    if (
-        marker === undefined ||
-        id === undefined ||
-        page === undefined ||
-        !NON_TITLE_SEGMENTS.has(marker.toLowerCase()) ||
-        !OPAQUE_ID.test(id) ||
-        !/^\d{1,4}$/.test(page)
-    ) {
-        return url
-    }
-    parsed.pathname = `/${segments.slice(0, -1).join("/")}`
-    parsed.hash = ""
-    return parsed.toString()
-}
-
-// A placeholder's address can be the whole site. It names no title, so nothing on the site belongs to it.
-export function isSiteWideUrl(url: string): boolean {
-    try {
-        return new URL(url).pathname === "/"
-    } catch {
-        return false
-    }
-}
-
-// Returns null when no reliable per-title slug can be derived - callers must treat
-// null as "unknown", never as a value that can match another null (see sameHostSlug).
-function deriveSlug(u: URL): string | null {
-    const segments = u.pathname.split("/").filter(Boolean)
-    const markerIndex = segments.findIndex(s => MANGA_PATH_MARKERS.includes(s.toLowerCase()))
-    const afterMarker = markerIndex >= 0 ? segments[markerIndex + 1] : undefined
-    if (afterMarker) return afterMarker
-    const last = segments[segments.length - 1] ?? ""
-    const readerStyle = last.match(/^(.*?)-chapter[-_]/i)
-    if (readerStyle?.[1]) return readerStyle[1]
-    // Webtoons paths are always /<locale>/<genre>/<slug>/... with no MANGA_PATH_MARKERS
-    // segment, so falling back to segments[0] degenerates to the locale token ("en") for
-    // EVERY Webtoons URL - making sameHostSlug() spuriously match any two Webtoons titles.
-    // Use the title_no query param (unique per series, present on both the .../list?title_no=X
-    // and .../<series>/episode-N/viewer?title_no=X shapes) instead, and return null - never a
-    // spuriously-matchable value - when even that's absent.
-    if (WEBTOONS_HOSTNAMES.has(u.hostname)) {
-        const titleNo = u.searchParams.get("title_no")
-        return titleNo ? `title_no:${titleNo}` : null
-    }
-    const first = segments[0]
-    return first && !NON_TITLE_SEGMENTS.has(first.toLowerCase()) ? first : null
-}
-
-// The adapter-normalized (rotation-stable) slug of a URL, or null when no slug can be
-// derived or parsing fails. Used only for the rotation-tolerant external-track match.
-function normalizedSlugOf(url: string, normalize: (slug: string) => string): string | null {
-    try {
-        const slug = deriveSlug(new URL(url))
-        return slug ? normalize(slug) : null
-    } catch {
-        return null
-    }
-}
-
-function deriveMangaUrl(u: URL, slug: string | null): string {
-    const segments = u.pathname.split("/").filter(Boolean)
-    const markerIndex = segments.findIndex(s => MANGA_PATH_MARKERS.includes(s.toLowerCase()))
-    const marker = markerIndex >= 0 ? segments[markerIndex] : undefined
-    if (marker && segments[markerIndex + 1]) return `${u.origin}/${marker.toLowerCase()}/${segments[markerIndex + 1]}/`
-    return slug ? `${u.origin}/manga/${slug}/` : u.origin
-}
-
-function sameHostSlug(a: string, b: string): boolean {
-    try {
-        const ua = new URL(a)
-        const ub = new URL(b)
-        if (ua.hostname !== ub.hostname) return false
-        const sa = deriveSlug(ua)
-        // Boolean(sa) rejects null (and "") so two undeterminable slugs never match.
-        return Boolean(sa) && sa === deriveSlug(ub)
-    } catch {
-        return false
-    }
-}
-
-// Prefix match with a word-boundary check: the character immediately after the
-// matched prefix must be "/" or end-of-string. A raw `url.startsWith(prefix)` treats
-// ".../manga/solo-leveling" as a prefix of ".../manga/solo-leveling-ragnarok/chapter-3"
-// since the substring matches with no boundary check - this rejects that false match
-// while still accepting ".../manga/solo-leveling/chapter-3".
-function startsWithUrlPrefix(url: string, prefix: string): boolean {
-    const trimmed = prefix.replace(/\/$/, "")
-    if (!url.startsWith(trimmed)) return false
-    const boundary = url[trimmed.length]
-    return boundary === undefined || boundary === "/"
-}
-
-// Exported for handlers/library.ts's cleanup tool, which uses this to derive a
-// readable placeholder title for a canonical manga record when the resolution
-// ladder only has a bare sourceMangaId slug (no scraped title) - see
-// resolveGroupFor in handlers/library.ts.
-// Webtoons keys a title by its title_no, which reads as "Title No:5656"; the series slug in the path names it.
-function placeholderSlug(u: URL, slug: string | null | undefined): string {
-    if (WEBTOONS_HOSTNAMES.has(u.hostname)) {
-        const series = u.pathname.split("/").filter(Boolean)[2]
-        if (series) return series
-    }
-    return slug ?? ""
-}
-
-export function humanizeSlug(slug: string): string {
-    return seriesNameFromSlug(slug.replace(/\.\d{4,}$/, ""))
-}
-
-// Query params that vary per-visit/per-session without identifying a distinct
-// chapter - excluded from the fallback chapter-key's stable-params string below so
-// e.g. two visits to the same chapter with different tracking params never get
-// treated as different chapters.
-const VOLATILE_PARAMS = /^(utm_\w+|fbclid|gclid|ref|referrer|page|p|pg|token|sid|session(_id)?|t|ts)$/i
-
-// Chapter numbers run in small steps. A number more than this past everything else a title knows is a stray
-// (a comment link, a widget, a typo), not a new chapter.
-export const MAX_GAP = 50
-
-// True for a chapter row recorded from a visit (see trackExternalChapter), as opposed to one a chapter list gave.
-export function isVisitRow(chapterId: string): boolean {
-    return chapterId.includes(":ext:")
 }
 
 // A chapter the user opened was recorded from the visit under its own id, and a title moved over from a

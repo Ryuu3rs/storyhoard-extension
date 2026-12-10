@@ -1,14 +1,13 @@
 import type { ReadingProgress } from "@amr/contracts"
 import {
     db,
-    humanizeSlug,
     isHttpUrl,
-    isVisitRow,
     putChapters,
     saveReaderResolvedChapter,
     trackExternalChapter,
     updateManga
 } from "../../database"
+import { humanizeSlug, isVisitRow } from "../../core/chapter-urls"
 import { listVersionsByWork } from "../../core/repositories/versions"
 import { listWorkOverrides } from "../../core/repositories/sources"
 import { saveProgress } from "../../core/repositories/progress"

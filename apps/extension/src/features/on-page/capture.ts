@@ -7,12 +7,9 @@ import {
     type SourceManga
 } from "@amr/source-sdk"
 import {
-    chapterUrlWithoutPage,
     db,
-    EXTERNAL_CHAPTER_TITLE,
     findSameSourceTitle,
     foldVisitRows,
-    isSiteWideUrl,
     removeManga,
     saveResolvedChapter,
     trackExternalChapter,
@@ -20,6 +17,7 @@ import {
     trackTitles,
     type LibraryManga
 } from "../../database"
+import { chapterUrlWithoutPage, EXTERNAL_CHAPTER_TITLE, isSiteWideUrl } from "../../core/chapter-urls"
 import { createBackup } from "../../core/repositories/backups"
 import { saveProgress } from "../../core/repositories/progress"
 import { cacheCover } from "../../core/repositories/covers"

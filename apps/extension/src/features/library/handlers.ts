@@ -12,7 +12,6 @@ import {
     addImportedManga,
     applyCleanupGroup,
     clearLibrary,
-    humanizeSlug,
     isHttpUrl,
     linkMangaToUrl,
     mergeMangaRecords,
@@ -26,6 +25,7 @@ import {
     updateManga,
     type LibraryManga
 } from "../../database"
+import { humanizeSlug } from "../../core/chapter-urls"
 import { createBackup } from "../../core/repositories/backups"
 import { forgetSyncShadows } from "../../core/repositories/shadows"
 import { clearHistory } from "../../core/repositories/history"

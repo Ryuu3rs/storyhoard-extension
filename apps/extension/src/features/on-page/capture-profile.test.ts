@@ -25,16 +25,19 @@ vi.mock("../../core/repositories/progress", () => ({ saveProgress: mocks.savePro
 
 vi.mock("../../core/repositories/backups", () => ({ createBackup: vi.fn() }))
 
+vi.mock("../../core/chapter-urls", () => ({
+    chapterUrlWithoutPage: (url: string) => url,
+    isSiteWideUrl: () => false,
+    EXTERNAL_CHAPTER_TITLE: "External chapter"
+}))
+
 vi.mock("../../database", () => ({
     db: { manga: { get: mocks.mangaGet } },
     saveResolvedChapter: mocks.saveResolvedChapter,
     updateManga: mocks.updateManga,
     trackExternalChapter: mocks.trackExternalChapter,
     findSameSourceTitle: vi.fn(async () => undefined),
-    chapterUrlWithoutPage: (url: string) => url,
-    removeManga: vi.fn(),
-    isSiteWideUrl: () => false,
-    EXTERNAL_CHAPTER_TITLE: "External chapter"
+    removeManga: vi.fn()
 }))
 vi.mock("../sources/sources", () => ({
     findSource: mocks.findSource,

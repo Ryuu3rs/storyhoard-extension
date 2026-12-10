@@ -9,7 +9,8 @@ import {
     registerStoredArchProfiles,
     storedRowAccessPatterns
 } from "./arch-sources"
-import { db, isSiteWideUrl, type LibraryManga } from "../../database"
+import { db, type LibraryManga } from "../../database"
+import { isSiteWideUrl } from "../../core/chapter-urls"
 import { buildAdoptRequest } from "../titles/find-source"
 import { isHostnameTitle } from "./fix-it-groups"
 import { accessPatternsOf, librarySiteProfile, saveLibrarySiteProfile } from "./library-site"
