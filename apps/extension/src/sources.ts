@@ -95,6 +95,8 @@ export const wrapFetch = (requestUrl: string, init: Parameters<typeof fetch>[1])
 // request-count budget is deliberately NOT shared (see request.ts's `cache` option
 // comment).
 const sourceResponseCaches = new Map<string, Map<string, { body: string; expiresAt: number }>>()
+// Each body can be megabytes, and an update run walks many pages of one source within the TTL.
+const SOURCE_RESPONSE_CACHE_MAX = 8
 
 function getSourceResponseCache(sourceId: string): Map<string, { body: string; expiresAt: number }> {
     let cache = sourceResponseCaches.get(sourceId)
@@ -167,6 +169,7 @@ function createSourceContext(
         timeoutMs: overrides?.timeoutMs ?? 15_000,
         cacheTtlMs: 60_000,
         cache: getSourceResponseCache(sourceId),
+        cacheMaxEntries: SOURCE_RESPONSE_CACHE_MAX,
         // Only an update check may use a session the user turned on. Every other path stays cookieless.
         ...(check ? { sessionOrigins: siteSessionOrigins(), onChallenge: check.onChallenge } : {}),
         ...(rateLimit ? { rateLimit } : {}),
