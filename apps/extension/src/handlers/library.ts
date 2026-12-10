@@ -675,7 +675,7 @@ export const libraryHandlers: HandlerMap = {
         // library clear is undoable via data:backup:restore like any other
         // destructive path.
         await createBackup("pre-clear")
-        await clearLibrary()
+        await removedFromAccount(await clearLibrary())
         return null
     },
 

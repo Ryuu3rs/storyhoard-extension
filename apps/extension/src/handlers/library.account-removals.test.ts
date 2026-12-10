@@ -264,6 +264,22 @@ describe("titles a library action removes here are removed from the account", ()
         expect(await db.syncShadow.get(id)).toBeDefined()
     })
 
+    it("library:clear removes every title from the account too", async () => {
+        await synced(
+            manga({ id: "a", title: "A", updatedAt: 10, rating: 5 }),
+            manga({ id: "b", title: "B", updatedAt: 10 })
+        )
+
+        await libraryHandlers["library:clear"]!({ type: "library:clear" } as never, ctx)
+        expect(await db.manga.count()).toBe(0)
+        expect(await db.syncShadow.count()).toBe(0)
+        expect(Object.keys(await getTombstones()).sort()).toEqual(["a", "b"])
+
+        expect((await runAccountSync()).syncProblem).toBeUndefined()
+        expect(deletesSent().sort()).toEqual(["a", "b"])
+        expect(await getTombstones()).toEqual({})
+    })
+
     it("library:remove still removes the one title from the account", async () => {
         await synced(
             manga({ id: "one", title: "One", updatedAt: 10 }),

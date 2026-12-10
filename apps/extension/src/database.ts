@@ -889,8 +889,9 @@ export async function getCachedCovers(mangaIds: readonly string[]): Promise<Map<
     return out
 }
 
-export async function clearLibrary(): Promise<void> {
-    await db.transaction(
+// Returns the ids of the titles it cleared. What the account showed for them goes too.
+export async function clearLibrary(): Promise<string[]> {
+    return db.transaction(
         "rw",
         [
             db.manga,
@@ -900,11 +901,14 @@ export async function clearLibrary(): Promise<void> {
             db.historyEvents,
             db.downloads,
             db.covers,
-            db.pageBookmarks
+            db.pageBookmarks,
+            db.syncShadow
         ],
         async () => {
+            const ids = await db.manga.toCollection().primaryKeys()
             await Promise.all([
                 db.manga.clear(),
+                db.syncShadow.clear(),
                 db.sourceLinks.clear(),
                 db.chapters.clear(),
                 db.progress.clear(),
@@ -913,6 +917,7 @@ export async function clearLibrary(): Promise<void> {
                 db.covers.clear(),
                 db.pageBookmarks.clear()
             ])
+            return ids
         }
     )
 }
