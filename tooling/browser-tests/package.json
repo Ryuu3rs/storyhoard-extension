@@ -13,6 +13,7 @@
         "check:amo-permissions": "node ./src/amo-permission-diff.js",
         "test:chromium": "npm test --prefix ./runner -- --config playwright.config.js",
         "test:firefox": "npm run test:firefox --prefix ./runner",
-        "perf:chromium": "npm run build:perf --workspace @amr/extension && node ./perf/chromium.js"
+        "perf:chromium": "npm run build:perf --workspace @amr/extension && node ./perf/chromium.js",
+        "perf:firefox": "npm run build:perf:firefox --workspace @amr/extension && node ./perf/firefox.js"
     }
 }

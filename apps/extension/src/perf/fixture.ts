@@ -177,6 +177,10 @@ export async function seedFixture({ titles, seed = 1 }: FixtureOptions): Promise
     // A settled library: the app's cover backfill pass (once per 8 hours) has just run.
     await browser.storage.local.set({ lastCoverBackfillAt: Date.now() })
 
+    return fixtureCounts()
+}
+
+export async function fixtureCounts(): Promise<FixtureCounts> {
     return {
         manga: await db.manga.count(),
         sourceLinks: await db.sourceLinks.count(),

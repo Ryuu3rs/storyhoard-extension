@@ -3,7 +3,7 @@
 Two tools measure the extension's performance:
 
 - **Bundle budget.** `bundle-budget.js` runs in `npm run check` and in CI.
-- **Perf harness.** `chromium.js` runs on demand only. It is not part of `check` or the browser suites.
+- **Perf harness.** `chromium.js` and `firefox.js` run on demand only. They are not part of `check` or the browser suites.
 
 ## Bundle budget
 
@@ -21,7 +21,8 @@ That resets every budget to today's size plus 5%. Commit the JSON and say why in
 
 ## Perf harness
 
-The harness runs benchmarks 1-4 of the perf audit (`EXT_PERF_AUDIT_2026-12-10.md`, section 5) in Chromium:
+The harness runs benchmarks 1-4 of the perf audit (`EXT_PERF_AUDIT_2026-12-10.md`, section 5). Chromium runs every
+bench below; Firefox runs `sw`, `app`, `refresh`, `keys` and `popup` (see [Firefox](#firefox)).
 
 | Bench     | What it reports                                                                                                                                       |
 | --------- | ----------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -55,7 +56,31 @@ Options:
 
 To skip the build, run `node tooling/browser-tests/perf/chromium.js ...` against an existing perf build.
 
-Results go to `tooling/browser-tests/artifacts/perf/chromium-<titles>-<time>.json`, which git ignores. Each file holds:
+### Firefox
+
+```
+npm run perf:firefox --workspace @amr/browser-tests -- --titles 1000,100 --runs 15
+```
+
+`firefox.js` builds `apps/extension/.output/firefox-mv3-perf` and drives it through Selenium and geckodriver,
+as `runner/src/firefox-session.js` does. It takes the same options except `--headed`.
+
+How it differs from the Chromium driver:
+
+- **Profile.** Firefox runs on a profile directory in place (`-profile`). The perf build installs as a
+  temporary add-on with a pinned UUID. The add-on is removed at exit, but its storage is kept
+  (`keepStorageOnUninstall`), so a seeded template profile carries the library into every run. Each run
+  checks the copy still holds the seeded titles.
+- **Cold start.** The `sw` numbers time the background page's start when the add-on installs into the
+  running browser, not a browser start.
+- **Counters.** The harness reads them with `runtime.getBackgroundPage()` from a `perf.html` tab. The
+  background idle timeout is raised so the page is not suspended mid-run.
+- **Network.** Outside requests go to a proxy on a closed local port, so they fail at once.
+- **No long tasks.** Firefox does not report long tasks. `longTaskMs` is left out, and
+  `amr:popup-interactive` falls back to frame gaps over 50 ms.
+- **Its own port.** geckodriver listens on 4467 (`PERF_GECKODRIVER_PORT`), apart from the smoke suites' 4444.
+
+Results go to `tooling/browser-tests/artifacts/perf/<browser>-<titles>-<time>.json`, which git ignores. Each file holds:
 
 - the run's metadata
 - a summary per metric (median, p90, p25, p75, min, max, n)
@@ -110,8 +135,9 @@ Two guards keep it out of store builds:
 
 ### Not covered yet
 
-- **A Firefox driver.** The instrumentation and `npm run build:perf:firefox` work in Firefox. The Selenium
-  driver that reads them (as `runner/src/firefox-session.js` does for the smoke suite) is still to write.
+- **The `hidden` bench in Firefox.** Not written yet.
+- **The `keys` bench in Firefox.** Written, but its first run failed reading the results. The probe now keeps
+  them on a document attribute. That fix has not been run in Firefox yet.
 - **Audit benchmarks 5-9:** the update pass, chapter page view, backups, the node-vm `perf:sw-eval` and
   the `vitest bench` micro-benches. Benchmark 8, the bundle budget, is done.
 - **Headless tab visibility.** Headless Chromium keeps a background tab `visible`, so the `hidden` bench
