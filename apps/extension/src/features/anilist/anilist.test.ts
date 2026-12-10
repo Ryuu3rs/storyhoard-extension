@@ -13,7 +13,7 @@ import {
     localStatusToAniList,
     aniListStatusToLocal
 } from "./anilist"
-import { _resetProtectedStoreForTests } from "./protected-store"
+import { _resetProtectedStoreForTests } from "../../protected-store"
 
 beforeEach(() => _resetProtectedStoreForTests())
 

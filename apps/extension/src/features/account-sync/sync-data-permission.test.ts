@@ -12,7 +12,7 @@ vi.stubGlobal("fetch", fetchMock)
 
 const { db } = await import("../../database")
 const { runAccountSync } = await import("./account-handlers")
-const { runAniListSync, removeFromAniList } = await import("../../handlers/anilist")
+const { runAniListSync, removeFromAniList } = await import("../anilist/handlers")
 const { pushToGist } = await import("../data-sync/sync")
 const { requestSyncData, syncDataAllowed } = await import("./sync-data-permission")
 

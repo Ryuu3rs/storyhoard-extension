@@ -14,7 +14,7 @@ import {
     toggleBookmark
 } from "../../database"
 import { resolveChapterUrl } from "../sources/sources"
-import { getAniListConfig } from "../../anilist"
+import { getAniListConfig } from "../anilist/anilist"
 import { getSyncConfig } from "./sync"
 import { getCommunityProfile } from "../../community"
 import { getAccountProfile } from "../account-sync/account"

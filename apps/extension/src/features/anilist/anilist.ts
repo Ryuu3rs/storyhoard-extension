@@ -4,8 +4,8 @@
 // sees only a token-free status view. Public metadata reads live separately in
 // metadata/anilist.ts and need no token.
 
-import type { MangaStatus } from "./features/metadata/provider"
-import { getProtected, setProtected } from "./protected-store"
+import type { MangaStatus } from "../metadata/provider"
+import { getProtected, setProtected } from "../../protected-store"
 
 const GRAPHQL = "https://graphql.anilist.co"
 

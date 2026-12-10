@@ -8,7 +8,7 @@ vi.stubGlobal("browser", fakeBrowser)
 const { _resetProtectedStoreForTests, getProtected, PROTECTED_KEYS, protectedStoreReady, setProtected } =
     await import("./protected-store")
 const { getAccountProfile, updateAccountProfile } = await import("./features/account-sync/account")
-const { getAniListConfig, setAniListConfig } = await import("./anilist")
+const { getAniListConfig, setAniListConfig } = await import("./features/anilist/anilist")
 const { getSyncConfig, setSyncConfig } = await import("./features/data-sync/sync")
 const { getCommunityProfile, updateCommunityProfile } = await import("./community")
 const { approveSiteOrigins, holdsChosenAccess } = await import("./features/sources/site-approvals")

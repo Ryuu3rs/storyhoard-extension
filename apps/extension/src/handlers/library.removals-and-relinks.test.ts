@@ -21,8 +21,8 @@ vi.mock("../background/covers", async importOriginal => ({
 
 vi.mock("../features/updates/chapter-cache", () => ({ scheduleChapterListRefresh: vi.fn() }))
 
-vi.mock("./anilist", async importOriginal => ({
-    ...(await importOriginal<typeof import("./anilist")>()),
+vi.mock("../features/anilist/handlers", async importOriginal => ({
+    ...(await importOriginal<typeof import("../features/anilist/handlers")>()),
     removeFromAniList: vi.fn(async () => {})
 }))
 
@@ -43,7 +43,7 @@ const { registerFakeSites } = await import("../fake-sites")
 const { resolveChapterUrl, resolveCoverFor, listChaptersBySource, findSource } =
     await import("../features/sources/sources")
 const { fetchCoverBlob } = await import("../background/covers")
-const { removeFromAniList } = await import("./anilist")
+const { removeFromAniList } = await import("../features/anilist/handlers")
 
 const ctx = { sender: {} as never }
 const TOKEN = "weeb_test_token_1234567890"

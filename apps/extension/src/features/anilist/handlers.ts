@@ -1,7 +1,7 @@
 import { normalizeTitle } from "@amr/normalize"
-import { addImportedManga, db, trackTitles, updateManga, type LibraryManga } from "../database"
-import { getSettings } from "../settings"
-import { neverRead, hasKnownLatest, hasNewerChapters, seriesFinished } from "../reading-status"
+import { addImportedManga, db, trackTitles, updateManga, type LibraryManga } from "../../database"
+import { getSettings } from "../../settings"
+import { neverRead, hasKnownLatest, hasNewerChapters, seriesFinished } from "../../reading-status"
 import {
     getAniListConfig,
     setAniListConfig,
@@ -19,12 +19,12 @@ import {
     resolveStatusSync,
     aniListStatusToLocal,
     type SyncStatusKind
-} from "../anilist"
-import { resolveMetadata } from "../features/metadata"
-import { configureAniListAlarm } from "../background/alarms"
-import type { HandlerMap } from "../background/handler-types"
-import { SyncDataPermissionError, syncDataAllowed } from "../features/account-sync/sync-data-permission"
-import { setStatus } from "../core/repositories/titles"
+} from "./anilist"
+import { resolveMetadata } from "../metadata"
+import { configureAniListAlarm } from "../../background/alarms"
+import type { HandlerMap } from "../../background/handler-types"
+import { SyncDataPermissionError, syncDataAllowed } from "../account-sync/sync-data-permission"
+import { setStatus } from "../../core/repositories/titles"
 
 let anilistSyncRunning = false
 let anilistSyncAborted = false

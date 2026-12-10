@@ -1,7 +1,7 @@
 import "fake-indexeddb/auto"
 import type { MangaRecord } from "@amr/contracts"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
-import { db, type LibraryManga } from "../database"
+import { db, type LibraryManga } from "../../database"
 
 const {
     getAniListConfigMock,
@@ -39,8 +39,8 @@ const {
 
 // Keep the pure status-mapping helpers real (they carry the reconcile decision logic);
 // only the network functions are mocked.
-vi.mock("../anilist", async () => {
-    const actual = await vi.importActual<typeof import("../anilist")>("../anilist")
+vi.mock("./anilist", async () => {
+    const actual = await vi.importActual<typeof import("./anilist")>("./anilist")
     return {
         getAniListConfig: getAniListConfigMock,
         setAniListConfig: setAniListConfigMock,
@@ -60,9 +60,9 @@ vi.mock("../anilist", async () => {
         aniListStatusToLocal: actual.aniListStatusToLocal
     }
 })
-vi.mock("../features/metadata", () => ({ resolveMetadata: resolveMetadataMock }))
-vi.mock("../settings", () => ({ getSettings: getSettingsMock }))
-vi.mock("../background/alarms", () => ({ configureAniListAlarm: configureAniListAlarmMock }))
+vi.mock("../metadata", () => ({ resolveMetadata: resolveMetadataMock }))
+vi.mock("../../settings", () => ({ getSettings: getSettingsMock }))
+vi.mock("../../background/alarms", () => ({ configureAniListAlarm: configureAniListAlarmMock }))
 
 function makeManga(o: Partial<LibraryManga> = {}): LibraryManga {
     const base: MangaRecord = {
@@ -113,7 +113,7 @@ afterEach(() => vi.unstubAllGlobals())
 
 describe("runAniListSync", () => {
     it("pushes the floored local progress when it is higher than remote", async () => {
-        const { runAniListSync } = await import("./anilist")
+        const { runAniListSync } = await import("./handlers")
         await db.manga.put(makeManga({ id: "m1", anilistId: 100, lastReadChapterNumber: 10.7 }))
         getViewerProgressMock.mockResolvedValue(5)
         saveViewerProgressMock.mockResolvedValue(10)
@@ -125,7 +125,7 @@ describe("runAniListSync", () => {
     })
 
     it("does not lower remote progress", async () => {
-        const { runAniListSync } = await import("./anilist")
+        const { runAniListSync } = await import("./handlers")
         await db.manga.put(makeManga({ id: "m1", anilistId: 100, lastReadChapterNumber: 3 }))
         getViewerProgressMock.mockResolvedValue(20)
 
@@ -137,7 +137,7 @@ describe("runAniListSync", () => {
     })
 
     it("resolves and caches a missing anilistId before pushing", async () => {
-        const { runAniListSync } = await import("./anilist")
+        const { runAniListSync } = await import("./handlers")
         await db.manga.put(makeManga({ id: "m1", title: "Solo Leveling", lastReadChapterNumber: 4 }))
         resolveMetadataMock.mockResolvedValue({ anilistId: 777 })
         getViewerProgressMock.mockResolvedValue(undefined)
@@ -151,7 +151,7 @@ describe("runAniListSync", () => {
     })
 
     it("skips titles with no read number, on hold, or no resolvable anilistId", async () => {
-        const { runAniListSync } = await import("./anilist")
+        const { runAniListSync } = await import("./handlers")
         await db.manga.bulkPut([
             makeManga({ id: "no-num", anilistId: 1 }),
             makeManga({ id: "held", anilistId: 2, lastReadChapterNumber: 5, onHold: true }),
@@ -167,13 +167,13 @@ describe("runAniListSync", () => {
     })
 
     it("throws when no token is configured", async () => {
-        const { runAniListSync } = await import("./anilist")
+        const { runAniListSync } = await import("./handlers")
         getAniListConfigMock.mockResolvedValue({ autoSync: false })
         await expect(runAniListSync()).rejects.toThrow(/token/i)
     })
 
     it("adds an unread cached title as PLANNING only when membership sync is on", async () => {
-        const { runAniListSync } = await import("./anilist")
+        const { runAniListSync } = await import("./handlers")
         getAniListConfigMock.mockResolvedValue({ token: "t", autoSync: false, syncMembership: true })
         await db.manga.put(makeManga({ id: "u1", anilistId: 55 })) // unread, cached id
         getMediaListEntryIdMock.mockResolvedValue(undefined) // not on the list yet
@@ -185,7 +185,7 @@ describe("runAniListSync", () => {
     })
 
     it("does not re-add an unread title that is already on the list", async () => {
-        const { runAniListSync } = await import("./anilist")
+        const { runAniListSync } = await import("./handlers")
         getAniListConfigMock.mockResolvedValue({ token: "t", autoSync: false, syncMembership: true })
         await db.manga.put(makeManga({ id: "u1", anilistId: 55 }))
         getMediaListEntryIdMock.mockResolvedValue(9001) // already has an entry
@@ -197,7 +197,7 @@ describe("runAniListSync", () => {
     })
 
     it("pushes a read-to-Ch0.5 title as progress, never PLANNING (floored 0 is still read)", async () => {
-        const { runAniListSync } = await import("./anilist")
+        const { runAniListSync } = await import("./handlers")
         getAniListConfigMock.mockResolvedValue({ token: "t", autoSync: false, syncMembership: true })
         // Read only to 0.5 -> Math.floor is 0, but the title is read, not unread.
         await db.manga.put(makeManga({ id: "r0", anilistId: 42, lastReadChapterNumber: 0.5 }))
@@ -216,7 +216,7 @@ describe("runAniListSync", () => {
 
 describe("removeFromAniList", () => {
     it("deletes the list entry when membership sync is on", async () => {
-        const { removeFromAniList } = await import("./anilist")
+        const { removeFromAniList } = await import("./handlers")
         getAniListConfigMock.mockResolvedValue({ token: "t", autoSync: false, syncMembership: true })
         getMediaListEntryIdMock.mockResolvedValue(4242)
 
@@ -226,7 +226,7 @@ describe("removeFromAniList", () => {
     })
 
     it("is a no-op when membership sync is off or the id is unknown", async () => {
-        const { removeFromAniList } = await import("./anilist")
+        const { removeFromAniList } = await import("./handlers")
         getAniListConfigMock.mockResolvedValue({ token: "t", autoSync: false, syncMembership: false })
         await removeFromAniList(55)
         await removeFromAniList(undefined)
@@ -248,7 +248,7 @@ describe("anilist:import", () => {
     }
 
     it("creates a reconcile-ready entry with progress as lastReadChapterNumber", async () => {
-        const { runAniListImport } = await import("./anilist")
+        const { runAniListImport } = await import("./handlers")
         getViewerMangaListMock.mockResolvedValue([
             entry({ anilistId: 100, progress: 42, coverUrl: "https://s4.anilist.co/cover/100.jpg" })
         ])
@@ -274,7 +274,7 @@ describe("anilist:import", () => {
     })
 
     it("omits lastReadChapterNumber when progress is 0", async () => {
-        const { runAniListImport } = await import("./anilist")
+        const { runAniListImport } = await import("./handlers")
         getViewerMangaListMock.mockResolvedValue([entry({ anilistId: 200, progress: 0 })])
 
         await runAniListImport()
@@ -283,7 +283,7 @@ describe("anilist:import", () => {
     })
 
     it("skips a title already in the library by anilistId", async () => {
-        const { runAniListImport } = await import("./anilist")
+        const { runAniListImport } = await import("./handlers")
         await db.manga.put(makeManga({ id: "existing", anilistId: 100 }))
         getViewerMangaListMock.mockResolvedValue([entry({ anilistId: 100 })])
 
@@ -294,7 +294,7 @@ describe("anilist:import", () => {
     })
 
     it("skips a title already in the library by normalizedTitle", async () => {
-        const { runAniListImport } = await import("./anilist")
+        const { runAniListImport } = await import("./handlers")
         await db.manga.put(makeManga({ id: "existing", title: "Solo Leveling", normalizedTitle: "solo leveling" }))
         getViewerMangaListMock.mockResolvedValue([entry({ anilistId: 999, title: "Solo Leveling" })])
 
@@ -304,7 +304,7 @@ describe("anilist:import", () => {
     })
 
     it("imports the new titles and counts the duplicates as skipped", async () => {
-        const { runAniListImport } = await import("./anilist")
+        const { runAniListImport } = await import("./handlers")
         await db.manga.put(makeManga({ id: "existing", anilistId: 1 }))
         getViewerMangaListMock.mockResolvedValue([
             entry({ anilistId: 1, title: "Dup" }),
@@ -318,14 +318,14 @@ describe("anilist:import", () => {
     })
 
     it("throws when no token is configured", async () => {
-        const { runAniListImport } = await import("./anilist")
+        const { runAniListImport } = await import("./handlers")
         getAniListConfigMock.mockResolvedValue({ autoSync: false })
         await expect(runAniListImport()).rejects.toThrow(/account|token/i)
         expect(getViewerMangaListMock).not.toHaveBeenCalled()
     })
 
     it("carries the AniList list status onto readingStatus", async () => {
-        const { runAniListImport } = await import("./anilist")
+        const { runAniListImport } = await import("./handlers")
         getViewerMangaListMock.mockResolvedValue([
             entry({ anilistId: 10, title: "Paused One", listStatus: "paused" }),
             entry({ anilistId: 11, title: "Dropped One", listStatus: "dropped" }),
@@ -342,7 +342,7 @@ describe("anilist:import", () => {
     })
 
     it("skips paused/dropped entries when those import options are off", async () => {
-        const { runAniListImport } = await import("./anilist")
+        const { runAniListImport } = await import("./handlers")
         getSettingsMock.mockResolvedValue({
             anilistImportPaused: false,
             anilistImportDropped: false,
@@ -365,7 +365,7 @@ describe("anilist:import", () => {
     })
 
     it("skips planning entries when the planning import option is off", async () => {
-        const { runAniListImport } = await import("./anilist")
+        const { runAniListImport } = await import("./handlers")
         getSettingsMock.mockResolvedValue({
             anilistImportPaused: true,
             anilistImportDropped: true,
@@ -384,7 +384,7 @@ describe("anilist:import", () => {
     })
 
     it("imports a COMPLETED entry as completed only when the SERIES is finished + has a total", async () => {
-        const { runAniListImport } = await import("./anilist")
+        const { runAniListImport } = await import("./handlers")
         getViewerMangaListMock.mockResolvedValue([
             entry({
                 anilistId: 40,
@@ -406,7 +406,7 @@ describe("anilist:import", () => {
     })
 
     it("does NOT stamp completed for a still-ongoing series the user list-completed (S7)", async () => {
-        const { runAniListImport } = await import("./anilist")
+        const { runAniListImport } = await import("./handlers")
         getViewerMangaListMock.mockResolvedValue([
             entry({
                 anilistId: 42,
@@ -427,7 +427,7 @@ describe("anilist:import", () => {
     })
 
     it("skips light novel entries on import (S9)", async () => {
-        const { runAniListImport } = await import("./anilist")
+        const { runAniListImport } = await import("./handlers")
         getViewerMangaListMock.mockResolvedValue([
             entry({ anilistId: 43, title: "A Light Novel", format: "LIGHT_NOVEL" }),
             entry({ anilistId: 44, title: "A Real Manga", format: "MANGA" })
@@ -440,7 +440,7 @@ describe("anilist:import", () => {
     })
 
     it("sets nsfw and authors from the AniList entry on import (S9/S10)", async () => {
-        const { runAniListImport } = await import("./anilist")
+        const { runAniListImport } = await import("./handlers")
         getViewerMangaListMock.mockResolvedValue([
             entry({ anilistId: 45, title: "Adult With Authors", nsfw: true, authors: ["Story Writer", "Art Drawer"] })
         ])
@@ -453,7 +453,7 @@ describe("anilist:import", () => {
     })
 
     it("leaves a COMPLETED entry with no known total as a normal (reading) import", async () => {
-        const { runAniListImport } = await import("./anilist")
+        const { runAniListImport } = await import("./handlers")
         getViewerMangaListMock.mockResolvedValue([
             entry({
                 anilistId: 41,
@@ -475,7 +475,7 @@ describe("anilist:import", () => {
 
 describe("runAniListSync bidirectional status sync", () => {
     it("pushes a local dropped status to AniList when statusPush is on", async () => {
-        const { runAniListSync } = await import("./anilist")
+        const { runAniListSync } = await import("./handlers")
         getAniListConfigMock.mockResolvedValue({
             token: "t",
             autoSync: false,
@@ -502,7 +502,7 @@ describe("runAniListSync bidirectional status sync", () => {
     })
 
     it("pulls an AniList paused status onto the library when statusPull is on", async () => {
-        const { runAniListSync } = await import("./anilist")
+        const { runAniListSync } = await import("./handlers")
         getAniListConfigMock.mockResolvedValue({
             token: "t",
             autoSync: false,
@@ -521,7 +521,7 @@ describe("runAniListSync bidirectional status sync", () => {
     })
 
     it("completes a title when AniList reports COMPLETED with a known total (pull)", async () => {
-        const { runAniListSync } = await import("./anilist")
+        const { runAniListSync } = await import("./handlers")
         getAniListConfigMock.mockResolvedValue({
             token: "t",
             autoSync: false,
@@ -548,7 +548,7 @@ describe("runAniListSync bidirectional status sync", () => {
     })
 
     it("does not push CURRENT over a deliberate remote PAUSED for a merely-read title (push-only)", async () => {
-        const { runAniListSync } = await import("./anilist")
+        const { runAniListSync } = await import("./handlers")
         getAniListConfigMock.mockResolvedValue({
             token: "t",
             autoSync: false,
@@ -568,7 +568,7 @@ describe("runAniListSync bidirectional status sync", () => {
     })
 
     it("adopts a remote PAUSED locally for a merely-read title instead of clobbering it (both on)", async () => {
-        const { runAniListSync } = await import("./anilist")
+        const { runAniListSync } = await import("./handlers")
         getAniListConfigMock.mockResolvedValue({
             token: "t",
             autoSync: false,
@@ -587,7 +587,7 @@ describe("runAniListSync bidirectional status sync", () => {
     })
 
     it("pull-COMPLETED never lowers a higher local latest or fabricates reads (clamp)", async () => {
-        const { runAniListSync } = await import("./anilist")
+        const { runAniListSync } = await import("./handlers")
         getAniListConfigMock.mockResolvedValue({
             token: "t",
             autoSync: false,
@@ -621,7 +621,7 @@ describe("runAniListSync bidirectional status sync", () => {
     })
 
     it("does not run the status pass when both directions are off (default)", async () => {
-        const { runAniListSync } = await import("./anilist")
+        const { runAniListSync } = await import("./handlers")
         await db.manga.add(makeManga({ id: "m4", anilistId: 88, lastReadChapterNumber: 2, readingStatus: "dropped" }))
         getViewerProgressMock.mockResolvedValue(2)
         getViewerListEntryMock.mockResolvedValue({ progress: 2, status: "CURRENT", updatedAt: 1 })
@@ -636,7 +636,7 @@ describe("runAniListSync bidirectional status sync", () => {
 
 describe("runAniListSync reconcile (removed on AniList)", () => {
     it("drops a read title that was in prior known membership and is now absent, membership sync on", async () => {
-        const { runAniListSync } = await import("./anilist")
+        const { runAniListSync } = await import("./handlers")
         getAniListConfigMock.mockResolvedValue({ token: "t", autoSync: false, syncMembership: true })
         // read + has anilistId, the user HAD it on AniList (known membership), now gone.
         await db.manga.put(makeManga({ id: "gone", anilistId: 500, lastReadChapterNumber: 12 }))
@@ -654,7 +654,7 @@ describe("runAniListSync reconcile (removed on AniList)", () => {
     })
 
     it("first sync (empty known membership) drops nothing even when a read title is absent remotely", async () => {
-        const { runAniListSync } = await import("./anilist")
+        const { runAniListSync } = await import("./handlers")
         getAniListConfigMock.mockResolvedValue({ token: "t", autoSync: false, syncMembership: true })
         await db.manga.put(makeManga({ id: "gone", anilistId: 500, lastReadChapterNumber: 12 }))
         getKnownMembershipMock.mockResolvedValue([]) // nothing known yet
@@ -668,7 +668,7 @@ describe("runAniListSync reconcile (removed on AniList)", () => {
     })
 
     it("does not drop an enrichment-only id that was never in known membership", async () => {
-        const { runAniListSync } = await import("./anilist")
+        const { runAniListSync } = await import("./handlers")
         getAniListConfigMock.mockResolvedValue({ token: "t", autoSync: false, syncMembership: true })
         // 500 has an anilistId (stamped by metadata enrichment) but the user never tracked
         // it on AniList: it is absent from the remote list AND from prior known membership.
@@ -683,7 +683,7 @@ describe("runAniListSync reconcile (removed on AniList)", () => {
     })
 
     it("does not re-push a genuine removal (skips the push so it is not re-created)", async () => {
-        const { runAniListSync } = await import("./anilist")
+        const { runAniListSync } = await import("./handlers")
         getAniListConfigMock.mockResolvedValue({ token: "t", autoSync: false, syncMembership: true })
         await db.manga.put(makeManga({ id: "gone", anilistId: 500, lastReadChapterNumber: 12 }))
         getKnownMembershipMock.mockResolvedValue([500])
@@ -698,7 +698,7 @@ describe("runAniListSync reconcile (removed on AniList)", () => {
     })
 
     it("leaves an unread orphan untouched even when in known membership", async () => {
-        const { runAniListSync } = await import("./anilist")
+        const { runAniListSync } = await import("./handlers")
         getAniListConfigMock.mockResolvedValue({ token: "t", autoSync: false, syncMembership: true })
         await db.manga.put(makeManga({ id: "unread-orphan", anilistId: 501 }))
         getKnownMembershipMock.mockResolvedValue([501])
@@ -711,7 +711,7 @@ describe("runAniListSync reconcile (removed on AniList)", () => {
     })
 
     it("does not reconcile when membership sync is off", async () => {
-        const { runAniListSync } = await import("./anilist")
+        const { runAniListSync } = await import("./handlers")
         getAniListConfigMock.mockResolvedValue({ token: "t", autoSync: false, syncMembership: false })
         await db.manga.put(makeManga({ id: "gone", anilistId: 500, lastReadChapterNumber: 12 }))
         getViewerProgressMock.mockResolvedValue(12)
@@ -723,7 +723,7 @@ describe("runAniListSync reconcile (removed on AniList)", () => {
     })
 
     it("drops nothing when the remote list comes back EMPTY (soft-failure guard)", async () => {
-        const { runAniListSync } = await import("./anilist")
+        const { runAniListSync } = await import("./handlers")
         getAniListConfigMock.mockResolvedValue({ token: "t", autoSync: false, syncMembership: true })
         await db.manga.bulkPut([
             makeManga({ id: "a", anilistId: 500, lastReadChapterNumber: 12 }),
@@ -742,7 +742,7 @@ describe("runAniListSync reconcile (removed on AniList)", () => {
     })
 
     it("drops nothing when the remote fetch THROWS", async () => {
-        const { runAniListSync } = await import("./anilist")
+        const { runAniListSync } = await import("./handlers")
         getAniListConfigMock.mockResolvedValue({ token: "t", autoSync: false, syncMembership: true })
         await db.manga.put(makeManga({ id: "gone", anilistId: 500, lastReadChapterNumber: 12 }))
         getKnownMembershipMock.mockResolvedValue([500])
@@ -757,7 +757,7 @@ describe("runAniListSync reconcile (removed on AniList)", () => {
     })
 
     it("does not drop a read title still on the remote list even if its push errored", async () => {
-        const { runAniListSync } = await import("./anilist")
+        const { runAniListSync } = await import("./handlers")
         getAniListConfigMock.mockResolvedValue({ token: "t", autoSync: false, syncMembership: true })
         await db.manga.put(makeManga({ id: "kept", anilistId: 500, lastReadChapterNumber: 12 }))
         getKnownMembershipMock.mockResolvedValue([500])
@@ -772,7 +772,7 @@ describe("runAniListSync reconcile (removed on AniList)", () => {
     })
 
     it("persists the next known membership as the remote list unioned with what was pushed", async () => {
-        const { runAniListSync } = await import("./anilist")
+        const { runAniListSync } = await import("./handlers")
         getAniListConfigMock.mockResolvedValue({ token: "t", autoSync: false, syncMembership: true })
         // A read title (id 500) newly pushed, plus an unread cached title (id 55) added.
         await db.manga.bulkPut([
@@ -795,7 +795,7 @@ describe("runAniListSync reconcile (removed on AniList)", () => {
 
 describe("bughunt regressions", () => {
     it("does NOT stamp lastSyncAt when the run was aborted partway", async () => {
-        const { runAniListSync, abortAniListSync } = await import("./anilist")
+        const { runAniListSync, abortAniListSync } = await import("./handlers")
         await db.manga.bulkPut([
             makeManga({ id: "a", anilistId: 1, lastReadChapterNumber: 5 }),
             makeManga({ id: "b", anilistId: 2, lastReadChapterNumber: 5 })
@@ -816,7 +816,7 @@ describe("bughunt regressions", () => {
     })
 
     it("caches only anilistId (not metadataUpdatedAt) when resolving an id during sync", async () => {
-        const { runAniListSync } = await import("./anilist")
+        const { runAniListSync } = await import("./handlers")
         await db.manga.put(makeManga({ id: "m1", title: "Solo Leveling", lastReadChapterNumber: 4 }))
         resolveMetadataMock.mockResolvedValue({ anilistId: 777 })
         getViewerProgressMock.mockResolvedValue(undefined)
@@ -831,7 +831,7 @@ describe("bughunt regressions", () => {
     })
 
     it("anilist:config saves the token on a transient (5xx) validation error", async () => {
-        const { anilistHandlers } = await import("./anilist")
+        const { anilistHandlers } = await import("./handlers")
         getViewerNameMock.mockRejectedValue(new Error("AniList API 503"))
         setAniListConfigMock.mockResolvedValue({ token: "tok", autoSync: false, syncMembership: false })
 
@@ -845,7 +845,7 @@ describe("bughunt regressions", () => {
     })
 
     it("anilist:config rejects a token on a genuine auth (4xx) error without saving", async () => {
-        const { anilistHandlers } = await import("./anilist")
+        const { anilistHandlers } = await import("./handlers")
         getViewerNameMock.mockRejectedValue(new Error("AniList API 401"))
 
         await expect(
