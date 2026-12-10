@@ -765,6 +765,106 @@ describe("checkUpdates storage writes", () => {
     })
 })
 
+describe("checkUpdates check-time saves", () => {
+    const writes: { at: number; ids: string[] }[] = []
+
+    beforeEach(() => {
+        writes.length = 0
+        fakeClock.active = true
+        fakeClock.now = Date.parse("2026-01-01T12:00:00Z")
+        vi.spyOn(Date, "now").mockImplementation(() => fakeClock.now)
+        const set = storageLocal.set.getMockImplementation()!
+        storageLocal.set.mockImplementation(async items => {
+            const map = items["updateLastChecked"] as Record<string, number> | undefined
+            if (map) writes.push({ at: fakeClock.now, ids: Object.keys(map).sort() })
+            await set(items)
+        })
+    })
+    afterEach(() => {
+        fakeClock.active = false
+    })
+
+    const seed = async (count: number) => {
+        const ids: string[] = []
+        for (let i = 0; i < count; i++) {
+            const manga = makeManga({ id: `t-${String(i).padStart(2, "0")}` })
+            await db.manga.put(manga)
+            await db.sourceLinks.put(makeLink(manga.id))
+            ids.push(manga.id)
+        }
+        return ids
+    }
+    const stored = () => storageLocal.store.get("updateLastChecked") as Record<string, number> | undefined
+
+    it("saves once at the end of a run shorter than a minute, with every title in it", async () => {
+        const { checkUpdates } = await import("./updates-sources")
+        const ids = await seed(30)
+        listMangaChaptersMock.mockImplementation(async () => {
+            fakeClock.now += 1_000
+            return []
+        })
+
+        await checkUpdates()
+
+        expect(writes).toHaveLength(1)
+        expect(Object.keys(stored() ?? {}).sort()).toEqual(ids)
+    })
+
+    it("saves at most once a minute during a long run and loses nothing at its end", async () => {
+        const { checkUpdates } = await import("./updates-sources")
+        const ids = await seed(30)
+        listMangaChaptersMock.mockImplementation(async () => {
+            fakeClock.now += 5_000
+            return []
+        })
+
+        await checkUpdates()
+
+        const midRun = writes.slice(0, -1)
+        expect(midRun.length).toBeGreaterThan(0)
+        let previous = Date.parse("2026-01-01T12:00:00Z")
+        for (const write of midRun) {
+            expect(write.at - previous).toBeGreaterThanOrEqual(60_000)
+            previous = write.at
+        }
+        expect(writes.at(-1)!.ids).toEqual(ids)
+        for (const id of ids) expect(stored()?.[id]).toBeGreaterThan(0)
+    })
+
+    it("saves every title checked before an abort", async () => {
+        const { checkUpdates, abortLongRunningTasks } = await import("./updates-sources")
+        const ids = await seed(10)
+        let calls = 0
+        listMangaChaptersMock.mockImplementation(async () => {
+            fakeClock.now += 1_000
+            if (++calls === 4) abortLongRunningTasks()
+            return []
+        })
+
+        await checkUpdates()
+
+        expect(listMangaChaptersMock).toHaveBeenCalledTimes(4)
+        expect(Object.keys(stored() ?? {}).sort()).toEqual(ids.slice(0, 3))
+    })
+
+    it("saves every title checked before an unexpected throw ends the run", async () => {
+        const { checkUpdates } = await import("./updates-sources")
+        const ids = await seed(10)
+        listMangaChaptersMock.mockImplementation(async () => {
+            fakeClock.now += 1_000
+            return []
+        })
+        const get = db.sourceLinks.get.bind(db.sourceLinks)
+        vi.spyOn(db.sourceLinks, "get").mockImplementation(((key: string) =>
+            key === ids[5] ? Promise.reject(new Error("storage went away")) : get(key)) as typeof db.sourceLinks.get)
+        vi.spyOn(console, "error").mockImplementation(() => {})
+
+        await checkUpdates()
+
+        expect(Object.keys(stored() ?? {}).sort()).toEqual(ids.slice(0, 5))
+    })
+})
+
 describe("checkUpdates live-bus publishing", () => {
     describe("batching", () => {
         beforeEach(() => {

@@ -243,7 +243,8 @@ async function noteChapterHighWater(
 
 const LAST_CHECKED_KEY = "updateLastChecked"
 const HOST_BACKOFF_KEY = "updateHostBackoff"
-const SCHEDULE_FLUSH_EVERY = 20
+// Mid-run saves of the per-title check times. The run also saves them when it ends, aborts or throws.
+const SCHEDULE_FLUSH_EVERY_MS = 60_000
 
 async function readSchedule(): Promise<{ lastChecked: LastChecked; backoff: HostBackoff }> {
     const stored = await browser.storage.local.get([LAST_CHECKED_KEY, HOST_BACKOFF_KEY])
@@ -585,7 +586,7 @@ async function runUpdateCheck(sourceIds: string[] | undefined, scheduled: boolea
               )
             : undefined
         const manualOrder = [...manga]
-        let sinceFlush = 0
+        let scheduleFlushedAt = Date.now()
         for (;;) {
             let listed: LibraryManga
             let queuedHost: string | undefined
@@ -840,8 +841,8 @@ async function runUpdateCheck(sourceIds: string[] | undefined, scheduled: boolea
                     if (stampChecked && !updateCheckAborted) lastChecked[item.id] = Date.now()
                     if (host) queue?.markRequested(host, Date.now())
                     publishAdvanced(false)
-                    if (++sinceFlush >= SCHEDULE_FLUSH_EVERY) {
-                        sinceFlush = 0
+                    if (Date.now() - scheduleFlushedAt >= SCHEDULE_FLUSH_EVERY_MS) {
+                        scheduleFlushedAt = Date.now()
                         await writeSchedule(lastChecked, hostBackoff).catch(() => {})
                     }
                     await delay(400)
