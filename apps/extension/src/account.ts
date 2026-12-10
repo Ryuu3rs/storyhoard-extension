@@ -1,4 +1,4 @@
-import { restartUsageWindow } from "./analytics-usage"
+import { restartUsageWindow } from "./core/usage-window"
 import { isPublicCoverUrl } from "./background/covers"
 import { SITE_BASE } from "./core/config"
 import type { LibraryManga } from "./database"

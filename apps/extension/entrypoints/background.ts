@@ -50,7 +50,8 @@ import {
 } from "../src/background/alarms"
 import { refreshOfficialSites } from "../src/official-sources"
 import { flushUsageAnalytics } from "../src/background/analytics-flush"
-import { dropStaleAnalyticsInstallId, restartUsageWindow, restartUsageWindowOnUpdate } from "../src/analytics-usage"
+import { dropStaleAnalyticsInstallId, restartUsageWindowOnUpdate } from "../src/analytics-usage"
+import { restartUsageWindow } from "../src/core/usage-window"
 import { initUserSources } from "../src/arch-sources"
 import { loadSiteSessions } from "../src/site-session"
 import {
