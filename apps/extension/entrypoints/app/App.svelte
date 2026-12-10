@@ -117,8 +117,8 @@
         type LibraryStatus
     } from "../../src/library-controls"
     import { countStatuses, statusFacts, statusMatches } from "../../src/status-filter"
-    import { subscribeLiveWhenVisible } from "../../src/live"
     import { subscribeChangesWhenVisible } from "../../src/core/events/pages"
+    import { LIBRARY_TABLES, PAGE_DEBOUNCE_MS, wakesLibrary } from "../../src/page-refresh"
     import { isValidUrl, openExternal } from "../../src/open-external"
     import ActivityHeatmap from "./ActivityHeatmap.svelte"
     import ImportReconcile from "./ImportReconcile.svelte"
@@ -2131,17 +2131,21 @@
         return manga.addedAt > Date.now() - DAY_MS
     }
 
-    let unsubscribeLive: (() => void) | undefined
+    let unsubscribeLibraryChanges: (() => void) | undefined
 
     onMount(async () => {
         void loadAddedSources()
         void loadSourceLabels()
-        // A hidden tab skips live refreshes. When a dashboard tab that's already open regains focus (e.g. the
-        // reader's "back to dashboard" refocuses it rather than opening a fresh one), it picks up the reading
-        // session's changes with one cheap indexed re-query, without re-triggering the cover backfill cascade.
-        unsubscribeLive = subscribeLiveWhenVisible(["library", "chapters", "progress", "all"], () => void refresh(), {
-            everyShow: true
-        })
+        // A hidden tab keeps the changes it hears and refreshes once when shown. A dashboard tab that is already
+        // open and regains focus (e.g. the reader's "back to dashboard" refocuses it rather than opening a fresh
+        // one) also re-reads once, with a cheap indexed query and without re-triggering the cover backfill.
+        unsubscribeLibraryChanges = subscribeChangesWhenVisible(
+            LIBRARY_TABLES,
+            batch => {
+                if (!batch || wakesLibrary(batch)) void refresh()
+            },
+            { debounceMs: PAGE_DEBOUNCE_MS, everyShow: true }
+        )
         // Probe the companion site once. A no-cors HEAD resolves (opaquely) when the site
         // answers and rejects when it's unreachable, gating the Community links either way.
         void fetch(WEEB_SITE_URL, { method: "HEAD", mode: "no-cors", credentials: "omit" })
@@ -2258,7 +2262,7 @@
     })
 
     onDestroy(() => {
-        unsubscribeLive?.()
+        unsubscribeLibraryChanges?.()
         componentAlive = false
         if (updateLogCopyTimer) clearTimeout(updateLogCopyTimer)
         if (bulkRemoveArmTimer) clearTimeout(bulkRemoveArmTimer)
@@ -2771,8 +2775,8 @@
     // (a full library-list + every cached cover re-read from IndexedDB) would flood
     // the dashboard with ~1 full reload per link, competing with the sweep's own
     // network traffic. Trailing-debounce collapses a burst of onLinked() calls into
-    // one load() 1s after the last one. The live-update-bus refresh() subscription
-    // (subscribeLive, see onMount) already covers incremental freshness in the
+    // one load() 1s after the last one. The change-event refresh() subscription
+    // (subscribeChangesWhenVisible, see onMount) already covers incremental freshness in the
     // meantime, so this doesn't lose reactivity between the last link and the
     // debounced load().
     let scheduledLoadTimer: ReturnType<typeof setTimeout> | undefined

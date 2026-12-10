@@ -50,39 +50,67 @@ function fromBackground(sender: { url?: string; tab?: unknown } | undefined): bo
     )
 }
 
-// Page side. Calls `listener` with the part of each forwarded batch that touches `tables`.
-export function subscribeChanges(tables: readonly ChangeTable[], listener: (batch: ChangeBatch) => void): () => void {
+// Page side. Calls `listener` with the part of each forwarded batch that touches `tables`. With `debounceMs`,
+// batches arriving within that time of each other are merged and handed over once, after the last one.
+export function subscribeChanges(
+    tables: readonly ChangeTable[],
+    listener: (batch: ChangeBatch) => void,
+    { debounceMs = 0 }: { debounceMs?: number } = {}
+): () => void {
     const wanted = new Set<string>(tables)
+    let pending: ChangeEvent[] = []
+    let timer: ReturnType<typeof setTimeout> | undefined
+    const deliver = (matching: ChangeBatch) => {
+        if (debounceMs <= 0) return listener(matching)
+        pending.push(...matching)
+        if (timer !== undefined) clearTimeout(timer)
+        timer = setTimeout(() => {
+            const merged = mergeChanges(pending)
+            pending = []
+            timer = undefined
+            listener(merged)
+        }, debounceMs)
+    }
     const onMessage = (message: unknown, sender?: { url?: string; tab?: unknown }) => {
         if (!fromBackground(sender)) return
         const batch = readBatch(message)
         if (!batch) return
         const matching = batch.filter(event => wanted.has(event.table))
-        if (matching.length > 0) listener(matching)
+        if (matching.length > 0) deliver(matching)
     }
     browser.runtime.onMessage.addListener(onMessage)
-    return () => browser.runtime.onMessage.removeListener(onMessage)
+    return () => {
+        browser.runtime.onMessage.removeListener(onMessage)
+        if (timer !== undefined) clearTimeout(timer)
+    }
 }
 
 // subscribeChanges for a tab the user may not be looking at: while the page is hidden a matching batch is only
-// kept, and `listener` gets everything kept, merged, once when the page is shown again.
+// kept, and `listener` gets everything kept, merged, once when the page is shown again. With `everyShow`, a
+// return to the page with nothing kept calls `listener` with no batch, meaning "look again".
 export function subscribeChangesWhenVisible(
     tables: readonly ChangeTable[],
-    listener: (batch: ChangeBatch) => void
+    listener: (batch: ChangeBatch | undefined) => void,
+    { debounceMs = 0, everyShow = false }: { debounceMs?: number; everyShow?: boolean } = {}
 ): () => void {
     let missed: ChangeEvent[] = []
-    const unsubscribe = subscribeChanges(tables, batch => {
-        if (document.visibilityState !== "visible") {
-            missed = mergeChanges([...missed, ...batch])
-            return
-        }
-        listener(batch)
-    })
+    const unsubscribe = subscribeChanges(
+        tables,
+        batch => {
+            if (document.visibilityState !== "visible") {
+                missed = mergeChanges([...missed, ...batch])
+                return
+            }
+            listener(batch)
+        },
+        { debounceMs }
+    )
     const onVisibilityChange = () => {
         if (document.visibilityState !== "visible") return
         const kept = missed
         missed = []
         if (kept.length > 0) listener(kept)
+        else if (everyShow) listener(undefined)
     }
     document.addEventListener("visibilitychange", onVisibilityChange)
     return () => {
