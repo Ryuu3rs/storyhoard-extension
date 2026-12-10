@@ -29,7 +29,7 @@
         type FilterTokenKey,
         type LibraryStatus
     } from "../../../src/library-controls"
-    import { countStatuses, statusFacts, statusMatches } from "../../../src/status-filter"
+    import { countStatuses, rowStatusFacts, statusMatches } from "../../../src/status-filter"
     import { openExternal } from "../../../src/open-external"
     import { stripSlugHash } from "@amr/source-engine"
     import CoverLoader from "../CoverLoader.svelte"
@@ -710,7 +710,7 @@
     // The status-chip predicate for a given filter value, independent of the active chip and of
     // the search/tag/advanced filters.
     function matchesStatus(m: LibraryManga, f: string): boolean {
-        return f === "all" || statusMatches(f, statusFacts(m, { autoPauseDays, now: Date.now() }))
+        return f === "all" || statusMatches(f, rowStatusFacts(m, { autoPauseDays, now: Date.now() }))
     }
 
     function matchesFilter(m: LibraryManga): boolean {
@@ -805,7 +805,7 @@
 
     const statusCounts = $derived.by(() => {
         const opts = { autoPauseDays, now: Date.now() }
-        return countStatuses(statusCountBase, m => statusFacts(m, opts))
+        return countStatuses(statusCountBase, m => rowStatusFacts(m, opts))
     })
 
     let filterSheetEl = $state<HTMLElement>()

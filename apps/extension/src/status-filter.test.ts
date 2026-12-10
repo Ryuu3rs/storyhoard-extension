@@ -3,7 +3,7 @@ import type { LibraryManga } from "./database"
 import { hasNoSite } from "./find-source"
 import { LIBRARY_STATUSES } from "./library-controls"
 import { effectiveReadingStatus, hasNewerChapters, isOngoing, neverRead } from "./reading-status"
-import { countStatuses, statusFacts, statusMatches } from "./status-filter"
+import { countStatuses, rowStatusFacts, statusFacts, statusMatches } from "./status-filter"
 
 const DAY = 86_400_000
 const NOW = Date.UTC(2026, 11, 10)
@@ -106,5 +106,56 @@ describe("one-pass status counts", () => {
             return statusFacts(m, { autoPauseDays: 0, now: NOW })
         })
         expect(calls).toBe(rows.length)
+    })
+})
+
+describe("rowStatusFacts", () => {
+    it("works a row's facts out once, and again only for a row a change replaced", () => {
+        const rows = library(200, 7)
+        const opts = { autoPauseDays: 30, now: NOW }
+        const first = rows.map(m => rowStatusFacts(m, opts))
+        const changed = { ...rows[3]!, onHold: !rows[3]!.onHold }
+        const next = rows.map((m, i) => (i === 3 ? changed : m))
+
+        const second = next.map(m => rowStatusFacts(m, opts))
+
+        for (const [i, facts] of second.entries()) {
+            if (i === 3) expect(facts).not.toBe(first[3])
+            else expect(facts).toBe(first[i])
+        }
+        expect(second[3]).toEqual(statusFacts(changed, opts))
+    })
+
+    it("agrees with fresh facts as time crosses the auto-pause window, and when the window changes", () => {
+        const rows = library(600, 4)
+        for (const [autoPauseDays, now] of [
+            [30, NOW],
+            [30, NOW + 10 * DAY],
+            [30, NOW + 400 * DAY],
+            [7, NOW + 400 * DAY],
+            [0, NOW + 400 * DAY]
+        ] as const) {
+            const opts = { autoPauseDays, now }
+            for (const m of rows) expect(rowStatusFacts(m, opts)).toEqual(statusFacts(m, opts))
+        }
+    })
+
+    it("turns a title on hold the moment its last read passes the window", () => {
+        const { readingStatus: _drop, ...base } = library(1, 1)[0]!
+        const m: LibraryManga = {
+            ...base,
+            status: "ongoing",
+            onHold: false,
+            lastReadAt: NOW,
+            latestChapterNumber: 10,
+            lastReadChapterNumber: 2
+        }
+        const opts = { autoPauseDays: 2 }
+        const before = rowStatusFacts(m, { ...opts, now: NOW + 2 * DAY })
+        const after = rowStatusFacts(m, { ...opts, now: NOW + 2 * DAY + 1 })
+
+        expect(before).toEqual(statusFacts(m, { ...opts, now: NOW + 2 * DAY }))
+        expect(after.effective).toBe("on-hold")
+        expect(after).toEqual(statusFacts(m, { ...opts, now: NOW + 2 * DAY + 1 }))
     })
 })
