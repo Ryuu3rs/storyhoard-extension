@@ -991,10 +991,11 @@ export function injectChapterPrompt(
     function renderPanelState() {
         const state = currentPanelState()
         const text = panelStateText(state, chapLabel)
-        handleLabel.textContent = text.handle
-        footerText.textContent = text.footer
-        retryBtn.hidden = !text.retry
-        retryBtn.disabled = scanTimerPending
+        // Runs on every scroll frame: write only what changed, so a steady scroll mutates nothing.
+        if (handleLabel.textContent !== text.handle) handleLabel.textContent = text.handle
+        if (footerText.textContent !== text.footer) footerText.textContent = text.footer
+        if (retryBtn.hidden !== !text.retry) retryBtn.hidden = !text.retry
+        if (retryBtn.disabled !== scanTimerPending) retryBtn.disabled = scanTimerPending
         // Once the panel stops detecting and no kept title has named the page (a followed site with auto-add
         // off, or a page the background declined), the heading shows the page's own name. A kept title's name
         // from loadSiblings replaces it.
@@ -1009,6 +1010,7 @@ export function injectChapterPrompt(
     }
 
     // scroll progress -> rail + handle label
+    let railPct = -1
     function updateProgress() {
         if (tornDown) return
         const r = document.documentElement
@@ -1016,7 +1018,11 @@ export function injectChapterPrompt(
         // A chapter that fits the viewport (nothing to scroll) is fully visible = at the end, so
         // treat it as 100% (otherwise auto-mark-read could never fire on short chapters).
         const pct = scrollable > 0 ? Math.round((window.scrollY / scrollable) * 100) : 100
-        railFill.style.width = pct + "%"
+        // The rail moves in whole percents: a frame inside the same percent leaves it untouched.
+        if (pct !== railPct) {
+            railPct = pct
+            railFill.style.width = pct + "%"
+        }
         // Auto mark-read once, when the reader reaches the end - but only after arming (see above),
         // so the pre-layout mount frame can't mark an unviewed chapter read.
         if (autoMarkRead && autoMarkArmed && !autoMarked && pct >= 98) {
