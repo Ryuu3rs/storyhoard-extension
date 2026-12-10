@@ -71,20 +71,10 @@ async function writeLiveEvent(scopes: LiveScope[], mangaIds?: string[]): Promise
     }
 }
 
-const publishListeners = new Set<(scopes: readonly LiveScope[]) => void>()
-
-// Background-side only. Runs `listener` synchronously on every publishLive call in this context, before any
-// coalescing, so a cache in the same worker can drop itself the moment its data changes.
-export function onPublishLive(listener: (scopes: readonly LiveScope[]) => void): () => void {
-    publishListeners.add(listener)
-    return () => publishListeners.delete(listener)
-}
-
 // Background-side only. Announces that data in the given scopes changed, so
 // every open surface's subscribeLive() callback re-fetches. Call this after a
 // mutation has actually committed - never speculatively before.
 export function publishLive(scopes: LiveScope[], mangaIds?: string[]): void {
-    for (const listener of publishListeners) listener(scopes)
     const now = Date.now()
     if (now - lastWriteAt >= COALESCE_WINDOW_MS && pendingTimer === undefined) {
         lastWriteAt = now

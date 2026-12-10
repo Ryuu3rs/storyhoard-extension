@@ -287,19 +287,3 @@ describe("subscribeLiveWhenVisible", () => {
         expect(cb).not.toHaveBeenCalled()
     })
 })
-
-describe("onPublishLive", () => {
-    it("tells listeners about every publish synchronously, coalesced or not, until removed", async () => {
-        const { onPublishLive, publishLive } = await import("./live")
-        const seen: string[][] = []
-        const off = onPublishLive(scopes => seen.push([...scopes]))
-
-        publishLive(["library"])
-        publishLive(["progress"])
-        expect(seen).toEqual([["library"], ["progress"]])
-
-        off()
-        publishLive(["chapters"])
-        expect(seen).toHaveLength(2)
-    })
-})

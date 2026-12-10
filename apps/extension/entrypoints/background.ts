@@ -60,9 +60,7 @@ import {
     clearStaleUpdateProgress,
     abortLongRunningTasks,
     markUpdatePending,
-    clearUpdatePending,
-    dropSiteOffMemo,
-    dropSiteOffMemoFor
+    clearUpdatePending
 } from "../src/handlers/updates-sources"
 import { runCommunitySync } from "../src/handlers/community"
 import { runAccountSync } from "../src/handlers/account"
@@ -71,7 +69,7 @@ import { autoPush, runAutoBackup } from "../src/handlers/data-sync-settings"
 import { getSettings } from "../src/settings"
 import { handlers } from "../src/background/dispatch"
 import { MUTATION_SCOPES } from "../src/background/mutation-scopes"
-import { onPublishLive, publishLive } from "../src/live"
+import { publishLive } from "../src/live"
 import { assertSenderMayRequest, fromExtensionOrigin } from "../src/background/sender-gate"
 import { closeLeftoverInternalTabs } from "../src/background/tab-fetch"
 import { lockStorageToExtension } from "../src/background/storage-access"
@@ -188,10 +186,6 @@ export default defineBackground(() => {
     })
     browser.permissions.onAdded.addListener(onPermissionsAdded)
     browser.permissions.onAdded.addListener(onSiteGrantAdded)
-    // The site-off titles the app is shown are worked out once and kept until the library or site access changes.
-    onPublishLive(dropSiteOffMemoFor)
-    browser.permissions.onAdded.addListener(dropSiteOffMemo)
-    browser.permissions.onRemoved.addListener(dropSiteOffMemo)
 
     // Re-arm alarms on browser startup in case they were cleared (profile wipe,
     // browser crash, edge-case alarm storage corruption). onInstalled only fires
