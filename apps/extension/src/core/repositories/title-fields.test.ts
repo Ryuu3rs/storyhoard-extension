@@ -1144,3 +1144,70 @@ describe("one title twice in an import file (mergeImportedManga)", () => {
         })
     })
 })
+
+describe("odd chapter numbers", () => {
+    const ID = `demo:manga:${SLUG}`
+
+    it("an update check with a NaN sort key keeps the stored number and stores no NaN", async () => {
+        await db.manga.put(plain(ID, { latestChapterNumber: 20, latestChapterId: `${ID}:chapter:20` }))
+        const latest = { ...chapter(ID, "demo", 0), id: `${ID}:chapter:nan`, sortKey: Number.NaN }
+        await database.applyUpdateCheckResult({
+            mangaId: ID,
+            chapters: [latest],
+            latest,
+            previousLatestChapterId: `${ID}:chapter:20`,
+            previousLatestChapterNumber: 20
+        })
+        const after = (await db.manga.get(ID))!
+        expect(after.latestChapterNumber).toBe(20)
+        expect(after.latestChapterId).toBe(latest.id)
+        expect(after.latestResetAt).toBeUndefined()
+    })
+
+    it("an update check raises a decimal latest (10 to 10.5) and stamps it new", async () => {
+        await db.manga.put(plain(ID, { latestChapterNumber: 10, latestChapterId: `${ID}:chapter:10` }))
+        const latest = chapter(ID, "demo", 10.5)
+        const { advanced } = await database.applyUpdateCheckResult({
+            mangaId: ID,
+            chapters: [latest],
+            latest,
+            previousLatestChapterId: `${ID}:chapter:10`,
+            previousLatestChapterNumber: 10
+        })
+        const after = (await db.manga.get(ID))!
+        expect(advanced).toBe(true)
+        expect(after).toMatchObject({ latestChapterNumber: 10.5, latestChapterId: latest.id })
+        expect(after.latestChapterAt).toBeTypeOf("number")
+    })
+
+    it("chapter 0 as the first latest is stored as 0", async () => {
+        await db.manga.put(plain(ID))
+        const latest = chapter(ID, "demo", 0)
+        await database.applyUpdateCheckResult({
+            mangaId: ID,
+            chapters: [latest],
+            latest,
+            previousLatestChapterId: undefined,
+            previousLatestChapterNumber: undefined
+        })
+        expect((await db.manga.get(ID))!).toMatchObject({ latestChapterNumber: 0, latestChapterId: latest.id })
+    })
+
+    it("a visited id-sized chapter number does not raise the latest", async () => {
+        await db.manga.put(plain(ID, { latestChapterNumber: 20, latestChapterId: `${ID}:chapter:20` }))
+        await db.sourceLinks.put(sourceLink(ID, "demo"))
+        await database.trackExternalChapter({
+            url: `${HOST}/series/${SLUG}/chapter-250000`,
+            sourceId: "demo",
+            mangaInfo: { sourceMangaId: SLUG, mangaUrl: `${HOST}/series/${SLUG}` }
+        })
+        expect((await db.manga.get(ID))!.latestChapterNumber).toBe(20)
+    })
+
+    it("a row cannot be stored holding a read link without a read number", async () => {
+        await db.manga.put(
+            plain(ID, { lastReadChapterId: "old-id", lastReadChapterUrl: `${HOST}/series/${SLUG}/chapter-9` })
+        )
+        expect((await db.manga.get(ID))!).not.toHaveProperty("lastReadChapterUrl")
+    })
+})

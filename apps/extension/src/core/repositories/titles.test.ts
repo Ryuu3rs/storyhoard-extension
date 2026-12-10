@@ -8,7 +8,7 @@ vi.stubGlobal("browser", fakeBrowser)
 
 const database = await import("../../database")
 const { db, rekeyManga, mergeMangaRecords, saveResolvedChapter } = database
-const { captureTitle, keepIdsWithTheirNumbers, mergeTitleRows, recordRead } = await import("./titles")
+const { applyLatest, captureTitle, keepIdsWithTheirNumbers, mergeTitleRows, recordRead } = await import("./titles")
 const { libraryMangaSchema } = await import("../../schema")
 
 const HOST = "https://reader.example.invalid"
@@ -364,5 +364,99 @@ describe("an old stored row without addedAt", () => {
     it("a merge of two such rows falls back to the earlier row clock", () => {
         const other = { ...stored("l"), updatedAt: 40 }
         expect(mergeTitleRows(stored("p"), other, { sameSource: true }).addedAt).toBe(40)
+    })
+})
+
+describe("captureTitle", () => {
+    const visit = (stored: LibraryManga, visited: ChapterRecord) =>
+        captureTitle(stored, {
+            manga: {
+                id: "t",
+                title: "Night Walker",
+                normalizedTitle: "night walker",
+                authors: [],
+                status: "ongoing",
+                addedAt: 5000,
+                updatedAt: 5000
+            },
+            chapter: visited,
+            sourceLink: link("t")
+        })
+
+    it("an unnumbered or earlier chapter keeps the latest group and addedAt", () => {
+        const stored = title("t", {
+            latestChapterNumber: 20,
+            latestChapterId: "t:chapter:20",
+            latestChapterAt: 2000,
+            addedAt: 100
+        })
+        for (const sortKey of [Number.POSITIVE_INFINITY, Number.NaN, 3]) {
+            expect(visit(stored, { ...chapter("t", 3), id: "t:chapter:x", sortKey })).toMatchObject({
+                latestChapterNumber: 20,
+                latestChapterId: "t:chapter:20",
+                latestChapterAt: 2000,
+                addedAt: 100
+            })
+        }
+    })
+
+    it("an old row without stamps or a chapter link keeps them unset", () => {
+        const captured = visit(title("t", { lastReadChapterNumber: 9, readingStatus: "paused" }), chapter("t", 12))
+        expect(captured.readingStatus).toBe("paused")
+        expect(captured).not.toHaveProperty("readingStatusUpdatedAt")
+        expect(captured).not.toHaveProperty("lastReadChapterUrl")
+        expect(captured.lastReadChapterNumber).toBe(9)
+    })
+
+    it("a stored capture never moves addedAt forward or touches the status stamp", async () => {
+        await db.manga.put(title("t", { addedAt: 100, readingStatus: "paused", readingStatusUpdatedAt: 700 }))
+        await saveResolvedChapter({
+            manga: {
+                id: "t",
+                title: "Night Walker",
+                normalizedTitle: "night walker",
+                authors: [],
+                status: "ongoing",
+                addedAt: 5000,
+                updatedAt: 5000
+            },
+            chapter: chapter("t", 3),
+            sourceLink: link("t")
+        })
+        expect(await db.manga.get("t")).toMatchObject({
+            addedAt: 100,
+            readingStatus: "paused",
+            readingStatusUpdatedAt: 700
+        })
+    })
+})
+
+describe("applyLatest", () => {
+    it("with no number moves only the id; a lower number stamps a reset", () => {
+        expect(applyLatest(20, { chapterId: "x", number: undefined }, 7, { isNew: false })).toEqual({
+            latestChapterId: "x"
+        })
+        expect(applyLatest(20, { chapterId: "x", number: 18 }, 7, { isNew: false })).toEqual({
+            latestChapterId: "x",
+            latestChapterNumber: 18,
+            latestResetAt: 7
+        })
+    })
+})
+
+describe("mergeTitleRows: the read group", () => {
+    it("a further same-source copy with a decimal chapter gives its read group whole, with the later time", () => {
+        const merged = mergeTitleRows(
+            title("p", {
+                lastReadChapterNumber: 9,
+                lastReadChapterId: "p9",
+                lastReadChapterUrl: "u9",
+                lastReadAt: 900
+            }),
+            title("l", { lastReadChapterNumber: 10.5, lastReadChapterId: "o10.5", lastReadAt: 500 }),
+            { sameSource: true }
+        )
+        expect(merged).toMatchObject({ lastReadChapterNumber: 10.5, lastReadChapterId: "o10.5", lastReadAt: 900 })
+        expect(merged).not.toHaveProperty("lastReadChapterUrl")
     })
 })
