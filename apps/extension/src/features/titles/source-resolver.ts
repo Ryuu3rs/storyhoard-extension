@@ -1,4 +1,4 @@
-import { resolveSearchTitles } from "../../metadata"
+import { resolveSearchTitles } from "../metadata"
 import {
     cleanQuery,
     dedupeCandidates,

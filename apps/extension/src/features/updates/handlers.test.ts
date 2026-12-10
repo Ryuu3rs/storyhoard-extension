@@ -66,7 +66,7 @@ vi.mock("../sources/arch-sources", () => ({
     rollBackHealedRecipe: rollBackHealedRecipeMock
 }))
 
-vi.mock("../../metadata", () => ({
+vi.mock("../metadata", () => ({
     resolveMetadata: resolveMetadataMock
 }))
 

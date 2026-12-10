@@ -20,7 +20,7 @@ import {
     aniListStatusToLocal,
     type SyncStatusKind
 } from "../anilist"
-import { resolveMetadata } from "../metadata"
+import { resolveMetadata } from "../features/metadata"
 import { configureAniListAlarm } from "../background/alarms"
 import type { HandlerMap } from "../background/handler-types"
 import { SyncDataPermissionError, syncDataAllowed } from "../features/account-sync/sync-data-permission"

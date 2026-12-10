@@ -32,7 +32,7 @@ const {
     notifyNewChaptersMock: vi.fn()
 }))
 
-vi.mock("../../metadata", () => ({
+vi.mock("../metadata", () => ({
     resolveMetadata: resolveMetadataMock
 }))
 

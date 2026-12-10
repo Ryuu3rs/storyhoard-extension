@@ -5,7 +5,7 @@ import { getSettings } from "../../settings"
 import { chaptersForLanguage, listChaptersBySource } from "../sources/sources"
 import { fetchOfficialOffer, searchCatalog } from "./catalog-search"
 import { createWeebDiscoverSource } from "./weeb-discover"
-import { aniListQuery, findOtherNames } from "../../metadata/anilist"
+import { aniListQuery, findOtherNames } from "../metadata/anilist"
 import { resolveSource, type ResolveSourceInput } from "../titles/source-resolver"
 import type { HandlerMap } from "../../background/handler-types"
 

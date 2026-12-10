@@ -2,12 +2,12 @@ import "fake-indexeddb/auto"
 import { fakeBrowser } from "wxt/testing"
 import { beforeEach, describe, expect, it, vi } from "vitest"
 import type { LibraryManga } from "../../database"
-import type { RecCandidate } from "../../metadata/recommendations"
+import type { RecCandidate } from "../metadata/recommendations"
 import type { Suggestion } from "./suggestions"
 
 vi.stubGlobal("browser", fakeBrowser)
 
-vi.mock("../../metadata/anilist", () => ({
+vi.mock("../metadata/anilist", () => ({
     anilistProvider: { getRecommendations: vi.fn(), browseByGenre: vi.fn() }
 }))
 
@@ -21,7 +21,7 @@ vi.mock("../../community", async () => {
 })
 
 const { db } = await import("../../database")
-const { anilistProvider } = await import("../../metadata/anilist")
+const { anilistProvider } = await import("../metadata/anilist")
 const getRecommendations = vi.mocked(anilistProvider.getRecommendations!)
 const browseByGenre = vi.mocked(anilistProvider.browseByGenre!)
 const community = await import("../../community")

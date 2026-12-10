@@ -7,11 +7,11 @@ vi.mock("../sources/sources", () => ({
 vi.mock("../../settings", () => ({
     getSettings: vi.fn()
 }))
-vi.mock("../../metadata", () => ({
+vi.mock("../metadata", () => ({
     resolveSearchTitles: vi.fn()
 }))
 
-import { resolveSearchTitles } from "../../metadata"
+import { resolveSearchTitles } from "../metadata"
 import { getSettings } from "../../settings"
 import { resolveSource } from "./source-resolver"
 import { getPagesCapableSourceIds, searchManga, type MangaSearchResult } from "../sources/sources"

@@ -36,7 +36,7 @@ vi.mock("../background/covers", async importOriginal => ({
     fetchCoverBlob: vi.fn()
 }))
 
-vi.mock("../metadata", () => ({
+vi.mock("../features/metadata", () => ({
     resolveMetadata: vi.fn()
 }))
 
@@ -84,7 +84,7 @@ const {
     resolveCoverFor
 } = await import("../features/sources/sources")
 const { fetchCoverBlob } = await import("../background/covers")
-const { resolveMetadata } = await import("../metadata")
+const { resolveMetadata } = await import("../features/metadata")
 const { findWeebCover } = await import("../features/discover/catalog-search")
 const { scheduleChapterListRefresh } = await import("../features/updates/chapter-cache")
 const { fetchChapterHtmlViaTab } = await import("../features/sources/tab-fetch")

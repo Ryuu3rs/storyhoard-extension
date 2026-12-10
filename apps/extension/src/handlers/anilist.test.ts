@@ -60,7 +60,7 @@ vi.mock("../anilist", async () => {
         aniListStatusToLocal: actual.aniListStatusToLocal
     }
 })
-vi.mock("../metadata", () => ({ resolveMetadata: resolveMetadataMock }))
+vi.mock("../features/metadata", () => ({ resolveMetadata: resolveMetadataMock }))
 vi.mock("../settings", () => ({ getSettings: getSettingsMock }))
 vi.mock("../background/alarms", () => ({ configureAniListAlarm: configureAniListAlarmMock }))
 
