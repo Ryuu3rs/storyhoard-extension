@@ -1173,4 +1173,41 @@ describe("placedAt from mergeMangaRecords", () => {
         })
         expect(reAdd!.clientUpdatedAt).toBeGreaterThan(removedAt)
     })
+
+    // The merge takes the earlier add time of the two copies, so a copy from before a removal made here would hide
+    // that the title was added again since. The placement counts as the add: the removal still goes first and the
+    // title starts over, keeping only the merged copy's own reading, not the removed title's.
+    it("a title removed here, added again and merged with an older copy still goes as a re-add", async () => {
+        const p = manga({ id: "demo:manga:rp", title: "Same", lastReadChapterNumber: 50, readingStatus: "dropped" })
+        await synced(p)
+        await linked()
+        tick()
+        await libraryHandlers["library:remove"]!({ type: "library:remove", mangaId: p.id } as never, ctx)
+        await vi.waitFor(async () => expect((await getTombstones())[p.id]).toBeDefined())
+        const removedAt = (await getTombstones())[p.id]!
+        tick()
+        await db.manga.bulkPut([
+            manga({ id: p.id, title: "Same", addedAt: Date.now(), updatedAt: Date.now() }),
+            manga({ id: "demo:manga:rl", title: "Same", lastReadChapterNumber: 3 })
+        ])
+        tick()
+        await libraryHandlers["library:merge"]!(
+            { type: "library:merge", primaryId: p.id, loserIds: ["demo:manga:rl"] } as never,
+            ctx
+        )
+        expect((await db.manga.get(p.id))?.addedAt).toBeLessThan(removedAt)
+        await sync()
+        await sync()
+        expect(pushed.find(i => i.clientId === p.id && i.deleted === true)?.clientUpdatedAt).toBe(removedAt)
+        const row = account.rows.get(p.id)
+        expect({
+            local: (await db.manga.toArray()).map(m => [m.id, m.lastReadChapterNumber, m.readingStatus]),
+            account: [row?.deleted, row?.lastReadChapterNumber, row?.readingStatus ?? undefined],
+            parked: await getTombstones()
+        }).toEqual({
+            local: [[p.id, 3, undefined]],
+            account: [false, 3, undefined],
+            parked: {}
+        })
+    })
 })

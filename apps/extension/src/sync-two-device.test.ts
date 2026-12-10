@@ -653,6 +653,56 @@ describe("two devices, shuffled orders", () => {
         }
     )
 
+    // B reads a title further, then A removes it, adds it again and merges an older copy into it. The merge keeps
+    // the copies' earlier add time, but the placement makes it a re-add: the removal goes first and the title starts
+    // over at the placement. Invariant 3 (B's reading from before the removal does not come back), 1 and 7. B's read
+    // reaches the account before the removal is made, or after A has synced; a patch is clocked when it is sent, so a
+    // read sent after the removal was made but before it reached the account is newer than it there by design.
+    it.each(cases(["B synced before the removal", "B syncs after A"] as const))(
+        "a title removed, added again and merged with an older copy starts over everywhere ($timing, seed $seed)",
+        async ({ timing, seed }) => {
+            const random = rng(seed)
+            account.pageSize = 1 + Math.floor(random() * 3)
+            const [a, b] = await startWith(
+                title("p", { lastReadChapterNumber: 5, lastReadChapterUrl: chapterUrl("p", 5) }),
+                title("l", { lastReadChapterNumber: 3, lastReadChapterUrl: chapterUrl("l", 3) }),
+                title("x")
+            )
+
+            await on(b, () => readHere("p", 60))
+            if (timing === "B synced before the removal") await sync(b)
+            await on(a, async () => {
+                await removeHere("p")
+                tick()
+                await db.manga.put(title("p"))
+                tick()
+                await libraryHandlers["library:merge"]!(
+                    { type: "library:merge", primaryId: "p", loserIds: ["l"] } as never,
+                    ctx
+                )
+            })
+            for (const step of shuffle(["A rates x", "B rates x"], random)) {
+                await on(step === "A rates x" ? a : b, () => rateHere("x", step === "A rates x" ? 2 : 3))
+            }
+            for (const device of timing === "B syncs after A" ? [a, b] : shuffle([a, b], random)) await sync(device)
+            await converge(a, b)
+
+            expect([...account.live().keys()].sort()).toEqual(["p", "x"])
+            expect(account.rows.get("p")).toMatchObject({ lastReadChapterNumber: 3 })
+            for (const device of [a, b]) {
+                expect(device.manga.map(m => m.id).sort(), device.name).toEqual(["p", "x"])
+                expect(
+                    device.manga.find(m => m.id === "p"),
+                    device.name
+                ).toMatchObject({
+                    lastReadChapterNumber: 3,
+                    lastReadChapterUrl: chapterUrl("l", 3)
+                })
+                await settled(device)
+            }
+        }
+    )
+
     // A clears its library before a sync or while a push of an edit is on the network; B edits titles before or
     // after its pull of the removals. Owner ruling: a clear removes every title everywhere.
     it.each(cases(["before A sync", "during A push"] as const))(
