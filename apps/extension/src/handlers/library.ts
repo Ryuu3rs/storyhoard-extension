@@ -60,7 +60,7 @@ import { isPlaceholderCoverUrl, placeholderBlobIds, placeholderCoverIds } from "
 import { isStillSample } from "../sample-rows"
 import { WORK_SOURCE_ID, isWorkId, workRowId, workRowUrl } from "../work-identity"
 import { isChapterLink } from "../chapter-link"
-import { applyLatest, relinkTitle, setStatus } from "../core/repositories/titles"
+import { relinkTitle, setStatus } from "../core/repositories/titles"
 
 const COVER_BACKFILL_BATCH = 20
 
@@ -1162,25 +1162,9 @@ export const libraryHandlers: HandlerMap = {
         const now = Date.now()
         const lowers = (next: number | null, current: number | undefined) =>
             current !== undefined && (next === null || next < current)
-        let cached: ChapterRecord[] | undefined
-        const chapterNumbered = async (wanted: number) =>
-            (cached ??= await db.chapters.where("mangaId").equals(request.mangaId).toArray()).find(
-                chapter => chapter.sortKey === wanted
-            )
-        if (request.latestChapterNumber === null) {
-            // Blanking the latest takes its chapter with it.
-            patch["latestChapterNumber"] = undefined
-            patch["latestChapterId"] = undefined
-            if (lowers(null, before?.latestChapterNumber)) patch["latestResetAt"] = now
-        } else if (request.latestChapterNumber !== undefined) {
-            const wanted = request.latestChapterNumber
-            const match = await chapterNumbered(wanted)
-            Object.assign(
-                patch,
-                applyLatest(before?.latestChapterNumber, { chapterId: match?.id, number: wanted }, now, {
-                    isNew: false
-                })
-            )
+        if (request.latestChapterNumber !== undefined) {
+            patch["latestChapterNumber"] = request.latestChapterNumber ?? undefined
+            if (lowers(request.latestChapterNumber, before?.latestChapterNumber)) patch["latestResetAt"] = now
         }
         if (request.lastReadChapterNumber !== undefined) {
             patch["lastReadChapterNumber"] = request.lastReadChapterNumber ?? undefined
@@ -1193,7 +1177,12 @@ export const libraryHandlers: HandlerMap = {
             // A number typed by hand moves the read chapter with it: left on the old row, opening the title
             // would keep resuming at the chapter the user just moved past.
             const wanted = request.lastReadChapterNumber
-            const match = wanted === null ? undefined : await chapterNumbered(wanted)
+            const match =
+                wanted === null
+                    ? undefined
+                    : (await db.chapters.where("mangaId").equals(request.mangaId).toArray()).find(
+                          chapter => chapter.sortKey === wanted
+                      )
             patch["lastReadChapterId"] = match?.id
         }
         // Advancing the read position (e.g. bulk "Mark caught up") must behave like actually

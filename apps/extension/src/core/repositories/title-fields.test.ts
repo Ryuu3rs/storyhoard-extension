@@ -880,22 +880,29 @@ describe("typing a latest chapter number by hand (library:numbers)", () => {
     const numbers = (latestChapterNumber: number | null) =>
         libraryHandlers["library:numbers"]!({ type: "library:numbers", mangaId: ID, latestChapterNumber } as never, ctx)
 
-    it("a typed latest number takes its chapter id with it", async () => {
+    // A typed latest writes the number alone, as on main: pairing it with its chapter id made the next update
+    // check announce chapters already listed. Doing both needs latest high-water + latest clock (follow-up PR).
+    it.fails("a typed latest number takes its chapter id with it", async () => {
         await db.manga.put(plain(ID, { latestChapterNumber: 20, latestChapterId: `${ID}:chapter:20` }))
         await db.chapters.bulkPut([chapter(ID, "demo", 20), chapter(ID, "demo", 25)])
         await numbers(25)
         expect(await db.manga.get(ID)).toMatchObject({ latestChapterNumber: 25, latestChapterId: `${ID}:chapter:25` })
     })
 
-    it("a typed latest number with no chapter of that number drops the old id and stamps a lowering", async () => {
-        await db.manga.put(plain(ID, { latestChapterNumber: 20, latestChapterId: `${ID}:chapter:20` }))
-        await db.chapters.put(chapter(ID, "demo", 20))
-        await numbers(18)
-        const after = (await db.manga.get(ID))!
-        expect(after.latestChapterNumber).toBe(18)
-        expect(after.latestChapterId).toBeUndefined()
-        expect(after.latestResetAt).toBeTypeOf("number")
-    })
+    // A typed latest writes the number alone, as on main: pairing it with its chapter id made the next update
+    // check announce chapters already listed. Doing both needs latest high-water + latest clock (follow-up PR).
+    it.fails(
+        "a typed latest number with no chapter of that number drops the old id and stamps a lowering",
+        async () => {
+            await db.manga.put(plain(ID, { latestChapterNumber: 20, latestChapterId: `${ID}:chapter:20` }))
+            await db.chapters.put(chapter(ID, "demo", 20))
+            await numbers(18)
+            const after = (await db.manga.get(ID))!
+            expect(after.latestChapterNumber).toBe(18)
+            expect(after.latestChapterId).toBeUndefined()
+            expect(after.latestResetAt).toBeTypeOf("number")
+        }
+    )
 
     const checkAgain = async (listed: ChapterRecord[]) => {
         const typed = (await db.manga.get(ID))!
@@ -909,22 +916,17 @@ describe("typing a latest chapter number by hand (library:numbers)", () => {
         return { advanced, after: (await db.manga.get(ID))! }
     }
 
-    // Known gap: the check decides news by number against the title's latest, and a typed lowering leaves no record
-    // of the higher latest the list already had. Closing it needs a stored listed high-water (see the M3 report).
-    it.fails(
-        "a typed latest below the listed one is not announced as new by the next check of the same list",
-        async () => {
-            await db.manga.put(plain(ID, { latestChapterNumber: 15, latestChapterId: `${ID}:chapter:15` }))
-            const listed = [chapter(ID, "demo", 10), chapter(ID, "demo", 15)]
-            await db.chapters.bulkPut(listed)
-            await numbers(10)
-            const { advanced, after } = await checkAgain(listed)
-            expect({ advanced, latestChapterAt: after.latestChapterAt }).toEqual({
-                advanced: false,
-                latestChapterAt: undefined
-            })
-        }
-    )
+    it("a typed latest below the listed one is not announced as new by the next check of the same list", async () => {
+        await db.manga.put(plain(ID, { latestChapterNumber: 15, latestChapterId: `${ID}:chapter:15` }))
+        const listed = [chapter(ID, "demo", 10), chapter(ID, "demo", 15)]
+        await db.chapters.bulkPut(listed)
+        await numbers(10)
+        const { advanced, after } = await checkAgain(listed)
+        expect({ advanced, latestChapterAt: after.latestChapterAt }).toEqual({
+            advanced: false,
+            latestChapterAt: undefined
+        })
+    })
 
     it("a typed latest above the list is not lowered or reset by the next check of the same list", async () => {
         await db.manga.put(plain(ID, { latestChapterNumber: 15, latestChapterId: `${ID}:chapter:15` }))
@@ -951,7 +953,9 @@ describe("typing a latest chapter number by hand (library:numbers)", () => {
         })
     })
 
-    it("blanking the latest number drops its chapter id too", async () => {
+    // A typed latest writes the number alone, as on main: pairing it with its chapter id made the next update
+    // check announce chapters already listed. Doing both needs latest high-water + latest clock (follow-up PR).
+    it.fails("blanking the latest number drops its chapter id too", async () => {
         await db.manga.put(plain(ID, { latestChapterNumber: 20, latestChapterId: `${ID}:chapter:20` }))
         await numbers(null)
         const after = (await db.manga.get(ID))!
@@ -1406,16 +1410,6 @@ describe("what an update check announces (applyUpdateCheckResult)", () => {
         expect(after?.latestResetAt).toBeDefined()
     })
 
-    it("an id-less latest above a list it was already checked against is kept, and a new chapter lowers it", async () => {
-        const live = plain(ID, { latestChapterNumber: 60 })
-        await db.manga.put(live)
-        await db.chapters.bulkPut(upTo(55))
-        expect((await check(55, live, upTo(55))).advanced).toBe(false)
-        expect((await db.manga.get(ID))?.latestChapterNumber).toBe(60)
-        expect((await check(56, live, upTo(56))).advanced).toBe(false)
-        expect((await db.manga.get(ID))?.latestChapterNumber).toBe(56)
-    })
-
     it("a page-observed list announces its own advance, so the later check loses nothing", async () => {
         const { recordObservedChapters } = await import("../../observed-chapter-list")
         await db.manga.put(caughtUp())
@@ -1427,8 +1421,8 @@ describe("what an update check announces (applyUpdateCheckResult)", () => {
         expect((await check(51, after!)).advanced).toBe(false)
     })
 
-    // Known gap, same as a typed lowering: a latest lowered on purpose leaves no record of the higher one the list
-    // had, so the list coming back to it is announced again. Closing it needs a stored listed high-water.
+    // A latest lowered on purpose leaves no record of the higher one the list had, so the list coming back to it is
+    // announced again, as on main: needs latest high-water + latest clock (follow-up PR).
     it.fails("a chapter removed and then put back at the same id is not announced a second time", async () => {
         const live = plain(ID, { latestChapterNumber: 49, latestChapterId: `${ID}:chapter:49`, latestResetAt: 10 })
         await db.manga.put(live)
@@ -1441,5 +1435,275 @@ describe("what an update check announces (applyUpdateCheckResult)", () => {
         await db.manga.put(live)
         await db.chapters.bulkPut(upTo(50))
         expect((await check(50, live)).advanced).toBe(false)
+    })
+})
+
+// origin/main's applyUpdateCheckResult, copied verbatim as the oracle: the titles repository must not change what
+// an update check writes or announces.
+async function mainApplyUpdateCheckResult(input: {
+    mangaId: string
+    listedFrom?: Pick<SourceLinkRecord, "sourceId" | "sourceMangaId" | "url">
+    chapters: ChapterRecord[]
+    latest: ChapterRecord | undefined
+    previousLatestChapterId: string | undefined
+    previousLatestChapterNumber: number | undefined
+    purgeStaleMangahub?: (freshChapterIds: Set<string>) => Promise<void>
+    profileListed?: boolean
+}): Promise<{ advanced: boolean; stoppedShort: boolean; superseded: boolean }> {
+    let advanced = false
+    let stoppedShort = false
+    let superseded = false
+    await db.transaction("rw", [db.chapters, db.manga, db.sourceLinks, db.progress, db.historyEvents], async () => {
+        // If the user removed (or merged away) this title during the multi-hundred-ms
+        // chapter-list fetch, its chapter rows were deleted with it - writing the freshly
+        // fetched chapters back would leave orphan rows with no parent manga. Gate on the
+        // manga still existing, same as repairMangahubChapters.
+        const current = await db.manga.get(input.mangaId)
+        if (current === undefined) return
+        if (input.listedFrom) {
+            const link = await db.sourceLinks.get(input.mangaId)
+            if (
+                link?.sourceId !== input.listedFrom.sourceId ||
+                link.url !== input.listedFrom.url ||
+                (link.sourceMangaId ?? "") !== (input.listedFrom.sourceMangaId ?? "")
+            ) {
+                superseded = true
+                return
+            }
+        }
+        const stored = input.profileListed ? await db.chapters.where("mangaId").equals(input.mangaId).toArray() : []
+        await db.chapters.bulkPut(input.chapters)
+        if (input.purgeStaleMangahub) {
+            await input.purgeStaleMangahub(new Set(input.chapters.map(c => c.id)))
+        }
+        if (input.profileListed) await database.foldVisitRows(current, stored, input.chapters)
+        const latest = input.latest
+        const previousNumber = input.profileListed ? current.latestChapterNumber : input.previousLatestChapterNumber
+        const previousId = input.profileListed ? current.latestChapterId : input.previousLatestChapterId
+        stoppedShort =
+            input.profileListed === true &&
+            latest !== undefined &&
+            previousNumber !== undefined &&
+            latest.sortKey < previousNumber
+        if (latest && latest.id !== previousId && !stoppedShort) {
+            const baseline =
+                input.profileListed === true &&
+                (current.listBaselinePending === true || (previousNumber === undefined && previousId === undefined))
+            advanced = !baseline && (!Number.isFinite(latest.sortKey) || latest.sortKey > (previousNumber ?? -1))
+            await db.manga.update(input.mangaId, {
+                latestChapterId: latest.id,
+                sourceUrl: latest.url,
+                ...(Number.isFinite(latest.sortKey) ? { latestChapterNumber: latest.sortKey } : {}),
+                // The source itself now lists a lower latest (a re-slug or a removed chapter), so sync may lower it.
+                ...(previousNumber !== undefined && Number.isFinite(latest.sortKey) && latest.sortKey < previousNumber
+                    ? { latestResetAt: Date.now() }
+                    : {}),
+                // Stamp the new-chapter time only on a genuine advance, not on a re-slug
+                // (id change with a same-or-lower number), so "recently updated" reflects
+                // real releases.
+                ...(advanced ? { latestChapterAt: Date.now() } : {}),
+                updatedAt: Date.now()
+            })
+        }
+        if (current.listBaselinePending && input.chapters.length > 0) {
+            await db.manga.update(input.mangaId, {
+                listBaselinePending: undefined
+            } as unknown as Partial<LibraryManga>)
+        }
+    })
+    return { advanced, stoppedShort, superseded }
+}
+
+describe("an update check writes and announces exactly what main's did (applyUpdateCheckResult oracle)", () => {
+    const ID = `demo:manga:${SLUG}`
+    const at = (n: number, sortKey = n): ChapterRecord => ({ ...chapter(ID, "demo", n), sortKey })
+    const range = (from: number, to: number) => Array.from({ length: to - from + 1 }, (_, i) => at(from + i))
+    const unnumbered = at(900, Number.POSITIVE_INFINITY)
+
+    const storedLatests: Row[] = [
+        {},
+        { latestChapterNumber: 10, latestChapterId: at(10).id },
+        { latestChapterNumber: 20, latestChapterId: at(20).id, latestChapterAt: 500 },
+        { latestChapterNumber: 20 },
+        { latestChapterId: unnumbered.id },
+        { latestChapterNumber: 20, latestChapterId: at(20).id, latestResetAt: 300 }
+    ]
+    const lists: ChapterRecord[][] = [
+        [],
+        range(1, 10),
+        range(1, 20),
+        range(1, 25),
+        [...range(1, 20), unnumbered],
+        range(1, 15)
+    ]
+    const storedRows: ChapterRecord[][] = [[], range(1, 10), range(1, 25)]
+
+    type Outcome = { result: unknown; manga: unknown; chapters: unknown }
+
+    async function run(
+        apply: typeof database.applyUpdateCheckResult,
+        stored: Row,
+        listed: ChapterRecord[],
+        rows: ChapterRecord[],
+        profileListed: boolean,
+        baseline: boolean,
+        snapshot: Row
+    ): Promise<Outcome> {
+        await Promise.all([db.manga.clear(), db.chapters.clear()])
+        await db.manga.put(plain(ID, { ...stored, ...(baseline ? { listBaselinePending: true } : {}) }))
+        await db.chapters.bulkPut(rows)
+        const latest = listed.reduce<ChapterRecord | undefined>(
+            (best, c) => (best === undefined || c.sortKey >= best.sortKey ? c : best),
+            undefined
+        )
+        const result = await apply({
+            mangaId: ID,
+            chapters: listed,
+            latest,
+            previousLatestChapterId: snapshot.latestChapterId,
+            previousLatestChapterNumber: snapshot.latestChapterNumber,
+            ...(profileListed ? { profileListed: true } : {})
+        })
+        const chapters = (await db.chapters.toArray()).sort((a, b) => a.id.localeCompare(b.id))
+        return { result, manga: await db.manga.get(ID), chapters }
+    }
+
+    it("matches main for every stored latest, list, stored rows, list kind, baseline and stale snapshot", async () => {
+        const now = vi.spyOn(Date, "now").mockReturnValue(7_000)
+        const mismatches: string[] = []
+        let cases = 0
+        try {
+            for (const [s, stored] of storedLatests.entries())
+                for (const [l, listed] of lists.entries())
+                    for (const [r, rows] of storedRows.entries())
+                        for (const profileListed of [false, true])
+                            for (const baseline of [false, true])
+                                for (const snapshot of [stored, storedLatests[1]!]) {
+                                    cases++
+                                    const ours = await run(
+                                        database.applyUpdateCheckResult,
+                                        stored,
+                                        listed,
+                                        rows,
+                                        profileListed,
+                                        baseline,
+                                        snapshot
+                                    )
+                                    const theirs = await run(
+                                        mainApplyUpdateCheckResult,
+                                        stored,
+                                        listed,
+                                        rows,
+                                        profileListed,
+                                        baseline,
+                                        snapshot
+                                    )
+                                    if (JSON.stringify(ours) !== JSON.stringify(theirs)) {
+                                        mismatches.push(
+                                            `stored ${s} list ${l} rows ${r} profile ${profileListed} baseline ${baseline} snapshot ${snapshot === stored ? "fresh" : "stale"}`
+                                        )
+                                    }
+                                }
+        } finally {
+            now.mockRestore()
+        }
+        expect(cases).toBe(864)
+        expect(mismatches.slice(0, 10).join("\n")).toBe("")
+    }, 120_000)
+})
+
+describe("an update check against the run's snapshot and earlier writes", () => {
+    const ID = `demo:manga:${SLUG}`
+    const at = (n: number, sortKey = n): ChapterRecord => ({ ...chapter(ID, "demo", n), sortKey })
+    const upTo = (n: number) => Array.from({ length: n }, (_, i) => at(i + 1))
+    const caughtUp = () =>
+        plain(ID, {
+            latestChapterNumber: 50,
+            latestChapterId: at(50).id,
+            lastReadChapterNumber: 50,
+            lastReadChapterId: at(50).id
+        })
+    // The scheduled or manual run passes the row it read at the start of the run, not the row as it is now.
+    const checkWithSnapshot = (
+        snapshot: LibraryManga,
+        listed: ChapterRecord[],
+        latest: ChapterRecord,
+        profile = false
+    ) =>
+        database.applyUpdateCheckResult({
+            mangaId: ID,
+            chapters: listed,
+            latest,
+            previousLatestChapterId: snapshot.latestChapterId,
+            previousLatestChapterNumber: snapshot.latestChapterNumber,
+            ...(profile ? { profileListed: true } : {})
+        })
+    const visit = (visited: ChapterRecord) =>
+        database.saveResolvedChapter({ manga: capturedManga(ID), chapter: visited, sourceLink: sourceLink(ID, "demo") })
+
+    // The three below behave the same on main (the update check oracle above runs main's code): each needs latest
+    // high-water + latest clock (follow-up PR).
+    it.fails(
+        "a chapter a page-observed list already announced is not announced again by a run that started before it",
+        async () => {
+            const { recordObservedChapters } = await import("../../observed-chapter-list")
+            const snapshot = caughtUp()
+            await db.manga.put(snapshot)
+            await db.chapters.bulkPut(upTo(50))
+            expect((await recordObservedChapters({ mangaId: ID, chapters: upTo(51) })).advanced).toBe(true)
+            expect((await checkWithSnapshot(snapshot, upTo(51), at(51))).advanced).toBe(false)
+        }
+    )
+
+    it.fails(
+        "visiting an older chapter of a title with no numbered chapters does not make the next check announce the unchanged latest",
+        async () => {
+            const X = at(900, Number.POSITIVE_INFINITY)
+            const Y = { ...at(800, Number.POSITIVE_INFINITY), title: "Prologue" }
+            await db.manga.put(plain(ID, { latestChapterId: X.id }))
+            await db.chapters.bulkPut([X, Y])
+            await db.sourceLinks.put(sourceLink(ID, "demo"))
+            await visit(Y)
+            const afterVisit = (await db.manga.get(ID))!
+            expect(afterVisit.latestChapterId).toBe(Y.id)
+            expect((await checkWithSnapshot(afterVisit, [X, Y], X)).advanced).toBe(false)
+        }
+    )
+
+    it.fails("a new chapter first reached by visiting it is stamped as new by the check", async () => {
+        await db.manga.put(caughtUp())
+        await db.chapters.bulkPut(upTo(50))
+        await db.sourceLinks.put(sourceLink(ID, "demo"))
+        await visit(at(51))
+        const afterVisit = (await db.manga.get(ID))!
+        expect(afterVisit.latestChapterNumber).toBe(51)
+        await checkWithSnapshot(afterVisit, upTo(51), at(51))
+        expect((await db.manga.get(ID))?.latestChapterAt).toBeDefined()
+    })
+
+    it("a profile-listed check reads the latest inside its transaction, so the observed path's announce is not repeated", async () => {
+        const { recordObservedChapters } = await import("../../observed-chapter-list")
+        const snapshot = caughtUp()
+        await db.manga.put(snapshot)
+        await db.chapters.bulkPut(upTo(50))
+        expect((await recordObservedChapters({ mangaId: ID, chapters: upTo(51) })).advanced).toBe(true)
+        expect((await checkWithSnapshot(snapshot, upTo(51), at(51), true)).advanced).toBe(false)
+    })
+
+    it("two checks in a row announce a new chapter once", async () => {
+        const live = caughtUp()
+        await db.manga.put(live)
+        await db.chapters.bulkPut(upTo(50))
+        expect((await checkWithSnapshot(live, upTo(51), at(51))).advanced).toBe(true)
+        expect((await checkWithSnapshot((await db.manga.get(ID))!, upTo(51), at(51))).advanced).toBe(false)
+    })
+
+    it("a check with a fresh row after the Next button cached the row announces it exactly once", async () => {
+        const live = caughtUp()
+        await db.manga.put(live)
+        await db.chapters.bulkPut(upTo(51))
+        expect((await checkWithSnapshot(live, upTo(51), at(51))).advanced).toBe(true)
+        expect((await db.manga.get(ID))?.latestChapterAt).toBeDefined()
+        expect((await checkWithSnapshot((await db.manga.get(ID))!, upTo(51), at(51))).advanced).toBe(false)
     })
 })

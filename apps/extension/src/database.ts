@@ -2232,10 +2232,6 @@ export async function applyUpdateCheckResult(input: {
             }
         }
         const stored = input.profileListed ? await db.chapters.where("mangaId").equals(input.mangaId).toArray() : []
-        // Whether the listed latest had a stored row before this check. Other paths cache rows without moving the
-        // latest (the Next button, the reader, a restore), so this never decides what is news; it only stops a
-        // latest with no chapter of its own being lowered by a list that shows nothing new.
-        const listedBefore = input.latest !== undefined && (await db.chapters.get(input.latest.id)) !== undefined
         await db.chapters.bulkPut(input.chapters)
         if (input.purgeStaleMangahub) {
             await input.purgeStaleMangahub(new Set(input.chapters.map(c => c.id)))
@@ -2249,15 +2245,7 @@ export async function applyUpdateCheckResult(input: {
             latest !== undefined &&
             previousNumber !== undefined &&
             latest.sortKey < previousNumber
-        // A latest with no chapter of its own (a number typed above the list) is only lowered by a list that shows
-        // something new; the same list it was typed against proves nothing.
-        const unprovenLowering =
-            latest !== undefined &&
-            previousId === undefined &&
-            listedBefore &&
-            previousNumber !== undefined &&
-            latest.sortKey < previousNumber
-        if (latest && latest.id !== previousId && !stoppedShort && !unprovenLowering) {
+        if (latest && latest.id !== previousId && !stoppedShort) {
             const baseline =
                 input.profileListed === true &&
                 (current.listBaselinePending === true || (previousNumber === undefined && previousId === undefined))
