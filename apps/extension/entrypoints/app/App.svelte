@@ -289,7 +289,7 @@
         for (const el of node.querySelectorAll("[data-settings-section]")) io.observe(el)
         return { destroy: () => io.disconnect() }
     }
-    let library = $state<LibraryManga[]>([])
+    let library = $state.raw<LibraryManga[]>([])
     let settings = $state<AppSettings | undefined>()
     const showCommunityLink = $derived((settings?.showCommunity ?? true) && siteReachable)
     // Local optimistic mirrors of specific settings controls - driven synchronously by
@@ -996,7 +996,7 @@
         void refresh()
     }
     let failedCovers = $state<Set<string>>(new Set())
-    let coverSrcs = $state<Record<string, string>>({})
+    let coverSrcs = $state.raw<Record<string, string>>({})
     // cachedAt of the covers-table row each entry in coverSrcs was created from -
     // lets loadCachedCovers detect that a blob was re-cached (capture.ts rewrites
     // the cover on every successful capture) and revoke+recreate just that one
@@ -2046,7 +2046,7 @@
         chapterUrl?: string | null
         mangaUrl?: string | null
     }
-    let history = $state<HistoryEntry[]>([])
+    let history = $state.raw<HistoryEntry[]>([])
     let historyLoaded = $state(false)
     let expandedHistory = $state<Set<string>>(new Set())
 
