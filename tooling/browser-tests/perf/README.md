@@ -133,13 +133,27 @@ Two guards keep it out of store builds:
 
 - Report every metric separately. Never fold them into one score.
 
+## CPU micro-benches
+
+`npm run bench` (`vitest bench` in `apps/extension/src/bench/`) times pure functions on deterministic data.
+It runs on demand only, not in `check` or `npm test`. The benches cover:
+
+- **Status chip counts.** The App.svelte `statusCounts` shape at 100 and 1000 titles, against one
+  `effectiveReadingStatus` per title.
+- **`nameKey` paths.** `indexLibrary`, `ownedEntry` and `matchNames`.
+- **Account sync merge.** `dirtyFields` and `mergePulled` over 1000 rows.
+- **Mihon backup import.** `decodeMessage` and `parseMihonBackup` on a synthetic 1000 x 50 backup.
+
+The status count bench keeps a copy of the App.svelte logic. Update it if that code changes or moves into a
+module.
+
 ### Not covered yet
 
 - **The `hidden` bench in Firefox.** Not written yet.
 - **The `keys` bench in Firefox.** Written, but its first run failed reading the results. The probe now keeps
   them on a document attribute. That fix has not been run in Firefox yet.
-- **Audit benchmarks 5-9:** the update pass, chapter page view, backups, the node-vm `perf:sw-eval` and
-  the `vitest bench` micro-benches. Benchmark 8, the bundle budget, is done.
+- **Audit benchmarks 5-7 and the node-vm `perf:sw-eval`:** the update pass, chapter page view and backups.
+  Benchmark 8 (bundle budget) and benchmark 9 (CPU micro-benches) are done.
 - **Headless tab visibility.** Headless Chromium keeps a background tab `visible`, so the `hidden` bench
   reports `skipped` with the state it saw instead of a refresh count. Run it with `--headed`
   (for example `--headed --bench hidden`), where a tab behind another reads `hidden`. The headed path

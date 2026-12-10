@@ -29,6 +29,7 @@
         "typecheck": "npm run typecheck --workspaces --if-present",
         "lint": "eslint .",
         "test": "npm run test --workspaces --if-present",
+        "bench": "npm run bench --workspace @amr/extension",
         "test:coverage": "vitest run --config=vitest.coverage.config.ts --coverage.enabled=true --coverage.provider=v8 --coverage.reporter=text --coverage.reporter=json-summary --coverage.reporter=lcov --passWithNoTests",
         "check:amo-permissions": "npm run check:amo-permissions --workspace @amr/browser-tests",
         "check:bundle-budget": "npm run check:bundle-budget --workspace @amr/browser-tests",
