@@ -35,7 +35,7 @@
 
 <script lang="ts">
     import { sources } from "../../../src/ui/stores/sources.svelte"
-    import type { LibraryManga } from "../../../src/database"
+    import type { LibraryManga } from "../../../src/ui/row-types"
     import { proxiedCoverUrl } from "../../../src/cover-crossorigin"
     import { effectiveReadingStatus, hasUpdates, neverRead, unreadChapterCount } from "../../../src/reading-status"
     import { sendRuntimeMessage } from "../../../src/runtime"

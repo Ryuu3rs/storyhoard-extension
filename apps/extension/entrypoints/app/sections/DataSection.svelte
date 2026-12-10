@@ -1,5 +1,5 @@
 <script module lang="ts">
-    import type { ImportConflict, ImportResolution } from "../../../src/database"
+    import type { ImportConflict, ImportResolution } from "../../../src/ui/row-types"
     import { IMPORT_FORMATS } from "../../../src/import"
     let syncToken = $state("")
 
@@ -125,7 +125,7 @@
 <script lang="ts">
     import { sources } from "../../../src/ui/stores/sources.svelte"
     import { tick, untrack } from "svelte"
-    import type { LibraryManga } from "../../../src/database"
+    import type { LibraryManga } from "../../../src/ui/row-types"
     import type { AppSettings } from "../../../src/settings"
     import { SITE_BASE } from "../../../src/core/config"
     import { LabSampleRow } from "../../../src/lab-ui"

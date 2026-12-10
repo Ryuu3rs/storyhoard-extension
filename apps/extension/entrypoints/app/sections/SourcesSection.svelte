@@ -92,7 +92,7 @@
 
 <script lang="ts">
     import { onMount, untrack, type ComponentProps } from "svelte"
-    import type { LibraryManga } from "../../../src/database"
+    import type { LibraryManga } from "../../../src/ui/row-types"
     import type { AppSettings } from "../../../src/settings"
     import { MAX_SOURCE_NAME_LENGTH, type SourceLabelInfo } from "../../../src/core/source-labels"
     import type { ProfileHealth } from "../../../src/profile-health"

@@ -1,6 +1,6 @@
 <script module lang="ts">
     import { onDestroy } from "svelte"
-    import type { LibraryManga } from "../../../src/database"
+    import type { LibraryManga } from "../../../src/ui/row-types"
     import { effectiveReadingStatus } from "../../../src/reading-status"
     import { sendRuntimeMessage } from "../../../src/runtime"
     import { isStillSample as isSeedData } from "../../../src/core/sample-rows"

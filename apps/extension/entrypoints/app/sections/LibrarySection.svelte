@@ -1,5 +1,5 @@
 <script module lang="ts">
-    import type { LibraryManga } from "../../../src/database"
+    import type { LibraryManga } from "../../../src/ui/row-types"
     import { isStillSample as isSeedData } from "../../../src/core/sample-rows"
     import {
         neverRead,
