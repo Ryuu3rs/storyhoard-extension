@@ -8,7 +8,7 @@ import { z } from "zod"
 import { isPublicCoverUrl } from "./background/covers"
 import { isChapterLink } from "./chapter-link"
 import { chapterNumberInPath } from "./chapter-number-in-address"
-import { captureTitle, mergeTitleRows, recordRead } from "./core/repositories/titles"
+import { applyLatest, captureTitle, mergeTitleRows, recordRead } from "./core/repositories/titles"
 import { holdPromotion } from "./promotion-lock"
 import { sanitizePageText } from "./page-text"
 import { matchReadChapterId } from "./reconcile-match"
@@ -2209,19 +2209,19 @@ export async function applyUpdateCheckResult(input: {
                 input.profileListed === true &&
                 (current.listBaselinePending === true || (previousNumber === undefined && previousId === undefined))
             advanced = !baseline && (!Number.isFinite(latest.sortKey) || latest.sortKey > (previousNumber ?? -1))
+            // The source itself may now list a lower latest (a re-slug or a removed chapter), which sync may
+            // then lower too. The new-chapter time is stamped only on a genuine advance, not on a re-slug, so
+            // "recently updated" reflects real releases.
+            const now = Date.now()
             await db.manga.update(input.mangaId, {
-                latestChapterId: latest.id,
+                ...applyLatest(
+                    previousNumber,
+                    { chapterId: latest.id, number: Number.isFinite(latest.sortKey) ? latest.sortKey : undefined },
+                    now,
+                    { isNew: advanced }
+                ),
                 sourceUrl: latest.url,
-                ...(Number.isFinite(latest.sortKey) ? { latestChapterNumber: latest.sortKey } : {}),
-                // The source itself now lists a lower latest (a re-slug or a removed chapter), so sync may lower it.
-                ...(previousNumber !== undefined && Number.isFinite(latest.sortKey) && latest.sortKey < previousNumber
-                    ? { latestResetAt: Date.now() }
-                    : {}),
-                // Stamp the new-chapter time only on a genuine advance, not on a re-slug
-                // (id change with a same-or-lower number), so "recently updated" reflects
-                // real releases.
-                ...(advanced ? { latestChapterAt: Date.now() } : {}),
-                updatedAt: Date.now()
+                updatedAt: now
             })
         }
         if (current.listBaselinePending && input.chapters.length > 0) {
@@ -2955,7 +2955,7 @@ export async function trackExternalChapter(input: {
                 number > known &&
                 number - known <= MAX_GAP
             ) {
-                await db.manga.update(manga.id, { latestChapterId: chapterId, latestChapterNumber: number })
+                await db.manga.update(manga.id, applyLatest(known, { chapterId, number }, now, { isNew: false }))
             }
             return { tracked: true, title: manga.title, chapterNumber: number ?? null, mangaId: manga.id, created }
         }

@@ -195,3 +195,24 @@ export function recordRead(current: LibraryManga, read: ReadChapter): Partial<Li
         ...(clears ? setStatus(undefined, read.at) : {})
     } as Partial<LibraryManga>
 }
+
+export type LatestChapter = { chapterId: string | undefined; number: number | undefined }
+
+// The newest chapter a source lists, written whole: id and number together, and the detection time only
+// when it is a new chapter. A latest below the number it replaces (`stored`) is a lowering on purpose, so it
+// carries a reset stamp that lets sync lower it too. A latest with no number (a list with nothing numbered)
+// moves the id and keeps the last known count, so the title keeps its unread count.
+export function applyLatest(
+    stored: number | undefined,
+    latest: LatestChapter,
+    at: number,
+    { isNew }: { isNew: boolean }
+): Partial<LibraryManga> {
+    const lowers = stored !== undefined && latest.number !== undefined && latest.number < stored
+    return {
+        latestChapterId: latest.chapterId,
+        ...(latest.number !== undefined ? { latestChapterNumber: latest.number } : {}),
+        ...(lowers ? { latestResetAt: at } : {}),
+        ...(isNew ? { latestChapterAt: at } : {})
+    } as Partial<LibraryManga>
+}
