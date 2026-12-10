@@ -8,7 +8,8 @@ vi.stubGlobal("browser", fakeBrowser)
 
 const database = await import("../../database")
 const { db, rekeyManga, mergeMangaRecords, saveResolvedChapter } = database
-const { keepIdsWithTheirNumbers, mergeTitleRows, recordRead } = await import("./titles")
+const { captureTitle, keepIdsWithTheirNumbers, mergeTitleRows, recordRead } = await import("./titles")
+const { libraryMangaSchema } = await import("../../schema")
 
 const HOST = "https://reader.example.invalid"
 
@@ -328,5 +329,40 @@ describe("mergeTitleRows: notes and categories", () => {
             { sameSource: true }
         )
         expect(merged.notes).toBe("Good art\n\nSlow middle arc")
+    })
+})
+
+describe("an old stored row without addedAt", () => {
+    const stored = (id: string) => {
+        const row = title(id, { updatedAt: 50 })
+        delete (row as Partial<LibraryManga>).addedAt
+        return row
+    }
+
+    it("a capture over it stores a time, not NaN", () => {
+        const captured = captureTitle(stored("t"), {
+            manga: {
+                id: "t",
+                title: "Night Walker",
+                normalizedTitle: "night walker",
+                authors: [],
+                status: "ongoing",
+                addedAt: 5000,
+                updatedAt: 5000
+            },
+            chapter: chapter("t", 3),
+            sourceLink: link("t")
+        })
+        expect(captured.addedAt).toBe(5000)
+        expect(libraryMangaSchema.safeParse(captured).success).toBe(true)
+    })
+
+    it("a merge with it takes the other copy's time", () => {
+        expect(mergeTitleRows(title("p", { addedAt: 7 }), stored("l"), { sameSource: true }).addedAt).toBe(7)
+    })
+
+    it("a merge of two such rows falls back to the earlier row clock", () => {
+        const other = { ...stored("l"), updatedAt: 40 }
+        expect(mergeTitleRows(stored("p"), other, { sameSource: true }).addedAt).toBe(40)
     })
 })
