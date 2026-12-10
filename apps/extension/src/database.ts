@@ -2283,16 +2283,21 @@ export async function applyUpdateCheckResult(input: {
             const baseline =
                 input.profileListed === true &&
                 (current.listBaselinePending === true || (previousNumber === undefined && previousId === undefined))
-            advanced = !baseline && read.news
+            const isNew = !baseline && read.news
+            // A new chapter the reader already reached (visited and read before this check) is dated as new but not
+            // announced: there is nothing to tell them.
+            const readAlready =
+                listed.number !== undefined
+                    ? current.lastReadChapterNumber !== undefined && current.lastReadChapterNumber >= listed.number
+                    : current.lastReadChapterId === listed.id
+            advanced = isNew && !readAlready
             // The source itself may now list a lower latest (a re-slug or a removed chapter), which sync may
             // then lower too. The new-chapter time is stamped only on a genuine advance, not on a re-slug, so
             // "recently updated" reflects real releases.
             const now = Date.now()
             const mark = markAfterList(current, listed, { highStoredHere: latestStoredHere, now })
             await db.manga.update(input.mangaId, {
-                ...applyLatest(previousNumber, { chapterId: listed.id, number: listed.number }, now, {
-                    isNew: advanced
-                }),
+                ...applyLatest(previousNumber, { chapterId: listed.id, number: listed.number }, now, { isNew }),
                 ...(mark || current.latestHighWater ? { latestHighWater: mark } : {}),
                 sourceUrl: latest.url,
                 updatedAt: now

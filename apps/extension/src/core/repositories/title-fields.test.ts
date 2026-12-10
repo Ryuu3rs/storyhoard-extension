@@ -1879,6 +1879,17 @@ describe("the latest high-water mark", () => {
         expect((await check(upTo(52))).advanced).toBe(true)
     })
 
+    it("a new chapter the reader already read by visiting it is stamped new but not announced", async () => {
+        await db.manga.put({ ...caughtUp(), lastReadChapterNumber: 50, lastReadChapterId: at(50).id })
+        await db.chapters.bulkPut(upTo(50))
+        await db.sourceLinks.put(sourceLink(ID, "demo"))
+        await visit(at(51))
+        await db.manga.update(ID, { lastReadChapterNumber: 51, lastReadChapterId: at(51).id, lastReadAt: Date.now() })
+        const { advanced, after } = await check(upTo(51))
+        expect({ advanced, stamped: after.latestChapterAt !== undefined }).toEqual({ advanced: false, stamped: true })
+        expect((await check(upTo(52))).advanced).toBe(true)
+    })
+
     it("a list behind a visited chapter still lowers the latest to the list's own, as on main, without announcing", async () => {
         await db.manga.put(caughtUp())
         await db.chapters.bulkPut(upTo(50))
