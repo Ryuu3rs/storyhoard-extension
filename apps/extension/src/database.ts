@@ -2232,8 +2232,9 @@ export async function applyUpdateCheckResult(input: {
             }
         }
         const stored = input.profileListed ? await db.chapters.where("mangaId").equals(input.mangaId).toArray() : []
-        // A latest this title already had listed before this check is not news. The title's latest can sit apart
-        // from it only after a typed number, a merge or a pull moved it, never because the site added a chapter.
+        // Whether the listed latest had a stored row before this check. Other paths cache rows without moving the
+        // latest (the Next button, the reader, a restore), so this never decides what is news; it only stops a
+        // latest with no chapter of its own being lowered by a list that shows nothing new.
         const listedBefore = input.latest !== undefined && (await db.chapters.get(input.latest.id)) !== undefined
         await db.chapters.bulkPut(input.chapters)
         if (input.purgeStaleMangahub) {
@@ -2260,10 +2261,7 @@ export async function applyUpdateCheckResult(input: {
             const baseline =
                 input.profileListed === true &&
                 (current.listBaselinePending === true || (previousNumber === undefined && previousId === undefined))
-            advanced =
-                !baseline &&
-                !listedBefore &&
-                (!Number.isFinite(latest.sortKey) || latest.sortKey > (previousNumber ?? -1))
+            advanced = !baseline && (!Number.isFinite(latest.sortKey) || latest.sortKey > (previousNumber ?? -1))
             // The source itself may now list a lower latest (a re-slug or a removed chapter), which sync may
             // then lower too. The new-chapter time is stamped only on a genuine advance, not on a re-slug, so
             // "recently updated" reflects real releases.
