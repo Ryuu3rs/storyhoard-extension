@@ -10774,8 +10774,9 @@
                                 <div>
                                     <p class="row-label">Clear entire library</p>
                                     <p class="muted">
-                                        Wipes all manga, chapters, history, bookmarks, and covers from local storage.
-                                        Cannot be undone.
+                                        Wipes all manga, chapters, history, bookmarks, and covers. With a linked
+                                        weeb.ltd account, every title is removed from the account and your other devices
+                                        too. Cannot be undone.
                                     </p>
                                 </div>
                                 {#if clearConfirm === "all"}

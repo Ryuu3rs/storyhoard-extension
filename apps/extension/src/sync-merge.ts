@@ -21,6 +21,7 @@ export const MERGED_FIELDS = [
     "readingStatus",
     "rating",
     "lastReadChapterNumber",
+    "lastReadChapterUrl",
     "latestChapterNumber",
     "lastReadAt",
     "notes",
@@ -60,6 +61,13 @@ export function buildPatch(current: SyncItem, shadow: SyncValues, now: number): 
         clientUpdatedAt: Math.max(now, (shadow.clientUpdatedAt ?? 0) + 1)
     }
     for (const field of fields) patch[field] = current[field] ?? null
+    // The account takes a chapter link only with the number it belongs to, and a new link for the same number
+    // only with a newer read time, so the three go together.
+    if (fields.includes("lastReadChapterNumber") || fields.includes("lastReadChapterUrl")) {
+        patch["lastReadChapterNumber"] = current.lastReadChapterNumber ?? null
+        patch["lastReadChapterUrl"] = current.lastReadChapterUrl ?? null
+        if (typeof current.lastReadAt === "number") patch["lastReadAt"] = current.lastReadAt
+    }
     // A status change must carry a stamp newer than the account's, or the account keeps its own. Reading a
     // title clears a paused or dropped status without stamping it, so such a change is stamped now.
     if (fields.includes("readingStatus")) {
@@ -167,6 +175,7 @@ export function mergePulled(
     }
 
     applyProgressRule(local, remote, changes, kept)
+    applyChapterLinkRule(local, remote, changes, kept)
     applyLatestRule(local, remote, changes, kept)
     applyStatusRule(local, remote, changes, kept)
     return { changes: changes as SyncValues, kept }
@@ -217,6 +226,40 @@ function applyProgressRule(
         keep(changes, kept, "lastReadAt")
     } else if (typeof theirTime === "number" && (typeof myTime !== "number" || theirTime > myTime)) {
         take(changes, kept, "lastReadAt", theirTime)
+    }
+}
+
+// The chapter link follows the number it belongs to: a number taken from the account brings its link (or none),
+// and a number kept here keeps this device's. For the same number, a link fills a missing one, and between two
+// links (two sites of one series) the later read wins.
+function applyChapterLinkRule(
+    local: SyncValues,
+    remote: SyncValues,
+    changes: Record<string, unknown>,
+    kept: MergedField[]
+): void {
+    const field = "lastReadChapterUrl"
+    if (!(field in remote)) {
+        delete changes[field]
+        return
+    }
+    const mine = local[field] ?? null
+    const theirs = remote[field] ?? null
+    if ("lastReadChapterNumber" in changes) {
+        if (!same(mine, theirs)) take(changes, kept, field, theirs)
+        else delete changes[field]
+        return
+    }
+    if (same(mine, theirs)) return
+    if (kept.includes("lastReadChapterNumber") || theirs === null) {
+        keep(changes, kept, field)
+    } else if (mine === null) {
+        take(changes, kept, field, theirs)
+    } else {
+        const myTime = local.lastReadAt ?? 0
+        const theirTime = remote.lastReadAt ?? 0
+        if (theirTime > myTime) take(changes, kept, field, theirs)
+        else if (myTime > theirTime) keep(changes, kept, field)
     }
 }
 
