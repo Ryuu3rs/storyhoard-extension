@@ -76,7 +76,11 @@ async function removeFromLibraryAndAccount<T>(
     remove: () => Promise<{ removed: readonly string[]; value: T }>
 ): Promise<T> {
     const { removed, value } = await removeEverywhere(ids, replacedBy, remove)
-    await forgetSyncShadows(removed)
+    // The removal already happened and is parked. A shadow left behind is harmless: settling the removal
+    // forgets it, and a re-add of the id starts fresh without it.
+    await forgetSyncShadows(removed).catch((error: unknown) =>
+        diag.warn("account-sync", "could not forget the shadows of removed titles", { error: String(error) })
+    )
     return value
 }
 

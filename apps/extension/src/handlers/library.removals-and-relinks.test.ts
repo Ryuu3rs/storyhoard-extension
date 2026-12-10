@@ -21,19 +21,26 @@ vi.mock("../background/covers", async importOriginal => ({
 
 vi.mock("../background/chapter-cache", () => ({ scheduleChapterListRefresh: vi.fn() }))
 
+vi.mock("./anilist", async importOriginal => ({
+    ...(await importOriginal<typeof import("./anilist")>()),
+    removeFromAniList: vi.fn(async () => {})
+}))
+
 vi.stubGlobal("browser", fakeBrowser)
 storageReturnsCopies()
 const fetchMock = vi.fn<typeof fetch>()
 vi.stubGlobal("fetch", fetchMock)
 
 const { _resetProtectedStoreForTests, setProtected } = await import("../protected-store")
-const { db, restoreBackup, exportDatabase, createBackup } = await import("../database")
-const { getTombstones, recordTombstone, toSyncItem } = await import("../account")
+const { db, restoreBackup, exportDatabase, createBackup, mergeMangaRecords, applyCleanupGroup } =
+    await import("../database")
+const { getTombstones, recordTombstone, toSyncItem, removeEverywhere } = await import("../account")
 const { runAccountSync, resetSyncBaseline, linkAccountWithToken } = await import("./account")
 const { libraryHandlers } = await import("./library")
 const { registerFakeSites } = await import("../fake-sites")
 const { resolveChapterUrl, resolveCoverFor, listChaptersBySource, findSource } = await import("../sources")
 const { fetchCoverBlob } = await import("../background/covers")
+const { removeFromAniList } = await import("./anilist")
 
 const ctx = { sender: {} as never }
 const TOKEN = "weeb_test_token_1234567890"
@@ -54,7 +61,7 @@ class Account {
     seq = 0
     userId = "u1"
     posts = 0
-    failPost: ((n: number, items: SyncItem[]) => Response | undefined) | undefined
+    failPost: ((n: number, items: SyncItem[]) => Promise<Response | undefined> | Response | undefined) | undefined
 
     seed(item: SyncItem) {
         this.rows.set(item.clientId, { ...item, seq: ++this.seq })
@@ -154,7 +161,7 @@ function serve() {
         if (key === "POST /api/sync/v2") {
             const { items } = JSON.parse(init!.body as string) as { items: SyncItem[] }
             account.posts++
-            const failed = account.failPost?.(account.posts, items)
+            const failed = await account.failPost?.(account.posts, items)
             if (failed) return failed
             pushed.push(...items)
             return json(account.push(items))
@@ -201,6 +208,14 @@ async function sync() {
     expect(profile.syncProblem).toBeUndefined()
 }
 
+// Real timers (only Date is faked), so a deadlock shows up as this rejecting instead of a hung test.
+function within<T>(promise: Promise<T>, ms = 4000): Promise<T> {
+    return Promise.race([
+        promise,
+        new Promise<T>((_, reject) => setTimeout(() => reject(new Error(`deadlock: not settled in ${ms} ms`)), ms))
+    ])
+}
+
 function mockResolve(id: string, sourceId: string, slug: string) {
     const host = sourceId === "demo" ? "demo.example" : "other.example"
     const chapter = {
@@ -239,6 +254,7 @@ beforeEach(async () => {
     await _resetProtectedStoreForTests()
     fakeBrowser.reset()
     fetchMock.mockReset()
+    vi.mocked(removeFromAniList).mockClear()
     pushed.length = 0
     beforePull = undefined
     account = new Account()
@@ -706,9 +722,7 @@ describe("a failure after the local delete committed", () => {
             }
             return realBulkDelete(keys as never)
         }) as never)
-        await expect(
-            libraryHandlers["library:remove"]!({ type: "library:remove", mangaId: id } as never, ctx)
-        ).rejects.toThrow()
+        await libraryHandlers["library:remove"]!({ type: "library:remove", mangaId: id } as never, ctx)
         vi.restoreAllMocks()
 
         const here = (await db.manga.get(id)) !== undefined
@@ -837,5 +851,330 @@ describe("a failed delete only takes back what it parked", () => {
         vi.restoreAllMocks()
         expect(await db.manga.get(id)).toBeDefined()
         expect(await getTombstones()).toEqual({ [id]: 12345 })
+    })
+})
+
+describe("removals while a sync holds the account lock", () => {
+    it("removals fired during pull, row push and the removal phase all settle, no deadlock", async () => {
+        const x = manga({ id: "demo:manga:x", title: "X" })
+        const p = manga({ id: "demo:manga:p", title: "Same" })
+        const l = manga({ id: "demo:manga:l", title: "Same" })
+        const y = manga({ id: "demo:manga:y", title: "Y" })
+        const z = manga({ id: "demo:manga:z", title: "Z" })
+        await synced(x, p, l, y, z)
+        // A local edit so the row phase has something to push.
+        await db.manga.update(z.id, { rating: 3, updatedAt: 20 })
+        await linked()
+
+        const side: Promise<unknown>[] = []
+        beforePull = async () => {
+            side.push(libraryHandlers["library:remove"]!({ type: "library:remove", mangaId: x.id } as never, ctx))
+        }
+        let fired = false
+        account.failPost = async () => {
+            if (fired) return undefined
+            fired = true
+            side.push(
+                libraryHandlers["library:merge"]!(
+                    { type: "library:merge", primaryId: p.id, loserIds: [l.id] } as never,
+                    ctx
+                )
+            )
+            return undefined
+        }
+        // Fired from inside the removal phase's own commit, while the sync holds the account lock.
+        const realBulkGet = db.manga.bulkGet.bind(db.manga)
+        let inPhase = false
+        vi.spyOn(db.manga, "bulkGet").mockImplementation((async (keys: unknown) => {
+            if (!inPhase && Array.isArray(keys) && keys.length > 0) {
+                inPhase = true
+                side.push(libraryHandlers["library:remove"]!({ type: "library:remove", mangaId: y.id } as never, ctx))
+            }
+            return realBulkGet(keys as never)
+        }) as never)
+
+        tick()
+        const profile = await within(runAccountSync())
+        await within(Promise.all(side))
+        vi.restoreAllMocks()
+        account.failPost = undefined
+        expect(profile.syncProblem).toBeUndefined()
+        expect(inPhase).toBe(true)
+
+        await within(runAccountSync())
+        tick()
+        await within(runAccountSync())
+        expect((await db.manga.toArray()).map(m => m.id).sort()).toEqual([p.id, z.id])
+        expect({
+            x: account.live(x.id),
+            l: account.live(l.id),
+            y: account.live(y.id),
+            p: account.live(p.id),
+            z: account.live(z.id)
+        }).toEqual({ x: false, l: false, y: false, p: true, z: true })
+        expect(await getTombstones()).toEqual({})
+    })
+
+    it("a removal parked and deleted during the row push is not cleared as out of date", async () => {
+        const a = manga({ id: "demo:manga:a", title: "A" })
+        const b = manga({ id: "demo:manga:b", title: "B" })
+        await synced(a, b)
+        await db.manga.update(b.id, { rating: 2, updatedAt: 20 })
+        await linked()
+        let fired = false
+        account.failPost = async () => {
+            if (fired) return undefined
+            fired = true
+            await libraryHandlers["library:remove"]!({ type: "library:remove", mangaId: a.id } as never, ctx)
+            return undefined
+        }
+        await sync()
+        account.failPost = undefined
+        // a was in this run's library snapshot but is gone by the removal phase, so its removal went out now.
+        expect(account.live(a.id)).toBe(false)
+        expect(await getTombstones()).toEqual({})
+    })
+})
+
+describe("shadows after a removal", () => {
+    it("remove, merge, relink and clear each forget the removed ids' shadows, and nothing comes back", async () => {
+        const r = manga({ id: "demo:manga:r", title: "R" })
+        const p = manga({ id: "demo:manga:p", title: "Same" })
+        const l = manga({ id: "demo:manga:l", title: "Same" })
+        const m = manga({
+            id: "demo:manga:m",
+            title: "Moved",
+            sourceMangaId: "m",
+            mangaUrl: "https://demo.example/manga/m"
+        })
+        await synced(r, p, l, m)
+        await linked()
+
+        tick()
+        await libraryHandlers["library:remove"]!({ type: "library:remove", mangaId: r.id } as never, ctx)
+        expect(await db.syncShadow.get(r.id)).toBeUndefined()
+
+        tick()
+        await libraryHandlers["library:merge"]!(
+            { type: "library:merge", primaryId: p.id, loserIds: [l.id] } as never,
+            ctx
+        )
+        expect(await db.syncShadow.get(l.id)).toBeUndefined()
+        expect(await db.syncShadow.get(p.id)).toBeDefined()
+
+        tick()
+        const url = mockResolve("other:manga:m2", "other", "m2")
+        await libraryHandlers["library:relink"]!({ type: "library:relink", mangaId: m.id, url } as never, ctx)
+        expect(await db.syncShadow.get(m.id)).toBeUndefined()
+
+        await sync()
+        await sync()
+        expect((await db.manga.toArray()).map(x => x.id).sort()).toEqual([p.id, "other:manga:m2"])
+        expect([r.id, l.id, m.id].map(id => account.live(id))).toEqual([false, false, false])
+
+        tick()
+        await libraryHandlers["library:clear"]!({ type: "library:clear" } as never, ctx)
+        expect(await db.syncShadow.count()).toBe(0)
+        await sync()
+        await sync()
+        expect(await db.manga.count()).toBe(0)
+        expect([...account.rows.values()].filter(row => row.deleted !== true)).toEqual([])
+    })
+
+    it("library:remove whose shadow cleanup fails after the delete reports success and still mirrors to AniList", async () => {
+        const id = "demo:manga:al"
+        await synced(manga({ id, title: "AL", anilistId: 4242 }))
+        await linked()
+        const realBulkDelete = db.syncShadow.bulkDelete.bind(db.syncShadow)
+        let failed = false
+        vi.spyOn(db.syncShadow, "bulkDelete").mockImplementation((async (keys: unknown) => {
+            if (!failed) {
+                failed = true
+                throw new Error("AbortError: transaction aborted")
+            }
+            return realBulkDelete(keys as never)
+        }) as never)
+        const outcome = await libraryHandlers["library:remove"]!({ type: "library:remove", mangaId: id } as never, ctx)
+            .then(() => "ok")
+            .catch((error: Error) => `threw: ${error.message}`)
+        vi.restoreAllMocks()
+        // The removal itself happened and is parked for the account.
+        expect(await db.manga.get(id)).toBeUndefined()
+        expect((await getTombstones())[id]).toBeDefined()
+        // Expected: the caller is told it worked and the AniList mirror runs, as for any removal that went.
+        expect({ outcome, anilist: vi.mocked(removeFromAniList).mock.calls }).toEqual({
+            outcome: "ok",
+            anilist: [[4242]]
+        })
+    })
+    it("library:cleanup:apply whose shadow cleanup fails still counts the group as applied", async () => {
+        const canonicalChapters: ChapterRecord[] = [1, 2].map(n => ({
+            id: `demo:chapter:foo:${n}`,
+            mangaId: "demo:manga:foo",
+            sourceId: "demo",
+            title: `Ch.${n}`,
+            url: `https://demo.example/manga/foo/ch-${n}`,
+            sortKey: n
+        }))
+        vi.mocked(listChaptersBySource).mockResolvedValue(canonicalChapters as never)
+        vi.mocked(resolveCoverFor).mockResolvedValue(undefined)
+        vi.mocked(fetchCoverBlob).mockResolvedValue(undefined)
+        const loserId = "demo:manga:read-foo-2"
+        await synced(manga({ id: loserId, title: "Read Foo 2", sourceUrl: "https://demo.example/manga/foo/ch-2" }))
+        await linked()
+        vi.spyOn(db.syncShadow, "bulkDelete").mockRejectedValueOnce(new Error("AbortError: transaction aborted"))
+
+        const result = (await libraryHandlers["library:cleanup:apply"]!(
+            {
+                type: "library:cleanup:apply",
+                groups: [
+                    {
+                        canonicalId: "demo:manga:foo",
+                        sourceId: "demo",
+                        sourceMangaId: "foo",
+                        mangaUrl: "https://demo.example/manga/foo",
+                        representativeChapterUrl: "https://demo.example/manga/foo/ch-2",
+                        losers: [{ mangaId: loserId, matchedBy: "adapter" }]
+                    }
+                ]
+            } as never,
+            ctx
+        )) as { merged: number; failed: unknown[] }
+        vi.restoreAllMocks()
+        expect({ merged: result.merged, failed: result.failed.length }).toEqual({ merged: 1, failed: 0 })
+
+        await sync()
+        expect(await db.manga.get(loserId)).toBeUndefined()
+        expect(account.live(loserId)).toBe(false)
+    })
+})
+
+describe("removeEverywhere's answer and the delete-only contract", () => {
+    it("removeEverywhere answers removed and value; a delete that throws takes the park back", async () => {
+        const id = "demo:manga:rv"
+        await synced(manga({ id, title: "RV" }))
+        await linked()
+        const answer = await removeEverywhere(
+            async () => [id],
+            undefined,
+            async () => {
+                await db.manga.delete(id)
+                return { removed: [id], value: 7 }
+            }
+        )
+        expect(answer).toEqual({ removed: [id], value: 7 })
+        expect((await getTombstones())[id]).toBeDefined()
+
+        const other = "demo:manga:rv2"
+        await synced(manga({ id: other, title: "RV2" }))
+        await expect(
+            removeEverywhere(
+                async () => [other],
+                undefined,
+                async () => {
+                    throw new Error("delete failed")
+                }
+            )
+        ).rejects.toThrow("delete failed")
+        expect((await getTombstones())[other]).toBeUndefined()
+        expect(await db.manga.get(other)).toBeDefined()
+    })
+
+    it("library:merge whose primary is gone throws, keeps the losers and takes their parks back", async () => {
+        const l = manga({ id: "demo:manga:lonely", title: "Same" })
+        await synced(l)
+        await linked()
+        await expect(
+            libraryHandlers["library:merge"]!(
+                { type: "library:merge", primaryId: "demo:manga:missing", loserIds: [l.id] } as never,
+                ctx
+            )
+        ).rejects.toThrow()
+        expect(await db.manga.get(l.id)).toBeDefined()
+        expect(await getTombstones()).toEqual({})
+        expect(await db.syncShadow.get(l.id)).toBeDefined()
+    })
+})
+
+describe("placedAt from mergeMangaRecords", () => {
+    it("library:merge with no loser present leaves placedAt alone", async () => {
+        const p = manga({ id: "demo:manga:np", title: "Same", placedAt: 5 })
+        await synced(p)
+        await linked()
+        tick()
+        await libraryHandlers["library:merge"]!(
+            { type: "library:merge", primaryId: p.id, loserIds: ["demo:manga:gone"] } as never,
+            ctx
+        )
+        expect((await db.manga.get(p.id))?.placedAt).toBe(5)
+        expect(await getTombstones()).toEqual({})
+    })
+
+    it("other mergeMangaRecords callers (no option) do not stamp or drop placedAt", async () => {
+        await db.manga.bulkPut([
+            manga({ id: "demo:manga:cp", title: "Same", placedAt: 9 }),
+            manga({ id: "demo:manga:cl", title: "Same" }),
+            manga({ id: "demo:manga:gp", title: "Same" }),
+            manga({ id: "demo:manga:gl", title: "Same" })
+        ])
+        tick()
+        const merged = await mergeMangaRecords("demo:manga:cp", ["demo:manga:cl"], { sameSite: true })
+        expect(merged.placedAt).toBe(9)
+        expect((await db.manga.get("demo:manga:cp"))?.placedAt).toBe(9)
+        const cleaned = await applyCleanupGroup("demo:manga:gp", ["demo:manga:gl"], [])
+        expect(cleaned.placedAt).toBeUndefined()
+    })
+
+    // Pending owner ruling: does a merge onto an id another device removed keep the title (a re-add) or does
+    // the removal win? Until then this documents today's outcome and is expected to fail.
+    // The merge stamp exists so that a title the user moved onto an id another device removed counts as a real
+    // re-add when the push meets the removal (handlers/account.ts pushRows, reason "deleted"). The client takes
+    // that verdict, stamps a fresh start and pushes the re-add, but the re-add carries the primary's old
+    // updatedAt as its clock, so the account (lib/sync/merge-rules.ts mergeFullRow: clock < stored -> stale)
+    // refuses it, and the refusal's deleted row is then applied here: the merged title, with the loser's data,
+    // is gone everywhere. A relink stamps updatedAt: now as well as placedAt and survives the same race.
+    it.fails("library:merge onto an id another device removed, met at push: the re-added title is kept", async () => {
+        const p = manga({ id: "demo:manga:mp", title: "Same" })
+        const l = manga({ id: "demo:manga:ml", title: "Same", lastReadChapterNumber: 7, rating: 4 })
+        await synced(p, l)
+        await linked()
+        // Another device removes P now; this device merges L into P a second later and syncs. The removal reaches
+        // the account after this device's pull, while it pushes.
+        const removedAt = Date.now()
+        tick()
+        await libraryHandlers["library:merge"]!(
+            { type: "library:merge", primaryId: p.id, loserIds: [l.id] } as never,
+            ctx
+        )
+        expect((await db.manga.get(p.id))?.placedAt).toBeGreaterThan(removedAt)
+        let removedMidRun = false
+        account.failPost = () => {
+            if (!removedMidRun) {
+                removedMidRun = true
+                account.seed({
+                    clientId: p.id,
+                    title: p.id,
+                    normalizedTitle: p.id,
+                    deleted: true,
+                    clientUpdatedAt: removedAt
+                })
+            }
+            return undefined
+        }
+        await sync()
+        account.failPost = undefined
+        const reAdd = pushed.find(i => i.clientId === p.id && i.deleted === false)
+        await sync()
+        await sync()
+        expect({
+            reAddClock: reAdd?.clientUpdatedAt,
+            local: (await db.manga.toArray()).map(m => [m.id, m.lastReadChapterNumber, m.rating]),
+            live: [p.id, l.id].filter(id => account.live(id))
+        }).toEqual({
+            reAddClock: expect.any(Number),
+            local: [[p.id, 7, 4]],
+            live: [p.id]
+        })
+        expect(reAdd!.clientUpdatedAt).toBeGreaterThan(removedAt)
     })
 })
