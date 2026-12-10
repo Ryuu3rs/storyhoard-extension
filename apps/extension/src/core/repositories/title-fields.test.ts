@@ -87,6 +87,7 @@ const A_VALUES: Values = {
     listBaselinePending: true,
     sourceRestoredAt: 300,
     autoAddedAt: 200,
+    placedAt: 220,
     chapterNumberingUnreliable: true,
     addedAt: 100,
     updatedAt: 1000
@@ -130,6 +131,7 @@ const B_VALUES: Values = {
     listBaselinePending: false,
     sourceRestoredAt: 310,
     autoAddedAt: 210,
+    placedAt: 230,
     chapterNumberingUnreliable: false,
     addedAt: 150,
     updatedAt: 1100
@@ -414,8 +416,8 @@ describe("restoring a backup file over the library (importDatabase merge)", () =
             await db.manga.put(live)
             await database.importDatabase(envelope)
             const after = await db.manga.get(ID)
-            // autoAddedAt never leaves this device, so the file's copy has none.
-            expectNone(mergeProblems(after, [live, without(imported, "autoAddedAt")]))
+            // autoAddedAt and placedAt never leave this device, so the file's copy has neither.
+            expectNone(mergeProblems(after, [live, without(imported, "autoAddedAt", "placedAt")]))
         })
     }
 })

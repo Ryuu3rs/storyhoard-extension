@@ -59,7 +59,7 @@ type FieldKind =
 // - source: what the site says about the series; a capture overwrites it.
 // - user / enrichment: set by the reader or looked up for the title; every write keeps them, a merge fills
 //   them from the other copy.
-// - row-state: bookkeeping about this row's own source; a capture keeps it, a merge does not carry it over
+// - row-state: this device's bookkeeping about the row; a capture keeps it, a merge does not carry it over
 //   from the other copy.
 export const TITLE_FIELD_KIND = {
     id: "identity",
@@ -109,6 +109,7 @@ export const TITLE_FIELD_KIND = {
     listBaselinePending: "row-state",
     sourceRestoredAt: "row-state",
     autoAddedAt: "row-state",
+    placedAt: "row-state",
     chapterNumberingUnreliable: "row-state"
 } as const satisfies Record<TitleField, FieldKind>
 
