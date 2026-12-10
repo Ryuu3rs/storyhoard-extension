@@ -1,5 +1,5 @@
 import { normalizeTitle } from "@amr/normalize"
-import type { HandlerMap } from "../background/handler-types"
+import type { HandlerMap } from "../../background/handler-types"
 import {
     addImportedManga,
     createBackup,
@@ -7,12 +7,12 @@ import {
     mergeImportedManga,
     type ImportGroup,
     type LibraryManga
-} from "../database"
-import { getImportFormat, type ImportedManga } from "../import"
-import { buildAdoptRequest, entryNeedsSource } from "../features/titles/find-source"
-import { sanitizePageText } from "../page-text"
-import { resolveSource } from "../features/titles/source-resolver"
-import { libraryHandlers } from "./library"
+} from "../../database"
+import { getImportFormat, type ImportedManga } from "./"
+import { buildAdoptRequest, entryNeedsSource } from "../titles/find-source"
+import { sanitizePageText } from "../../page-text"
+import { resolveSource } from "../titles/source-resolver"
+import { libraryHandlers } from "../../handlers/library"
 
 // Upper bound on how many sourceless rows one auto-resolve pass will touch, so a huge
 // imported library can't fire hundreds of live source searches in a single run. The

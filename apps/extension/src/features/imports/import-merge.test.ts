@@ -4,9 +4,9 @@ import { beforeEach, describe, expect, it, vi } from "vitest"
 
 vi.stubGlobal("browser", fakeBrowser)
 
-const { db } = await import("../database")
-const { importHandlers } = await import("./import")
-type LibraryManga = import("../database").LibraryManga
+const { db } = await import("../../database")
+const { importHandlers } = await import("./handlers")
+type LibraryManga = import("../../database").LibraryManga
 
 const ctx = { sender: {} as never }
 

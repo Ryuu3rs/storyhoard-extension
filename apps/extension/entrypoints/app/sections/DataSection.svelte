@@ -1,6 +1,6 @@
 <script module lang="ts">
     import type { ImportConflict, ImportResolution } from "../../../src/ui/row-types"
-    import { IMPORT_FORMATS } from "../../../src/import"
+    import { IMPORT_FORMATS } from "../../../src/features/imports"
     let syncToken = $state("")
 
     let anilistToken = $state("")
@@ -131,7 +131,7 @@
     import { LabSampleRow } from "../../../src/lab-ui"
     import { sendRuntimeMessage } from "../../../src/runtime"
     import { syncOrigins } from "../../../src/features/sources/permissions"
-    import { migrateLegacyImport } from "../../../src/legacy-import"
+    import { migrateLegacyImport } from "../../../src/features/imports/legacy-import"
     import { encryptBackup, decryptBackup } from "../../../src/features/data-sync/backup-crypto"
     import { dataSafety, whenText } from "../../../src/features/data-sync/data-safety"
     import { requestSyncData } from "../../../src/features/account-sync/sync-data-permission"

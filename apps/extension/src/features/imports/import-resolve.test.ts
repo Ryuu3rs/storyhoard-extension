@@ -1,8 +1,8 @@
 import "fake-indexeddb/auto"
 import { beforeEach, describe, expect, it, vi } from "vitest"
 import { fakeBrowser } from "wxt/testing"
-import { storageReturnsCopies } from "../test-support/fake-storage"
-import { db, type LibraryManga } from "../database"
+import { storageReturnsCopies } from "../../test-support/fake-storage"
+import { db, type LibraryManga } from "../../database"
 
 vi.stubGlobal("browser", fakeBrowser)
 storageReturnsCopies()
@@ -15,17 +15,17 @@ const { resolveSource, switchHandler } = vi.hoisted(() => ({
 
 // resolveSource is the read-only resolver; stub it per title so the test drives the
 // confidence gate directly instead of hitting live source search.
-vi.mock("../features/titles/source-resolver", () => ({
+vi.mock("../titles/source-resolver", () => ({
     resolveSource: (input: unknown) => resolveSource(input)
 }))
 
 // The adopt reuses the real library:switch handler; stub the whole library module so
 // the test asserts which rows get adopted without loading the live switch/network path.
-vi.mock("./library", () => ({
+vi.mock("../../handlers/library", () => ({
     libraryHandlers: { "library:switch": switchHandler }
 }))
 
-import { importHandlers } from "./import"
+import { importHandlers } from "./handlers"
 
 const ctx = { sender: undefined } as never
 
