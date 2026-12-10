@@ -11,6 +11,7 @@ const dataSection = read("../entrypoints/app/sections/DataSection.svelte")
 const sourcesSection = read("../entrypoints/app/sections/SourcesSection.svelte")
 const discoverSection = read("../entrypoints/app/sections/DiscoverSection.svelte")
 const titleDrawer = read("../entrypoints/app/sections/TitleDrawer.svelte")
+const librarySection = read("../entrypoints/app/sections/LibrarySection.svelte")
 
 describe("app live refresh wiring", () => {
     it("refreshes the library only while the tab is visible, plus once on every return to it", () => {
@@ -128,6 +129,58 @@ describe("app section loading", () => {
             /if \(nav\.section === "Discover" && !DiscoverSection\) \{\s*void loadDiscoverSection\(\)\.then/
         )
         expect(app).toMatch(/\{#if nav\.section === "Discover"\}\s*\{#if DiscoverSection\}\s*<DiscoverSection\s/)
+    })
+
+    it("loads the Library section before the first paint when it is the start page, else on first open", () => {
+        const main = read("../entrypoints/app/main.ts")
+        const loader = read("../entrypoints/app/library-section.ts")
+        expect(app).not.toMatch(/^\s*import (?!type )[\w{}, ]+ from "\.\/sections\/LibrarySection\.svelte"/m)
+        expect(main).not.toContain("LibrarySection.svelte")
+        expect(loader.match(/import\("\.\/sections\/LibrarySection\.svelte"\)/g)).toHaveLength(1)
+        expect(main).toMatch(/else if \(section === "Library"\) await loadLibrarySection\(\)/)
+        expect(app).toContain("let LibrarySection = $state.raw(loadedLibrarySection())")
+        expect(app).toMatch(
+            /if \(nav\.section === "Library" && !LibrarySection\) \{\s*void loadLibrarySection\(\)\.then/
+        )
+        expect(app).toMatch(/\{:else if nav\.section === "Library"\}\s*\{#if LibrarySection\}\s*<LibrarySection\s/)
+    })
+
+    it("lets the Library section own its bulk, row and tool actions while App keeps the shared row actions", () => {
+        for (const type of [
+            "chapter:adjacent",
+            "chapter:track",
+            "library:hold",
+            "library:merge",
+            "library:metadata:backfill",
+            "library:status"
+        ]) {
+            expect(app).not.toContain(`type: "${type}"`)
+            expect(librarySection).toContain(`type: "${type}"`)
+        }
+        for (const fn of [
+            "read",
+            "rate",
+            "remove",
+            "markCaughtUp",
+            "openInBrowser",
+            "openInReader",
+            "commitCategories"
+        ]) {
+            expect(app).toMatch(new RegExp(`\\n    (async )?function ${fn}\\(`))
+        }
+        expect(librarySection).toContain("onMount(() => void suggestionsStore.loadNextInSeries())")
+        expect(librarySection).not.toContain('nav.section === "Library"')
+        expect(app).not.toContain("seriesRequestedForVisit")
+    })
+
+    it("keeps the Library's filters and loaded rows while another page shows", () => {
+        const moduleScript = librarySection.slice(0, librarySection.indexOf("</script>"))
+        for (const state of ["query", "librarySort", "genreFilter", "libraryFilter", "libraryLimit", "libraryView"]) {
+            expect(moduleScript).toMatch(new RegExp(`\\n    let ${state} = \\$state`))
+        }
+        expect(librarySection).toMatch(
+            /if \(key === pagingKey\) return\s*pagingKey = key\s*libraryLimit = libraryPageSize/
+        )
     })
 
     it("lets the Discover section own its searches and rails, and hands it requests from other pages", () => {
