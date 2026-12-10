@@ -60,7 +60,7 @@ import { isPlaceholderCoverUrl, placeholderBlobIds, placeholderCoverIds } from "
 import { isStillSample } from "../sample-rows"
 import { WORK_SOURCE_ID, isWorkId, workRowId, workRowUrl } from "../work-identity"
 import { isChapterLink } from "../chapter-link"
-import { applyLatest, holdLatest, relinkTitle, setStatus } from "../core/repositories/titles"
+import { relinkTitle, setStatus } from "../core/repositories/titles"
 
 const COVER_BACKFILL_BATCH = 20
 
@@ -1157,41 +1157,14 @@ export const libraryHandlers: HandlerMap = {
     },
 
     "library:numbers": async request => {
-        const patch: Record<string, unknown> = {}
+        const patch: Record<string, number | string | undefined> = {}
         const before = await db.manga.get(request.mangaId)
         const now = Date.now()
         const lowers = (next: number | null, current: number | undefined) =>
             current !== undefined && (next === null || next < current)
-        let cached: ChapterRecord[] | undefined
-        const chapterNumbered = async (wanted: number) =>
-            (cached ??= await db.chapters.where("mangaId").equals(request.mangaId).toArray()).find(
-                chapter => chapter.sortKey === wanted
-            )
-        const typedLatest = request.latestChapterNumber
-        if (typedLatest !== undefined && before && typedLatest !== (before.latestChapterNumber ?? null)) {
-            // A typed latest moves whole, its chapter with its number, and blanking it takes both. The mark keeps
-            // what the list showed, so the next check of the same list neither announces nor overwrites it.
-            const match = typedLatest === null ? undefined : await chapterNumbered(typedLatest)
-            const to = { id: match?.id, number: typedLatest ?? undefined }
-            if (typedLatest === null) {
-                patch["latestChapterNumber"] = undefined
-                patch["latestChapterId"] = undefined
-                if (lowers(null, before.latestChapterNumber)) patch["latestResetAt"] = now
-            } else {
-                Object.assign(
-                    patch,
-                    applyLatest(before.latestChapterNumber, { chapterId: to.id, number: typedLatest }, now, {
-                        isNew: false
-                    })
-                )
-            }
-            const knownHere = (cached ??= await db.chapters.where("mangaId").equals(request.mangaId).toArray()).some(
-                chapter => chapter.id === before.latestChapterId && chapter.sortKey === before.latestChapterNumber
-            )
-            patch["latestHighWater"] = holdLatest(before, to, { byHand: true, knownHere, now })
-        } else if (typedLatest !== undefined) {
-            patch["latestChapterNumber"] = typedLatest ?? undefined
-            if (lowers(typedLatest, before?.latestChapterNumber)) patch["latestResetAt"] = now
+        if (request.latestChapterNumber !== undefined) {
+            patch["latestChapterNumber"] = request.latestChapterNumber ?? undefined
+            if (lowers(request.latestChapterNumber, before?.latestChapterNumber)) patch["latestResetAt"] = now
         }
         if (request.lastReadChapterNumber !== undefined) {
             patch["lastReadChapterNumber"] = request.lastReadChapterNumber ?? undefined
@@ -1204,7 +1177,12 @@ export const libraryHandlers: HandlerMap = {
             // A number typed by hand moves the read chapter with it: left on the old row, opening the title
             // would keep resuming at the chapter the user just moved past.
             const wanted = request.lastReadChapterNumber
-            const match = wanted === null ? undefined : await chapterNumbered(wanted)
+            const match =
+                wanted === null
+                    ? undefined
+                    : (await db.chapters.where("mangaId").equals(request.mangaId).toArray()).find(
+                          chapter => chapter.sortKey === wanted
+                      )
             patch["lastReadChapterId"] = match?.id
         }
         // Advancing the read position (e.g. bulk "Mark caught up") must behave like actually

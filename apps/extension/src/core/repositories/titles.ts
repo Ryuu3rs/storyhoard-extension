@@ -1,5 +1,5 @@
 import type { ChapterRecord, MangaRecord, SourceLinkRecord } from "@amr/contracts"
-import type { LatestHighWater, LibraryManga } from "../../database"
+import type { LibraryManga } from "../../database"
 import { isNewerStamp, joinNotes, latestRuleSide } from "../../sync-merge"
 import {
     CAPTURE_KEEPS,
@@ -81,17 +81,10 @@ export function captureTitle(existing: LibraryManga | undefined, input: CaptureI
     const rises =
         existing.sourceId !== chapter.sourceId || stored === undefined || (numbered && chapter.sortKey >= stored)
     if (rises) {
-        const to = { id: chapter.id, number: numbered ? chapter.sortKey : undefined }
         setGroup(row, ["latestChapterId", "latestChapterNumber"], {
-            latestChapterId: to.id,
-            ...(to.number !== undefined ? { latestChapterNumber: to.number } : {})
+            latestChapterId: chapter.id,
+            ...(numbered ? { latestChapterNumber: chapter.sortKey } : {})
         })
-        // A visit is not a list: what the list showed stays the mark, so the update check still announces a new
-        // chapter first reached by visiting it, and does not announce the list's own latest after an older visit.
-        const moved = existing.latestChapterId !== to.id || existing.latestChapterNumber !== to.number
-        if (existing.sourceId === chapter.sourceId && moved) {
-            setValue(row, "latestHighWater", holdLatest(existing, to, { byHand: false }))
-        }
     }
 
     // A chapter page can leak a "<Series> Chapter N" title past the adapter: a clean stored name stays,
@@ -289,111 +282,6 @@ export function applyLatest(
         ...(lowers ? { latestResetAt: at } : {}),
         ...(isNew ? { latestChapterAt: at } : {})
     } as Partial<LibraryManga>
-}
-
-export type LatestAt = { id: string | undefined; number: number | undefined }
-
-// How long a high-water mark lasts: a drop that was a real correction must not hide genuinely new chapters for long.
-// The update check's own per-title high-water (handlers/updates-sources.ts) lapses after the same time.
-export const CHAPTER_HIGH_WATER_TTL_MS = 7 * 24 * 60 * 60 * 1000
-
-const presentOnly = (values: Record<string, unknown>) =>
-    Object.fromEntries(Object.entries(values).filter(([, value]) => value !== undefined))
-
-// The title's high-water mark, only while its latest is still where the mark left it and the mark is under a week old.
-// A mark dated in the future (a clock that ran ahead) counts as lapsed.
-export function highWaterOf(row: Partial<LibraryManga>, now = Date.now()): LatestHighWater | undefined {
-    const mark = row.latestHighWater
-    const age = mark ? now - mark.at : Number.NaN
-    if (!mark || !(age >= 0 && age < CHAPTER_HIGH_WATER_TTL_MS)) return undefined
-    return mark.heldId === row.latestChapterId && mark.heldNumber === row.latestChapterNumber ? mark : undefined
-}
-
-const pastHeld = (mark: LatestHighWater, number: number | undefined) =>
-    number !== undefined && mark.heldNumber !== undefined && number > mark.heldNumber
-
-// The latest moves to `to` by something other than a list. A mark in force keeps the chapter the list showed, unless
-// the latest moves past the chapter the mark held; otherwise the stored latest is what the list showed, when this
-// device stored that chapter itself (`knownHere`: a number pulled from another device is no mark). A title with no
-// latest yet has nothing to keep.
-export function holdLatest(
-    row: Partial<LibraryManga>,
-    to: LatestAt,
-    { byHand, knownHere = true, now = Date.now() }: { byHand: boolean; knownHere?: boolean; now?: number }
-): LatestHighWater | undefined {
-    const inForce = highWaterOf(row, now)
-    const kept = inForce && !pastHeld(inForce, to.number) ? inForce : undefined
-    const from: LatestAt = kept
-        ? { id: kept.id, number: kept.number }
-        : { id: row.latestChapterId, number: row.latestChapterNumber }
-    if (from.id === undefined && from.number === undefined) return undefined
-    if (!kept && !knownHere) return undefined
-    return presentOnly({
-        at: kept ? kept.at : now,
-        id: from.id,
-        number: from.number,
-        heldId: to.id,
-        heldNumber: to.number,
-        byHand: byHand ? true : undefined
-    }) as LatestHighWater
-}
-
-export type ListedLatest = { id: string; number: number | undefined }
-
-// What an update check does with the latest its list shows, given the latest the run started from (`previous`) and
-// the row as it is now: whether it writes it, and whether it is a new chapter. With no mark in force it decides as
-// before, except that a row already holding the listed chapter (put there since the run started) is left alone.
-// With a mark, a chapter is new only past what the list showed before (and past a number typed above that); a
-// latest typed or blanked by hand stays until the list shows another chapter, while one a visit or a lowering left
-// is written over as before.
-export function readListedLatest(
-    current: LibraryManga,
-    previous: LatestAt,
-    listed: ListedLatest
-): { write: boolean; news: boolean } {
-    const mark = highWaterOf(current)
-    if (!mark) {
-        if (current.latestChapterId === listed.id) return { write: false, news: false }
-        return {
-            write: listed.id !== previous.id,
-            news: listed.number === undefined || listed.number > (previous.number ?? -1)
-        }
-    }
-    // A list past the chapter a list's mark held is judged against the stored latest: the chapters it brings are new,
-    // only the chapter the mark names is not.
-    const known = mark.byHand
-        ? laterOf(mark.number, current.latestChapterNumber)
-        : pastHeld(mark, listed.number)
-          ? current.latestChapterNumber
-          : mark.number
-    const news = listed.id !== mark.id && (listed.number === undefined || listed.number > (known ?? -1))
-    const moved = mark.byHand ? listed.id !== mark.id : listed.id !== previous.id
-    return { write: moved || news, news }
-}
-
-// The mark a list leaves when it writes its latest: a list that lowers the latest below the chapter known before
-// keeps that chapter as the mark, so the list coming back to it is not news. A list past the chapter a mark held,
-// or any other list write, retires it. A latest this device never stored itself (`highStoredHere` false: a number
-// pulled from another device) leaves no mark.
-export function markAfterList(
-    current: LibraryManga,
-    listed: ListedLatest,
-    { highStoredHere, now = Date.now() }: { highStoredHere: boolean; now?: number }
-): LatestHighWater | undefined {
-    const mark = highWaterOf(current, now)
-    if (mark && pastHeld(mark, listed.number)) return undefined
-    const high: LatestAt = mark
-        ? { id: mark.id, number: mark.number }
-        : { id: current.latestChapterId, number: current.latestChapterNumber }
-    if (!mark && !highStoredHere) return undefined
-    if (listed.number === undefined || high.number === undefined || listed.number >= high.number) return undefined
-    return presentOnly({
-        at: mark ? mark.at : now,
-        id: high.id,
-        number: high.number,
-        heldId: listed.id,
-        heldNumber: listed.number
-    }) as LatestHighWater
 }
 
 export type RelinkSite = {

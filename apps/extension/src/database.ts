@@ -13,10 +13,8 @@ import {
     captureTitle,
     foldFurtherRead,
     keepIdsWithTheirNumbers,
-    markAfterList,
     mergeRelinkedTitle,
     mergeTitleRows,
-    readListedLatest,
     recordRead
 } from "./core/repositories/titles"
 import { FIELD_GROUPS, RESET_STAMPS } from "./core/repositories/title-fields"
@@ -146,21 +144,6 @@ export type LibraryManga = MangaRecord & {
     // this id the account holds from before then does not take the title; the push re-adds it. Local to this
     // device like autoAddedAt.
     placedAt?: number
-    // The latest chapter the source's list showed when something else moved the latest away from it: a visit, a
-    // number typed or blanked by hand, or a list that lowered it. `heldId`/`heldNumber` are where the latest was
-    // left; the mark counts only while the latest is still there and for a week from `at`, so any other write, or
-    // the list moving past the held chapter, retires it. The update check reads it to tell a new chapter from one
-    // already known. Local to this device like autoAddedAt.
-    latestHighWater?: LatestHighWater
-}
-
-export type LatestHighWater = {
-    at: number
-    id?: string
-    number?: number
-    heldId?: string
-    heldNumber?: number
-    byHand?: true
 }
 
 export type HistoryEvent = {
@@ -2263,10 +2246,6 @@ export async function applyUpdateCheckResult(input: {
             }
         }
         const stored = input.profileListed ? await db.chapters.where("mangaId").equals(input.mangaId).toArray() : []
-        // Whether this device stored the chapter the title's latest names, before this list: one only pulled from
-        // another device leaves no high-water mark when the list lowers it.
-        const latestRow = current.latestChapterId ? await db.chapters.get(current.latestChapterId) : undefined
-        const latestStoredHere = latestRow !== undefined && latestRow.sortKey === current.latestChapterNumber
         await db.chapters.bulkPut(input.chapters)
         if (input.purgeStaleMangahub) {
             await input.purgeStaleMangahub(new Set(input.chapters.map(c => c.id)))
@@ -2280,34 +2259,25 @@ export async function applyUpdateCheckResult(input: {
             latest !== undefined &&
             previousNumber !== undefined &&
             latest.sortKey < previousNumber
-        const listed = latest && {
-            id: latest.id,
-            number: Number.isFinite(latest.sortKey) ? latest.sortKey : undefined
-        }
-        const read = listed && readListedLatest(current, { id: previousId, number: previousNumber }, listed)
-        if (latest && listed && read?.write && !stoppedShort) {
+        if (latest && latest.id !== previousId && !stoppedShort) {
             const baseline =
                 input.profileListed === true &&
                 (current.listBaselinePending === true || (previousNumber === undefined && previousId === undefined))
-            const isNew = !baseline && read.news
-            // A new chapter the reader already reached (visited and read before this check) is dated as new but not
-            // announced: there is nothing to tell them.
-            const readAlready =
-                listed.number !== undefined
-                    ? current.lastReadChapterNumber !== undefined && current.lastReadChapterNumber >= listed.number
-                    : current.lastReadChapterId === listed.id
-            advanced = isNew && !readAlready
+            advanced = !baseline && (!Number.isFinite(latest.sortKey) || latest.sortKey > (previousNumber ?? -1))
             // The source itself may now list a lower latest (a re-slug or a removed chapter), which sync may
             // then lower too. The new-chapter time is stamped only on a genuine advance, not on a re-slug, so
             // "recently updated" reflects real releases.
             const now = Date.now()
-            const mark = markAfterList(current, listed, { highStoredHere: latestStoredHere, now })
             await db.manga.update(input.mangaId, {
-                ...applyLatest(previousNumber, { chapterId: listed.id, number: listed.number }, now, { isNew }),
-                ...(mark || current.latestHighWater ? { latestHighWater: mark } : {}),
+                ...applyLatest(
+                    previousNumber,
+                    { chapterId: latest.id, number: Number.isFinite(latest.sortKey) ? latest.sortKey : undefined },
+                    now,
+                    { isNew: advanced }
+                ),
                 sourceUrl: latest.url,
                 updatedAt: now
-            } as Partial<LibraryManga>)
+            })
         }
         if (current.listBaselinePending && input.chapters.length > 0) {
             await db.manga.update(input.mangaId, {
@@ -3230,15 +3200,8 @@ export async function exportDatabase(): Promise<LibraryExportEnvelope> {
 }
 
 function withoutLocalOnlyFields<T>(row: T): T {
-    if (!row || typeof row !== "object" || !("autoAddedAt" in row || "placedAt" in row || "latestHighWater" in row)) {
-        return row
-    }
-    const {
-        autoAddedAt: _added,
-        placedAt: _placed,
-        latestHighWater: _mark,
-        ...rest
-    } = row as T & { autoAddedAt?: unknown; placedAt?: unknown; latestHighWater?: unknown }
+    if (!row || typeof row !== "object" || !("autoAddedAt" in row || "placedAt" in row)) return row
+    const { autoAddedAt: _added, placedAt: _placed, ...rest } = row as T & { autoAddedAt?: unknown; placedAt?: unknown }
     return rest as T
 }
 
@@ -3349,8 +3312,7 @@ const STRIPPABLE_MANGA_FIELDS = new Set([
     "listBaselinePending",
     "sourceRestoredAt",
     "autoAddedAt",
-    "placedAt",
-    "latestHighWater"
+    "placedAt"
 ])
 
 // sourceUrl is opened and fetched, so anything other than a web URL or the app's own amr:

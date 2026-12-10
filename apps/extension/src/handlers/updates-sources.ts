@@ -68,7 +68,6 @@ import { userSourcesReady } from "../background/user-sources-ready"
 import { UNLISTED_SOURCE_LABEL } from "../source-labels"
 import { listSourceLabels, listSourcePingTargets, onSourceDomain } from "../source-prefs"
 import { publishLive } from "../live"
-import { CHAPTER_HIGH_WATER_TTL_MS } from "../core/repositories/titles"
 import { notifyNewChapters } from "../notifications"
 import { selfUpdateAllowed } from "../self-update"
 
@@ -198,6 +197,7 @@ async function listRenderedChapters(item: LibraryManga, link: SourceLinkRecord) 
 // below it is not counted as new. It lapses after a week, so a drop that was a real correction does
 // not hide genuinely new chapters for long.
 const CHAPTER_HIGH_WATER_KEY = "chapterHighWater"
+const CHAPTER_HIGH_WATER_TTL_MS = 7 * 24 * 60 * 60 * 1000
 
 type ChapterHighWater = { marks: Record<string, { n: number; at: number }> }
 

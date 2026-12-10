@@ -875,9 +875,9 @@ describe("checkUpdates latestChapterNumber advance gate", () => {
         expect(publishLiveMock).toHaveBeenCalledWith(["chapters", "library"], [manga.id])
     })
 
-    // WEEB-76 follow-up, open on main too: after a list once showed a mis-numbered chapter 1000 and took it down, the
-    // update check's stored per-title high-water keeps 1000 as the previous number for a week, so 52 and 53 are not
-    // counted as new even after the title's own mark has retired at 51.
+    // WEEB-76, main's own behaviour: after a list once showed a mis-numbered chapter 1000 and took it down, the update
+    // check's stored per-title high-water keeps 1000 as the previous number for a week, so the real chapters after it
+    // are written but not counted as new.
     it.fails("counts the chapters after the first one past a bogus chapter the list took down", async () => {
         const { checkUpdates } = await import("./updates-sources")
         const id = "mangadex:manga:hw"
