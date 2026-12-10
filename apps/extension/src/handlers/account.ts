@@ -451,14 +451,15 @@ async function applyServerFields(raw: SyncItem, fields: readonly string[], sentF
             taken["lastReadChapterUrl"] = values.lastReadChapterUrl
         }
         // For the same chapter the server keeps an empty link rather than take this device's, which only a newer
-        // read replaces. This device keeps its link, and the shadow records it as sent, so it isn't sent again.
+        // read replaces. This device keeps its link, and the shadow records the link that was sent, so it isn't
+        // sent again; a link read since then still differs from it and goes next time.
         if (
             "lastReadChapterUrl" in taken &&
             taken["lastReadChapterUrl"] == null &&
-            local.lastReadChapterUrl !== undefined &&
-            values.lastReadChapterNumber === local.lastReadChapterNumber
+            sentFrom.lastReadChapterUrl != null &&
+            values.lastReadChapterNumber === sentFrom.lastReadChapterNumber
         ) {
-            taken["lastReadChapterUrl"] = local.lastReadChapterUrl
+            taken["lastReadChapterUrl"] = sentFrom.lastReadChapterUrl
         }
         // Only the fields taken here follow the server. The rest of the server row may hold another device's
         // edit made after this run's pull, which the next pull must still bring in, so it stays out of the shadow.

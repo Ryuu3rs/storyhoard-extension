@@ -204,6 +204,52 @@ describe("a push answer applied after a local edit made while the push was on th
         )
     })
 
+    it("sends a link read during the push for the same chapter after the account kept its empty link", async () => {
+        await linked()
+        await db.manga.put(manga({ id: ID, title: "In Flight", lastReadChapterNumber: 6, updatedAt: 1000 }))
+        await db.syncShadow.put(toSyncItem((await db.manga.get(ID))!))
+        await db.manga.update(ID, { lastReadChapterUrl: "https://a.test/6", updatedAt: 4000 })
+        const pushes: SyncItem[][] = []
+        routeFetch({
+            "GET /api/sync/status": () => json(statusBody),
+            "GET /api/sync/v2": emptyPull,
+            "POST /api/sync/v2": async init => {
+                const { items } = JSON.parse(init!.body as string) as { items: SyncItem[] }
+                pushes.push(items)
+                if (pushes.length > 1) return acceptAll(init)
+                // The same chapter read again here, from another link, while the push is on the network.
+                await db.manga.update(ID, { lastReadChapterUrl: "https://c.test/6", updatedAt: 6000 })
+                return json({
+                    accepted: [ID],
+                    rejected: [],
+                    invalid: [],
+                    adjusted: [
+                        {
+                            clientId: ID,
+                            fields: ["lastReadChapterUrl"],
+                            server: serverRow({
+                                lastReadChapterNumber: 6,
+                                lastReadChapterUrl: null,
+                                clientUpdatedAt: 4000
+                            })
+                        }
+                    ],
+                    serverTime: 5000
+                })
+            }
+        })
+
+        await runAccountSync()
+        expect(pushes[0]).toEqual([expect.objectContaining({ clientId: ID, lastReadChapterUrl: "https://a.test/6" })])
+        expect((await db.manga.get(ID))?.lastReadChapterUrl).toBe("https://c.test/6")
+        expect((await db.syncShadow.get(ID))?.lastReadChapterUrl).toBe("https://a.test/6")
+
+        await runAccountSync()
+        expect(pushes.slice(1).flat()).toContainEqual(
+            expect.objectContaining({ clientId: ID, lastReadChapterUrl: "https://c.test/6" })
+        )
+    })
+
     it("still follows the account for a held field nobody edited here during the push", async () => {
         await linked()
         await readToSixSinceLastSync()
