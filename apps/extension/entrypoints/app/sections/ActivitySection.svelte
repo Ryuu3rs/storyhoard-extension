@@ -34,6 +34,7 @@
 </script>
 
 <script lang="ts">
+    import { sources } from "../../../src/ui/stores/sources.svelte"
     import type { LibraryManga } from "../../../src/database"
     import { proxiedCoverUrl } from "../../../src/cover-crossorigin"
     import { effectiveReadingStatus, hasUpdates, neverRead, unreadChapterCount } from "../../../src/reading-status"
@@ -55,7 +56,6 @@
         fixProblemCount,
         checkForUpdates,
         openSourcesPage,
-        sourceName,
         coverHue,
         read,
         readChapter
@@ -73,11 +73,11 @@
         fixProblemCount: number
         checkForUpdates: (sourceId?: string) => Promise<void>
         openSourcesPage: (page: "sites" | "fix" | "relink") => void
-        sourceName: (sourceId: string) => string
         coverHue: (title: string) => number
         read: (manga: LibraryManga, event?: MouseEvent) => void
         readChapter: (chapterUrl: string) => Promise<void>
     } = $props()
+    const sourceName = sources.name
 
     // What the Activity shelf offers to pick up: titles being read that have chapters past the read one,
     // most recently read first. A title the reader is caught up on has nothing to continue.

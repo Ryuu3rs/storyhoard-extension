@@ -74,6 +74,7 @@
 </script>
 
 <script lang="ts">
+    import { sources } from "../../../src/ui/stores/sources.svelte"
     import { sendRuntimeMessage } from "../../../src/runtime"
     import { nav } from "../../../src/ui/stores/nav.svelte"
     import { settingsStore } from "../../../src/ui/stores/settings.svelte"
@@ -84,16 +85,15 @@
         genreBreakdown,
         communityProfile,
         communitySyncing,
-        syncNow,
-        sourceName
+        syncNow
     }: {
         statsVersion: number
         genreBreakdown: GenreEntry[]
         communityProfile: StatsCommunityProfile | null
         communitySyncing: boolean
         syncNow: () => Promise<void>
-        sourceName: (sourceId: string) => string
     } = $props()
+    const sourceName = sources.name
 
     const settings = $derived(settingsStore.value)
 

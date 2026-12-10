@@ -16,7 +16,7 @@
     import { account } from "../../src/ui/stores/account.svelte"
     import { onDestroy, onMount, tick, untrack } from "svelte"
     import { sendRuntimeMessage } from "../../src/runtime"
-    import { labelFromMap, MAX_SOURCE_NAME_LENGTH, type SourceLabelInfo } from "../../src/source-labels"
+    import { MAX_SOURCE_NAME_LENGTH, type SourceLabelInfo } from "../../src/source-labels"
     import { runSettled } from "../../src/bulk"
     import { allSitesPermission, patternCoversUrl, sourceOrigins } from "../../src/permissions"
     import {
@@ -126,6 +126,7 @@
     } from "../../src/sidebar-pref"
     import { nav, sections, type Section } from "../../src/ui/stores/nav.svelte"
     import { settingsStore } from "../../src/ui/stores/settings.svelte"
+    import { sources, type AddedSource } from "../../src/ui/stores/sources.svelte"
     import { copyText } from "../../src/ui/copy-text"
     import { keepFocusIn } from "../../src/focus-trap"
     import { uniqueBy } from "../../src/unique"
@@ -195,41 +196,27 @@
     let updateIntervalSavedTimer: ReturnType<typeof setTimeout> | undefined
     let noGapSelection = $state(false)
 
-    // The user's own source order and names. A source is only ever shown by this label.
-    let sourceInfos = $state<SourceLabelInfo[]>([])
-    const sourceLabelMap = $derived(new Map(sourceInfos.map(i => [i.id, i.label])))
-    const sourceOfficialIds = $derived(new Set(sourceInfos.filter(i => i.official).map(i => i.id)))
-    const orderedSourceInfos = $derived(sourceInfos.filter(i => i.used))
     let renamingSourceId = $state<string | null>(null)
     let renameDraft = $state("")
     let sourceOrderNote = $state("")
-    function sourceName(sourceId: string): string {
-        return labelFromMap(sourceLabelMap, sourceId)
-    }
-    async function loadSourceLabels() {
-        try {
-            sourceInfos = await sendRuntimeMessage<SourceLabelInfo[]>({ type: "source:labels" })
-        } catch {
-            // labels are cosmetic; keep the last known set
-        }
-    }
+    const sourceName = sources.name
     async function moveSourceTo(id: string, to: number) {
         try {
-            sourceInfos = await sendRuntimeMessage<SourceLabelInfo[]>({ type: "source:move", id, to })
-            const moved = sourceInfos.find(i => i.id === id)
+            sources.infos = await sendRuntimeMessage<SourceLabelInfo[]>({ type: "source:move", id, to })
+            const moved = sources.infos.find(i => i.id === id)
             sourceOrderNote = `${moved?.label ?? "Source"} is now number ${moved?.position ?? ""} in your order.`
         } catch (cause) {
             sourceOrderNote = describeError(cause, "Could not change the order.")
         }
     }
     async function moveSourceBy(info: SourceLabelInfo, delta: -1 | 1) {
-        const list = orderedSourceInfos
+        const list = sources.ordered
         const neighbour = list[list.findIndex(i => i.id === info.id) + delta]
         if (neighbour) await moveSourceTo(info.id, neighbour.position)
     }
     let draggingSourceId = $state<string | null>(null)
     let dropSourceId = $state<string | null>(null)
-    const draggingSourceIndex = $derived(orderedSourceInfos.findIndex(i => i.id === draggingSourceId))
+    const draggingSourceIndex = $derived(sources.ordered.findIndex(i => i.id === draggingSourceId))
     function endSourceDrag() {
         draggingSourceId = null
         dropSourceId = null
@@ -259,7 +246,7 @@
     }
     async function saveSourceName(info: SourceLabelInfo, name: string | null) {
         try {
-            sourceInfos = await sendRuntimeMessage<SourceLabelInfo[]>({ type: "source:rename", id: info.id, name })
+            sources.infos = await sendRuntimeMessage<SourceLabelInfo[]>({ type: "source:rename", id: info.id, name })
             renamingSourceId = null
             sourceOrderNote = name === null || name.trim() === "" ? "Name cleared." : "Name saved."
         } catch (cause) {
@@ -267,9 +254,6 @@
         }
     }
 
-    // Sites added from a reader page via the toolbar popup's "Add this site".
-    type AddedSource = { id: string; name: string; domains: string[] }
-    let addedSources = $state<AddedSource[]>([])
     let removingSourceId = $state<string | null>(null)
     // "Find my titles here": look for the rest of the library on one site, then add the titles the user picks.
     type FoundTitle = { mangaId: string; title: string; sourceMangaId: string; url: string; noSiteYet: boolean }
@@ -409,7 +393,7 @@
                 sourceId: panel.sourceId,
                 picks
             })
-            await loadSourceLabels()
+            await sources.loadLabels()
             if (!isCurrentRun(token, panel.sourceId)) return
             const addedIds = new Set(picks.map(p => p.mangaId))
             findPanel = {
@@ -447,20 +431,6 @@
             : `The site wouldn't show its page for ${failed} titles, so they were skipped.`
     }
 
-    async function loadSourcesList() {
-        try {
-            sourcesList = await sendRuntimeMessage<typeof sourcesList>({ type: "sources:list" })
-        } catch {
-            // keep the last known list
-        }
-    }
-    async function loadAddedSources() {
-        try {
-            addedSources = await sendRuntimeMessage<AddedSource[]>({ type: "source:list" })
-        } catch {
-            addedSources = []
-        }
-    }
     async function removeAddedSource(source: AddedSource) {
         if (!confirm(`Remove ${sourceName(source.id)}? Titles you already track from it stay in your library.`)) return
         removingSourceId = source.id
@@ -468,8 +438,8 @@
             await sendRuntimeMessage({ type: "source:remove", id: source.id })
         } finally {
             removingSourceId = null
-            await loadAddedSources()
-            await loadSourceLabels()
+            await sources.loadAdded()
+            await sources.loadLabels()
         }
     }
 
@@ -1255,18 +1225,7 @@
             updateLogCopyState = "idle"
         }, 1500)
     }
-    let sourcesList = $state<
-        Array<{
-            id: string
-            label: string
-            position: number
-            official: boolean
-            domains: string[]
-            capabilities: string[]
-            canSearch: boolean
-            homepage?: string
-        }>
-    >([])
+
     // Sources excluded from aggregate search (Home search + mirror finder). Mirrors
     // settings.searchDisabledSourceIds and is updated optimistically on toggle.
     let searchDisabledSourceIds = $state<string[]>([])
@@ -1467,7 +1426,7 @@
         reconcileIds = reconcileIds.filter(rid => rid !== mangaId)
         sourcesRefresh += 1
         void sendRuntimeMessage({ type: "library:covers:backfill", mangaId }).catch(() => {})
-        await loadSourceLabels()
+        await sources.loadLabels()
         void loadUnresolved()
     }
 
@@ -1711,10 +1670,10 @@
         officialSites = await getCachedOfficialSites()
     })
     const readingHosts = $derived.by(() => {
-        const searchable = new Set(sourcesList.filter(s => s.canSearch).map(s => s.id))
+        const searchable = new Set(sources.list.filter(s => s.canSearch).map(s => s.id))
         return siteSearchHosts(
             library.filter(entry => !hasNoSite(entry)).map(entry => entry.mangaUrl ?? entry.sourceUrl),
-            orderedSourceInfos.filter(info => !searchable.has(info.id)).flatMap(info => info.domains.slice(0, 1)),
+            sources.ordered.filter(info => !searchable.has(info.id)).flatMap(info => info.domains.slice(0, 1)),
             officialSites
         )
     })
@@ -1766,8 +1725,8 @@
     let unsubscribeLive: (() => void) | undefined
 
     onMount(async () => {
-        void loadAddedSources()
-        void loadSourceLabels()
+        void sources.loadAdded()
+        void sources.loadLabels()
         // A hidden tab skips live refreshes. When a dashboard tab that's already open regains focus (e.g. the
         // reader's "back to dashboard" refocuses it rather than opening a fresh one), it picks up the reading
         // session's changes with one cheap indexed re-query, without re-triggering the cover backfill cascade.
@@ -1835,7 +1794,7 @@
         await account.loadSync()
         await account.loadAniList()
         await account.loadAccount()
-        await loadSourcesList()
+        await sources.loadList()
         try {
             const stored = (await browser.storage.local.get("updateProgress"))["updateProgress"] as
                 | typeof updateProgress
@@ -2137,9 +2096,9 @@
         updateIntervalSelection = nextSettings.updateIntervalMinutes
         noGapSelection = nextSettings.noGapContinuous
         autoPauseDays = nextSettings.autoPauseDays ?? 0
-        void loadSourceLabels()
-        void loadSourcesList()
-        void loadAddedSources()
+        void sources.loadLabels()
+        void sources.loadList()
+        void sources.loadAdded()
         searchDisabledSourceIds = nextSettings.searchDisabledSourceIds ?? []
         statsVersion += 1
         void sendRuntimeMessage<typeof updateStatus>({ type: "updates:get" }).then(result => {
@@ -4256,7 +4215,7 @@
     }
 
     // Search results grouped by source, with display name + homepage from the registry.
-    const sourceMeta = $derived(new Map(sourcesList.map(s => [s.id, s])))
+    const sourceMeta = $derived(new Map(sources.list.map(s => [s.id, s])))
     const searchBySource = $derived.by(() => {
         const groups = new Map<string, SearchResult[]>()
         for (const r of searchResults) {
@@ -4285,7 +4244,7 @@
     }
 
     const searchDisabledSet = $derived(new Set(searchDisabledSourceIds))
-    const searchCapableSources = $derived(sourcesList.filter(s => s.canSearch))
+    const searchCapableSources = $derived(sources.list.filter(s => s.canSearch))
     const searchEnabledCount = $derived(searchCapableSources.filter(s => !searchDisabledSet.has(s.id)).length)
 
     async function toggleSourceSearch(src: { id: string }) {
@@ -4309,7 +4268,7 @@
 
     // Display-only ordering for the Sources page - registration order in
     // packages/sources/src/index.ts stays untouched for anything that depends on it.
-    const sourcesListOrdered = $derived([...sourcesList].sort((a, b) => a.position - b.position))
+    const sourcesListOrdered = $derived([...sources.list].sort((a, b) => a.position - b.position))
 
     type SourcePing = "live" | "gated" | "dead" | "moved" | "unknown"
     let pingState = $state<Map<string, SourcePing>>(new Map())
@@ -4335,15 +4294,15 @@
     }
 
     $effect(() => {
-        if (nav.section === "Sources" && !pingedOnce && (sourcesList.length > 0 || orderedSourceInfos.length > 0))
+        if (nav.section === "Sources" && !pingedOnce && (sources.list.length > 0 || sources.ordered.length > 0))
             untrack(() => void pingSources())
     })
 
     let sourceMenuId = $state<string | null>(null)
     let showAddSiteHelp = $state(false)
-    const sourceMetaById = $derived(new Map(sourcesList.map(s => [s.id, s])))
+    const sourceMetaById = $derived(new Map(sources.list.map(s => [s.id, s])))
     const unusedSources = $derived.by(() => {
-        const used = new Set(orderedSourceInfos.map(i => i.id))
+        const used = new Set(sources.ordered.map(i => i.id))
         return sourcesListOrdered.filter(s => !used.has(s.id))
     })
     const relinkBySource = $derived(new Map(Object.entries(updateStatus?.needsRelink ?? {})))
@@ -4363,7 +4322,7 @@
             : ""
     )
     const unreachableSourceLabels = $derived(
-        orderedSourceInfos.filter(i => pingState.get(i.id) === "dead").map(i => i.label)
+        sources.ordered.filter(i => pingState.get(i.id) === "dead").map(i => i.label)
     )
     const UPDATE_INTERVAL_WORDS: Record<number, string> = {
         5: "every 5 min",
@@ -6561,20 +6520,13 @@
                     {fixProblemCount}
                     {checkForUpdates}
                     {openSourcesPage}
-                    {sourceName}
                     {coverHue}
                     {read}
                     {readChapter} />
             {/if}
         {:else if nav.section === "Stats"}
             {#if StatsSection}
-                <StatsSection
-                    {statsVersion}
-                    {genreBreakdown}
-                    {communityProfile}
-                    {communitySyncing}
-                    {syncNow}
-                    {sourceName} />
+                <StatsSection {statsVersion} {genreBreakdown} {communityProfile} {communitySyncing} {syncNow} />
             {/if}
         {:else if nav.section === "Sources"}
             <div class="settings-shell sources-shell">
@@ -6714,7 +6666,7 @@
                             <div class="page-head sources-head">
                                 <div>
                                     <p class="shelf-label" style="margin-bottom:0">
-                                        Your sources ({orderedSourceInfos.length})
+                                        Your sources ({sources.ordered.length})
                                     </p>
                                     <p class="muted sources-sub">
                                         Drag to set your order. Number 1 opens first when a title is on several.
@@ -6855,15 +6807,15 @@
                                     {#if panel.note}<p class="notice" role="status">{panel.note}</p>{/if}
                                 </section>
                             {/if}
-                            {#if orderedSourceInfos.length === 0}
+                            {#if sources.ordered.length === 0}
                                 <p class="muted">
                                     No sources yet. They appear here once you track a title or add a site.
                                 </p>
                             {:else}
                                 <ol class="source-list">
-                                    {#each orderedSourceInfos as info, index (info.id)}
+                                    {#each sources.ordered as info, index (info.id)}
                                         {@const meta = sourceMetaById.get(info.id)}
-                                        {@const added = addedSources.find(a => a.id === info.id)}
+                                        {@const added = sources.added.find(a => a.id === info.id)}
                                         {@const site = meta ?? added}
                                         {@const ping = pingState.get(info.id)}
                                         {@const count = sourceTitleCounts.get(info.id) ?? 0}
@@ -6938,7 +6890,7 @@
                                                         {#if added}<span class="where-badge where-badge-library"
                                                                 >Added</span
                                                             >{/if}
-                                                        {#if index === 0 && orderedSourceInfos.length > 1}
+                                                        {#if index === 0 && sources.ordered.length > 1}
                                                             <span class="source-tag">Opens first</span>
                                                         {/if}
                                                         {#if relink > 0}<span class="source-tag source-tag-warn"
@@ -7045,7 +6997,7 @@
                                                         <button
                                                             type="button"
                                                             role="menuitem"
-                                                            disabled={index === orderedSourceInfos.length - 1}
+                                                            disabled={index === sources.ordered.length - 1}
                                                             onclick={() => {
                                                                 sourceMenuId = null
                                                                 void moveSourceBy(info, 1)
@@ -7148,7 +7100,6 @@
                     {startSignIn}
                     {openAccount}
                     {pullSync}
-                    {sourceName}
                     {openSourcesPage}
                     {backupsVersion}
                     bind:importWorking
@@ -7242,7 +7193,7 @@
                         <p class="detail-meta">
                             {noSite
                                 ? "No site yet"
-                                : sourceName(detailManga.sourceId)}{#if sourceOfficialIds.has(detailManga.sourceId)}
+                                : sourceName(detailManga.sourceId)}{#if sources.officialIds.has(detailManga.sourceId)}
                                 <span class="where-badge">Official</span>{/if} · {detailManga.status}
                             {#if detailManga.authors && detailManga.authors.length > 0}
                                 <br />by {detailManga.authors.join(", ")}

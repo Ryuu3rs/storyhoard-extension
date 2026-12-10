@@ -123,6 +123,7 @@
 </script>
 
 <script lang="ts">
+    import { sources } from "../../../src/ui/stores/sources.svelte"
     import { tick, untrack } from "svelte"
     import type { LibraryManga } from "../../../src/database"
     import type { AppSettings } from "../../../src/settings"
@@ -150,7 +151,6 @@
         startSignIn,
         openAccount,
         pullSync,
-        sourceName,
         openSourcesPage,
         backupsVersion,
         importWorking = $bindable(),
@@ -166,13 +166,13 @@
         startSignIn: () => void
         openAccount: () => void
         pullSync: () => Promise<void>
-        sourceName: (sourceId: string) => string
         openSourcesPage: (page: "sites" | "fix" | "relink") => void
         backupsVersion: number
         importWorking: boolean
         reconcileIds: string[]
         libScanIds: string[]
     } = $props()
+    const sourceName = sources.name
 
     const settings = $derived(settingsStore.value)
     async function updateSetting(patch: Partial<AppSettings>) {
