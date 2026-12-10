@@ -3,7 +3,6 @@ import {
     bookmarkedPagesForChapter,
     db,
     getDownload,
-    getLogs,
     listBookmarks,
     listDownloads,
     removeBookmark,
@@ -11,6 +10,7 @@ import {
     saveDownload,
     toggleBookmark
 } from "../../database"
+import { getLogs } from "../../core/repositories/logs"
 import { getAnalyticsSummary, recordAnalyticsEvent } from "../../core/repositories/analytics"
 import { resolveChapterUrl } from "../sources/sources"
 import { getAniListConfig } from "../anilist/anilist"

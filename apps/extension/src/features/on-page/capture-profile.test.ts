@@ -17,6 +17,8 @@ const mocks = vi.hoisted(() => ({
 
 vi.mock("../../core/repositories/analytics", () => ({ recordAnalyticsEvent: mocks.recordAnalyticsEvent }))
 
+vi.mock("../../core/repositories/logs", () => ({ recordLog: vi.fn(async () => {}) }))
+
 vi.mock("../../database", () => ({
     db: { manga: { get: mocks.mangaGet } },
     saveResolvedChapter: mocks.saveResolvedChapter,
@@ -29,8 +31,7 @@ vi.mock("../../database", () => ({
     createBackup: vi.fn(),
     removeManga: vi.fn(),
     isSiteWideUrl: () => false,
-    EXTERNAL_CHAPTER_TITLE: "External chapter",
-    recordLog: vi.fn(async () => {})
+    EXTERNAL_CHAPTER_TITLE: "External chapter"
 }))
 vi.mock("../sources/sources", () => ({
     findSource: mocks.findSource,

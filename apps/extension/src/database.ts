@@ -4388,28 +4388,6 @@ export async function seedDatabase(seedEntries: readonly SampleEntry[]): Promise
     })
 }
 
-// Bounded diagnostic-log ring buffer. Appends then count-trims to the newest LOG_MAX
-// entries (by insertion id) - same append-then-prune shape as recordAnalyticsEvent but
-// count- rather than age-bounded. Backs the user-exportable log (log:export).
-export const LOG_MAX = 1000
-
-export async function recordLog(entry: Omit<LogEntry, "id">): Promise<void> {
-    await db.logs.add(entry)
-    const count = await db.logs.count()
-    if (count > LOG_MAX) {
-        const excess = await db.logs
-            .orderBy("id")
-            .limit(count - LOG_MAX)
-            .primaryKeys()
-        if (excess.length > 0) await db.logs.bulkDelete(excess)
-    }
-}
-
-// All log entries, newest-first, for the export.
-export async function getLogs(): Promise<LogEntry[]> {
-    return (await db.logs.orderBy("id").toArray()).reverse()
-}
-
 export async function toggleBookmark(data: Omit<PageBookmark, "id" | "addedAt">): Promise<boolean> {
     const id = `${data.chapterId}:${data.pageIndex}`
     // One transaction so the get-then-put/delete is atomic: two concurrent toggles (two reader

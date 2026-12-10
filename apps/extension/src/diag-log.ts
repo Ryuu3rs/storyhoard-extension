@@ -3,7 +3,8 @@
 // `logs` ring buffer (recordLog) that backs the user-exportable diagnostic log. Call
 // from background contexts (they have db access); it never throws or blocks the caller.
 
-import { recordLog, type LogEntry } from "./database"
+import { type LogEntry } from "./database"
+import { recordLog } from "./core/repositories/logs"
 
 type Level = LogEntry["level"]
 
