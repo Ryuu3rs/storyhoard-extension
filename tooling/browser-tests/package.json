@@ -4,9 +4,11 @@
     "private": true,
     "type": "module",
     "scripts": {
-        "test": "npm run test:manifest && npm run test:permission-diff",
+        "test": "npm run test:manifest && npm run test:permission-diff && npm run test:bundle-budget",
         "test:manifest": "node --test ./src/manifest-policy.test.js",
         "test:permission-diff": "node --test ./src/permission-diff.test.js",
+        "test:bundle-budget": "node --test ./perf/bundle-budget.test.js",
+        "check:bundle-budget": "node ./perf/bundle-budget.js",
         "check:amo-permissions": "node ./src/amo-permission-diff.js",
         "test:chromium": "npm test --prefix ./runner -- --config playwright.config.js",
         "test:firefox": "npm run test:firefox --prefix ./runner"
