@@ -1,7 +1,7 @@
 <script lang="ts">
     import type { LibraryManga } from "../../src/database"
     import { sendRuntimeMessage } from "../../src/runtime"
-    import { buildLabelMapFromInfos, labelFromMap, type SourceLabelInfo } from "../../src/source-labels"
+    import { buildLabelMapFromInfos, labelFromMap, type SourceLabelInfo } from "../../src/core/source-labels"
     import { runSettled } from "../../src/bulk"
     import { openExternal } from "../../src/open-external"
     import { untrack, onMount } from "svelte"

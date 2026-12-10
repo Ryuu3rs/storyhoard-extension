@@ -28,10 +28,11 @@
         "sign:firefox": "web-ext sign --channel=listed --source-dir=apps/extension/.output/firefox-mv3 --artifacts-dir=apps/extension/.output",
         "typecheck": "npm run typecheck --workspaces --if-present",
         "lint": "eslint .",
+        "lint:boundaries": "node scripts/arch/boundary-baseline.mjs",
         "test": "npm run test --workspaces --if-present",
         "test:coverage": "vitest run --config=vitest.coverage.config.ts --coverage.enabled=true --coverage.provider=v8 --coverage.reporter=text --coverage.reporter=json-summary --coverage.reporter=lcov --passWithNoTests",
         "check:amo-permissions": "npm run check:amo-permissions --workspace @amr/browser-tests",
-        "check": "npm run format:check && npm run lint && npm run typecheck && npm run build && npm run build:firefox && npm run test",
+        "check": "npm run format:check && npm run lint && npm run lint:boundaries && npm run typecheck && npm run build && npm run build:firefox && npm run test",
         "sweep:tracking": "node scripts/tracking-sweep/run.mjs",
         "prepare": "husky"
     },

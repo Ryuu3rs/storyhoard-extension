@@ -2,12 +2,12 @@ import { readingProgressSchema, sourceLinkRecordSchema } from "@amr/contracts"
 import type { ChapterRecord, MangaRecord, ReadingProgress, SourceLinkRecord } from "@amr/contracts"
 import { normalizeTitle } from "@amr/normalize"
 import { seriesNameFromSlug } from "@amr/source-engine"
-import { OPAQUE_ID_MIN, isNumberedChapter } from "@amr/source-sdk"
+import { OPAQUE_ID_MIN, isNumberedChapter, sanitizePageText } from "@amr/source-sdk"
 import Dexie, { type EntityTable, type Table } from "dexie"
 import { z } from "zod"
-import { isPublicCoverUrl } from "./background/covers"
+import { isPublicCoverUrl } from "./core/cover-url"
 import { isChapterLink } from "./chapter-link"
-import { chapterNumberInPath } from "./chapter-number-in-address"
+import { chapterNumberInPath, matchReadChapterId } from "./core/chapter-number"
 import {
     applyLatest,
     captureTitle,
@@ -18,12 +18,10 @@ import {
     recordRead
 } from "./core/repositories/titles"
 import { FIELD_GROUPS, RESET_STAMPS } from "./core/repositories/title-fields"
-import { holdPromotion } from "./promotion-lock"
-import { sanitizePageText } from "./page-text"
-import { matchReadChapterId } from "./reconcile-match"
-import { isDistinctiveName } from "./search-view"
-import { isStillSample } from "./sample-rows"
-import { sanitizeSourceName, type SourcePref } from "./source-labels"
+import { holdPromotion } from "./core/promotion-lock"
+import { isDistinctiveName } from "./core/name-key"
+import { isStillSample } from "./core/sample-rows"
+import { sanitizeSourceName, type SourcePref } from "./core/source-labels"
 import { laterCopyValues, type SyncValues } from "./sync-merge"
 import {
     envelopeStructureSchema,

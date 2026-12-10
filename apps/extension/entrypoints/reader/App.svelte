@@ -3,7 +3,7 @@
     import type { ResolvedChapter } from "@amr/source-sdk"
     import { onDestroy, onMount } from "svelte"
     import { sendRuntimeMessage } from "../../src/runtime"
-    import { buildLabelMapFromInfos, labelFromMap, type SourceLabelInfo } from "../../src/source-labels"
+    import { buildLabelMapFromInfos, labelFromMap, type SourceLabelInfo } from "../../src/core/source-labels"
     import { AMR_KOFI_URL, AMR_SUPPORT_LABEL, supportPlatform } from "../../src/support"
     import { subscribeLive } from "../../src/live"
     import { createProgressReporter } from "../../src/throttle"

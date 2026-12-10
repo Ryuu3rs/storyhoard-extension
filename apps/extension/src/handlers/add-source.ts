@@ -57,7 +57,7 @@ import { isAddableUrl, validateProfileScope } from "../source-scope"
 import { findSource, identifyUnder } from "../sources"
 import type { UpdateMode } from "../update-mode"
 import { fromContentScript, fromExtensionPage, type HandlerMap } from "../background/handler-types"
-import type { SourceLabelInfo } from "../source-labels"
+import type { SourceLabelInfo } from "../core/source-labels"
 import { labelForSource, listSourceLabels, moveSource, setSourceName } from "../source-prefs"
 
 export type SourceDetectResult =

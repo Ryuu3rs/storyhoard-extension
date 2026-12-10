@@ -11,6 +11,10 @@ const wxtGlobals = {
     defineUnlistedScript: "readonly"
 }
 
+const CORE_IMPORT_MESSAGE = "src/core must not import feature or background code; move the shared piece into src/core."
+const PAGE_IMPORT_MESSAGE =
+    "Pages reach the database, background and handlers through runtime messages, not imports (ECO_EXTENSION_ARCHITECTURE.md 5.4)."
+
 export default tseslint.config(
     {
         ignores: [
@@ -112,6 +116,52 @@ export default tseslint.config(
                         "CallExpression[callee.object.object.name='db'][callee.property.name=/^(put|bulkPut|add|bulkAdd|update|delete|bulkDelete|modify|clear)$/]",
                     message:
                         "Handlers must not write Dexie directly; move the write into a named function in database.ts"
+                }
+            ]
+        }
+    },
+    {
+        // The extension's core (src/core) sits under every feature: features may import it, it
+        // never imports them. Keeping that one-way is what lets the core own data and its rules.
+        // See ECO_EXTENSION_ARCHITECTURE.md, section 5.4.
+        files: ["apps/extension/src/core/*.ts"],
+        rules: {
+            "no-restricted-imports": ["error", { patterns: [{ regex: "^\\.\\./", message: CORE_IMPORT_MESSAGE }] }]
+        }
+    },
+    {
+        files: ["apps/extension/src/core/*/*.ts"],
+        rules: {
+            "no-restricted-imports": [
+                "error",
+                { patterns: [{ regex: "^\\.\\./\\.\\./", message: CORE_IMPORT_MESSAGE }] }
+            ]
+        }
+    },
+    {
+        // The repositories wrap database.ts (the Dexie instance and row types) and sync-merge's stamp rules
+        // until M7 moves both into src/core; nothing else outside the core is open to them.
+        files: ["apps/extension/src/core/repositories/*.ts"],
+        rules: {
+            "no-restricted-imports": [
+                "error",
+                { patterns: [{ regex: "^\\.\\./\\.\\./(?!(database|sync-merge)$)", message: CORE_IMPORT_MESSAGE }] }
+            ]
+        }
+    },
+    {
+        // Pages sit above the background: they never import the database, background or handler code. Warn
+        // only while old imports remain; scripts/arch/boundary-baseline.mjs keeps the count from growing.
+        files: [
+            "apps/extension/entrypoints/app/**/*.{ts,svelte}",
+            "apps/extension/entrypoints/popup/**/*.{ts,svelte}",
+            "apps/extension/entrypoints/reader/**/*.{ts,svelte}"
+        ],
+        rules: {
+            "no-restricted-imports": [
+                "warn",
+                {
+                    patterns: [{ regex: "(^|/)src/(database|background|handlers)(/|$)", message: PAGE_IMPORT_MESSAGE }]
                 }
             ]
         }

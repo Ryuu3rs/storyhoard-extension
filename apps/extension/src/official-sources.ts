@@ -1,5 +1,5 @@
 import { z } from "zod"
-import { SITE_BASE } from "./account"
+import { SITE_BASE } from "./core/config"
 
 // Shared official/partner-site allowlist. A single source of truth consumed by the on-site panel
 // (overlay-only treatment), the library/search surfacing, and the best-version ranker. The baked

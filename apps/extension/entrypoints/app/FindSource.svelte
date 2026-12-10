@@ -2,7 +2,7 @@
     import type { LibraryManga } from "../../src/database"
     import type { ResolveResult } from "../../src/source-resolver"
     import { sendRuntimeMessage } from "../../src/runtime"
-    import { buildLabelMapFromInfos, labelFromMap, type SourceLabelInfo } from "../../src/source-labels"
+    import { buildLabelMapFromInfos, labelFromMap, type SourceLabelInfo } from "../../src/core/source-labels"
     import { onMount } from "svelte"
     import { openExternal } from "../../src/open-external"
     import { proxiedCoverUrl } from "../../src/cover-crossorigin"

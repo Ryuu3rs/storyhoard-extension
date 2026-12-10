@@ -3,7 +3,8 @@ import { fileURLToPath } from "node:url"
 import { normalizeTitle } from "@amr/normalize"
 import { describe, expect, it } from "vitest"
 import type { CatalogTitle } from "./catalog-search"
-import { indexLibrary, isDistinctiveName, matchNames, nameKey, ownedEntry, resultIsTitle } from "./search-view"
+import { isDistinctiveName, nameKey } from "./core/name-key"
+import { indexLibrary, matchNames, ownedEntry, resultIsTitle } from "./search-view"
 import { discoverItemAsTitle, withoutOwned, type WeebDiscoverItem, type WeebDiscoverRail } from "./weeb-discover"
 
 // nameKey, the library index and withoutOwned as they stood before the memo and the shared index.

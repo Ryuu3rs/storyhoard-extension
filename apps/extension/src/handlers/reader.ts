@@ -13,7 +13,7 @@ import {
     trackExternalChapter,
     updateManga
 } from "../database"
-import { chapterNumberInPath } from "../chapter-number-in-address"
+import { chapterNumberInPath } from "../core/chapter-number"
 import { diag } from "../diag-log"
 import { OPAQUE_ID_MIN, parseChapterLabel } from "@amr/source-sdk"
 import { workKeyOf } from "../work-identity"
@@ -43,7 +43,7 @@ import { getSettings } from "../settings"
 import { DETECTED_SOURCE_PREFIX, detectedPageFor } from "../detected-site"
 import { registrableDomain } from "../source-scope"
 import { sanitizePageText } from "../page-text"
-import { holdPromotion } from "../promotion-lock"
+import { holdPromotion } from "../core/promotion-lock"
 import {
     ensureChapterListRefreshed,
     MANGAHUB_INTERNAL_ID_MIN,

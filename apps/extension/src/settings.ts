@@ -1,4 +1,4 @@
-import { restartUsageWindow } from "./analytics-usage"
+import { restartUsageWindow } from "./core/usage-window"
 import {
     DEFAULT_UPDATE_INTERVAL_MINUTES,
     updateIntervalFromStored,

@@ -14,7 +14,7 @@ import {
     sortSourcePrefs,
     type SourceLabelInfo,
     type SourcePref
-} from "./source-labels"
+} from "./core/source-labels"
 
 type KnownSource = {
     id: string

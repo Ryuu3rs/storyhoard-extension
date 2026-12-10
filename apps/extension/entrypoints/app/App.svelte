@@ -1,7 +1,7 @@
 <script lang="ts">
     import type { ImportConflict, ImportResolution, LibraryManga } from "../../src/database"
     import { AMR_KOFI_URL } from "../../src/support"
-    import { isStillSample } from "../../src/sample-rows"
+    import { isStillSample } from "../../src/core/sample-rows"
     import { LabSampleRow } from "../../src/lab-ui"
     import { selfUpdateAllowed } from "../../src/self-update"
     import { firefoxUpdateWaiting } from "../../src/firefox-store-update"
@@ -16,11 +16,12 @@
         hasUpdates
     } from "../../src/reading-status"
     import type { AppSettings } from "../../src/settings"
-    import { SITE_BASE, type AccountProfile } from "../../src/account"
+    import { type AccountProfile } from "../../src/account"
+    import { SITE_BASE } from "../../src/core/config"
     import { IMPORT_FORMATS } from "../../src/import"
     import { onDestroy, onMount, tick, untrack } from "svelte"
     import { sendRuntimeMessage } from "../../src/runtime"
-    import { labelFromMap, MAX_SOURCE_NAME_LENGTH, type SourceLabelInfo } from "../../src/source-labels"
+    import { labelFromMap, MAX_SOURCE_NAME_LENGTH, type SourceLabelInfo } from "../../src/core/source-labels"
     import { runSettled } from "../../src/bulk"
     import { allSitesPermission, patternCoversUrl, sourceOrigins, syncOrigins } from "../../src/permissions"
     import {

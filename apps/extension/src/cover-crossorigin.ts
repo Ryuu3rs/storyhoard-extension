@@ -1,4 +1,4 @@
-import { SITE_BASE } from "./account"
+import { SITE_BASE } from "./core/config"
 
 // The cover hosts the extension itself names for catalog covers. The session rule in
 // background/cover-cookies.ts removes their cookies from the extension's own image loads; images from any
