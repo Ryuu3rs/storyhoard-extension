@@ -9,6 +9,7 @@ const statsSection = read("../entrypoints/app/sections/StatsSection.svelte")
 const settingsSection = read("../entrypoints/app/sections/SettingsSection.svelte")
 const dataSection = read("../entrypoints/app/sections/DataSection.svelte")
 const sourcesSection = read("../entrypoints/app/sections/SourcesSection.svelte")
+const discoverSection = read("../entrypoints/app/sections/DiscoverSection.svelte")
 
 describe("app live refresh wiring", () => {
     it("refreshes the library only while the tab is visible, plus once on every return to it", () => {
@@ -110,6 +111,47 @@ describe("app section loading", () => {
             /if \(!findOn\) return\s*const sourceId = findOn\s*onfindstarted\(\)\s*void findTitlesHere\(sourceId\)/
         )
         expect(sourcesSection).not.toContain('nav.section === "Sources"')
+    })
+
+    it("loads the Discover section before the first paint when it is the start page, else on first open", () => {
+        const main = read("../entrypoints/app/main.ts")
+        const loader = read("../entrypoints/app/discover-section.ts")
+        expect(app).not.toMatch(/^\s*import (?!type )[\w{}, ]+ from "\.\/sections\/DiscoverSection\.svelte"/m)
+        expect(main).not.toContain("DiscoverSection.svelte")
+        expect(loader.match(/import\("\.\/sections\/DiscoverSection\.svelte"\)/g)).toHaveLength(1)
+        expect(main).toMatch(/if \(section === "Discover"\) await loadDiscoverSection\(\)/)
+        expect(main).toMatch(/Promise\.all\(\[primeSidebarCollapsed\(\), startSection\]\)\.then\(\(\) =>\s*mount\(App/)
+        expect(app).toContain("let DiscoverSection = $state.raw(loadedDiscoverSection())")
+        expect(app).toMatch(
+            /if \(nav\.section === "Discover" && !DiscoverSection\) \{\s*void loadDiscoverSection\(\)\.then/
+        )
+        expect(app).toMatch(/\{#if nav\.section === "Discover"\}\s*\{#if DiscoverSection\}\s*<DiscoverSection\s/)
+    })
+
+    it("lets the Discover section own its searches and rails, and hands it requests from other pages", () => {
+        for (const type of [
+            "catalog:search",
+            "catalog:offer",
+            "catalog:site-chapters",
+            "search:other-names",
+            "manga:chapters",
+            "library:add",
+            "discover:weeb",
+            "community:trending"
+        ]) {
+            expect(app).not.toContain(`type: "${type}"`)
+            expect(discoverSection).toContain(`type: "${type}"`)
+        }
+        expect(app).not.toContain('name: "search-stream"')
+        expect(discoverSection).toContain('name: "search-stream"')
+        for (const request of ["{ search: q }", "{ find: title,", "{ similar: title }"]) {
+            expect(app).toContain(`discoverRequest = ${request}`)
+        }
+        expect(discoverSection).toMatch(
+            /onMount\(\(\) => \{\s*void loadSuggestions\(false\)\s*void suggestionsStore\.loadNextInSeries\(\)\s*void loadTrending\(\)\s*void loadWeebDiscover\(\)/
+        )
+        expect(discoverSection).toMatch(/const asked = request\s*if \(!asked\) return/)
+        expect(discoverSection).not.toContain('nav.section === "Discover"')
     })
 
     it("still stops a running find on page close after the Sources section is left", () => {
