@@ -4,7 +4,7 @@ import { fakeBrowser } from "wxt/testing"
 import { beforeEach, describe, expect, it, vi } from "vitest"
 import type { ChapterRecord } from "@amr/contracts"
 import type { HandlerContext } from "./background/handler-types"
-import { runtimeRequestSchema } from "./runtime"
+import { safeParseRuntimeRequest } from "./runtime"
 
 vi.stubGlobal("browser", fakeBrowser)
 
@@ -517,7 +517,7 @@ describe("make main and undo", () => {
 
 describe("message schemas", () => {
     it("accept the new messages and reject malformed ones", () => {
-        const parse = (v: unknown) => runtimeRequestSchema.safeParse(v).success
+        const parse = (v: unknown) => safeParseRuntimeRequest(v).success
         expect(parse({ type: "title:sources", mangaId: "m1" })).toBe(true)
         expect(parse({ type: "title:source-prefer", mangaId: "m1", sourceId: null })).toBe(true)
         expect(parse({ type: "title:source-prefer", mangaId: "", sourceId: "a" })).toBe(false)

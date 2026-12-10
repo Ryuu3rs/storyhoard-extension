@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest"
-import { runtimeRequestSchema } from "./runtime"
+import { safeParseRuntimeRequest } from "./runtime"
 import { defaultSettings, getSettings, updateSettings } from "./settings"
 
 function stubStorage(initial: Record<string, unknown> = {}) {
@@ -37,13 +37,13 @@ describe("autoFollowDetected", () => {
     })
 
     it("can be set through settings:update", () => {
-        const parsed = runtimeRequestSchema.safeParse({
+        const parsed = safeParseRuntimeRequest({
             type: "settings:update",
             settings: { autoFollowDetected: true }
         })
         expect(parsed.success).toBe(true)
         expect(
-            runtimeRequestSchema.safeParse({ type: "settings:update", settings: { autoFollowDetected: "yes" } }).success
+            safeParseRuntimeRequest({ type: "settings:update", settings: { autoFollowDetected: "yes" } }).success
         ).toBe(false)
     })
 })
@@ -87,7 +87,7 @@ describe("updateIntervalMinutes", () => {
     it("accepts every choice through settings:update and rejects anything else", () => {
         for (const minutes of [0, 5, 10, 15, 30, 60, 180, 360, 720, 1440]) {
             expect(
-                runtimeRequestSchema.safeParse({
+                safeParseRuntimeRequest({
                     type: "settings:update",
                     settings: { updateIntervalMinutes: minutes }
                 }).success
@@ -95,8 +95,7 @@ describe("updateIntervalMinutes", () => {
         }
         for (const bad of [1, 7, 45, 2880, -5, "5", null]) {
             expect(
-                runtimeRequestSchema.safeParse({ type: "settings:update", settings: { updateIntervalMinutes: bad } })
-                    .success
+                safeParseRuntimeRequest({ type: "settings:update", settings: { updateIntervalMinutes: bad } }).success
             ).toBe(false)
         }
     })

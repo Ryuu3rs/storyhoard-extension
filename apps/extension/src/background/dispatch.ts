@@ -21,8 +21,8 @@ import type { HandlerMap } from "./handler-types"
 // typing can't prove a spread of six Partial<HandlerMap> objects is jointly
 // exhaustive even when it genuinely is, so exhaustiveness (every message type has
 // exactly one handler, no gaps, no duplicates) is verified at runtime instead -
-// see dispatch.test.ts, which checks this against the live runtimeRequestSchema
-// discriminated union and each individual group's key count.
+// see dispatch.test.ts, which checks this against RUNTIME_REQUEST_TYPES and each
+// individual group's key count.
 export const handlers: HandlerMap = {
     ...libraryHandlers,
     ...updatesSourcesHandlers,

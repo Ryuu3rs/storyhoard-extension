@@ -1,12 +1,12 @@
 import { describe, expect, it } from "vitest"
-import { runtimeRequestSchema } from "../runtime"
+import { RUNTIME_REQUEST_TYPES } from "../runtime"
 import { MUTATION_SCOPES, READ_ONLY_TYPES } from "./mutation-scopes"
 
 // Mirrors dispatch.test.ts's exhaustiveness pattern: every RuntimeRequest type
 // must be classified as either mutating (MUTATION_SCOPES, with at least one
 // LiveScope) or read-only (READ_ONLY_TYPES) - no gaps, no type claimed by both.
 describe("mutation-scopes exhaustiveness", () => {
-    const allRequestTypes = runtimeRequestSchema.options.map(option => option.shape.type.value)
+    const allRequestTypes = RUNTIME_REQUEST_TYPES
 
     it("classifies every RuntimeRequest type as mutating or read-only", () => {
         const missing = allRequestTypes.filter(

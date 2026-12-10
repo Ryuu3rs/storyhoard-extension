@@ -3,504 +3,622 @@ import { validateUsername } from "@amr/normalize"
 import { isUpdateIntervalMinutes } from "./update-schedule"
 import { WORK_ID } from "./work-identity"
 
-export const runtimeRequestSchema = z.discriminatedUnion("type", [
-    z.object({ type: z.literal("library:list") }),
-    z.object({ type: z.literal("library:get"), mangaId: z.string().min(1) }),
-    z.object({ type: z.literal("library:remove"), mangaId: z.string().min(1) }),
-    z.object({ type: z.literal("library:clear") }),
-    z.object({ type: z.literal("library:clear-history") }),
-    z.object({ type: z.literal("library:rate"), mangaId: z.string().min(1), rating: z.number().int().min(0).max(5) }),
-    z.object({ type: z.literal("library:manual"), mangaId: z.string().min(1), manual: z.boolean() }),
-    z.object({ type: z.literal("library:hold"), mangaId: z.string().min(1), onHold: z.boolean() }),
-    z.object({
-        type: z.literal("library:status"),
-        mangaId: z.string().min(1),
-        status: z.union([z.enum(["paused", "dropped", "planning"]), z.null()])
-    }),
-    z.object({ type: z.literal("library:nsfw"), mangaId: z.string().min(1), nsfw: z.boolean() }),
-    z.object({
-        type: z.literal("library:categories"),
-        mangaId: z.string().min(1),
-        categories: z.array(z.string().trim().min(1)).max(20)
-    }),
-    z.object({
-        type: z.literal("library:numbers"),
-        mangaId: z.string().min(1),
-        latestChapterNumber: z.union([z.number().finite().nonnegative(), z.null()]).optional(),
-        lastReadChapterNumber: z.union([z.number().finite().nonnegative(), z.null()]).optional(),
-        lastReadChapterId: z.union([z.string(), z.null()]).optional()
-    }),
-    z.object({ type: z.literal("library:dismiss"), mangaId: z.string().min(1) }),
-    z.object({
-        type: z.literal("library:merge"),
-        primaryId: z.string().min(1),
-        loserIds: z.array(z.string().min(1)).min(1).max(50)
-    }),
-    z.object({ type: z.literal("library:cleanup:scan") }),
-    z.object({
-        type: z.literal("library:cleanup:apply"),
-        groups: z
-            .array(
-                z.object({
-                    canonicalId: z.string().min(1),
-                    sourceId: z.string().min(1),
-                    sourceMangaId: z.string().min(1),
-                    mangaUrl: z.string(),
-                    representativeChapterUrl: z.string(),
-                    losers: z
-                        .array(
-                            z.object({
-                                mangaId: z.string().min(1),
-                                matchedBy: z.enum(["adapter", "pathname", "scrape"])
-                            })
-                        )
-                        .max(200)
-                })
-            )
-            .min(1)
-            .max(100)
-    }),
-    z.object({ type: z.literal("library:relink"), mangaId: z.string().min(1), url: z.url() }),
-    z.object({ type: z.literal("library:link-url"), mangaId: z.string().min(1), mangaUrl: z.url() }),
-    z.object({
-        type: z.literal("library:switch"),
-        mangaId: z.string().min(1),
-        sourceId: z.string().min(1),
-        sourceMangaId: z.string().min(1),
-        mangaUrl: z.url(),
-        allowTabFallback: z.boolean().optional()
-    }),
-    z.object({
-        type: z.literal("library:add"),
-        sourceId: z.string().min(1),
-        sourceMangaId: z.string().min(1),
-        mangaUrl: z.url(),
-        title: z.string().trim().min(1),
-        coverUrl: z.url().optional()
-    }),
-    z
-        .object({
-            type: z.literal("library:quick-add"),
-            anilistId: z.number().int().positive().optional(),
-            workId: z.string().regex(WORK_ID).optional(),
+// One schema builder per request type. A worker wakes for every alarm and navigation, and building all
+// of them up front was work most wakes never use; each is built the first time its type arrives.
+const requestSchemas = {
+    "library:list": () => z.object({ type: z.literal("library:list") }),
+    "library:get": () => z.object({ type: z.literal("library:get"), mangaId: z.string().min(1) }),
+    "library:remove": () => z.object({ type: z.literal("library:remove"), mangaId: z.string().min(1) }),
+    "library:clear": () => z.object({ type: z.literal("library:clear") }),
+    "library:clear-history": () => z.object({ type: z.literal("library:clear-history") }),
+    "library:rate": () =>
+        z.object({
+            type: z.literal("library:rate"),
+            mangaId: z.string().min(1),
+            rating: z.number().int().min(0).max(5)
+        }),
+    "library:manual": () =>
+        z.object({ type: z.literal("library:manual"), mangaId: z.string().min(1), manual: z.boolean() }),
+    "library:hold": () =>
+        z.object({ type: z.literal("library:hold"), mangaId: z.string().min(1), onHold: z.boolean() }),
+    "library:status": () =>
+        z.object({
+            type: z.literal("library:status"),
+            mangaId: z.string().min(1),
+            status: z.union([z.enum(["paused", "dropped", "planning"]), z.null()])
+        }),
+    "library:nsfw": () => z.object({ type: z.literal("library:nsfw"), mangaId: z.string().min(1), nsfw: z.boolean() }),
+    "library:categories": () =>
+        z.object({
+            type: z.literal("library:categories"),
+            mangaId: z.string().min(1),
+            categories: z.array(z.string().trim().min(1)).max(20)
+        }),
+    "library:numbers": () =>
+        z.object({
+            type: z.literal("library:numbers"),
+            mangaId: z.string().min(1),
+            latestChapterNumber: z.union([z.number().finite().nonnegative(), z.null()]).optional(),
+            lastReadChapterNumber: z.union([z.number().finite().nonnegative(), z.null()]).optional(),
+            lastReadChapterId: z.union([z.string(), z.null()]).optional()
+        }),
+    "library:dismiss": () => z.object({ type: z.literal("library:dismiss"), mangaId: z.string().min(1) }),
+    "library:merge": () =>
+        z.object({
+            type: z.literal("library:merge"),
+            primaryId: z.string().min(1),
+            loserIds: z.array(z.string().min(1)).min(1).max(50)
+        }),
+    "library:cleanup:scan": () => z.object({ type: z.literal("library:cleanup:scan") }),
+    "library:cleanup:apply": () =>
+        z.object({
+            type: z.literal("library:cleanup:apply"),
+            groups: z
+                .array(
+                    z.object({
+                        canonicalId: z.string().min(1),
+                        sourceId: z.string().min(1),
+                        sourceMangaId: z.string().min(1),
+                        mangaUrl: z.string(),
+                        representativeChapterUrl: z.string(),
+                        losers: z
+                            .array(
+                                z.object({
+                                    mangaId: z.string().min(1),
+                                    matchedBy: z.enum(["adapter", "pathname", "scrape"])
+                                })
+                            )
+                            .max(200)
+                    })
+                )
+                .min(1)
+                .max(100)
+        }),
+    "library:relink": () => z.object({ type: z.literal("library:relink"), mangaId: z.string().min(1), url: z.url() }),
+    "library:link-url": () =>
+        z.object({ type: z.literal("library:link-url"), mangaId: z.string().min(1), mangaUrl: z.url() }),
+    "library:switch": () =>
+        z.object({
+            type: z.literal("library:switch"),
+            mangaId: z.string().min(1),
+            sourceId: z.string().min(1),
+            sourceMangaId: z.string().min(1),
+            mangaUrl: z.url(),
+            allowTabFallback: z.boolean().optional()
+        }),
+    "library:add": () =>
+        z.object({
+            type: z.literal("library:add"),
+            sourceId: z.string().min(1),
+            sourceMangaId: z.string().min(1),
+            mangaUrl: z.url(),
             title: z.string().trim().min(1),
-            coverUrl: z.string().optional(),
-            genres: z.array(z.string()).optional(),
-            altTitles: z.array(z.string().trim().min(1).max(300)).max(8).optional(),
-            mediaType: z.enum(["manga", "manhwa", "manhua", "webtoon", "novel", "book"]).optional(),
-            mode: z.enum(["read", "planning"])
-        })
-        .refine(r => r.anilistId !== undefined || r.workId !== undefined, "needs an AniList id or a Work id"),
-    z.object({ type: z.literal("library:covers:backfill"), mangaId: z.string().optional() }),
-    z.object({ type: z.literal("library:metadata:backfill") }),
-    z.object({ type: z.literal("stats:get") }),
-    z.object({ type: z.literal("history:list") }),
-    z.object({ type: z.literal("chapter:adjacent"), mangaId: z.string().min(1) }),
-    z.object({ type: z.literal("chapter:resume"), mangaId: z.string().min(1) }),
-    z.object({ type: z.literal("library:note"), mangaId: z.string().min(1), note: z.string() }),
-    z.object({
-        type: z.literal("library:reading-prefs"),
-        mangaId: z.string().min(1),
-        readingDirection: z.union([z.enum(["ltr", "rtl", "vertical"]), z.null()]).optional(),
-        pageFit: z.union([z.enum(["width", "height", "contain", "original", "actual"]), z.null()]).optional(),
-        pageWidthPct: z.union([z.number().int().min(30).max(100), z.null()]).optional(),
-        noGapContinuous: z.union([z.boolean(), z.null()]).optional(),
-        continuousScroll: z.union([z.boolean(), z.null()]).optional(),
-        readerTheme: z.union([z.enum(["auto", "light", "dark"]), z.null()]).optional()
-    }),
-    z.object({ type: z.literal("activity:get"), days: z.number().int().positive().optional() }),
-    z.object({ type: z.literal("data:export") }),
-    z.object({ type: z.literal("data:import:preview"), envelope: z.unknown() }),
-    z.object({
-        type: z.literal("data:import"),
-        envelope: z.unknown(),
-        resolutions: z.record(z.string(), z.enum(["overwrite", "skip", "merge"])).optional()
-    }),
-    z.object({ type: z.literal("data:seed") }),
-    z.object({ type: z.literal("data:backup:list") }),
-    z.object({ type: z.literal("data:backup:restore"), id: z.number().int().nonnegative() }),
-    z.object({ type: z.literal("sync:status") }),
-    z.object({
-        type: z.literal("sync:config"),
-        config: z.object({
-            token: z.string().optional(),
-            // Interpolated into /gists/<id>; GitHub gist ids are hex. Empty clears it (auto-create).
-            gistId: z
-                .string()
-                .regex(/^(?:[a-f0-9]{1,64})?$/i)
-                .optional(),
-            autoSync: z.boolean().optional()
-        })
-    }),
-    z.object({ type: z.literal("sync:push") }),
-    z.object({ type: z.literal("sync:pull") }),
-    z.object({ type: z.literal("anilist:status") }),
-    z.object({
-        type: z.literal("anilist:config"),
-        config: z.object({
-            token: z.string().optional(),
-            autoSync: z.boolean().optional(),
-            syncMembership: z.boolean().optional(),
-            statusPush: z.boolean().optional(),
-            statusPull: z.boolean().optional()
-        })
-    }),
-    z.object({ type: z.literal("anilist:sync") }),
-    z.object({ type: z.literal("anilist:import") }),
-    z.object({ type: z.literal("log:export") }),
-    z.object({ type: z.literal("manga:search"), query: z.string().min(1) }),
-    z.object({ type: z.literal("manga:chapters"), mangaId: z.string().min(1) }),
-    z.object({ type: z.literal("manga:genres"), mangaId: z.string().min(1) }),
-    z.object({ type: z.literal("source:permission:check") }),
-    z.object({ type: z.literal("sources:list") }),
-    z.object({ type: z.literal("sources:ping") }),
-    z.object({ type: z.literal("sources:health") }),
-    z.object({
-        type: z.literal("updates:check"),
-        sourceId: z.string().optional(),
-        sourceIds: z.array(z.string().min(1)).max(500).optional()
-    }),
-    z.object({ type: z.literal("updates:get") }),
-    z.object({ type: z.literal("site-session:list") }),
-    z.object({ type: z.literal("site-session:set"), origin: z.url(), enabled: z.boolean() }),
-    z.object({ type: z.literal("extension-update:check"), force: z.boolean().optional() }),
-    z.object({ type: z.literal("extension-update:download") }),
-    z.object({ type: z.literal("updates:new-chapters"), mangaId: z.string().min(1) }),
-    z.object({ type: z.literal("page:current") }),
-    z.object({ type: z.literal("page:capture"), url: z.url() }),
-    z.object({ type: z.literal("reader:resolve"), url: z.url() }),
-    z.object({ type: z.literal("chapter:siblings"), url: z.url() }),
-    z.object({
-        type: z.literal("analytics:record"),
-        event: z.enum([
-            "capture_ok",
-            "capture_error",
-            "reader_opened",
-            "on_site_track",
-            "panel_action",
-            "resolve_direct",
-            "resolve_tab",
-            "install",
-            "account_linked",
-            "first_title_added",
-            "discover_rail_open"
-        ]),
-        sourceId: z.string().max(200).optional(),
-        detail: z.string().max(500).optional()
-    }),
-    z.object({ type: z.literal("analytics:summary"), days: z.number().int().positive().optional() }),
-    z.object({
-        type: z.literal("reader:chapters"),
-        sourceId: z.string().min(1),
-        sourceMangaId: z.string().min(1),
-        mangaUrl: z.url(),
-        mangaId: z.string().min(1)
-    }),
-    z.object({ type: z.literal("reader:progress:get"), chapterId: z.string().min(1) }),
-    z.object({
-        type: z.literal("reader:progress"),
-        mangaId: z.string().min(1),
-        chapterId: z.string().min(1),
-        pageIndex: z.number().int().nonnegative(),
-        pageCount: z.number().int().positive(),
-        completed: z.boolean()
-    }),
-    z.object({
-        type: z.literal("bookmark:toggle"),
-        mangaId: z.string().min(1),
-        chapterId: z.string().min(1),
-        pageIndex: z.number().int().nonnegative(),
-        mangaTitle: z.string(),
-        chapterTitle: z.string(),
-        chapterUrl: z.url()
-    }),
-    z.object({ type: z.literal("bookmark:pages"), chapterId: z.string().min(1) }),
-    z.object({ type: z.literal("bookmark:list") }),
-    z.object({ type: z.literal("bookmark:remove"), id: z.string().min(1) }),
-    z.object({ type: z.literal("chapter:download"), url: z.url() }),
-    z.object({
-        type: z.literal("chapter:track"),
-        url: z.url(),
-        // The chapter label the page itself shows (selected dropdown entry, current link, document
-        // title). The handler reads the chapter number from it for a source whose URL holds no number.
-        label: z.string().max(200).optional()
-    }),
+            coverUrl: z.url().optional()
+        }),
+    "library:quick-add": () =>
+        z
+            .object({
+                type: z.literal("library:quick-add"),
+                anilistId: z.number().int().positive().optional(),
+                workId: z.string().regex(WORK_ID).optional(),
+                title: z.string().trim().min(1),
+                coverUrl: z.string().optional(),
+                genres: z.array(z.string()).optional(),
+                altTitles: z.array(z.string().trim().min(1).max(300)).max(8).optional(),
+                mediaType: z.enum(["manga", "manhwa", "manhua", "webtoon", "novel", "book"]).optional(),
+                mode: z.enum(["read", "planning"])
+            })
+            .refine(r => r.anilistId !== undefined || r.workId !== undefined, "needs an AniList id or a Work id"),
+    "library:covers:backfill": () =>
+        z.object({ type: z.literal("library:covers:backfill"), mangaId: z.string().optional() }),
+    "library:metadata:backfill": () => z.object({ type: z.literal("library:metadata:backfill") }),
+    "stats:get": () => z.object({ type: z.literal("stats:get") }),
+    "history:list": () => z.object({ type: z.literal("history:list") }),
+    "chapter:adjacent": () => z.object({ type: z.literal("chapter:adjacent"), mangaId: z.string().min(1) }),
+    "chapter:resume": () => z.object({ type: z.literal("chapter:resume"), mangaId: z.string().min(1) }),
+    "library:note": () => z.object({ type: z.literal("library:note"), mangaId: z.string().min(1), note: z.string() }),
+    "library:reading-prefs": () =>
+        z.object({
+            type: z.literal("library:reading-prefs"),
+            mangaId: z.string().min(1),
+            readingDirection: z.union([z.enum(["ltr", "rtl", "vertical"]), z.null()]).optional(),
+            pageFit: z.union([z.enum(["width", "height", "contain", "original", "actual"]), z.null()]).optional(),
+            pageWidthPct: z.union([z.number().int().min(30).max(100), z.null()]).optional(),
+            noGapContinuous: z.union([z.boolean(), z.null()]).optional(),
+            continuousScroll: z.union([z.boolean(), z.null()]).optional(),
+            readerTheme: z.union([z.enum(["auto", "light", "dark"]), z.null()]).optional()
+        }),
+    "activity:get": () => z.object({ type: z.literal("activity:get"), days: z.number().int().positive().optional() }),
+    "data:export": () => z.object({ type: z.literal("data:export") }),
+    "data:import:preview": () => z.object({ type: z.literal("data:import:preview"), envelope: z.unknown() }),
+    "data:import": () =>
+        z.object({
+            type: z.literal("data:import"),
+            envelope: z.unknown(),
+            resolutions: z.record(z.string(), z.enum(["overwrite", "skip", "merge"])).optional()
+        }),
+    "data:seed": () => z.object({ type: z.literal("data:seed") }),
+    "data:backup:list": () => z.object({ type: z.literal("data:backup:list") }),
+    "data:backup:restore": () =>
+        z.object({ type: z.literal("data:backup:restore"), id: z.number().int().nonnegative() }),
+    "sync:status": () => z.object({ type: z.literal("sync:status") }),
+    "sync:config": () =>
+        z.object({
+            type: z.literal("sync:config"),
+            config: z.object({
+                token: z.string().optional(),
+                // Interpolated into /gists/<id>; GitHub gist ids are hex. Empty clears it (auto-create).
+                gistId: z
+                    .string()
+                    .regex(/^(?:[a-f0-9]{1,64})?$/i)
+                    .optional(),
+                autoSync: z.boolean().optional()
+            })
+        }),
+    "sync:push": () => z.object({ type: z.literal("sync:push") }),
+    "sync:pull": () => z.object({ type: z.literal("sync:pull") }),
+    "anilist:status": () => z.object({ type: z.literal("anilist:status") }),
+    "anilist:config": () =>
+        z.object({
+            type: z.literal("anilist:config"),
+            config: z.object({
+                token: z.string().optional(),
+                autoSync: z.boolean().optional(),
+                syncMembership: z.boolean().optional(),
+                statusPush: z.boolean().optional(),
+                statusPull: z.boolean().optional()
+            })
+        }),
+    "anilist:sync": () => z.object({ type: z.literal("anilist:sync") }),
+    "anilist:import": () => z.object({ type: z.literal("anilist:import") }),
+    "log:export": () => z.object({ type: z.literal("log:export") }),
+    "manga:search": () => z.object({ type: z.literal("manga:search"), query: z.string().min(1) }),
+    "manga:chapters": () => z.object({ type: z.literal("manga:chapters"), mangaId: z.string().min(1) }),
+    "manga:genres": () => z.object({ type: z.literal("manga:genres"), mangaId: z.string().min(1) }),
+    "source:permission:check": () => z.object({ type: z.literal("source:permission:check") }),
+    "sources:list": () => z.object({ type: z.literal("sources:list") }),
+    "sources:ping": () => z.object({ type: z.literal("sources:ping") }),
+    "sources:health": () => z.object({ type: z.literal("sources:health") }),
+    "updates:check": () =>
+        z.object({
+            type: z.literal("updates:check"),
+            sourceId: z.string().optional(),
+            sourceIds: z.array(z.string().min(1)).max(500).optional()
+        }),
+    "updates:get": () => z.object({ type: z.literal("updates:get") }),
+    "site-session:list": () => z.object({ type: z.literal("site-session:list") }),
+    "site-session:set": () => z.object({ type: z.literal("site-session:set"), origin: z.url(), enabled: z.boolean() }),
+    "extension-update:check": () =>
+        z.object({ type: z.literal("extension-update:check"), force: z.boolean().optional() }),
+    "extension-update:download": () => z.object({ type: z.literal("extension-update:download") }),
+    "updates:new-chapters": () => z.object({ type: z.literal("updates:new-chapters"), mangaId: z.string().min(1) }),
+    "page:current": () => z.object({ type: z.literal("page:current") }),
+    "page:capture": () => z.object({ type: z.literal("page:capture"), url: z.url() }),
+    "reader:resolve": () => z.object({ type: z.literal("reader:resolve"), url: z.url() }),
+    "chapter:siblings": () => z.object({ type: z.literal("chapter:siblings"), url: z.url() }),
+    "analytics:record": () =>
+        z.object({
+            type: z.literal("analytics:record"),
+            event: z.enum([
+                "capture_ok",
+                "capture_error",
+                "reader_opened",
+                "on_site_track",
+                "panel_action",
+                "resolve_direct",
+                "resolve_tab",
+                "install",
+                "account_linked",
+                "first_title_added",
+                "discover_rail_open"
+            ]),
+            sourceId: z.string().max(200).optional(),
+            detail: z.string().max(500).optional()
+        }),
+    "analytics:summary": () =>
+        z.object({ type: z.literal("analytics:summary"), days: z.number().int().positive().optional() }),
+    "reader:chapters": () =>
+        z.object({
+            type: z.literal("reader:chapters"),
+            sourceId: z.string().min(1),
+            sourceMangaId: z.string().min(1),
+            mangaUrl: z.url(),
+            mangaId: z.string().min(1)
+        }),
+    "reader:progress:get": () => z.object({ type: z.literal("reader:progress:get"), chapterId: z.string().min(1) }),
+    "reader:progress": () =>
+        z.object({
+            type: z.literal("reader:progress"),
+            mangaId: z.string().min(1),
+            chapterId: z.string().min(1),
+            pageIndex: z.number().int().nonnegative(),
+            pageCount: z.number().int().positive(),
+            completed: z.boolean()
+        }),
+    "bookmark:toggle": () =>
+        z.object({
+            type: z.literal("bookmark:toggle"),
+            mangaId: z.string().min(1),
+            chapterId: z.string().min(1),
+            pageIndex: z.number().int().nonnegative(),
+            mangaTitle: z.string(),
+            chapterTitle: z.string(),
+            chapterUrl: z.url()
+        }),
+    "bookmark:pages": () => z.object({ type: z.literal("bookmark:pages"), chapterId: z.string().min(1) }),
+    "bookmark:list": () => z.object({ type: z.literal("bookmark:list") }),
+    "bookmark:remove": () => z.object({ type: z.literal("bookmark:remove"), id: z.string().min(1) }),
+    "chapter:download": () => z.object({ type: z.literal("chapter:download"), url: z.url() }),
+    "chapter:track": () =>
+        z.object({
+            type: z.literal("chapter:track"),
+            url: z.url(),
+            // The chapter label the page itself shows (selected dropdown entry, current link, document
+            // title). The handler reads the chapter number from it for a source whose URL holds no number.
+            label: z.string().max(200).optional()
+        }),
     // A reader page the user has not followed: the panel asks the background to keep a local, tracking-only
     // record of the visit (see detected-site.ts) so the page's own chapter list has a title to attach to.
     // `markRead` marks the chapter read whatever the mark-read-on-visit setting says (Mark read, Mark & next,
     // the end-of-chapter auto-mark). Adding a title the library does not have yet always follows the
     // auto-add setting and its caps: the page can draw over the panel, so no page click may override them.
-    z.object({
-        type: z.literal("work:track-detected"),
-        url: z.url(),
-        label: z.string().max(200).optional(),
-        markRead: z.boolean().optional()
-    }),
-    z.object({ type: z.literal("chapter:open-in-reader"), url: z.url() }),
+    "work:track-detected": () =>
+        z.object({
+            type: z.literal("work:track-detected"),
+            url: z.url(),
+            label: z.string().max(200).optional(),
+            markRead: z.boolean().optional()
+        }),
+    "chapter:open-in-reader": () => z.object({ type: z.literal("chapter:open-in-reader"), url: z.url() }),
     // ARCH TRACK A: best-version surfacing. open-best ranks a work's versions and opens the best
     // source's own page in a tab (the on-site destination that replaces the in-app reader).
     // best-for-url backs the on-site panel's quiet "a more complete version is available" hint.
-    z.object({ type: z.literal("work:open-best"), mangaId: z.string().min(1) }),
-    z.object({ type: z.literal("work:best-for-url"), url: z.url() }),
+    "work:open-best": () => z.object({ type: z.literal("work:open-best"), mangaId: z.string().min(1) }),
+    "work:best-for-url": () => z.object({ type: z.literal("work:best-for-url"), url: z.url() }),
     // The on-site panel's chapter dropdown. Typed (not an arch-only raw message) because the panel
     // ships to every user, so the handler must too.
-    z.object({ type: z.literal("work:chapter-list"), url: z.url() }),
+    "work:chapter-list": () => z.object({ type: z.literal("work:chapter-list"), url: z.url() }),
     // The on-site panel asks which mode a page it has navigated to in-page belongs to, so a site that was
     // followed (or is no longer) since the panel was built does not keep the mode it started with.
-    z.object({ type: z.literal("panel:resolve-mode"), url: z.url() }),
+    "panel:resolve-mode": () => z.object({ type: z.literal("panel:resolve-mode"), url: z.url() }),
     // The chapter list the on-site panel read from the user's own rendered page. Every item is
     // re-validated by the handler (own origin, own chapter URL shape, number parsed from the text).
-    z.object({
-        type: z.literal("work:record-chapter-list"),
-        url: z.url(),
-        mangaId: z.string().min(1).optional(),
-        items: z.array(z.object({ url: z.string().max(2048), text: z.string().max(300) })).max(2000)
-    }),
+    "work:record-chapter-list": () =>
+        z.object({
+            type: z.literal("work:record-chapter-list"),
+            url: z.url(),
+            mangaId: z.string().min(1).optional(),
+            items: z.array(z.object({ url: z.string().max(2048), text: z.string().max(300) })).max(2000)
+        }),
     // Record cross-source versions for a tracked title (from a mirror check), so the ranker and the
     // on-site "better version" hint have real alternatives to compare against the user's source.
-    z.object({
-        type: z.literal("work:record-mirrors"),
-        mangaId: z.string().min(1),
-        mirrors: z
-            .array(
-                z.object({
-                    sourceId: z.string().min(1),
-                    sourceMangaId: z.string().optional(),
-                    url: z.url(),
-                    latestChapter: z.string().optional()
-                })
-            )
-            .max(200)
-    }),
-    z.object({ type: z.literal("chapter:download:get"), chapterId: z.string().min(1) }),
-    z.object({ type: z.literal("chapter:download:remove"), chapterId: z.string().min(1) }),
-    z.object({ type: z.literal("downloads:list") }),
-    z.object({ type: z.literal("community:status") }),
-    z.object({
-        type: z.literal("community:register"),
-        username: z.string().refine(v => validateUsername(v).ok, "invalid username")
-    }),
-    z.object({ type: z.literal("community:toggle"), enabled: z.boolean() }),
-    z.object({ type: z.literal("community:decline") }),
-    z.object({ type: z.literal("community:delete-data") }),
-    z.object({ type: z.literal("community:sync") }),
-    z.object({
-        type: z.literal("community:rate"),
-        mangaTitle: z.string().min(1),
-        rating: z.number().int().min(1).max(5)
-    }),
-    z.object({ type: z.literal("community:manga-stats"), mangaTitle: z.string().min(1) }),
-    z.object({ type: z.literal("community:announcements") }),
-    z.object({ type: z.literal("community:trending") }),
-    z.object({ type: z.literal("account:status") }),
-    z.object({ type: z.literal("account:link"), token: z.string().trim().min(10).max(200) }),
-    z.object({ type: z.literal("account:unlink") }),
-    z.object({ type: z.literal("account:sync") }),
-    z.object({ type: z.literal("account:wallet") }),
+    "work:record-mirrors": () =>
+        z.object({
+            type: z.literal("work:record-mirrors"),
+            mangaId: z.string().min(1),
+            mirrors: z
+                .array(
+                    z.object({
+                        sourceId: z.string().min(1),
+                        sourceMangaId: z.string().optional(),
+                        url: z.url(),
+                        latestChapter: z.string().optional()
+                    })
+                )
+                .max(200)
+        }),
+    "chapter:download:get": () => z.object({ type: z.literal("chapter:download:get"), chapterId: z.string().min(1) }),
+    "chapter:download:remove": () =>
+        z.object({ type: z.literal("chapter:download:remove"), chapterId: z.string().min(1) }),
+    "downloads:list": () => z.object({ type: z.literal("downloads:list") }),
+    "community:status": () => z.object({ type: z.literal("community:status") }),
+    "community:register": () =>
+        z.object({
+            type: z.literal("community:register"),
+            username: z.string().refine(v => validateUsername(v).ok, "invalid username")
+        }),
+    "community:toggle": () => z.object({ type: z.literal("community:toggle"), enabled: z.boolean() }),
+    "community:decline": () => z.object({ type: z.literal("community:decline") }),
+    "community:delete-data": () => z.object({ type: z.literal("community:delete-data") }),
+    "community:sync": () => z.object({ type: z.literal("community:sync") }),
+    "community:rate": () =>
+        z.object({
+            type: z.literal("community:rate"),
+            mangaTitle: z.string().min(1),
+            rating: z.number().int().min(1).max(5)
+        }),
+    "community:manga-stats": () =>
+        z.object({ type: z.literal("community:manga-stats"), mangaTitle: z.string().min(1) }),
+    "community:announcements": () => z.object({ type: z.literal("community:announcements") }),
+    "community:trending": () => z.object({ type: z.literal("community:trending") }),
+    "account:status": () => z.object({ type: z.literal("account:status") }),
+    "account:link": () => z.object({ type: z.literal("account:link"), token: z.string().trim().min(10).max(200) }),
+    "account:unlink": () => z.object({ type: z.literal("account:unlink") }),
+    "account:sync": () => z.object({ type: z.literal("account:sync") }),
+    "account:wallet": () => z.object({ type: z.literal("account:wallet") }),
     // H34 link handoff, relayed by the weeb.ltd bridge content script only. The handlers re-check
     // the sender origin is exactly weeb.ltd and refuse unless the linkHandoff flag is on. The nonce
     // is 22-64 url-safe chars (what the extension itself minted); the code is the site's one-time code.
-    z.object({ type: z.literal("handoff:hello") }),
-    z.object({
-        type: z.literal("handoff:code"),
-        nonce: z.string().regex(/^[A-Za-z0-9_-]{22,64}$/),
-        code: z.string().min(1).max(256)
-    }),
+    "handoff:hello": () => z.object({ type: z.literal("handoff:hello") }),
+    "handoff:code": () =>
+        z.object({
+            type: z.literal("handoff:code"),
+            nonce: z.string().regex(/^[A-Za-z0-9_-]{22,64}$/),
+            code: z.string().min(1).max(256)
+        }),
     // Sent only by the extension's own confirm page (app.html), never the bridge: read the pending
     // link's handle, confirm it (store the token), or cancel it (drop the token).
-    z.object({ type: z.literal("handoff:pending") }),
+    "handoff:pending": () => z.object({ type: z.literal("handoff:pending") }),
     // The account name the confirm screen showed, so a staging that replaced it meanwhile is not linked.
-    z.object({ type: z.literal("handoff:confirm"), handle: z.string().max(200).optional() }),
-    z.object({ type: z.literal("handoff:cancel") }),
-    z.object({ type: z.literal("source:info"), sourceId: z.string().min(1).max(64) }),
+    "handoff:confirm": () => z.object({ type: z.literal("handoff:confirm"), handle: z.string().max(200).optional() }),
+    "handoff:cancel": () => z.object({ type: z.literal("handoff:cancel") }),
+    "source:info": () => z.object({ type: z.literal("source:info"), sourceId: z.string().min(1).max(64) }),
     // "Add site": detect a reader page the extension does not recognise, add it as a source from
     // the user's click, and manage the sources added that way. `url` must still be the tab's page.
-    z.object({ type: z.literal("source:detect"), url: z.url(), tabId: z.number().int().nonnegative().optional() }),
+    "source:detect": () =>
+        z.object({ type: z.literal("source:detect"), url: z.url(), tabId: z.number().int().nonnegative().optional() }),
     // Finishes the popup's one-click setup (all-sites access plus following) once the grant is held.
-    z.object({ type: z.literal("source:follow-all") }),
-    z.object({
-        type: z.literal("source:add-from-tab"),
-        url: z.url(),
-        tabId: z.number().int().nonnegative().optional(),
-        // True when the popup requested the site's host access itself for this add, so a failed add
-        // revokes it.
-        grantedByCaller: z.boolean().optional()
-    }),
+    "source:follow-all": () => z.object({ type: z.literal("source:follow-all") }),
+    "source:add-from-tab": () =>
+        z.object({
+            type: z.literal("source:add-from-tab"),
+            url: z.url(),
+            tabId: z.number().int().nonnegative().optional(),
+            // True when the popup requested the site's host access itself for this add, so a failed add
+            // revokes it.
+            grantedByCaller: z.boolean().optional()
+        }),
     // Turns a switched-off library site back on from one of its pages, once the popup holds its access.
-    z.object({
-        type: z.literal("source:turn-on"),
-        url: z.url(),
-        tabId: z.number().int().nonnegative().optional()
-    }),
-    z.object({ type: z.literal("source:list") }),
-    z.object({ type: z.literal("source:tracking-only") }),
-    z.object({ type: z.literal("source:host-origins") }),
-    z.object({ type: z.literal("source:remove"), id: z.string().min(1).max(100) }),
-    z.object({ type: z.literal("source:labels") }),
-    z.object({
-        type: z.literal("source:rename"),
-        id: z.string().min(1).max(200),
-        name: z.string().max(200).nullable()
-    }),
-    z.object({
-        type: z.literal("source:move"),
-        id: z.string().min(1).max(200),
-        to: z.number().int().min(1).max(100000)
-    }),
+    "source:turn-on": () =>
+        z.object({
+            type: z.literal("source:turn-on"),
+            url: z.url(),
+            tabId: z.number().int().nonnegative().optional()
+        }),
+    "source:list": () => z.object({ type: z.literal("source:list") }),
+    "source:tracking-only": () => z.object({ type: z.literal("source:tracking-only") }),
+    "source:host-origins": () => z.object({ type: z.literal("source:host-origins") }),
+    "source:remove": () => z.object({ type: z.literal("source:remove"), id: z.string().min(1).max(100) }),
+    "source:labels": () => z.object({ type: z.literal("source:labels") }),
+    "source:rename": () =>
+        z.object({
+            type: z.literal("source:rename"),
+            id: z.string().min(1).max(200),
+            name: z.string().max(200).nullable()
+        }),
+    "source:move": () =>
+        z.object({
+            type: z.literal("source:move"),
+            id: z.string().min(1).max(200),
+            to: z.number().int().min(1).max(100000)
+        }),
     // A title's sources: its main one plus every known version of the same work. Reads and changes are for
     // the extension's own pages (see sender-gate.ts).
-    z.object({ type: z.literal("title:sources"), mangaId: z.string().min(1) }),
-    z.object({ type: z.literal("title:unresolved") }),
-    z.object({
-        type: z.literal("title:source-prefer"),
-        mangaId: z.string().min(1),
-        sourceId: z.string().min(1).max(200).nullable()
-    }),
-    z.object({
-        type: z.literal("title:source-remove"),
-        mangaId: z.string().min(1),
-        versionId: z.string().min(1).max(2000)
-    }),
-    z.object({
-        type: z.literal("title:source-link"),
-        mangaId: z.string().min(1),
-        url: z.string().trim().min(1).max(2048)
-    }),
-    z.object({
-        type: z.literal("title:source-preview"),
-        mangaId: z.string().min(1),
-        url: z.string().trim().min(1).max(2048).optional(),
-        sourceId: z.string().min(1).max(200).optional(),
-        sourceMangaId: z.string().min(1).max(2000).optional(),
-        mangaUrl: z.string().trim().min(1).max(2048).optional()
-    }),
-    z.object({
-        type: z.literal("title:source-change"),
-        mangaId: z.string().min(1),
-        sourceId: z.string().min(1).max(200),
-        sourceMangaId: z.string().min(1).max(2000),
-        mangaUrl: z.url(),
-        allowTabFallback: z.boolean().optional()
-    }),
-    z.object({
-        type: z.literal("title:source-undo"),
-        mangaId: z.string().min(1),
-        backupId: z.number().int().nonnegative()
-    }),
-    z.object({
-        type: z.literal("source:resolve"),
-        anilistId: z.number().int().positive().optional(),
-        title: z.string().trim().min(1),
-        searchTitles: z.array(z.string().trim().min(1)).max(10).optional()
-    }),
-    z.object({ type: z.literal("search:other-names"), term: z.string().trim().min(1).max(200) }),
-    z.object({ type: z.literal("catalog:search"), term: z.string().trim().min(1).max(200) }),
-    z.object({ type: z.literal("discover:weeb"), force: z.boolean().optional() }),
-    z.object({
-        type: z.literal("catalog:offer"),
-        id: z.union([
-            z.number().int().positive(),
-            z
-                .string()
-                .trim()
-                .regex(/^[A-Za-z0-9_-]{1,100}$/)
-        ])
-    }),
-    z.object({
-        type: z.literal("catalog:site-chapters"),
-        sourceId: z.string().min(1).max(200),
-        sourceMangaId: z.string().min(1).max(2000),
-        url: z.string().trim().min(1).max(2048)
-    }),
-    z.object({ type: z.literal("fixit:overview"), sourceIds: z.array(z.string().min(1).max(200)).max(200) }),
-    z.object({ type: z.literal("fixit:library-sites") }),
-    z.object({ type: z.literal("fixit:enable-site"), sourceId: z.string().min(1).max(200) }),
-    z.object({ type: z.literal("fixit:find"), mangaIds: z.array(z.string().min(1)).min(1).max(25) }),
-    z.object({ type: z.literal("source:find-availability"), sourceId: z.string().min(1).max(200) }),
-    z.object({
-        type: z.literal("source:find-titles"),
-        sourceId: z.string().min(1).max(200),
-        after: z.string().max(2000).optional()
-    }),
-    z.object({ type: z.literal("source:find-cancel"), sourceId: z.string().min(1).max(200) }),
-    z.object({
-        type: z.literal("source:add-found"),
-        sourceId: z.string().min(1).max(200),
-        picks: z
-            .array(
-                z.object({
-                    mangaId: z.string().min(1).max(2000),
-                    sourceMangaId: z.string().min(1).max(2000),
-                    url: z.string().trim().min(1).max(2048)
-                })
-            )
-            .min(1)
-            .max(200)
-    }),
-    z.object({ type: z.literal("fixit:names"), after: z.string().min(1).max(2000).optional() }),
-    z.object({ type: z.literal("suggestions:get"), force: z.boolean().optional() }),
-    z.object({ type: z.literal("suggestions:continue") }),
-    z.object({ type: z.literal("suggestions:hide"), anilistId: z.number().int().positive() }),
-    z.object({ type: z.literal("suggestions:unhide"), anilistId: z.number().int().positive() }),
-    z.object({ type: z.literal("settings:get") }),
-    z.object({
-        type: z.literal("settings:update"),
-        settings: z.object({
-            autoAdd: z.boolean().optional(),
-            markReadOnVisit: z.boolean().optional(),
-            autoFollowDetected: z.boolean().optional(),
-            readingMode: z.enum(["continuous", "single"]).optional(),
-            readingSpread: z.union([z.literal(1), z.literal(2)]).optional(),
-            readingDirection: z.enum(["ltr", "rtl", "vertical"]).optional(),
-            pageFit: z.enum(["width", "height", "contain", "original", "actual"]).optional(),
-            showPageNumber: z.boolean().optional(),
-            noGapContinuous: z.boolean().optional(),
-            spreadGapPx: z.number().int().min(0).max(40).optional(),
-            pageWidthPct: z.number().int().min(30).max(100).optional(),
-            preloadPages: z.number().int().min(0).max(10).optional(),
-            openChapterIn: z.enum(["reader", "browser"]).optional(),
-            theme: z.enum(["dark", "light", "system"]).optional(),
-            language: z.string().min(2).max(8).optional(),
-            dailyGoal: z.number().int().min(0).max(50).optional(),
-            blurNsfw: z.boolean().optional(),
-            updateIntervalMinutes: z.number().refine(isUpdateIntervalMinutes).optional(),
-            notifyNewChapters: z.boolean().optional(),
-            autoBackup: z.boolean().optional(),
-            searchDisabledSourceIds: z.array(z.string()).optional(),
-            autoPauseDays: z.number().int().min(0).max(3650).optional(),
-            anilistImportPaused: z.boolean().optional(),
-            anilistImportDropped: z.boolean().optional(),
-            anilistImportPlanning: z.boolean().optional(),
-            discoverDiversify: z.boolean().optional(),
-            startPage: z.enum(["discover", "library"]).optional(),
-            showCommunity: z.boolean().optional(),
-            usageAnalytics: z.boolean().optional(),
-            readerContinuousScroll: z.boolean().optional(),
-            readerFitWidth: z.boolean().optional(),
-            readerNoGap: z.boolean().optional(),
-            readerTheme: z.enum(["auto", "light", "dark"]).optional()
+    "title:sources": () => z.object({ type: z.literal("title:sources"), mangaId: z.string().min(1) }),
+    "title:unresolved": () => z.object({ type: z.literal("title:unresolved") }),
+    "title:source-prefer": () =>
+        z.object({
+            type: z.literal("title:source-prefer"),
+            mangaId: z.string().min(1),
+            sourceId: z.string().min(1).max(200).nullable()
+        }),
+    "title:source-remove": () =>
+        z.object({
+            type: z.literal("title:source-remove"),
+            mangaId: z.string().min(1),
+            versionId: z.string().min(1).max(2000)
+        }),
+    "title:source-link": () =>
+        z.object({
+            type: z.literal("title:source-link"),
+            mangaId: z.string().min(1),
+            url: z.string().trim().min(1).max(2048)
+        }),
+    "title:source-preview": () =>
+        z.object({
+            type: z.literal("title:source-preview"),
+            mangaId: z.string().min(1),
+            url: z.string().trim().min(1).max(2048).optional(),
+            sourceId: z.string().min(1).max(200).optional(),
+            sourceMangaId: z.string().min(1).max(2000).optional(),
+            mangaUrl: z.string().trim().min(1).max(2048).optional()
+        }),
+    "title:source-change": () =>
+        z.object({
+            type: z.literal("title:source-change"),
+            mangaId: z.string().min(1),
+            sourceId: z.string().min(1).max(200),
+            sourceMangaId: z.string().min(1).max(2000),
+            mangaUrl: z.url(),
+            allowTabFallback: z.boolean().optional()
+        }),
+    "title:source-undo": () =>
+        z.object({
+            type: z.literal("title:source-undo"),
+            mangaId: z.string().min(1),
+            backupId: z.number().int().nonnegative()
+        }),
+    "source:resolve": () =>
+        z.object({
+            type: z.literal("source:resolve"),
+            anilistId: z.number().int().positive().optional(),
+            title: z.string().trim().min(1),
+            searchTitles: z.array(z.string().trim().min(1)).max(10).optional()
+        }),
+    "search:other-names": () =>
+        z.object({ type: z.literal("search:other-names"), term: z.string().trim().min(1).max(200) }),
+    "catalog:search": () => z.object({ type: z.literal("catalog:search"), term: z.string().trim().min(1).max(200) }),
+    "discover:weeb": () => z.object({ type: z.literal("discover:weeb"), force: z.boolean().optional() }),
+    "catalog:offer": () =>
+        z.object({
+            type: z.literal("catalog:offer"),
+            id: z.union([
+                z.number().int().positive(),
+                z
+                    .string()
+                    .trim()
+                    .regex(/^[A-Za-z0-9_-]{1,100}$/)
+            ])
+        }),
+    "catalog:site-chapters": () =>
+        z.object({
+            type: z.literal("catalog:site-chapters"),
+            sourceId: z.string().min(1).max(200),
+            sourceMangaId: z.string().min(1).max(2000),
+            url: z.string().trim().min(1).max(2048)
+        }),
+    "fixit:overview": () =>
+        z.object({ type: z.literal("fixit:overview"), sourceIds: z.array(z.string().min(1).max(200)).max(200) }),
+    "fixit:library-sites": () => z.object({ type: z.literal("fixit:library-sites") }),
+    "fixit:enable-site": () => z.object({ type: z.literal("fixit:enable-site"), sourceId: z.string().min(1).max(200) }),
+    "fixit:find": () =>
+        z.object({ type: z.literal("fixit:find"), mangaIds: z.array(z.string().min(1)).min(1).max(25) }),
+    "source:find-availability": () =>
+        z.object({ type: z.literal("source:find-availability"), sourceId: z.string().min(1).max(200) }),
+    "source:find-titles": () =>
+        z.object({
+            type: z.literal("source:find-titles"),
+            sourceId: z.string().min(1).max(200),
+            after: z.string().max(2000).optional()
+        }),
+    "source:find-cancel": () =>
+        z.object({ type: z.literal("source:find-cancel"), sourceId: z.string().min(1).max(200) }),
+    "source:add-found": () =>
+        z.object({
+            type: z.literal("source:add-found"),
+            sourceId: z.string().min(1).max(200),
+            picks: z
+                .array(
+                    z.object({
+                        mangaId: z.string().min(1).max(2000),
+                        sourceMangaId: z.string().min(1).max(2000),
+                        url: z.string().trim().min(1).max(2048)
+                    })
+                )
+                .min(1)
+                .max(200)
+        }),
+    "fixit:names": () => z.object({ type: z.literal("fixit:names"), after: z.string().min(1).max(2000).optional() }),
+    "suggestions:get": () => z.object({ type: z.literal("suggestions:get"), force: z.boolean().optional() }),
+    "suggestions:continue": () => z.object({ type: z.literal("suggestions:continue") }),
+    "suggestions:hide": () => z.object({ type: z.literal("suggestions:hide"), anilistId: z.number().int().positive() }),
+    "suggestions:unhide": () =>
+        z.object({ type: z.literal("suggestions:unhide"), anilistId: z.number().int().positive() }),
+    "settings:get": () => z.object({ type: z.literal("settings:get") }),
+    "settings:update": () =>
+        z.object({
+            type: z.literal("settings:update"),
+            settings: z.object({
+                autoAdd: z.boolean().optional(),
+                markReadOnVisit: z.boolean().optional(),
+                autoFollowDetected: z.boolean().optional(),
+                readingMode: z.enum(["continuous", "single"]).optional(),
+                readingSpread: z.union([z.literal(1), z.literal(2)]).optional(),
+                readingDirection: z.enum(["ltr", "rtl", "vertical"]).optional(),
+                pageFit: z.enum(["width", "height", "contain", "original", "actual"]).optional(),
+                showPageNumber: z.boolean().optional(),
+                noGapContinuous: z.boolean().optional(),
+                spreadGapPx: z.number().int().min(0).max(40).optional(),
+                pageWidthPct: z.number().int().min(30).max(100).optional(),
+                preloadPages: z.number().int().min(0).max(10).optional(),
+                openChapterIn: z.enum(["reader", "browser"]).optional(),
+                theme: z.enum(["dark", "light", "system"]).optional(),
+                language: z.string().min(2).max(8).optional(),
+                dailyGoal: z.number().int().min(0).max(50).optional(),
+                blurNsfw: z.boolean().optional(),
+                updateIntervalMinutes: z.number().refine(isUpdateIntervalMinutes).optional(),
+                notifyNewChapters: z.boolean().optional(),
+                autoBackup: z.boolean().optional(),
+                searchDisabledSourceIds: z.array(z.string()).optional(),
+                autoPauseDays: z.number().int().min(0).max(3650).optional(),
+                anilistImportPaused: z.boolean().optional(),
+                anilistImportDropped: z.boolean().optional(),
+                anilistImportPlanning: z.boolean().optional(),
+                discoverDiversify: z.boolean().optional(),
+                startPage: z.enum(["discover", "library"]).optional(),
+                showCommunity: z.boolean().optional(),
+                usageAnalytics: z.boolean().optional(),
+                readerContinuousScroll: z.boolean().optional(),
+                readerFitWidth: z.boolean().optional(),
+                readerNoGap: z.boolean().optional(),
+                readerTheme: z.enum(["auto", "light", "dark"]).optional()
+            })
+        }),
+    "import:reader": () =>
+        z.object({
+            type: z.literal("import:reader"),
+            format: z.string().min(1),
+            dataB64: z.string().min(1),
+            preview: z.boolean().optional(),
+            raiseProgress: z.boolean().optional()
+        }),
+    "import:resolve": () =>
+        z.object({
+            type: z.literal("import:resolve")
+        }),
+    "site:open": () =>
+        z.object({
+            type: z.literal("site:open"),
+            anilistId: z.number().int().positive(),
+            title: z.string().max(500),
+            coverUrl: z.string().url().max(2048).optional(),
+            genres: z.array(z.string().max(100)).max(50).optional()
         })
-    }),
-    z.object({
-        type: z.literal("import:reader"),
-        format: z.string().min(1),
-        dataB64: z.string().min(1),
-        preview: z.boolean().optional(),
-        raiseProgress: z.boolean().optional()
-    }),
-    z.object({
-        type: z.literal("import:resolve")
-    }),
-    z.object({
-        type: z.literal("site:open"),
-        anilistId: z.number().int().positive(),
-        title: z.string().max(500),
-        coverUrl: z.string().url().max(2048).optional(),
-        genres: z.array(z.string().max(100)).max(50).optional()
-    })
-])
+}
 
-export type RuntimeRequest = z.infer<typeof runtimeRequestSchema>
+type RequestSchemas = typeof requestSchemas
+
+export type RuntimeRequest = {
+    [K in keyof RequestSchemas]: z.infer<ReturnType<RequestSchemas[K]>>
+}[keyof RequestSchemas]
+
+export const RUNTIME_REQUEST_TYPES = Object.keys(requestSchemas) as RuntimeRequest["type"][]
+
+const built = new Map<string, z.ZodType>()
+
+function isRequestType(type: unknown): type is RuntimeRequest["type"] {
+    return typeof type === "string" && Object.hasOwn(requestSchemas, type)
+}
+
+export function runtimeRequestSchemaFor(type: RuntimeRequest["type"]): z.ZodType {
+    let schema = built.get(type)
+    if (!schema) {
+        schema = requestSchemas[type]()
+        built.set(type, schema)
+    }
+    return schema
+}
+
+let everyRequest: z.ZodType | undefined
+
+// The union of every request type, as the single schema used to be. Only a message whose type matches
+// none gets here, so it is rejected with the same issues as before.
+export function fullRuntimeRequestSchema(): z.ZodType {
+    everyRequest ??= z.discriminatedUnion(
+        "type",
+        RUNTIME_REQUEST_TYPES.map(type => runtimeRequestSchemaFor(type)) as unknown as [
+            z.ZodObject<{ type: z.ZodLiteral<string> }>,
+            ...z.ZodObject<{ type: z.ZodLiteral<string> }>[]
+        ]
+    )
+    return everyRequest
+}
+
+function schemaForMessage(message: unknown): z.ZodType {
+    const type =
+        typeof message === "object" && message !== null && !Array.isArray(message)
+            ? (message as { type?: unknown }).type
+            : undefined
+    return isRequestType(type) ? runtimeRequestSchemaFor(type) : fullRuntimeRequestSchema()
+}
+
+export function parseRuntimeRequest(message: unknown): RuntimeRequest {
+    return schemaForMessage(message).parse(message) as RuntimeRequest
+}
+
+export function safeParseRuntimeRequest(message: unknown): z.ZodSafeParseResult<RuntimeRequest> {
+    return schemaForMessage(message).safeParse(message) as z.ZodSafeParseResult<RuntimeRequest>
+}
 
 export type RuntimeResponse<T = unknown> =
     | { ok: true; data: T }

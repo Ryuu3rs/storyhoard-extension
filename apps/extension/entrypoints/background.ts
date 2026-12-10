@@ -10,7 +10,7 @@
 // subsequent sibling import, so import declaration order is what matters.
 import "@amr/contracts"
 import { sourceRegistry } from "@amr/sources"
-import { runtimeRequestSchema, type RuntimeRequest } from "../src/runtime"
+import { parseRuntimeRequest, type RuntimeRequest } from "../src/runtime"
 import { searchMangaStreaming } from "../src/sources"
 import { success, failure, type HandlerContext } from "../src/background/handler-types"
 import { clearAddedBadge, ADD_BADGE_ALARM_NAME, repairSiteWideStubs } from "../src/background/capture"
@@ -334,7 +334,7 @@ export default defineBackground(() => {
     browser.runtime.onMessage.addListener((message, sender) => {
         return (async () => {
             try {
-                const request = runtimeRequestSchema.parse(message)
+                const request = parseRuntimeRequest(message)
                 // Content scripts run inside pages we do not control, so they only reach the few messages
                 // the reader panel and the weeb.ltd bridge need.
                 assertSenderMayRequest(request, sender, browser.runtime.getURL(""))

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest"
 import { parseCatalogTitle } from "./catalog-search"
-import { runtimeRequestSchema } from "./runtime"
+import { safeParseRuntimeRequest } from "./runtime"
 import { planToReadRequest } from "./weeb-discover"
 
 // Like Discover, catalog search accepts only a positive safe-integer AniList id.
@@ -14,6 +14,6 @@ describe("catalog search AniList id", () => {
         const title = parseCatalogTitle({ title: "X", workId: "w-x", anilistId: -3 })!
         const request = planToReadRequest(title)
         expect(request).not.toBeNull()
-        expect(runtimeRequestSchema.safeParse(request).success).toBe(true)
+        expect(safeParseRuntimeRequest(request).success).toBe(true)
     })
 })

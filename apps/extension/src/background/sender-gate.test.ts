@@ -106,8 +106,8 @@ describe("assertSenderMayRequest", () => {
     })
 
     it("allows exactly this list from a content script, over every request type", async () => {
-        const { runtimeRequestSchema } = await import("../runtime")
-        const types: string[] = runtimeRequestSchema.options.map(option => option.shape.type.value)
+        const { RUNTIME_REQUEST_TYPES } = await import("../runtime")
+        const types: string[] = RUNTIME_REQUEST_TYPES
         const minimal = (type: string) =>
             type === "settings:update"
                 ? { type, settings: {} }
@@ -197,9 +197,9 @@ describe("a content script on an arbitrary site, through the whole dispatch", ()
     }
 
     async function deliver(message: unknown, sender: unknown) {
-        const { runtimeRequestSchema } = await import("../runtime")
+        const { parseRuntimeRequest } = await import("../runtime")
         const { handlers } = await import("./dispatch")
-        const request = runtimeRequestSchema.parse(message)
+        const request = parseRuntimeRequest(message)
         assertSenderMayRequest(request, sender as Parameters<typeof assertSenderMayRequest>[1], BASE)
         const handler = handlers[request.type] as (r: unknown, c: HandlerContext) => Promise<unknown>
         return handler(request, { sender } as unknown as HandlerContext)
