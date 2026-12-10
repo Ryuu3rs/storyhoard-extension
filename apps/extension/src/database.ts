@@ -8,7 +8,13 @@ import { z } from "zod"
 import { isPublicCoverUrl } from "./background/covers"
 import { isChapterLink } from "./chapter-link"
 import { chapterNumberInPath } from "./chapter-number-in-address"
-import { applyLatest, captureTitle, mergeTitleRows, recordRead } from "./core/repositories/titles"
+import {
+    applyLatest,
+    captureTitle,
+    keepIdsWithTheirNumbers,
+    mergeTitleRows,
+    recordRead
+} from "./core/repositories/titles"
 import { FIELD_GROUPS, RESET_STAMPS } from "./core/repositories/title-fields"
 import { holdPromotion } from "./promotion-lock"
 import { sanitizePageText } from "./page-text"
@@ -974,15 +980,25 @@ export async function mergeSyncedManga(
     shadow: SyncShadow,
     merge: (local: LibraryManga) => Record<string, unknown>
 ): Promise<boolean> {
-    return db.transaction("rw", db.manga, db.syncShadow, async () => {
+    return db.transaction("rw", db.manga, db.syncShadow, db.chapters, async () => {
         const local = await db.manga.get(mangaId)
         if (!local) return false
         const patch = merge(local)
         await db.syncShadow.put(shadow)
         if (Object.keys(patch).length === 0) return false
+        await keepSyncedIdsWithTheirNumbers(local, patch)
         await db.table("manga").update(mangaId, patch)
         return true
     })
+}
+
+// Chapter ids never sync, so a number taken from the account keeps this device's id only when that id's
+// chapter has the number.
+async function keepSyncedIdsWithTheirNumbers(local: LibraryManga, patch: Record<string, unknown>): Promise<void> {
+    const ids = [local.lastReadChapterId, local.latestChapterId].filter((id): id is string => id !== undefined)
+    const rows = await db.chapters.bulkGet(ids)
+    const numbers = new Map(rows.flatMap(row => (row ? [[row.id, row.sortKey] as const] : [])))
+    keepIdsWithTheirNumbers(local, patch, id => numbers.get(id))
 }
 
 // A push answer for one row: the row and what the account last showed for it are read inside one transaction,
@@ -995,12 +1011,13 @@ export async function applySyncAnswer(
         shadow: SyncShadow | undefined
     ) => { shadow: SyncShadow; patch: Record<string, unknown> }
 ): Promise<boolean> {
-    return db.transaction("rw", db.manga, db.syncShadow, async () => {
+    return db.transaction("rw", db.manga, db.syncShadow, db.chapters, async () => {
         const local = await db.manga.get(mangaId)
         if (!local) return false
         const { shadow, patch } = answer(local, await db.syncShadow.get(mangaId))
         await db.syncShadow.put(shadow)
         if (Object.keys(patch).length === 0) return false
+        await keepSyncedIdsWithTheirNumbers(local, patch)
         await db.table("manga").update(mangaId, patch)
         return true
     })

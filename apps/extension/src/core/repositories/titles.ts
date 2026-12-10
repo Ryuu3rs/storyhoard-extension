@@ -253,3 +253,25 @@ export function relinkTitle(existing: LibraryManga, site: RelinkSite, at: number
     for (const field of RELINK_KEEPS) setValue(row, field, existing[field])
     return row as LibraryManga
 }
+
+// A pull or a server answer changed a chapter number without the id this device keeps beside it (ids never
+// sync). The stored id stays only if its chapter has the new number; otherwise it goes, so no id points at a
+// chapter other than the one the number says. `numberOf` gives a stored chapter's number.
+const POSITION_IDS = [
+    ["lastReadChapterNumber", "lastReadChapterId"],
+    ["latestChapterNumber", "latestChapterId"]
+] as const
+
+export function keepIdsWithTheirNumbers(
+    local: LibraryManga,
+    patch: Record<string, unknown>,
+    numberOf: (chapterId: string) => number | undefined
+): void {
+    for (const [numberField, idField] of POSITION_IDS) {
+        if (!(numberField in patch) || idField in patch) continue
+        const id = local[idField]
+        const number = patch[numberField]
+        if (id === undefined || number === local[numberField]) continue
+        if (numberOf(id) !== number) patch[idField] = undefined
+    }
+}
