@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest"
-import { chapterNumberInPath } from "./chapter-number-in-address"
+import { chapterNumberInPath, matchReadChapterId } from "./chapter-number"
 
 describe("chapterNumberInPath", () => {
     it("reads the chapter keyword after a series name that starts with a number", () => {
@@ -63,5 +63,39 @@ describe("chapterNumberInPath", () => {
     it("returns undefined when the path names no chapter", () => {
         expect(chapterNumberInPath("/manga/x")).toBeUndefined()
         expect(chapterNumberInPath("/chapter/")).toBeUndefined()
+    })
+})
+
+describe("matchReadChapterId", () => {
+    const chapters = [
+        { id: "c1", sortKey: 1 },
+        { id: "c101", sortKey: 101 },
+        { id: "c102", sortKey: 102 }
+    ]
+
+    it("returns the exact chapter for a matching read number", () => {
+        expect(matchReadChapterId(chapters, 101)).toBe("c101")
+    })
+
+    it("returns the furthest chapter at or below a coarser read number", () => {
+        // Read 101.5 but the new mirror only has whole chapters - never over-claim.
+        expect(matchReadChapterId(chapters, 101.5)).toBe("c101")
+    })
+
+    it("returns undefined when no read number is known", () => {
+        expect(matchReadChapterId(chapters, undefined)).toBeUndefined()
+        expect(matchReadChapterId(chapters, null)).toBeUndefined()
+    })
+
+    it("returns undefined when every chapter is beyond the read position", () => {
+        expect(matchReadChapterId([{ id: "c5", sortKey: 5 }], 1)).toBeUndefined()
+    })
+
+    it("ignores unnumbered (non-finite sortKey) chapters", () => {
+        const withOneshot = [
+            { id: "one", sortKey: Number.POSITIVE_INFINITY },
+            { id: "c3", sortKey: 3 }
+        ]
+        expect(matchReadChapterId(withOneshot, 3)).toBe("c3")
     })
 })

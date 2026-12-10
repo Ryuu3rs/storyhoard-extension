@@ -13,7 +13,7 @@ import {
     trackExternalChapter,
     updateManga
 } from "../database"
-import { chapterNumberInPath } from "../chapter-number-in-address"
+import { chapterNumberInPath } from "../core/chapter-number"
 import { diag } from "../diag-log"
 import { OPAQUE_ID_MIN, parseChapterLabel } from "@amr/source-sdk"
 import { workKeyOf } from "../work-identity"

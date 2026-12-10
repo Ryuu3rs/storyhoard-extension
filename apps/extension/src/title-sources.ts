@@ -3,7 +3,7 @@ import { db, deleteVersion, isHttpUrl, listVersionsByWork, listWorkOverrides, ty
 import { isDetectedSourceId } from "./detected-site"
 import { hasNoSite } from "./find-source"
 import { getCachedOfficialSites } from "./official-sources"
-import { matchReadChapterId } from "./reconcile-match"
+import { matchReadChapterId } from "./core/chapter-number"
 import { isStillSample } from "./sample-rows"
 import { listSourceLabels } from "./source-prefs"
 import { findSource, getSourceById, listChaptersForSource, resolveChapterUrl, resolveMangaUrl } from "./sources"

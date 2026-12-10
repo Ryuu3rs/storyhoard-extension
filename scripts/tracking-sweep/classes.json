@@ -73,7 +73,7 @@
                 {
                     "id": "N4",
                     "kind": "unit",
-                    "file": "apps/extension/src/chapter-number-in-address.test.ts",
+                    "file": "apps/extension/src/core/chapter-number.test.ts",
                     "grep": "reads the chapter keyword after a series name that starts with a number",
                     "incident": "series slug digits read as the chapter (Discord 2026-11-13, #154)"
                 },
