@@ -6,12 +6,12 @@ import {
     putVersions,
     restoreTitleFromBackup,
     type LibraryManga
-} from "../database"
-import { cancelFind, findAvailability, findTitlesOnSource } from "../find-on-source"
-import { diag } from "../diag-log"
-import { buildAdoptRequest, hasNoSite } from "../find-source"
-import { getCachedOfficialSites } from "../features/sources/official-sources"
-import { getSourceById } from "../features/sources/sources"
+} from "../../database"
+import { cancelFind, findAvailability, findTitlesOnSource } from "./find-on-source"
+import { diag } from "../../diag-log"
+import { buildAdoptRequest, hasNoSite } from "./find-source"
+import { getCachedOfficialSites } from "../sources/official-sources"
+import { getSourceById } from "../sources/sources"
 import {
     linkAnotherSite,
     listTitleSources,
@@ -19,11 +19,11 @@ import {
     previewChange,
     removeTitleVersion,
     setPreferredSource
-} from "../title-sources"
-import { keptSourceVersion, recordMirrorVersions } from "../work-versions"
-import { workKeyOf } from "../work-identity"
-import { libraryHandlers } from "./library"
-import type { HandlerMap } from "../background/handler-types"
+} from "./title-sources"
+import { keptSourceVersion, recordMirrorVersions } from "./work-versions"
+import { workKeyOf } from "../../work-identity"
+import { libraryHandlers } from "../../handlers/library"
+import type { HandlerMap } from "../../background/handler-types"
 
 async function alreadyOnSite(manga: LibraryManga, sourceId: string): Promise<boolean> {
     if (manga.sourceId === sourceId) return true

@@ -6,20 +6,15 @@
 
 import { stripSlugHash } from "@amr/source-engine"
 import { SourceChallengeError, SourceError, SourceRequestError } from "@amr/source-sdk"
-import {
-    lacksSiteAccess,
-    isProfileSource,
-    isTabListSource,
-    isTrackingOnlySource
-} from "./features/sources/arch-sources"
-import { db, listAllVersions, type LibraryManga } from "./database"
-import { isDetectedSourceId } from "./features/sources/detected-site"
-import { diag } from "./diag-log"
+import { lacksSiteAccess, isProfileSource, isTabListSource, isTrackingOnlySource } from "../sources/arch-sources"
+import { db, listAllVersions, type LibraryManga } from "../../database"
+import { isDetectedSourceId } from "../sources/detected-site"
+import { diag } from "../../diag-log"
 import { hasNoSite } from "./find-source"
-import { isStillSample } from "./core/sample-rows"
-import { seriesNameFromTitle } from "./features/on-page/series-name"
-import { findSeriesOnSource, getSourceById } from "./features/sources/sources"
-import { titleKey, workKeyOf } from "./work-identity"
+import { isStillSample } from "../../core/sample-rows"
+import { seriesNameFromTitle } from "../on-page/series-name"
+import { findSeriesOnSource, getSourceById } from "../sources/sources"
+import { titleKey, workKeyOf } from "../../work-identity"
 
 export type FoundTitle = {
     mangaId: string

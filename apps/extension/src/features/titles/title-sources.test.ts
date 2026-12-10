@@ -3,8 +3,8 @@ import { sourceRegistry } from "@amr/sources"
 import { fakeBrowser } from "wxt/testing"
 import { beforeEach, describe, expect, it, vi } from "vitest"
 import type { ChapterRecord } from "@amr/contracts"
-import type { HandlerContext } from "./background/handler-types"
-import { runtimeRequestSchema } from "./runtime"
+import type { HandlerContext } from "../../background/handler-types"
+import { runtimeRequestSchema } from "../../runtime"
 
 vi.stubGlobal("browser", fakeBrowser)
 
@@ -16,22 +16,22 @@ const sourcesMock = vi.hoisted(() => ({
     resolveChapterUrl: vi.fn(),
     resolveMangaUrl: vi.fn()
 }))
-vi.mock("./features/sources/sources", async () => {
-    const actual = await vi.importActual<typeof import("./features/sources/sources")>("./features/sources/sources")
+vi.mock("../sources/sources", async () => {
+    const actual = await vi.importActual<typeof import("../sources/sources")>("../sources/sources")
     return { ...actual, ...sourcesMock }
 })
-vi.mock("./diag-log", () => ({ diag: { info: vi.fn(), warn: vi.fn(), error: vi.fn() } }))
-vi.mock("./features/updates/chapter-cache", () => ({ scheduleChapterListRefresh: vi.fn() }))
-vi.mock("./settings", () => ({ getSettings: vi.fn().mockResolvedValue({ language: "en" }) }))
+vi.mock("../../diag-log", () => ({ diag: { info: vi.fn(), warn: vi.fn(), error: vi.fn() } }))
+vi.mock("../updates/chapter-cache", () => ({ scheduleChapterListRefresh: vi.fn() }))
+vi.mock("../../settings", () => ({ getSettings: vi.fn().mockResolvedValue({ language: "en" }) }))
 
-const { db, listBackups, removeManga } = await import("./database")
-import type { LibraryManga, VersionRecord } from "./database"
+const { db, listBackups, removeManga } = await import("../../database")
+import type { LibraryManga, VersionRecord } from "../../database"
 const { listTitleSources, setPreferredSource, removeTitleVersion, linkAnotherSite, previewChange, isUnresolvedTitle } =
     await import("./title-sources")
-const { titleSourcesHandlers } = await import("./handlers/title-sources")
+const { titleSourcesHandlers } = await import("./handlers")
 const { rankWorkVersions } = await import("./work-ranking")
 const { ensureOwnSourceVersions } = await import("./work-versions")
-const { beginUserSourcesInit } = await import("./background/user-sources-ready")
+const { beginUserSourcesInit } = await import("../../background/user-sources-ready")
 
 const ctx: HandlerContext = { sender: {} as HandlerContext["sender"] }
 

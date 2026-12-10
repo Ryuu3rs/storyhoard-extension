@@ -18,8 +18,8 @@ import { diag } from "../../diag-log"
 import { OPAQUE_ID_MIN, parseChapterLabel } from "@amr/source-sdk"
 import { workKeyOf } from "../../work-identity"
 import { getRankedSourceOrder, labelForSource } from "../sources/source-prefs"
-import { rankWorkVersions, shouldShowBetterHint, withDerivedCanonical, type VersionCtx } from "../../work-ranking"
-import { recordMirrorVersions, versionIdFor } from "../../work-versions"
+import { rankWorkVersions, shouldShowBetterHint, withDerivedCanonical, type VersionCtx } from "../titles/work-ranking"
+import { recordMirrorVersions, versionIdFor } from "../titles/work-versions"
 import { looksLikeReaderPage } from "@amr/source-engine"
 import {
     captureTabSignals,

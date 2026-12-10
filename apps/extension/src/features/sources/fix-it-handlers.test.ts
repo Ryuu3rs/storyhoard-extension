@@ -2,7 +2,7 @@ import "fake-indexeddb/auto"
 import { beforeEach, describe, expect, it, vi } from "vitest"
 
 vi.mock("wxt/browser", () => ({ browser: { permissions: { contains: vi.fn(async () => true) } } }))
-vi.mock("../../source-resolver", () => ({ resolveSource: vi.fn() }))
+vi.mock("../titles/source-resolver", () => ({ resolveSource: vi.fn() }))
 vi.mock("./arch-sources", async importOriginal => ({
     ...(await importOriginal<typeof import("./arch-sources")>()),
     isProfileSource: vi.fn(() => false),
@@ -21,7 +21,7 @@ vi.mock("../on-page/capture", async importOriginal => ({
 vi.mock("../../handlers/library", () => ({ libraryHandlers: { "library:switch": vi.fn(async () => ({})) } }))
 
 const { db, exportDatabase, importDatabase } = await import("../../database")
-const { resolveSource } = await import("../../source-resolver")
+const { resolveSource } = await import("../titles/source-resolver")
 const { libraryHandlers } = await import("../../handlers/library")
 const { refreshExternalMangaMetadata } = await import("../on-page/capture")
 const { approveSiteOrigins } = await import("./site-approvals")

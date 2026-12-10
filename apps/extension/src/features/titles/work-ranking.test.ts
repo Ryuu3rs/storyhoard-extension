@@ -6,7 +6,7 @@ import {
     shouldShowBetterHint,
     type VersionCtx
 } from "./work-ranking"
-import type { LibraryManga, VersionRecord } from "./database"
+import type { LibraryManga, VersionRecord } from "../../database"
 
 function v(over: Partial<VersionRecord> = {}): VersionRecord {
     return {

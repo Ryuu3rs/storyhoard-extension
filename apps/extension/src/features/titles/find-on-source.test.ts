@@ -3,15 +3,15 @@ import { parseProfile } from "@amr/source-engine"
 import { SourceChallengeError, SourceError } from "@amr/source-sdk"
 import { sourceRegistry } from "@amr/sources"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
-import { db, putVersions, type LibraryManga } from "./database"
-import { _resetProtectedStoreForTests } from "./protected-store"
+import { db, putVersions, type LibraryManga } from "../../database"
+import { _resetProtectedStoreForTests } from "../../protected-store"
 
-vi.mock("./features/updates/chapter-cache", () => ({ scheduleChapterListRefresh: vi.fn() }))
-vi.mock("./settings", () => ({ getSettings: async () => ({ language: "en" }) }))
+vi.mock("../updates/chapter-cache", () => ({ scheduleChapterListRefresh: vi.fn() }))
+vi.mock("../../settings", () => ({ getSettings: async () => ({ language: "en" }) }))
 
-const { registerProfile } = await import("./features/sources/arch-sources")
-const { clearSourceResponseCaches } = await import("./features/sources/sources")
-const { workKeyOf } = await import("./work-identity")
+const { registerProfile } = await import("../sources/arch-sources")
+const { clearSourceResponseCaches } = await import("../sources/sources")
+const { workKeyOf } = await import("../../work-identity")
 const { cancelFind, findTitlesOnSource, pageNamesTitle, slugFromName, slugGuesses } = await import("./find-on-source")
 const { recordMirrorVersions } = await import("./work-versions")
 

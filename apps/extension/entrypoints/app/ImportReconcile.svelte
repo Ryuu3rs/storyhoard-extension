@@ -20,7 +20,7 @@
         type LinkAttempt,
         type TitleLogEntry,
         type SweepMeta
-    } from "../../src/reconcile-match"
+    } from "../../src/features/titles/reconcile-match"
 
     type SearchResult = {
         title: string

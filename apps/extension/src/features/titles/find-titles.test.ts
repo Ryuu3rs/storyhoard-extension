@@ -1,25 +1,25 @@
 import "fake-indexeddb/auto"
 import { sourceRegistry } from "@amr/sources"
 import { fakeBrowser } from "wxt/testing"
-import { storageReturnsCopies } from "../test-support/fake-storage"
+import { storageReturnsCopies } from "../../test-support/fake-storage"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
-import type { HandlerContext } from "../background/handler-types"
-import { fakeSiteAdapter } from "../fake-sites"
-import { runtimeRequestSchema, type RuntimeRequest } from "../runtime"
+import type { HandlerContext } from "../../background/handler-types"
+import { fakeSiteAdapter } from "../../fake-sites"
+import { runtimeRequestSchema, type RuntimeRequest } from "../../runtime"
 
 vi.stubGlobal("browser", fakeBrowser)
 storageReturnsCopies()
 
 const libraryMock = vi.hoisted(() => ({ switch: vi.fn() }))
 const diagMock = vi.hoisted(() => ({ info: vi.fn(), warn: vi.fn(), error: vi.fn() }))
-vi.mock("./library", () => ({ libraryHandlers: { "library:switch": libraryMock.switch } }))
-vi.mock("../diag-log", () => ({ diag: diagMock }))
-vi.mock("../features/updates/chapter-cache", () => ({ scheduleChapterListRefresh: vi.fn() }))
-vi.mock("../settings", () => ({ getSettings: vi.fn().mockResolvedValue({ language: "en" }) }))
+vi.mock("../../handlers/library", () => ({ libraryHandlers: { "library:switch": libraryMock.switch } }))
+vi.mock("../../diag-log", () => ({ diag: diagMock }))
+vi.mock("../updates/chapter-cache", () => ({ scheduleChapterListRefresh: vi.fn() }))
+vi.mock("../../settings", () => ({ getSettings: vi.fn().mockResolvedValue({ language: "en" }) }))
 
-const { db } = await import("../database")
-import type { LibraryManga } from "../database"
-const { titleSourcesHandlers } = await import("./title-sources")
+const { db } = await import("../../database")
+import type { LibraryManga } from "../../database"
+const { titleSourcesHandlers } = await import("./handlers")
 
 const SITE = "newsite"
 const SERIES = (slug: string) => `https://${SITE}.example/manga/${slug}`

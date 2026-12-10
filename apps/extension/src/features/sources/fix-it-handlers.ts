@@ -10,13 +10,13 @@ import {
     storedRowAccessPatterns
 } from "./arch-sources"
 import { db, isSiteWideUrl, type LibraryManga } from "../../database"
-import { buildAdoptRequest } from "../../find-source"
+import { buildAdoptRequest } from "../titles/find-source"
 import { isHostnameTitle } from "./fix-it-groups"
 import { accessPatternsOf, librarySiteProfile, saveLibrarySiteProfile } from "./library-site"
 import { isStillSample } from "../../core/sample-rows"
 import { approveSiteOrigins, holdsChosenAccess } from "./site-approvals"
 import { getSourceById } from "./sources"
-import { resolveSource } from "../../source-resolver"
+import { resolveSource } from "../titles/source-resolver"
 import type { SiteAccessState } from "./library-site-access"
 import { libraryHandlers } from "../../handlers/library"
 

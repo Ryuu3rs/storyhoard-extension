@@ -12,7 +12,7 @@
     import { onDestroy, onMount, tick, type Snippet } from "svelte"
     import type { Suggestion } from "../../../src/suggestions"
     import { proxiedCoverUrl } from "../../../src/cover-crossorigin"
-    import { hasNoSite } from "../../../src/find-source"
+    import { hasNoSite } from "../../../src/features/titles/find-source"
     import { sendRuntimeMessage } from "../../../src/runtime"
     import { runSettled } from "../../../src/bulk"
     import { patternCoversUrl, sourceOrigins } from "../../../src/features/sources/permissions"

@@ -9,9 +9,9 @@ import {
     type LibraryManga
 } from "../database"
 import { getImportFormat, type ImportedManga } from "../import"
-import { buildAdoptRequest, entryNeedsSource } from "../find-source"
+import { buildAdoptRequest, entryNeedsSource } from "../features/titles/find-source"
 import { sanitizePageText } from "../page-text"
-import { resolveSource } from "../source-resolver"
+import { resolveSource } from "../features/titles/source-resolver"
 import { libraryHandlers } from "./library"
 
 // Upper bound on how many sourceless rows one auto-resolve pass will touch, so a huge

@@ -1,5 +1,5 @@
 import type { LibraryManga } from "./database"
-import { hasNoSite } from "./find-source"
+import { hasNoSite } from "./features/titles/find-source"
 import { LIBRARY_STATUSES } from "./library-controls"
 import { effectiveReadingStatus, hasUpdates, isOngoing, type ReadingStatus } from "./reading-status"
 

@@ -78,8 +78,8 @@
     import { libraryStore } from "../../src/ui/stores/library.svelte"
     import { libraryPage } from "../../src/ui/stores/library-page.svelte"
     import { suggestions as suggestionsStore } from "../../src/ui/stores/suggestions.svelte"
-    import type { SourceCandidate } from "../../src/title-sources"
-    import { isCatalogAdd } from "../../src/find-source"
+    import type { SourceCandidate } from "../../src/features/titles/title-sources"
+    import { isCatalogAdd } from "../../src/features/titles/find-source"
 
     let sidebarRemembered = $state(primedSidebarCollapsed())
     let windowWidth = $state(window.innerWidth)

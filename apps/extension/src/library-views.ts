@@ -1,6 +1,6 @@
 import { KeyedView, ViewSummary, invalidateAllViews, titleKeys } from "./core/views/keyed-view"
 import { db, type LibraryManga } from "./database"
-import { isCatalogAdd } from "./find-source"
+import { isCatalogAdd } from "./features/titles/find-source"
 import { hasNewerChapters, neverRead } from "./reading-status"
 
 // Every library title by id, as stored. The views built from the library share it, so the background reads

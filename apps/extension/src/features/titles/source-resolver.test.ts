@@ -1,20 +1,20 @@
 import { beforeEach, describe, expect, it, vi } from "vitest"
 
-vi.mock("./features/sources/sources", () => ({
+vi.mock("../sources/sources", () => ({
     searchManga: vi.fn(),
     getPagesCapableSourceIds: vi.fn(() => new Set<string>())
 }))
-vi.mock("./settings", () => ({
+vi.mock("../../settings", () => ({
     getSettings: vi.fn()
 }))
-vi.mock("./metadata", () => ({
+vi.mock("../../metadata", () => ({
     resolveSearchTitles: vi.fn()
 }))
 
-import { resolveSearchTitles } from "./metadata"
-import { getSettings } from "./settings"
+import { resolveSearchTitles } from "../../metadata"
+import { getSettings } from "../../settings"
 import { resolveSource } from "./source-resolver"
-import { getPagesCapableSourceIds, searchManga, type MangaSearchResult } from "./features/sources/sources"
+import { getPagesCapableSourceIds, searchManga, type MangaSearchResult } from "../sources/sources"
 
 const search = vi.mocked(searchManga)
 const pagesCapable = vi.mocked(getPagesCapableSourceIds)

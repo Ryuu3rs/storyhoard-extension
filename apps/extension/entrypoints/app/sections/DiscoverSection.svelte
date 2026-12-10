@@ -48,8 +48,8 @@
     import { keepFocusIn } from "../../../src/focus-trap"
     import { uniqueBy } from "../../../src/unique"
     import { normalizeTitle } from "@amr/normalize"
-    import { hasNoSite } from "../../../src/find-source"
-    import { normTitle } from "../../../src/reconcile-match"
+    import { hasNoSite } from "../../../src/features/titles/find-source"
+    import { normTitle } from "../../../src/features/titles/reconcile-match"
 
     // A search or a focus asked for from another page (a Library row, a suggestion card, the title drawer),
     // carried out once this section is showing.

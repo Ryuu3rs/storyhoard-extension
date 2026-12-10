@@ -15,7 +15,7 @@ const { resolveSource, switchHandler } = vi.hoisted(() => ({
 
 // resolveSource is the read-only resolver; stub it per title so the test drives the
 // confidence gate directly instead of hitting live source search.
-vi.mock("../source-resolver", () => ({
+vi.mock("../features/titles/source-resolver", () => ({
     resolveSource: (input: unknown) => resolveSource(input)
 }))
 

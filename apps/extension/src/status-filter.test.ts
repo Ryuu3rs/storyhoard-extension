@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest"
 import type { LibraryManga } from "./database"
-import { hasNoSite } from "./find-source"
+import { hasNoSite } from "./features/titles/find-source"
 import { LIBRARY_STATUSES } from "./library-controls"
 import { effectiveReadingStatus, hasNewerChapters, isOngoing, neverRead } from "./reading-status"
 import { countStatuses, rowStatusFacts, statusFacts, statusMatches } from "./status-filter"

@@ -1,12 +1,12 @@
 <script lang="ts">
     import type { LibraryManga } from "../../src/ui/row-types"
-    import type { ResolveResult } from "../../src/source-resolver"
+    import type { ResolveResult } from "../../src/features/titles/source-resolver"
     import { sendRuntimeMessage } from "../../src/runtime"
     import { sources } from "../../src/ui/stores/sources.svelte"
     import { onMount } from "svelte"
     import { openExternal } from "../../src/open-external"
     import { proxiedCoverUrl } from "../../src/cover-crossorigin"
-    import { buildResolveRequest, type MangaSearchResult } from "../../src/find-source"
+    import { buildResolveRequest, type MangaSearchResult } from "../../src/features/titles/find-source"
 
     // Manual, per-title "Find source" flow for a library row that has no live readable
     // source (a tracking-only anilist.co/import entry, a manual dead-source import, or a

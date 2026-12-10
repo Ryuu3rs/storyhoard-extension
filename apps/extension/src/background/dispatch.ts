@@ -14,7 +14,7 @@ import { addSourceHandlers } from "../features/sources/add-source-handlers"
 import { followAllHandlers } from "../features/on-page/follow-all"
 import { handoffHandlers } from "../features/account-sync/handoff-handlers"
 import { siteSessionHandlers } from "../features/sources/site-session-handlers"
-import { titleSourcesHandlers } from "../handlers/title-sources"
+import { titleSourcesHandlers } from "../features/titles/handlers"
 import type { HandlerMap } from "./handler-types"
 
 // Merged dispatch table for every RuntimeRequest variant. TypeScript's structural

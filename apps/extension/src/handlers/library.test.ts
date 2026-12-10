@@ -66,7 +66,7 @@ const changes = recordChanges()
 const { libraryHandlers, isFallbackCreated } = await import("./library")
 const { parseCatalogTitle } = await import("../catalog-search")
 const { planToReadRequest } = await import("../weeb-discover")
-const { entryNeedsSource, hasNoSite } = await import("../find-source")
+const { entryNeedsSource, hasNoSite } = await import("../features/titles/find-source")
 const { registerFakeSites } = await import("../fake-sites")
 
 // The sites these tests use stand in for adapters the extension no longer bundles.

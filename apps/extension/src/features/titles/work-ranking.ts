@@ -1,6 +1,6 @@
-import { workKeyOf } from "./work-identity"
+import { workKeyOf } from "../../work-identity"
 import { versionIdFor } from "./work-versions"
-import type { LibraryManga, VersionRecord, WorkOverride } from "./database"
+import type { LibraryManga, VersionRecord, WorkOverride } from "../../database"
 
 // ARCH TRACK A: the best-version ranking core. Pure functions over the version pool - no I/O, no
 // browser, fully offline. Every surface (library card, search, panel hint, open-best) reads these

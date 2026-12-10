@@ -7,22 +7,22 @@ import {
     listWorkOverrides,
     trackKeys,
     type LibraryManga
-} from "./database"
-import { isDetectedSourceId } from "./features/sources/detected-site"
+} from "../../database"
+import { isDetectedSourceId } from "../sources/detected-site"
 import { hasNoSite } from "./find-source"
-import { getCachedOfficialSites } from "./features/sources/official-sources"
-import { matchReadChapterId } from "./core/chapter-number"
-import { isStillSample } from "./core/sample-rows"
-import { listSourceLabels } from "./features/sources/source-prefs"
+import { getCachedOfficialSites } from "../sources/official-sources"
+import { matchReadChapterId } from "../../core/chapter-number"
+import { isStillSample } from "../../core/sample-rows"
+import { listSourceLabels } from "../sources/source-prefs"
 import {
     findSource,
     getSourceById,
     listChaptersForSource,
     resolveChapterUrl,
     resolveMangaUrl
-} from "./features/sources/sources"
+} from "../sources/sources"
 import { ownSourceVersion, recordMirrorVersions, versionIdFor } from "./work-versions"
-import { workKeyOf } from "./work-identity"
+import { workKeyOf } from "../../work-identity"
 
 export type TitleSourceRow = {
     id: string

@@ -1,4 +1,4 @@
-import { resolveSearchTitles } from "./metadata"
+import { resolveSearchTitles } from "../../metadata"
 import {
     cleanQuery,
     dedupeCandidates,
@@ -9,8 +9,8 @@ import {
     selectCloseMatches,
     selectExactMatches
 } from "./reconcile-match"
-import { getSettings } from "./settings"
-import { getPagesCapableSourceIds, searchManga, type MangaSearchResult } from "./features/sources/sources"
+import { getSettings } from "../../settings"
+import { getPagesCapableSourceIds, searchManga, type MangaSearchResult } from "../sources/sources"
 
 // How confident the resolver is that `best` is the same series as the requested title:
 //   high - an exact normalized-title match that also clears the chapter-count

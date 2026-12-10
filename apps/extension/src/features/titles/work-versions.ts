@@ -1,7 +1,7 @@
 import { sourceRegistry } from "@amr/sources"
-import { getCachedOfficialSites, isOfficialHost, type OfficialSite } from "./features/sources/official-sources"
+import { getCachedOfficialSites, isOfficialHost, type OfficialSite } from "../sources/official-sources"
 import { hasNoSite } from "./find-source"
-import { workKeyOf } from "./work-identity"
+import { workKeyOf } from "../../work-identity"
 import {
     db,
     isHttpUrl,
@@ -10,7 +10,7 @@ import {
     trackKeys,
     type LibraryManga,
     type VersionRecord
-} from "./database"
+} from "../../database"
 
 // ARCH TRACK A: write-through helpers that populate the best-version pool. Own-source rows come from
 // the library (ensureOwnSourceVersions); cross-source rows come from an explicit mirror-check of a
