@@ -737,6 +737,7 @@ export type TrackedStore =
     | "pageBookmarks"
     | "downloads"
     | "sourceLinks"
+    | "covers"
     | "workOverrides"
 export type TitleStore = Exclude<TrackedStore, "workOverrides">
 export const TITLE_STORES: readonly TitleStore[] = [
@@ -745,7 +746,8 @@ export const TITLE_STORES: readonly TitleStore[] = [
     "progress",
     "historyEvents",
     "downloads",
-    "pageBookmarks"
+    "pageBookmarks",
+    "covers"
 ]
 
 // The given titles' rows, plus their rows in each listed store.
@@ -943,23 +945,28 @@ export async function cacheCover(mangaId: string, blob: Blob): Promise<void> {
     // fire-and-forget, network-bound) cover fetch and this write - by now the title may
     // be gone. A bare put() would create a row keyed by a non-existent manga that nothing
     // reconciles, wasting space and able to resurface as a stale image if the id is reused.
-    await db.transaction("rw", [db.manga, db.covers], async () => {
-        if (!(await db.manga.get(mangaId))) return
-        await db.covers.put({ mangaId, blob, cachedAt: Date.now() })
-    })
+    await trackKeys("covers", [mangaId], () =>
+        db.transaction("rw", [db.manga, db.covers], async () => {
+            if (!(await db.manga.get(mangaId))) return
+            await db.covers.put({ mangaId, blob, cachedAt: Date.now() })
+        })
+    )
 }
 
 export async function dropCachedCover(mangaId: string): Promise<void> {
-    await db.covers.delete(mangaId)
+    await trackKeys("covers", [mangaId], () => db.covers.delete(mangaId))
 }
 
 // A placeholder a site served as the cover is worse than none: without it the library shows the title's initial.
 export async function dropPlaceholderCover(mangaId: string): Promise<void> {
-    await trackTitles([mangaId], () =>
-        db.transaction("rw", [db.manga, db.covers], async () => {
-            await db.manga.update(mangaId, { coverUrl: undefined })
-            await db.covers.delete(mangaId)
-        })
+    await trackTitles(
+        [mangaId],
+        () =>
+            db.transaction("rw", [db.manga, db.covers], async () => {
+                await db.manga.update(mangaId, { coverUrl: undefined })
+                await db.covers.delete(mangaId)
+            }),
+        ["covers"]
     )
 }
 
@@ -985,7 +992,7 @@ export async function getCachedCovers(mangaIds: readonly string[]): Promise<Map<
 export async function clearLibrary(): Promise<string[]> {
     return trackAllTitles(
         () => clearLibraryRows(),
-        ["sourceLinks", "chapters", "progress", "historyEvents", "downloads", "pageBookmarks"]
+        ["sourceLinks", "chapters", "progress", "historyEvents", "downloads", "pageBookmarks", "covers"]
     )
 }
 
@@ -4290,7 +4297,16 @@ export async function restoreBackup(id: number): Promise<{ manga: number; chapte
                     .map(d => d.chapterId)
                 if (orphanDownloadIds.length > 0) await db.downloads.bulkDelete(orphanDownloadIds)
                 return result
-            }, ["sourceLinks", "chapters", "progress", "historyEvents", "pageBookmarks", "workOverrides", "downloads"])
+            }, [
+                "sourceLinks",
+                "chapters",
+                "progress",
+                "historyEvents",
+                "pageBookmarks",
+                "workOverrides",
+                "downloads",
+                "covers"
+            ])
     )
 }
 

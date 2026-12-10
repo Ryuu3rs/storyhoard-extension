@@ -3,13 +3,21 @@ import { wakesLibrary, wakesReaderChapters } from "./page-refresh"
 
 describe("wakesLibrary", () => {
     it("wakes for a change to any store the library shows", () => {
-        for (const table of ["manga", "chapters", "progress", "historyEvents", "pageBookmarks", "downloads"] as const) {
+        for (const table of [
+            "manga",
+            "chapters",
+            "progress",
+            "historyEvents",
+            "pageBookmarks",
+            "downloads",
+            "covers"
+        ] as const) {
             expect(wakesLibrary([{ table, ids: ["x"] }])).toBe(true)
         }
     })
 
     it("stays asleep for stores it does not show", () => {
-        expect(wakesLibrary([{ table: "covers", ids: ["x"] }, { table: "settings" }, { table: "siteSessions" }])).toBe(
+        expect(wakesLibrary([{ table: "logs", ids: ["x"] }, { table: "settings" }, { table: "siteSessions" }])).toBe(
             false
         )
     })

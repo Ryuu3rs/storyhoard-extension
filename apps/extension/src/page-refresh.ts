@@ -12,7 +12,8 @@ export const LIBRARY_TABLES: readonly ChangeTable[] = [
     "chapters",
     "progress",
     "pageBookmarks",
-    "historyEvents"
+    "historyEvents",
+    "covers"
 ]
 
 // Title fields only the background reads. A change to nothing else leaves the library page as it was.

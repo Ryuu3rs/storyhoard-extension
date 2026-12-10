@@ -141,7 +141,7 @@ async function cleanSampleRows(): Promise<SampleCleanupResult> {
                             await db.covers.delete(manga.id)
                             await db.manga.delete(manga.id)
                         },
-                        ["chapters", "sourceLinks"]
+                        ["chapters", "sourceLinks", "covers"]
                     )
                     result.removed.push(manga.id)
                     removedAt.set(manga.id, manga.updatedAt)

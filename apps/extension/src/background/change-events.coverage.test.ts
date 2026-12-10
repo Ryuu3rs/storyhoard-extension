@@ -17,6 +17,7 @@ const STORES = [
     "historyEvents",
     "pageBookmarks",
     "downloads",
+    "covers",
     "workOverrides"
 ]
 
