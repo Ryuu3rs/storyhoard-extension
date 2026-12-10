@@ -130,6 +130,10 @@ export type LibraryManga = MangaRecord & {
     // auto-add caps (handlers/reader.ts), so titles synced, imported or added by hand never use them up.
     // Local to this device: dropped on every export (file, gist, backup) and import, never in the account sync.
     autoAddedAt?: number
+    // When the user moved this title onto its id: a relink to another site, or a merge into it. A removal of
+    // this id the account holds from before then does not take the title; the push re-adds it. Local to this
+    // device like autoAddedAt.
+    placedAt?: number
 }
 
 export type HistoryEvent = {
@@ -3400,8 +3404,8 @@ export async function exportDatabase(): Promise<LibraryExportEnvelope> {
 }
 
 function withoutLocalOnlyFields<T>(row: T): T {
-    if (!row || typeof row !== "object" || !("autoAddedAt" in row)) return row
-    const { autoAddedAt: _local, ...rest } = row as T & { autoAddedAt?: unknown }
+    if (!row || typeof row !== "object" || !("autoAddedAt" in row || "placedAt" in row)) return row
+    const { autoAddedAt: _added, placedAt: _placed, ...rest } = row as T & { autoAddedAt?: unknown; placedAt?: unknown }
     return rest as T
 }
 
@@ -3511,7 +3515,8 @@ const STRIPPABLE_MANGA_FIELDS = new Set([
     "chapterNumberingUnreliable",
     "listBaselinePending",
     "sourceRestoredAt",
-    "autoAddedAt"
+    "autoAddedAt",
+    "placedAt"
 ])
 
 // sourceUrl is opened and fetched, so anything other than a web URL or the app's own amr:

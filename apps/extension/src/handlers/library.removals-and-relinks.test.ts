@@ -259,6 +259,67 @@ afterEach(() => {
     vi.useRealTimers()
 })
 
+describe("a relink back onto an id the account already removed", () => {
+    it("relink to another site, sync, relink back, sync: the title stays, under the id it now has", async () => {
+        const a = "demo:manga:a"
+        const b = "other:manga:b"
+        await synced(manga({ id: a, title: "Moved", sourceMangaId: "a", mangaUrl: "https://demo.example/manga/a" }))
+        await linked()
+
+        tick()
+        let url = mockResolve(b, "other", "b")
+        await libraryHandlers["library:relink"]!({ type: "library:relink", mangaId: a, url } as never, ctx)
+        await sync()
+        expect(account.live(b)).toBe(true)
+        expect(account.live(a)).toBe(false)
+
+        // The user picks the first site again.
+        tick()
+        url = mockResolve(a, "demo", "a")
+        await libraryHandlers["library:relink"]!({ type: "library:relink", mangaId: b, url } as never, ctx)
+        expect(await db.manga.get(a)).toBeDefined()
+        await sync()
+        await sync()
+
+        expect((await db.manga.toArray()).map(m => m.id)).toEqual([a])
+        expect([account.live(a), account.live(b)]).toEqual([true, false])
+        expect(await getTombstones()).toEqual({})
+    })
+
+    it("keeps the old row on the account until the account takes the re-added new one", async () => {
+        const a = "demo:manga:a"
+        const b = "other:manga:b"
+        await synced(manga({ id: a, title: "Moved", sourceMangaId: "a", mangaUrl: "https://demo.example/manga/a" }))
+        // The account removed the new id before the relink.
+        account.seed({ clientId: b, title: b, normalizedTitle: b, deleted: true, clientUpdatedAt: Date.now() - 5000 })
+        await linked()
+
+        tick()
+        const url = mockResolve(b, "other", "b")
+        await libraryHandlers["library:relink"]!({ type: "library:relink", mangaId: a, url } as never, ctx)
+        // The re-add is refused this time.
+        account.failPost = (_n, items) =>
+            items.some(i => i.clientId === b && i.deleted === false)
+                ? json({
+                      accepted: [],
+                      rejected: [],
+                      invalid: [{ clientId: b, issues: ["try later"] }],
+                      serverTime: Date.now()
+                  })
+                : undefined
+        await sync()
+        expect([account.live(a), account.live(b)]).toEqual([true, false])
+        expect((await getTombstones())[a]).toBeDefined()
+        expect(await db.manga.get(b)).toBeDefined()
+
+        account.failPost = undefined
+        await sync()
+        expect([account.live(a), account.live(b)]).toEqual([false, true])
+        expect(await getTombstones()).toEqual({})
+        expect((await db.manga.toArray()).map(m => m.id)).toEqual([b])
+    })
+})
+
 describe("a clear racing a sync pull", () => {
     it("keeps the clear when a pulled row lands while its removals are being parked", async () => {
         const id = "demo:manga:r"

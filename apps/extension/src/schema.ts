@@ -46,6 +46,7 @@ export const libraryMangaSchema = mangaRecordSchema
         listBaselinePending: z.boolean().optional(),
         sourceRestoredAt: z.number().int().nonnegative().optional(),
         autoAddedAt: z.number().int().nonnegative().optional(),
+        placedAt: z.number().int().nonnegative().optional(),
         altTitles: z.array(z.string()).optional(),
         mediaType: z.enum(["manga", "manhwa", "manhua", "webtoon", "novel", "book"]).optional()
     })

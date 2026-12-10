@@ -766,7 +766,10 @@ export const libraryHandlers: HandlerMap = {
             async () => {
                 const present = await presentIds(losers)
                 const merged = await mergeMangaRecords(request.primaryId, request.loserIds)
-                return { removed: present, value: merged }
+                if (present.length === 0) return { removed: present, value: merged }
+                const placedAt = Date.now()
+                await updateManga(request.primaryId, { placedAt })
+                return { removed: present, value: { ...merged, placedAt } }
             }
         )
     },
@@ -1258,6 +1261,7 @@ export const libraryHandlers: HandlerMap = {
                 ? { readingStatusUpdatedAt: existing.readingStatusUpdatedAt }
                 : {}),
             ...(existing.workId !== undefined ? { workId: existing.workId } : {}),
+            ...(newId !== request.mangaId ? { placedAt: now } : {}),
             updatedAt: now
         }
         const newSourceLink: SourceLinkRecord = {

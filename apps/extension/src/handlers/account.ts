@@ -652,6 +652,8 @@ async function syncOnce(run: AccountRun, token: string): Promise<AccountProfile>
         const pulledTo = cursor
         if (pulledTo) await commit(() => updateAccountProfile({ pullCursor: pulledTo }))
 
+        // Rows the account has not taken in this run. A parked removal of a title moved onto one of them waits, so
+        // the old row stays on the account until the new one is there.
         const refused = new Set<string>()
         // What the server took is recorded batch by batch, so a failure partway costs only the rest.
         const pushBatches = async (items: SyncItem[], onResult: (result: PushResult) => Promise<void>) => {
@@ -676,6 +678,7 @@ async function syncOnce(run: AccountRun, token: string): Promise<AccountProfile>
                 for (const clientId of result.accepted) {
                     const row = sent.get(clientId)
                     if (!row) continue
+                    refused.delete(clientId)
                     const shadow = await db.syncShadow.get(clientId)
                     const sentSource = typeof row.sourceId === "string" ? { accountSourceId: row.sourceId } : {}
                     await saveSyncShadow({ ...shadow, ...withoutFlags(row), ...sentSource } as SyncShadow)
@@ -692,9 +695,10 @@ async function syncOnce(run: AccountRun, token: string): Promise<AccountProfile>
                     if (r.reason === "deleted") {
                         const local = await db.manga.get(r.clientId)
                         if (!local) continue
-                        // Only a title added here after the removal is a real re-add; a row that a background
-                        // write merely touched goes with the removal.
-                        if (local.addedAt > r.server.clientUpdatedAt) {
+                        // Only a title placed here after the removal is a real re-add: added, or moved onto this
+                        // id by the user. A row that a background write merely touched goes with the removal.
+                        if (Math.max(local.addedAt, local.placedAt ?? 0) > r.server.clientUpdatedAt) {
+                            refused.add(r.clientId)
                             reAdds.push({ ...toSyncItem(await stampFreshStart(local)), deleted: false })
                         } else {
                             await forgetSyncShadow(r.clientId)
