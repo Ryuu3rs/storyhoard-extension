@@ -157,7 +157,9 @@ export function injectChapterPrompt(
         for (const old of Array.from(document.querySelectorAll("[" + READER_ATTR + "]"))) {
             if (!counts.has(old)) old.removeAttribute(READER_ATTR)
         }
-        for (const [parent, n] of counts) if (n >= 1) parent.setAttribute(READER_ATTR, "1")
+        for (const [parent, n] of counts) {
+            if (n >= 1 && parent.getAttribute(READER_ATTR) !== "1") parent.setAttribute(READER_ATTR, "1")
+        }
     }
     function setLayer(key: string, css: string | null) {
         if (css === null) {

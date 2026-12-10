@@ -659,6 +659,37 @@ describe("the panel in a page that is out to misuse it", () => {
         expect(sentOfType("chapter:track")).toHaveLength(1)
     })
 
+    function pageImages(container: { innerHTML: string; querySelectorAll(s: string): Iterable<object> }, html: string) {
+        container.innerHTML = html
+        for (const img of container.querySelectorAll("img")) {
+            Object.defineProperties(img, {
+                naturalWidth: { value: 800, configurable: true },
+                naturalHeight: { value: 1200, configurable: true },
+                clientWidth: { value: 800, configurable: true },
+                clientHeight: { value: 1200, configurable: true }
+            })
+        }
+    }
+
+    it("marks a page-image container once instead of on every poll, and still marks one a lazy reader adds", async () => {
+        const document = installDom()
+        const reading = document.querySelector(".reading-content")!
+        pageImages(reading, '<img src="p1.jpg"><img src="p2.jpg">')
+        const marks = vi.spyOn(reading, "setAttribute")
+        injectChapterPrompt(PAGE, [], undefined, null, "followed", { fitWidth: true })
+        expect(reading.getAttribute("data-amr-reader")).toBe("1")
+
+        await vi.advanceTimersByTimeAsync(1200 * 4)
+        expect(marks.mock.calls.filter(([name]) => name === "data-amr-reader")).toHaveLength(1)
+
+        const lazy = document.createElement("div")
+        document.body.appendChild(lazy)
+        pageImages(lazy, '<img data-src="p3.jpg">')
+        await vi.advanceTimersByTimeAsync(1200)
+        expect(lazy.getAttribute("data-amr-reader")).toBe("1")
+        expect(reading.getAttribute("data-amr-reader")).toBe("1")
+    })
+
     describe("Mark & next", () => {
         const NEXT = "https://reader.example/manga/demo/chapter-4"
 
