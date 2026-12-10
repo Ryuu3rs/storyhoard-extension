@@ -11,6 +11,17 @@ import type { PushResult, SyncItem } from "./account"
 // decisions the real account makes. Each device is a snapshot of the library, its shadows, its account profile
 // and its parked removals, loaded into the one test database while that device acts.
 
+vi.mock("./sources", async importOriginal => ({
+    ...(await importOriginal<typeof import("./sources")>()),
+    resolveChapterUrl: vi.fn(),
+    findSource: vi.fn()
+}))
+vi.mock("./background/covers", async importOriginal => ({
+    ...(await importOriginal<typeof import("./background/covers")>()),
+    fetchCoverBlob: vi.fn()
+}))
+vi.mock("./background/chapter-cache", () => ({ scheduleChapterListRefresh: vi.fn() }))
+
 vi.stubGlobal("browser", fakeBrowser)
 storageReturnsCopies()
 const fetchMock = vi.fn<typeof fetch>()
@@ -22,6 +33,8 @@ const { getTombstones, toSyncItem } = await import("./account")
 const { runAccountSync } = await import("./handlers/account")
 const { libraryHandlers } = await import("./handlers/library")
 const { buildPatch } = await import("./sync-merge")
+const { resolveChapterUrl, findSource } = await import("./sources")
+const database = await import("./database")
 
 const ctx = { sender: {} as never }
 const TOKEN = "weeb_test_token_1234567890"
@@ -702,6 +715,202 @@ describe("two devices, shuffled orders", () => {
             }
         }
     )
+
+    // Three devices hold a title. C reads it further and has not synced, B removes it, and A, not yet knowing, moves
+    // another copy onto it a moment after the removal: a merge into it, or a relink onto it. Owner ruling: the moved
+    // title stays, and C's reading from before the removal does not come back with it.
+    async function moveOntoRemoved(timing: string, seed: number) {
+        const random = rng(seed)
+        account.pageSize = 1 + Math.floor(random() * 3)
+        const relink = timing.startsWith("relink")
+        const target = relink ? "other:manga:n" : "p"
+        const [a, b] = await startWith(
+            title(target, {
+                ...(relink ? { sourceId: "other" } : {}),
+                lastReadChapterNumber: 5,
+                lastReadChapterUrl: chapterUrl(target, 5)
+            }),
+            title("l", { lastReadChapterNumber: 7, lastReadChapterUrl: chapterUrl("l", 7), rating: 4 }),
+            title("x")
+        )
+        const c = newDevice("C")
+        await sync(c)
+
+        await on(c, () => readHere(target, 60))
+        const removedAt = await on(b, async () => {
+            await removeHere(target)
+            return (await getTombstones())[target]!
+        })
+        tick()
+        const moved = await on(a, async () => {
+            if (relink) {
+                vi.mocked(resolveChapterUrl).mockResolvedValue({
+                    manga: {
+                        manga: { ...title(target), sourceId: undefined },
+                        sourceId: "other",
+                        sourceMangaId: "n",
+                        url: `https://other.example/manga/n`
+                    },
+                    chapter: {
+                        id: "other:chapter:n:1",
+                        mangaId: target,
+                        sourceId: "other",
+                        title: "Ch 1",
+                        url: "https://other.example/manga/n/ch-1",
+                        sortKey: 1
+                    },
+                    pages: []
+                } as never)
+                vi.mocked(findSource).mockReturnValue({ manifest: { id: "other" } } as never)
+                await libraryHandlers["library:relink"]!(
+                    { type: "library:relink", mangaId: "l", url: "https://other.example/manga/n/ch-1" } as never,
+                    ctx
+                )
+            } else {
+                await libraryHandlers["library:merge"]!(
+                    { type: "library:merge", primaryId: target, loserIds: ["l"] } as never,
+                    ctx
+                )
+            }
+            return (await db.manga.get(target))!
+        })
+        for (const step of shuffle(["A rates x", "C rates x"], random)) {
+            await on(step === "A rates x" ? a : c, () => rateHere("x", step === "A rates x" ? 2 : 3))
+        }
+
+        for (const device of timing.endsWith("A syncs first") ? [a, b] : [b, a]) await sync(device)
+        await sync(c)
+        for (const device of [a, b, c, a, b, c]) await sync(device)
+
+        const read = moved.lastReadChapterNumber
+        expect(read).not.toBe(60)
+        expect([...account.live().keys()].sort()).toEqual([target, "x"].sort())
+        expect(account.rows.get(target)).toMatchObject({ lastReadChapterNumber: read, rating: 4 })
+        expect(account.rows.get(target)?.["progressResetAt"]).toBeGreaterThanOrEqual(removedAt)
+        for (const device of [a, b, c]) {
+            expect(device.manga.map(m => m.id).sort(), device.name).toEqual([target, "x"].sort())
+            expect(
+                device.manga.find(m => m.id === target),
+                device.name
+            ).toMatchObject({
+                lastReadChapterNumber: read,
+                rating: 4
+            })
+            await settled(device)
+        }
+    }
+
+    it.each(cases(["merge, B syncs first", "relink, B syncs first"] as const))(
+        "a title moved onto one another device removed keeps the move, without a third device's older reading ($timing, seed $seed)",
+        ({ timing, seed }) => moveOntoRemoved(timing, seed)
+    )
+
+    // WEEB-77: merge or relink onto a title another device removed is order-dependent with three devices. When the
+    // moved row reaches the account before the removal, the removal is refused as stale and no fresh start is
+    // stamped, so C's reading from before the removal (60) wins. A fix must not reset titles on every refused
+    // removal: see the plain-edit tests below.
+    it.fails.each(cases(["merge, A syncs first", "relink, A syncs first"] as const))(
+        "a title moved onto one another device removed ends the same when the move reaches the account first ($timing, seed $seed)",
+        ({ timing, seed }) => moveOntoRemoved(timing, seed)
+    )
+
+    // A plain edit on A after B's removal (a rating, or a background update check) that reaches the account first
+    // keeps the title, and nobody put it back: C's reading (60) must survive. Guards a WEEB-77 fix that resets a title
+    // on any refused removal.
+    async function plainEditAfterRemoval(timing: "A syncs first" | "B syncs first", edit: "rating" | "update check") {
+        const [a, b] = await startWith(
+            title("t", { lastReadChapterNumber: 5, lastReadChapterUrl: chapterUrl("t", 5) }),
+            title("x")
+        )
+        const c = newDevice("C")
+        await sync(c)
+        await on(c, () => readHere("t", 60))
+        await on(b, () => removeHere("t"))
+        tick()
+        await on(a, async () => {
+            if (edit === "rating") return rateHere("t", 2)
+            tick()
+            const listed = {
+                id: "demo:chapter:t:6",
+                mangaId: "t",
+                sourceId: "demo",
+                title: "Ch 6",
+                url: chapterUrl("t", 6),
+                sortKey: 6
+            }
+            await database.applyUpdateCheckResult({
+                mangaId: "t",
+                chapters: [listed],
+                latest: listed,
+                previousLatestChapterId: undefined,
+                previousLatestChapterNumber: undefined
+            })
+        })
+        for (const device of timing === "A syncs first" ? [a, b] : [b, a]) await sync(device)
+        await sync(c)
+        for (const device of [a, b, c, a, b, c]) await sync(device)
+        return { c, row: account.rows.get("t") }
+    }
+
+    it.each(["rating", "update check"] as const)(
+        "a plain %s on another device after a removal, reaching the account first, keeps a third device's reading",
+        async edit => {
+            const { c, row } = await plainEditAfterRemoval("A syncs first", edit)
+            expect(row?.deleted).toBe(false)
+            expect({ reset: row?.["progressResetAt"] ?? null, read: row?.["lastReadChapterNumber"] }).toEqual({
+                reset: null,
+                read: 60
+            })
+            expect(c.manga.find(m => m.id === "t")?.lastReadChapterNumber).toBe(60)
+        },
+        30_000
+    )
+
+    // Open, not caused by this branch's moves: a removal and a later plain edit on another device end differently by
+    // order. Edit first, the title stays with C's reading; removal first, the edit is refused and the title goes.
+    it.fails(
+        "a plain rating on another device after a removal ends the same in either order",
+        async () => {
+            const first = await plainEditAfterRemoval("A syncs first", "rating")
+            const outcome = (r: Row | undefined) =>
+                r && !r.deleted ? { live: true, read: r["lastReadChapterNumber"] } : { live: false }
+            const aFirst = outcome(first.row)
+            account = new FakeAccount()
+            serve()
+            const second = await plainEditAfterRemoval("B syncs first", "rating")
+            expect(aFirst).toEqual(outcome(second.row))
+        },
+        30_000
+    )
+
+    // A device puts a removed title back (a merge) and syncs; the remover pulls it, and while the remover's removal
+    // is on the network the other device reads chapter 70 and its patch reaches the account. That reading is kept.
+    it("a chapter read after a removal and synced during the remover's run is kept", async () => {
+        const [a, b] = await startWith(
+            title("p", { lastReadChapterNumber: 5, lastReadChapterUrl: chapterUrl("p", 5) }),
+            title("l", { lastReadChapterNumber: 7, lastReadChapterUrl: chapterUrl("l", 7), rating: 4 })
+        )
+        await on(a, () => removeHere("p"))
+        tick()
+        await on(b, () =>
+            libraryHandlers["library:merge"]!({ type: "library:merge", primaryId: "p", loserIds: ["l"] } as never, ctx)
+        )
+        await sync(b)
+        let bPatch: Item | undefined
+        await on(b, async () => {
+            await readHere("p", 70)
+            const row = (await db.manga.get("p"))!
+            bPatch = buildPatch(toSyncItem(row), (await db.syncShadow.get("p"))!, Date.now()) as unknown as Item
+        })
+        account.duringNextPush = async () => {
+            account.apply([bPatch!])
+        }
+        await sync(a)
+        const c = newDevice("C")
+        await sync(c)
+        expect(account.rows.get("p")?.["lastReadChapterNumber"]).toBe(70)
+        expect(c.manga.find(m => m.id === "p")?.lastReadChapterNumber).toBe(70)
+    }, 30_000)
 
     // A clears its library before a sync or while a push of an edit is on the network; B edits titles before or
     // after its pull of the removals. Owner ruling: a clear removes every title everywhere.
