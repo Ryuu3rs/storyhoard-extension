@@ -1,5 +1,26 @@
 import type { LibraryManga } from "./database"
-import { readChapterLabel } from "./reading-status"
+import { isCatalogAdd } from "./find-source"
+import { hasNewerChapters, neverRead, readChapterLabel } from "./reading-status"
+
+// Rows the popup renders before "Show all". Counts and totals still cover the whole overview.
+export const POPUP_ROW_CAP = 40
+
+// Unread-first overview: titles with new chapters float to the top (the review's core ask),
+// then everything else by most-recently-updated. Seed/demo rows and the "already read"
+// synthetic catalog adds are dropped - they aren't things you open to read next.
+export function popupOverview(library: readonly LibraryManga[]): LibraryManga[] {
+    return library
+        .filter(m => !(isCatalogAdd(m) && !neverRead(m)))
+        .sort(
+            (a, b) =>
+                Number(hasNewerChapters(b)) - Number(hasNewerChapters(a)) ||
+                (b.latestChapterAt ?? b.updatedAt ?? 0) - (a.latestChapterAt ?? a.updatedAt ?? 0)
+        )
+}
+
+export function visibleRows(overview: readonly LibraryManga[], showAll: boolean): readonly LibraryManga[] {
+    return showAll ? overview : overview.slice(0, POPUP_ROW_CAP)
+}
 
 export function timeAgo(ts: number | undefined, now: number): string {
     if (!ts) return ""

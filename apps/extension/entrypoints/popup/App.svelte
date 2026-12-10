@@ -11,11 +11,10 @@
     } from "../../src/follow-all-offer"
     import { SITE_GRANT_INTENT_KEY, type SiteGrantIntent } from "../../src/site-grant-intent"
     import { getCachedCovers, type LibraryManga } from "../../src/database"
-    import { hasNewerChapters, neverRead } from "../../src/reading-status"
-    import { rowSubtitle } from "../../src/popup-row"
+    import { hasNewerChapters } from "../../src/reading-status"
+    import { popupOverview, rowSubtitle, visibleRows } from "../../src/popup-row"
     import { PopupCovers } from "../../src/popup-covers"
     import { libraryCoverMode, proxiedCoverUrl } from "../../src/cover-crossorigin"
-    import { isCatalogAdd } from "../../src/find-source"
     import UsageNotice from "../app/UsageNotice.svelte"
 
     type PageState = {
@@ -98,6 +97,7 @@
     let busy = $state(false)
     let library = $state<LibraryManga[]>([])
     let libraryLoaded = $state(false)
+    let showAll = $state(false)
     let opening = $state<string | null>(null)
     // The cached cover blobs the app renders from (read straight out of IndexedDB), falling back to the
     // title's cover address the way the app's library does.
@@ -313,24 +313,20 @@
 
     // Covers only for the rows the list renders.
     async function loadCovers(): Promise<void> {
-        coverSrcs = await covers.load(overview)
+        coverSrcs = await covers.load(shown)
     }
 
     async function reloadCovers(): Promise<void> {
-        coverSrcs = await covers.reload(overview)
+        coverSrcs = await covers.reload(shown)
     }
 
-    // Unread-first overview: titles with new chapters float to the top (the review's core ask),
-    // then everything else by most-recently-updated. Seed/demo rows and the "already read"
-    // synthetic catalog adds are dropped - they aren't things you open to read next.
-    const overview = $derived.by(() => {
-        const rows = library.filter(m => !(isCatalogAdd(m) && !neverRead(m)))
-        return [...rows].sort(
-            (a, b) =>
-                Number(hasNewerChapters(b)) - Number(hasNewerChapters(a)) ||
-                (b.latestChapterAt ?? b.updatedAt ?? 0) - (a.latestChapterAt ?? a.updatedAt ?? 0)
-        )
-    })
+    function showAllRows(): void {
+        showAll = true
+        void loadCovers()
+    }
+
+    const overview = $derived(popupOverview(library))
+    const shown = $derived(visibleRows(overview, showAll))
     const unreadCount = $derived(overview.filter(hasNewerChapters).length)
 
     // Count of unread chapters when both numbers are known, else null (show a plain "New" badge).
@@ -521,7 +517,7 @@
         </div>
     {:else}
         <ul class="titles">
-            {#each overview as m (m.id)}
+            {#each shown as m (m.id)}
                 {@const unread = hasNewerChapters(m)}
                 {@const count = newCount(m)}
                 <li>
@@ -552,5 +548,8 @@
                 </li>
             {/each}
         </ul>
+        {#if shown.length < overview.length}
+            <button type="button" class="icon show-all" onclick={showAllRows}>Show all {overview.length}</button>
+        {/if}
     {/if}
 </main>
