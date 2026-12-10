@@ -216,3 +216,40 @@ export function applyLatest(
         ...(isNew ? { latestChapterAt: at } : {})
     } as Partial<LibraryManga>
 }
+
+export type RelinkSite = {
+    manga: MangaRecord
+    sourceId: string
+    sourceMangaId?: string
+    chapterUrl: string
+    mangaUrl: string
+}
+
+// The fields a relink to another site carries over: everything the reader owns or set, the read position
+// (its chapter link belongs to the old site and stays behind), the status with its stamp, the reset stamps
+// and the account's display overrides. The latest chapter and the row's own bookkeeping belong to the old site.
+const RELINK_KEEPS: readonly TitleField[] = [
+    ...USER_FIELDS,
+    ...READ_GROUP.fields.filter(field => field !== "lastReadChapterUrl"),
+    ...STATUS_GROUP.fields,
+    ...RESET_STAMPS,
+    ...DISPLAY_OVERRIDES.fields
+]
+
+// The title moved to another site: the new site's series fields, under the id the new site gives it.
+export function relinkTitle(existing: LibraryManga, site: RelinkSite, at: number): LibraryManga {
+    const cover = existing.coverUrl ?? site.manga.coverUrl
+    const row: Fields = {
+        ...site.manga,
+        sourceId: site.sourceId,
+        ...(site.sourceMangaId ? { sourceMangaId: site.sourceMangaId } : {}),
+        sourceUrl: site.chapterUrl,
+        mangaUrl: site.mangaUrl,
+        title: existing.title || site.manga.title,
+        addedAt: existing.addedAt,
+        updatedAt: at
+    }
+    setValue(row, "coverUrl", cover)
+    for (const field of RELINK_KEEPS) setValue(row, field, existing[field])
+    return row as LibraryManga
+}
