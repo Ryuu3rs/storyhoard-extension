@@ -1,9 +1,11 @@
 import "fake-indexeddb/auto"
 import { beforeEach, describe, expect, it, vi } from "vitest"
 import { fakeBrowser } from "wxt/testing"
+import { storageReturnsCopies } from "../test-support/fake-storage"
 import { db, type LibraryManga } from "../database"
 
 vi.stubGlobal("browser", fakeBrowser)
+storageReturnsCopies()
 
 // Hoisted so the vi.mock factories (which run before top-level code) can close over them.
 const { resolveSource, switchHandler } = vi.hoisted(() => ({

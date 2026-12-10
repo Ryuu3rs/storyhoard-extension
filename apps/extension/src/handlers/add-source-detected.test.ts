@@ -6,6 +6,7 @@ import { fakeBrowser } from "wxt/testing"
 import type { HandlerContext } from "../background/handler-types"
 import { db } from "../database"
 import { _resetProtectedStoreForTests, setProtected } from "../protected-store"
+import { storageReturnsCopies } from "../test-support/fake-storage"
 
 const captureTabSignalsMock = vi.fn()
 vi.mock("../arch-sources", async importOriginal => ({
@@ -39,6 +40,7 @@ vi.mock("../background/panel-injection", () => ({
     injectPanelForTab: (...args: unknown[]) => injectPanelForTabMock(...args)
 }))
 
+storageReturnsCopies()
 const permissions = { contains: vi.fn(), request: vi.fn(), remove: vi.fn() }
 const tabs = { get: vi.fn(), query: vi.fn() }
 vi.stubGlobal("browser", {
