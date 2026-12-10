@@ -105,6 +105,59 @@ describe("assertSenderMayRequest", () => {
         }
     })
 
+    it("allows exactly this list from a content script, over every request type", async () => {
+        const { runtimeRequestSchema } = await import("../runtime")
+        const types: string[] = runtimeRequestSchema.options.map(option => option.shape.type.value)
+        const minimal = (type: string) =>
+            type === "settings:update"
+                ? { type, settings: {} }
+                : type === "analytics:record"
+                  ? { type, event: "panel_action" }
+                  : { type }
+        const allowedFrom = (sender: unknown) =>
+            types.filter(type => {
+                try {
+                    check(minimal(type), sender)()
+                    return true
+                } catch {
+                    return false
+                }
+            })
+
+        expect(types.length).toBe(149)
+        expect(allowedFrom(readerTab).sort()).toEqual([
+            "analytics:record",
+            "chapter:siblings",
+            "chapter:track",
+            "library:get",
+            "library:reading-prefs",
+            "panel:resolve-mode",
+            "settings:update",
+            "work:best-for-url",
+            "work:chapter-list",
+            "work:record-chapter-list",
+            "work:track-detected"
+        ])
+        expect(allowedFrom(weebTab).sort()).toEqual([
+            "account:status",
+            "analytics:record",
+            "chapter:siblings",
+            "chapter:track",
+            "handoff:code",
+            "handoff:hello",
+            "library:get",
+            "library:reading-prefs",
+            "panel:resolve-mode",
+            "settings:update",
+            "site:open",
+            "work:best-for-url",
+            "work:chapter-list",
+            "work:record-chapter-list",
+            "work:track-detected"
+        ])
+        expect(allowedFrom(appPage)).toEqual(types)
+    })
+
     it("treats a sender with no extension url as a content script", () => {
         expect(check({ type: "library:clear" }, {})).toThrow(/not allowed/)
         expect(check({ type: "library:clear" }, undefined)).toThrow(/not allowed/)
