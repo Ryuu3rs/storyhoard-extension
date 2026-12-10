@@ -293,29 +293,41 @@ export function applyLatest(
 
 export type LatestAt = { id: string | undefined; number: number | undefined }
 
+// How long a high-water mark lasts: a drop that was a real correction must not hide genuinely new chapters for long.
+// The update check's own per-title high-water (handlers/updates-sources.ts) lapses after the same time.
+export const CHAPTER_HIGH_WATER_TTL_MS = 7 * 24 * 60 * 60 * 1000
+
 const presentOnly = (values: Record<string, unknown>) =>
     Object.fromEntries(Object.entries(values).filter(([, value]) => value !== undefined))
 
-// The title's high-water mark, only while its latest is still where the mark left it.
-export function highWaterOf(row: Partial<LibraryManga>): LatestHighWater | undefined {
+// The title's high-water mark, only while its latest is still where the mark left it and the mark is under a week old.
+export function highWaterOf(row: Partial<LibraryManga>, now = Date.now()): LatestHighWater | undefined {
     const mark = row.latestHighWater
-    if (!mark) return undefined
+    if (!mark || !(now - mark.at < CHAPTER_HIGH_WATER_TTL_MS)) return undefined
     return mark.heldId === row.latestChapterId && mark.heldNumber === row.latestChapterNumber ? mark : undefined
 }
 
-// The latest moves to `to` by something other than a list. A mark in force keeps the chapter the list showed;
-// otherwise the stored latest is what the list showed. A title with no latest yet has nothing to keep.
+const pastHeld = (mark: LatestHighWater, number: number | undefined) =>
+    number !== undefined && mark.heldNumber !== undefined && number > mark.heldNumber
+
+// The latest moves to `to` by something other than a list. A mark in force keeps the chapter the list showed, unless
+// the latest moves past the chapter the mark held; otherwise the stored latest is what the list showed, when this
+// device stored that chapter itself (`knownHere`: a number pulled from another device is no mark). A title with no
+// latest yet has nothing to keep.
 export function holdLatest(
     row: Partial<LibraryManga>,
     to: LatestAt,
-    { byHand }: { byHand: boolean }
+    { byHand, knownHere = true, now = Date.now() }: { byHand: boolean; knownHere?: boolean; now?: number }
 ): LatestHighWater | undefined {
-    const kept = highWaterOf(row)
+    const inForce = highWaterOf(row, now)
+    const kept = inForce && !pastHeld(inForce, to.number) ? inForce : undefined
     const from: LatestAt = kept
         ? { id: kept.id, number: kept.number }
         : { id: row.latestChapterId, number: row.latestChapterNumber }
     if (from.id === undefined && from.number === undefined) return undefined
+    if (!kept && !knownHere) return undefined
     return presentOnly({
+        at: kept ? kept.at : now,
         id: from.id,
         number: from.number,
         heldId: to.id,
@@ -352,14 +364,23 @@ export function readListedLatest(
 }
 
 // The mark a list leaves when it writes its latest: a list that lowers the latest below the chapter known before
-// keeps that chapter as the mark, so the list coming back to it is not news; any other list write retires it.
-export function markAfterList(current: LibraryManga, listed: ListedLatest): LatestHighWater | undefined {
-    const mark = highWaterOf(current)
+// keeps that chapter as the mark, so the list coming back to it is not news. A list past the chapter a mark held,
+// or any other list write, retires it. A latest this device never stored itself (`highStoredHere` false: a number
+// pulled from another device) leaves no mark.
+export function markAfterList(
+    current: LibraryManga,
+    listed: ListedLatest,
+    { highStoredHere, now = Date.now() }: { highStoredHere: boolean; now?: number }
+): LatestHighWater | undefined {
+    const mark = highWaterOf(current, now)
+    if (mark && pastHeld(mark, listed.number)) return undefined
     const high: LatestAt = mark
         ? { id: mark.id, number: mark.number }
         : { id: current.latestChapterId, number: current.latestChapterNumber }
+    if (!mark && !highStoredHere) return undefined
     if (listed.number === undefined || high.number === undefined || listed.number >= high.number) return undefined
     return presentOnly({
+        at: mark ? mark.at : now,
         id: high.id,
         number: high.number,
         heldId: listed.id,

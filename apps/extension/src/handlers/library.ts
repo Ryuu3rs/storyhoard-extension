@@ -1185,7 +1185,10 @@ export const libraryHandlers: HandlerMap = {
                     })
                 )
             }
-            patch["latestHighWater"] = holdLatest(before, to, { byHand: true })
+            const knownHere = (cached ??= await db.chapters.where("mangaId").equals(request.mangaId).toArray()).some(
+                chapter => chapter.id === before.latestChapterId && chapter.sortKey === before.latestChapterNumber
+            )
+            patch["latestHighWater"] = holdLatest(before, to, { byHand: true, knownHere, now })
         } else if (typedLatest !== undefined) {
             patch["latestChapterNumber"] = typedLatest ?? undefined
             if (lowers(typedLatest, before?.latestChapterNumber)) patch["latestResetAt"] = now

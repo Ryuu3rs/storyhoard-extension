@@ -148,12 +148,14 @@ export type LibraryManga = MangaRecord & {
     placedAt?: number
     // The latest chapter the source's list showed when something else moved the latest away from it: a visit, a
     // number typed or blanked by hand, or a list that lowered it. `heldId`/`heldNumber` are where the latest was
-    // left; the mark counts only while the latest is still there, so any other write retires it. The update check
-    // reads it to tell a new chapter from one already known. Local to this device like autoAddedAt.
+    // left; the mark counts only while the latest is still there and for a week from `at`, so any other write, or
+    // the list moving past the held chapter, retires it. The update check reads it to tell a new chapter from one
+    // already known. Local to this device like autoAddedAt.
     latestHighWater?: LatestHighWater
 }
 
 export type LatestHighWater = {
+    at: number
     id?: string
     number?: number
     heldId?: string
@@ -2255,6 +2257,10 @@ export async function applyUpdateCheckResult(input: {
             }
         }
         const stored = input.profileListed ? await db.chapters.where("mangaId").equals(input.mangaId).toArray() : []
+        // Whether this device stored the chapter the title's latest names, before this list: one only pulled from
+        // another device leaves no high-water mark when the list lowers it.
+        const latestRow = current.latestChapterId ? await db.chapters.get(current.latestChapterId) : undefined
+        const latestStoredHere = latestRow !== undefined && latestRow.sortKey === current.latestChapterNumber
         await db.chapters.bulkPut(input.chapters)
         if (input.purgeStaleMangahub) {
             await input.purgeStaleMangahub(new Set(input.chapters.map(c => c.id)))
@@ -2282,7 +2288,7 @@ export async function applyUpdateCheckResult(input: {
             // then lower too. The new-chapter time is stamped only on a genuine advance, not on a re-slug, so
             // "recently updated" reflects real releases.
             const now = Date.now()
-            const mark = markAfterList(current, listed)
+            const mark = markAfterList(current, listed, { highStoredHere: latestStoredHere, now })
             await db.manga.update(input.mangaId, {
                 ...applyLatest(previousNumber, { chapterId: listed.id, number: listed.number }, now, {
                     isNew: advanced

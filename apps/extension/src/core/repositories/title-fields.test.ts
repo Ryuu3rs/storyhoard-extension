@@ -88,7 +88,7 @@ const A_VALUES: Values = {
     sourceRestoredAt: 300,
     autoAddedAt: 200,
     placedAt: 220,
-    latestHighWater: { id: "chapter-a-high", number: 21, heldId: "chapter-a-held", heldNumber: 20 },
+    latestHighWater: { at: 400, id: "chapter-a-high", number: 21, heldId: "chapter-a-held", heldNumber: 20 },
     chapterNumberingUnreliable: true,
     addedAt: 100,
     updatedAt: 1000
@@ -133,7 +133,14 @@ const B_VALUES: Values = {
     sourceRestoredAt: 310,
     autoAddedAt: 210,
     placedAt: 230,
-    latestHighWater: { id: "chapter-b-high", number: 26, heldId: "chapter-b-held", heldNumber: 25, byHand: true },
+    latestHighWater: {
+        at: 410,
+        id: "chapter-b-high",
+        number: 26,
+        heldId: "chapter-b-held",
+        heldNumber: 25,
+        byHand: true
+    },
     chapterNumberingUnreliable: false,
     addedAt: 150,
     updatedAt: 1100
@@ -338,6 +345,7 @@ describe("chapter capture (saveResolvedChapter)", () => {
         expectNone([...keepProblems(after, before, ["latestHighWater"]), ...groupProblems(after!, [before, input])])
         // A visit is not a list: the mark keeps the latest the row had, held at the visited chapter.
         expect(after?.latestHighWater).toEqual({
+            at: expect.any(Number),
             id: before.latestChapterId,
             number: 20,
             heldId: visited.id,
@@ -1798,6 +1806,78 @@ describe("the latest high-water mark", () => {
         database.saveResolvedChapter({ manga: capturedManga(ID), chapter: visited, sourceLink: sourceLink(ID, "demo") })
     const typeLatest = (latestChapterNumber: number | null) =>
         libraryHandlers["library:numbers"]!({ type: "library:numbers", mangaId: ID, latestChapterNumber } as never, ctx)
+    const WEEK = 7 * 24 * 60 * 60 * 1000
+    const later = (ms: number) => vi.spyOn(Date, "now").mockReturnValue(Date.now() + ms)
+
+    // A site briefly lists a mis-numbered chapter 1000 (a teaser, a typo) and then takes it down.
+    const afterBogusChapter = async () => {
+        await db.manga.put(caughtUp())
+        await db.chapters.bulkPut(upTo(50))
+        expect((await check([...upTo(50), at(1000)])).advanced).toBe(true)
+        const corrected = await check(upTo(50))
+        expect(corrected.after.latestChapterNumber).toBe(50)
+        expect(corrected.after.latestHighWater).toMatchObject({ number: 1000, heldNumber: 50 })
+    }
+
+    it("a lowering's mark lapses after a week, as the update check's own high-water does: new chapters are announced", async () => {
+        await afterBogusChapter()
+        const now = later(30 * 24 * 60 * 60 * 1000)
+        try {
+            const announced: boolean[] = []
+            for (const n of [51, 52, 53]) {
+                const { advanced, after } = await check(upTo(n))
+                expect(after.latestChapterNumber).toBe(n)
+                announced.push(advanced)
+            }
+            expect(announced).toEqual([true, true, true])
+        } finally {
+            now.mockRestore()
+        }
+    })
+
+    it("within the week, a list past the chapter the mark held retires it, so the next chapter is announced", async () => {
+        await afterBogusChapter()
+        const now = later(WEEK / 2)
+        try {
+            const first = await check(upTo(51))
+            expect({ advanced: first.advanced, mark: first.after.latestHighWater }).toEqual({
+                advanced: false,
+                mark: undefined
+            })
+            expect((await check(upTo(52))).advanced).toBe(true)
+            expect((await check(upTo(53))).advanced).toBe(true)
+        } finally {
+            now.mockRestore()
+        }
+    })
+
+    it("a higher latest pulled from another device and never stored here leaves no mark when the list lowers it", async () => {
+        await db.manga.put(caughtUp())
+        await db.chapters.bulkPut(upTo(50))
+        // A pull writes the number alone; this device holds no chapter 60, so the id goes.
+        await db.manga
+            .where("id")
+            .equals(ID)
+            .modify(row => {
+                delete row.latestChapterId
+                row.latestChapterNumber = 60
+            })
+        const lowered = await check(upTo(50))
+        expect(lowered.after.latestChapterNumber).toBe(50)
+        expect(lowered.after.latestHighWater).toBeUndefined()
+        const announced: boolean[] = []
+        for (const n of [51, 52]) announced.push((await check(upTo(n))).advanced)
+        expect(announced).toEqual([true, true])
+    })
+
+    it("a visit past the chapter a lowering's mark held does not carry the mark forward", async () => {
+        await afterBogusChapter()
+        await db.sourceLinks.put(sourceLink(ID, "demo"))
+        await visit(at(51))
+        expect((await db.manga.get(ID))?.latestHighWater).toMatchObject({ number: 50, heldNumber: 51 })
+        // Chapter 52 is released after the visit.
+        expect((await check(upTo(52))).advanced).toBe(true)
+    })
 
     it("a list behind a visited chapter still lowers the latest to the list's own, as on main, without announcing", async () => {
         await db.manga.put(caughtUp())
@@ -1812,18 +1892,24 @@ describe("the latest high-water mark", () => {
         })
     })
 
-    it("a typed latest below the list is not announced when the list then shows a chapter below what it had", async () => {
+    // The list moving past the typed number retires the mark, as for any mark: from there the check decides as on main.
+    it("a typed latest below the list: a list below what it had is not announced, and retires the mark", async () => {
         await db.manga.put(caughtUp())
         await db.chapters.bulkPut(upTo(50))
         await typeLatest(40)
         const { advanced, after } = await check(upTo(45))
-        expect({ advanced, number: after.latestChapterNumber, at: after.latestChapterAt }).toEqual({
+        expect({
+            advanced,
+            number: after.latestChapterNumber,
+            at: after.latestChapterAt,
+            mark: after.latestHighWater
+        }).toEqual({
             advanced: false,
             number: 45,
-            at: undefined
+            at: undefined,
+            mark: undefined
         })
-        expect((await check(upTo(50))).advanced).toBe(false)
-        expect((await check(upTo(51))).advanced).toBe(true)
+        expect((await check(upTo(50))).advanced).toBe(true)
     })
 
     it("another write that moves the latest retires the mark, and the check decides as on main", async () => {

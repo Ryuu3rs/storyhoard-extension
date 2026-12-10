@@ -49,6 +49,7 @@ export const libraryMangaSchema = mangaRecordSchema
         placedAt: z.number().int().nonnegative().optional(),
         latestHighWater: z
             .object({
+                at: z.number().finite(),
                 id: z.string().optional(),
                 number: z.number().finite().optional(),
                 heldId: z.string().optional(),
