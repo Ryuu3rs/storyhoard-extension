@@ -86,7 +86,6 @@ export const MUTATION_SCOPES: Partial<Record<RuntimeRequest["type"], LiveScope[]
     "library:quick-add": ["library"],
     "library:covers:backfill": ["library"],
     "library:metadata:backfill": ["library"],
-    "library:note": ["library"],
     "library:reading-prefs": ["library"],
     "data:import": ["all"],
     "import:reader": ["library"],
@@ -109,6 +108,11 @@ export const MUTATION_SCOPES: Partial<Record<RuntimeRequest["type"], LiveScope[]
     "handoff:code": ["library", "chapters"],
     "handoff:confirm": ["library", "chapters"]
 }
+
+// Types whose writes report change events (src/core/events) once they commit; the live bridge
+// (background/live-bridge.ts) turns those into live publishes, so the dispatcher publishes nothing for
+// them. A type moves here from MUTATION_SCOPES when its writer reports its own changes.
+export const CHANGE_EVENT_TYPES: ReadonlySet<RuntimeRequest["type"]> = new Set<RuntimeRequest["type"]>(["library:note"])
 
 // Every RuntimeRequest type that either performs no mutation, or mutates data
 // outside the live bus's scope (see the comment above MUTATION_SCOPES for why
