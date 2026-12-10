@@ -12,6 +12,8 @@ const wxtGlobals = {
 }
 
 const CORE_IMPORT_MESSAGE = "src/core must not import feature or background code; move the shared piece into src/core."
+const PAGE_IMPORT_MESSAGE =
+    "Pages reach the database, background and handlers through runtime messages, not imports (ECO_EXTENSION_ARCHITECTURE.md 5.4)."
 
 export default tseslint.config(
     {
@@ -133,6 +135,23 @@ export default tseslint.config(
             "no-restricted-imports": [
                 "error",
                 { patterns: [{ regex: "^\\.\\./\\.\\./", message: CORE_IMPORT_MESSAGE }] }
+            ]
+        }
+    },
+    {
+        // Pages sit above the background: they never import the database, background or handler code. Warn
+        // only while old imports remain; scripts/arch/boundary-baseline.mjs keeps the count from growing.
+        files: [
+            "apps/extension/entrypoints/app/**/*.{ts,svelte}",
+            "apps/extension/entrypoints/popup/**/*.{ts,svelte}",
+            "apps/extension/entrypoints/reader/**/*.{ts,svelte}"
+        ],
+        rules: {
+            "no-restricted-imports": [
+                "warn",
+                {
+                    patterns: [{ regex: "(^|/)src/(database|background|handlers)(/|$)", message: PAGE_IMPORT_MESSAGE }]
+                }
             ]
         }
     }
