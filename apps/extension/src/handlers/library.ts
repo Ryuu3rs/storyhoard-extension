@@ -48,6 +48,7 @@ import {
 import { getSettings } from "../settings"
 import { isBotBlocked } from "../background/capture"
 import { ensureOwnSourceVersions } from "../work-versions"
+import { listTitles, titlesByIds } from "../library-views"
 import { scheduleChapterListRefresh } from "../background/chapter-cache"
 import { fetchCoverBlob } from "../background/covers"
 import { isPublicCoverUrl } from "../core/cover-url"
@@ -509,13 +510,16 @@ function withDisplayValues(row: LibraryManga): LibraryManga {
 
 export const libraryHandlers: HandlerMap = {
     "library:list": async () => {
-        const rows = await db.manga.orderBy("updatedAt").reverse().toArray()
+        const rows = await listTitles()
         // ARCH TRACK A: keep the best-version pool's own-source rows in step with the library.
         // Fire-and-forget so the list response is never blocked; the pool is a cache the ranker
         // reads later, and a first-call miss is a tolerated cold-start gap.
         void ensureOwnSourceVersions(rows).catch(() => {})
         return rows.map(withDisplayValues)
     },
+
+    // The titles a change named, read again by id so an open page can patch just those rows.
+    "library:rows": async request => (await titlesByIds(request.ids)).map(withDisplayValues),
 
     // The on-page panel reads a title only to restore its reading view, so a content script gets just those
     // fields, and only for a title of the site it runs on: never the notes, history or another site's row.

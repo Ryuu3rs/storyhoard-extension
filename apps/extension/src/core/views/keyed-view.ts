@@ -13,6 +13,17 @@ export type KeyedViewSource<Entry> = {
     load(keys: readonly string[]): Promise<Map<string, Entry>>
 }
 
+type Invalidatable = { invalidate(): void }
+
+// Every view alive in this context, so all of them can be read again from scratch at once.
+const everyView = new Set<Invalidatable>()
+
+// Drops what every view holds. For a full read a page makes when it opens: anything written without an event
+// (a schema upgrade, a test seeding the store) is then picked up by the views too.
+export function invalidateAllViews(): void {
+    for (const view of everyView) view.invalidate()
+}
+
 // Entries kept by key in the background, built once and then kept current by change events: an event for
 // some keys reads just those keys again, a broad event reads everything again. Nothing is read until someone
 // asks, and a read only does the work the events since the last read call for.
@@ -38,6 +49,7 @@ export class KeyedView<Entry> {
                 else for (const key of keys) this.#dirty.add(key)
             }
         }, source.tables)
+        everyView.add(this)
     }
 
     // Goes up by one each time the entries change, so a summary built from them knows when to build again.
@@ -52,6 +64,7 @@ export class KeyedView<Entry> {
 
     dispose(): void {
         this.#stop()
+        everyView.delete(this)
     }
 
     async read(): Promise<ReadonlyMap<string, Entry>> {
@@ -120,6 +133,7 @@ export class ViewSummary<T> {
     constructor(views: readonly KeyedView<any>[], build: () => T | Promise<T>) {
         this.#views = views
         this.#build = build
+        everyView.add(this)
     }
 
     async read(): Promise<T> {

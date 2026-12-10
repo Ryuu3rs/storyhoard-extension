@@ -5,6 +5,7 @@ import { WORK_ID } from "./work-identity"
 
 export const runtimeRequestSchema = z.discriminatedUnion("type", [
     z.object({ type: z.literal("library:list") }),
+    z.object({ type: z.literal("library:rows"), ids: z.array(z.string().min(1)).max(5000) }),
     z.object({ type: z.literal("library:get"), mangaId: z.string().min(1) }),
     z.object({ type: z.literal("library:remove"), mangaId: z.string().min(1) }),
     z.object({ type: z.literal("library:clear") }),

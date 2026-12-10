@@ -124,6 +124,28 @@ beforeEach(async () => {
     ])
 })
 
+describe("library:rows", () => {
+    it("hands back just the named titles, in the order asked, with what people see", async () => {
+        await db.manga.bulkPut([
+            { ...manga, id: "a", title: "Stored A", displayTitle: "Shown A", updatedAt: 1 },
+            { ...manga, id: "b", title: "B", updatedAt: 2 },
+            { ...manga, id: "c", title: "C", updatedAt: 3 }
+        ] as LibraryManga[])
+        const scan = vi.spyOn(db.manga, "toArray")
+
+        const rows = (await libraryHandlers["library:rows"]!(
+            { type: "library:rows", ids: ["c", "gone", "a"] },
+            ctx
+        )) as LibraryManga[]
+
+        expect(rows.map(row => [row.id, row.title])).toEqual([
+            ["c", "C"],
+            ["a", "Shown A"]
+        ])
+        expect(scan).not.toHaveBeenCalled()
+    })
+})
+
 describe("library:switch", () => {
     it("deletes the old mirror's chapters and preserves user fields on the manga record", async () => {
         const libraryManga: LibraryManga = {
