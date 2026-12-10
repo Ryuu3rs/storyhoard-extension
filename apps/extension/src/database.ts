@@ -4633,12 +4633,18 @@ export async function getActivityCalendar(days = 120): Promise<Array<{ date: str
 // The flush and the Stats page read the whole window into memory, so the table is bounded by count as
 // well as by age.
 export const ANALYTICS_MAX = 20_000
+export const ANALYTICS_MAX_AGE_MS = 90 * 86_400_000
 
 export async function recordAnalyticsEvent(event: Omit<AnalyticsEvent, "id">): Promise<void> {
     await db.analyticsEvents.add(event)
-    // Keep last 90 days only - prune inline to avoid a separate cleanup job.
-    const cutoff = Date.now() - 90 * 86_400_000
-    void db.analyticsEvents.where("ts").below(cutoff).delete()
+}
+
+// Runs on the 6 h analytics alarm rather than on every event.
+export async function pruneAnalyticsEvents(now = Date.now()): Promise<void> {
+    await db.analyticsEvents
+        .where("ts")
+        .below(now - ANALYTICS_MAX_AGE_MS)
+        .delete()
     const count = await db.analyticsEvents.count()
     if (count > ANALYTICS_MAX) {
         const excess = await db.analyticsEvents

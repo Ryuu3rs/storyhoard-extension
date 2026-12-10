@@ -1,7 +1,7 @@
 import "fake-indexeddb/auto"
 import { readFileSync } from "node:fs"
 import { beforeEach, describe, expect, it, vi } from "vitest"
-import { ANALYTICS_MAX, db, recordAnalyticsEvent } from "../database"
+import { ANALYTICS_MAX, db, pruneAnalyticsEvents, recordAnalyticsEvent } from "../database"
 import type { HandlerContext } from "../background/handler-types"
 import { assertSenderMayRequest } from "../background/sender-gate"
 
@@ -79,6 +79,7 @@ describe("analytics:record from a page", () => {
             Array.from({ length: ANALYTICS_MAX }, (_, i) => ({ event: "capture_ok", ts: now - 1000 + (i % 1000) }))
         )
         await recordAnalyticsEvent({ event: "install", ts: now })
+        await pruneAnalyticsEvents(now)
         expect(await db.analyticsEvents.count()).toBe(ANALYTICS_MAX)
         expect(await db.analyticsEvents.where("event").equals("install").count()).toBe(1)
     })

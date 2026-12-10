@@ -1,6 +1,5 @@
 import { getAccountProfile } from "../account"
 import { getAniListConfig } from "../anilist"
-import { analyticsConfigured } from "../analytics-usage"
 import { getCommunityProfile } from "../community"
 import { selfUpdateAllowed } from "../self-update"
 import { getSettings } from "../settings"
@@ -110,12 +109,9 @@ export async function configureOfficialSitesAlarm(): Promise<void> {
     await ensureAlarm(officialSitesAlarmName, 24 * 60)
 }
 
-// Usage analytics flush runs every 6h; the flush itself gates on the Settings toggle and, on Firefox,
-// the browser's data permission, so the alarm exists only when a build actually has an endpoint.
+// Every 6h the alarm prunes the local events table, which every build keeps for the Stats page. The
+// flush it also runs gates itself on the endpoint, the Settings toggle and, on Firefox, the browser's
+// data permission.
 export async function configureAnalyticsAlarm(): Promise<void> {
-    if (analyticsConfigured) {
-        await ensureAlarm(analyticsAlarmName, 6 * 60)
-    } else {
-        await browser.alarms.clear(analyticsAlarmName)
-    }
+    await ensureAlarm(analyticsAlarmName, 6 * 60)
 }

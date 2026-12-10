@@ -13,7 +13,7 @@ import {
     usageWatermarkFor,
     type UsagePlatform
 } from "../analytics-usage"
-import { db } from "../database"
+import { db, pruneAnalyticsEvents } from "../database"
 import { getSettings } from "../settings"
 
 const platform: UsagePlatform = import.meta.env.BROWSER === "firefox" ? "firefox" : "chrome"
@@ -68,4 +68,10 @@ export async function flushUsageAnalytics(): Promise<void> {
         await apiSendUsage({ client: "extension", platform, appVersion, events })
     }
     await advanceUsageWatermark(upTo)
+}
+
+// The 6 h alarm: bound the local events table (the Stats page reads it too), then send what is due.
+export async function runAnalyticsAlarm(): Promise<void> {
+    await pruneAnalyticsEvents().catch(error => console.warn("[AMR] Analytics prune failed", error))
+    await flushUsageAnalytics()
 }

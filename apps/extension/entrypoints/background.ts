@@ -49,7 +49,7 @@ import {
     configureOfficialSitesAlarm
 } from "../src/background/alarms"
 import { refreshOfficialSites } from "../src/official-sources"
-import { flushUsageAnalytics } from "../src/background/analytics-flush"
+import { runAnalyticsAlarm } from "../src/background/analytics-flush"
 import { dropStaleAnalyticsInstallId, restartUsageWindow, restartUsageWindowOnUpdate } from "../src/analytics-usage"
 import { initUserSources } from "../src/arch-sources"
 import { loadSiteSessions } from "../src/site-session"
@@ -230,7 +230,7 @@ export default defineBackground(() => {
         if (alarm.name === anilistAlarmName) guard("AniList sync", runAniListSync)
         if (alarm.name === extensionUpdateAlarmName) guard("extension-update check", checkExtensionUpdate)
         if (alarm.name === backupAlarmName) guard("auto-backup", runAutoBackup)
-        if (alarm.name === analyticsAlarmName) guard("usage analytics", flushUsageAnalytics)
+        if (alarm.name === analyticsAlarmName) guard("usage analytics", runAnalyticsAlarm)
         if (alarm.name === officialSitesAlarmName) guard("official-sites refresh", refreshOfficialSites)
         if (alarm.name === ADD_BADGE_ALARM_NAME) guard("badge clear", clearAddedBadge)
     })
