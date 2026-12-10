@@ -138,3 +138,32 @@ export function subscribeLive(scopes: LiveScope[], cb: (ev: LiveEvent) => void):
         }
     }
 }
+
+// Page-side only. subscribeLive for a tab the user may not be looking at: while the page is hidden an event
+// only marks it dirty, and `cb` runs once when the page is shown again. With `everyShow`, `cb` also runs on
+// every return to the page, dirty or not.
+export function subscribeLiveWhenVisible(
+    scopes: LiveScope[],
+    cb: () => void,
+    options: { everyShow?: boolean } = {}
+): () => void {
+    let dirty = false
+    const unsubscribe = subscribeLive(scopes, () => {
+        if (document.visibilityState !== "visible") {
+            dirty = true
+            return
+        }
+        cb()
+    })
+    const onVisibilityChange = () => {
+        if (document.visibilityState !== "visible") return
+        if (!dirty && !options.everyShow) return
+        dirty = false
+        cb()
+    }
+    document.addEventListener("visibilitychange", onVisibilityChange)
+    return () => {
+        unsubscribe()
+        document.removeEventListener("visibilitychange", onVisibilityChange)
+    }
+}

@@ -116,7 +116,7 @@
         type FilterTokenKey,
         type LibraryStatus
     } from "../../src/library-controls"
-    import { subscribeLive } from "../../src/live"
+    import { subscribeLiveWhenVisible } from "../../src/live"
     import { isValidUrl, openExternal } from "../../src/open-external"
     import ActivityHeatmap from "./ActivityHeatmap.svelte"
     import ImportReconcile from "./ImportReconcile.svelte"
@@ -1424,7 +1424,7 @@
     }
     onMount(() => {
         void loadSiteSessions()
-        return subscribeLive(["siteSessions"], () => void loadSiteSessions())
+        return subscribeLiveWhenVisible(["siteSessions"], () => void loadSiteSessions())
     })
 
     // H34 link-handoff confirm. After the welcome flow hands a code over, the background stages the
@@ -2127,21 +2127,17 @@
         )
     }
 
-    // When a dashboard tab that's already open regains focus (e.g. the reader's
-    // "back to dashboard" refocuses it rather than opening a fresh one), pick up any
-    // progress changes from the reading session with a cheap indexed re-query -
-    // without re-triggering the cover backfill cascade.
-    function onVisibilityChange() {
-        if (document.visibilityState === "visible") void refresh()
-    }
-
     let unsubscribeLive: (() => void) | undefined
 
     onMount(async () => {
-        document.addEventListener("visibilitychange", onVisibilityChange)
         void loadAddedSources()
         void loadSourceLabels()
-        unsubscribeLive = subscribeLive(["library", "chapters", "progress", "all"], () => void refresh())
+        // A hidden tab skips live refreshes. When a dashboard tab that's already open regains focus (e.g. the
+        // reader's "back to dashboard" refocuses it rather than opening a fresh one), it picks up the reading
+        // session's changes with one cheap indexed re-query, without re-triggering the cover backfill cascade.
+        unsubscribeLive = subscribeLiveWhenVisible(["library", "chapters", "progress", "all"], () => void refresh(), {
+            everyShow: true
+        })
         // Probe the companion site once. A no-cors HEAD resolves (opaquely) when the site
         // answers and rejects when it's unreachable, gating the Community links either way.
         void fetch(WEEB_SITE_URL, { method: "HEAD", mode: "no-cors", credentials: "omit" })
@@ -2258,7 +2254,6 @@
     })
 
     onDestroy(() => {
-        document.removeEventListener("visibilitychange", onVisibilityChange)
         unsubscribeLive?.()
         componentAlive = false
         if (updateLogCopyTimer) clearTimeout(updateLogCopyTimer)
