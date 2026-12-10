@@ -70,16 +70,14 @@ const coverBackfillAttempted = new Set<string>()
 
 // Titles leaving the library here leave the account too, or a full pull brings them back (see
 // removeEverywhere). `replacedBy` names the title they were folded into, which must reach the account first.
-function removeFromLibraryAndAccount<T>(
+async function removeFromLibraryAndAccount<T>(
     ids: () => Promise<readonly string[]>,
     replacedBy: string | undefined,
     remove: () => Promise<{ removed: readonly string[]; value: T }>
 ): Promise<T> {
-    return removeEverywhere(ids, replacedBy, async () => {
-        const outcome = await remove()
-        await forgetSyncShadows(outcome.removed)
-        return outcome
-    })
+    const { removed, value } = await removeEverywhere(ids, replacedBy, remove)
+    await forgetSyncShadows(removed)
+    return value
 }
 
 async function presentIds(ids: readonly string[]): Promise<string[]> {
@@ -765,11 +763,12 @@ export const libraryHandlers: HandlerMap = {
             request.primaryId,
             async () => {
                 const present = await presentIds(losers)
-                const merged = await mergeMangaRecords(request.primaryId, request.loserIds)
-                if (present.length === 0) return { removed: present, value: merged }
-                const placedAt = Date.now()
-                await updateManga(request.primaryId, { placedAt })
-                return { removed: present, value: { ...merged, placedAt } }
+                const merged = await mergeMangaRecords(
+                    request.primaryId,
+                    request.loserIds,
+                    present.length > 0 ? { placedAt: Date.now() } : {}
+                )
+                return { removed: present, value: merged }
             }
         )
     },

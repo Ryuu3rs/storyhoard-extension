@@ -18,10 +18,10 @@ vi.mock("../account", () => ({
     removeEverywhere: async (
         ids: () => Promise<readonly string[]>,
         replacedBy: string | undefined,
-        remove: () => Promise<{ value: unknown }>
+        remove: () => Promise<unknown>
     ) => {
         mocks.parked.push({ ids: await ids(), replacedBy })
-        return (await remove()).value
+        return remove()
     }
 }))
 

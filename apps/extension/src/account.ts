@@ -223,13 +223,15 @@ export async function recordTombstones(
 // A title leaving the library here must leave the account too. Its removal is parked before the local delete,
 // and both run under the account lock, so a sync never applies a pulled row or settles the parked removals
 // between them. A removal that cannot be parked stops the delete, and a delete that fails takes its removals
-// back. `remove` answers the ids it removed: a parked id it left alone is taken back, and one it removed that
-// was not parked is parked after it. Like a sync write, neither callback may wait on the network.
+// back, so `remove` must be the delete alone, one transaction: a throw from it means nothing went. Work after
+// the delete belongs to the caller, after this returns. `remove` answers the ids it removed: a parked id it left
+// alone is taken back, and one it removed that was not parked is parked after it. Like a sync write, neither
+// callback may wait on the network.
 export function removeEverywhere<T>(
     ids: () => Promise<readonly string[]>,
     replacedBy: string | undefined,
     remove: () => Promise<{ removed: readonly string[]; value: T }>
-): Promise<T> {
+): Promise<{ removed: readonly string[]; value: T }> {
     return withAccountLock(async () => {
         const parked = await ids()
         const takeBack = await recordTombstones(parked, replacedBy)
@@ -246,7 +248,7 @@ export function removeEverywhere<T>(
             outcome.removed.filter(id => !parked.includes(id)),
             replacedBy
         )
-        return outcome.value
+        return outcome
     })
 }
 

@@ -1431,7 +1431,7 @@ async function promoteOne(
 export async function mergeMangaRecords(
     primaryId: string,
     loserIds: string[],
-    options: { sameSite?: boolean } = {}
+    options: { sameSite?: boolean; placedAt?: number } = {}
 ): Promise<LibraryManga> {
     return db.transaction(
         "rw",
@@ -1684,6 +1684,7 @@ export async function mergeMangaRecords(
                 }
             }
 
+            if (options.placedAt !== undefined) merged = { ...merged, placedAt: options.placedAt }
             await db.manga.put(merged)
             return merged
         }
