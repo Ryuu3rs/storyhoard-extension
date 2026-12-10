@@ -34,7 +34,6 @@ import { scheduleChapterListRefresh } from "./chapter-cache"
 import { fetchCoverBlob } from "./covers"
 import { proxiedCoverUrl } from "../cover-crossorigin"
 import { adoptFormerSeriesEntries } from "./moved-series"
-import { publishLive } from "../live"
 import { seriesNameFromPage, type PageNameSignals } from "../series-name"
 
 // URLs currently being captured - deduplicate concurrent calls for the same URL
@@ -102,7 +101,7 @@ async function doCaptureChapter(url: string) {
                 } catch {}
             }
             try {
-                const tracked = await trackExternalChapter({
+                await trackExternalChapter({
                     url,
                     sourceId: source.manifest.id,
                     completed: true,
@@ -111,7 +110,6 @@ async function doCaptureChapter(url: string) {
                     ...(mangaInfo ? { mangaInfo } : {}),
                     ...(source.normalizeSourceMangaId ? { normalizeSlug: source.normalizeSourceMangaId } : {})
                 })
-                if (tracked.tracked) publishLive(["library", "chapters", "progress"], [tracked.mangaId])
             } catch (error) {
                 console.debug("[AMR] mark-read-on-visit (auto-add off) failed", { url, error })
             }
@@ -187,7 +185,6 @@ async function doCaptureChapter(url: string) {
         if (mangaInfo && (tracked.created || isPlaceholderTitle(tracked.title, mangaInfo.sourceMangaId))) {
             void refreshExternalMangaMetadata(source.manifest.id, mangaInfo, tracked.mangaId)
         }
-        publishLive(["library", "chapters"], [tracked.mangaId])
         await flashAddedBadge()
         return { supported: true as const, added: true as const, external: true as const, title: tracked.title }
     }
@@ -261,8 +258,6 @@ async function doCaptureChapter(url: string) {
         }
     }
 
-    publishLive(["library", "chapters", "progress"], [resolved.manga.manga.id])
-
     // Fill the real title and cover from the series page (through the source's own request scope).
     // Fire-and-forget: a gated or failing series page just leaves the placeholder, retried on the
     // next visit because the stored title still equals it.
@@ -321,7 +316,6 @@ async function recordOnTrackedTitle(source: SourceAdapter, resolved: SourceManga
         title: tracked.title,
         chapter: tracked.chapterNumber
     })
-    publishLive(["library", "chapters", "progress"], [tracked.mangaId])
     await flashAddedBadge()
     return { supported: true as const, added: true as const, external: true as const, title: tracked.title }
 }
@@ -359,7 +353,6 @@ async function fillMissingCover(manga: SourceManga): Promise<void> {
         await updateManga(manga.manga.id, { coverUrl })
         const blob = await fetchCoverBlob(proxiedCoverUrl(coverUrl))
         if (blob) await cacheCover(manga.manga.id, blob)
-        publishLive(["library"], [manga.manga.id])
     } catch (error) {
         console.debug("[AMR] Could not fill a missing cover", { mangaId: manga.manga.id, error })
     }
@@ -418,7 +411,6 @@ export async function repairSiteWideStubs(): Promise<void> {
         }
     }
     await browser.storage.local.set({ [SITE_WIDE_STUB_REPAIR_FLAG]: true })
-    if (stubs.length > 0) publishLive(["library", "chapters", "progress"])
 }
 
 // Best-effort metadata recovery for an externally-tracked title (added while the chapter
@@ -499,7 +491,6 @@ export async function refreshExternalMangaMetadata(
                 console.warn("[AMR] Failed to cache external cover", { url: meta.coverUrl, error })
             }
         }
-        publishLive(["library"], [mangaId])
     } catch (error) {
         console.debug("[AMR] External metadata refresh failed", { mangaId, error })
     }
@@ -576,7 +567,6 @@ export async function nameTitleFromPage(input: {
         return { outcome: "kept" }
     }
     diag.info("capture", "Title named from its page", { source: stored.sourceId, title: name })
-    publishLive(["library"], [input.mangaId])
     return { outcome: "renamed", title: name }
 }
 

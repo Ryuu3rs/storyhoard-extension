@@ -4,9 +4,9 @@ import { sourceRegistry } from "@amr/sources"
 import { beforeEach, describe, expect, it, vi } from "vitest"
 import type { HandlerContext } from "../background/handler-types"
 import type { LibraryManga } from "../database"
+import { recordChanges } from "../test-support/change-recorder"
 
-const publishLiveMock = vi.fn()
-vi.mock("../live", () => ({ publishLive: (...args: unknown[]) => publishLiveMock(...args) }))
+const changes = recordChanges()
 
 const notifyNewChaptersMock = vi.fn()
 vi.mock("../notifications", () => ({
@@ -160,7 +160,7 @@ describe("work:record-chapter-list", () => {
         expect(updated?.latestChapterId).toBe("reader.example:chapter:demo-title:5")
         expect(updated?.latestChapterAt).toBeDefined()
         expect(notifyNewChaptersMock).toHaveBeenCalledWith(["Demo Title"])
-        expect(publishLiveMock).toHaveBeenCalledWith(["chapters", "library"], [URL_MANGA_ID])
+        expect(changes.of("chapters")?.titleIds).toEqual([URL_MANGA_ID])
     })
 
     it("takes the first list as a baseline without announcing it as new chapters", async () => {
@@ -178,10 +178,10 @@ describe("work:record-chapter-list", () => {
         await record(URL_PAGE, [link(5), link(4)])
         expect((await db.manga.get(URL_MANGA_ID))?.latestChapterNumber).toBe(9)
 
-        publishLiveMock.mockClear()
+        changes.clear()
         const again = await record(URL_PAGE, [link(5), link(4)])
         expect(again).toEqual({ recorded: 0, advanced: false })
-        expect(publishLiveMock).not.toHaveBeenCalled()
+        expect(changes.events()).toEqual([])
         expect(notifyNewChaptersMock).not.toHaveBeenCalled()
     })
 

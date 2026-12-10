@@ -31,7 +31,6 @@ vi.mock("../settings", () => ({
         return { language: "en", autoAdd: true, markReadOnVisit: true }
     }
 }))
-vi.mock("../live", () => ({ publishLive: vi.fn() }))
 vi.mock("../notifications", () => ({ notifyNewChapters: vi.fn() }))
 vi.mock("../background/tab-fetch", () => ({ fetchChapterHtmlViaTab: vi.fn() }))
 

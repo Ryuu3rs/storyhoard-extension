@@ -4,7 +4,6 @@ import type { HandlerContext } from "./handler-types"
 import type { RuntimeRequest } from "../runtime"
 import { assertSenderMayRequest, fromExtensionOrigin } from "./sender-gate"
 
-vi.mock("../live", () => ({ publishLive: vi.fn() }))
 vi.mock("../source-resolver", () => ({
     resolveSource: vi.fn(async () => {
         throw new Error("offline")

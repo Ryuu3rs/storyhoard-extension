@@ -17,7 +17,6 @@ import {
     type SourcePageMatch
 } from "@amr/source-sdk"
 import { MAX_GAP, db, dropRenumberedRows, foldVisitRows, isVisitRow, trackTitles } from "./database"
-import { publishLive } from "./live"
 import { notifyNewChapters } from "./notifications"
 import { sanitizePageText } from "./page-text"
 
@@ -218,7 +217,6 @@ export async function recordObservedChapters(input: {
             }),
         ["chapters"]
     )
-    if (result.recorded > 0 || result.advanced) publishLive(["chapters", "library"], [input.mangaId])
     if (announce !== undefined) void notifyNewChapters([announce])
     return result
 }

@@ -22,7 +22,6 @@ import {
 } from "../anilist"
 import { resolveMetadata } from "../metadata"
 import { configureAniListAlarm } from "../background/alarms"
-import { publishLive } from "../live"
 import type { HandlerMap } from "../background/handler-types"
 import { SyncDataPermissionError, syncDataAllowed } from "../sync-data-permission"
 import { setStatus } from "../core/repositories/titles"
@@ -389,7 +388,6 @@ export async function runAniListSync(): Promise<AniListSyncResult> {
                 }
                 await new Promise<void>(r => setTimeout(r, 1300))
             }
-            if (statusPulled > 0) publishLive(["library"], [])
         }
 
         // Persist the membership known as of this completed sync: the current remote list
@@ -452,16 +450,13 @@ export const anilistHandlers: HandlerMap = {
         if (!config.token) throw new Error("Connect your AniList account first")
         if (!(await syncDataAllowed())) throw new SyncDataPermissionError()
         // Fire-and-forget: the full push can run for minutes across a large library,
-        // longer than an MV3 message channel survives. The worker keeps running it;
-        // the UI refreshes lastSyncAt via anilist:status on the library live event.
-        void runAniListSync()
-            .then(() => publishLive(["library"]))
-            .catch(error => console.warn("[AMR] AniList sync failed", error))
+        // longer than an MV3 message channel survives. The worker keeps running it; each title it
+        // changes reports itself, and the Data page reloads lastSyncAt through anilist:status.
+        void runAniListSync().catch(error => console.warn("[AMR] AniList sync failed", error))
         return { started: true }
     },
     "anilist:import": async () => {
-        // Awaits the full import and returns counts; the dispatcher publishes the
-        // ["library"] live event from MUTATION_SCOPES once this resolves.
+        // Awaits the full import and returns counts; each title it adds reports itself.
         return await runAniListImport()
     }
 }

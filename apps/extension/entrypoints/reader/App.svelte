@@ -890,7 +890,7 @@
 
     // Coalesces reader:progress runtime messages into a trailing 1s window so
     // rapid page onload events (e.g. scrolling a 100-page webtoon chapter)
-    // don't spam a DB write + live-bus event per page. Recreated per chapter
+    // don't spam a DB write + change report per page. Recreated per chapter
     // load so a reporter never straddles two chapters' mangaId/chapterId.
     let progressReporter: ReturnType<typeof createProgressReporter> | undefined
 
@@ -982,7 +982,7 @@
         const view = spreadView(pageIndex, effectiveSpread, effectiveOffset, chapter.pages.length)
         const completed = view.indices.includes(chapter.pages.length - 1)
         progressReporter?.report(pageIndex, completed)
-        // "Chapter finished" must reach the DB/live-bus immediately, not wait
+        // "Chapter finished" must reach the DB and open pages immediately, not wait
         // out the trailing coalescing window.
         if (completed) progressReporter?.flush()
     }

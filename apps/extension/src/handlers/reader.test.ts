@@ -38,13 +38,8 @@ vi.mock("../settings", () => ({
 // always get an object; individual tests override with their own resolved value.
 getSettingsMock.mockResolvedValue({ language: "en" })
 
-// captureChapter now publishes to the live bus on a successful capture (see
-// background/capture.ts) - stub it out here since these tests only stub
-// `browser.action`, not `browser.storage`.
-const publishLiveMock = vi.fn()
-vi.mock("../live", () => ({
-    publishLive: (...args: unknown[]) => publishLiveMock(...args)
-}))
+const { recordChanges } = await import("../test-support/change-recorder")
+const changes = recordChanges()
 
 const { db } = await import("../database")
 const { readerHandlers } = await import("./reader")
@@ -249,6 +244,7 @@ describe("doCaptureChapter scrape-failure fallback", () => {
         resolveChapterUrlMock.mockRejectedValue(new Error("scrape failed"))
 
         const url = "https://reader.example/manga/fallback-title/chapter-1"
+        changes.clear()
         const result = (await captureChapter(url)) as {
             supported: boolean
             added: boolean
@@ -263,11 +259,11 @@ describe("doCaptureChapter scrape-failure fallback", () => {
         const tracked = await db.progress.toArray()
         expect(tracked.length).toBeGreaterThan(0)
 
-        // The external-tracking success branch must publish to the live bus too,
+        // The external-tracking success branch must report what it wrote too,
         // not just the scraped-success branch a few lines below it in capture.ts.
         const [trackedManga] = await db.manga.toArray()
         expect(trackedManga).toBeDefined()
-        expect(publishLiveMock).toHaveBeenCalledWith(["library", "chapters"], [trackedManga!.id])
+        expect(changes.of("chapters")?.titleIds).toEqual([trackedManga!.id])
     })
 })
 
@@ -537,11 +533,7 @@ describe("reader:resolve bot-block path", () => {
 })
 
 describe("reader:resolve persists the chapter", () => {
-    it("writes the resolved chapter and backfills a missing coverUrl in one call, without publishing inline", async () => {
-        // The live publish now comes from the dispatcher via MUTATION_SCOPES
-        // (["chapters", "library"]) - the handler itself no longer publishes, so a
-        // direct handler call must NOT touch the live bus. See mutation-scopes.test.ts
-        // for the classification invariant that drives the dispatcher's publish.
+    it("writes the resolved chapter and backfills a missing coverUrl in one call, and reports both", async () => {
         const source = { manifest: { id: "mangadex" }, match: vi.fn().mockReturnValue("chapter") }
         findSourceMock.mockReturnValue(source)
         // Library entry exists but has no cover yet - the backfill should fill it.
@@ -556,6 +548,7 @@ describe("reader:resolve persists the chapter", () => {
             chapter: chapter("mangadex:chapter:resolve-publish:1", 1, "https://mangadex.org/chapter/resolve-publish-1")
         })
 
+        changes.clear()
         await readerHandlers["reader:resolve"]!(
             { type: "reader:resolve", url: "https://mangadex.org/chapter/resolve-publish-1" },
             mkCtx()
@@ -565,7 +558,8 @@ describe("reader:resolve persists the chapter", () => {
         expect(storedChapter).toBeDefined()
         const storedManga = await db.manga.get("mangadex:manga:resolve-publish")
         expect(storedManga?.coverUrl).toBe("https://cdn.example/c.jpg")
-        expect(publishLiveMock).not.toHaveBeenCalled()
+        expect(changes.of("chapters")?.ids).toEqual(["mangadex:chapter:resolve-publish:1"])
+        expect(changes.of("manga")).toMatchObject({ ids: ["mangadex:manga:resolve-publish"], fields: ["coverUrl"] })
     })
 })
 
@@ -657,7 +651,7 @@ describe("reader:chapters (standard sources without getChapterListUrl)", () => {
         getSourceByIdMock.mockReturnValue({ manifest: { id: SOURCE_ID } })
     })
 
-    it("caches a freshly-fetched chapter list and publishes to the live bus", async () => {
+    it("caches a freshly-fetched chapter list and reports the title's chapters", async () => {
         // putChapters now only writes for a manga that exists (anti-orphan guard).
         await db.manga.put(manga)
         listChaptersBySourceMock.mockResolvedValue([
@@ -666,6 +660,7 @@ describe("reader:chapters (standard sources without getChapterListUrl)", () => {
             chapter("c3", 3, "https://mangadex.org/chapter/3")
         ])
 
+        changes.clear()
         const result = (await readerHandlers["reader:chapters"]!(
             {
                 type: "reader:chapters",
@@ -679,11 +674,12 @@ describe("reader:chapters (standard sources without getChapterListUrl)", () => {
 
         expect(result.map(c => c.sortKey).sort((a, b) => a - b)).toEqual([1, 2, 3])
         expect(await db.chapters.where("mangaId").equals(manga.id).count()).toBe(3)
-        expect(publishLiveMock).toHaveBeenCalledWith(["chapters"], [manga.id])
+        expect(changes.of("chapters")?.titleIds).toEqual([manga.id])
     })
 
-    it("does not publish when falling back to the (possibly empty) cache", async () => {
+    it("reports nothing when falling back to the (possibly empty) cache", async () => {
         listChaptersBySourceMock.mockRejectedValue(new Error("network down"))
+        changes.clear()
 
         await readerHandlers["reader:chapters"]!(
             {
@@ -696,7 +692,7 @@ describe("reader:chapters (standard sources without getChapterListUrl)", () => {
             mkCtx()
         )
 
-        expect(publishLiveMock).not.toHaveBeenCalled()
+        expect(changes.events()).toEqual([])
     })
 })
 

@@ -2408,7 +2408,7 @@ export async function switchMangaSource(input: {
 // purging stale MangaHub rows), and re-point the manga's latest-chapter fields on
 // an id change. Returns whether the latest chapter genuinely ADVANCED (a higher
 // number, or an unnumberable chapter) - the caller uses that to count the title as
-// updated and publish a live event. An id change with a same-or-lower number is a
+// updated. An id change with a same-or-lower number is a
 // re-slug / post-merge correction, still written, but not reported as an update.
 // purgeStaleMangahub is injected (not imported) to keep database.ts free of a
 // circular import on background/chapter-cache; it runs inside this transaction.
@@ -2535,8 +2535,7 @@ export async function chaptersForUpdateCheck(
 
 // MangaHub stale-chapter repair - like applyUpdateCheckResult but gated on the
 // manga still existing (a concurrent remove/merge during the network fetch must
-// stick). Returns false when the manga was gone, so the caller skips its
-// publishLive. purgeStaleMangahub is injected for the same circular-import reason.
+// stick). Returns false when the manga was gone and nothing was written. purgeStaleMangahub is injected for the same circular-import reason.
 // MangaHub chapter URLs are /chapter/{slug}/chapter-{N} where N is frequently an internal
 // id at or above this floor, not the real chapter number. The adapter derives the true
 // number from the page's visible span (see INTERNAL_ID_MIN in the mangahub adapter, now in the site lab);
