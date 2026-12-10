@@ -654,7 +654,8 @@ describe("library:relink", () => {
         const stored = await db.manga.get(newId)
         expect(stored?.rating).toBe(5)
         expect(stored?.categories).toEqual(["action", "fav"])
-        expect(stored?.lastReadChapterId).toBe("mangadex:chapter:3")
+        // The old site's chapter id stays behind with its chapter rows, which the relink deletes.
+        expect(stored?.lastReadChapterId).toBeUndefined()
         expect(stored?.addedAt).toBe(12345)
         // Existing cover is preferred over the newly resolved one.
         expect(stored?.coverUrl).toBe("https://existing-cdn.example/cover.jpg")

@@ -249,11 +249,12 @@ export type RelinkSite = {
 }
 
 // The fields a relink to another site carries over: everything the reader owns or set, the read position
-// (its chapter link belongs to the old site and stays behind), the status with its stamp, the reset stamps
-// and the account's display overrides. The latest chapter and the row's own bookkeeping belong to the old site.
+// (its chapter link and id belong to the old site, whose chapters the relink deletes, and stay behind), the
+// status with its stamp, the reset stamps and the account's display overrides. The latest chapter and the
+// row's own bookkeeping belong to the old site.
 const RELINK_KEEPS: readonly TitleField[] = [
     ...USER_FIELDS,
-    ...READ_GROUP.fields.filter(field => field !== "lastReadChapterUrl"),
+    ...READ_GROUP.fields.filter(field => field !== "lastReadChapterUrl" && field !== "lastReadChapterId"),
     ...STATUS_GROUP.fields,
     ...RESET_STAMPS,
     ...DISPLAY_OVERRIDES.fields
@@ -274,6 +275,15 @@ export function relinkTitle(existing: LibraryManga, site: RelinkSite, at: number
     }
     setValue(row, "coverUrl", cover)
     for (const field of RELINK_KEEPS) setValue(row, field, existing[field])
+    return row as LibraryManga
+}
+
+// A title relinked to another site lands on a copy already at its new id. That copy's chapter positions are in
+// the new site's numbering, with chapter rows that stay, so it owns them; everything else merges as usual.
+export function mergeRelinkedTitle(moving: LibraryManga, atNewId: LibraryManga): LibraryManga {
+    const row: Fields = { ...mergeTitleRows(moving, atNewId, { sameSource: false }) }
+    mergePosition(row, READ_GROUP, atNewId, moving, false)
+    mergePosition(row, LATEST_GROUP, atNewId, moving, false)
     return row as LibraryManga
 }
 

@@ -531,9 +531,16 @@ describe("relinking a title to another site (library:relink)", () => {
             ctx
         )
         const after = await db.manga.get(NEW)
-        // The read number carries over without the old site's chapter link.
-        // The old site's latest chapter stays behind too, until the new site's list arrives.
-        const input = without(before, "lastReadChapterUrl", "latestChapterNumber", "latestChapterId", "latestChapterAt")
+        // The read number carries over without the old site's chapter link and id, whose chapters the relink
+        // deletes. The old site's latest chapter stays behind too, until the new site's list arrives.
+        const input = without(
+            before,
+            "lastReadChapterUrl",
+            "lastReadChapterId",
+            "latestChapterNumber",
+            "latestChapterId",
+            "latestChapterAt"
+        )
         expect(after).toBeDefined()
         expectNone([...dropProblems(after!, [before], MERGE_KEEPS), ...groupProblems(after!, [before, input])])
     })
@@ -1001,4 +1008,81 @@ describe("this device's chapter ids on a pull (applyRemoteItem)", () => {
             expect(after.readingStatusUpdatedAt).toBe(3000)
         })
     }
+})
+
+describe("relinking to another site, onto a copy or not (library:relink)", () => {
+    const OLD = `demo:manga:${SLUG}`
+    const NEW = "other:manga:night-walker-2"
+
+    const relinkTo = async (newChapter: ChapterRecord) => {
+        vi.mocked(resolveChapterUrl).mockResolvedValue({
+            manga: {
+                manga: { ...capturedManga(NEW) },
+                sourceId: "other",
+                sourceMangaId: "night-walker-2",
+                url: "https://other.example.invalid/night-walker-2"
+            },
+            chapter: newChapter,
+            pages: []
+        } as never)
+        vi.mocked(findSource).mockReturnValue({ manifest: { id: "other" } } as never)
+        await libraryHandlers["library:relink"]!(
+            { type: "library:relink", mangaId: OLD, url: newChapter.url } as never,
+            ctx
+        )
+        return (await db.manga.get(NEW))!
+    }
+
+    const newSiteChapter = (n: number): ChapterRecord => ({
+        id: `${NEW}:chapter:${n}`,
+        mangaId: NEW,
+        sourceId: "other",
+        title: `Chapter ${n}`,
+        url: `https://other.example.invalid/night-walker-2/${n}`,
+        sortKey: n
+    })
+
+    it("the old site's read number and id do not beat the new site's own position", async () => {
+        await db.manga.put(
+            plain(OLD, {
+                lastReadChapterNumber: 120,
+                lastReadChapterId: `${OLD}:chapter:120`,
+                lastReadChapterUrl: `${HOST}/series/${SLUG}/chapter-120`
+            })
+        )
+        await db.chapters.put(chapter(OLD, "demo", 120))
+        const fifteen = newSiteChapter(15)
+        await db.manga.put(
+            plain(NEW, {
+                sourceId: "other",
+                lastReadChapterNumber: 15,
+                lastReadChapterId: fifteen.id,
+                lastReadChapterUrl: fifteen.url
+            })
+        )
+        await db.chapters.put(fifteen)
+        const after = await relinkTo(fifteen)
+        const idRow = after.lastReadChapterId ? await db.chapters.get(after.lastReadChapterId) : undefined
+        expect({
+            number: after.lastReadChapterNumber,
+            id: after.lastReadChapterId ?? null,
+            url: after.lastReadChapterUrl ?? null,
+            idRowExists: idRow !== undefined
+        }).toEqual({ number: 15, id: fifteen.id, url: fifteen.url, idRowExists: true })
+    })
+
+    it("with no copy at the new id, the read chapter id whose row the relink deletes stays behind", async () => {
+        await db.manga.put(
+            plain(OLD, {
+                lastReadChapterNumber: 12,
+                lastReadChapterId: `${OLD}:chapter:12`,
+                lastReadChapterUrl: `${HOST}/series/${SLUG}/chapter-12`
+            })
+        )
+        await db.chapters.put(chapter(OLD, "demo", 12))
+        const after = await relinkTo(newSiteChapter(1))
+        expect(after.lastReadChapterNumber).toBe(12)
+        expect(after.lastReadChapterId).toBeUndefined()
+        expect(await db.chapters.get(`${OLD}:chapter:12`)).toBeUndefined()
+    })
 })

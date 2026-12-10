@@ -12,6 +12,7 @@ import {
     applyLatest,
     captureTitle,
     keepIdsWithTheirNumbers,
+    mergeRelinkedTitle,
     mergeTitleRows,
     recordRead
 } from "./core/repositories/titles"
@@ -1108,7 +1109,12 @@ export async function removeSyncedMangaUnlessNewer(mangaId: string, deletedAt: n
     })
 }
 
-export async function rekeyManga(oldId: string, next: LibraryManga, newSourceLink: SourceLinkRecord): Promise<void> {
+export async function rekeyManga(
+    oldId: string,
+    next: LibraryManga,
+    newSourceLink: SourceLinkRecord,
+    { relinked = false }: { relinked?: boolean } = {}
+): Promise<void> {
     await db.transaction(
         "rw",
         [
@@ -1131,8 +1137,13 @@ export async function rekeyManga(oldId: string, next: LibraryManga, newSourceLin
             // Check if canonical new ID already exists (duplicate created by a prior capture)
             const existing = await db.manga.get(next.id)
             // Both copies are at the new id now, so they share a source: the moving copy is the primary and
-            // the one already there fills and advances it.
-            if (existing) next = mergeTitleRows(next, existing, { sameSource: true })
+            // the one already there fills and advances it. A title relinked from another site numbers its
+            // chapters that site's way, so the copy already there keeps its own positions.
+            if (existing) {
+                next = relinked
+                    ? mergeRelinkedTitle(next, existing)
+                    : mergeTitleRows(next, existing, { sameSource: true })
+            }
             await db.manga.put(next)
             await db.manga.delete(oldId)
             // Delete old-source chapters - URLs are stale by definition after relink
@@ -2103,7 +2114,7 @@ export async function relinkMangaWithChapter(
             db.covers
         ],
         async () => {
-            await rekeyManga(oldId, next, newSourceLink)
+            await rekeyManga(oldId, next, newSourceLink, { relinked: true })
             await db.chapters.put(chapter)
         }
     )
