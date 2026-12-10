@@ -1,14 +1,17 @@
 import "fake-indexeddb/auto"
 import { readFileSync } from "node:fs"
 import { beforeEach, describe, expect, it, vi } from "vitest"
-import { ANALYTICS_MAX, db, recordAnalyticsEvent } from "../database"
-import type { HandlerContext } from "../background/handler-types"
-import { assertSenderMayRequest } from "../background/sender-gate"
+import { ANALYTICS_MAX, db, recordAnalyticsEvent } from "../../database"
+import type { HandlerContext } from "../../background/handler-types"
+import { assertSenderMayRequest } from "../../background/sender-gate"
 
-vi.mock("../sources", () => ({ resolveChapterUrl: vi.fn() }))
+vi.mock("../../sources", () => ({ resolveChapterUrl: vi.fn() }))
 vi.stubGlobal("browser", { runtime: { getURL: (p: string) => `chrome-extension://amr-id/${p}` } })
 
-import { downloadsBookmarksAnalyticsHandlers, PAGE_EVENTS_PER_TAB_PER_MINUTE } from "./downloads-bookmarks-analytics"
+import {
+    downloadsBookmarksAnalyticsHandlers,
+    PAGE_EVENTS_PER_TAB_PER_MINUTE
+} from "./downloads-bookmarks-analytics-handlers"
 
 // analytics:record is reachable from any page's content script (the gate allows the one panel_action event).
 // Each row the page writes is read back whole by the flush and the Stats page, and counts toward the
@@ -84,8 +87,8 @@ describe("analytics:record from a page", () => {
     })
 
     it("accepts every action name the panel itself records", () => {
-        const panel = readFileSync(new URL("../background/inject-chapter-prompt.ts", import.meta.url), "utf8")
-        const handler = readFileSync(new URL("./downloads-bookmarks-analytics.ts", import.meta.url), "utf8")
+        const panel = readFileSync(new URL("../../background/inject-chapter-prompt.ts", import.meta.url), "utf8")
+        const handler = readFileSync(new URL("./downloads-bookmarks-analytics-handlers.ts", import.meta.url), "utf8")
         const actions = [...panel.matchAll(/\btrack\("([a-z-]+)"\)/g)].map(match => match[1]!)
         expect(actions.length).toBeGreaterThan(5)
         for (const action of actions) expect(handler).toContain(`"${action}"`)

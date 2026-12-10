@@ -1,14 +1,14 @@
 import "fake-indexeddb/auto"
 import { beforeEach, describe, expect, it, vi } from "vitest"
-import type { HandlerContext } from "../background/handler-types"
-import { db } from "../database"
-import type { LibraryManga } from "../database"
-import { _resetProtectedStoreForTests, getProtected, setProtected } from "../protected-store"
+import type { HandlerContext } from "../../background/handler-types"
+import { db } from "../../database"
+import type { LibraryManga } from "../../database"
+import { _resetProtectedStoreForTests, getProtected, setProtected } from "../../protected-store"
 
 beforeEach(() => _resetProtectedStoreForTests())
 
-vi.mock("../sync", async () => {
-    const actual = await vi.importActual<typeof import("../sync")>("../sync")
+vi.mock("./sync", async () => {
+    const actual = await vi.importActual<typeof import("./sync")>("./sync")
     return {
         ...actual,
         pushToGist: vi.fn(),
@@ -78,7 +78,7 @@ beforeEach(async () => {
 
 describe("data:export / data:import round-trip", () => {
     it("exports current state through the handler and re-imports it with matching counts", async () => {
-        const { dataSyncSettingsHandlers } = await import("./data-sync-settings")
+        const { dataSyncSettingsHandlers } = await import("./data-sync-settings-handlers")
 
         await db.manga.add(manga)
         await db.sourceLinks.add({
@@ -132,7 +132,7 @@ describe("data:export / data:import round-trip", () => {
     })
 
     it("snapshots a pre-import backup before applying the import", async () => {
-        const { dataSyncSettingsHandlers } = await import("./data-sync-settings")
+        const { dataSyncSettingsHandlers } = await import("./data-sync-settings-handlers")
 
         await db.manga.add(manga)
         const exported = await dataSyncSettingsHandlers["data:export"]!({ type: "data:export" }, ctx)
@@ -152,7 +152,7 @@ describe("data:export / data:import round-trip", () => {
 
 describe("data:backup:restore", () => {
     it("restores a prior snapshot and reports counts through the handler", async () => {
-        const { dataSyncSettingsHandlers } = await import("./data-sync-settings")
+        const { dataSyncSettingsHandlers } = await import("./data-sync-settings-handlers")
 
         await db.manga.add(manga)
         await dataSyncSettingsHandlers["data:import"]!(
@@ -181,7 +181,7 @@ describe("data:backup:restore", () => {
 
 describe("sync:config", () => {
     it("filters undefined values from the patch and never echoes the token", async () => {
-        const { dataSyncSettingsHandlers } = await import("./data-sync-settings")
+        const { dataSyncSettingsHandlers } = await import("./data-sync-settings-handlers")
 
         // Seed an existing gistId so we can prove the partial patch below doesn't clear it.
         await dataSyncSettingsHandlers["sync:config"]!(
@@ -201,7 +201,7 @@ describe("sync:config", () => {
     })
 
     it("creates the sync alarm when autoSync is true and a token is present", async () => {
-        const { dataSyncSettingsHandlers } = await import("./data-sync-settings")
+        const { dataSyncSettingsHandlers } = await import("./data-sync-settings-handlers")
 
         await dataSyncSettingsHandlers["sync:config"]!(
             { type: "sync:config", config: { token: "gh-token", autoSync: true } },
@@ -212,7 +212,7 @@ describe("sync:config", () => {
     })
 
     it("does not create the sync alarm when no token is present", async () => {
-        const { dataSyncSettingsHandlers } = await import("./data-sync-settings")
+        const { dataSyncSettingsHandlers } = await import("./data-sync-settings-handlers")
 
         await dataSyncSettingsHandlers["sync:config"]!({ type: "sync:config", config: { autoSync: true } }, ctx)
 
@@ -223,9 +223,9 @@ describe("sync:config", () => {
 
 describe("autoPush cold start", () => {
     it("waits for the added sources to be registered before exporting the library", async () => {
-        const { dataSyncSettingsHandlers, autoPush } = await import("./data-sync-settings")
-        const { beginUserSourcesInit } = await import("../background/user-sources-ready")
-        const { pushToGist } = await import("../sync")
+        const { dataSyncSettingsHandlers, autoPush } = await import("./data-sync-settings-handlers")
+        const { beginUserSourcesInit } = await import("../../background/user-sources-ready")
+        const { pushToGist } = await import("./sync")
         await dataSyncSettingsHandlers["sync:config"]!(
             { type: "sync:config", config: { token: "gh-token", autoSync: true } },
             ctx
@@ -248,7 +248,7 @@ describe("autoPush cold start", () => {
 
 describe("autoPush guards", () => {
     async function enableSync() {
-        const { dataSyncSettingsHandlers } = await import("./data-sync-settings")
+        const { dataSyncSettingsHandlers } = await import("./data-sync-settings-handlers")
         await dataSyncSettingsHandlers["sync:config"]!(
             { type: "sync:config", config: { token: "gh-token", autoSync: true } },
             ctx
@@ -256,17 +256,17 @@ describe("autoPush guards", () => {
     }
 
     it("never pushes an empty library over the cloud copy", async () => {
-        const { autoPush } = await import("./data-sync-settings")
-        const { pushToGist } = await import("../sync")
+        const { autoPush } = await import("./data-sync-settings-handlers")
+        const { pushToGist } = await import("./sync")
         await enableSync()
         await autoPush()
         expect(pushToGist).not.toHaveBeenCalled()
     })
 
     it("skips the push when the library is unchanged since the last push", async () => {
-        const { autoPush } = await import("./data-sync-settings")
-        const sync = await import("../sync")
-        const actual = await vi.importActual<typeof import("../sync")>("../sync")
+        const { autoPush } = await import("./data-sync-settings-handlers")
+        const sync = await import("./sync")
+        const actual = await vi.importActual<typeof import("./sync")>("./sync")
         vi.mocked(sync.pushToGist).mockImplementation(actual.pushToGist)
         const fetchMock = vi.fn(
             async () => new Response(JSON.stringify({ id: "abc123" }), { status: 201 })
@@ -288,7 +288,7 @@ describe("autoPush guards", () => {
 
 describe("settings:update", () => {
     it("filters undefined values from the patch", async () => {
-        const { dataSyncSettingsHandlers } = await import("./data-sync-settings")
+        const { dataSyncSettingsHandlers } = await import("./data-sync-settings-handlers")
 
         const result = (await dataSyncSettingsHandlers["settings:update"]!(
             {
@@ -304,7 +304,7 @@ describe("settings:update", () => {
     })
 
     it("reconfigures the update alarm in minutes, down to 5", async () => {
-        const { dataSyncSettingsHandlers } = await import("./data-sync-settings")
+        const { dataSyncSettingsHandlers } = await import("./data-sync-settings-handlers")
 
         await dataSyncSettingsHandlers["settings:update"]!(
             { type: "settings:update", settings: { updateIntervalMinutes: 5 } },
@@ -315,7 +315,7 @@ describe("settings:update", () => {
     })
 
     it("reconfigures the update alarm with the new interval", async () => {
-        const { dataSyncSettingsHandlers } = await import("./data-sync-settings")
+        const { dataSyncSettingsHandlers } = await import("./data-sync-settings-handlers")
 
         await dataSyncSettingsHandlers["settings:update"]!(
             { type: "settings:update", settings: { updateIntervalMinutes: 360 } },
@@ -328,7 +328,7 @@ describe("settings:update", () => {
     })
 
     it("clears (does not schedule) the update alarm when interval is set to 0", async () => {
-        const { dataSyncSettingsHandlers } = await import("./data-sync-settings")
+        const { dataSyncSettingsHandlers } = await import("./data-sync-settings-handlers")
 
         await dataSyncSettingsHandlers["settings:update"]!(
             { type: "settings:update", settings: { updateIntervalMinutes: 0 } },
@@ -341,7 +341,7 @@ describe("settings:update", () => {
     })
 
     it("arms the daily backup alarm when autoBackup is on and clears it when off", async () => {
-        const { dataSyncSettingsHandlers } = await import("./data-sync-settings")
+        const { dataSyncSettingsHandlers } = await import("./data-sync-settings-handlers")
 
         await dataSyncSettingsHandlers["settings:update"]!(
             { type: "settings:update", settings: { autoBackup: true } },
@@ -361,7 +361,7 @@ describe("settings:update", () => {
 
 describe("runAutoBackup", () => {
     it("creates an auto backup when the library changed, then skips on an unchanged rerun", async () => {
-        const { runAutoBackup } = await import("./data-sync-settings")
+        const { runAutoBackup } = await import("./data-sync-settings-handlers")
         await db.manga.add(manga)
 
         await runAutoBackup()
@@ -379,14 +379,14 @@ describe("runAutoBackup", () => {
     })
 
     it("no-ops when the library is empty", async () => {
-        const { runAutoBackup } = await import("./data-sync-settings")
+        const { runAutoBackup } = await import("./data-sync-settings-handlers")
         await runAutoBackup()
         expect(await db.backups.count()).toBe(0)
     })
 
     it("no-ops when the autoBackup setting is off", async () => {
-        const { runAutoBackup } = await import("./data-sync-settings")
-        const { updateSettings } = await import("../settings")
+        const { runAutoBackup } = await import("./data-sync-settings-handlers")
+        const { updateSettings } = await import("../../settings")
         await updateSettings({ autoBackup: false })
         await db.manga.add(manga)
 
@@ -397,8 +397,8 @@ describe("runAutoBackup", () => {
 
 describe("sync:pull", () => {
     it("imports the pulled envelope's manga into the database", async () => {
-        const { dataSyncSettingsHandlers } = await import("./data-sync-settings")
-        const { pullFromGist } = await import("../sync")
+        const { dataSyncSettingsHandlers } = await import("./data-sync-settings-handlers")
+        const { pullFromGist } = await import("./sync")
 
         const pulledManga: LibraryManga = {
             id: "mangadex:manga:pulled",
@@ -440,16 +440,16 @@ describe("sync:pull", () => {
 
 describe("Load samples", () => {
     it("has no handler in the shipped build", async () => {
-        const { dataSyncSettingsHandlers } = await import("./data-sync-settings")
+        const { dataSyncSettingsHandlers } = await import("./data-sync-settings-handlers")
         expect("data:seed" in dataSyncSettingsHandlers).toBe(false)
     })
 
     it("loads the sample library in the local testing build", async () => {
         vi.resetModules()
-        vi.doMock("../build-flavor", () => ({ LAB_BUILD: true }))
+        vi.doMock("../../build-flavor", () => ({ LAB_BUILD: true }))
         try {
-            const { dataSyncSettingsHandlers } = await import("./data-sync-settings")
-            const { db: labDb } = await import("../database")
+            const { dataSyncSettingsHandlers } = await import("./data-sync-settings-handlers")
+            const { db: labDb } = await import("../../database")
             await dataSyncSettingsHandlers["data:seed"]!({ type: "data:seed" }, {} as HandlerContext)
             expect(await labDb.manga.where("id").startsWith("seed-").count()).toBeGreaterThan(0)
         } finally {
@@ -485,8 +485,8 @@ describe("account sync starts over after the library is rewritten", () => {
     }
 
     it("after a backup restore", async () => {
-        const { dataSyncSettingsHandlers } = await import("./data-sync-settings")
-        const { createBackup } = await import("../database")
+        const { dataSyncSettingsHandlers } = await import("./data-sync-settings-handlers")
+        const { createBackup } = await import("../../database")
         await db.manga.add(manga)
         const id = await createBackup("auto")
         await linkedWithShadow()
@@ -495,7 +495,7 @@ describe("account sync starts over after the library is rewritten", () => {
     })
 
     it("after a file import", async () => {
-        const { dataSyncSettingsHandlers } = await import("./data-sync-settings")
+        const { dataSyncSettingsHandlers } = await import("./data-sync-settings-handlers")
         await db.manga.add(manga)
         const envelope = await dataSyncSettingsHandlers["data:export"]!({ type: "data:export" }, ctx)
         await linkedWithShadow()
@@ -504,8 +504,8 @@ describe("account sync starts over after the library is rewritten", () => {
     })
 
     it("after a backup pull from GitHub", async () => {
-        const { dataSyncSettingsHandlers } = await import("./data-sync-settings")
-        const { pullFromGist } = await import("../sync")
+        const { dataSyncSettingsHandlers } = await import("./data-sync-settings-handlers")
+        const { pullFromGist } = await import("./sync")
         await db.manga.add(manga)
         vi.mocked(pullFromGist).mockResolvedValue(
             await dataSyncSettingsHandlers["data:export"]!({ type: "data:export" }, ctx)
@@ -516,7 +516,7 @@ describe("account sync starts over after the library is rewritten", () => {
     })
 
     it("leaves an unlinked device as it is", async () => {
-        const { dataSyncSettingsHandlers } = await import("./data-sync-settings")
+        const { dataSyncSettingsHandlers } = await import("./data-sync-settings-handlers")
         await db.manga.add(manga)
         const envelope = await dataSyncSettingsHandlers["data:export"]!({ type: "data:export" }, ctx)
         await dataSyncSettingsHandlers["data:import"]!({ type: "data:import", envelope }, ctx)

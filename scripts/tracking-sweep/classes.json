@@ -399,7 +399,7 @@
                 {
                     "id": "Y6",
                     "kind": "unit",
-                    "file": "apps/extension/src/sync.large-gist.test.ts",
+                    "file": "apps/extension/src/features/data-sync/sync.large-gist.test.ts",
                     "grep": "reads the whole file from raw_url",
                     "incident": "restore failed on backups over 1 MB (Discord, #170)"
                 },

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest"
-import type { LogEntry } from "./database"
+import type { LogEntry } from "../../database"
 import { formatDiagnosticLog } from "./diagnostic-log"
 
 const entry = (message: string, detail?: string): LogEntry =>

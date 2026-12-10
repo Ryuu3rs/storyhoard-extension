@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest"
-import { runtimeRequestSchema } from "./runtime"
+import { runtimeRequestSchema } from "../../runtime"
 
 const config = (gistId: string) => ({ type: "sync:config", config: { gistId } })
 

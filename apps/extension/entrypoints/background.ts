@@ -67,7 +67,7 @@ import {
 import { runCommunitySync } from "../src/handlers/community"
 import { runAccountSync } from "../src/features/account-sync/account-handlers"
 import { runAniListSync, abortAniListSync } from "../src/handlers/anilist"
-import { autoPush, runAutoBackup } from "../src/handlers/data-sync-settings"
+import { autoPush, runAutoBackup } from "../src/features/data-sync/data-sync-settings-handlers"
 import { getSettings } from "../src/settings"
 import { handlers } from "../src/background/dispatch"
 import { changeBus, forwardChangesToPages } from "../src/core/events"

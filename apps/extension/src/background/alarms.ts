@@ -4,7 +4,7 @@ import { analyticsConfigured } from "../analytics-usage"
 import { getCommunityProfile } from "../community"
 import { selfUpdateAllowed } from "../self-update"
 import { getSettings } from "../settings"
-import { getSyncConfig } from "../sync"
+import { getSyncConfig } from "../features/data-sync/sync"
 
 export const updateAlarmName = "check-manga-updates"
 export const updateContinueAlarmName = "check-manga-updates-continue"

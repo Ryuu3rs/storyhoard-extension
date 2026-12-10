@@ -8,18 +8,18 @@ import {
     previewImport,
     restoreBackup,
     seedDatabase
-} from "../database"
-import { getSettings, updateSettings } from "../settings"
-import { exportContentSignature, getSyncConfig, getSyncStatus, pullFromGist, pushToGist, setSyncConfig } from "../sync"
-import { configureBackupAlarm, configureSyncAlarm, configureUpdateAlarm } from "../background/alarms"
-import { resyncStoredArchProfiles } from "../arch-sources"
-import { removeReturnedSamples } from "../migration/sample-cleanup"
-import { runSourceMigrationSeed } from "../migration/seed-register"
-import type { HandlerMap } from "../background/handler-types"
-import { userSourcesReady } from "../background/user-sources-ready"
-import { resetSyncBaseline } from "../features/account-sync/account-handlers"
-import { LAB_BUILD } from "../build-flavor"
-import { sampleEntries } from "../lab/sample-library"
+} from "../../database"
+import { getSettings, updateSettings } from "../../settings"
+import { exportContentSignature, getSyncConfig, getSyncStatus, pullFromGist, pushToGist, setSyncConfig } from "./sync"
+import { configureBackupAlarm, configureSyncAlarm, configureUpdateAlarm } from "../../background/alarms"
+import { resyncStoredArchProfiles } from "../../arch-sources"
+import { removeReturnedSamples } from "../../migration/sample-cleanup"
+import { runSourceMigrationSeed } from "../../migration/seed-register"
+import type { HandlerMap } from "../../background/handler-types"
+import { userSourcesReady } from "../../background/user-sources-ready"
+import { resetSyncBaseline } from "../account-sync/account-handlers"
+import { LAB_BUILD } from "../../build-flavor"
+import { sampleEntries } from "../../lab/sample-library"
 
 const autoBackupSigKey = "autoBackupSig"
 

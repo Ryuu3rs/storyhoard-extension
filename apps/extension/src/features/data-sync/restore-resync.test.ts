@@ -2,12 +2,12 @@ import "fake-indexeddb/auto"
 import { parseProfile } from "@amr/source-engine"
 import { sourceRegistry } from "@amr/sources"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
-import type { HandlerContext } from "../background/handler-types"
-import { createBackup, db, exportDatabase, importDatabase, putArchProfile } from "../database"
-import type { LibraryManga } from "../database"
+import type { HandlerContext } from "../../background/handler-types"
+import { createBackup, db, exportDatabase, importDatabase, putArchProfile } from "../../database"
+import type { LibraryManga } from "../../database"
 
-vi.mock("../background/chapter-cache", () => ({ scheduleChapterListRefresh: vi.fn() }))
-vi.mock("../settings", () => ({ getSettings: async () => ({ language: "en" }) }))
+vi.mock("../../background/chapter-cache", () => ({ scheduleChapterListRefresh: vi.fn() }))
+vi.mock("../../settings", () => ({ getSettings: async () => ({ language: "en" }) }))
 
 const store = new Map<string, unknown>()
 const permissions = { getAll: vi.fn(async () => ({ origins: [] as string[] })), contains: vi.fn(), remove: vi.fn() }
@@ -31,8 +31,8 @@ function installBrowser(): void {
     })
 }
 
-const { dataSyncSettingsHandlers } = await import("./data-sync-settings")
-const { isProfileSource, listImportedProfiles, registerStoredArchProfiles } = await import("../arch-sources")
+const { dataSyncSettingsHandlers } = await import("./data-sync-settings-handlers")
+const { isProfileSource, listImportedProfiles, registerStoredArchProfiles } = await import("../../arch-sources")
 
 const ctx: HandlerContext = { sender: {} as HandlerContext["sender"] }
 const ORIGIN = "https://example-scans.net"

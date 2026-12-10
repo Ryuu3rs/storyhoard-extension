@@ -1,4 +1,4 @@
-import { whenText } from "./data-safety"
+import { whenText } from "./features/data-sync/data-safety"
 import type { ProfileHeal, ProfileHealth } from "./profile-health"
 import type { RelinkReason } from "./update-check-cause"
 

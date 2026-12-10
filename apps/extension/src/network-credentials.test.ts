@@ -14,7 +14,7 @@ const COOKIES_ALLOWED: Record<string, string> = {
     "src/handlers/library.ts": "pass-through to catalog-search",
     "src/handlers/resolve-sources.ts": "pass-through to catalog-search",
     // Page downloads of the local reader build, never in the store build.
-    "src/handlers/downloads-bookmarks-analytics.ts": "local reader build only"
+    "src/features/data-sync/downloads-bookmarks-analytics-handlers.ts": "local reader build only"
 }
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..")

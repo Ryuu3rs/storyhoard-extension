@@ -12,15 +12,15 @@ import {
     removeDownload,
     saveDownload,
     toggleBookmark
-} from "../database"
-import { resolveChapterUrl } from "../sources"
-import { getAniListConfig } from "../anilist"
-import { getSyncConfig } from "../sync"
-import { getCommunityProfile } from "../community"
-import { getAccountProfile } from "../features/account-sync/account"
-import { formatDiagnosticLog, type LibrarySnapshot } from "../diagnostic-log"
-import { hasNewerChapters } from "../reading-status"
-import { delay, fromContentScript, type HandlerMap } from "../background/handler-types"
+} from "../../database"
+import { resolveChapterUrl } from "../../sources"
+import { getAniListConfig } from "../../anilist"
+import { getSyncConfig } from "./sync"
+import { getCommunityProfile } from "../../community"
+import { getAccountProfile } from "../account-sync/account"
+import { formatDiagnosticLog, type LibrarySnapshot } from "./diagnostic-log"
+import { hasNewerChapters } from "../../reading-status"
+import { delay, fromContentScript, type HandlerMap } from "../../background/handler-types"
 
 // A web page can send analytics:record through the panel's content script, so from a page only the
 // panel's own button names are kept (no source id, no free text) and each tab gets a small allowance per

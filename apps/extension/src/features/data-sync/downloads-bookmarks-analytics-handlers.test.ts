@@ -2,18 +2,18 @@ import "fake-indexeddb/auto"
 import type { ChapterRecord, MangaRecord } from "@amr/contracts"
 import type { ResolvedChapter } from "@amr/source-sdk"
 import { beforeEach, describe, expect, it, vi } from "vitest"
-import { db } from "../database"
-import type { HandlerContext } from "../background/handler-types"
-import { _resetProtectedStoreForTests, setProtected } from "../protected-store"
+import { db } from "../../database"
+import type { HandlerContext } from "../../background/handler-types"
+import { _resetProtectedStoreForTests, setProtected } from "../../protected-store"
 
 beforeEach(() => _resetProtectedStoreForTests())
 
-vi.mock("../sources", () => ({
+vi.mock("../../sources", () => ({
     resolveChapterUrl: vi.fn()
 }))
 
-import { resolveChapterUrl } from "../sources"
-import { downloadsBookmarksAnalyticsHandlers } from "./downloads-bookmarks-analytics"
+import { resolveChapterUrl } from "../../sources"
+import { downloadsBookmarksAnalyticsHandlers } from "./downloads-bookmarks-analytics-handlers"
 
 const ctx = {} as HandlerContext
 

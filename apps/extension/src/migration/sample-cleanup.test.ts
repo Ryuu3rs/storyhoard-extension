@@ -23,8 +23,8 @@ vi.mock("../background/chapter-cache", () => ({ scheduleChapterListRefresh: vi.f
 vi.mock("../settings", () => ({ getSettings: async () => ({ language: "en" }) }))
 vi.mock("wxt/browser", () => ({ browser: { permissions: { contains: async () => false } } }))
 const pullFromGistMock = vi.hoisted(() => vi.fn())
-vi.mock("../sync", async importOriginal => ({
-    ...(await importOriginal<typeof import("../sync")>()),
+vi.mock("../features/data-sync/sync", async importOriginal => ({
+    ...(await importOriginal<typeof import("../features/data-sync/sync")>()),
     pullFromGist: (...args: unknown[]) => pullFromGistMock(...args)
 }))
 
@@ -33,7 +33,7 @@ const { runSourceMigrationSeed } = await import("./seed-register")
 const { fixItHandlers } = await import("../handlers/fix-it")
 const { removeUntouchedSamples, SAMPLE_CLEANUP_FLAG } = await import("./sample-cleanup")
 const { isKeptSample } = await import("../core/sample-rows")
-const { dataSyncSettingsHandlers } = await import("../handlers/data-sync-settings")
+const { dataSyncSettingsHandlers } = await import("../features/data-sync/data-sync-settings-handlers")
 const { getTombstones, updateAccountProfile } = await import("../features/account-sync/account")
 
 const committedSeed = new Map(
