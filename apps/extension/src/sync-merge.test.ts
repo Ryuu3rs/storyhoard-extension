@@ -289,3 +289,136 @@ describe("review fixes", () => {
         expect(patch).toMatchObject({ readingStatus: "dropped", readingStatusUpdatedAt: 300 })
     })
 })
+
+describe("the read chapter's link", () => {
+    const base = { clientId: "t", title: "T", normalizedTitle: "t", clientUpdatedAt: 1000 } as SyncItem
+    const at = (n: number | null, url: string | null, readAt: number | null, clock = 1000): SyncItem => ({
+        ...base,
+        lastReadChapterNumber: n,
+        lastReadChapterUrl: url,
+        lastReadAt: readAt,
+        clientUpdatedAt: clock
+    })
+
+    describe("buildPatch", () => {
+        it("sends the link and the read time with a new read number", () => {
+            const patch = buildPatch(at(6, "https://a.test/6", 200), at(5, "https://a.test/5", 100), 5000)
+            expect(patch).toMatchObject({
+                patch: true,
+                lastReadChapterNumber: 6,
+                lastReadChapterUrl: "https://a.test/6",
+                lastReadAt: 200
+            })
+        })
+
+        it("sends no link as null with a number that has none, so the old one is not kept", () => {
+            const patch = buildPatch(at(6, null, 200), at(5, "https://a.test/5", 100), 5000)
+            expect(patch).toMatchObject({ lastReadChapterNumber: 6, lastReadChapterUrl: null })
+        })
+
+        it("sends a new link for the same number with that number and the read time", () => {
+            const patch = buildPatch(at(5, "https://b.test/5", 300), at(5, "https://a.test/5", 100), 5000)
+            expect(patch).toMatchObject({
+                lastReadChapterNumber: 5,
+                lastReadChapterUrl: "https://b.test/5",
+                lastReadAt: 300
+            })
+        })
+
+        it("leaves the read fields out of a patch that does not touch them", () => {
+            const patch = buildPatch(
+                { ...at(5, "https://a.test/5", 100), rating: 4 },
+                at(5, "https://a.test/5", 100),
+                5000
+            )
+            expect(patch).not.toHaveProperty("lastReadChapterUrl")
+            expect(patch).not.toHaveProperty("lastReadChapterNumber")
+        })
+    })
+
+    describe("mergePulled", () => {
+        const merged = (local: SyncItem, shadow: SyncItem | undefined, remote: SyncItem) => {
+            const { changes } = mergePulled(local, shadow, remote, local.clientUpdatedAt)
+            return {
+                n: "lastReadChapterNumber" in changes ? changes.lastReadChapterNumber : local.lastReadChapterNumber,
+                url: "lastReadChapterUrl" in changes ? changes.lastReadChapterUrl : local.lastReadChapterUrl
+            }
+        }
+
+        it("takes the account's link with a higher number it brings", () => {
+            const here = at(5, "https://a.test/5", 100)
+            expect(merged(here, here, at(8, "https://b.test/8", 200, 2000))).toEqual({ n: 8, url: "https://b.test/8" })
+        })
+
+        it("takes no link with a higher number that came without one", () => {
+            const here = at(5, "https://a.test/5", 100)
+            expect(merged(here, here, at(8, null, 200, 2000))).toEqual({ n: 8, url: null })
+        })
+
+        it("keeps this device's link with the higher number read here", () => {
+            const here = at(9, "https://a.test/9", 300)
+            expect(merged(here, at(5, "https://a.test/5", 100), at(8, "https://b.test/8", 200, 2000))).toEqual({
+                n: 9,
+                url: "https://a.test/9"
+            })
+        })
+
+        it("fills a missing link for the same number", () => {
+            const here = at(5, null, 100)
+            expect(merged(here, here, at(5, "https://b.test/5", 100, 2000))).toEqual({ n: 5, url: "https://b.test/5" })
+        })
+
+        it("keeps a link here when the account holds none for the same number", () => {
+            const here = at(5, "https://a.test/5", 100)
+            expect(merged(here, at(5, null, 100), at(5, null, 100, 2000))).toEqual({ n: 5, url: "https://a.test/5" })
+        })
+
+        it("picks the later read between two sites' links for the same number", () => {
+            const here = at(5, "https://a.test/5", 100)
+            expect(merged(here, here, at(5, "https://b.test/5", 200, 2000)).url).toBe("https://b.test/5")
+            const later = at(5, "https://a.test/5", 300)
+            expect(merged(later, here, at(5, "https://b.test/5", 200, 2000)).url).toBe("https://a.test/5")
+        })
+
+        it("takes the link a newer reset carries, even with a lower number", () => {
+            const here = at(9, "https://a.test/9", 100)
+            const reset = { ...at(2, "https://b.test/2", 50, 2000), progressResetAt: 500 }
+            expect(merged(here, here, reset)).toEqual({ n: 2, url: "https://b.test/2" })
+        })
+
+        it("leaves the link alone when the pulled row does not state one", () => {
+            const here = at(5, "https://a.test/5", 100)
+            const { lastReadChapterUrl: _link, ...silent } = at(5, null, 100, 2000)
+            const { changes } = mergePulled(here, here, silent, here.clientUpdatedAt)
+            expect(changes).not.toHaveProperty("lastReadChapterUrl")
+        })
+
+        it("ends on the link of the furthest, latest read in any pull order", () => {
+            const rows = [
+                at(5, "https://a.test/5", 100, 2000),
+                at(9, "https://a.test/9", 200, 3000),
+                at(9, "https://b.test/9", 300, 4000),
+                at(7, "https://b.test/7", 150, 2500)
+            ]
+            const sentWith = new Map(rows.map(r => [r.lastReadChapterUrl, r.lastReadChapterNumber]))
+            const orders = (list: SyncItem[]): SyncItem[][] =>
+                list.length <= 1
+                    ? [list]
+                    : list.flatMap((row, i) =>
+                          orders([...list.slice(0, i), ...list.slice(i + 1)]).map(rest => [row, ...rest])
+                      )
+            for (const order of orders(rows)) {
+                let here = at(3, "https://a.test/3", 50, 1000)
+                let shadow: SyncItem | undefined = undefined
+                for (const remote of order) {
+                    const { changes } = mergePulled(here, shadow, remote, here.clientUpdatedAt)
+                    here = { ...here, ...changes } as SyncItem
+                    shadow = remote
+                    const owner = sentWith.get(here.lastReadChapterUrl ?? null)
+                    if (here.lastReadChapterUrl !== "https://a.test/3") expect(owner).toBe(here.lastReadChapterNumber)
+                }
+                expect([here.lastReadChapterNumber, here.lastReadChapterUrl]).toEqual([9, "https://b.test/9"])
+            }
+        })
+    })
+})

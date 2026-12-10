@@ -1,6 +1,6 @@
 import { SourceRequestError, type SourceManga } from "@amr/source-sdk"
 import type { SourceLinkRecord } from "@amr/contracts"
-import { recordTombstone } from "../account"
+import { removeEverywhere } from "../account"
 import { db, moveMangaToNewAddress, type LibraryManga } from "../database"
 import { diag } from "../diag-log"
 import { findMovedSeriesFor, listMangaChapters } from "../sources"
@@ -37,9 +37,15 @@ async function moveTitle(
         title,
         updatedAt: Date.now()
     }
-    await moveMangaToNewAddress(item.id, nextItem, nextLink)
-    // Without this the next account sync would bring the old address back as its own title.
-    void recordTombstone(item.id, id)
+    // The old address leaves the account too, or the next account sync would bring it back as its own title.
+    await removeEverywhere(
+        async () => [item.id],
+        id,
+        async () => {
+            await moveMangaToNewAddress(item.id, nextItem, nextLink)
+            return { removed: [item.id], value: null }
+        }
+    )
     diag.info("update-check", "series moved to a new address", {
         source: link.sourceId,
         from: link.sourceMangaId ?? null,

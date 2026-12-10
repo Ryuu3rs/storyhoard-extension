@@ -2,9 +2,15 @@ import "fake-indexeddb/auto"
 import type { ChapterRecord, MangaRecord, SourceLinkRecord } from "@amr/contracts"
 import { SourceRequestError } from "@amr/source-sdk"
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest"
+import { fakeBrowser } from "wxt/testing"
+import { storageReturnsCopies } from "../test-support/fake-storage"
 import { cacheCover, db, listBackups, updateManga } from "../database"
 import type { LibraryManga } from "../database"
 import { statusOf } from "../reading-status"
+
+// Removing, merging or relinking a title parks its removal for the account, which reads the account profile.
+vi.stubGlobal("browser", fakeBrowser)
+storageReturnsCopies()
 
 vi.mock("../sources", async () => {
     const actual = await vi.importActual<typeof import("../sources")>("../sources")
@@ -2751,6 +2757,36 @@ describe("chapter:resume picks the chapter to open", () => {
             ctx
         )
         expect((await db.manga.get("r"))?.lastReadChapterId).toBeUndefined()
+        expect((await resume("r")).url).toBe("https://ok.test/c12")
+    })
+
+    it("opens the chapter link read on another device when no row has the read number", async () => {
+        await db.manga.put(
+            title({ lastReadChapterNumber: 20, lastReadChapterUrl: "https://ok.test/c20", latestChapterNumber: 20 })
+        )
+        expect((await resume("r")).url).toBe("https://ok.test/c20")
+    })
+
+    it("prefers a row with the read number over the synced link", async () => {
+        await db.manga.put(
+            title({
+                lastReadChapterNumber: 12,
+                lastReadChapterUrl: "https://elsewhere.test/c12",
+                latestChapterNumber: 12
+            })
+        )
+        expect((await resume("r")).url).toBe("https://ok.test/c12")
+    })
+
+    it("drops the link when the read number is typed by hand, so it never opens another chapter", async () => {
+        await db.manga.put(
+            title({ lastReadChapterNumber: 20, lastReadChapterUrl: "https://ok.test/c20", latestChapterNumber: 20 })
+        )
+        await libraryHandlers["library:numbers"]!(
+            { type: "library:numbers", mangaId: "r", lastReadChapterNumber: 18 } as never,
+            ctx
+        )
+        expect((await db.manga.get("r"))?.lastReadChapterUrl).toBeUndefined()
         expect((await resume("r")).url).toBe("https://ok.test/c12")
     })
 })
