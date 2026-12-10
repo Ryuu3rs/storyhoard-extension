@@ -352,10 +352,23 @@ const CLAMPED_MANGA_TIMESTAMPS = [
     "metadataUpdatedAt"
 ] as const
 
-// Rows stamped in the future (by an older build that trusted remote clocks) are brought back to now.
+// Rows stamped in the future (by an older build that trusted remote clocks) are brought back to now. A future
+// placement is too, since it would outrank every later removal, and a future high-water mark, which would never lapse,
+// is dropped.
 export async function healFutureUpdatedAt(now = Date.now()): Promise<number> {
     const limit = now + CLOCK_SKEW_MS
-    return db.manga.filter(m => m.updatedAt > limit).modify({ updatedAt: now })
+    return db.manga
+        .filter(
+            m =>
+                m.updatedAt > limit ||
+                (m.placedAt !== undefined && m.placedAt > limit) ||
+                (m.latestHighWater !== undefined && m.latestHighWater.at > limit)
+        )
+        .modify(m => {
+            if (m.updatedAt > limit) m.updatedAt = now
+            if (m.placedAt !== undefined && m.placedAt > limit) m.placedAt = now
+            if (m.latestHighWater !== undefined && m.latestHighWater.at > limit) delete m.latestHighWater
+        })
 }
 
 const versionRecordImportSchema = z
