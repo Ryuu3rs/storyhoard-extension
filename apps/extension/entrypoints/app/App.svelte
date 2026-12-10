@@ -117,6 +117,7 @@
         type LibraryStatus
     } from "../../src/library-controls"
     import { subscribeLive } from "../../src/live"
+    import { markAfterPaint } from "../../src/perf/harness"
     import { isValidUrl, openExternal } from "../../src/open-external"
     import ActivityHeatmap from "./ActivityHeatmap.svelte"
     import ImportReconcile from "./ImportReconcile.svelte"
@@ -2149,6 +2150,7 @@
             .catch(() => {})
         void loadAnnouncements()
         await load()
+        if (import.meta.env.PERF_HARNESS) void tick().then(() => markAfterPaint("amr:app-library-painted"))
         // Deep-link from the weeb.ltd site ("Open in StoryHoard"): the bridge opens
         // /app.html?open=<library-id> after adding + resolving the title, so land the
         // user on that title's page. Cleared from the URL so a reload doesn't reopen it.

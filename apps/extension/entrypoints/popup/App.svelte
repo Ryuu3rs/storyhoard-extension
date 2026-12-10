@@ -1,5 +1,6 @@
 <script lang="ts">
-    import { onMount } from "svelte"
+    import { onMount, tick } from "svelte"
+    import { markWhenQuiet } from "../../src/perf/harness"
     import { sendRuntimeMessage } from "../../src/runtime"
     import { UPDATE_MODE_LABEL, type UpdateMode } from "../../src/update-mode"
     import { allSitesPermission } from "../../src/permissions"
@@ -135,7 +136,12 @@
                 void loadCovers(list)
             })
             .catch(() => (library = []))
-            .finally(() => (libraryLoaded = true))
+            .finally(() => {
+                libraryLoaded = true
+                if (import.meta.env.PERF_HARNESS) {
+                    void tick().then(() => markWhenQuiet("amr:popup-list-rendered", "amr:popup-interactive"))
+                }
+            })
     })
 
     // The chapter on screen when its site is a registered source, and whether this site's access is held already

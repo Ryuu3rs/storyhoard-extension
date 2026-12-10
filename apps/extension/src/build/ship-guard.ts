@@ -98,3 +98,20 @@ export function hostsIn(text: string, hosts: readonly string[]): string[] {
 export function labMarkersIn(text: string, markers: readonly string[]): string[] {
     return markers.filter(marker => text.includes(marker))
 }
+
+// Text only a perf harness build (`wxt build --mode perf`) may contain: its mark names, the globals the
+// harness reads and the perf-only page. A release build that carries any of them shipped test code.
+export const PERF_HARNESS_MARKERS = [
+    "amr:sw-eval-end",
+    "amr:gate-open",
+    "amr:app-library-painted",
+    "amr:popup-list-rendered",
+    "amr:popup-interactive",
+    "__amrPerf",
+    "amr-perf-harness",
+    "perf.html"
+] as const
+
+export function perfMarkersIn(text: string): string[] {
+    return PERF_HARNESS_MARKERS.filter(marker => text.includes(marker))
+}

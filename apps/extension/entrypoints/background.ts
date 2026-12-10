@@ -22,7 +22,7 @@ import { applyImageRefererRule } from "../src/background/image-referer"
 import { applyCoverCookieRules } from "../src/background/cover-cookies"
 import { beginUserSourcesInit, userSourcesReady } from "../src/background/user-sources-ready"
 import { NEW_CHAPTERS_NOTIFICATION_ID } from "../src/notifications"
-import { createBackup, recordAnalyticsEvent } from "../src/database"
+import { createBackup, db, recordAnalyticsEvent } from "../src/database"
 import { openWelcomeOnInstall } from "../src/link-handoff"
 import { registerSeededSources, runSourceMigrationSeed } from "../src/migration/seed-register"
 import { removeUntouchedSamples } from "../src/migration/sample-cleanup"
@@ -74,8 +74,10 @@ import { assertSenderMayRequest, fromExtensionOrigin } from "../src/background/s
 import { closeLeftoverInternalTabs } from "../src/background/tab-fetch"
 import { lockStorageToExtension } from "../src/background/storage-access"
 import { protectedStoreReady } from "../src/protected-store"
+import { installWorkerPerf, markGateOpen, perfMark, recordHandler } from "../src/perf/harness"
 
 export default defineBackground(() => {
+    if (import.meta.env.PERF_HARNESS) installWorkerPerf(db, browser)
     void lockStorageToExtension()
     void protectedStoreReady().catch(error => console.error("[AMR] Could not open the protected store", error))
     // The in-memory registry is rebuilt on every worker start (including an idle wake), so profile
@@ -92,6 +94,7 @@ export default defineBackground(() => {
             loadSiteSessions()
         ])
     )
+    if (import.meta.env.PERF_HARNESS) void userSourcesReady().then(() => markGateOpen("amr:gate-open"))
     // A worker killed mid-fetch never closed its hidden fetch tabs; this worker closes them.
     void closeLeftoverInternalTabs()
     void userSourcesReady()
@@ -343,7 +346,9 @@ export default defineBackground(() => {
                 await userSourcesReady()
                 const handler = handlers[request.type]
                 const ctx: HandlerContext = { sender }
+                const started = import.meta.env.PERF_HARNESS ? performance.now() : 0
                 const data = await (handler as (r: RuntimeRequest, c: HandlerContext) => Promise<unknown>)(request, ctx)
+                if (import.meta.env.PERF_HARNESS) recordHandler(request.type, performance.now() - started, data, true)
                 const scopes = MUTATION_SCOPES[request.type]
                 if (scopes) {
                     publishLive(
@@ -353,8 +358,11 @@ export default defineBackground(() => {
                 }
                 return success(data)
             } catch (error) {
+                if (import.meta.env.PERF_HARNESS)
+                    recordHandler(String((message as { type?: unknown })?.type), 0, null, false)
                 return failure(error)
             }
         })()
     })
+    if (import.meta.env.PERF_HARNESS) perfMark("amr:sw-eval-end")
 })
