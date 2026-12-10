@@ -5063,7 +5063,7 @@
     let weebDiscover = $state<WeebDiscover | null>(null)
     let weebDiscoverLoading = $state(false)
     const discoverColdStart = $derived(libraryLoaded && isColdStartLibrary(library.length))
-    const weebRails = $derived(weebDiscover ? withoutOwned(weebDiscover.rails, library) : [])
+    const weebRails = $derived(weebDiscover ? withoutOwned(weebDiscover.rails, ownedIndex) : [])
     async function loadWeebDiscover() {
         weebDiscoverLoading = true
         try {
