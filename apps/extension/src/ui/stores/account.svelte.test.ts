@@ -43,7 +43,7 @@ describe("account store", () => {
         sendRuntimeMessage.mockRejectedValue(new Error("no background"))
 
         await store.loadAccount()
-        expect(await store.loadSync()).toBeUndefined()
+        await store.loadSync()
         await store.loadAniList()
 
         expect(store.profile?.name).toBe("Reader")
@@ -55,13 +55,55 @@ describe("account store", () => {
         const store = await freshStore()
         expect(store.syncInUse).toBe(false)
         sendRuntimeMessage.mockResolvedValueOnce({ hasToken: true, autoSync: false, gistId: "g" })
-        expect((await store.loadSync())?.gistId).toBe("g")
+        await store.loadSync()
         expect(store.syncInUse).toBe(true)
 
         store.syncStatus = undefined
         sendRuntimeMessage.mockResolvedValueOnce({ hasToken: true, autoSync: true, syncMembership: false })
         await store.loadAniList()
         expect(store.syncInUse).toBe(true)
+    })
+
+    it("fills the Gist ID field from the status unless asked to keep what was typed", async () => {
+        const store = await freshStore()
+        sendRuntimeMessage.mockResolvedValue({ hasToken: true, autoSync: false, gistId: "saved" })
+        await store.loadSync()
+        expect(store.gistIdInput).toBe("saved")
+
+        store.gistIdInput = "typing"
+        await store.loadSync(true)
+        expect(store.gistIdInput).toBe("typing")
+        await store.loadSync()
+        expect(store.gistIdInput).toBe("saved")
+    })
+
+    it("pushes and pulls the gist, reloading after a pull while still busy", async () => {
+        const store = await freshStore()
+        sendRuntimeMessage.mockImplementation(async (message: { type: string }) =>
+            message.type === "sync:push"
+                ? { gistId: "abc" }
+                : message.type === "sync:pull"
+                  ? { manga: 2, chapters: 9 }
+                  : { hasToken: true, autoSync: false, gistId: "abc" }
+        )
+        await store.pushGist()
+        expect(requestSyncData).toHaveBeenCalled()
+        expect(store.gistMessage).toBe("Pushed to gist abc.")
+        expect(store.gistIdInput).toBe("abc")
+
+        let busyDuringReload: boolean | undefined
+        await store.pullGist(async () => {
+            busyDuringReload = store.gistBusy
+        })
+        expect(busyDuringReload).toBe(true)
+        expect(store.gistMessage).toBe("Pulled 2 manga and 9 chapters.")
+        expect(store.gistBusy).toBe(false)
+
+        sendRuntimeMessage.mockRejectedValue(new Error("Bad credentials"))
+        const afterPull = vi.fn(async () => {})
+        await store.pullGist(afterPull)
+        expect(afterPull).not.toHaveBeenCalled()
+        expect(store.gistMessage).toBe("Bad credentials")
     })
 
     it("asks for the data permission before linking, then clears the pasted token", async () => {

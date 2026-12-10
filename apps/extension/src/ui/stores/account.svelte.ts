@@ -20,7 +20,7 @@ export type AniListStatus = {
     viewerName?: string
 }
 
-// The weeb.ltd account link, the GitHub backup and AniList status, and the Scales wallet. The page loads them
+// The weeb.ltd account link, the GitHub Gist backup and AniList status, and the Scales wallet. The page loads them
 // at start because the sidebar, the wallet chip and the Firefox sync banner show them everywhere.
 class AccountStore {
     profile = $state<AccountProfile | undefined>()
@@ -30,6 +30,9 @@ class AccountStore {
     message = $state("")
     nudgeDismissed = $state(false)
     syncStatus = $state<SyncStatus | undefined>()
+    gistIdInput = $state("")
+    gistBusy = $state(false)
+    gistMessage = $state("")
     anilistStatus = $state<AniListStatus | undefined>()
     // On Firefox, account sync, the GitHub backup and AniList list sync send nothing until Firefox's
     // browsingActivity data permission is granted. Every click that turns one on asks for it first.
@@ -58,13 +61,45 @@ class AccountStore {
         }
     }
 
-    async loadSync(): Promise<SyncStatus | undefined> {
+    // keepGistId: leave the Gist ID field alone (a background refresh while the user may be typing in it).
+    async loadSync(keepGistId = false): Promise<void> {
         try {
-            this.syncStatus = await sendRuntimeMessage<SyncStatus>({ type: "sync:status" })
-            return this.syncStatus
+            const status = await sendRuntimeMessage<SyncStatus>({ type: "sync:status" })
+            this.syncStatus = status
+            if (!keepGistId) this.gistIdInput = status.gistId ?? ""
         } catch {
             // sync optional
-            return undefined
+        }
+    }
+
+    async pushGist(): Promise<void> {
+        this.syncDataGranted = await requestSyncData()
+        this.gistBusy = true
+        this.gistMessage = ""
+        try {
+            const res = await sendRuntimeMessage<{ gistId: string }>({ type: "sync:push" })
+            this.gistMessage = `Pushed to gist ${res.gistId}.`
+            await this.loadSync()
+        } catch (cause) {
+            this.gistMessage = cause instanceof Error ? cause.message : "Push failed."
+        } finally {
+            this.gistBusy = false
+        }
+    }
+
+    // afterPull reloads what the pull changed (the library and its snapshots) while the gist still reads as busy.
+    async pullGist(afterPull: () => Promise<void>): Promise<void> {
+        this.gistBusy = true
+        this.gistMessage = ""
+        try {
+            const res = await sendRuntimeMessage<{ manga: number; chapters: number }>({ type: "sync:pull" })
+            this.gistMessage = `Pulled ${res.manga} manga and ${res.chapters} chapters.`
+            await afterPull()
+            await this.loadSync()
+        } catch (cause) {
+            this.gistMessage = cause instanceof Error ? cause.message : "Pull failed."
+        } finally {
+            this.gistBusy = false
         }
     }
 

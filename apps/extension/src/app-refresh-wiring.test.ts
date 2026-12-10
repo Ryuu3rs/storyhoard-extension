@@ -7,6 +7,7 @@ const read = (path: string) => readFileSync(fileURLToPath(new URL(path, import.m
 const app = read("../entrypoints/app/App.svelte")
 const statsSection = read("../entrypoints/app/sections/StatsSection.svelte")
 const settingsSection = read("../entrypoints/app/sections/SettingsSection.svelte")
+const dataSection = read("../entrypoints/app/sections/DataSection.svelte")
 
 describe("app live refresh wiring", () => {
     it("refreshes the library only while the tab is visible, plus once on every return to it", () => {
@@ -69,6 +70,26 @@ describe("app section loading", () => {
         expect(settingsSection).toContain("settingsStore.update(patch)")
     })
 
+    it("loads the Data section only once Data is opened, and it owns the import, export and snapshot calls", () => {
+        expect(app).not.toMatch(/^\s*import (?!type )[\w{}, ]+ from "\.\/sections\/DataSection\.svelte"/m)
+        expect(app.match(/import\("\.\/sections\/DataSection\.svelte"\)/g)).toHaveLength(1)
+        expect(app).toMatch(
+            /if \(nav\.section === "Data" && !DataSection\) \{\s*void import\("\.\/sections\/DataSection\.svelte"\)/
+        )
+        expect(app).toMatch(/\{:else if nav\.section === "Data"\}\s*\{#if DataSection\}\s*<DataSection\s/)
+        for (const type of ["data:export", "data:import", "data:backup:list", "data:backup:restore", "import:reader"]) {
+            expect(app).not.toContain(`type: "${type}"`)
+            expect(dataSection).toContain(`type: "${type}"`)
+        }
+        expect(dataSection).not.toContain('nav.section !== "Data"')
+    })
+
+    it("reloads snapshots in an open Data section after a pull from the restore banner", () => {
+        expect(app).toMatch(/account\.pullGist\(async \(\) => \{[^}]*backupsVersion \+= 1/)
+        expect(dataSection).toMatch(
+            /if \(backupsVersion === backupsSeenVersion\) return\s*backupsSeenVersion = backupsVersion\s*void loadBackups\(\)/
+        )
+    })
     it("requests stats from the open Stats section, once per stale mark", () => {
         expect(statsSection.match(/type: "stats:get"/g)).toHaveLength(1)
         expect(statsSection).toMatch(
