@@ -4,7 +4,7 @@ import { fileURLToPath } from "node:url"
 import { describe, expect, it } from "vitest"
 import { CONSENT_SUMMARY, DATA_COLLECTED, PRIVACY_POLICY, USAGE_ANALYTICS_LINE } from "./privacy-policy"
 
-const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..")
+const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..", "..")
 const policyText = (heading: string) =>
     PRIVACY_POLICY.filter(section => section.heading.startsWith(heading))
         .flatMap(section => section.body)

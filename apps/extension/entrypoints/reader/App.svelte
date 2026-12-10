@@ -6,9 +6,9 @@
     import { sources } from "../../src/ui/stores/sources.svelte"
     import { AMR_KOFI_URL, AMR_SUPPORT_LABEL, supportPlatform } from "../../src/support"
     import { subscribeChanges } from "../../src/core/events/pages"
-    import { PAGE_DEBOUNCE_MS, wakesReaderChapters } from "../../src/page-refresh"
-    import { createProgressReporter } from "../../src/throttle"
-    import { spreadView } from "../../src/reader-spread"
+    import { PAGE_DEBOUNCE_MS, wakesReaderChapters } from "../../src/ui/page-refresh"
+    import { createProgressReporter } from "../../src/ui/throttle"
+    import { spreadView } from "../../src/ui/reader-spread"
 
     type ReadingDirection = "ltr" | "rtl" | "vertical"
     type PageFit = "width" | "height" | "contain" | "original" | "actual"

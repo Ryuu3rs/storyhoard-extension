@@ -1,4 +1,4 @@
-import type { ChangeBatch, ChangeTable } from "./core/events"
+import type { ChangeBatch, ChangeTable } from "../core/events"
 
 // How long a page waits after the last change in a burst before it refreshes once.
 export const PAGE_DEBOUNCE_MS = 250

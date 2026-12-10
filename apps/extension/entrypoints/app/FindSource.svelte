@@ -4,7 +4,7 @@
     import { sendRuntimeMessage } from "../../src/runtime"
     import { sources } from "../../src/ui/stores/sources.svelte"
     import { onMount } from "svelte"
-    import { openExternal } from "../../src/open-external"
+    import { openExternal } from "../../src/ui/open-external"
     import { proxiedCoverUrl } from "../../src/features/library/cover-crossorigin"
     import { buildResolveRequest, type MangaSearchResult } from "../../src/features/titles/find-source"
 

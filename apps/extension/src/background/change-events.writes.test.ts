@@ -17,7 +17,7 @@ import {
 import type { LibraryManga } from "../database"
 import { _resetProtectedStoreForTests, getProtected } from "../protected-store"
 import { updateSettings } from "../settings"
-import { changedRows, wakesLibrary, wakesReaderChapters } from "../page-refresh"
+import { changedRows, wakesLibrary, wakesReaderChapters } from "../ui/page-refresh"
 import { recordChallengedSites, setSiteSession } from "../features/sources/site-session"
 
 // Writes report what they change (ECO_EXTENSION_ARCHITECTURE.md section 8, M4). Each case runs the real

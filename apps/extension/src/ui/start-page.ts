@@ -1,4 +1,4 @@
-import { getSettings } from "./settings"
+import { getSettings } from "../settings"
 
 export type StartSection = "Discover" | "Library"
 

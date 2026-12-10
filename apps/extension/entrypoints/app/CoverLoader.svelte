@@ -1,7 +1,7 @@
 <script lang="ts">
     // Shown on a cover tile while a cover refresh is looking for its image: a ring with one wave
     // packet travelling round it. Reduced motion gets the same ring, still.
-    import { RADIUS, RESTING_RING, followRing } from "../../src/cover-loader-ring"
+    import { RADIUS, RESTING_RING, followRing } from "../../src/ui/cover-loader-ring"
 
     let path = $state(RESTING_RING)
 

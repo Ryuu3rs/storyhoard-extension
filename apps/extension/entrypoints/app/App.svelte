@@ -50,8 +50,8 @@
         USAGE_DATA_PERMISSION
     } from "../../src/features/stats/analytics-usage"
     import { syncDataAllowed } from "../../src/features/account-sync/sync-data-permission"
-    import { DATA_COLLECTED, CONSENT_SUMMARY, POLICY_URL } from "../../src/privacy-policy"
-    import { isValidUrl, openExternal } from "../../src/open-external"
+    import { DATA_COLLECTED, CONSENT_SUMMARY, POLICY_URL } from "../../src/ui/privacy-policy"
+    import { isValidUrl, openExternal } from "../../src/ui/open-external"
     import ChangeSourceDialog from "./ChangeSourceDialog.svelte"
     import type ActivitySectionComponent from "./sections/ActivitySection.svelte"
     import type DataSectionComponent from "./sections/DataSection.svelte"
@@ -71,7 +71,7 @@
         primedSidebarCollapsed,
         saveSidebarCollapsed,
         toggleSidebar
-    } from "../../src/sidebar-pref"
+    } from "../../src/ui/sidebar-pref"
     import { nav, sections, type Section } from "../../src/ui/stores/nav.svelte"
     import { settingsStore } from "../../src/ui/stores/settings.svelte"
     import { sources } from "../../src/ui/stores/sources.svelte"

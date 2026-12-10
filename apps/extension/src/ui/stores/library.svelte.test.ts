@@ -60,7 +60,7 @@ describe("library store", () => {
 
     it("listens for row changes only while the tab is visible, and on every return to it", async () => {
         const { libraryStore } = await freshStore()
-        const { LIBRARY_TABLES, PAGE_DEBOUNCE_MS } = await import("../../page-refresh")
+        const { LIBRARY_TABLES, PAGE_DEBOUNCE_MS } = await import("../page-refresh")
         const onChange = vi.fn()
         libraryStore.listen(onChange)
         expect(subscribeChangesWhenVisible).toHaveBeenCalledWith(LIBRARY_TABLES, expect.any(Function), {

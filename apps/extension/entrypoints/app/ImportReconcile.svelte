@@ -3,7 +3,7 @@
     import { sendRuntimeMessage } from "../../src/runtime"
     import { sources } from "../../src/ui/stores/sources.svelte"
     import { runSettled } from "../../src/features/library/bulk"
-    import { openExternal } from "../../src/open-external"
+    import { openExternal } from "../../src/ui/open-external"
     import { untrack, onMount } from "svelte"
     import {
         cleanQuery,

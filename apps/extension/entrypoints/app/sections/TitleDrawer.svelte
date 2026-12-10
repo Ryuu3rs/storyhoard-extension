@@ -6,7 +6,7 @@
     import { isStillSample as isSeedData } from "../../../src/core/sample-rows"
     import { proxiedCoverUrl } from "../../../src/features/library/cover-crossorigin"
     import { isOfficialUrl } from "../../../src/features/sources/official-sources"
-    import { openExternal } from "../../../src/open-external"
+    import { openExternal } from "../../../src/ui/open-external"
     import { normTitle } from "../../../src/features/titles/reconcile-match"
     import { entryNeedsSource, hasNoSite, isFlaggedForRelink } from "../../../src/features/titles/find-source"
     import type { SourceCandidate } from "../../../src/features/titles/title-sources"

@@ -25,7 +25,7 @@ describe("openExternal", () => {
 
 describe("the app's Open buttons for search results", () => {
     const source = (file: string) =>
-        readFileSync(fileURLToPath(new URL(`../entrypoints/app/${file}`, import.meta.url)), "utf8")
+        readFileSync(fileURLToPath(new URL(`../../entrypoints/app/${file}`, import.meta.url)), "utf8")
 
     for (const [file, fn] of [
         ["FindSource.svelte", "openCandidate"],

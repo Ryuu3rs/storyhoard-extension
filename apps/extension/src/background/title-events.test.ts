@@ -43,7 +43,7 @@ import {
     type LibraryManga
 } from "../database"
 import { recordObservedChapters } from "../features/on-page/observed-chapter-list"
-import { wakesLibrary } from "../page-refresh"
+import { wakesLibrary } from "../ui/page-refresh"
 
 // Title writes report what they change (ECO_EXTENSION_ARCHITECTURE.md section 8, M4). Each case runs a real
 // title write path and checks against the manga table as it was before and after:

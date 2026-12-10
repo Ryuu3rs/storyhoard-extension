@@ -30,7 +30,7 @@
         type LibraryStatus
     } from "../../../src/features/library/library-controls"
     import { countStatuses, rowStatusFacts, statusMatches } from "../../../src/features/library/status-filter"
-    import { openExternal } from "../../../src/open-external"
+    import { openExternal } from "../../../src/ui/open-external"
     import { stripSlugHash } from "@amr/source-engine"
     import CoverLoader from "../CoverLoader.svelte"
     import { nav } from "../../../src/ui/stores/nav.svelte"
@@ -39,7 +39,7 @@
     import { libraryStore } from "../../../src/ui/stores/library.svelte"
     import { libraryPage } from "../../../src/ui/stores/library-page.svelte"
     import { suggestions as suggestionsStore } from "../../../src/ui/stores/suggestions.svelte"
-    import { keepFocusIn } from "../../../src/focus-trap"
+    import { keepFocusIn } from "../../../src/ui/focus-trap"
 
     const sourceName = sources.name
     const settings = $derived(settingsStore.value)

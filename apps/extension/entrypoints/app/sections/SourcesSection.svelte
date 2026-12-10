@@ -98,7 +98,7 @@
     import type { ProfileHealth } from "../../../src/features/sources/profile-health"
     import type { FixTitle } from "../../../src/features/sources/fix-it-groups"
     import { subscribeChangesWhenVisible } from "../../../src/core/events/pages"
-    import { openExternal } from "../../../src/open-external"
+    import { openExternal } from "../../../src/ui/open-external"
     import { isStillSample as isSeedData } from "../../../src/core/sample-rows"
     import { nav } from "../../../src/ui/stores/nav.svelte"
     import { settingsStore } from "../../../src/ui/stores/settings.svelte"

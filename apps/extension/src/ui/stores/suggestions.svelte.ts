@@ -1,6 +1,6 @@
 import { sendRuntimeMessage } from "../../runtime"
 import type { Suggestion } from "../../features/discover/suggestions"
-import { uniqueBy } from "../../unique"
+import { uniqueBy } from "../unique"
 
 // The cached handler hands back up to ~60 items at once; rendering every card (and firing every cover
 // fetch) up front makes the tab feel slow. Discover grows a visible slice instead, one page at a time.

@@ -118,7 +118,7 @@ describe("cover loader ring", () => {
 
     it("is the only animation loop the CoverLoader component runs", () => {
         const loader = readFileSync(
-            fileURLToPath(new URL("../entrypoints/app/CoverLoader.svelte", import.meta.url)),
+            fileURLToPath(new URL("../../entrypoints/app/CoverLoader.svelte", import.meta.url)),
             "utf8"
         )
         expect(loader).toContain("followRing(")
