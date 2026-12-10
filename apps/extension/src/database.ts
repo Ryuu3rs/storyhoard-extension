@@ -1843,15 +1843,19 @@ function importPatch(
     if (existing.genres === undefined && candidate.genres !== undefined) patch.genres = candidate.genres
     if (existing.status === "unknown" && candidate.status !== "unknown") patch.status = candidate.status
     const hasRead = existing.lastReadChapterNumber !== undefined
+    const fileStamp = candidate.readingStatusUpdatedAt
+    const clearedAt = existing.readingStatusUpdatedAt
     if (
         existing.readingStatus === undefined &&
         candidate.readingStatus !== undefined &&
-        !(candidate.readingStatus === "planning" && hasRead)
+        !(candidate.readingStatus === "planning" && hasRead) &&
+        !(fileStamp !== undefined && clearedAt !== undefined && fileStamp < clearedAt)
     ) {
-        // The status comes with the file's own stamp, or none: a status out of an old file is not a change made
-        // now, so status sync falls back to lastReadAt and a newer AniList status still wins.
+        // The status comes with the file's own stamp: a status out of an old file is not a change made now, so
+        // it is never stamped now. A file without a stamp leaves the stored one, so the status clock never goes
+        // back, and a file status older than this title's own clear stays out.
         patch.readingStatus = candidate.readingStatus
-        ;(patch as Record<string, unknown>).readingStatusUpdatedAt = candidate.readingStatusUpdatedAt
+        if (fileStamp !== undefined) patch.readingStatusUpdatedAt = fileStamp
     }
     const to = candidate.lastReadChapterNumber
     const from = existing.lastReadChapterNumber

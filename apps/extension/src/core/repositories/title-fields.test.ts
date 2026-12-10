@@ -728,3 +728,73 @@ describe("an update check's new chapter list (applyUpdateCheckResult)", () => {
         })
     }
 })
+
+// A title with nothing but what every row holds, for the cases below that set a few fields by hand.
+function plain(id: string, extra: Row = {}): LibraryManga {
+    return {
+        id,
+        title: "Night Walker Chronicles",
+        normalizedTitle: "night walker chronicles",
+        authors: [],
+        status: "ongoing",
+        sourceId: "demo",
+        sourceUrl: `${HOST}/series/${SLUG}`,
+        sourceMangaId: SLUG,
+        mangaUrl: `${HOST}/series/${SLUG}`,
+        addedAt: 100,
+        updatedAt: 1000,
+        ...extra
+    } as LibraryManga
+}
+
+const accountCopy = (row: LibraryManga, clientUpdatedAt: number) => ({ ...toSyncItem(row), clientUpdatedAt })
+
+describe("a status from an import (mergeImportedManga)", () => {
+    const ID = `demo:manga:${SLUG}`
+
+    it("a file status without a stamp keeps the stored clear stamp", async () => {
+        await db.manga.put(plain(ID, { readingStatusUpdatedAt: 5000 }))
+        await database.mergeImportedManga([plain(ID, { readingStatus: "dropped" })], { mergeMatches: true })
+        expect((await db.manga.get(ID))!.readingStatusUpdatedAt).toBe(5000)
+    })
+
+    it("a file status older than the stored clear does not come back", async () => {
+        await db.manga.put(plain(ID, { readingStatusUpdatedAt: 5000 }))
+        await database.mergeImportedManga([plain(ID, { readingStatus: "dropped", readingStatusUpdatedAt: 3000 })], {
+            mergeMatches: true
+        })
+        expect((await db.manga.get(ID))!.readingStatus).toBeUndefined()
+    })
+
+    it("a stamped file status comes with its stamp", async () => {
+        await db.manga.put(plain(ID))
+        await database.mergeImportedManga([plain(ID, { readingStatus: "dropped", readingStatusUpdatedAt: 3000 })], {
+            mergeMatches: true
+        })
+        expect((await db.manga.get(ID))!).toMatchObject({ readingStatus: "dropped", readingStatusUpdatedAt: 3000 })
+    })
+
+    it("an imported status on a title whose status was cleared survives the next pull", async () => {
+        // A paused title read again: the read cleared the status, and the clear reached the account.
+        const local = plain(ID, {
+            lastReadChapterNumber: 3,
+            lastReadAt: 900,
+            readingStatusUpdatedAt: 900,
+            updatedAt: 900
+        })
+        await db.manga.put(local)
+        const server = accountCopy(local, 900)
+        await applyRemoteItem(server)
+        expect(await db.syncShadow.get(ID)).toBeDefined()
+
+        // A reader app's list says "dropped"; its files carry no status stamp.
+        await database.mergeImportedManga([plain(ID, { readingStatus: "dropped", updatedAt: 2000 })], {
+            mergeMatches: true
+        })
+        expect((await db.manga.get(ID))!.readingStatus).toBe("dropped")
+
+        // The next sync pulls the account's unchanged copy before it pushes.
+        await applyRemoteItem(server)
+        expect((await db.manga.get(ID))!.readingStatus).toBe("dropped")
+    })
+})
