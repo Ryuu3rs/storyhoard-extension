@@ -2,11 +2,11 @@
 // small to recommend from. Public lists only: the request carries no cookies and nothing about the user,
 // and an item never carries a link, so a rail can only open the title page in the app.
 
-import { isPublicCoverUrl, publicCoverOrNull } from "./core/cover-url"
+import { isPublicCoverUrl, publicCoverOrNull } from "../../core/cover-url"
 import type { CatalogMediaType, CatalogTitle } from "./catalog-search"
-import { sanitizePageText, sanitizeTextList } from "./page-text"
+import { sanitizePageText, sanitizeTextList } from "../../page-text"
 import { ownedEntry, type LibraryIndex } from "./search-view"
-import { isWorkId } from "./work-identity"
+import { isWorkId } from "../../work-identity"
 
 export const WEEB_RAILS = ["trending", "seasonal", "staff", "community", "genre"] as const
 export type WeebRailId = (typeof WEEB_RAILS)[number]

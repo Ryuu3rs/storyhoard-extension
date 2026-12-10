@@ -8,7 +8,7 @@ vi.stubGlobal("browser", fakeBrowser)
 
 const { db } = await import("../../database")
 const { listSourceLabels } = await import("./source-prefs")
-const { siteSearchHosts } = await import("../../search-view")
+const { siteSearchHosts } = await import("../discover/search-view")
 const { OFFICIAL_SITES_DEFAULT, isOfficialHost } = await import("./official-sources")
 
 const adapter = (id: string, name: string, domains: string[]) =>

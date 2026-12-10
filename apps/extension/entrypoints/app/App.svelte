@@ -30,7 +30,7 @@
         sanitizeProfileHealth,
         type ProfileHealth
     } from "../../src/features/sources/profile-health"
-    import type { Suggestion } from "../../src/suggestions"
+    import type { Suggestion } from "../../src/features/discover/suggestions"
     import { coverCrossOrigin, proxiedCoverUrl } from "../../src/cover-crossorigin"
     import { repairMangahubChapterNumbers } from "../../src/features/updates/handlers"
     import { formatUpdateFailureLog } from "../../src/features/updates/updates-failure-log"

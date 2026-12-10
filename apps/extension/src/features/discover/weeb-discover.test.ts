@@ -17,7 +17,7 @@ import {
     withoutOwned,
     type WeebDiscoverRail
 } from "./weeb-discover"
-import { runtimeRequestSchema } from "./runtime"
+import { runtimeRequestSchema } from "../../runtime"
 import { indexLibrary } from "./search-view"
 
 const SITE = "https://weeb.example"

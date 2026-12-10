@@ -3,9 +3,9 @@
 // rate limited) AniList answers instead, mapped to the same shape. Neither ever returns a reader site:
 // where to read is worked out afterwards on the user's own sites.
 
-import { publicCoverOrNull } from "./core/cover-url"
-import { sanitizePageText, sanitizeTextList } from "./page-text"
-import { isWorkId } from "./work-identity"
+import { publicCoverOrNull } from "../../core/cover-url"
+import { sanitizePageText, sanitizeTextList } from "../../page-text"
+import { isWorkId } from "../../work-identity"
 
 export type CatalogMediaType = "manga" | "manhwa" | "manhua" | "webtoon" | "novel" | "book"
 export type CatalogStatus = "releasing" | "finished" | "hiatus" | "cancelled" | "upcoming"

@@ -12,7 +12,7 @@ const COOKIES_ALLOWED: Record<string, string> = {
     "src/features/sources/sources.ts": "per-site session option",
     // Pass-throughs into catalog-search, whose own calls set credentials themselves.
     "src/handlers/library.ts": "pass-through to catalog-search",
-    "src/handlers/resolve-sources.ts": "pass-through to catalog-search",
+    "src/features/discover/resolve-sources-handlers.ts": "pass-through to catalog-search",
     // Page downloads of the local reader build, never in the store build.
     "src/features/data-sync/downloads-bookmarks-analytics-handlers.ts": "local reader build only"
 }

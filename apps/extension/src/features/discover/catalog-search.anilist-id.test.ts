@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest"
 import { parseCatalogTitle } from "./catalog-search"
-import { runtimeRequestSchema } from "./runtime"
+import { runtimeRequestSchema } from "../../runtime"
 import { planToReadRequest } from "./weeb-discover"
 
 // Like Discover, catalog search accepts only a positive safe-integer AniList id.

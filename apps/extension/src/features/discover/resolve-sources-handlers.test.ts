@@ -1,21 +1,21 @@
 import { beforeEach, describe, expect, it, vi } from "vitest"
 
-vi.mock("../features/sources/sources", () => ({
+vi.mock("../sources/sources", () => ({
     listChaptersBySource: vi.fn(),
     chaptersForLanguage: <T extends { language?: string }>(chapters: T[], language: string) => {
         const matched = chapters.filter(c => !c.language || c.language === language)
         return matched.length > 0 ? matched : chapters
     }
 }))
-vi.mock("../settings", () => ({ getSettings: vi.fn(async () => ({ language: "en" })) }))
-vi.mock("../background/analytics-flush", () => ({ usageStatsAllowed: vi.fn(async () => true) }))
+vi.mock("../../settings", () => ({ getSettings: vi.fn(async () => ({ language: "en" })) }))
+vi.mock("../../background/analytics-flush", () => ({ usageStatsAllowed: vi.fn(async () => true) }))
 
 const fetchMock = vi.fn(async (_url: string, _init?: RequestInit) => Response.json({ results: [] }))
 vi.stubGlobal("fetch", fetchMock)
 
-const { listChaptersBySource } = await import("../features/sources/sources")
-const { usageStatsAllowed } = await import("../background/analytics-flush")
-const { resolveSourcesHandlers } = await import("./resolve-sources")
+const { listChaptersBySource } = await import("../sources/sources")
+const { usageStatsAllowed } = await import("../../background/analytics-flush")
+const { resolveSourcesHandlers } = await import("./resolve-sources-handlers")
 
 const ctx = {} as never
 

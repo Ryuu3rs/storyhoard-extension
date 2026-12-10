@@ -1,5 +1,5 @@
 import { sendRuntimeMessage } from "../../runtime"
-import type { Suggestion } from "../../suggestions"
+import type { Suggestion } from "../../features/discover/suggestions"
 import { uniqueBy } from "../../unique"
 
 // The cached handler hands back up to ~60 items at once; rendering every card (and firing every cover

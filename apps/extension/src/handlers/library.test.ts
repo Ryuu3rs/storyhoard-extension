@@ -40,8 +40,8 @@ vi.mock("../metadata", () => ({
     resolveMetadata: vi.fn()
 }))
 
-vi.mock("../catalog-search", async importOriginal => ({
-    ...(await importOriginal<typeof import("../catalog-search")>()),
+vi.mock("../features/discover/catalog-search", async importOriginal => ({
+    ...(await importOriginal<typeof import("../features/discover/catalog-search")>()),
     findWeebCover: vi.fn()
 }))
 
@@ -64,8 +64,8 @@ const { recordChanges } = await import("../test-support/change-recorder")
 const changes = recordChanges()
 
 const { libraryHandlers, isFallbackCreated } = await import("./library")
-const { parseCatalogTitle } = await import("../catalog-search")
-const { planToReadRequest } = await import("../weeb-discover")
+const { parseCatalogTitle } = await import("../features/discover/catalog-search")
+const { planToReadRequest } = await import("../features/discover/weeb-discover")
 const { entryNeedsSource, hasNoSite } = await import("../features/titles/find-source")
 const { registerFakeSites } = await import("../fake-sites")
 
@@ -85,7 +85,7 @@ const {
 } = await import("../features/sources/sources")
 const { fetchCoverBlob } = await import("../background/covers")
 const { resolveMetadata } = await import("../metadata")
-const { findWeebCover } = await import("../catalog-search")
+const { findWeebCover } = await import("../features/discover/catalog-search")
 const { scheduleChapterListRefresh } = await import("../features/updates/chapter-cache")
 const { fetchChapterHtmlViaTab } = await import("../features/sources/tab-fetch")
 

@@ -1,4 +1,4 @@
-import { titleKey } from "./work-identity"
+import { titleKey } from "../../work-identity"
 
 // A per-source search hit, plus an optional resolved AniList id when metadata has been
 // looked up for it. Mirrors App.svelte's SearchResult with the id added.

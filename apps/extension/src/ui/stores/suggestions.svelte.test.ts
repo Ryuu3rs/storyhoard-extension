@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
-import type { Suggestion } from "../../suggestions"
+import type { Suggestion } from "../../features/discover/suggestions"
 
 const sendRuntimeMessage = vi.hoisted(() => vi.fn())
 vi.mock("../../runtime", () => ({ sendRuntimeMessage }))

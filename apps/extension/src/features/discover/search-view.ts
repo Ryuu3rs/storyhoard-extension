@@ -1,6 +1,6 @@
 import type { CatalogTitle } from "./catalog-search"
-import { longEnough, nameKey } from "./core/name-key"
-import { OFFICIAL_SITES_DEFAULT, isOfficialHost, type OfficialSite } from "./features/sources/official-sources"
+import { longEnough, nameKey } from "../../core/name-key"
+import { OFFICIAL_SITES_DEFAULT, isOfficialHost, type OfficialSite } from "../sources/official-sources"
 
 // Pure helpers for the search popover's "pick a title, then see where to read it" flow.
 

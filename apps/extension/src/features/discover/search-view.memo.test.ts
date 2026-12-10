@@ -3,7 +3,7 @@ import { fileURLToPath } from "node:url"
 import { normalizeTitle } from "@amr/normalize"
 import { describe, expect, it } from "vitest"
 import type { CatalogTitle } from "./catalog-search"
-import { isDistinctiveName, nameKey } from "./core/name-key"
+import { isDistinctiveName, nameKey } from "../../core/name-key"
 import { indexLibrary, matchNames, ownedEntry, resultIsTitle } from "./search-view"
 import { discoverItemAsTitle, withoutOwned, type WeebDiscoverItem, type WeebDiscoverRail } from "./weeb-discover"
 
@@ -145,8 +145,8 @@ describe("memoized name keys and the shared library index", () => {
 
     it("hands Discover's one owned index to withoutOwned", () => {
         const read = (path: string) => readFileSync(fileURLToPath(new URL(path, import.meta.url)), "utf8")
-        const app = read("../entrypoints/app/App.svelte")
-        const discover = read("../entrypoints/app/sections/DiscoverSection.svelte")
+        const app = read("../../../entrypoints/app/App.svelte")
+        const discover = read("../../../entrypoints/app/sections/DiscoverSection.svelte")
         expect(app).not.toContain("indexLibrary(")
         expect(discover.match(/indexLibrary\(/g)).toHaveLength(1)
         expect(discover).toContain("const ownedIndex = $derived(indexLibrary(library))")

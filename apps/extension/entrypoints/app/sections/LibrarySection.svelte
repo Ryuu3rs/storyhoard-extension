@@ -10,7 +10,7 @@
         effectiveReadingStatus
     } from "../../../src/reading-status"
     import { onDestroy, onMount, tick, type Snippet } from "svelte"
-    import type { Suggestion } from "../../../src/suggestions"
+    import type { Suggestion } from "../../../src/features/discover/suggestions"
     import { proxiedCoverUrl } from "../../../src/cover-crossorigin"
     import { hasNoSite } from "../../../src/features/titles/find-source"
     import { sendRuntimeMessage } from "../../../src/runtime"

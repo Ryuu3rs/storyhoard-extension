@@ -4,7 +4,7 @@ import { sourceRegistry } from "@amr/sources"
 import { normalizeTitle } from "@amr/normalize"
 import { removeEverywhere } from "../features/account-sync/account"
 import { SITE_BASE } from "../core/config"
-import { findWeebCover } from "../catalog-search"
+import { findWeebCover } from "../features/discover/catalog-search"
 import { sanitizePageText, sanitizeTextList } from "../page-text"
 import { backfillMangaGenres } from "../features/updates/handlers"
 import {
