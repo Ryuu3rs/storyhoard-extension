@@ -3,7 +3,7 @@
 // different works is a placeholder even when its address looks ordinary.
 
 import { normalizeTitle } from "@amr/normalize"
-import { SITE_BASE } from "./account"
+import { SITE_BASE } from "./core/config"
 import { isAnimatedBlob } from "./animated-image"
 import { isHostnameTitle } from "./fix-it-groups"
 

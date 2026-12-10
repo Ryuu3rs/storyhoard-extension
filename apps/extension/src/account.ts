@@ -1,5 +1,6 @@
 import { restartUsageWindow } from "./analytics-usage"
 import { isPublicCoverUrl } from "./background/covers"
+import { SITE_BASE } from "./core/config"
 import type { LibraryManga } from "./database"
 import { getProtected, removeProtected, setProtected } from "./protected-store"
 
@@ -7,13 +8,6 @@ const TOMBSTONES_KEY = "accountTombstones"
 const TOMBSTONE_MOVES_KEY = "accountTombstoneMoves"
 const LAST_ACCOUNT_KEY = "accountLastUserId"
 const REFUSED_ROWS_KEY = "accountRefusedRows"
-
-// The weeb.ltd site base. Public, so the production URL is a safe default; VITE_WEEB_SITE_URL
-// overrides it for local development against a dev server.
-export const SITE_BASE = ((import.meta.env.VITE_WEEB_SITE_URL as string | undefined) ?? "https://weeb.ltd").replace(
-    /\/+$/,
-    ""
-)
 
 export type AccountProfile = {
     // The device link token pasted from weeb.ltd/account. Absent = not linked.

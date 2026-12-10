@@ -11,6 +11,8 @@ const wxtGlobals = {
     defineUnlistedScript: "readonly"
 }
 
+const CORE_IMPORT_MESSAGE = "src/core must not import feature or background code; move the shared piece into src/core."
+
 export default tseslint.config(
     {
         ignores: [
@@ -113,6 +115,24 @@ export default tseslint.config(
                     message:
                         "Handlers must not write Dexie directly; move the write into a named function in database.ts"
                 }
+            ]
+        }
+    },
+    {
+        // The extension's core (src/core) sits under every feature: features may import it, it
+        // never imports them. Keeping that one-way is what lets the core own data and its rules.
+        // See ECO_EXTENSION_ARCHITECTURE.md, section 5.4.
+        files: ["apps/extension/src/core/*.ts"],
+        rules: {
+            "no-restricted-imports": ["error", { patterns: [{ regex: "^\\.\\./", message: CORE_IMPORT_MESSAGE }] }]
+        }
+    },
+    {
+        files: ["apps/extension/src/core/*/*.ts"],
+        rules: {
+            "no-restricted-imports": [
+                "error",
+                { patterns: [{ regex: "^\\.\\./\\.\\./", message: CORE_IMPORT_MESSAGE }] }
             ]
         }
     }

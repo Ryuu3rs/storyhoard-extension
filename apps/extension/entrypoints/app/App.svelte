@@ -16,7 +16,8 @@
         unreadChapterCount
     } from "../../src/reading-status"
     import type { AppSettings } from "../../src/settings"
-    import { SITE_BASE, type AccountProfile } from "../../src/account"
+    import { type AccountProfile } from "../../src/account"
+    import { SITE_BASE } from "../../src/core/config"
     import { IMPORT_FORMATS } from "../../src/import"
     import { onDestroy, onMount, tick, untrack } from "svelte"
     import { sendRuntimeMessage } from "../../src/runtime"

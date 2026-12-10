@@ -7,7 +7,6 @@ beforeEach(() => _resetProtectedStoreForTests())
 const apiRedeemHandoff = vi.fn()
 const getAccountProfile = vi.fn()
 vi.mock("./account", () => ({
-    SITE_BASE: "https://weeb.ltd",
     apiRedeemHandoff: (...a: unknown[]) => apiRedeemHandoff(...a),
     getAccountProfile: (...a: unknown[]) => getAccountProfile(...a)
 }))
