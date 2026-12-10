@@ -28,7 +28,20 @@ const SAMPLE_PER_GROUP = 20
 const plausibleTime = (t: number | undefined, now: number): t is number =>
     typeof t === "number" && Number.isFinite(t) && t > 946684800000 && t <= now
 
-function base64ToBytes(b64: string): Uint8Array {
+// The preview and the commit send the same file, so the preview's parse is kept for the commit,
+// keyed by format and content hash. A different or changed file misses and parses again; a commit
+// empties the cache.
+const PARSE_CACHE_MAX = 2
+const parseCache = new Map<string, ImportedManga[]>()
+
+async function parseCacheKey(format: string, bytes: Uint8Array<ArrayBuffer>): Promise<string> {
+    const digest = new Uint8Array(await crypto.subtle.digest("SHA-256", bytes))
+    let hex = ""
+    for (const b of digest) hex += b.toString(16).padStart(2, "0")
+    return `${format}:${hex}`
+}
+
+function base64ToBytes(b64: string): Uint8Array<ArrayBuffer> {
     const bin = atob(b64)
     const out = new Uint8Array(bin.length)
     for (let i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i)
@@ -87,9 +100,18 @@ export const importHandlers: HandlerMap = {
         const format = getImportFormat(request.format)
         if (!format) throw new Error(`Unknown import format: ${request.format}`)
 
-        let parsed: ImportedManga[]
+        const bytes = base64ToBytes(request.dataB64)
+        const cacheKey = await parseCacheKey(format.id, bytes)
+        let parsed = parseCache.get(cacheKey)
+        if (!request.preview) parseCache.clear()
         try {
-            parsed = await format.parse(base64ToBytes(request.dataB64))
+            if (!parsed) {
+                parsed = await format.parse(bytes)
+                if (request.preview) {
+                    if (parseCache.size >= PARSE_CACHE_MAX) parseCache.delete(parseCache.keys().next().value!)
+                    parseCache.set(cacheKey, parsed)
+                }
+            }
         } catch (cause) {
             const detail = cause instanceof Error ? cause.message : String(cause)
             // A low-level decode error means the file is cut off or not this format; say so plainly
