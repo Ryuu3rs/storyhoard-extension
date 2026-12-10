@@ -166,3 +166,32 @@ export function mergeTitleRows(
     row["addedAt"] = Math.min(primary.addedAt, other.addedAt)
     return row as LibraryManga
 }
+
+// A status set or cleared, always with the time it changed: the stamp is the status's own clock in account
+// sync and in AniList status sync, so a change without one would lose to an older status elsewhere.
+export function setStatus(status: LibraryManga["readingStatus"], at: number): Partial<LibraryManga> {
+    return { readingStatus: status, readingStatusUpdatedAt: at } as Partial<LibraryManga>
+}
+
+export type ReadChapter = { chapterId: string; number: number | undefined; url: string | undefined; at: number }
+
+// A chapter was read. The read position only moves forward: an earlier chapter leaves it, and the status,
+// as they are. Otherwise number, link, id and time move together, and reading clears a paused or dropped
+// status, stamped with the time of the read.
+export function recordRead(current: LibraryManga, read: ReadChapter): Partial<LibraryManga> {
+    const stored = current.lastReadChapterNumber
+    const advances = stored === undefined || (read.number !== undefined && read.number >= stored)
+    const clears = current.readingStatus === "paused" || current.readingStatus === "dropped"
+    return {
+        ...(advances
+            ? {
+                  lastReadChapterId: read.chapterId,
+                  ...(read.number !== undefined
+                      ? { lastReadChapterNumber: read.number, lastReadChapterUrl: read.url }
+                      : {}),
+                  lastReadAt: read.at
+              }
+            : {}),
+        ...(clears ? setStatus(undefined, read.at) : {})
+    } as Partial<LibraryManga>
+}

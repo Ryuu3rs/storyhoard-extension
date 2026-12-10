@@ -8,7 +8,7 @@ import { z } from "zod"
 import { isPublicCoverUrl } from "./background/covers"
 import { isChapterLink } from "./chapter-link"
 import { chapterNumberInPath } from "./chapter-number-in-address"
-import { captureTitle, mergeTitleRows } from "./core/repositories/titles"
+import { captureTitle, mergeTitleRows, recordRead } from "./core/repositories/titles"
 import { holdPromotion } from "./promotion-lock"
 import { sanitizePageText } from "./page-text"
 import { matchReadChapterId } from "./reconcile-match"
@@ -2988,36 +2988,17 @@ export async function saveProgress(progress: ReadingProgress): Promise<void> {
         await db.progress.put(next)
         const chapter = await db.chapters.get(progress.chapterId)
         const reportedNumber = chapter && Number.isFinite(chapter.sortKey) ? chapter.sortKey : undefined
-        // Ratchet the furthest-read position: re-reading an earlier chapter (paging back,
-        // re-reading an old chapter) must not regress lastReadChapterNumber and its paired
-        // id/time, which drive completed/unread/resume/stats. Advance the trio only when the
-        // reported chapter is at or beyond the stored furthest number, or none is stored yet.
-        // The per-chapter progress row and history above still record every read regardless.
-        const advancePosition =
-            mangaRecord.lastReadChapterNumber === undefined ||
-            (reportedNumber !== undefined && reportedNumber >= mangaRecord.lastReadChapterNumber)
-        // Local activity wins: any recorded read un-pauses / un-drops the title, so a
-        // stored paused/dropped override never sticks once the user is reading again.
-        // (planning is left alone - it's a "not started" tag the derivation already
-        // ignores once hasRead is true.) lastReadAt stays tied to the forward-advance
-        // path above so re-reading an earlier chapter can't reset the auto-pause clock.
-        const clearOverride = mangaRecord.readingStatus === "paused" || mangaRecord.readingStatus === "dropped"
+        // The furthest-read position only moves forward, and reading clears a paused or dropped status
+        // (planning is a "not started" tag the derivation already ignores once a chapter is read).
         await db.manga.update(progress.mangaId, {
-            ...(advancePosition
-                ? {
-                      lastReadChapterId: progress.chapterId,
-                      ...(reportedNumber !== undefined
-                          ? {
-                                lastReadChapterNumber: reportedNumber,
-                                lastReadChapterUrl: isChapterLink(chapter?.url) ? chapter?.url : undefined
-                            }
-                          : {}),
-                      lastReadAt: progress.updatedAt
-                  }
-                : {}),
-            ...(clearOverride ? { readingStatus: undefined } : {}),
+            ...recordRead(mangaRecord, {
+                chapterId: progress.chapterId,
+                number: reportedNumber,
+                url: isChapterLink(chapter?.url) ? chapter?.url : undefined,
+                at: progress.updatedAt
+            }),
             updatedAt: progress.updatedAt
-        } as unknown as Partial<LibraryManga>)
+        })
         if (!existing) {
             await db.historyEvents.add({
                 mangaId: progress.mangaId,
