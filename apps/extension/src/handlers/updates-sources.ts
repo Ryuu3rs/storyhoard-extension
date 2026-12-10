@@ -75,6 +75,8 @@ import { selfUpdateAllowed } from "../self-update"
 const ERROR_ROWS_CAP = 200
 // Titles to relink kept in the stored status. A whole retired site behind a library must not make it unbounded.
 const RELINK_TITLES_CAP = 200
+// Titles that gained a chapter reach open pages in batches, at most this often, plus once when the run ends.
+const ADVANCED_PUBLISH_EVERY_MS = 15_000
 
 let updateCheckRunning = false
 let updateCheckAborted = false
@@ -294,10 +296,10 @@ export async function statusWithSiteOffTitles(): Promise<MergeableStatus | null>
     if (updateCheckRunning) return (await read()) ?? null
     const siteIsOff = siteOffCheck()
     const manga = (await db.manga.toArray()).filter(isCheckable)
-    const links = await db.sourceLinks.bulkGet(manga.map(item => item.id))
+    const links = new Map((await db.sourceLinks.toArray()).map(link => [link.mangaId, link]))
     const rows: Array<{ mangaId: string; title: string; sourceId: string; reason: RelinkReason }> = []
-    for (const [i, item] of manga.entries()) {
-        const link = links[i] ?? (await restoreSourceLink(item.id))
+    for (const item of manga) {
+        const link = links.get(item.id) ?? (await restoreSourceLink(item.id))
         if (link && (await siteIsOff(link.sourceId))) {
             rows.push({ mangaId: item.id, title: item.title, sourceId: link.sourceId, reason: "site-off" })
         }
@@ -342,6 +344,15 @@ async function runUpdateCheck(sourceIds: string[] | undefined, scheduled: boolea
     const scheduledLinks = new Map<string, SourceLinkRecord>()
     const localIds = new Set<string>()
     const siteIsOff = siteOffCheck()
+    const advancedIds = new Set<string>()
+    let advancedPublishedAt = -Infinity
+    const publishAdvanced = (force: boolean) => {
+        if (advancedIds.size === 0) return
+        if (!force && Date.now() - advancedPublishedAt < ADVANCED_PUBLISH_EVERY_MS) return
+        publishLive(["chapters", "library"], [...advancedIds])
+        advancedIds.clear()
+        advancedPublishedAt = Date.now()
+    }
     // What this run actually looked at, so a scheduled run only replaces those titles' part of the status.
     const checkedIds = new Set<string>()
     const reachedSources = new Set<string>()
@@ -768,7 +779,8 @@ async function runUpdateCheck(sourceIds: string[] | undefined, scheduled: boolea
                     if (advanced) {
                         updated += 1
                         updatedTitles.push(item.title)
-                        publishLive(["chapters", "library"], [item.id])
+                        advancedIds.add(item.id)
+                        publishAdvanced(false)
                         diag.info("update-check", `new chapter: ${item.title}`, {
                             sourceId: item.sourceId,
                             prev: item.latestChapterNumber ?? null,
@@ -827,6 +839,7 @@ async function runUpdateCheck(sourceIds: string[] | undefined, scheduled: boolea
                     // rate-limit when the library has many titles from the same source.
                     if (stampChecked && !updateCheckAborted) lastChecked[item.id] = Date.now()
                     if (host) queue?.markRequested(host, Date.now())
+                    publishAdvanced(false)
                     if (++sinceFlush >= SCHEDULE_FLUSH_EVERY) {
                         sinceFlush = 0
                         await writeSchedule(lastChecked, hostBackoff).catch(() => {})
@@ -959,6 +972,7 @@ async function runUpdateCheck(sourceIds: string[] | undefined, scheduled: boolea
             .catch(() => {})
         return
     } finally {
+        publishAdvanced(true)
         updateCheckRunning = false
         updateCheckAborted = false
     }
