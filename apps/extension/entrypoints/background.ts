@@ -61,7 +61,8 @@ import {
     clearStaleUpdateProgress,
     abortLongRunningTasks,
     markUpdatePending,
-    clearUpdatePending
+    clearUpdatePending,
+    siteAccessChanged
 } from "../src/handlers/updates-sources"
 import { runCommunitySync } from "../src/handlers/community"
 import { runAccountSync } from "../src/handlers/account"
@@ -187,6 +188,9 @@ export default defineBackground(() => {
     })
     browser.permissions.onAdded.addListener(onPermissionsAdded)
     browser.permissions.onAdded.addListener(onSiteGrantAdded)
+    // The site-off titles are kept until the library or site access changes.
+    browser.permissions.onAdded.addListener(siteAccessChanged)
+    browser.permissions.onRemoved.addListener(siteAccessChanged)
 
     // Re-arm alarms on browser startup in case they were cleared (profile wipe,
     // browser crash, edge-case alarm storage corruption). onInstalled only fires

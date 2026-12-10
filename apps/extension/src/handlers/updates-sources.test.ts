@@ -7,6 +7,7 @@ import { db, guardMangaOnCreate, guardMangaOnUpdate, switchMangaSource } from ".
 import type { LibraryManga } from "../database"
 import { _resetProtectedStoreForTests, getProtected } from "../protected-store"
 import { recordChanges } from "../test-support/change-recorder"
+import { invalidateAllViews } from "../core/views/keyed-view"
 // Legacy libraries hold id-sized counts written before the guard existed; repair tests seed them with it off.
 function pauseIdGuard(): void {
     db.manga.hook("creating").unsubscribe(guardMangaOnCreate)
@@ -145,6 +146,8 @@ afterAll(() => unregisterFakeSites())
 
 beforeEach(async () => {
     await Promise.all([db.manga.clear(), db.sourceLinks.clear(), db.chapters.clear()])
+    // The stores are seeded and cleared directly, with no change events, so the views start from scratch.
+    invalidateAllViews()
     storageLocal = createStorageLocalStub()
     // @ts-expect-error -- test-only global shim; WXT injects the real `browser`
     // global at build time, but vitest runs modules directly with no polyfill.
@@ -3805,6 +3808,82 @@ describe("statusWithSiteOffTitles", () => {
 
         expect(bulkGet).not.toHaveBeenCalled()
         expect(toArray).toHaveBeenCalledTimes(1)
+    })
+
+    describe("as a view kept current by change events", () => {
+        const offIds = async () => {
+            const { statusWithSiteOffTitles } = await import("./updates-sources")
+            return ((await statusWithSiteOffTitles()) as Status).relinkTitles?.map(row => row.mangaId).sort()
+        }
+        const fullReads = () => [vi.spyOn(db.manga, "toArray"), vi.spyOn(db.sourceLinks, "toArray")]
+
+        it("reads only the title a change names, never the whole library again", async () => {
+            const { updateManga } = await import("../database")
+            await seedLibrary()
+            expect(await offIds()).toEqual(["m-gone", "m-off", "m-off-2"])
+
+            await updateManga("m-off-2", { onHold: true })
+            const scans = fullReads()
+            const titleReads = vi.spyOn(db.manga, "bulkGet")
+
+            expect(await offIds()).toEqual(["m-gone", "m-off"])
+            for (const scan of scans) expect(scan).not.toHaveBeenCalled()
+            expect(titleReads.mock.calls).toEqual([[["m-off-2"]]])
+        })
+
+        it("reports nothing and works nothing out again for a write that changes nothing", async () => {
+            const { updateManga } = await import("../database")
+            await seedLibrary()
+            await offIds()
+            changes.clear()
+
+            await updateManga("m-off", { title: "Off Site Title" })
+
+            expect(changes.events()).toEqual([])
+            const scans = fullReads()
+            const titleReads = vi.spyOn(db.manga, "bulkGet")
+            const linkReads = vi.spyOn(db.sourceLinks, "bulkGet")
+            expect(await offIds()).toEqual(["m-gone", "m-off", "m-off-2"])
+            for (const spy of [...scans, titleReads, linkReads]) expect(spy).not.toHaveBeenCalled()
+        })
+
+        it("works the titles out again when site access is added or removed", async () => {
+            const { siteAccessChanged } = await import("./updates-sources")
+            await seedLibrary()
+            expect(await offIds()).toEqual(["m-gone", "m-off", "m-off-2"])
+
+            noAccessIds.delete("mangadex")
+            expect(await offIds()).toEqual(["m-gone", "m-off", "m-off-2"])
+            siteAccessChanged()
+
+            expect(await offIds()).toEqual(["m-gone"])
+        })
+
+        it("works the titles out again when the registry's adapters change", async () => {
+            await seedLibrary()
+            expect(await offIds()).toEqual(["m-gone", "m-off", "m-off-2"])
+
+            const unregister = registerFakeSites("gone-site")
+            try {
+                expect(await offIds()).toEqual(["m-off", "m-off-2"])
+            } finally {
+                unregister()
+            }
+            expect(await offIds()).toEqual(["m-gone", "m-off", "m-off-2"])
+        })
+
+        it("starts again from the stores when a page reads the full list", async () => {
+            const { listTitles } = await import("../library-views")
+            await seedLibrary()
+            expect(await offIds()).toEqual(["m-gone", "m-off", "m-off-2"])
+
+            // Written straight to the store, with no event, as a test fixture or a schema upgrade would.
+            await db.manga.delete("m-off-2")
+            expect(await offIds()).toEqual(["m-gone", "m-off", "m-off-2"])
+            await listTitles()
+
+            expect(await offIds()).toEqual(["m-gone", "m-off"])
+        })
     })
 })
 
