@@ -21,7 +21,7 @@
     import { IMPORT_FORMATS } from "../../src/import"
     import { onDestroy, onMount, tick, untrack } from "svelte"
     import { sendRuntimeMessage } from "../../src/runtime"
-    import { labelFromMap, MAX_SOURCE_NAME_LENGTH, type SourceLabelInfo } from "../../src/source-labels"
+    import { labelFromMap, MAX_SOURCE_NAME_LENGTH, type SourceLabelInfo } from "../../src/core/source-labels"
     import { runSettled } from "../../src/bulk"
     import { allSitesPermission, patternCoversUrl, sourceOrigins, syncOrigins } from "../../src/permissions"
     import {

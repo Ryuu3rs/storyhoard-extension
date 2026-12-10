@@ -10,7 +10,7 @@ import { isDistinctiveName } from "./core/name-key"
 import { chapterNumberInPath, matchReadChapterId } from "./core/chapter-number"
 import { holdPromotion } from "./core/promotion-lock"
 import { isStillSample } from "./core/sample-rows"
-import { sanitizeSourceName, type SourcePref } from "./source-labels"
+import { sanitizeSourceName, type SourcePref } from "./core/source-labels"
 import { joinNotes, laterCopyValues, type SyncValues } from "./sync-merge"
 import {
     envelopeStructureSchema,

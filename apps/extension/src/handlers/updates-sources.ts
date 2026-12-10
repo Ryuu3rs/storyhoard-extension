@@ -65,7 +65,7 @@ import {
 } from "../background/chapter-cache"
 import { delay, type HandlerMap } from "../background/handler-types"
 import { userSourcesReady } from "../background/user-sources-ready"
-import { UNLISTED_SOURCE_LABEL } from "../source-labels"
+import { UNLISTED_SOURCE_LABEL } from "../core/source-labels"
 import { listSourceLabels, listSourcePingTargets, onSourceDomain } from "../source-prefs"
 import { publishLive } from "../live"
 import { notifyNewChapters } from "../notifications"
