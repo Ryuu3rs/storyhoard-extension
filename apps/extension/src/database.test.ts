@@ -421,6 +421,32 @@ describe("getLocalStats", () => {
         expect(stats.completedChapters).toBe(1)
     })
 
+    it("reads history by its type index and fetches only the chapters completed progress points at", async () => {
+        await db.chapters.bulkPut([
+            { id: "m1:c1", mangaId: "m1", sourceId: "s", title: "1", url: "https://a/1", sortKey: 1 },
+            { id: "m1:c2", mangaId: "m1", sourceId: "s", title: "2", url: "https://a/2", sortKey: 2 },
+            { id: "m1:c3", mangaId: "m1", sourceId: "s", title: "3", url: "https://a/3", sortKey: 3 }
+        ])
+        await db.progress.bulkAdd([
+            { mangaId: "m1", chapterId: "m1:c1", pageIndex: 0, pageCount: 1, completed: true, updatedAt: 1 },
+            { mangaId: "m1", chapterId: "m1:c2", pageIndex: 0, pageCount: 4, completed: false, updatedAt: 2 }
+        ])
+        const chaptersToArray = vi.spyOn(db.chapters, "toArray")
+        const chaptersBulkGet = vi.spyOn(db.chapters, "bulkGet")
+        const historyOrderBy = vi.spyOn(db.historyEvents, "orderBy")
+        onTestFinished(() => {
+            vi.restoreAllMocks()
+        })
+
+        const stats = await getLocalStats()
+
+        expect(stats.completedChapters).toBe(1)
+        expect(chaptersToArray).not.toHaveBeenCalled()
+        expect(chaptersBulkGet).toHaveBeenCalledTimes(1)
+        expect(chaptersBulkGet).toHaveBeenCalledWith(["m1:c1"])
+        expect(historyOrderBy).not.toHaveBeenCalled()
+    })
+
     it("counts only completed events toward reading days and streaks, not bare 'started' (S5)", async () => {
         const day = 86_400_000
         const base = Date.parse("2026-06-10T12:00:00Z")

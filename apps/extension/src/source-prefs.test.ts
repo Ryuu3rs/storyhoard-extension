@@ -7,7 +7,7 @@ import type { HandlerContext } from "./background/handler-types"
 vi.stubGlobal("browser", fakeBrowser)
 
 const { db, exportDatabase, importDatabase, putArchProfile } = await import("./database")
-const { getRankedSourceOrder, listSourceLabels, moveSource, setSourceName, labelForSource } =
+const { getRankedSourceOrder, listSourceLabels, listSourcePingTargets, moveSource, setSourceName, labelForSource } =
     await import("./source-prefs")
 const { addSourceHandlers } = await import("./handlers/add-source")
 const { beginUserSourcesInit } = await import("./background/user-sources-ready")
@@ -280,6 +280,78 @@ describe("moveSource and the ranker order", () => {
 
     it("rejects an unknown source", async () => {
         await expect(moveSource("nope", 1)).rejects.toThrow("Unknown source")
+    })
+})
+
+describe("listSourceLabels work", () => {
+    it("keeps the known-source order: title sources sorted, then ranked sources, then the registry", async () => {
+        await db.manga.bulkPut([row("t1", "zeta"), row("t2", "detected:b.example"), row("t3", "alpha")])
+        await db.versions.put({
+            id: "ranked:t",
+            workKey: "t",
+            sourceId: "ranked",
+            sourceMangaId: "t",
+            url: "https://ranked.example/t",
+            languages: [],
+            health: "unknown",
+            numberingKind: "chapter",
+            lastSeenAt: 1,
+            observedVia: "search"
+        })
+        expect((await listSourcePingTargets()).map(t => t.id)).toEqual([
+            "alpha",
+            "detected:b.example",
+            "zeta",
+            "ranked",
+            "mangadex"
+        ])
+        expect((await listSourceLabels()).map(i => [i.id, i.label])).toEqual([
+            ["alpha", "Source 1"],
+            ["detected:b.example", "Source 2"],
+            ["ranked", "Source 3"],
+            ["zeta", "Source 4"],
+            ["mangadex", "Source 5"]
+        ])
+    })
+
+    it("reads the library once and shares one build between callers that ask at the same time", async () => {
+        await db.manga.bulkPut([row("t1", "zeta"), row("t2", "alpha")])
+        const mangaToArray = vi.spyOn(db.manga, "toArray")
+
+        const [first, second] = await Promise.all([listSourceLabels(), listSourceLabels()])
+
+        expect(second).toBe(first)
+        expect(mangaToArray).toHaveBeenCalledTimes(1)
+        await listSourceLabels()
+        expect(mangaToArray).toHaveBeenCalledTimes(2)
+    })
+
+    it("takes the write lock only when a source needs a new stored place", async () => {
+        await db.manga.bulkPut([row("t1", "zeta"), row("t2", "alpha")])
+        const transaction = vi.spyOn(db, "transaction")
+        await listSourceLabels()
+        expect(transaction).toHaveBeenCalledTimes(1)
+        transaction.mockClear()
+
+        await listSourceLabels()
+
+        expect(transaction).not.toHaveBeenCalled()
+        expect(await db.sourcePrefs.count()).toBe(2)
+    })
+
+    it("answers a rename with the new name even while another list is being built", async () => {
+        await db.manga.bulkPut([row("t1", "zeta"), row("t2", "alpha")])
+        await listSourceLabels()
+        const pending = listSourceLabels()
+
+        const renamed = (await addSourceHandlers["source:rename"]!(
+            { type: "source:rename", id: "alpha", name: "Mine" },
+            extensionCtx()
+        )) as { id: string; label: string }[]
+
+        expect(renamed.find(i => i.id === "alpha")?.label).toBe("Mine")
+        await pending
+        expect((await listSourceLabels()).find(i => i.id === "alpha")?.label).toBe("Mine")
     })
 })
 
