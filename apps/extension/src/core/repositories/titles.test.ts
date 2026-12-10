@@ -8,7 +8,7 @@ vi.stubGlobal("browser", fakeBrowser)
 
 const database = await import("../../database")
 const { db, rekeyManga, mergeMangaRecords, saveResolvedChapter } = database
-const { mergeTitleRows, recordRead } = await import("./titles")
+const { keepIdsWithTheirNumbers, mergeTitleRows, recordRead } = await import("./titles")
 
 const HOST = "https://reader.example.invalid"
 
@@ -225,5 +225,40 @@ describe("mergeTitleRows: reset stamps and positions", () => {
             { sameSource: true }
         )
         expect(merged).toMatchObject({ lastReadChapterNumber: 3, lastReadChapterId: "l:chapter:3", lastReadAt: 6000 })
+    })
+})
+
+describe("keepIdsWithTheirNumbers", () => {
+    it("treats 10 and 10.0 alike and keeps a matching id", () => {
+        const local = title("t", { lastReadChapterNumber: 9, lastReadChapterId: "x" })
+        const patch: Record<string, unknown> = { lastReadChapterNumber: JSON.parse("10.0") }
+        keepIdsWithTheirNumbers(local, patch, () => 10)
+        expect("lastReadChapterId" in patch).toBe(false)
+    })
+
+    it("keeps an id whose chapter has the decimal number and drops a mismatched one", () => {
+        const local = title("t", {
+            lastReadChapterNumber: 9,
+            lastReadChapterId: "r",
+            latestChapterNumber: 20,
+            latestChapterId: "l"
+        })
+        const numbers = new Map([
+            ["r", 10.5],
+            ["l", Number.POSITIVE_INFINITY]
+        ])
+        const patch: Record<string, unknown> = { lastReadChapterNumber: 10.5, latestChapterNumber: 21 }
+        keepIdsWithTheirNumbers(local, patch, id => numbers.get(id))
+        expect("lastReadChapterId" in patch).toBe(false)
+        expect(patch).toHaveProperty("latestChapterId", undefined)
+    })
+
+    it("drops the id when the number is cleared, whether or not its chapter is stored", () => {
+        const local = title("t", { lastReadChapterNumber: 1, lastReadChapterId: "quick-add:read" })
+        for (const cleared of [undefined, null]) {
+            const patch: Record<string, unknown> = { lastReadChapterNumber: cleared }
+            keepIdsWithTheirNumbers(local, patch, () => undefined)
+            expect(patch).toHaveProperty("lastReadChapterId", undefined)
+        }
     })
 })

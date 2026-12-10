@@ -898,3 +898,107 @@ describe("typing a latest chapter number by hand (library:numbers)", () => {
         expect(after.latestResetAt).toBeTypeOf("number")
     })
 })
+
+describe("this device's chapter ids on a pull (applyRemoteItem)", () => {
+    const ID = `demo:manga:${SLUG}`
+
+    it("a pulled progress reset drops a read id that has no chapter row, so the title no longer reads as read", async () => {
+        const local = plain(ID, {
+            lastReadChapterNumber: 1,
+            lastReadChapterId: "quick-add:read",
+            latestChapterId: "quick-add:read",
+            lastReadAt: 900,
+            updatedAt: 900
+        })
+        await db.manga.put(local)
+        const server = accountCopy(local, 900)
+        await applyRemoteItem(server)
+        // Another device reset the progress after this device's read.
+        await applyRemoteItem({
+            ...server,
+            lastReadChapterNumber: null,
+            lastReadChapterUrl: null,
+            progressResetAt: 5000,
+            clientUpdatedAt: 5000
+        })
+        const after = (await db.manga.get(ID))!
+        expect(after.lastReadChapterNumber).toBeUndefined()
+        expect(after.lastReadChapterId).toBeUndefined()
+    })
+
+    it("a pull opens the chapters table in its transaction and keeps or clears both ids", async () => {
+        const read = chapter(ID, "demo", 12)
+        const latest = chapter(ID, "demo", 40)
+        await db.chapters.bulkPut([read, latest])
+        const local = plain(ID, {
+            lastReadChapterNumber: 9,
+            lastReadChapterId: read.id,
+            latestChapterNumber: 30,
+            latestChapterId: latest.id,
+            lastReadAt: 900,
+            updatedAt: 900
+        })
+        await db.manga.put(local)
+        const remote = {
+            ...local,
+            lastReadChapterNumber: 12,
+            latestChapterNumber: 41,
+            lastReadAt: 2000,
+            updatedAt: 2000
+        }
+        await applyRemoteItem(accountCopy(remote, 2000))
+        const after = (await db.manga.get(ID))!
+        expect(after).toMatchObject({ lastReadChapterNumber: 12, lastReadChapterId: read.id, latestChapterNumber: 41 })
+        expect(after.latestChapterId).toBeUndefined()
+    })
+
+    for (const order of ["read first", "pull first", "together"] as const) {
+        it(`a chapter read and a pull of a further read converge (${order})`, async () => {
+            const nine = chapter(ID, "demo", 9)
+            const twelve = chapter(ID, "demo", 12)
+            await db.chapters.bulkPut([nine, twelve])
+            const local = plain(ID, {
+                lastReadChapterNumber: 9,
+                lastReadChapterId: nine.id,
+                lastReadChapterUrl: nine.url,
+                lastReadAt: 900,
+                readingStatus: "paused",
+                readingStatusUpdatedAt: 800,
+                updatedAt: 900
+            })
+            await db.manga.put(local)
+            const remote = {
+                ...local,
+                lastReadChapterNumber: 15,
+                lastReadChapterUrl: `${HOST}/series/${SLUG}/chapter-15`,
+                lastReadAt: 2000,
+                updatedAt: 2000
+            }
+            const read = () =>
+                database.saveProgress({
+                    mangaId: ID,
+                    chapterId: twelve.id,
+                    pageIndex: 0,
+                    pageCount: 1,
+                    completed: true,
+                    updatedAt: 3000
+                })
+            const pull = () => applyRemoteItem(accountCopy(remote, 2000))
+            if (order === "read first") {
+                await read()
+                await pull()
+            } else if (order === "pull first") {
+                await pull()
+                await read()
+            } else {
+                await Promise.all([read(), pull()])
+            }
+            const after = (await db.manga.get(ID))!
+            expect(after.lastReadChapterNumber).toBe(15)
+            expect(after.lastReadChapterUrl).toBe(`${HOST}/series/${SLUG}/chapter-15`)
+            expect(after.lastReadChapterId).toBeUndefined()
+            expect(after.readingStatus).toBeUndefined()
+            expect(after.readingStatusUpdatedAt).toBe(3000)
+        })
+    }
+})
