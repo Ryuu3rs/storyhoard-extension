@@ -777,28 +777,33 @@ async function syncOnce(run: AccountRun, token: string): Promise<AccountProfile>
         if (reAdds.length > 0) await pushRows(reAdds)
 
         // Rows first, so a moved title's old row stays on the account until its new row is safely there.
-        // A parked removal for a title that is back in the library is out of date, so it is dropped. The library
-        // is read again for this: a title removed while the rows were pushed is gone, and its removal goes out.
-        const tombstones = await getTombstones()
-        const moves = await getTombstoneMoves()
-        const stillHere = new Set(
-            (await db.manga.bulkGet(Object.keys(tombstones))).flatMap(manga => (manga ? [manga.id] : []))
-        )
-        const outOfDate: Record<string, number> = {}
-        const outgoing: SyncItem[] = []
-        for (const [clientId, at] of Object.entries(tombstones)) {
-            if (localIds.has(clientId) && stillHere.has(clientId)) outOfDate[clientId] = at
-            else if (!refused.has(moves[clientId] ?? "")) {
-                outgoing.push({
-                    clientId,
-                    title: clientId,
-                    normalizedTitle: clientId,
-                    deleted: true,
-                    clientUpdatedAt: at
-                })
+        // A parked removal for a title that is back in the library is out of date, so it is dropped. The parked
+        // list and the library are read again for this, under the account lock: a title removed while the rows
+        // were pushed is gone and its removal goes out, and a removal parked just before its title's delete is
+        // seen only once the delete is done.
+        const { tombstones, outgoing } = await commit(async () => {
+            const tombstones = await getTombstones()
+            const moves = await getTombstoneMoves()
+            const stillHere = new Set(
+                (await db.manga.bulkGet(Object.keys(tombstones))).flatMap(manga => (manga ? [manga.id] : []))
+            )
+            const outOfDate: Record<string, number> = {}
+            const outgoing: SyncItem[] = []
+            for (const [clientId, at] of Object.entries(tombstones)) {
+                if (localIds.has(clientId) && stillHere.has(clientId)) outOfDate[clientId] = at
+                else if (!refused.has(moves[clientId] ?? "")) {
+                    outgoing.push({
+                        clientId,
+                        title: clientId,
+                        normalizedTitle: clientId,
+                        deleted: true,
+                        clientUpdatedAt: at
+                    })
+                }
             }
-        }
-        if (Object.keys(outOfDate).length > 0) await commit(() => clearTombstones(outOfDate))
+            if (Object.keys(outOfDate).length > 0) await clearTombstones(outOfDate)
+            return { tombstones, outgoing }
+        })
         // Each batch's removals are cleared as the account answers it, so a later batch failing does not send
         // them again.
         await pushBatches(outgoing, async result => {

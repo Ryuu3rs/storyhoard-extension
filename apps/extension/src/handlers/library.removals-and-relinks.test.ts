@@ -555,3 +555,138 @@ describe("removals the account and the library agree on", () => {
         expect(account.live(a)).toBe(false)
     })
 })
+
+describe("a removal made while a sync settles its parked removals", () => {
+    it("library:remove during a sync's removal phase still removes the title from the account", async () => {
+        const id = "demo:manga:race"
+        await synced(manga({ id, title: "Race" }))
+        await linked()
+
+        const realToArray = db.manga.toArray.bind(db.manga)
+        const realGet = db.manga.get.bind(db.manga)
+        const realBulkGet = db.manga.bulkGet.bind(db.manga)
+        let armed = false
+        let blockGet = false
+        let releaseOnBulkGet = false
+        let hit = false
+        let release: () => void = () => {}
+        const gate = new Promise<void>(resolve => (release = resolve))
+        let removing: Promise<unknown> | undefined
+
+        vi.spyOn(db.manga, "get").mockImplementation((async (key: unknown) => {
+            if (blockGet && key === id) {
+                blockGet = false
+                hit = true
+                releaseOnBulkGet = true
+                // A sync that waits for the removal instead of reading past it never gets there; let it go then.
+                setTimeout(release, 100)
+                await gate
+            }
+            return realGet(key as never)
+        }) as never)
+        vi.spyOn(db.manga, "bulkGet").mockImplementation((async (keys: unknown) => {
+            const rows = await realBulkGet(keys as never)
+            if (releaseOnBulkGet && Array.isArray(keys) && keys.includes(id)) {
+                releaseOnBulkGet = false
+                // The sync has read the parked removals and seen the title still here; the removal may finish now.
+                release()
+            }
+            return rows
+        }) as never)
+        // The sync reads the library right after its last write before the removal phase. The user removes the
+        // title then: its removal is parked and the local delete is about to run.
+        vi.spyOn(db.manga, "toArray").mockImplementation((async () => {
+            if (armed) {
+                armed = false
+                blockGet = true
+                removing = libraryHandlers["library:remove"]!({ type: "library:remove", mangaId: id } as never, ctx)
+                await vi.waitFor(() => expect(hit).toBe(true))
+            }
+            return realToArray()
+        }) as never)
+        beforePull = async () => {
+            armed = true
+        }
+
+        await sync()
+        await removing
+        vi.restoreAllMocks()
+        expect(await db.manga.get(id)).toBeUndefined()
+
+        await sync()
+        await sync()
+        // The removal must reach the account (owner ruling: removing one title removes it everywhere).
+        expect({ parked: Object.keys(await getTombstones()), live: account.live(id) }).toEqual({
+            parked: [],
+            live: false
+        })
+    })
+
+    it("library:relink during a sync's removal phase still removes the old id from the account", async () => {
+        const a = "demo:manga:ra"
+        const b = "other:manga:rb"
+        await synced(manga({ id: a, title: "Moved", sourceMangaId: "ra", mangaUrl: "https://demo.example/manga/ra" }))
+        await linked()
+
+        const realToArray = db.manga.toArray.bind(db.manga)
+        const realBulkGet = db.manga.bulkGet.bind(db.manga)
+        let armed = false
+        let releaseOnBulkGet = false
+        let parkedSeen = false
+        let release: () => void = () => {}
+        const gate = new Promise<void>(resolve => (release = resolve))
+        let relinking: Promise<unknown> | undefined
+
+        // Hold the relink's local write (inside rekey) until the sync has looked at the parked removals.
+        const local = fakeBrowser.storage.local
+        const realSet = local.set.bind(local)
+        vi.spyOn(local, "set").mockImplementation((async (items: Record<string, unknown>) => {
+            await realSet(items as never)
+            const list = items?.[TOMBSTONES_KEY] as Record<string, number> | undefined
+            if (list && a in list && !parkedSeen) {
+                parkedSeen = true
+                releaseOnBulkGet = true
+                setTimeout(release, 100)
+                // Returning from the park is what lets rekey run; block it here, after the park is stored.
+                await gate
+            }
+        }) as never)
+        vi.spyOn(db.manga, "bulkGet").mockImplementation((async (keys: unknown) => {
+            const rows = await realBulkGet(keys as never)
+            if (releaseOnBulkGet && Array.isArray(keys) && keys.includes(a)) {
+                releaseOnBulkGet = false
+                release()
+            }
+            return rows
+        }) as never)
+        vi.spyOn(db.manga, "toArray").mockImplementation((async () => {
+            if (armed) {
+                armed = false
+                const url = mockResolve(b, "other", "rb")
+                relinking = libraryHandlers["library:relink"]!(
+                    { type: "library:relink", mangaId: a, url } as never,
+                    ctx
+                )
+                await vi.waitFor(() => expect(parkedSeen).toBe(true))
+            }
+            return realToArray()
+        }) as never)
+        beforePull = async () => {
+            armed = true
+        }
+
+        await sync()
+        await relinking
+        vi.restoreAllMocks()
+        expect((await db.manga.toArray()).map(m => m.id)).toEqual([b])
+
+        await sync()
+        await sync()
+        // Expected: one title on the account, under its new id.
+        expect({ a: account.live(a), b: account.live(b), parked: Object.keys(await getTombstones()) }).toEqual({
+            a: false,
+            b: true,
+            parked: []
+        })
+    })
+})
