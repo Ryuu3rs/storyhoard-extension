@@ -2,7 +2,11 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { createChangeBus } from "./bus"
 import { CHANGES_MESSAGE, forwardChangesToPages, subscribeChanges, type ChangesMessage } from "./pages"
 
-type MessageListener = (message: unknown) => void
+type Sender = { url?: string; tab?: unknown }
+type MessageListener = (message: unknown, sender?: Sender) => void
+
+const BASE = "chrome-extension://extension-id/"
+const BACKGROUND: Sender = { url: `${BASE}background.js` }
 
 let listeners: Set<MessageListener>
 
@@ -11,6 +15,7 @@ beforeEach(() => {
     // @ts-expect-error -- test-only global shim for the WXT `browser` global
     globalThis.browser = {
         runtime: {
+            getURL: (path: string) => `${BASE}${path}`,
             onMessage: {
                 addListener: (listener: MessageListener) => listeners.add(listener),
                 removeListener: (listener: MessageListener) => listeners.delete(listener)
@@ -24,8 +29,8 @@ afterEach(() => {
     delete globalThis.browser
 })
 
-function deliver(message: unknown) {
-    for (const listener of [...listeners]) listener(message)
+function deliver(message: unknown, sender: Sender = BACKGROUND) {
+    for (const listener of [...listeners]) listener(message, sender)
 }
 
 describe("page change transport", () => {
@@ -84,6 +89,19 @@ describe("page change transport", () => {
         deliver(null)
 
         expect(listener).not.toHaveBeenCalled()
+    })
+
+    it("ignores batches that did not come from the background", () => {
+        const listener = vi.fn()
+        subscribeChanges(["siteSessions"], listener)
+        const message = { type: CHANGES_MESSAGE, batch: [{ table: "siteSessions" }] }
+
+        deliver(message, { url: "https://example.test/page", tab: { id: 4 } })
+        deliver(message, { url: `${BASE}app.html`, tab: { id: 5 } })
+        deliver(message, {})
+        deliver(message, BACKGROUND)
+
+        expect(listener).toHaveBeenCalledTimes(1)
     })
 
     it("stops listening after unsubscribe", () => {

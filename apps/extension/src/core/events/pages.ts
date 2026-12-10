@@ -40,10 +40,21 @@ export function forwardChangesToPages(
     })
 }
 
+// Only the background forwards batches: an extension address outside any tab. A content script's message
+// carries its page's address and tab.
+function fromBackground(sender: { url?: string; tab?: unknown } | undefined): boolean {
+    return (
+        sender?.tab === undefined &&
+        typeof sender?.url === "string" &&
+        sender.url.startsWith(browser.runtime.getURL(""))
+    )
+}
+
 // Page side. Calls `listener` with the part of each forwarded batch that touches `tables`.
 export function subscribeChanges(tables: readonly ChangeTable[], listener: (batch: ChangeBatch) => void): () => void {
     const wanted = new Set<string>(tables)
-    const onMessage = (message: unknown) => {
+    const onMessage = (message: unknown, sender?: { url?: string; tab?: unknown }) => {
+        if (!fromBackground(sender)) return
         const batch = readBatch(message)
         if (!batch) return
         const matching = batch.filter(event => wanted.has(event.table))
