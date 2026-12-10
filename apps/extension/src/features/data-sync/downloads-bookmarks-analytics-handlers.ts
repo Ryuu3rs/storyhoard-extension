@@ -1,15 +1,12 @@
 import { SourceError } from "@amr/source-sdk"
+import { db } from "../../database"
+import { getDownload, listDownloads, removeDownload, saveDownload } from "../../core/repositories/downloads"
 import {
     bookmarkedPagesForChapter,
-    db,
-    getDownload,
     listBookmarks,
-    listDownloads,
     removeBookmark,
-    removeDownload,
-    saveDownload,
     toggleBookmark
-} from "../../database"
+} from "../../core/repositories/bookmarks"
 import { getLogs } from "../../core/repositories/logs"
 import { getAnalyticsSummary, recordAnalyticsEvent } from "../../core/repositories/analytics"
 import { resolveChapterUrl } from "../sources/sources"

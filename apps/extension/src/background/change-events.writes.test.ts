@@ -11,9 +11,9 @@ import {
     saveProgress,
     saveReaderResolvedChapter,
     saveResolvedChapter,
-    toggleBookmark,
     updateManga
 } from "../database"
+import { toggleBookmark } from "../core/repositories/bookmarks"
 import type { LibraryManga } from "../database"
 import { _resetProtectedStoreForTests, getProtected } from "../core/protected-store"
 import { updateSettings } from "../settings"

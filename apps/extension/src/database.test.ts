@@ -34,9 +34,9 @@ import {
     saveResolvedChapter,
     seedDatabase,
     switchMangaSource,
-    toggleBookmark,
     trackExternalChapter
 } from "./database"
+import { toggleBookmark } from "./core/repositories/bookmarks"
 import { getAnalyticsSummary, recordAnalyticsEvent } from "./core/repositories/analytics"
 import type { LibraryManga, PageBookmark } from "./database"
 // Legacy libraries hold id-sized counts written before the guard existed; repair tests seed them with it off.
