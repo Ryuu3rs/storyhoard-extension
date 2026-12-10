@@ -836,8 +836,8 @@ async function runUpdateCheck(sourceIds: string[] | undefined, scheduled: boolea
                         diag.warn("update-check", `failed for ${item.sourceId}`, { mangaId: item.id, message })
                     }
                 } finally {
-                    // Pause between every iteration (success or failure) so sites don't
-                    // rate-limit when the library has many titles from the same source.
+                    // A manual run pauses after every title so one site is not hit
+                    // back to back. A scheduled run is already paced per host by the queue.
                     if (stampChecked && !updateCheckAborted) lastChecked[item.id] = Date.now()
                     if (host) queue?.markRequested(host, Date.now())
                     publishAdvanced(false)
@@ -845,7 +845,7 @@ async function runUpdateCheck(sourceIds: string[] | undefined, scheduled: boolea
                         scheduleFlushedAt = Date.now()
                         await writeSchedule(lastChecked, hostBackoff).catch(() => {})
                     }
-                    await delay(400)
+                    if (!queue) await delay(400)
                 }
             }
             done += 1

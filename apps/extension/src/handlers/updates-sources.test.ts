@@ -89,7 +89,7 @@ vi.mock("../live", () => ({
     publishLive: publishLiveMock
 }))
 
-const fakeClock = vi.hoisted(() => ({ active: false, now: 0 }))
+const fakeClock = vi.hoisted(() => ({ active: false, now: 0, waits: [] as number[] }))
 
 vi.mock("../background/handler-types", async importOriginal => {
     const original = await importOriginal<typeof import("../background/handler-types")>()
@@ -97,6 +97,7 @@ vi.mock("../background/handler-types", async importOriginal => {
         ...original,
         delay: (ms: number) => {
             if (!fakeClock.active) return original.delay(ms)
+            fakeClock.waits.push(ms)
             fakeClock.now += ms
             return Promise.resolve()
         }
@@ -3287,6 +3288,22 @@ describe("scheduled update check", () => {
         expect(listMangaChaptersMock.mock.calls.map(call => call[0].id)).toEqual(["never", "stale"])
         expect(lastCheckedMap()?.["never"]).toBeGreaterThanOrEqual(now)
         expect(lastCheckedMap()?.["fresh"]).toBe(now - 60_000)
+    })
+
+    it("leaves the pacing to the host queue instead of adding a fixed pause after each title", async () => {
+        const { checkScheduledUpdates, checkUpdates } = await import("./updates-sources")
+        setInterval(5)
+        await seed("one", "a.test")
+        await seed("two", "b.test")
+
+        fakeClock.waits = []
+        await run(checkScheduledUpdates)
+        expect(listMangaChaptersMock).toHaveBeenCalledTimes(2)
+        expect(fakeClock.waits).not.toContain(400)
+
+        fakeClock.waits = []
+        await run(checkUpdates)
+        expect(fakeClock.waits.filter(ms => ms === 400)).toHaveLength(2)
     })
 
     it("does nothing, and leaves the status alone, when nothing is due", async () => {
