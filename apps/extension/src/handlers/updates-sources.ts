@@ -320,10 +320,10 @@ async function siteOffRows(): Promise<SiteOffRow[]> {
     const generation = siteOffGeneration
     const siteIsOff = siteOffCheck()
     const manga = (await db.manga.toArray()).filter(isCheckable)
-    const links = await db.sourceLinks.bulkGet(manga.map(item => item.id))
+    const links = new Map((await db.sourceLinks.toArray()).map(link => [link.mangaId, link]))
     const rows: SiteOffRow[] = []
-    for (const [i, item] of manga.entries()) {
-        const link = links[i] ?? (await restoreSourceLink(item.id))
+    for (const item of manga) {
+        const link = links.get(item.id) ?? (await restoreSourceLink(item.id))
         if (link && (await siteIsOff(link.sourceId))) {
             rows.push({ mangaId: item.id, title: item.title, sourceId: link.sourceId, reason: "site-off" })
         }

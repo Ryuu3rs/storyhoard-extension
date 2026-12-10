@@ -3817,6 +3817,17 @@ describe("statusWithSiteOffTitles", () => {
             return ((await statusWithSiteOffTitles()) as Status).relinkTitles?.map(row => row.mangaId).sort()
         }
 
+        it("reads the source links in one pass instead of looking each title up", async () => {
+            await seedLibrary()
+            const bulkGet = vi.spyOn(db.sourceLinks, "bulkGet")
+            const toArray = vi.spyOn(db.sourceLinks, "toArray")
+
+            expect(await offIds()).toEqual(["m-gone", "m-off", "m-off-2"])
+
+            expect(bulkGet).not.toHaveBeenCalled()
+            expect(toArray).toHaveBeenCalledTimes(1)
+        })
+
         it("reuses the worked-out titles until something drops them", async () => {
             await seedLibrary()
             const scan = vi.spyOn(db.manga, "toArray")
