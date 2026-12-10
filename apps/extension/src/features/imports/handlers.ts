@@ -12,7 +12,7 @@ import { getImportFormat, type ImportedManga } from "./"
 import { buildAdoptRequest, entryNeedsSource } from "../titles/find-source"
 import { sanitizePageText } from "../../page-text"
 import { resolveSource } from "../titles/source-resolver"
-import { libraryHandlers } from "../../handlers/library"
+import { libraryHandlers } from "../library/handlers"
 
 // Upper bound on how many sourceless rows one auto-resolve pass will touch, so a huge
 // imported library can't fire hundreds of live source searches in a single run. The

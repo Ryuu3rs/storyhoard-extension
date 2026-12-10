@@ -18,7 +18,7 @@ const { db } = await import("../../database")
 const { getAccountProfile, getTombstones, recordTombstone, clearTombstones, toSyncItem } = await import("./account")
 const { accountHandlers, runAccountSync, applyRemoteItem } = await import("./account-handlers")
 const { importDatabase, libraryChangeSignature, saveProgress, updateManga } = await import("../../database")
-const { libraryHandlers } = await import("../../handlers/library")
+const { libraryHandlers } = await import("../library/handlers")
 const { sourceRegistry } = await import("@amr/sources")
 const { fakeSiteAdapter } = await import("../../fake-sites")
 

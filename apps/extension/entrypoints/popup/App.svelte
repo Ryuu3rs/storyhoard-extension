@@ -12,9 +12,9 @@
     import { SITE_GRANT_INTENT_KEY, type SiteGrantIntent } from "../../src/features/sources/site-grant-intent"
     import { getCachedCovers } from "../../src/database"
     import type { LibraryManga, LibraryOverview } from "../../src/ui/row-types"
-    import { hasNewerChapters } from "../../src/reading-status"
-    import { rowSubtitle } from "../../src/popup-row"
-    import { libraryCoverMode, proxiedCoverUrl } from "../../src/cover-crossorigin"
+    import { hasNewerChapters } from "../../src/features/library/reading-status"
+    import { rowSubtitle } from "../../src/features/library/popup-row"
+    import { libraryCoverMode, proxiedCoverUrl } from "../../src/features/library/cover-crossorigin"
     import UsageNotice from "../app/UsageNotice.svelte"
 
     type PageState = {

@@ -42,7 +42,7 @@
         webSearchAvailable,
         webSearchText
     } from "../../../src/features/discover/web-search"
-    import { coverCrossOrigin, proxiedCoverUrl } from "../../../src/cover-crossorigin"
+    import { coverCrossOrigin, proxiedCoverUrl } from "../../../src/features/library/cover-crossorigin"
     import { openExternal } from "../../../src/open-external"
     import { account } from "../../../src/ui/stores/account.svelte"
     import { nav } from "../../../src/ui/stores/nav.svelte"

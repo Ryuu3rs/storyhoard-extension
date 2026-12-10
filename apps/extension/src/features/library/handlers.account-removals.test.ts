@@ -1,40 +1,39 @@
 import "fake-indexeddb/auto"
 import { fakeBrowser } from "wxt/testing"
-import { storageReturnsCopies } from "../test-support/fake-storage"
+import { storageReturnsCopies } from "../../test-support/fake-storage"
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest"
 import type { ChapterRecord, MangaRecord } from "@amr/contracts"
-import type { LibraryManga } from "../database"
-import type { SyncItem } from "../features/account-sync/account"
+import type { LibraryManga } from "../../database"
+import type { SyncItem } from "../account-sync/account"
 
-vi.mock("../features/sources/sources", async importOriginal => ({
-    ...(await importOriginal<typeof import("../features/sources/sources")>()),
+vi.mock("../sources/sources", async importOriginal => ({
+    ...(await importOriginal<typeof import("../sources/sources")>()),
     resolveChapterUrl: vi.fn(),
     resolveCoverFor: vi.fn(),
     listChaptersBySource: vi.fn(),
     findSource: vi.fn()
 }))
 
-vi.mock("../background/covers", async importOriginal => ({
-    ...(await importOriginal<typeof import("../background/covers")>()),
+vi.mock("./covers", async importOriginal => ({
+    ...(await importOriginal<typeof import("./covers")>()),
     fetchCoverBlob: vi.fn()
 }))
 
-vi.mock("../features/updates/chapter-cache", () => ({ scheduleChapterListRefresh: vi.fn() }))
+vi.mock("../updates/chapter-cache", () => ({ scheduleChapterListRefresh: vi.fn() }))
 
 vi.stubGlobal("browser", fakeBrowser)
 storageReturnsCopies()
 const fetchMock = vi.fn<typeof fetch>()
 vi.stubGlobal("fetch", fetchMock)
 
-const { _resetProtectedStoreForTests, setProtected } = await import("../protected-store")
-const { db } = await import("../database")
-const { getTombstones, getTombstoneMoves, toSyncItem } = await import("../features/account-sync/account")
-const { runAccountSync } = await import("../features/account-sync/account-handlers")
-const { libraryHandlers } = await import("./library")
-const { registerFakeSites } = await import("../fake-sites")
-const { resolveChapterUrl, resolveCoverFor, listChaptersBySource, findSource } =
-    await import("../features/sources/sources")
-const { fetchCoverBlob } = await import("../background/covers")
+const { _resetProtectedStoreForTests, setProtected } = await import("../../protected-store")
+const { db } = await import("../../database")
+const { getTombstones, getTombstoneMoves, toSyncItem } = await import("../account-sync/account")
+const { runAccountSync } = await import("../account-sync/account-handlers")
+const { libraryHandlers } = await import("./handlers")
+const { registerFakeSites } = await import("../../fake-sites")
+const { resolveChapterUrl, resolveCoverFor, listChaptersBySource, findSource } = await import("../sources/sources")
+const { fetchCoverBlob } = await import("./covers")
 
 const ctx = { sender: {} as never }
 const TOKEN = "weeb_test_token_1234567890"

@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs"
 import { fileURLToPath } from "node:url"
 import { describe, expect, it } from "vitest"
-import type { LibraryManga } from "./database"
+import type { LibraryManga } from "../../database"
 import { rowSubtitle, timeAgo } from "./popup-row"
 
 const NOW = Date.UTC(2026, 10, 24, 12)
@@ -41,7 +41,10 @@ describe("popup row subtitle", () => {
     })
 
     it("is what the popup renders, so no template whitespace can eat the separator's spaces", () => {
-        const popup = readFileSync(fileURLToPath(new URL("../entrypoints/popup/App.svelte", import.meta.url)), "utf8")
+        const popup = readFileSync(
+            fileURLToPath(new URL("../../../entrypoints/popup/App.svelte", import.meta.url)),
+            "utf8"
+        )
         expect(popup).toContain("{rowSubtitle(m, now)}")
         expect(popup).not.toMatch(/\{#if ago\(/)
     })

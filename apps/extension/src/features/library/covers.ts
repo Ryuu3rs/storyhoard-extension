@@ -1,5 +1,5 @@
-import { isAnimatedBlob } from "../animated-image"
-import { isPublicCoverUrl } from "../core/cover-url"
+import { isAnimatedBlob } from "./animated-image"
+import { isPublicCoverUrl } from "../../core/cover-url"
 
 const MAX_COVER_BYTES = 2 * 1024 * 1024
 const COVER_TIMEOUT_MS = 15_000

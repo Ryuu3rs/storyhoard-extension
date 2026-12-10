@@ -1,7 +1,7 @@
 import { normalizeTitle } from "@amr/normalize"
 import { addImportedManga, db, trackTitles, updateManga, type LibraryManga } from "../../database"
 import { getSettings } from "../../settings"
-import { neverRead, hasKnownLatest, hasNewerChapters, seriesFinished } from "../../reading-status"
+import { neverRead, hasKnownLatest, hasNewerChapters, seriesFinished } from "../library/reading-status"
 import {
     getAniListConfig,
     setAniListConfig,

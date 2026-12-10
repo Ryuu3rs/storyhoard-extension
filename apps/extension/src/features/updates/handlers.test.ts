@@ -88,8 +88,8 @@ vi.mock("../sources/sources", () => ({
     }
 }))
 
-vi.mock("../../background/covers", async importOriginal => ({
-    ...(await importOriginal<typeof import("../../background/covers")>()),
+vi.mock("../library/covers", async importOriginal => ({
+    ...(await importOriginal<typeof import("../library/covers")>()),
     fetchCoverBlob: vi.fn(async () => undefined)
 }))
 
@@ -1659,7 +1659,7 @@ describe("backfillMangaGenres change reports", () => {
 
     it("fetches a catalog cover from an official source through the site's cover route and stores the original", async () => {
         const { backfillMangaGenres } = await import("./handlers")
-        const { fetchCoverBlob } = await import("../../background/covers")
+        const { fetchCoverBlob } = await import("../library/covers")
         const official = "https://uploads.mangadex.org/covers/abc/def.jpg"
 
         const m = makeManga({ id: "m-proxied", sourceId: "reader-example", status: "ongoing", genres: ["Action"] })
@@ -3948,7 +3948,7 @@ describe("statusWithSiteOffTitles", () => {
         })
 
         it("starts again from the stores when a page reads the full list", async () => {
-            const { listTitles } = await import("../../library-views")
+            const { listTitles } = await import("../library/library-views")
             await seedLibrary()
             expect(await offIds()).toEqual(["m-gone", "m-off", "m-off-2"])
 

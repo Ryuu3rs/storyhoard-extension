@@ -16,8 +16,8 @@ vi.mock("../sources/sources", async importOriginal => ({
     resolveChapterUrl: vi.fn(),
     findSource: vi.fn()
 }))
-vi.mock("../../background/covers", async importOriginal => ({
-    ...(await importOriginal<typeof import("../../background/covers")>()),
+vi.mock("../library/covers", async importOriginal => ({
+    ...(await importOriginal<typeof import("../library/covers")>()),
     fetchCoverBlob: vi.fn()
 }))
 vi.mock("../updates/chapter-cache", () => ({ scheduleChapterListRefresh: vi.fn() }))
@@ -31,7 +31,7 @@ const { _resetProtectedStoreForTests, getProtected, setProtected } = await impor
 const { db } = await import("../../database")
 const { getTombstones, toSyncItem } = await import("./account")
 const { runAccountSync } = await import("./account-handlers")
-const { libraryHandlers } = await import("../../handlers/library")
+const { libraryHandlers } = await import("../library/handlers")
 const { buildPatch } = await import("./sync-merge")
 const { resolveChapterUrl, findSource } = await import("../sources/sources")
 const database = await import("../../database")

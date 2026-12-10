@@ -1,10 +1,10 @@
 <script module lang="ts">
     import { onDestroy } from "svelte"
     import type { LibraryManga } from "../../../src/ui/row-types"
-    import { effectiveReadingStatus } from "../../../src/reading-status"
+    import { effectiveReadingStatus } from "../../../src/features/library/reading-status"
     import { sendRuntimeMessage } from "../../../src/runtime"
     import { isStillSample as isSeedData } from "../../../src/core/sample-rows"
-    import { proxiedCoverUrl } from "../../../src/cover-crossorigin"
+    import { proxiedCoverUrl } from "../../../src/features/library/cover-crossorigin"
     import { isOfficialUrl } from "../../../src/features/sources/official-sources"
     import { openExternal } from "../../../src/open-external"
     import { normTitle } from "../../../src/features/titles/reconcile-match"

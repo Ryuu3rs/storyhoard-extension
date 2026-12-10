@@ -264,7 +264,7 @@
                 {
                     "id": "V1b",
                     "kind": "unit",
-                    "file": "apps/extension/src/handlers/library.test.ts",
+                    "file": "apps/extension/src/features/library/handlers.test.ts",
                     "grep": "does not wipe a real cover that capture saved while a placeholder title was being looked up",
                     "incident": "cover wipe during a name lookup"
                 },
@@ -278,21 +278,21 @@
                 {
                     "id": "V3",
                     "kind": "unit",
-                    "file": "apps/extension/src/placeholder-covers.test.ts",
+                    "file": "apps/extension/src/features/library/placeholder-covers.test.ts",
                     "grep": "flags loader and spacer files and inline SVG",
                     "incident": "spinner covers in the library (Discord 2026-11-14, #155, #163)"
                 },
                 {
                     "id": "V3b",
                     "kind": "unit",
-                    "file": "apps/extension/src/placeholder-covers.test.ts",
+                    "file": "apps/extension/src/features/library/placeholder-covers.test.ts",
                     "grep": "flags one image shared by titles with different names",
                     "incident": "one placeholder image shared by many titles (#164)"
                 },
                 {
                     "id": "V3c",
                     "kind": "unit",
-                    "file": "apps/extension/src/animated-image.test.ts",
+                    "file": "apps/extension/src/features/library/animated-image.test.ts",
                     "grep": "tells an animated GIF from a still one",
                     "incident": "animated covers (#163)"
                 },
@@ -313,14 +313,14 @@
                 {
                     "id": "V5-share",
                     "kind": "unit",
-                    "file": "apps/extension/src/handlers/library.test.ts",
+                    "file": "apps/extension/src/features/library/handlers.test.ts",
                     "grep": "keeps the cover two entries of the same work share under different names",
                     "incident": "same work under two names keeps its cover"
                 },
                 {
                     "id": "V6",
                     "kind": "unit",
-                    "file": "apps/extension/src/handlers/library.test.ts",
+                    "file": "apps/extension/src/features/library/handlers.test.ts",
                     "grep": "falls back to the metadata catalog cover when the source cannot resolve one",
                     "incident": "Load missing covers only scraped the source (0.18)"
                 }

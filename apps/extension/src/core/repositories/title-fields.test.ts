@@ -34,7 +34,7 @@ const { db } = database
 const { toSyncItem } = await import("../../features/account-sync/account")
 const { buildPatch, latestRuleSide, mergePulled } = await import("../../features/account-sync/sync-merge")
 const { applyRemoteItem } = await import("../../features/account-sync/account-handlers")
-const { libraryHandlers } = await import("../../handlers/library")
+const { libraryHandlers } = await import("../../features/library/handlers")
 const { captureTitle, mergeRelinkedTitle, mergeTitleRows } = await import("./titles")
 const { resolveChapterUrl, findSource, listChaptersForSource } = await import("../../features/sources/sources")
 

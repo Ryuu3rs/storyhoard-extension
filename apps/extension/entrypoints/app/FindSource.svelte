@@ -5,7 +5,7 @@
     import { sources } from "../../src/ui/stores/sources.svelte"
     import { onMount } from "svelte"
     import { openExternal } from "../../src/open-external"
-    import { proxiedCoverUrl } from "../../src/cover-crossorigin"
+    import { proxiedCoverUrl } from "../../src/features/library/cover-crossorigin"
     import { buildResolveRequest, type MangaSearchResult } from "../../src/features/titles/find-source"
 
     // Manual, per-title "Find source" flow for a library row that has no live readable

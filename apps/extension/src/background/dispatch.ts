@@ -1,4 +1,4 @@
-import { libraryHandlers } from "../handlers/library"
+import { libraryHandlers } from "../features/library/handlers"
 import { updatesSourcesHandlers } from "../features/updates/handlers"
 import { communityHandlers } from "../handlers/community"
 import { anilistHandlers } from "../features/anilist/handlers"

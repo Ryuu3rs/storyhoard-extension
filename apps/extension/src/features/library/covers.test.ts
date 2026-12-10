@@ -189,7 +189,7 @@ describe("fetchCoverBlob", () => {
 
 describe("fetchCoverBlob callers", () => {
     it("fetch every cover through the cover route helper, so an official-source cover never hits its bot check", () => {
-        const src = fileURLToPath(new URL("..", import.meta.url))
+        const src = fileURLToPath(new URL("../..", import.meta.url))
         const files = readdirSync(src, { recursive: true, encoding: "utf8" }).filter(
             f => f.endsWith(".ts") && !f.endsWith(".test.ts")
         )

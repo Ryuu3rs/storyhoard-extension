@@ -7,7 +7,7 @@
 // this runs on every worker start.
 
 import { SITE_BASE } from "../core/config"
-import { CATALOG_COVER_HOSTS, CATALOG_COVER_PATH } from "../cover-crossorigin"
+import { CATALOG_COVER_HOSTS, CATALOG_COVER_PATH } from "../features/library/cover-crossorigin"
 import { extensionInitiatorHost } from "./client-identity"
 
 export const COVER_COOKIE_RULE_IDS = [3, 4] as const

@@ -1,6 +1,6 @@
 import "fake-indexeddb/auto"
 import { fakeBrowser } from "wxt/testing"
-import { storageReturnsCopies } from "../test-support/fake-storage"
+import { storageReturnsCopies } from "../../test-support/fake-storage"
 import { beforeEach, describe, expect, it, vi } from "vitest"
 
 vi.stubGlobal("browser", fakeBrowser)
@@ -12,12 +12,12 @@ vi.stubGlobal(
     })
 )
 
-const { db, seedDatabase } = await import("../database")
-const { sampleEntries } = await import("../lab/sample-library")
-const { toSyncItem } = await import("../features/account-sync/account")
+const { db, seedDatabase } = await import("../../database")
+const { sampleEntries } = await import("../../lab/sample-library")
+const { toSyncItem } = await import("../account-sync/account")
 const { removeUntouchedSamples } = await import("./sample-cleanup")
-const { isKeptSample } = await import("../core/sample-rows")
-const { applyRemoteItem } = await import("../features/account-sync/account-handlers")
+const { isKeptSample } = await import("../../core/sample-rows")
+const { applyRemoteItem } = await import("../account-sync/account-handlers")
 
 const DAY = 86_400_000
 

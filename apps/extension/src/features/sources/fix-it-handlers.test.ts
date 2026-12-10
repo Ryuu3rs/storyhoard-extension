@@ -18,11 +18,11 @@ vi.mock("../on-page/capture", async importOriginal => ({
     ...(await importOriginal<typeof import("../on-page/capture")>()),
     refreshExternalMangaMetadata: vi.fn()
 }))
-vi.mock("../../handlers/library", () => ({ libraryHandlers: { "library:switch": vi.fn(async () => ({})) } }))
+vi.mock("../library/handlers", () => ({ libraryHandlers: { "library:switch": vi.fn(async () => ({})) } }))
 
 const { db, exportDatabase, importDatabase } = await import("../../database")
 const { resolveSource } = await import("../titles/source-resolver")
-const { libraryHandlers } = await import("../../handlers/library")
+const { libraryHandlers } = await import("../library/handlers")
 const { refreshExternalMangaMetadata } = await import("../on-page/capture")
 const { approveSiteOrigins } = await import("./site-approvals")
 const { validateProfileScope } = await import("./source-scope")

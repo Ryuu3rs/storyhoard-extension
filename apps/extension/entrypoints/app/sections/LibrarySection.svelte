@@ -8,15 +8,15 @@
         statusOf,
         readChapterLabel,
         effectiveReadingStatus
-    } from "../../../src/reading-status"
+    } from "../../../src/features/library/reading-status"
     import { onDestroy, onMount, tick, type Snippet } from "svelte"
     import type { Suggestion } from "../../../src/features/discover/suggestions"
-    import { proxiedCoverUrl } from "../../../src/cover-crossorigin"
+    import { proxiedCoverUrl } from "../../../src/features/library/cover-crossorigin"
     import { hasNoSite } from "../../../src/features/titles/find-source"
     import { sendRuntimeMessage } from "../../../src/runtime"
-    import { runSettled } from "../../../src/bulk"
+    import { runSettled } from "../../../src/features/library/bulk"
     import { patternCoversUrl, sourceOrigins } from "../../../src/features/sources/permissions"
-    import { pruneSelectionToVisible } from "../../../src/library-selection"
+    import { pruneSelectionToVisible } from "../../../src/features/library/library-selection"
     import {
         LIBRARY_SORTS,
         MORE_STATUSES,
@@ -28,8 +28,8 @@
         statusLabel,
         type FilterTokenKey,
         type LibraryStatus
-    } from "../../../src/library-controls"
-    import { countStatuses, rowStatusFacts, statusMatches } from "../../../src/status-filter"
+    } from "../../../src/features/library/library-controls"
+    import { countStatuses, rowStatusFacts, statusMatches } from "../../../src/features/library/status-filter"
     import { openExternal } from "../../../src/open-external"
     import { stripSlugHash } from "@amr/source-engine"
     import CoverLoader from "../CoverLoader.svelte"

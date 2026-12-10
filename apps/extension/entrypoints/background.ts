@@ -25,7 +25,7 @@ import { NEW_CHAPTERS_NOTIFICATION_ID } from "../src/features/updates/notificati
 import { createBackup, recordAnalyticsEvent } from "../src/database"
 import { openWelcomeOnInstall } from "../src/features/account-sync/link-handoff"
 import { registerSeededSources, runSourceMigrationSeed } from "../src/features/sources/seed-register"
-import { removeUntouchedSamples } from "../src/migration/sample-cleanup"
+import { removeUntouchedSamples } from "../src/features/library/sample-cleanup"
 import { noteInstallDataChoice } from "../src/community"
 import {
     updateAlarmName,

@@ -21,7 +21,7 @@ vi.mock("../titles/source-resolver", () => ({
 
 // The adopt reuses the real library:switch handler; stub the whole library module so
 // the test asserts which rows get adopted without loading the live switch/network path.
-vi.mock("../../handlers/library", () => ({
+vi.mock("../library/handlers", () => ({
     libraryHandlers: { "library:switch": switchHandler }
 }))
 

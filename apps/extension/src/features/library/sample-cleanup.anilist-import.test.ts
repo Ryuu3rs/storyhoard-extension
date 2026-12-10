@@ -1,12 +1,12 @@
 import "fake-indexeddb/auto"
 import { fakeBrowser } from "wxt/testing"
 import { beforeEach, describe, expect, it, vi } from "vitest"
-import type { LibraryManga } from "../database"
+import type { LibraryManga } from "../../database"
 
 vi.stubGlobal("browser", fakeBrowser)
 
-const { db, seedDatabase, addImportedManga } = await import("../database")
-const { sampleEntries } = await import("../lab/sample-library")
+const { db, seedDatabase, addImportedManga } = await import("../../database")
+const { sampleEntries } = await import("../../lab/sample-library")
 const { removeUntouchedSamples } = await import("./sample-cleanup")
 
 beforeEach(async () => {

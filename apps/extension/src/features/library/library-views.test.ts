@@ -1,13 +1,13 @@
 import "fake-indexeddb/auto"
 import { beforeEach, describe, expect, it, onTestFinished, vi } from "vitest"
-import { invalidateAllViews } from "./core/views/keyed-view"
-import { db, removeManga, trackTitles, updateManga, type LibraryManga } from "./database"
-import { isCatalogAdd } from "./features/titles/find-source"
+import { invalidateAllViews } from "../../core/views/keyed-view"
+import { db, removeManga, trackTitles, updateManga, type LibraryManga } from "../../database"
+import { isCatalogAdd } from "../titles/find-source"
 import { libraryOverview, listTitles, withDisplayValues } from "./library-views"
-import { getLocalStats } from "./stats"
+import { getLocalStats } from "../../stats"
 import { hasNewerChapters, neverRead } from "./reading-status"
-import { WORK_SOURCE_ID } from "./work-identity"
-import { recordChanges } from "./test-support/change-recorder"
+import { WORK_SOURCE_ID } from "../../work-identity"
+import { recordChanges } from "../../test-support/change-recorder"
 
 const changes = recordChanges()
 

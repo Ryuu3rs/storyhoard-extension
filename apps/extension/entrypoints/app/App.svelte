@@ -5,7 +5,7 @@
     import { isStillSample } from "../../src/core/sample-rows"
     import { selfUpdateAllowed } from "../../src/features/self-update/self-update"
     import { firefoxUpdateWaiting } from "../../src/features/self-update/firefox-store-update"
-    import { neverRead } from "../../src/reading-status"
+    import { neverRead } from "../../src/features/library/reading-status"
     import type { AppSettings } from "../../src/settings"
     import { account } from "../../src/ui/stores/account.svelte"
     import { onDestroy, onMount, tick, untrack } from "svelte"
@@ -31,7 +31,7 @@
         type ProfileHealth
     } from "../../src/features/sources/profile-health"
     import type { Suggestion } from "../../src/features/discover/suggestions"
-    import { coverCrossOrigin, proxiedCoverUrl } from "../../src/cover-crossorigin"
+    import { coverCrossOrigin, proxiedCoverUrl } from "../../src/features/library/cover-crossorigin"
     import { repairMangahubChapterNumbers } from "../../src/features/updates/handlers"
     import { formatUpdateFailureLog } from "../../src/features/updates/updates-failure-log"
     import {

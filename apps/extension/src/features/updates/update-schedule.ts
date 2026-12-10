@@ -1,4 +1,4 @@
-import { effectiveReadingStatus } from "../../reading-status"
+import { effectiveReadingStatus } from "../library/reading-status"
 import type { LibraryManga } from "../../database"
 
 export const UPDATE_INTERVAL_MINUTES = [0, 5, 10, 15, 30, 60, 180, 360, 720, 1440] as const

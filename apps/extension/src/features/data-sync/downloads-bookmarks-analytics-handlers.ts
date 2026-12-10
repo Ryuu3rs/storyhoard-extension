@@ -19,7 +19,7 @@ import { getSyncConfig } from "./sync"
 import { getCommunityProfile } from "../../community"
 import { getAccountProfile } from "../account-sync/account"
 import { formatDiagnosticLog, type LibrarySnapshot } from "./diagnostic-log"
-import { hasNewerChapters } from "../../reading-status"
+import { hasNewerChapters } from "../library/reading-status"
 import { delay, fromContentScript, type HandlerMap } from "../../background/handler-types"
 
 // A web page can send analytics:record through the panel's content script, so from a page only the

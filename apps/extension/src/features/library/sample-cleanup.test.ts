@@ -3,9 +3,9 @@ import { parseProfile } from "@amr/source-engine"
 import { OFFICIAL_SOURCE_IDS } from "@amr/sources"
 import seedJson from "@amr/sources/migration-seed.json"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
-import { createBackup, db, exportDatabase, linkMangaToUrl, putArchProfile, seedDatabase } from "../database"
-import { sampleEntries } from "../lab/sample-library"
-import { _resetProtectedStoreForTests } from "../protected-store"
+import { createBackup, db, exportDatabase, linkMangaToUrl, putArchProfile, seedDatabase } from "../../database"
+import { sampleEntries } from "../../lab/sample-library"
+import { _resetProtectedStoreForTests } from "../../protected-store"
 
 beforeEach(() => _resetProtectedStoreForTests())
 
@@ -13,28 +13,28 @@ beforeEach(() => _resetProtectedStoreForTests())
 // manga rows "seed-*" with covers at "/sample-covers/*.jpg", plus the seed profile rows 0.32.2's seed-register
 // wrote for every non-official sourceId they use. The store build ships neither the covers nor the button.
 // Test files are not part of any build output, so the lab sample library and the real seed are the fixtures.
-vi.mock("../features/sources/seed-profiles", async importOriginal => ({
-    ...(await importOriginal<typeof import("../features/sources/seed-profiles")>()),
+vi.mock("../sources/seed-profiles", async importOriginal => ({
+    ...(await importOriginal<typeof import("../sources/seed-profiles")>()),
     loadSeedProfiles: () => new Map(),
     isCommittedSeedProfile: () => false,
     seedIsBundled: () => false
 }))
-vi.mock("../features/updates/chapter-cache", () => ({ scheduleChapterListRefresh: vi.fn() }))
-vi.mock("../settings", () => ({ getSettings: async () => ({ language: "en" }) }))
+vi.mock("../updates/chapter-cache", () => ({ scheduleChapterListRefresh: vi.fn() }))
+vi.mock("../../settings", () => ({ getSettings: async () => ({ language: "en" }) }))
 vi.mock("wxt/browser", () => ({ browser: { permissions: { contains: async () => false } } }))
 const pullFromGistMock = vi.hoisted(() => vi.fn())
-vi.mock("../features/data-sync/sync", async importOriginal => ({
-    ...(await importOriginal<typeof import("../features/data-sync/sync")>()),
+vi.mock("../data-sync/sync", async importOriginal => ({
+    ...(await importOriginal<typeof import("../data-sync/sync")>()),
     pullFromGist: (...args: unknown[]) => pullFromGistMock(...args)
 }))
 
-const { initUserSources } = await import("../features/sources/arch-sources")
-const { runSourceMigrationSeed } = await import("../features/sources/seed-register")
-const { fixItHandlers } = await import("../features/sources/fix-it-handlers")
+const { initUserSources } = await import("../sources/arch-sources")
+const { runSourceMigrationSeed } = await import("../sources/seed-register")
+const { fixItHandlers } = await import("../sources/fix-it-handlers")
 const { removeUntouchedSamples, SAMPLE_CLEANUP_FLAG } = await import("./sample-cleanup")
-const { isKeptSample } = await import("../core/sample-rows")
-const { dataSyncSettingsHandlers } = await import("../features/data-sync/data-sync-settings-handlers")
-const { getTombstones, updateAccountProfile } = await import("../features/account-sync/account")
+const { isKeptSample } = await import("../../core/sample-rows")
+const { dataSyncSettingsHandlers } = await import("../data-sync/data-sync-settings-handlers")
+const { getTombstones, updateAccountProfile } = await import("../account-sync/account")
 
 const committedSeed = new Map(
     (seedJson as { profiles: unknown[] }).profiles

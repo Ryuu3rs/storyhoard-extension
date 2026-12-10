@@ -18,7 +18,7 @@ import { approveSiteOrigins, holdsChosenAccess } from "./site-approvals"
 import { getSourceById } from "./sources"
 import { resolveSource } from "../titles/source-resolver"
 import type { SiteAccessState } from "./library-site-access"
-import { libraryHandlers } from "../../handlers/library"
+import { libraryHandlers } from "../library/handlers"
 
 // The handlers behind the update-check fix-it page. Each one acts on a whole group the page shows, so
 // the user fixes a problem with one click instead of opening titles one at a time.

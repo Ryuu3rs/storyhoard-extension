@@ -18,7 +18,7 @@ const { db, saveProgress } = await import("../../database")
 const { toSyncItem, startAccountRun, isCurrentAccountRun, commitForAccountRun, changeAccount, StaleAccountSyncError } =
     await import("./account")
 const { runAccountSync, applyRemoteItem, normalizeRemote, parseSyncItem } = await import("./account-handlers")
-const { libraryHandlers } = await import("../../handlers/library")
+const { libraryHandlers } = await import("../library/handlers")
 const { buildPatch, dirtyFields, mergePulled } = await import("./sync-merge")
 
 const ctx = { sender: {} as never }

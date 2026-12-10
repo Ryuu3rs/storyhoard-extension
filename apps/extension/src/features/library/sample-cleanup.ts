@@ -7,12 +7,12 @@
 // A restore, file import or gist pull can bring samples back with their sample covers, so the same pass
 // runs after each of those too. Store builds only.
 
-import { recordTombstone } from "../features/account-sync/account"
-import { resyncStoredArchProfiles, rowOrigin } from "../features/sources/arch-sources"
-import { LAB_BUILD } from "../build-flavor"
-import { createBackup, db, trackKeys, trackTitles, type LibraryManga } from "../database"
-import { SAMPLE_ID_PREFIX, hasSampleCover, isStillSample } from "../core/sample-rows"
-import { workKeyOf } from "../work-identity"
+import { recordTombstone } from "../account-sync/account"
+import { resyncStoredArchProfiles, rowOrigin } from "../sources/arch-sources"
+import { LAB_BUILD } from "../../build-flavor"
+import { createBackup, db, trackKeys, trackTitles, type LibraryManga } from "../../database"
+import { SAMPLE_ID_PREFIX, hasSampleCover, isStillSample } from "../../core/sample-rows"
+import { workKeyOf } from "../../work-identity"
 
 export const SAMPLE_CLEANUP_FLAG = "sampleCleanupV1"
 

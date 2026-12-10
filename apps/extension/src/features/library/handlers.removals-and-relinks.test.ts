@@ -2,27 +2,27 @@ import "fake-indexeddb/auto"
 import { fakeBrowser } from "wxt/testing"
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest"
 import type { ChapterRecord, MangaRecord } from "@amr/contracts"
-import type { LibraryManga } from "../database"
-import type { PushResult, SyncItem } from "../features/account-sync/account"
-import { storageReturnsCopies } from "../test-support/fake-storage"
+import type { LibraryManga } from "../../database"
+import type { PushResult, SyncItem } from "../account-sync/account"
+import { storageReturnsCopies } from "../../test-support/fake-storage"
 
-vi.mock("../features/sources/sources", async importOriginal => ({
-    ...(await importOriginal<typeof import("../features/sources/sources")>()),
+vi.mock("../sources/sources", async importOriginal => ({
+    ...(await importOriginal<typeof import("../sources/sources")>()),
     resolveChapterUrl: vi.fn(),
     resolveCoverFor: vi.fn(),
     listChaptersBySource: vi.fn(),
     findSource: vi.fn()
 }))
 
-vi.mock("../background/covers", async importOriginal => ({
-    ...(await importOriginal<typeof import("../background/covers")>()),
+vi.mock("./covers", async importOriginal => ({
+    ...(await importOriginal<typeof import("./covers")>()),
     fetchCoverBlob: vi.fn()
 }))
 
-vi.mock("../features/updates/chapter-cache", () => ({ scheduleChapterListRefresh: vi.fn() }))
+vi.mock("../updates/chapter-cache", () => ({ scheduleChapterListRefresh: vi.fn() }))
 
-vi.mock("../features/anilist/handlers", async importOriginal => ({
-    ...(await importOriginal<typeof import("../features/anilist/handlers")>()),
+vi.mock("../anilist/handlers", async importOriginal => ({
+    ...(await importOriginal<typeof import("../anilist/handlers")>()),
     removeFromAniList: vi.fn(async () => {})
 }))
 
@@ -31,19 +31,16 @@ storageReturnsCopies()
 const fetchMock = vi.fn<typeof fetch>()
 vi.stubGlobal("fetch", fetchMock)
 
-const { _resetProtectedStoreForTests, setProtected } = await import("../protected-store")
+const { _resetProtectedStoreForTests, setProtected } = await import("../../protected-store")
 const { db, restoreBackup, exportDatabase, createBackup, mergeMangaRecords, applyCleanupGroup } =
-    await import("../database")
-const { getTombstones, recordTombstone, toSyncItem, removeEverywhere } =
-    await import("../features/account-sync/account")
-const { runAccountSync, resetSyncBaseline, linkAccountWithToken } =
-    await import("../features/account-sync/account-handlers")
-const { libraryHandlers } = await import("./library")
-const { registerFakeSites } = await import("../fake-sites")
-const { resolveChapterUrl, resolveCoverFor, listChaptersBySource, findSource } =
-    await import("../features/sources/sources")
-const { fetchCoverBlob } = await import("../background/covers")
-const { removeFromAniList } = await import("../features/anilist/handlers")
+    await import("../../database")
+const { getTombstones, recordTombstone, toSyncItem, removeEverywhere } = await import("../account-sync/account")
+const { runAccountSync, resetSyncBaseline, linkAccountWithToken } = await import("../account-sync/account-handlers")
+const { libraryHandlers } = await import("./handlers")
+const { registerFakeSites } = await import("../../fake-sites")
+const { resolveChapterUrl, resolveCoverFor, listChaptersBySource, findSource } = await import("../sources/sources")
+const { fetchCoverBlob } = await import("./covers")
+const { removeFromAniList } = await import("../anilist/handlers")
 
 const ctx = { sender: {} as never }
 const TOKEN = "weeb_test_token_1234567890"
@@ -504,7 +501,7 @@ describe("removals the account and the library agree on", () => {
     it("a clear made while unlinked does not delete another account's titles on link", async () => {
         await db.manga.bulkPut([manga({ id: "demo:manga:shared", title: "Shared" })])
         await setProtected("account", { token: TOKEN, userId: "u1", invalid: false, shadowReady: true })
-        const { clearAccountProfile } = await import("../features/account-sync/account")
+        const { clearAccountProfile } = await import("../account-sync/account")
         await clearAccountProfile()
         await libraryHandlers["library:clear"]!({ type: "library:clear" } as never, ctx)
         expect(Object.keys(await getTombstones())).toEqual(["demo:manga:shared"])
@@ -836,7 +833,7 @@ describe("a failed delete only takes back what it parked", () => {
         const id = "demo:manga:earlier"
         await synced(manga({ id, title: "Earlier" }))
         await linked()
-        const { recordTombstone } = await import("../features/account-sync/account")
+        const { recordTombstone } = await import("../account-sync/account")
         await recordTombstone(id, undefined, 12345)
         tick()
         const realTx = db.transaction.bind(db)

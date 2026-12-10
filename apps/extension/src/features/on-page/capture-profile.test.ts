@@ -39,7 +39,7 @@ vi.mock("../sources/sources", () => ({
 vi.mock("../sources/arch-sources", () => ({ isProfileSource: mocks.isProfileSource }))
 vi.mock("../../settings", () => ({ getSettings: async () => ({ autoAdd: true, markReadOnVisit: true }) }))
 vi.mock("../updates/chapter-cache", () => ({ scheduleChapterListRefresh: vi.fn() }))
-vi.mock("../../background/covers", () => ({ fetchCoverBlob: mocks.fetchCoverBlob }))
+vi.mock("../library/covers", () => ({ fetchCoverBlob: mocks.fetchCoverBlob }))
 
 const { captureChapter } = await import("./capture")
 

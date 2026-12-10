@@ -3,9 +3,9 @@
 // different works is a placeholder even when its address looks ordinary.
 
 import { normalizeTitle } from "@amr/normalize"
-import { SITE_BASE } from "./core/config"
+import { SITE_BASE } from "../../core/config"
 import { isAnimatedBlob } from "./animated-image"
-import { isHostnameTitle } from "./features/sources/fix-it-groups"
+import { isHostnameTitle } from "../sources/fix-it-groups"
 
 type CoverRow = {
     id: string

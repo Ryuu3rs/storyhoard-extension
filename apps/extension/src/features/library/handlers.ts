@@ -2,11 +2,11 @@ import type { ChapterRecord, MangaRecord, SourceLinkRecord } from "@amr/contract
 import { SourceError, UNNUMBERED_SORT_KEY, latestNumberedChapter } from "@amr/source-sdk"
 import { sourceRegistry } from "@amr/sources"
 import { normalizeTitle } from "@amr/normalize"
-import { removeEverywhere } from "../features/account-sync/account"
-import { SITE_BASE } from "../core/config"
-import { findWeebCover } from "../features/discover/catalog-search"
-import { sanitizePageText, sanitizeTextList } from "../page-text"
-import { backfillMangaGenres } from "../features/updates/handlers"
+import { removeEverywhere } from "../account-sync/account"
+import { SITE_BASE } from "../../core/config"
+import { findWeebCover } from "../discover/catalog-search"
+import { sanitizePageText, sanitizeTextList } from "../../page-text"
+import { backfillMangaGenres } from "../updates/handlers"
 import {
     db,
     addImportedManga,
@@ -31,8 +31,8 @@ import {
     setMangaNote,
     updateManga,
     type LibraryManga
-} from "../database"
-import { getActivityCalendar, getLocalStats } from "../stats"
+} from "../../database"
+import { getActivityCalendar, getLocalStats } from "../../stats"
 import {
     chaptersForLanguage,
     findSource,
@@ -43,27 +43,27 @@ import {
     resolveCoverFor,
     resolveMangaUrl,
     tabOriginsForSource
-} from "../features/sources/sources"
-import { getSettings } from "../settings"
-import { isBotBlocked } from "../features/on-page/capture"
-import { ensureOwnSourceVersions } from "../features/titles/work-versions"
-import { libraryOverview, listTitles, titlesByIds, withDisplayValues } from "../library-views"
-import { scheduleChapterListRefresh } from "../features/updates/chapter-cache"
-import { fetchCoverBlob } from "../background/covers"
-import { isPublicCoverUrl } from "../core/cover-url"
-import { proxiedCoverUrl } from "../cover-crossorigin"
-import { resolveMetadata } from "../features/metadata"
-import { diag } from "../diag-log"
-import { fetchChapterHtmlViaTab } from "../features/sources/tab-fetch"
-import { matchReadChapterId } from "../core/chapter-number"
-import { matchReadChapterByUrl } from "../features/titles/reconcile-match"
-import { removeFromAniList } from "../features/anilist/handlers"
-import { contentScriptPage, fromContentScript, type HandlerMap } from "../background/handler-types"
-import { isPlaceholderCoverUrl, placeholderBlobIds, placeholderCoverIds } from "../placeholder-covers"
-import { isStillSample } from "../core/sample-rows"
-import { WORK_SOURCE_ID, isWorkId, workRowId, workRowUrl } from "../work-identity"
-import { isChapterLink } from "../chapter-link"
-import { relinkTitle, setStatus } from "../core/repositories/titles"
+} from "../sources/sources"
+import { getSettings } from "../../settings"
+import { isBotBlocked } from "../on-page/capture"
+import { ensureOwnSourceVersions } from "../titles/work-versions"
+import { libraryOverview, listTitles, titlesByIds, withDisplayValues } from "./library-views"
+import { scheduleChapterListRefresh } from "../updates/chapter-cache"
+import { fetchCoverBlob } from "./covers"
+import { isPublicCoverUrl } from "../../core/cover-url"
+import { proxiedCoverUrl } from "./cover-crossorigin"
+import { resolveMetadata } from "../metadata"
+import { diag } from "../../diag-log"
+import { fetchChapterHtmlViaTab } from "../sources/tab-fetch"
+import { matchReadChapterId } from "../../core/chapter-number"
+import { matchReadChapterByUrl } from "../titles/reconcile-match"
+import { removeFromAniList } from "../anilist/handlers"
+import { contentScriptPage, fromContentScript, type HandlerMap } from "../../background/handler-types"
+import { isPlaceholderCoverUrl, placeholderBlobIds, placeholderCoverIds } from "./placeholder-covers"
+import { isStillSample } from "../../core/sample-rows"
+import { WORK_SOURCE_ID, isWorkId, workRowId, workRowUrl } from "../../work-identity"
+import { isChapterLink } from "../../chapter-link"
+import { relinkTitle, setStatus } from "../../core/repositories/titles"
 
 const COVER_BACKFILL_BATCH = 20
 

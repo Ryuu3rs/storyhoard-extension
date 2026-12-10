@@ -22,7 +22,7 @@ import {
 } from "./title-sources"
 import { keptSourceVersion, recordMirrorVersions } from "./work-versions"
 import { workKeyOf } from "../../work-identity"
-import { libraryHandlers } from "../../handlers/library"
+import { libraryHandlers } from "../library/handlers"
 import type { HandlerMap } from "../../background/handler-types"
 
 async function alreadyOnSite(manga: LibraryManga, sourceId: string): Promise<boolean> {

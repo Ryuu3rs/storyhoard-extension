@@ -46,7 +46,7 @@ vi.mock("../sources/sources", () => ({
 vi.mock("../sources/arch-sources", () => ({ isProfileSource: () => true }))
 vi.mock("../../settings", () => ({ getSettings: async () => settings }))
 vi.mock("../updates/chapter-cache", () => ({ scheduleChapterListRefresh: vi.fn() }))
-vi.mock("../../background/covers", () => ({ fetchCoverBlob: vi.fn() }))
+vi.mock("../library/covers", () => ({ fetchCoverBlob: vi.fn() }))
 
 const { captureChapter } = await import("./capture")
 

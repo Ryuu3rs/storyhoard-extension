@@ -53,8 +53,8 @@ vi.mock("../sources/sources", () => ({
     }
 }))
 
-vi.mock("../../background/covers", async importOriginal => ({
-    ...(await importOriginal<typeof import("../../background/covers")>()),
+vi.mock("../library/covers", async importOriginal => ({
+    ...(await importOriginal<typeof import("../library/covers")>()),
     fetchCoverBlob: vi.fn(async () => undefined)
 }))
 

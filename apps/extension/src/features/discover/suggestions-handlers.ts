@@ -4,7 +4,7 @@ import { anilistProvider } from "../metadata/anilist"
 import type { RecCandidate } from "../metadata/recommendations"
 import { ownsAnyName, scoreSuggestions, diversifyOrder, type CommunityRec, type Suggestion } from "./suggestions"
 import { communityConfigured, getCommunityProfile } from "../../community"
-import { effectiveReadingStatus, neverRead } from "../../reading-status"
+import { effectiveReadingStatus, neverRead } from "../library/reading-status"
 import { getSettings } from "../../settings"
 import type { HandlerMap } from "../../background/handler-types"
 

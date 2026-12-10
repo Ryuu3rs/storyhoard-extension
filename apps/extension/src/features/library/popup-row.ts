@@ -1,4 +1,4 @@
-import type { LibraryManga } from "./database"
+import type { LibraryManga } from "../../database"
 import { readChapterLabel } from "./reading-status"
 
 export function timeAgo(ts: number | undefined, now: number): string {

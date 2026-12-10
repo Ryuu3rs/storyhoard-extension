@@ -1,20 +1,20 @@
 import "fake-indexeddb/auto"
 import { fakeBrowser } from "wxt/testing"
 import { beforeEach, describe, expect, it, vi } from "vitest"
-import type { LibraryManga } from "../database"
-import type { SyncItem } from "../features/account-sync/account"
-import { storageReturnsCopies } from "../test-support/fake-storage"
+import type { LibraryManga } from "../../database"
+import type { SyncItem } from "../account-sync/account"
+import { storageReturnsCopies } from "../../test-support/fake-storage"
 
 vi.stubGlobal("browser", fakeBrowser)
 storageReturnsCopies()
 const fetchMock = vi.fn<typeof fetch>()
 vi.stubGlobal("fetch", fetchMock)
 
-const { _resetProtectedStoreForTests, getProtected, setProtected } = await import("../protected-store")
-const { db } = await import("../database")
-const { getTombstones, recordTombstone, toSyncItem } = await import("../features/account-sync/account")
-const { runAccountSync, resetSyncBaseline } = await import("../features/account-sync/account-handlers")
-const { libraryHandlers } = await import("./library")
+const { _resetProtectedStoreForTests, getProtected, setProtected } = await import("../../protected-store")
+const { db } = await import("../../database")
+const { getTombstones, recordTombstone, toSyncItem } = await import("../account-sync/account")
+const { runAccountSync, resetSyncBaseline } = await import("../account-sync/account-handlers")
+const { libraryHandlers } = await import("./handlers")
 
 const ctx = { sender: {} as never }
 const TOKEN = "weeb_test_token_1234567890"
@@ -294,7 +294,7 @@ describe("library removals racing a sync", () => {
         const server = { ...toSyncItem(manga({ id: "demo:manga:n", title: "New", rating: 2 })), clientUpdatedAt: 10 }
         account.set(server.clientId, { ...server, deleted: false })
         hooks.beforePull = async () => {}
-        const { addSyncedManga } = await import("../database")
+        const { addSyncedManga } = await import("../../database")
         const local = manga({ id: "demo:manga:n", title: "New", addedAt: 50, updatedAt: 50, notes: "mine" })
         await db.manga.put(local)
         // addSyncedManga is create-if-absent: the local copy survives a create racing it.

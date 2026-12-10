@@ -1,8 +1,8 @@
 import "fake-indexeddb/auto"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
-import { changeBus, forwardChangesToPages, type ChangeBatch, type ChangesMessage } from "../core/events"
-import { db, setMangaNote, type LibraryManga } from "../database"
-import { libraryHandlers } from "./library"
+import { changeBus, forwardChangesToPages, type ChangeBatch, type ChangesMessage } from "../../core/events"
+import { db, setMangaNote, type LibraryManga } from "../../database"
+import { libraryHandlers } from "./handlers"
 
 // The pilot writer for core/events: library:note reports its own change, which reaches open pages as a
 // forwarded batch naming the title.

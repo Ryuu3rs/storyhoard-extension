@@ -14,7 +14,7 @@ const { _resetProtectedStoreForTests, setProtected } = await import("../../prote
 const { db, saveProgress } = await import("../../database")
 const { toSyncItem } = await import("./account")
 const { runAccountSync } = await import("./account-handlers")
-const { libraryHandlers } = await import("../../handlers/library")
+const { libraryHandlers } = await import("../library/handlers")
 
 const ctx = { sender: {} as never }
 const TOKEN = "weeb_test_token_1234567890"

@@ -12,7 +12,7 @@ import {
     type VersionRecord
 } from "../../database"
 import { KeyedView, ViewSummary, rowKeys } from "../../core/views/keyed-view"
-import { titleRows } from "../../library-views"
+import { titleRows } from "../library/library-views"
 import { getCachedOfficialSites, isOfficialHost } from "./official-sources"
 import {
     appendNewSources,

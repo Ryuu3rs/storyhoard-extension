@@ -3,17 +3,17 @@ import type { ChapterRecord, MangaRecord, SourceLinkRecord } from "@amr/contract
 import { SourceRequestError } from "@amr/source-sdk"
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest"
 import { fakeBrowser } from "wxt/testing"
-import { storageReturnsCopies } from "../test-support/fake-storage"
-import { cacheCover, db, listBackups, updateManga } from "../database"
-import type { LibraryManga } from "../database"
-import { statusOf } from "../reading-status"
+import { storageReturnsCopies } from "../../test-support/fake-storage"
+import { cacheCover, db, listBackups, updateManga } from "../../database"
+import type { LibraryManga } from "../../database"
+import { statusOf } from "./reading-status"
 
 // Removing, merging or relinking a title parks its removal for the account, which reads the account profile.
 vi.stubGlobal("browser", fakeBrowser)
 storageReturnsCopies()
 
-vi.mock("../features/sources/sources", async () => {
-    const actual = await vi.importActual<typeof import("../features/sources/sources")>("../features/sources/sources")
+vi.mock("../sources/sources", async () => {
+    const actual = await vi.importActual<typeof import("../sources/sources")>("../sources/sources")
     return {
         ...actual,
         resolveChapterUrl: vi.fn(),
@@ -27,47 +27,47 @@ vi.mock("../features/sources/sources", async () => {
 
 // getSettings reads browser.storage, which isn't stubbed here - mock it so chapter:adjacent
 // (which reads settings.language for language-aware prev/next) doesn't touch the browser global.
-vi.mock("../settings", () => ({
+vi.mock("../../settings", () => ({
     getSettings: vi.fn().mockResolvedValue({ language: "en" })
 }))
 
-vi.mock("../background/covers", async importOriginal => ({
-    ...(await importOriginal<typeof import("../background/covers")>()),
+vi.mock("./covers", async importOriginal => ({
+    ...(await importOriginal<typeof import("./covers")>()),
     fetchCoverBlob: vi.fn()
 }))
 
-vi.mock("../features/metadata", () => ({
+vi.mock("../metadata", () => ({
     resolveMetadata: vi.fn()
 }))
 
-vi.mock("../features/discover/catalog-search", async importOriginal => ({
-    ...(await importOriginal<typeof import("../features/discover/catalog-search")>()),
+vi.mock("../discover/catalog-search", async importOriginal => ({
+    ...(await importOriginal<typeof import("../discover/catalog-search")>()),
     findWeebCover: vi.fn()
 }))
 
-vi.mock("../diag-log", () => ({
+vi.mock("../../diag-log", () => ({
     diag: { info: vi.fn(), warn: vi.fn(), error: vi.fn() }
 }))
 
-vi.mock("../features/updates/chapter-cache", () => ({
+vi.mock("../updates/chapter-cache", () => ({
     scheduleChapterListRefresh: vi.fn()
 }))
 
 // isBotBlocked (imported by the handler from ../background/capture) is
 // deliberately left unmocked - it's a pure function and these tests exercise
 // its real bot-block-detection logic against SourceRequestError instances.
-vi.mock("../features/sources/tab-fetch", () => ({
+vi.mock("../sources/tab-fetch", () => ({
     fetchChapterHtmlViaTab: vi.fn()
 }))
 
-const { recordChanges } = await import("../test-support/change-recorder")
+const { recordChanges } = await import("../../test-support/change-recorder")
 const changes = recordChanges()
 
-const { libraryHandlers, isFallbackCreated } = await import("./library")
-const { parseCatalogTitle } = await import("../features/discover/catalog-search")
-const { planToReadRequest } = await import("../features/discover/weeb-discover")
-const { entryNeedsSource, hasNoSite } = await import("../features/titles/find-source")
-const { registerFakeSites } = await import("../fake-sites")
+const { libraryHandlers, isFallbackCreated } = await import("./handlers")
+const { parseCatalogTitle } = await import("../discover/catalog-search")
+const { planToReadRequest } = await import("../discover/weeb-discover")
+const { entryNeedsSource, hasNoSite } = await import("../titles/find-source")
+const { registerFakeSites } = await import("../../fake-sites")
 
 // The sites these tests use stand in for adapters the extension no longer bundles.
 let unregisterFakeSites: () => void = () => {}
@@ -82,12 +82,12 @@ const {
     listChaptersBySource,
     findSource,
     resolveCoverFor
-} = await import("../features/sources/sources")
-const { fetchCoverBlob } = await import("../background/covers")
-const { resolveMetadata } = await import("../features/metadata")
-const { findWeebCover } = await import("../features/discover/catalog-search")
-const { scheduleChapterListRefresh } = await import("../features/updates/chapter-cache")
-const { fetchChapterHtmlViaTab } = await import("../features/sources/tab-fetch")
+} = await import("../sources/sources")
+const { fetchCoverBlob } = await import("./covers")
+const { resolveMetadata } = await import("../metadata")
+const { findWeebCover } = await import("../discover/catalog-search")
+const { scheduleChapterListRefresh } = await import("../updates/chapter-cache")
+const { fetchChapterHtmlViaTab } = await import("../sources/tab-fetch")
 
 const ctx = { sender: {} } as never
 
@@ -654,7 +654,7 @@ describe("library:relink", () => {
         } as never)
         vi.mocked(findSource).mockReturnValue({ manifest: { id: "webtoons" } } as never)
 
-        const { libraryHandlers } = await import("./library")
+        const { libraryHandlers } = await import("./handlers")
         const handler = libraryHandlers["library:relink"]!
         const result = (await handler(
             {
@@ -722,7 +722,7 @@ describe("library:relink", () => {
 
         const putSpy = vi.spyOn(db.chapters, "put").mockRejectedValueOnce(new Error("boom"))
 
-        const { libraryHandlers } = await import("./library")
+        const { libraryHandlers } = await import("./handlers")
         const handler = libraryHandlers["library:relink"]!
         await expect(
             handler({ type: "library:relink", mangaId: oldId, url: resolvedChapter.url } as never, ctx)
@@ -851,7 +851,7 @@ describe("chapter:adjacent", () => {
 
 describe("library:covers:backfill", () => {
     it("skips seed- ids and manga that already have a cached cover blob, never writes a data: coverUrl, and doesn't retry a failed id twice", async () => {
-        const { libraryHandlers } = await import("./library")
+        const { libraryHandlers } = await import("./handlers")
 
         const seedManga: LibraryManga = {
             ...manga,
@@ -915,7 +915,7 @@ describe("library:covers:backfill", () => {
     })
 
     it("resolves a fresh remote cover URL for a title with no cover, stores it as-is (never inlined), and caches the blob", async () => {
-        const { libraryHandlers } = await import("./library")
+        const { libraryHandlers } = await import("./handlers")
 
         const noCover: LibraryManga = {
             ...manga,
@@ -955,7 +955,7 @@ describe("library:covers:backfill", () => {
     })
 
     it("falls back to the metadata catalog cover when the source cannot resolve one (dead source)", async () => {
-        const { libraryHandlers } = await import("./library")
+        const { libraryHandlers } = await import("./handlers")
 
         const deadSource: LibraryManga = {
             ...manga,
@@ -986,7 +986,7 @@ describe("library:covers:backfill", () => {
     })
 
     it("backfills an official-source cover through the site's cover route and keeps the stored address", async () => {
-        const { libraryHandlers } = await import("./library")
+        const { libraryHandlers } = await import("./handlers")
         const official = "https://uploads.mangadex.org/covers/abc/def.jpg"
         const deadSource: LibraryManga = {
             ...manga,
@@ -1011,7 +1011,7 @@ describe("library:covers:backfill", () => {
     })
 
     it("never stores a cover URL that the cover fetch gate would refuse", async () => {
-        const { libraryHandlers } = await import("./library")
+        const { libraryHandlers } = await import("./handlers")
         const row: LibraryManga = {
             ...manga,
             id: "site:manga:lan",
@@ -1037,7 +1037,7 @@ describe("library:covers:backfill", () => {
         expect((await db.manga.get(row.id))?.coverUrl).toBeUndefined()
     })
     it("asks weeb.ltd last, with the title and AniList id, when the source and AniList have no cover", async () => {
-        const { libraryHandlers } = await import("./library")
+        const { libraryHandlers } = await import("./handlers")
 
         const noCoverAnywhere: LibraryManga = {
             ...manga,
@@ -1074,7 +1074,7 @@ describe("library:covers:backfill", () => {
     })
 
     it("replaces a placeholder image shared by different titles, and clears it when nothing better exists", async () => {
-        const { libraryHandlers } = await import("./library")
+        const { libraryHandlers } = await import("./handlers")
 
         const loader = "https://site.example/static/cover-art.png"
         const onSite = { sourceId: "site", sourceUrl: "https://site.example/manga/x" }
@@ -1111,7 +1111,7 @@ describe("library:covers:backfill", () => {
     })
 
     it("falls back to the metadata catalog cover even when the source scrape throws", async () => {
-        const { libraryHandlers } = await import("./library")
+        const { libraryHandlers } = await import("./handlers")
 
         const throwingSource: LibraryManga = {
             ...manga,
@@ -1140,7 +1140,7 @@ describe("library:covers:backfill", () => {
     })
 
     it("processes titles from two different sources in the same batch concurrently", async () => {
-        const { libraryHandlers } = await import("./library")
+        const { libraryHandlers } = await import("./handlers")
 
         const mangadexManga: LibraryManga = {
             ...manga,
@@ -1182,7 +1182,7 @@ describe("library:covers:backfill", () => {
 
 describe("library:covers:backfill targeted (mangaId)", () => {
     it("processes only the requested manga even when other backfill-eligible titles exist", async () => {
-        const { libraryHandlers } = await import("./library")
+        const { libraryHandlers } = await import("./handlers")
 
         const target: LibraryManga = {
             ...manga,
@@ -1218,7 +1218,7 @@ describe("library:covers:backfill targeted (mangaId)", () => {
     })
 
     it("does not clear coverBackfillAttempted for other ids even though it reports remaining: 0", async () => {
-        const { libraryHandlers } = await import("./library")
+        const { libraryHandlers } = await import("./handlers")
 
         const attemptedFirst: LibraryManga = {
             ...manga,
@@ -1277,7 +1277,7 @@ describe("library:covers:backfill targeted (mangaId)", () => {
     })
 
     it("falls back to resolveCoverFor and updates coverUrl when the stored cover is dead", async () => {
-        const { libraryHandlers } = await import("./library")
+        const { libraryHandlers } = await import("./handlers")
 
         const relinkedManga: LibraryManga = {
             ...manga,
@@ -1470,7 +1470,7 @@ describe("library:covers:backfill keeps real covers safe", () => {
 
 describe("library:dismiss", () => {
     it("rewrites sourceId to manual only when the current sourceId looks hostname-style", async () => {
-        const { libraryHandlers } = await import("./library")
+        const { libraryHandlers } = await import("./handlers")
         const handler = libraryHandlers["library:dismiss"]!
 
         const broken: LibraryManga = {
@@ -1501,7 +1501,7 @@ describe("library:dismiss", () => {
 
 describe("library:numbers", () => {
     it("clears latestChapterNumber when null but leaves an omitted lastReadChapterNumber untouched", async () => {
-        const { libraryHandlers } = await import("./library")
+        const { libraryHandlers } = await import("./handlers")
         const handler = libraryHandlers["library:numbers"]!
 
         const existing: LibraryManga = {
@@ -1529,7 +1529,7 @@ describe("library:numbers", () => {
     })
 
     it("advancing lastRead (mark caught up) refreshes lastReadAt, clears a paused override, and bumps updatedAt", async () => {
-        const { libraryHandlers } = await import("./library")
+        const { libraryHandlers } = await import("./handlers")
         const handler = libraryHandlers["library:numbers"]!
 
         const existing: LibraryManga = {
@@ -1562,7 +1562,7 @@ describe("library:numbers", () => {
     })
 
     it("editing only latestChapterNumber does NOT touch lastReadAt or a paused override", async () => {
-        const { libraryHandlers } = await import("./library")
+        const { libraryHandlers } = await import("./handlers")
         const handler = libraryHandlers["library:numbers"]!
 
         const existing: LibraryManga = {
@@ -1585,7 +1585,7 @@ describe("library:numbers", () => {
 
 describe("library:reading-prefs", () => {
     it("sets an explicit per-series noGapContinuous override", async () => {
-        const { libraryHandlers } = await import("./library")
+        const { libraryHandlers } = await import("./handlers")
         const handler = libraryHandlers["library:reading-prefs"]!
 
         const existing: LibraryManga = {
@@ -1602,7 +1602,7 @@ describe("library:reading-prefs", () => {
     })
 
     it("clears noGapContinuous back to undefined when set to null, leaving readingDirection untouched", async () => {
-        const { libraryHandlers } = await import("./library")
+        const { libraryHandlers } = await import("./handlers")
         const handler = libraryHandlers["library:reading-prefs"]!
 
         const existing: LibraryManga = {

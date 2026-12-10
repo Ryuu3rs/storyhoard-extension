@@ -2,7 +2,7 @@
     import type { LibraryManga } from "../../src/ui/row-types"
     import { sendRuntimeMessage } from "../../src/runtime"
     import { sources } from "../../src/ui/stores/sources.svelte"
-    import { runSettled } from "../../src/bulk"
+    import { runSettled } from "../../src/features/library/bulk"
     import { openExternal } from "../../src/open-external"
     import { untrack, onMount } from "svelte"
     import {
