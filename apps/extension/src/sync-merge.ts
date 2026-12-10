@@ -83,7 +83,7 @@ export function buildPatch(current: SyncItem, shadow: SyncValues, now: number): 
     return patch as unknown as SyncItem
 }
 
-const isNewerStamp = (mine: number | null | undefined, theirs: number | null | undefined): boolean =>
+export const isNewerStamp = (mine: number | null | undefined, theirs: number | null | undefined): boolean =>
     typeof mine === "number" && mine > (theirs ?? 0)
 
 // Notes from two copies of a title, written apart. Text one already holds is not repeated: a copy often carries

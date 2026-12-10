@@ -1,12 +1,11 @@
 import type { ChapterRecord, MangaRecord, SourceLinkRecord } from "@amr/contracts"
 import type { LibraryManga } from "../../database"
-import { joinNotes, latestRuleSide } from "../../sync-merge"
+import { isNewerStamp, joinNotes, latestRuleSide } from "../../sync-merge"
 import {
     CAPTURE_KEEPS,
     DISPLAY_OVERRIDES,
     LATEST_GROUP,
     READ_GROUP,
-    RESET_STAMPS,
     STATUS_GROUP,
     USER_FIELDS,
     type FieldGroup,
@@ -135,10 +134,10 @@ function mergePosition(
     primary: LibraryManga,
     other: LibraryManga,
     sameSource: boolean
-): void {
+): LibraryManga {
     if (group.name === "read") {
-        if (readUndoneByReset(other, primary)) return setGroup(row, group.fields, primary)
-        if (readUndoneByReset(primary, other)) return setGroup(row, group.fields, other)
+        if (readUndoneByReset(other, primary)) return takeWhole(row, group, primary)
+        if (readUndoneByReset(primary, other)) return takeWhole(row, group, other)
     }
     const key = group.fields[0]
     const mine = primary[key] as number | undefined
@@ -148,7 +147,10 @@ function mergePosition(
     if (sameSource && group.name === "latest") {
         const side = latestRuleSide(primary, other)
         if (side === "remote" || (side === undefined && !holdsPosition(group, primary))) winner = other
-        if ((primary.latestResetAt ?? 0) !== (other.latestResetAt ?? 0)) return setGroup(row, group.fields, winner)
+        const resetDecided =
+            isNewerStamp(primary.latestResetAt, other.latestResetAt) ||
+            isNewerStamp(other.latestResetAt, primary.latestResetAt)
+        if (resetDecided) return takeWhole(row, group, winner)
     } else if (sameSource && theirs !== undefined && (mine === undefined || theirs > mine)) winner = other
     else if (!holdsPosition(group, primary)) winner = other
     setGroup(row, members, winner)
@@ -156,6 +158,29 @@ function mergePosition(
         for (const field of members) if (row[field] === undefined) setValue(row, field, other[field])
     }
     setValue(row, group.clock, laterOf(primary[group.clock], other[group.clock]))
+    return winner
+}
+
+function takeWhole(row: Fields, group: PositionGroup, winner: LibraryManga): LibraryManga {
+    setGroup(row, group.fields, winner)
+    return winner
+}
+
+const RESET_OF = { read: "progressResetAt", latest: "latestResetAt" } as const
+
+// A group's reset stamp says when its own position was lowered, so it stays with that position. Within one source
+// the later stamp counts (it is the winner's under sync's rule); across sources it comes from the copy whose
+// position is kept, never from a site whose numbers were left behind.
+function mergeReset(
+    row: Fields,
+    group: PositionGroup,
+    primary: LibraryManga,
+    other: LibraryManga,
+    winner: LibraryManga,
+    sameSource: boolean
+): void {
+    const stamp = RESET_OF[group.name]
+    setValue(row, stamp, sameSource ? laterOf(primary[stamp], other[stamp]) : winner[stamp])
 }
 
 // The status comes whole from the copy that changed it last, as in sync: a later clear beats an older status.
@@ -187,11 +212,12 @@ export function mergeTitleRows(
     const row: Fields = { ...primary }
     for (const field of USER_FIELDS) if (row[field] === undefined) setValue(row, field, other[field])
 
-    mergePosition(row, READ_GROUP, primary, other, sameSource)
-    mergePosition(row, LATEST_GROUP, primary, other, sameSource)
+    for (const group of [READ_GROUP, LATEST_GROUP]) {
+        const winner = mergePosition(row, group, primary, other, sameSource)
+        mergeReset(row, group, primary, other, winner, sameSource)
+    }
     mergeStatus(row, primary, other)
     setGroup(row, DISPLAY_OVERRIDES.fields, holdsGroup(DISPLAY_OVERRIDES, primary) ? primary : other)
-    for (const stamp of RESET_STAMPS) setValue(row, stamp, laterOf(primary[stamp], other[stamp]))
 
     const categories = [...new Set([...(primary.categories ?? []), ...(other.categories ?? [])])]
     setValue(row, "categories", categories.length > 0 ? categories : undefined)
@@ -267,14 +293,14 @@ export type RelinkSite = {
 }
 
 // The fields a relink to another site carries over: everything the reader owns or set, the read position
-// (its chapter link and id belong to the old site, whose chapters the relink deletes, and stay behind), the
-// status with its stamp, the reset stamps and the account's display overrides. The latest chapter and the
-// row's own bookkeeping belong to the old site.
+// (its chapter link and id belong to the old site, whose chapters the relink deletes, and stay behind) with its
+// reset stamp, the status with its stamp and the account's display overrides. The latest chapter with its reset
+// stamp and the row's own bookkeeping belong to the old site.
 const RELINK_KEEPS: readonly TitleField[] = [
     ...USER_FIELDS,
     ...READ_GROUP.fields.filter(field => field !== "lastReadChapterUrl" && field !== "lastReadChapterId"),
     ...STATUS_GROUP.fields,
-    ...RESET_STAMPS,
+    "progressResetAt",
     ...DISPLAY_OVERRIDES.fields
 ]
 
@@ -330,8 +356,10 @@ function lastRead(atNewId: LibraryManga, moving: LibraryManga): LibraryManga {
 // merges as usual.
 export function mergeRelinkedTitle(moving: LibraryManga, atNewId: LibraryManga): LibraryManga {
     const row: Fields = { ...mergeTitleRows(moving, atNewId, { sameSource: false }) }
-    setGroup(row, READ_GROUP.fields, lastRead(atNewId, moving))
-    mergePosition(row, LATEST_GROUP, atNewId, moving, false)
+    const read = takeWhole(row, READ_GROUP, lastRead(atNewId, moving))
+    mergeReset(row, READ_GROUP, atNewId, moving, read, false)
+    const latest = mergePosition(row, LATEST_GROUP, atNewId, moving, false)
+    mergeReset(row, LATEST_GROUP, atNewId, moving, latest, false)
     return row as LibraryManga
 }
 

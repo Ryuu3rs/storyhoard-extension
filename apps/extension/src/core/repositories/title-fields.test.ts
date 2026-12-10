@@ -32,10 +32,10 @@ const { _resetProtectedStoreForTests } = await import("../../protected-store")
 const database = await import("../../database")
 const { db } = database
 const { toSyncItem } = await import("../../account")
-const { buildPatch, mergePulled } = await import("../../sync-merge")
+const { buildPatch, latestRuleSide, mergePulled } = await import("../../sync-merge")
 const { applyRemoteItem } = await import("../../handlers/account")
 const { libraryHandlers } = await import("../../handlers/library")
-const { captureTitle, mergeTitleRows } = await import("./titles")
+const { captureTitle, mergeRelinkedTitle, mergeTitleRows } = await import("./titles")
 const { resolveChapterUrl, findSource, listChaptersForSource } = await import("../../sources")
 
 type Row = Partial<LibraryManga>
@@ -179,8 +179,12 @@ const same = (a: unknown, b: unknown) => JSON.stringify(a ?? null) === JSON.stri
 const show = (row: Row, fields: readonly TitleField[]) =>
     JSON.stringify(Object.fromEntries(fields.map(f => [f, row[f] ?? null])))
 
+const RESET_OF: Partial<Record<string, TitleField>> = { read: "progressResetAt", latest: "latestResetAt" }
+
 // Problems with how `result` was put together from `sides` (the rows, and any new values, it could take from).
-function groupProblems(result: Row, sides: Row[]): string[] {
+// A group's reset stamp travels with it: within one source the later stamp (or a newer one) counts, across
+// sources it must be the stamp of the copy whose positions were kept.
+function groupProblems(result: Row, sides: Row[], { sameSource = true }: { sameSource?: boolean } = {}): string[] {
     const problems: string[] = []
     for (const group of FIELD_GROUPS) {
         const clock = group.clock
@@ -204,14 +208,18 @@ function groupProblems(result: Row, sides: Row[]): string[] {
                     .join(" | ")}`
             )
         }
-    }
-    for (const stamp of RESET_STAMPS) {
-        const stamps = sides.map(side => side[stamp]).filter((v): v is number => typeof v === "number")
-        if (stamps.length === 0) continue
-        const later = Math.max(...stamps)
+        const stamp = RESET_OF[group.name]
+        if (!stamp) continue
         const got = result[stamp]
-        if (typeof got !== "number" || got < later)
-            problems.push(`${stamp}: got ${got ?? null}, want ${later} or later`)
+        if (sameSource) {
+            const stamps = sides.map(side => side[stamp]).filter((v): v is number => typeof v === "number")
+            if (stamps.length === 0) continue
+            const later = Math.max(...stamps)
+            if (typeof got !== "number" || got < later)
+                problems.push(`${stamp}: got ${got ?? null}, want ${later} or later`)
+        } else if (!(whole.length > 0 ? whole : tied).some(side => same(got, side[stamp]))) {
+            problems.push(`${stamp}: got ${got ?? null}, want the stamp of the copy whose ${group.name} was kept`)
+        }
     }
     return problems
 }
@@ -222,9 +230,10 @@ function dropProblems(result: Row, sides: Row[], fields: readonly TitleField[]):
         .map(field => `${field} dropped`)
 }
 
-function mergeProblems(result: Row | undefined, sides: Row[]): string[] {
+function mergeProblems(result: Row | undefined, sides: Row[], options: { sameSource?: boolean } = {}): string[] {
     if (!result) return ["row missing"]
-    const problems = [...groupProblems(result, sides), ...dropProblems(result, sides, MERGE_KEEPS)]
+    const keeps = MERGE_KEEPS.filter(field => !(RESET_STAMPS as readonly string[]).includes(field))
+    const problems = [...groupProblems(result, sides, options), ...dropProblems(result, sides, keeps)]
     const added = Math.min(...sides.map(side => side.addedAt ?? Infinity))
     if (result.addedAt !== added) problems.push(`addedAt: got ${result.addedAt}, want ${added}`)
     return problems
@@ -383,7 +392,9 @@ describe("merging duplicates (mergeMangaRecords)", () => {
             const loser = sparseLoser ? sparse(loserRow) : loserRow
             await db.manga.bulkPut([primary, loser])
             await database.mergeMangaRecords(pid, [lid])
-            expectNone(mergeProblems(await db.manga.get(pid), [primary, loser]))
+            expectNone(
+                mergeProblems(await db.manga.get(pid), [primary, loser], { sameSource: lid.startsWith("demo:") })
+            )
         })
     }
 })
@@ -534,17 +545,23 @@ describe("relinking a title to another site (library:relink)", () => {
         )
         const after = await db.manga.get(NEW)
         // The read number carries over without the old site's chapter link and id, whose chapters the relink
-        // deletes. The old site's latest chapter stays behind too, until the new site's list arrives.
+        // deletes. The old site's latest chapter stays behind too, with its reset stamp, until the new site's
+        // list arrives.
         const input = without(
             before,
             "lastReadChapterUrl",
             "lastReadChapterId",
             "latestChapterNumber",
             "latestChapterId",
-            "latestChapterAt"
+            "latestChapterAt",
+            "latestResetAt"
         )
+        const keeps = MERGE_KEEPS.filter(field => field !== "latestResetAt")
         expect(after).toBeDefined()
-        expectNone([...dropProblems(after!, [before], MERGE_KEEPS), ...groupProblems(after!, [before, input])])
+        expectNone([
+            ...dropProblems(after!, [before], keeps),
+            ...groupProblems(after!, [before, input], { sameSource: false })
+        ])
     })
 })
 
@@ -1775,5 +1792,239 @@ describe("the latest group in a merge follows sync's rule (applyLatestRule)", ()
         expect(mergeTitleRows(older, lowered, { sameSource: true }).latestChapterNumber).toBe(40)
         const sameStamp = plain(OTHER, { latestChapterNumber: 50, latestResetAt: 2000, updatedAt: 500 })
         expect(mergeTitleRows(lowered, sameStamp, { sameSource: true }).latestChapterNumber).toBe(50)
+    })
+})
+
+type Latest = { latestChapterNumber?: number | null; latestResetAt?: number | null }
+
+// Which side sync's latest rule picks, read off mergePulled: once with the local value as the shadow and once
+// with the remote as the shadow. Where the rule acts both runs agree; where it is neutral they differ.
+function ruleSideViaPull(local: Latest, remote: Latest): "local" | "remote" | undefined {
+    const side = (shadow: Latest) => {
+        const { changes, kept } = mergePulled(local as never, shadow as never, remote as never, 0)
+        if ("latestChapterNumber" in changes) return "remote"
+        return kept.includes("latestChapterNumber") ? "local" : undefined
+    }
+    const a = side(local)
+    const b = side(remote)
+    return a === b ? a : undefined
+}
+
+const laterOf = (a: number | undefined, b: number | undefined) =>
+    a === undefined ? b : b === undefined ? a : Math.max(a, b)
+
+describe("the merge's latest rule is sync's own", () => {
+    it("latestRuleSide agrees with sync on every pair of numbers and stamps, including null, NaN and Infinity", () => {
+        const numbers = [undefined, null, 0, 5, 10, Number.NaN, Number.POSITIVE_INFINITY]
+        const stamps = [undefined, null, 0, 100, 200, Number.NaN, Number.POSITIVE_INFINITY, -5]
+        const values = (n: number | null | undefined, s: number | null | undefined): Latest => ({
+            ...(n !== undefined ? { latestChapterNumber: n } : {}),
+            ...(s !== undefined ? { latestResetAt: s } : {})
+        })
+        const mismatches: string[] = []
+        let cases = 0
+        for (const ln of numbers)
+            for (const ls of stamps)
+                for (const rn of numbers)
+                    for (const rs of stamps) {
+                        cases++
+                        const ours = latestRuleSide(values(ln, ls), values(rn, rs))
+                        const theirs = ruleSideViaPull(values(ln, ls), values(rn, rs))
+                        if (ours !== theirs) mismatches.push(`${ln}/${ls} vs ${rn}/${rs}: ${ours} != ${theirs}`)
+                    }
+        expect(cases).toBe(3136)
+        expect(mismatches.slice(0, 10)).toEqual([])
+    })
+
+    it("takes the arguments as local then remote", () => {
+        expect(latestRuleSide({ latestChapterNumber: 50 }, { latestChapterNumber: 10, latestResetAt: 9 })).toBe(
+            "remote"
+        )
+        expect(latestRuleSide({ latestChapterNumber: 10, latestResetAt: 9 }, { latestChapterNumber: 50 })).toBe("local")
+        expect(latestRuleSide({ latestChapterNumber: 10 }, { latestChapterNumber: 10 })).toBeUndefined()
+    })
+
+    it("within one source keeps the latest group whole and gives sync's answer, on every pair of groups", () => {
+        type Group = Row
+        const groups = (tag: string): Group[] => {
+            const out: Group[] = []
+            for (const n of [undefined, 10, 20])
+                for (const hasId of [false, true])
+                    for (const c of [undefined, 100, 300])
+                        for (const s of [undefined, 50, 200])
+                            out.push({
+                                ...(n !== undefined ? { latestChapterNumber: n } : {}),
+                                ...(hasId ? { latestChapterId: `${tag}:${n ?? "x"}` } : {}),
+                                ...(c !== undefined ? { latestChapterAt: c } : {}),
+                                ...(s !== undefined ? { latestResetAt: s } : {})
+                            })
+            return out
+        }
+        const problems: string[] = []
+        let cases = 0
+        for (const pg of groups("p"))
+            for (const og of groups("o")) {
+                cases++
+                const primary = plain("p", pg)
+                const other = plain("o", og)
+                const merged = mergeTitleRows(primary, other, { sameSource: true })
+                const side = latestRuleSide(primary, other)
+                const holds = (g: Group) => g.latestChapterNumber !== undefined || g.latestChapterId !== undefined
+                const winner = side === "remote" ? og : side === "local" ? pg : holds(pg) ? pg : og
+                const label = JSON.stringify([pg, og])
+                if (merged.latestChapterNumber !== winner.latestChapterNumber) problems.push(`number ${label}`)
+                const stampsDiffer = (pg.latestResetAt ?? 0) !== (og.latestResetAt ?? 0)
+                const tie = winner === pg && pg.latestChapterNumber !== undefined && !stampsDiffer
+                const expectedId =
+                    tie && pg.latestChapterNumber === og.latestChapterNumber
+                        ? (pg.latestChapterId ?? og.latestChapterId)
+                        : winner.latestChapterId
+                if (merged.latestChapterId !== expectedId) problems.push(`id ${label}`)
+                const expectedClock = stampsDiffer
+                    ? winner.latestChapterAt
+                    : laterOf(pg.latestChapterAt, og.latestChapterAt)
+                if (merged.latestChapterAt !== expectedClock) problems.push(`clock ${label}`)
+                if (merged.latestResetAt !== laterOf(pg.latestResetAt, og.latestResetAt))
+                    problems.push(`stamp ${label}`)
+            }
+        expect(cases).toBe(54 * 54)
+        expect(problems.slice(0, 10)).toEqual([])
+    })
+
+    it("a same-source merge pushed to the account settles (nothing to push on the next sync)", () => {
+        // The account holds the primary's row and applies sync's latest rule to the patch; a patch without a
+        // stamp counts as carrying the account's own.
+        const loops: string[] = []
+        const sides = [undefined, 10, 20].flatMap(n => [undefined, 50, 200].map(s => [n, s] as const))
+        for (const [pn, ps] of sides)
+            for (const [on, os] of sides) {
+                const primary = plain("p", {
+                    ...(pn !== undefined ? { latestChapterNumber: pn } : {}),
+                    ...(ps !== undefined ? { latestResetAt: ps } : {})
+                })
+                const other = plain("o", {
+                    ...(on !== undefined ? { latestChapterNumber: on } : {}),
+                    ...(os !== undefined ? { latestResetAt: os } : {})
+                })
+                const merged = mergeTitleRows(primary, other, { sameSource: true })
+                const account = toSyncItem(primary)
+                const patch = buildPatch(toSyncItem(merged), account, 10_000)
+                let server = { ...account }
+                if (patch && "latestChapterNumber" in patch) {
+                    const incoming = {
+                        latestChapterNumber: patch.latestChapterNumber,
+                        latestResetAt: patch.latestResetAt ?? account.latestResetAt
+                    }
+                    if (latestRuleSide(account, incoming) === "remote") {
+                        server = {
+                            ...server,
+                            latestChapterNumber: incoming.latestChapterNumber ?? null,
+                            latestResetAt: Math.max(account.latestResetAt ?? 0, incoming.latestResetAt ?? 0)
+                        }
+                    }
+                }
+                const next = buildPatch(toSyncItem(merged), server, 20_000)
+                if (next && "latestChapterNumber" in next) loops.push(JSON.stringify([pn, ps, on, os]))
+            }
+        expect(loops).toEqual([])
+    })
+
+    it("only a stamp the rule counts takes the group whole: corrupt stamps leave the tie fill and later clock", () => {
+        for (const [a, b] of [
+            [Number.NaN, Number.NaN],
+            [-5, undefined],
+            [300, 300],
+            [0, undefined],
+            [null, undefined]
+        ] as const) {
+            const primary = plain("p", { latestChapterNumber: 10, latestChapterAt: 100, latestResetAt: a as never })
+            const other = plain("o", {
+                latestChapterNumber: 10,
+                latestChapterId: "o:10",
+                latestChapterAt: 200,
+                latestResetAt: b as never
+            })
+            expect(latestRuleSide(primary, other)).toBeUndefined()
+            const merged = mergeTitleRows(primary, other, { sameSource: true })
+            expect([a, b, merged.latestChapterId, merged.latestChapterAt]).toEqual([a, b, "o:10", 200])
+        }
+    })
+})
+
+describe("a reset stamp stays with the position it lowered", () => {
+    const siteA = (id: string, extra: Row = {}) => plain(id, { sourceId: "site-a", ...extra })
+    const siteB = (id: string, extra: Row = {}) => plain(id, { sourceId: "site-b", ...extra })
+
+    it("a cross-source merge keeps the primary's latest without the other site's newer latest reset", () => {
+        const primary = siteA("p", { latestChapterNumber: 50, latestChapterId: "a:50" })
+        // Site B lowered its own latest on purpose at 9000: its numbering, its list.
+        const other = siteB("o", { latestChapterNumber: 5, latestChapterId: "b:5", latestResetAt: 9_000 })
+        const merged = mergeTitleRows(primary, other, { sameSource: false })
+        expect([merged.latestChapterNumber, merged.latestResetAt]).toEqual([50, undefined])
+    })
+
+    it("after that merge, a later same-source copy with a newer chapter is not held back by site B's stamp", () => {
+        const primary = siteA("p", { latestChapterNumber: 50, latestChapterId: "a:50" })
+        const other = siteB("o", { latestChapterNumber: 5, latestResetAt: 9_000 })
+        const merged = mergeTitleRows(primary, other, { sameSource: false })
+        const later = siteA("l", { latestChapterNumber: 60, latestChapterId: "a:60", latestChapterAt: 10_000 })
+        expect(mergeTitleRows(merged, later, { sameSource: true }).latestChapterNumber).toBe(60)
+    })
+
+    it("a merged duplicate takes the account's newer chapter on the next sync and does not lower it on a push", async () => {
+        await db.manga.bulkPut([
+            siteA("p", { latestChapterNumber: 50, latestChapterId: "a:50" }),
+            siteB("o", { latestChapterNumber: 5, latestResetAt: 9_000 })
+        ])
+        const merged = await database.mergeMangaRecords("p", ["o"])
+        // The account held the primary as it was; another device's update check has since raised it to 51.
+        const shadow = toSyncItem(siteA("p", { latestChapterNumber: 50 }))
+        const remote = { ...shadow, latestChapterNumber: 51, clientUpdatedAt: 20_000 }
+        const pull = mergePulled(toSyncItem(merged), shadow, remote, merged.updatedAt)
+        expect(pull.changes.latestChapterNumber).toBe(51)
+        const patch = buildPatch(toSyncItem(merged), remote, 30_000)
+        expect(patch?.latestResetAt).toBeUndefined()
+    })
+
+    it("a merged duplicate pushed against the account's 51 sends no reset stamp", async () => {
+        await db.manga.bulkPut([
+            siteA("p", { latestChapterNumber: 50, latestChapterId: "a:50" }),
+            siteB("o", { latestChapterNumber: 5, latestResetAt: 9_000 })
+        ])
+        const merged = await database.mergeMangaRecords("p", ["o"])
+        const accountNow = { ...toSyncItem(siteA("p", { latestChapterNumber: 51 })), clientUpdatedAt: 20_000 }
+        const patch = buildPatch(toSyncItem(merged), accountNow, 30_000)
+        expect([patch?.latestChapterNumber, patch?.latestResetAt]).toEqual([50, undefined])
+    })
+
+    it("a relink merge keeps the new id's latest without the old site's newer latest reset", () => {
+        const moving = siteA("old", { latestResetAt: 9_000, lastReadChapterNumber: 3, lastReadAt: 100 })
+        const atNewId = siteB("new", { latestChapterNumber: 30, latestChapterId: "b:30" })
+        const merged = mergeRelinkedTitle(moving, atNewId)
+        expect([merged.latestChapterNumber, merged.latestChapterId, merged.latestResetAt]).toEqual([
+            30,
+            "b:30",
+            undefined
+        ])
+    })
+
+    it("across sources the read reset comes from the copy whose read position is kept", () => {
+        // Site B's read was put back at 5000; site A's read of 50 came later, so site A's position stays.
+        const primary = siteA("p", { lastReadChapterNumber: 50, lastReadAt: 6_000 })
+        const other = siteB("o", { lastReadChapterNumber: 5, lastReadAt: 5_000, progressResetAt: 5_000 })
+        const kept = mergeTitleRows(primary, other, { sameSource: false })
+        expect([kept.lastReadChapterNumber, kept.progressResetAt]).toEqual([50, undefined])
+        // A read made before the other copy's reset is undone by it: that copy's position and stamp come whole.
+        const undone = mergeTitleRows(siteA("p", { lastReadChapterNumber: 50, lastReadAt: 4_000 }), other, {
+            sameSource: false
+        })
+        expect([undone.lastReadChapterNumber, undone.progressResetAt]).toEqual([5, 5_000])
+    })
+
+    it("within one source the later read reset is kept with the further read", () => {
+        const primary = plain("p", { lastReadChapterNumber: 50, lastReadAt: 6_000 })
+        const other = plain("o", { lastReadChapterNumber: 5, lastReadAt: 5_000, progressResetAt: 5_000 })
+        const merged = mergeTitleRows(primary, other, { sameSource: true })
+        expect([merged.lastReadChapterNumber, merged.progressResetAt]).toEqual([50, 5_000])
     })
 })
