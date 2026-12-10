@@ -294,7 +294,7 @@ describe("library removals racing a sync", () => {
         const server = { ...toSyncItem(manga({ id: "demo:manga:n", title: "New", rating: 2 })), clientUpdatedAt: 10 }
         account.set(server.clientId, { ...server, deleted: false })
         hooks.beforePull = async () => {}
-        const { addSyncedManga } = await import("../../database")
+        const { addSyncedManga } = await import("../../core/repositories/shadows")
         const local = manga({ id: "demo:manga:n", title: "New", addedAt: 50, updatedAt: 50, notes: "mine" })
         await db.manga.put(local)
         // addSyncedManga is create-if-absent: the local copy survives a create racing it.

@@ -1,23 +1,25 @@
 import { normalizeTitle } from "@amr/normalize"
 import {
-    addSyncedManga,
-    applySyncAnswer,
     clampTimestamp,
-    clearSyncShadows,
     createBackup,
     db,
-    forgetSyncShadow,
     healFutureUpdatedAt,
     isHttpUrl,
-    mergeSyncedManga,
-    patchSyncedManga,
     promoteDetectedManga,
     removeSyncedMangaUnlessNewer,
     sanitizeMangaRow,
-    saveSyncShadow,
-    type LibraryManga,
-    type SyncShadow
+    type LibraryManga
 } from "../../database"
+import {
+    addSyncedManga,
+    applySyncAnswer,
+    clearSyncShadows,
+    forgetSyncShadow,
+    mergeSyncedManga,
+    patchSyncedManga,
+    saveSyncShadow,
+    type SyncShadow
+} from "../../core/repositories/shadows"
 import { recordAnalyticsEvent } from "../../core/repositories/analytics"
 import { libraryMangaSchema } from "../../core/validate"
 import { isPublicCoverUrl } from "../../core/cover-url"

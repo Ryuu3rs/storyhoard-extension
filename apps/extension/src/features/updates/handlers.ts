@@ -8,10 +8,10 @@ import {
     clampIdSizedChapterNumbers,
     db,
     repairMangahubChapters,
-    restoreSourceLink,
     updateManga,
     type LibraryManga
 } from "../../database"
+import { restoreSourceLink } from "../../core/repositories/shadows"
 import { cacheCover } from "../../core/repositories/covers"
 import {
     chaptersForLanguage,

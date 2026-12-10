@@ -13,7 +13,6 @@ import {
     applyCleanupGroup,
     clearLibrary,
     createBackup,
-    forgetSyncShadows,
     humanizeSlug,
     isHttpUrl,
     linkMangaToUrl,
@@ -28,6 +27,7 @@ import {
     updateManga,
     type LibraryManga
 } from "../../database"
+import { forgetSyncShadows } from "../../core/repositories/shadows"
 import { clearHistory } from "../../core/repositories/history"
 import { cacheCover, dropCachedCover, dropPlaceholderCover } from "../../core/repositories/covers"
 import { getActivityCalendar, getLocalStats } from "../stats/stats"

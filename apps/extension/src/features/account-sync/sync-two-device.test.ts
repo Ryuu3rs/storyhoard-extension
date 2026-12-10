@@ -2,7 +2,8 @@ import "fake-indexeddb/auto"
 import { fakeBrowser } from "wxt/testing"
 import { storageReturnsCopies } from "../../test-support/fake-storage"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
-import type { LibraryManga, SyncShadow } from "../../database"
+import type { LibraryManga } from "../../database"
+import type { SyncShadow } from "../../core/repositories/shadows"
 import type { PushResult, SyncItem } from "./account"
 
 // Two devices against one in-memory account, run in seeded shuffled orders and checked against the sync

@@ -4,10 +4,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest"
 import { changeBus, mergeChanges, type ChangeBatch, type ChangeEvent } from "../core/events"
 import { changedFields } from "../core/repositories/row-changes"
 import {
-    addSyncedManga,
     applyCleanupGroup,
-    applySyncAnswer,
-    applySyncedManga,
     applyUpdateCheckResult,
     clampIdSizedChapterNumbers,
     clearLibrary,
@@ -21,9 +18,7 @@ import {
     linkMangaToUrl,
     mergeImportedManga,
     mergeMangaRecords,
-    mergeSyncedManga,
     moveMangaToNewAddress,
-    patchSyncedManga,
     promoteDetectedManga,
     rekeyManga,
     removeManga,
@@ -39,6 +34,13 @@ import {
     updateManga,
     type LibraryManga
 } from "../database"
+import {
+    addSyncedManga,
+    applySyncAnswer,
+    applySyncedManga,
+    mergeSyncedManga,
+    patchSyncedManga
+} from "../core/repositories/shadows"
 import { replaceArchProfileRecipe } from "../core/repositories/sources"
 import { saveProgress } from "../core/repositories/progress"
 import { dropPlaceholderCover } from "../core/repositories/covers"
