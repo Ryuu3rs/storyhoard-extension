@@ -1042,12 +1042,13 @@ describe("relinking to another site, onto a copy or not (library:relink)", () =>
         sortKey: n
     })
 
-    it("the old site's read number and id do not beat the new site's own position", async () => {
+    it("an older read on the old site does not beat the new site's later one", async () => {
         await db.manga.put(
             plain(OLD, {
                 lastReadChapterNumber: 120,
                 lastReadChapterId: `${OLD}:chapter:120`,
-                lastReadChapterUrl: `${HOST}/series/${SLUG}/chapter-120`
+                lastReadChapterUrl: `${HOST}/series/${SLUG}/chapter-120`,
+                lastReadAt: 1000
             })
         )
         await db.chapters.put(chapter(OLD, "demo", 120))
@@ -1057,7 +1058,8 @@ describe("relinking to another site, onto a copy or not (library:relink)", () =>
                 sourceId: "other",
                 lastReadChapterNumber: 15,
                 lastReadChapterId: fifteen.id,
-                lastReadChapterUrl: fifteen.url
+                lastReadChapterUrl: fifteen.url,
+                lastReadAt: 3000
             })
         )
         await db.chapters.put(fifteen)
@@ -1069,6 +1071,36 @@ describe("relinking to another site, onto a copy or not (library:relink)", () =>
             url: after.lastReadChapterUrl ?? null,
             idRowExists: idRow !== undefined
         }).toEqual({ number: 15, id: fifteen.id, url: fifteen.url, idRowExists: true })
+    })
+
+    it("a further, later read on the old site is not lost to a stale read on the new site", async () => {
+        await db.manga.put(
+            plain(OLD, {
+                lastReadChapterNumber: 50,
+                lastReadChapterId: `${OLD}:chapter:50`,
+                lastReadChapterUrl: `${HOST}/series/${SLUG}/chapter-50`,
+                lastReadAt: 5000
+            })
+        )
+        const two = newSiteChapter(2)
+        await db.manga.put(
+            plain(NEW, {
+                sourceId: "other",
+                lastReadChapterNumber: 2,
+                lastReadChapterId: two.id,
+                lastReadChapterUrl: two.url,
+                lastReadAt: 100
+            })
+        )
+        await db.chapters.put(two)
+        const after = await relinkTo(newSiteChapter(51))
+        // The whole read group comes from the old site's copy, with its own time; its link and id stayed behind.
+        expect({
+            number: after.lastReadChapterNumber,
+            at: after.lastReadAt,
+            id: after.lastReadChapterId ?? null,
+            url: after.lastReadChapterUrl ?? null
+        }).toEqual({ number: 50, at: 5000, id: null, url: null })
     })
 
     it("with no copy at the new id, the read chapter id whose row the relink deletes stays behind", async () => {

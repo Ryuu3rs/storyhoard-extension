@@ -311,11 +311,24 @@ export function foldFurtherRead(pending: LibraryManga, copy: LibraryManga): void
     }
 }
 
-// A title relinked to another site lands on a copy already at its new id. That copy's chapter positions are in
-// the new site's numbering, with chapter rows that stay, so it owns them; everything else merges as usual.
+// Which of two copies' read positions is the reader's last: a copy's read from before the other's later reset
+// stays out; otherwise the later read wins, the further one on a tie, and the copy at the new id on a full tie.
+function lastRead(atNewId: LibraryManga, moving: LibraryManga): LibraryManga {
+    if (!holdsPosition(READ_GROUP, moving) || undoneByReset(READ_GROUP, moving, atNewId)) return atNewId
+    if (!holdsPosition(READ_GROUP, atNewId) || undoneByReset(READ_GROUP, atNewId, moving)) return moving
+    const mine = atNewId.lastReadAt ?? -Infinity
+    const theirs = moving.lastReadAt ?? -Infinity
+    if (mine !== theirs) return theirs > mine ? moving : atNewId
+    return (moving.lastReadChapterNumber ?? -Infinity) > (atNewId.lastReadChapterNumber ?? -Infinity) ? moving : atNewId
+}
+
+// A title relinked to another site lands on a copy already at its new id. The read position is the one read last,
+// whole with its own time (the moving copy's chapter link and id stayed behind with the old site). The latest
+// chapter is in the new site's numbering, with chapter rows that stay, so the copy there owns it; everything else
+// merges as usual.
 export function mergeRelinkedTitle(moving: LibraryManga, atNewId: LibraryManga): LibraryManga {
     const row: Fields = { ...mergeTitleRows(moving, atNewId, { sameSource: false }) }
-    mergePosition(row, READ_GROUP, atNewId, moving, false)
+    setGroup(row, READ_GROUP.fields, lastRead(atNewId, moving))
     mergePosition(row, LATEST_GROUP, atNewId, moving, false)
     return row as LibraryManga
 }
