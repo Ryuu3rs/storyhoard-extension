@@ -173,7 +173,7 @@ describe("writes report change events", () => {
     })
 
     it("finds the writes it checks", () => {
-        const writers = ["database.ts", "core/repositories/progress.ts"]
+        const writers = ["database.ts", "core/repositories/progress.ts", "core/repositories/library.ts"]
             .flatMap(file => chunks(readFileSync(join(SRC, file), "utf8")))
             .filter(chunk => WRITE.test(chunk.body))
         expect(writers.map(chunk => chunk.name)).toEqual(

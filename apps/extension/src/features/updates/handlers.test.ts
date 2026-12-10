@@ -3,7 +3,8 @@ import type { ChapterRecord, MangaRecord, SourceLinkRecord } from "@amr/contract
 import { SourceChallengeError, SourceError, SourceRequestError } from "@amr/source-sdk"
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest"
 import { registerFakeSites } from "../../fake-sites"
-import { db, guardMangaOnCreate, guardMangaOnUpdate, switchMangaSource } from "../../database"
+import { db, guardMangaOnCreate, guardMangaOnUpdate } from "../../database"
+import { switchMangaSource } from "../../core/repositories/library"
 import type { LibraryManga } from "../../database"
 import { _resetProtectedStoreForTests, getProtected } from "../../core/protected-store"
 import { recordChanges } from "../../test-support/change-recorder"
@@ -3828,7 +3829,7 @@ describe("statusWithSiteOffTitles", () => {
         const fullReads = () => [vi.spyOn(db.manga, "toArray"), vi.spyOn(db.sourceLinks, "toArray")]
 
         it("reads only the title a change names, never the whole library again", async () => {
-            const { updateManga } = await import("../../database")
+            const { updateManga } = await import("../../core/repositories/library")
             await seedLibrary()
             expect(await offIds()).toEqual(["m-gone", "m-off", "m-off-2"])
 
@@ -3842,7 +3843,7 @@ describe("statusWithSiteOffTitles", () => {
         })
 
         it("reports nothing and works nothing out again for a write that changes nothing", async () => {
-            const { updateManga } = await import("../../database")
+            const { updateManga } = await import("../../core/repositories/library")
             await seedLibrary()
             await offIds()
             changes.clear()
@@ -3884,7 +3885,7 @@ describe("statusWithSiteOffTitles", () => {
 
         it("keeps a site's titles on the list after its access is taken back mid-build", async () => {
             const { siteAccessChanged } = await import("./handlers")
-            const { updateManga } = await import("../../database")
+            const { updateManga } = await import("../../core/repositories/library")
             await db.manga.bulkPut([makeManga({ id: "m1" }), makeManga({ id: "m2", sourceId: "kagane" })])
             await db.sourceLinks.bulkPut([makeLink("m1"), makeLink("m2", "kagane")])
             expect(await offIds()).toBeUndefined()
@@ -3928,7 +3929,7 @@ describe("statusWithSiteOffTitles", () => {
         })
 
         it("drops a removed title from the site-off list, the stats and the source labels' counts", async () => {
-            const { removeManga } = await import("../../database")
+            const { removeManga } = await import("../../core/repositories/library")
             const { getLocalStats } = await import("../stats/stats")
             const { listSourceLabels } = await import("../sources/source-prefs")
             const { beginUserSourcesInit } = await import("../../background/user-sources-ready")

@@ -5,7 +5,8 @@ import type { LibraryManga } from "../../database"
 
 vi.stubGlobal("browser", fakeBrowser)
 
-const { db, seedDatabase, addImportedManga } = await import("../../database")
+const { db } = await import("../../database")
+const { seedDatabase, addImportedManga } = await import("../../core/repositories/library")
 const { sampleEntries } = await import("../../lab/sample-library")
 const { removeUntouchedSamples } = await import("./sample-cleanup")
 

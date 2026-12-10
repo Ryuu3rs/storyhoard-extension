@@ -1,7 +1,8 @@
 import "fake-indexeddb/auto"
 import { afterEach, beforeEach, describe, expect, it } from "vitest"
 import { changeBus, type ChangeBatch } from "../events"
-import { db, trackAllTitles, trackTitles, updateManga, type LibraryManga } from "../../database"
+import { db, trackAllTitles, trackTitles, type LibraryManga } from "../../database"
+import { updateManga } from "./library"
 import { changeEventFor, changedFields } from "./row-changes"
 
 const A = "src-a:manga:a"

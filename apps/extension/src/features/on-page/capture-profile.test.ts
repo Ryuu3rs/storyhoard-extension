@@ -37,10 +37,10 @@ vi.mock("../../core/repositories/chapters", () => ({
     trackExternalChapter: mocks.trackExternalChapter
 }))
 
+vi.mock("../../core/repositories/library", () => ({ updateManga: mocks.updateManga, removeManga: vi.fn() }))
+
 vi.mock("../../database", () => ({
-    db: { manga: { get: mocks.mangaGet } },
-    updateManga: mocks.updateManga,
-    removeManga: vi.fn()
+    db: { manga: { get: mocks.mangaGet } }
 }))
 vi.mock("../sources/sources", () => ({
     findSource: mocks.findSource,

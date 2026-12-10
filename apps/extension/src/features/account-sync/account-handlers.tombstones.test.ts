@@ -11,7 +11,8 @@ storageReturnsCopies()
 const fetchMock = vi.fn<typeof fetch>()
 vi.stubGlobal("fetch", fetchMock)
 
-const { db, removeManga } = await import("../../database")
+const { db } = await import("../../database")
+const { removeManga } = await import("../../core/repositories/library")
 const { getTombstones, recordTombstone, toSyncItem } = await import("./account")
 const { runAccountSync } = await import("./account-handlers")
 

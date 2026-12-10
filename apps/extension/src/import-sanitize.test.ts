@@ -1,6 +1,7 @@
 import "fake-indexeddb/auto"
 import { beforeEach, describe, expect, it } from "vitest"
-import { addImportedManga, db } from "./database"
+import { db } from "./database"
+import { addImportedManga } from "./core/repositories/library"
 import { createBackup, exportDatabase, importDatabase, restoreBackup } from "./core/repositories/backups"
 import type { LibraryManga } from "./database"
 

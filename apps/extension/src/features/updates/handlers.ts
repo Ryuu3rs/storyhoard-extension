@@ -2,7 +2,8 @@ import type { SourceLinkRecord } from "@amr/contracts"
 import { sourceRegistry } from "@amr/sources"
 import { isNumberedChapter, latestNumberedChapter, SourceChallengeError, SourceRequestError } from "@amr/source-sdk"
 import { normalizeTitle } from "@amr/normalize"
-import { applyUpdateCheckResult, db, updateManga, type LibraryManga } from "../../database"
+import { db, type LibraryManga } from "../../database"
+import { applyUpdateCheckResult, updateManga } from "../../core/repositories/library"
 import {
     chaptersForUpdateCheck,
     clampIdSizedChapterNumbers,

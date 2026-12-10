@@ -12,7 +12,8 @@ vi.stubGlobal(
     })
 )
 
-const { db, seedDatabase } = await import("../../database")
+const { db } = await import("../../database")
+const { seedDatabase } = await import("../../core/repositories/library")
 const { sampleEntries } = await import("../../lab/sample-library")
 const { toSyncItem } = await import("../account-sync/account")
 const { removeUntouchedSamples } = await import("./sample-cleanup")

@@ -1,7 +1,8 @@
 import "fake-indexeddb/auto"
 import type { ChapterRecord, MangaRecord, SourceLinkRecord } from "@amr/contracts"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
-import { applyUpdateCheckResult, db } from "../../database"
+import { db } from "../../database"
+import { applyUpdateCheckResult } from "../../core/repositories/library"
 import type { LibraryManga } from "../../database"
 import { recordChanges } from "../../test-support/change-recorder"
 

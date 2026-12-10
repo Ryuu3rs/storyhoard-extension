@@ -4,19 +4,17 @@ import { normalizeTitle } from "@amr/normalize"
 import type { SourceChapter } from "@amr/source-sdk"
 import Dexie from "dexie"
 import { beforeEach, describe, expect, it, onTestFinished, vi } from "vitest"
+import { guardMangaOnCreate, guardMangaOnUpdate, db } from "./database"
 import {
     addImportedManga,
     applyCleanupGroup,
     applyUpdateCheckResult,
-    guardMangaOnCreate,
-    guardMangaOnUpdate,
-    db,
     mergeMangaRecords,
     rekeyManga,
     removeManga,
     seedDatabase,
     switchMangaSource
-} from "./database"
+} from "./core/repositories/library"
 import {
     clampIdSizedChapterNumbers,
     fixupDanglingChapterIds,

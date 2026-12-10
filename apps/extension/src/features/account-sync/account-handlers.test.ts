@@ -17,7 +17,7 @@ vi.stubGlobal("fetch", fetchMock)
 const { db } = await import("../../database")
 const { getAccountProfile, getTombstones, recordTombstone, clearTombstones, toSyncItem } = await import("./account")
 const { accountHandlers, runAccountSync, applyRemoteItem } = await import("./account-handlers")
-const { updateManga } = await import("../../database")
+const { updateManga } = await import("../../core/repositories/library")
 const { importDatabase, libraryChangeSignature } = await import("../../core/repositories/backups")
 const { saveProgress } = await import("../../core/repositories/progress")
 const { libraryHandlers } = await import("../library/handlers")
@@ -622,7 +622,7 @@ describe("applyRemoteItem", () => {
     })
 
     it("does not regress updatedAt when a user edit lands during applyRemoteItem (TOCTOU)", async () => {
-        const { updateManga } = await import("../../database")
+        const { updateManga } = await import("../../core/repositories/library")
         await db.manga.put(manga({ id: "m1", title: "One", updatedAt: 100 }))
         const server = { clientId: "m1", title: "One", normalizedTitle: "one", clientUpdatedAt: 200 } as never
 
@@ -2186,7 +2186,7 @@ describe("review fixes (account sync)", () => {
     })
 
     it("a title removed and added again here before a sync starts fresh on the account", async () => {
-        const { removeManga } = await import("../../database")
+        const { removeManga } = await import("../../core/repositories/library")
         const old = manga({ id: "re", title: "Re", updatedAt: 100, addedAt: 50, lastReadChapterNumber: 50 })
         await db.manga.put(old)
         await db.syncShadow.put(toSyncItem(old))

@@ -176,7 +176,7 @@ describe("Merge into, for a second copy started at a moved address", () => {
     }
 
     it("keeps the copy's per-chapter read marks on the kept title's matching chapters", async () => {
-        const { mergeMangaRecords } = await import("../../database")
+        const { mergeMangaRecords } = await import("../../core/repositories/library")
         await seedCopy()
 
         await mergeMangaRecords(idOf(OLD), [idOf(NEW)])
@@ -186,7 +186,7 @@ describe("Merge into, for a second copy started at a moved address", () => {
     })
 
     it("leaves no progress or history row on the kept title pointing at a chapter that no longer exists", async () => {
-        const { mergeMangaRecords } = await import("../../database")
+        const { mergeMangaRecords } = await import("../../core/repositories/library")
         await seedCopy()
 
         await mergeMangaRecords(idOf(OLD), [idOf(NEW)])
@@ -201,7 +201,7 @@ describe("Merge into, for a second copy started at a moved address", () => {
     })
 
     it("the next visit to the new address lands on the kept title instead of starting the copy again", async () => {
-        const { mergeMangaRecords } = await import("../../database")
+        const { mergeMangaRecords } = await import("../../core/repositories/library")
         await seedCopy()
         await mergeMangaRecords(idOf(OLD), [idOf(NEW)])
 

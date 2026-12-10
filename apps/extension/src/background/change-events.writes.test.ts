@@ -2,7 +2,8 @@ import "fake-indexeddb/auto"
 import type { ChapterRecord, MangaRecord, SourceLinkRecord } from "@amr/contracts"
 import { afterEach, beforeEach, describe, expect, it } from "vitest"
 import { changeBus, mergeChanges, type ChangeBatch, type ChangeEvent, type ChangeTable } from "../core/events"
-import { db, rekeyManga, removeManga, updateManga } from "../database"
+import { db } from "../database"
+import { rekeyManga, removeManga, updateManga } from "../core/repositories/library"
 import {
     putChapters,
     saveLinkedChapters,

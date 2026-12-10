@@ -1,6 +1,7 @@
 import { normalizeTitle } from "@amr/normalize"
 import type { HandlerMap } from "../../background/handler-types"
-import { addImportedManga, db, mergeImportedManga, type ImportGroup, type LibraryManga } from "../../database"
+import { db, type LibraryManga } from "../../database"
+import { addImportedManga, mergeImportedManga, type ImportGroup } from "../../core/repositories/library"
 import { createBackup } from "../../core/repositories/backups"
 import { getImportFormat, type ImportedManga } from "./"
 import { buildAdoptRequest, entryNeedsSource } from "../titles/find-source"

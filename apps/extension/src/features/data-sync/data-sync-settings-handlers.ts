@@ -1,4 +1,5 @@
-import { db, seedDatabase } from "../../database"
+import { db } from "../../database"
+import { seedDatabase } from "../../core/repositories/library"
 import {
     createBackup,
     exportDatabase,

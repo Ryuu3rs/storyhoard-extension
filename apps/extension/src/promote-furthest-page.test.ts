@@ -1,6 +1,7 @@
 import "fake-indexeddb/auto"
 import { beforeEach, describe, expect, it } from "vitest"
-import { db, promoteDetectedManga } from "./database"
+import { db } from "./database"
+import { promoteDetectedManga } from "./core/repositories/library"
 import type { LibraryManga } from "./database"
 
 // Repro: a site that was followed, then removed (so passive "detected" tracking took over),

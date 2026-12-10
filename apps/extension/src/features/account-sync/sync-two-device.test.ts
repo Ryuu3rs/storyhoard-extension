@@ -35,7 +35,7 @@ const { runAccountSync } = await import("./account-handlers")
 const { libraryHandlers } = await import("../library/handlers")
 const { buildPatch } = await import("./sync-merge")
 const { resolveChapterUrl, findSource } = await import("../sources/sources")
-const database = await import("../../database")
+const { applyUpdateCheckResult } = await import("../../core/repositories/library")
 
 const ctx = { sender: {} as never }
 const TOKEN = "weeb_test_token_1234567890"
@@ -839,7 +839,7 @@ describe("two devices, shuffled orders", () => {
                 url: chapterUrl("t", 6),
                 sortKey: 6
             }
-            await database.applyUpdateCheckResult({
+            await applyUpdateCheckResult({
                 mangaId: "t",
                 chapters: [listed],
                 latest: listed,

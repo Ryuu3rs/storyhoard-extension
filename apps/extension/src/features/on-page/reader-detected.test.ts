@@ -576,7 +576,7 @@ describe("a hostile page on a detected site", () => {
 
 describe("work:track-detected holds the promotion lock for its write", () => {
     it("carries the new row with a move that starts right before the write, never leaving a detected row", async () => {
-        const { promoteDetectedManga } = await import("../../database")
+        const { promoteDetectedManga } = await import("../../core/repositories/library")
         let moving: Promise<number> | undefined
         let checks = 0
         findSourceProbe.run = () => {

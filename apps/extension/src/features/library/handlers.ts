@@ -7,19 +7,17 @@ import { SITE_BASE } from "../../core/config"
 import { findWeebCover } from "../discover/catalog-search"
 import { sanitizePageText, sanitizeTextList } from "../../core/page-text"
 import { backfillMangaGenres } from "../updates/handlers"
+import { db, isHttpUrl, type LibraryManga } from "../../database"
 import {
-    db,
     addImportedManga,
     applyCleanupGroup,
     clearLibrary,
-    isHttpUrl,
     mergeMangaRecords,
     removeManga,
     switchMangaSource,
     setMangaNote,
-    updateManga,
-    type LibraryManga
-} from "../../database"
+    updateManga
+} from "../../core/repositories/library"
 import {
     linkMangaToUrl,
     putChapters,
