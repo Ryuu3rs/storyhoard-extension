@@ -16,10 +16,8 @@ import {
     db,
     exportDatabase,
     fixupDanglingChapterIds,
-    getActivityCalendar,
     getAnalyticsSummary,
     getCachedCovers,
-    getLocalStats,
     importDatabase,
     libraryChangeSignature,
     listArchProfiles,
@@ -370,115 +368,6 @@ describe("seedDatabase", () => {
         const second = await db.manga.where("id").startsWith("seed-").count()
         expect(second).toBe(first)
         expect(first).toBeGreaterThan(0)
-    })
-})
-
-describe("getLocalStats", () => {
-    it("computes streaks from history days", async () => {
-        const day = 86_400_000
-        const base = Date.parse("2026-06-10T12:00:00Z")
-        await db.historyEvents.bulkAdd([
-            { mangaId: manga.id, chapterId: "c1", type: "completed", occurredAt: base },
-            { mangaId: manga.id, chapterId: "c2", type: "completed", occurredAt: base + day },
-            { mangaId: manga.id, chapterId: "c3", type: "completed", occurredAt: base + 2 * day }
-        ])
-        const stats = await getLocalStats()
-        expect(stats.readingDays).toBe(3)
-        expect(stats.longestStreak).toBe(3)
-    })
-
-    it("counts a logical chapter once even across duplicate/placeholder completed rows (S6)", async () => {
-        await db.chapters.bulkPut([
-            {
-                id: "asurascans:chapter:foo-chapter-12",
-                mangaId: "m1",
-                sourceId: "asurascans",
-                title: "Chapter 12",
-                url: "https://a/comics/foo/chapter/12",
-                sortKey: 12
-            },
-            {
-                id: "m1:ext:ch-12",
-                mangaId: "m1",
-                sourceId: "asurascans",
-                title: "External chapter",
-                url: "https://a/comics/foo/chapter/12",
-                sortKey: 12
-            }
-        ])
-        await db.progress.bulkAdd([
-            {
-                mangaId: "m1",
-                chapterId: "asurascans:chapter:foo-chapter-12",
-                pageIndex: 0,
-                pageCount: 1,
-                completed: true,
-                updatedAt: 1
-            },
-            { mangaId: "m1", chapterId: "m1:ext:ch-12", pageIndex: 0, pageCount: 1, completed: true, updatedAt: 2 }
-        ])
-        const stats = await getLocalStats()
-        expect(stats.completedChapters).toBe(1)
-    })
-
-    it("reads history by its type index and fetches only the chapters completed progress points at", async () => {
-        await db.chapters.bulkPut([
-            { id: "m1:c1", mangaId: "m1", sourceId: "s", title: "1", url: "https://a/1", sortKey: 1 },
-            { id: "m1:c2", mangaId: "m1", sourceId: "s", title: "2", url: "https://a/2", sortKey: 2 },
-            { id: "m1:c3", mangaId: "m1", sourceId: "s", title: "3", url: "https://a/3", sortKey: 3 }
-        ])
-        await db.progress.bulkAdd([
-            { mangaId: "m1", chapterId: "m1:c1", pageIndex: 0, pageCount: 1, completed: true, updatedAt: 1 },
-            { mangaId: "m1", chapterId: "m1:c2", pageIndex: 0, pageCount: 4, completed: false, updatedAt: 2 }
-        ])
-        const chaptersToArray = vi.spyOn(db.chapters, "toArray")
-        const chaptersBulkGet = vi.spyOn(db.chapters, "bulkGet")
-        const historyOrderBy = vi.spyOn(db.historyEvents, "orderBy")
-        onTestFinished(() => {
-            vi.restoreAllMocks()
-        })
-
-        const stats = await getLocalStats()
-
-        expect(stats.completedChapters).toBe(1)
-        expect(chaptersToArray).not.toHaveBeenCalled()
-        expect(chaptersBulkGet).toHaveBeenCalledTimes(1)
-        expect(chaptersBulkGet).toHaveBeenCalledWith(["m1:c1"])
-        expect(historyOrderBy).not.toHaveBeenCalled()
-    })
-
-    it("counts only completed events toward reading days and streaks, not bare 'started' (S5)", async () => {
-        const day = 86_400_000
-        const base = Date.parse("2026-06-10T12:00:00Z")
-        await db.historyEvents.bulkAdd([
-            { mangaId: manga.id, chapterId: "c1", type: "completed", occurredAt: base },
-            // A merely-opened chapter on a different day must NOT manufacture a reading day.
-            { mangaId: manga.id, chapterId: "c2", type: "started", occurredAt: base + day }
-        ])
-        const stats = await getLocalStats()
-        expect(stats.readingDays).toBe(1)
-        expect(stats.longestStreak).toBe(1)
-    })
-
-    it("buckets reading days on the same local-day boundary as the activity calendar", async () => {
-        // getLocalStats and getActivityCalendar must agree on which day an event
-        // falls in; the streak stats previously used UTC days while the heatmap uses
-        // local days, so a non-UTC user saw the two disagree near midnight. Assert the
-        // invariant directly: the number of distinct reading days equals the number of
-        // calendar days with any activity, for the same event set.
-        const localMidday = (y: number, m: number, d: number) => new Date(y, m - 1, d, 12, 0, 0).getTime()
-        await db.historyEvents.bulkAdd([
-            { mangaId: manga.id, chapterId: "c1", type: "completed", occurredAt: localMidday(2026, 6, 10) },
-            { mangaId: manga.id, chapterId: "c2", type: "completed", occurredAt: localMidday(2026, 6, 10) },
-            { mangaId: manga.id, chapterId: "c3", type: "completed", occurredAt: localMidday(2026, 6, 11) }
-        ])
-
-        const stats = await getLocalStats()
-        const calendar = await getActivityCalendar(365)
-        const activeDays = calendar.filter(entry => entry.count > 0).length
-
-        expect(stats.readingDays).toBe(activeDays)
-        expect(stats.readingDays).toBe(2)
     })
 })
 

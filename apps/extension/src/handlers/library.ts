@@ -18,8 +18,6 @@ import {
     dropCachedCover,
     dropPlaceholderCover,
     forgetSyncShadows,
-    getActivityCalendar,
-    getLocalStats,
     humanizeSlug,
     isHttpUrl,
     linkMangaToUrl,
@@ -34,6 +32,7 @@ import {
     updateManga,
     type LibraryManga
 } from "../database"
+import { getActivityCalendar, getLocalStats } from "../stats"
 import {
     chaptersForLanguage,
     findSource,
