@@ -59,7 +59,9 @@ let generation = 0
 let generationRequests = new AbortController()
 let accountLock: Promise<unknown> = Promise.resolve()
 
-function withAccountLock<T>(fn: () => Promise<T>): Promise<T> {
+// A local write that must not interleave with a sync run's writes. Like a sync write, it must not wait on the
+// network or take this lock again.
+export function withAccountLock<T>(fn: () => Promise<T>): Promise<T> {
     const next = accountLock.then(fn, fn)
     accountLock = next.then(
         () => {},

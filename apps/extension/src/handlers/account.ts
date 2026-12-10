@@ -42,6 +42,7 @@ import {
     isCurrentAccountRun,
     recordTombstone,
     StaleAccountSyncError,
+    withAccountLock,
     startAccountRun,
     toSyncItem,
     updateAccountProfile,
@@ -285,7 +286,8 @@ async function promoteQueued(queued: Map<string, string>): Promise<boolean> {
     return changed
 }
 
-async function createFromRemote(item: SyncItem, values: SyncValues): Promise<boolean> {
+// "present" when a title with this id was added here after the caller looked, so nothing was written.
+async function createFromRemote(item: SyncItem, values: SyncValues): Promise<boolean | "present"> {
     // A title added by its Work id alone has no site: its id says which Work it is, so it is rebuilt
     // from that id whatever source the pulled copy names.
     const rowWorkId = workIdOfRowId(item.clientId)
@@ -324,8 +326,7 @@ async function createFromRemote(item: SyncItem, values: SyncValues): Promise<boo
         diag.warn("account-sync", "skipped a pulled row that fails the library schema", { clientId: item.clientId })
         return false
     }
-    await addSyncedManga(row)
-    return true
+    return (await addSyncedManga(row)) || "present"
 }
 
 // Applies one server row by the three-way rules in sync-merge. Local edits survive, a clear can travel,
@@ -347,25 +348,30 @@ export async function applyRemoteItem(raw: SyncItem): Promise<boolean> {
         return removeSyncedMangaUnlessNewer(item.clientId, item.clientUpdatedAt)
     }
     const values = normalizeRemote(item)
-    const present = await db.manga.get(item.clientId)
+    let present = await db.manga.get(item.clientId)
     if (!present) {
         // A removal still waiting to reach the server must not be undone by the row it is about to delete.
         const parked = (await getTombstones())[item.clientId]
         if (parked !== undefined && parked >= item.clientUpdatedAt) return false
         const followed = await followedSiteOf(item.sourceId)
         const created = await createFromRemote(item, values)
-        // A title read on a site before it was added comes back under its detected id. On a device that has
-        // added the site it is moved, or merged, under that site as the add would have done here.
-        if (created && followed && item.sourceId) {
-            if (pendingPromotions) pendingPromotions.set(item.sourceId, followed)
-            else await promotePulled(item.sourceId, followed)
-        } else if (created) {
-            await saveSyncShadow({
-                ...values,
-                ...(item.sourceId ? { accountSourceId: item.sourceId } : {})
-            } as SyncShadow)
+        if (created !== "present") {
+            // A title read on a site before it was added comes back under its detected id. On a device that has
+            // added the site it is moved, or merged, under that site as the add would have done here.
+            if (created && followed && item.sourceId) {
+                if (pendingPromotions) pendingPromotions.set(item.sourceId, followed)
+                else await promotePulled(item.sourceId, followed)
+            } else if (created) {
+                await saveSyncShadow({
+                    ...values,
+                    ...(item.sourceId ? { accountSourceId: item.sourceId } : {})
+                } as SyncShadow)
+            }
+            return created
         }
-        return created
+        // Added here since the look above: the pulled copy merges into it like into any title already here.
+        present = await db.manga.get(item.clientId)
+        if (!present) return false
     }
     // A copy a run left under its detected id, because it stopped before the move, moves with this one.
     if (pendingPromotions && item.sourceId) {
@@ -487,11 +493,14 @@ function withoutFlags(row: SyncItem): SyncValues {
 
 // A restore, import or backup pull rewrites rows without the account seeing it, so the copy of what the
 // account showed no longer tells local edits apart. The next sync pulls everything again and the newer
-// row wins, as on a first sync, instead of every restored value going out as a fresh edit.
-export async function resetSyncBaseline(): Promise<void> {
-    await clearSyncShadows()
-    const profile = await getAccountProfile()
-    if (profile.shadowReady) await updateAccountProfile({ shadowReady: false, pullCursor: undefined })
+// row wins, as on a first sync, instead of every restored value going out as a fresh edit. Taken under the
+// account lock, so a running sync cannot write its older profile back over the request.
+export function resetSyncBaseline(): Promise<void> {
+    return withAccountLock(async () => {
+        await clearSyncShadows()
+        const profile = await getAccountProfile()
+        if (profile.shadowReady) await updateAccountProfile({ shadowReady: false, pullCursor: undefined })
+    })
 }
 
 // A title removed and added again starts over everywhere: a device that never saw the removal still holds

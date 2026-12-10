@@ -1015,11 +1015,15 @@ function impliedSourceLink(row: LibraryManga): SourceLinkRecord | undefined {
     }
 }
 
-export async function addSyncedManga(record: LibraryManga): Promise<void> {
-    await db.transaction("rw", db.manga, db.sourceLinks, async () => {
+// A pulled title that is not here. Returns false, writing nothing, when a title with its id was added here
+// since the caller looked: that one is merged with the pulled copy instead of replaced by it.
+export async function addSyncedManga(record: LibraryManga): Promise<boolean> {
+    return db.transaction("rw", db.manga, db.sourceLinks, async () => {
+        if (await db.manga.get(record.id)) return false
         await db.manga.put(record)
         const link = impliedSourceLink(record)
         if (link && !(await db.sourceLinks.get(record.id))) await db.sourceLinks.put(link)
+        return true
     })
 }
 
