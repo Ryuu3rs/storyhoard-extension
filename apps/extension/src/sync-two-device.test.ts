@@ -594,6 +594,65 @@ describe("two devices, shuffled orders", () => {
         }
     )
 
+    // B removes a title and A, not yet knowing, merges a copy into it a moment later. Owner ruling: the merge keeps
+    // the title, as a relink does, whether the removal reaches A on its pull, meets A's push on the account, or
+    // arrives after A has pushed. Invariant 1 (the merged copy's reading and rating are not lost) and 7.
+    it.each(cases(["B syncs first", "B removal during A push", "A syncs first"] as const))(
+        "a merge onto a title another device removed keeps the merged title everywhere ($timing, seed $seed)",
+        async ({ timing, seed }) => {
+            const random = rng(seed)
+            account.pageSize = 1 + Math.floor(random() * 3)
+            const [a, b] = await startWith(
+                title("p"),
+                title("l", { lastReadChapterNumber: 7, lastReadChapterUrl: chapterUrl("l", 7), rating: 4 }),
+                title("x")
+            )
+
+            await on(b, () => removeHere("p"))
+            const removedAt = Date.now()
+            tick()
+            await on(a, () =>
+                libraryHandlers["library:merge"]!(
+                    { type: "library:merge", primaryId: "p", loserIds: ["l"] } as never,
+                    ctx
+                )
+            )
+            for (const step of shuffle(["A rates x", "B rates x"], random)) {
+                await on(step === "A rates x" ? a : b, () => rateHere("x", step === "A rates x" ? 2 : 3))
+            }
+
+            if (timing === "B syncs first") {
+                await sync(b)
+                await sync(a)
+            } else if (timing === "A syncs first") {
+                await sync(a)
+                await sync(b)
+            } else {
+                account.duringNextPush = async () => {
+                    account.apply([
+                        { clientId: "p", title: "p", normalizedTitle: "p", deleted: true, clientUpdatedAt: removedAt }
+                    ])
+                }
+                await sync(a)
+                await sync(b)
+            }
+            await converge(a, b)
+
+            expect([...account.live().keys()].sort()).toEqual(["p", "x"])
+            for (const device of [a, b]) {
+                expect(device.manga.map(m => m.id).sort(), device.name).toEqual(["p", "x"])
+                expect(
+                    device.manga.find(m => m.id === "p"),
+                    device.name
+                ).toMatchObject({
+                    lastReadChapterNumber: 7,
+                    rating: 4
+                })
+                await settled(device)
+            }
+        }
+    )
+
     // A clears its library before a sync or while a push of an edit is on the network; B edits titles before or
     // after its pull of the removals. Owner ruling: a clear removes every title everywhere.
     it.each(cases(["before A sync", "during A push"] as const))(

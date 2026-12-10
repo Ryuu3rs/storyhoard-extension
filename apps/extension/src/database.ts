@@ -1540,7 +1540,15 @@ export async function mergeMangaRecords(
                 }
             }
 
-            if (options.placedAt !== undefined) merged = { ...merged, placedAt: options.placedAt }
+            // A merge the user made is an edit of the whole row, as a relink is: its clock moves with the placement,
+            // so a re-add of it after another device's removal is newer than that removal on the account too.
+            if (options.placedAt !== undefined) {
+                merged = {
+                    ...merged,
+                    placedAt: options.placedAt,
+                    updatedAt: Math.max(merged.updatedAt, options.placedAt)
+                }
+            }
             await db.manga.put(merged)
             return merged
         }

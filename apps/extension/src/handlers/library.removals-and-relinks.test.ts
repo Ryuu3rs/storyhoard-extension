@@ -1125,15 +1125,11 @@ describe("placedAt from mergeMangaRecords", () => {
         expect(cleaned.placedAt).toBeUndefined()
     })
 
-    // Pending owner ruling: does a merge onto an id another device removed keep the title (a re-add) or does
-    // the removal win? Until then this documents today's outcome and is expected to fail.
-    // The merge stamp exists so that a title the user moved onto an id another device removed counts as a real
-    // re-add when the push meets the removal (handlers/account.ts pushRows, reason "deleted"). The client takes
-    // that verdict, stamps a fresh start and pushes the re-add, but the re-add carries the primary's old
-    // updatedAt as its clock, so the account (lib/sync/merge-rules.ts mergeFullRow: clock < stored -> stale)
-    // refuses it, and the refusal's deleted row is then applied here: the merged title, with the loser's data,
-    // is gone everywhere. A relink stamps updatedAt: now as well as placedAt and survives the same race.
-    it.fails("library:merge onto an id another device removed, met at push: the re-added title is kept", async () => {
+    // Ruling: a merge onto an id another device removed keeps the merged title, as a relink does. The merge stamp
+    // makes the title a real re-add when the push meets the removal (handlers/account.ts pushRows, reason
+    // "deleted"), and the merge moves the row clock with it, so the re-add is newer than the removal on the account
+    // (lib/sync/merge-rules.ts mergeFullRow) instead of being refused and taking the merged title away everywhere.
+    it("library:merge onto an id another device removed, met at push: the re-added title is kept", async () => {
         const p = manga({ id: "demo:manga:mp", title: "Same" })
         const l = manga({ id: "demo:manga:ml", title: "Same", lastReadChapterNumber: 7, rating: 4 })
         await synced(p, l)
