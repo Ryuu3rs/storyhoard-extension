@@ -301,9 +301,11 @@ const presentOnly = (values: Record<string, unknown>) =>
     Object.fromEntries(Object.entries(values).filter(([, value]) => value !== undefined))
 
 // The title's high-water mark, only while its latest is still where the mark left it and the mark is under a week old.
+// A mark dated in the future (a clock that ran ahead) counts as lapsed.
 export function highWaterOf(row: Partial<LibraryManga>, now = Date.now()): LatestHighWater | undefined {
     const mark = row.latestHighWater
-    if (!mark || !(now - mark.at < CHAPTER_HIGH_WATER_TTL_MS)) return undefined
+    const age = mark ? now - mark.at : Number.NaN
+    if (!mark || !(age >= 0 && age < CHAPTER_HIGH_WATER_TTL_MS)) return undefined
     return mark.heldId === row.latestChapterId && mark.heldNumber === row.latestChapterNumber ? mark : undefined
 }
 
@@ -357,7 +359,13 @@ export function readListedLatest(
             news: listed.number === undefined || listed.number > (previous.number ?? -1)
         }
     }
-    const known = mark.byHand ? laterOf(mark.number, current.latestChapterNumber) : mark.number
+    // A list past the chapter a list's mark held is judged against the stored latest: the chapters it brings are new,
+    // only the chapter the mark names is not.
+    const known = mark.byHand
+        ? laterOf(mark.number, current.latestChapterNumber)
+        : pastHeld(mark, listed.number)
+          ? current.latestChapterNumber
+          : mark.number
     const news = listed.id !== mark.id && (listed.number === undefined || listed.number > (known ?? -1))
     const moved = mark.byHand ? listed.id !== mark.id : listed.id !== previous.id
     return { write: moved || news, news }

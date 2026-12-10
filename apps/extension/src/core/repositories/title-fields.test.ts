@@ -35,7 +35,7 @@ const { toSyncItem } = await import("../../account")
 const { buildPatch, latestRuleSide, mergePulled } = await import("../../sync-merge")
 const { applyRemoteItem } = await import("../../handlers/account")
 const { libraryHandlers } = await import("../../handlers/library")
-const { captureTitle, mergeRelinkedTitle, mergeTitleRows } = await import("./titles")
+const { captureTitle, highWaterOf, mergeRelinkedTitle, mergeTitleRows } = await import("./titles")
 const { resolveChapterUrl, findSource, listChaptersForSource } = await import("../../sources")
 
 type Row = Partial<LibraryManga>
@@ -1857,20 +1857,49 @@ describe("the latest high-water mark", () => {
         }
     })
 
-    it("within the week, a list past the chapter the mark held retires it, so the next chapter is announced", async () => {
+    // A list past the chapter the mark held is judged against the stored latest, not the mark, and retires it.
+    it("within the week, a list past the chapter the mark held is announced and retires the mark", async () => {
         await afterBogusChapter()
         const now = later(WEEK / 2)
         try {
             const first = await check(upTo(51))
             expect({ advanced: first.advanced, mark: first.after.latestHighWater }).toEqual({
-                advanced: false,
+                advanced: true,
                 mark: undefined
             })
             expect((await check(upTo(52))).advanced).toBe(true)
-            expect((await check(upTo(53))).advanced).toBe(true)
         } finally {
             now.mockRestore()
         }
+    })
+
+    it("five real chapters released together after a bogus chapter was taken down are announced", async () => {
+        await afterBogusChapter()
+        expect((await check(upTo(55))).advanced).toBe(true)
+    })
+
+    it("the bogus chapter coming back is still not announced again", async () => {
+        await afterBogusChapter()
+        const { advanced, after } = await check([...upTo(50), at(1000)])
+        expect({ advanced, latest: after.latestChapterNumber }).toEqual({ advanced: false, latest: 1000 })
+    })
+
+    // A device clock that ran ahead stamps a mark in the future: a negative age counts as lapsed, not fresh.
+    it("a mark stamped in the future by a wrong clock is not in force", () => {
+        const now = Date.now()
+        const row = {
+            latestChapterId: "c50",
+            latestChapterNumber: 50,
+            latestHighWater: {
+                at: now + 365 * 24 * 60 * 60 * 1000,
+                id: "c1000",
+                number: 1000,
+                heldId: "c50",
+                heldNumber: 50
+            }
+        }
+        expect(highWaterOf(row, now + 30 * 24 * 60 * 60 * 1000)).toBeUndefined()
+        expect(highWaterOf({ ...row, latestHighWater: { ...row.latestHighWater, at: now - 1 } }, now)).toBeDefined()
     })
 
     it("a higher latest pulled from another device and never stored here leaves no mark when the list lowers it", async () => {
