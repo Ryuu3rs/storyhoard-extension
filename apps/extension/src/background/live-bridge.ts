@@ -13,7 +13,6 @@ export const TABLE_SCOPES: Record<ChangeTable, readonly LiveScope[]> = {
     progress: ["progress"],
     pageBookmarks: ["progress"],
     historyEvents: ["progress"],
-    siteSessions: ["siteSessions"],
     covers: [],
     analyticsEvents: [],
     backups: [],
@@ -22,7 +21,8 @@ export const TABLE_SCOPES: Record<ChangeTable, readonly LiveScope[]> = {
     versions: [],
     sourcePrefs: [],
     syncShadow: [],
-    settings: []
+    settings: [],
+    siteSessions: []
 }
 
 export type LivePublish = { scopes: LiveScope[]; mangaIds?: string[] }

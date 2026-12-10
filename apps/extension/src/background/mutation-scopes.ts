@@ -150,7 +150,7 @@ export const READ_ONLY_TYPES: ReadonlySet<RuntimeRequest["type"]> = new Set<Runt
     "sources:health",
     "updates:check",
     "updates:get",
-    // The site-session store publishes its own "siteSessions" live event; no library data changes.
+    // The site-session store reports its own "siteSessions" change event; no library data changes.
     "site-session:list",
     "site-session:set",
     "extension-update:check",

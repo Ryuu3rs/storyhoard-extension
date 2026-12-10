@@ -2,7 +2,7 @@
 // on after a real check saw a challenge from it, and only by the user. This lives in the protected store,
 // outside site profiles, settings, backups and sync, so no imported data and no page can ever set it.
 
-import { publishLive } from "./live"
+import { afterCommit } from "./core/events"
 import { getProtected, setProtected } from "./protected-store"
 
 type SeenSite = { seenAt: number; openUrl: string; sampleTitle: string }
@@ -30,9 +30,12 @@ async function readStore(): Promise<SiteSessionStore> {
     return { seen: record(raw?.seen), enabled: record(raw?.enabled) }
 }
 
+// Open pages hear about it through a change event, since the choices live outside storage.local.
 async function writeStore(store: SiteSessionStore): Promise<void> {
-    await setProtected("siteSessions", store)
-    publishLive(["siteSessions"])
+    await afterCommit(async record => {
+        await setProtected("siteSessions", store)
+        record({ table: "siteSessions" })
+    })
 }
 
 // A hand-edited or corrupted entry never switches a session on: it must also name a site a check saw.

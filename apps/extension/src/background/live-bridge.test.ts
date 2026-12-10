@@ -50,8 +50,8 @@ describe("live bridge", () => {
         })
     })
 
-    it("publishes site session changes on their own scope", () => {
-        expect(liveFromBatch([{ table: "siteSessions" }])).toEqual({ scopes: ["siteSessions"] })
+    it("leaves site session changes to the page transport", () => {
+        expect(liveFromBatch([{ table: "siteSessions" }])).toBeNull()
     })
 
     it("feeds each bus batch into one live publish", () => {
