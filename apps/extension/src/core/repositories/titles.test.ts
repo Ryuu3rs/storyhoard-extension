@@ -243,6 +243,39 @@ describe("mergeTitleRows: reset stamps and positions", () => {
         expect(mergeTitleRows(lowered, visited, { sameSource: true }).latestChapterNumber).toBe(55)
     })
 
+    it("a latest with no detection time, on a row last written before the other copy's lowering, stays out", () => {
+        const lowered = title("p", {
+            latestChapterNumber: 40,
+            latestChapterId: "p:chapter:40",
+            latestResetAt: 3000,
+            updatedAt: 3000
+        })
+        const olderCopy = title("l", { latestChapterNumber: 60, updatedAt: 1000 })
+        expect(mergeTitleRows(lowered, olderCopy, { sameSource: true }).latestChapterNumber).toBe(40)
+        expect(mergeTitleRows(olderCopy, lowered, { sameSource: true }).latestChapterNumber).toBe(40)
+    })
+
+    it("a latest with a detection time from before the other copy's lowering stays out, in either order", () => {
+        const lowered = title("p", { latestChapterNumber: 40, latestResetAt: 3000 })
+        const older = title("l", { latestChapterNumber: 60, latestChapterAt: 2000 })
+        expect(mergeTitleRows(lowered, older, { sameSource: true }).latestChapterNumber).toBe(40)
+        expect(mergeTitleRows(older, lowered, { sameSource: true }).latestChapterNumber).toBe(40)
+    })
+
+    it("an older backup does not bring back a latest the live title lowered on purpose", async () => {
+        const after = await restoreOver(
+            title("t", {
+                latestChapterNumber: 40,
+                latestChapterId: "t:chapter:40",
+                latestChapterAt: 500,
+                latestResetAt: 3000,
+                updatedAt: 3000
+            }),
+            title("t", { latestChapterNumber: 60, latestChapterId: "t:chapter:60", updatedAt: 2000 })
+        )
+        expect(after?.latestChapterNumber).toBe(40)
+    })
+
     it("a read before the other copy's reset stays out and one after it counts, in either order", () => {
         const reset = title("p", { lastReadChapterNumber: 3, lastReadAt: 1000, progressResetAt: 1000 })
         const before = title("l", { lastReadChapterNumber: 10, lastReadAt: 900 })
