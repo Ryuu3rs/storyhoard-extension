@@ -29,7 +29,6 @@ import {
     removeManga,
     removeSyncedMangaUnlessNewer,
     repairMangahubChapters,
-    replaceArchProfileRecipe,
     restoreBackup,
     saveLinkedChapters,
     saveReaderResolvedChapter,
@@ -40,6 +39,7 @@ import {
     updateManga,
     type LibraryManga
 } from "../database"
+import { replaceArchProfileRecipe } from "../core/repositories/sources"
 import { saveProgress } from "../core/repositories/progress"
 import { dropPlaceholderCover } from "../core/repositories/covers"
 import { recordObservedChapters } from "../features/on-page/observed-chapter-list"

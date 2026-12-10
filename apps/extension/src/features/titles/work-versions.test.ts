@@ -10,8 +10,9 @@ vi.mock("@amr/sources", () => ({
     }
 }))
 
-const { db, exportDatabase, importDatabase, listAllVersions, putWorkOverride, listWorkOverrides } =
-    await import("../../database")
+const { db, exportDatabase, importDatabase } = await import("../../database")
+const { listAllVersions } = await import("../../core/repositories/versions")
+const { putWorkOverride, listWorkOverrides } = await import("../../core/repositories/sources")
 const { ensureOwnSourceVersions, versionIdFor, ownSourceVersion, recordMirrorVersions } =
     await import("./work-versions")
 import type { LibraryManga } from "../../database"

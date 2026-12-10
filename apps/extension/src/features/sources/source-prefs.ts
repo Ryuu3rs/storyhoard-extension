@@ -4,13 +4,13 @@ import { isDetectedSourceId, DETECTED_SOURCE_PREFIX } from "./detected-site"
 import { rowOrigin } from "./arch-sources"
 import {
     db,
-    listArchProfileRows,
     trackKeys,
     trackStores,
     type LibraryManga,
     type StoredArchProfile,
     type VersionRecord
 } from "../../database"
+import { listArchProfileRows } from "../../core/repositories/sources"
 import { KeyedView, ViewSummary, rowKeys } from "../../core/views/keyed-view"
 import { titleRows } from "../library/library-views"
 import { getCachedOfficialSites, isOfficialHost } from "./official-sources"

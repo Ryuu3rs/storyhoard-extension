@@ -1,13 +1,7 @@
 import { SourceError } from "@amr/source-sdk"
-import {
-    db,
-    deleteVersion,
-    isHttpUrl,
-    listVersionsByWork,
-    listWorkOverrides,
-    trackKeys,
-    type LibraryManga
-} from "../../database"
+import { db, isHttpUrl, trackKeys, type LibraryManga } from "../../database"
+import { deleteVersion, listVersionsByWork } from "../../core/repositories/versions"
+import { listWorkOverrides } from "../../core/repositories/sources"
 import { isDetectedSourceId } from "../sources/detected-site"
 import { hasNoSite } from "./find-source"
 import { getCachedOfficialSites } from "../sources/official-sources"

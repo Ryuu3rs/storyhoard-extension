@@ -29,7 +29,8 @@
 
 import type { SiteProfile } from "@amr/source-engine"
 import { registerStoredArchProfiles } from "./arch-sources"
-import { db, putArchProfile, trackKeys } from "../../database"
+import { db, trackKeys } from "../../database"
+import { putArchProfile } from "../../core/repositories/sources"
 import { OFFICIAL_SITES_DEFAULT, isOfficialHost } from "./official-sources"
 import { canonical, loadSeedProfiles } from "./seed-profiles"
 

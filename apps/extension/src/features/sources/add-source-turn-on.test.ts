@@ -3,7 +3,8 @@ import { sourceRegistry } from "@amr/sources"
 import type { CaptureSignals } from "@amr/source-engine"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import type { HandlerContext } from "../../background/handler-types"
-import { db, putArchProfile } from "../../database"
+import { db } from "../../database"
+import { putArchProfile } from "../../core/repositories/sources"
 
 // A user upgrading from a release that bundled their sites has a stored row for each of them, but the store
 // build grants no site access, so the row does not register. Nothing recognised a chapter page of such a site:

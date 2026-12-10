@@ -18,16 +18,14 @@ import {
     type ListSource,
     type SiteProfile
 } from "@amr/source-engine"
+import { db, type ArchProfileOrigin, type StoredArchProfile } from "../../database"
 import {
-    db,
     deleteArchProfile,
     listArchProfileRows,
     replaceArchProfileRecipe,
     storeDerivedSeedList,
-    storeReprobedSiteProfile,
-    type ArchProfileOrigin,
-    type StoredArchProfile
-} from "../../database"
+    storeReprobedSiteProfile
+} from "../../core/repositories/sources"
 import { canonical, isCommittedSeedProfile, seedIsBundled } from "./seed-profiles"
 import { getSettings } from "../../settings"
 import { forgetSiteOrigins, holdsChosenAccess } from "./site-approvals"

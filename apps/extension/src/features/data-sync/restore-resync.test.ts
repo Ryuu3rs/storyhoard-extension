@@ -3,7 +3,8 @@ import { parseProfile } from "@amr/source-engine"
 import { sourceRegistry } from "@amr/sources"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import type { HandlerContext } from "../../background/handler-types"
-import { createBackup, db, exportDatabase, importDatabase, putArchProfile } from "../../database"
+import { createBackup, db, exportDatabase, importDatabase } from "../../database"
+import { putArchProfile } from "../../core/repositories/sources"
 import type { LibraryManga } from "../../database"
 
 vi.mock("../updates/chapter-cache", () => ({ scheduleChapterListRefresh: vi.fn() }))

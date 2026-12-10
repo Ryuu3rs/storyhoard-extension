@@ -4,13 +4,13 @@ import {
     humanizeSlug,
     isHttpUrl,
     isVisitRow,
-    listVersionsByWork,
-    listWorkOverrides,
     putChapters,
     saveReaderResolvedChapter,
     trackExternalChapter,
     updateManga
 } from "../../database"
+import { listVersionsByWork } from "../../core/repositories/versions"
+import { listWorkOverrides } from "../../core/repositories/sources"
 import { saveProgress } from "../../core/repositories/progress"
 import { recordAnalyticsEvent } from "../../core/repositories/analytics"
 import { chapterNumberInPath } from "../../core/chapter-number"

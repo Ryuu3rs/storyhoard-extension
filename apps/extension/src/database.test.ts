@@ -17,9 +17,7 @@ import {
     fixupDanglingChapterIds,
     importDatabase,
     libraryChangeSignature,
-    listArchProfiles,
     listBackups,
-    putArchProfile,
     mergeMangaRecords,
     putChapters,
     rekeyManga,
@@ -33,6 +31,7 @@ import {
     switchMangaSource,
     trackExternalChapter
 } from "./database"
+import { listArchProfiles, putArchProfile } from "./core/repositories/sources"
 import { saveProgress } from "./core/repositories/progress"
 import { cacheCover, getCachedCovers } from "./core/repositories/covers"
 import { toggleBookmark } from "./core/repositories/bookmarks"

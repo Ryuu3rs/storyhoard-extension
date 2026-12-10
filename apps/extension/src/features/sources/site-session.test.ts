@@ -6,7 +6,8 @@ import path from "node:path"
 import { fileURLToPath } from "node:url"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { fakeBrowser } from "wxt/testing"
-import { db, exportDatabase, importDatabase, putArchProfile, type LibraryManga } from "../../database"
+import { db, exportDatabase, importDatabase, type LibraryManga } from "../../database"
+import { putArchProfile } from "../../core/repositories/sources"
 import {
     loadSiteSessions,
     listSiteSessions,

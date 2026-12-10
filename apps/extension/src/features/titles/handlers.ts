@@ -1,12 +1,6 @@
 import { SourceError } from "@amr/source-sdk"
-import {
-    createBackup,
-    db,
-    listVersionsByWork,
-    putVersions,
-    restoreTitleFromBackup,
-    type LibraryManga
-} from "../../database"
+import { createBackup, db, restoreTitleFromBackup, type LibraryManga } from "../../database"
+import { listVersionsByWork, putVersions } from "../../core/repositories/versions"
 import { cancelFind, findAvailability, findTitlesOnSource } from "./find-on-source"
 import { diag } from "../../diag-log"
 import { buildAdoptRequest, hasNoSite } from "./find-source"

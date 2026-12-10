@@ -2,7 +2,8 @@ import "fake-indexeddb/auto"
 import { sourceRegistry } from "@amr/sources"
 import { parseProfile, type CaptureSignals, type SiteProfile } from "@amr/source-engine"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
-import { db, putArchProfile } from "../../database"
+import { db } from "../../database"
+import { putArchProfile } from "../../core/repositories/sources"
 
 // G2 with the real engine: a recognition-only seed gets its chapter list from the user's own chapter page.
 // The seed id is deliberately not a host, and its domain list is wider than one address, as real seeds are.

@@ -2,7 +2,8 @@ import "fake-indexeddb/auto"
 import { parseProfile } from "@amr/source-engine"
 import { sourceRegistry } from "@amr/sources"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
-import { db, putArchProfile } from "../../database"
+import { db } from "../../database"
+import { putArchProfile } from "../../core/repositories/sources"
 
 // The shipped build loads the migration seed with no profiles (wxt.config.ts stripSiteProfiles).
 vi.mock("./seed-profiles", async importOriginal => ({

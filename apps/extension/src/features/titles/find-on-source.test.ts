@@ -3,7 +3,8 @@ import { parseProfile } from "@amr/source-engine"
 import { SourceChallengeError, SourceError } from "@amr/source-sdk"
 import { sourceRegistry } from "@amr/sources"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
-import { db, putVersions, type LibraryManga } from "../../database"
+import { db, type LibraryManga } from "../../database"
+import { putVersions } from "../../core/repositories/versions"
 import { _resetProtectedStoreForTests } from "../../core/protected-store"
 
 vi.mock("../updates/chapter-cache", () => ({ scheduleChapterListRefresh: vi.fn() }))

@@ -6,8 +6,8 @@ import type { HandlerContext } from "../../background/handler-types"
 
 vi.stubGlobal("browser", fakeBrowser)
 
-const { db, exportDatabase, importDatabase, putArchProfile, removeManga, trackTitles, updateManga } =
-    await import("../../database")
+const { db, exportDatabase, importDatabase, removeManga, trackTitles, updateManga } = await import("../../database")
+const { putArchProfile } = await import("../../core/repositories/sources")
 const { getRankedSourceOrder, listSourceLabels, listSourcePingTargets, moveSource, setSourceName, labelForSource } =
     await import("./source-prefs")
 const { addSourceHandlers } = await import("./add-source-handlers")

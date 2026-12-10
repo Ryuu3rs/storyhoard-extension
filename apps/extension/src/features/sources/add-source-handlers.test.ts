@@ -46,7 +46,7 @@ const { isAddableUrl } = await import("./source-scope")
 const { beginUserSourcesInit } = await import("../../background/user-sources-ready")
 const { isProfileSource, isTabListSource, isTrackingOnlySource, registerProfile, updateModeOf } =
     await import("./arch-sources")
-const { putArchProfile } = await import("../../database")
+const { putArchProfile } = await import("../../core/repositories/sources")
 const { parseProfile } = await import("@amr/source-engine")
 
 const ctx: HandlerContext = { sender: {} as HandlerContext["sender"] }
