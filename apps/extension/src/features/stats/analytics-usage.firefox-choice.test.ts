@@ -16,7 +16,7 @@ const granted = new Set<string>()
 const categories = (p: unknown) => (p as { data_collection: string[] }).data_collection
 
 const { db, recordAnalyticsEvent } = await import("../../database")
-const community = await import("../../community")
+const community = await import("../community/community")
 const { updateSettings } = await import("../../settings")
 const { flushUsageAnalytics } = await import("./analytics-flush")
 const { chooseUsageData, markUsageNoticeShown, finishUsageNotice } = await import("./analytics-usage")

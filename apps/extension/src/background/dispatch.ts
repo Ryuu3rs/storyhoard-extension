@@ -1,6 +1,6 @@
 import { libraryHandlers } from "../features/library/handlers"
 import { updatesSourcesHandlers } from "../features/updates/handlers"
-import { communityHandlers } from "../handlers/community"
+import { communityHandlers } from "../features/community/handlers"
 import { anilistHandlers } from "../features/anilist/handlers"
 import { dataSyncSettingsHandlers } from "../features/data-sync/data-sync-settings-handlers"
 import { readerHandlers } from "../features/on-page/handlers"

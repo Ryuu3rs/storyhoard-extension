@@ -4,8 +4,8 @@ import { beforeEach, describe, expect, it, vi } from "vitest"
 
 vi.stubGlobal("browser", fakeBrowser)
 
-vi.mock("../community", async () => {
-    const actual = await vi.importActual<typeof import("../community")>("../community")
+vi.mock("./community", async () => {
+    const actual = await vi.importActual<typeof import("./community")>("./community")
     return {
         ...actual,
         apiRegister: vi.fn(),
@@ -16,9 +16,9 @@ vi.mock("../community", async () => {
     }
 })
 
-const { db } = await import("../database")
-const community = await import("../community")
-const { communityHandlers, runCommunitySync } = await import("./community")
+const { db } = await import("../../database")
+const community = await import("./community")
+const { communityHandlers, runCommunitySync } = await import("./handlers")
 
 beforeEach(async () => {
     fakeBrowser.reset()

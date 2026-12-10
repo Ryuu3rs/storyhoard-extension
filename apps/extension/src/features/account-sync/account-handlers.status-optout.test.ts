@@ -20,7 +20,7 @@ const { db, recordAnalyticsEvent } = await import("../../database")
 const { getAccountProfile, updateAccountProfile } = await import("./account")
 const { runAccountSync } = await import("./account-handlers")
 const { markUsageNoticeShown } = await import("../stats/analytics-usage")
-const { noteInstallDataChoice } = await import("../../community")
+const { noteInstallDataChoice } = await import("../community/community")
 const { flushUsageAnalytics, usageStatsAllowed } = await import("../stats/analytics-flush")
 
 const json = (body: unknown, status = 200) =>

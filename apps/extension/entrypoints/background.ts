@@ -26,7 +26,7 @@ import { createBackup, recordAnalyticsEvent } from "../src/database"
 import { openWelcomeOnInstall } from "../src/features/account-sync/link-handoff"
 import { registerSeededSources, runSourceMigrationSeed } from "../src/features/sources/seed-register"
 import { removeUntouchedSamples } from "../src/features/library/sample-cleanup"
-import { noteInstallDataChoice } from "../src/community"
+import { noteInstallDataChoice } from "../src/features/community/community"
 import {
     updateAlarmName,
     updateContinueAlarmName,
@@ -64,7 +64,7 @@ import {
     clearUpdatePending,
     siteAccessChanged
 } from "../src/features/updates/handlers"
-import { runCommunitySync } from "../src/handlers/community"
+import { runCommunitySync } from "../src/features/community/handlers"
 import { runAccountSync } from "../src/features/account-sync/account-handlers"
 import { runAniListSync, abortAniListSync } from "../src/features/anilist/handlers"
 import { autoPush, runAutoBackup } from "../src/features/data-sync/data-sync-settings-handlers"

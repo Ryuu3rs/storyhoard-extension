@@ -16,7 +16,7 @@ import {
 import { resolveChapterUrl } from "../sources/sources"
 import { getAniListConfig } from "../anilist/anilist"
 import { getSyncConfig } from "./sync"
-import { getCommunityProfile } from "../../community"
+import { getCommunityProfile } from "../community/community"
 import { getAccountProfile } from "../account-sync/account"
 import { formatDiagnosticLog, type LibrarySnapshot } from "./diagnostic-log"
 import { hasNewerChapters } from "../library/reading-status"

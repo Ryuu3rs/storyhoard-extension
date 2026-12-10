@@ -42,7 +42,7 @@
         heldCommunityData,
         noteCommunityDataAdded,
         releaseCommunityData
-    } from "../../src/community"
+    } from "../../src/features/community/community"
     import {
         chooseUsageData,
         finishUsageNotice,

@@ -1,4 +1,4 @@
-import { db } from "../database"
+import { db } from "../../database"
 import {
     apiClaim,
     apiRegister,
@@ -19,11 +19,11 @@ import {
     CONSENT_VERSION,
     type CommunityEvent,
     type CommunityProfile
-} from "../community"
-import { restartUsageWindow } from "../core/usage-window"
-import { configureCommunityAlarm, communityAlarmName } from "../background/alarms"
-import type { HandlerMap } from "../background/handler-types"
-import { userSourcesReady } from "../background/user-sources-ready"
+} from "./community"
+import { restartUsageWindow } from "../../core/usage-window"
+import { configureCommunityAlarm, communityAlarmName } from "../../background/alarms"
+import type { HandlerMap } from "../../background/handler-types"
+import { userSourcesReady } from "../../background/user-sources-ready"
 
 let communityRunning = false
 let autoRegistering = false

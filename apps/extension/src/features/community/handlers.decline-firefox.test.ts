@@ -12,11 +12,11 @@ vi.stubGlobal("fetch", fetchMock)
 const granted = new Set<string>()
 const categories = (p: unknown) => (p as { data_collection?: string[] }).data_collection ?? []
 
-const { db, recordAnalyticsEvent } = await import("../database")
-const community = await import("../community")
-const { communityHandlers } = await import("./community")
-const { markUsageNoticeShown } = await import("../features/stats/analytics-usage")
-const { flushUsageAnalytics, usageStatsAllowed } = await import("../features/stats/analytics-flush")
+const { db, recordAnalyticsEvent } = await import("../../database")
+const community = await import("./community")
+const { communityHandlers } = await import("./handlers")
+const { markUsageNoticeShown } = await import("../stats/analytics-usage")
+const { flushUsageAnalytics, usageStatsAllowed } = await import("../stats/analytics-flush")
 
 const analyticsCalls = () => fetchMock.mock.calls.filter(([url]) => String(url).includes("/api/analytics"))
 

@@ -11,8 +11,8 @@ vi.mock("../metadata/anilist", () => ({
     anilistProvider: { getRecommendations: vi.fn(), browseByGenre: vi.fn() }
 }))
 
-vi.mock("../../community", async () => {
-    const actual = await vi.importActual<typeof import("../../community")>("../../community")
+vi.mock("../community/community", async () => {
+    const actual = await vi.importActual<typeof import("../community/community")>("../community/community")
     return {
         ...actual,
         communityConfigured: true,
@@ -24,7 +24,7 @@ const { db } = await import("../../database")
 const { anilistProvider } = await import("../metadata/anilist")
 const getRecommendations = vi.mocked(anilistProvider.getRecommendations!)
 const browseByGenre = vi.mocked(anilistProvider.browseByGenre!)
-const community = await import("../../community")
+const community = await import("../community/community")
 const getCommunityProfile = vi.mocked(community.getCommunityProfile)
 const { suggestionsHandlers } = await import("./suggestions-handlers")
 

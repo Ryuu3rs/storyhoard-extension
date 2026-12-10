@@ -148,7 +148,7 @@ describe("account:link", () => {
     })
 
     it("does not link the community id of an opt-in that has not accepted the current consent card", async () => {
-        const { updateCommunityProfile } = await import("../../community")
+        const { updateCommunityProfile } = await import("../community/community")
         await updateCommunityProfile({
             enabled: true,
             userId: "reader-abc-123",
@@ -168,7 +168,7 @@ describe("account:link", () => {
     })
 
     it("links the community id once when community features are on", async () => {
-        const { CONSENT_VERSION, updateCommunityProfile } = await import("../../community")
+        const { CONSENT_VERSION, updateCommunityProfile } = await import("../community/community")
         await updateCommunityProfile({
             enabled: true,
             userId: "reader-abc-123",

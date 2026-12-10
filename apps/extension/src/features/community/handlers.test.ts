@@ -1,15 +1,15 @@
 import "fake-indexeddb/auto"
 import { fakeBrowser } from "wxt/testing"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
-import type { LibraryManga } from "../database"
-import { _resetProtectedStoreForTests } from "../protected-store"
+import type { LibraryManga } from "../../database"
+import { _resetProtectedStoreForTests } from "../../protected-store"
 
 beforeEach(() => _resetProtectedStoreForTests())
 
 vi.stubGlobal("browser", fakeBrowser)
 
-vi.mock("../community", async () => {
-    const actual = await vi.importActual<typeof import("../community")>("../community")
+vi.mock("./community", async () => {
+    const actual = await vi.importActual<typeof import("./community")>("./community")
     return {
         ...actual,
         apiRegister: vi.fn(),
@@ -22,8 +22,8 @@ vi.mock("../community", async () => {
     }
 })
 
-const { db } = await import("../database")
-const community = await import("../community")
+const { db } = await import("../../database")
+const community = await import("./community")
 const { CONSENT_VERSION, getCommunityProfile, updateCommunityProfile } = community
 const apiRegister = vi.mocked(community.apiRegister)
 const apiSyncEvents = vi.mocked(community.apiSyncEvents)
@@ -31,8 +31,8 @@ const apiFetchCommunityStats = vi.mocked(community.apiFetchCommunityStats)
 const apiFetchMangaStats = vi.mocked(community.apiFetchMangaStats)
 const apiClaim = vi.mocked(community.apiClaim)
 const apiRate = vi.mocked(community.apiRate)
-const { communityAlarmName } = await import("../background/alarms")
-const { communityHandlers, runCommunitySync } = await import("./community")
+const { communityAlarmName } = await import("../../background/alarms")
+const { communityHandlers, runCommunitySync } = await import("./handlers")
 
 const manga: LibraryManga = {
     id: "mangadex:manga:abc",
@@ -147,7 +147,7 @@ describe("runCommunitySync watermark", () => {
 
 describe("runCommunitySync cold start", () => {
     it("waits for the added sources to be registered before syncing", async () => {
-        const { beginUserSourcesInit } = await import("../background/user-sources-ready")
+        const { beginUserSourcesInit } = await import("../../background/user-sources-ready")
         await updateCommunityProfile({
             enabled: true,
             consentVersion: CONSENT_VERSION,
@@ -401,7 +401,7 @@ describe("community:toggle handler", () => {
 
 describe("runCommunitySync chapter labels", () => {
     it("sends the chapter number when known and a URL-free hash otherwise", async () => {
-        const { chapterLabel } = await import("./community")
+        const { chapterLabel } = await import("./handlers")
         expect(chapterLabel("x", 12)).toBe("12")
         expect(chapterLabel("x", 12.5)).toBe("12.5")
         expect(chapterLabel("src:chapter:https://example.com/c/9", undefined)).toMatch(/^h[0-9a-f]+$/)

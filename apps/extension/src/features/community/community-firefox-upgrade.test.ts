@@ -1,7 +1,7 @@
 import "fake-indexeddb/auto"
 import { fakeBrowser } from "wxt/testing"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
-import type { CommunityStatus } from "../community"
+import type { CommunityStatus } from "./community"
 
 // Upgrade from 0.32.2. 0.32.2's Firefox manifest declared optional data collection
 // ["technicalAndInteraction", "personallyIdentifyingInfo"] and community features sent on profile.enabled
@@ -12,8 +12,8 @@ import type { CommunityStatus } from "../community"
 
 vi.stubGlobal("browser", fakeBrowser)
 
-vi.mock("../community", async () => {
-    const actual = await vi.importActual<typeof import("../community")>("../community")
+vi.mock("./community", async () => {
+    const actual = await vi.importActual<typeof import("./community")>("./community")
     return {
         ...actual,
         apiRegister: vi.fn(),
@@ -27,11 +27,11 @@ vi.mock("../community", async () => {
     }
 })
 
-const { db } = await import("../database")
-const community = await import("../community")
+const { db } = await import("../../database")
+const community = await import("./community")
 const apiSyncEvents = vi.mocked(community.apiSyncEvents)
-const { communityHandlers, runCommunitySync } = await import("./community")
-const { firefoxDataGranted } = await import("../features/stats/analytics-usage")
+const { communityHandlers, runCommunitySync } = await import("./handlers")
+const { firefoxDataGranted } = await import("../stats/analytics-usage")
 
 // What a 0.32.2 Firefox user who accepted community features can hold: the old optional set.
 const GRANTED_ON_0322 = new Set<string>()

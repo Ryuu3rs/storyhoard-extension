@@ -1,4 +1,4 @@
-import { getProtected, setProtected } from "./protected-store"
+import { getProtected, setProtected } from "../../protected-store"
 
 const INSTALL_KEY = "installId"
 

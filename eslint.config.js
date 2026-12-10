@@ -101,8 +101,7 @@ export default tseslint.config(
         // stops the untransacted multi-step-write bug class from creeping back in.
         // (The Math.max guard is repeated here because a file's `no-restricted-syntax`
         // config does not merge across blocks - the later, more-specific block wins.)
-        files: ["apps/extension/src/handlers/**/*.ts", "apps/extension/src/features/**/*handlers.ts"],
-        ignores: ["apps/extension/src/handlers/**/*.test.ts"],
+        files: ["apps/extension/src/features/**/*handlers.ts"],
         rules: {
             "no-restricted-syntax": [
                 "error",
