@@ -4,6 +4,7 @@ import { invalidateAllViews } from "./core/views/keyed-view"
 import { db, removeManga, trackTitles, updateManga, type LibraryManga } from "./database"
 import { isCatalogAdd } from "./find-source"
 import { libraryOverview, listTitles, withDisplayValues } from "./library-views"
+import { getLocalStats } from "./stats"
 import { hasNewerChapters, neverRead } from "./reading-status"
 import { WORK_SOURCE_ID } from "./work-identity"
 import { recordChanges } from "./test-support/change-recorder"
@@ -70,61 +71,43 @@ describe("libraryOverview", () => {
         expect(new Set(overview.sourceIds)).toEqual(new Set(["s", "detected:other.example", WORK_SOURCE_ID]))
     })
 
-    it("reads again only the title a change names, never the whole library", async () => {
+    it("reads the titles afresh on every open, so a row written without an event shows", async () => {
+        await db.manga.bulkPut(LIBRARY)
+        await libraryOverview()
+
+        // Written straight to the store, with no event, as a browser test seeding the store from a page does.
+        await db.manga.put(title("g", { updatedAt: 20, latestChapterNumber: 2 }))
+        await db.manga.delete("c")
+
+        const overview = await libraryOverview()
+        expect(overview).toMatchObject(overviewFromList(await fullList()))
+        expect(overview.rows.map(row => row.id)).toEqual(["d", "b", "a", "g", "e"])
+    })
+
+    it("leaves the views built from the other stores as they are", async () => {
+        await db.manga.bulkPut(LIBRARY)
+        await getLocalStats()
+        await libraryOverview()
+        const scans = [vi.spyOn(db.progress, "toArray"), vi.spyOn(db.historyEvents, "where")]
+        onTestFinished(() => {
+            vi.restoreAllMocks()
+        })
+
+        await getLocalStats()
+
+        for (const scan of scans) expect(scan).not.toHaveBeenCalled()
+    })
+
+    it("follows a tracked write and a removal", async () => {
         await db.manga.bulkPut(LIBRARY)
         await libraryOverview()
 
         await updateManga("a", { latestChapterNumber: 6, updatedAt: 11 })
         await removeManga("c")
-        const scan = vi.spyOn(db.manga, "toArray")
-        const reads = vi.spyOn(db.manga, "bulkGet")
-        onTestFinished(() => {
-            vi.restoreAllMocks()
-        })
-
-        const overview = await libraryOverview()
-
-        expect(scan).not.toHaveBeenCalled()
-        expect(reads.mock.calls.map(([ids]) => [...ids].sort())).toEqual([["a", "c"]])
-        expect(overview).toMatchObject(overviewFromList(await fullList()))
-        expect(overview.rows.map(row => row.id)).toEqual(["d", "a", "b", "e"])
-    })
-
-    it("reports nothing and reads nothing again for a write that changes nothing", async () => {
-        await db.manga.bulkPut(LIBRARY)
-        const before = await libraryOverview()
-
-        await updateManga("a", { updatedAt: 5 })
-        expect(changes.events()).toEqual([])
-        const reads = [vi.spyOn(db.manga, "toArray"), vi.spyOn(db.manga, "bulkGet")]
-        onTestFinished(() => {
-            vi.restoreAllMocks()
-        })
-
-        expect(await libraryOverview()).toBe(before)
-        for (const read of reads) expect(read).not.toHaveBeenCalled()
-    })
-
-    it("starts again from the store when a page reads the full list", async () => {
-        await db.manga.bulkPut(LIBRARY)
-        await libraryOverview()
-
-        // Written straight to the store, with no event, as a test fixture or a schema upgrade would.
-        await db.manga.put(title("g", { updatedAt: 20 }))
-        expect((await libraryOverview()).rows.some(row => row.id === "g")).toBe(false)
-        await listTitles()
-
-        expect((await libraryOverview()).rows.some(row => row.id === "g")).toBe(true)
-    })
-
-    it("adds a title another write puts in the library", async () => {
-        await db.manga.bulkPut(LIBRARY)
-        await libraryOverview()
-
         await trackTitles(["g"], () => db.manga.put(title("g", { updatedAt: 20 })))
 
-        expect((await libraryOverview()).rows.map(row => row.id)).toEqual(
-            overviewFromList(await fullList()).rows.map(row => row.id)
-        )
+        const overview = await libraryOverview()
+        expect(overview).toMatchObject(overviewFromList(await fullList()))
+        expect(overview.rows.map(row => row.id)).toEqual(["d", "a", "b", "g", "e"])
     })
 })

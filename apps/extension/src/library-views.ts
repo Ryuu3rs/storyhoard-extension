@@ -68,6 +68,10 @@ const overview = new ViewSummary([titleRows], async (): Promise<LibraryOverview>
     }
 })
 
+// Read when the popup opens. Like the app's full list, an open page reads the titles afresh, so a write no event
+// reported (a browser test seeding the store from a page) shows; the other views keep what they read from the
+// other stores.
 export function libraryOverview(): Promise<LibraryOverview> {
+    titleRows.invalidate()
     return overview.read()
 }
