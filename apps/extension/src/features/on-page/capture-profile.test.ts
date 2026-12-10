@@ -31,12 +31,15 @@ vi.mock("../../core/chapter-urls", () => ({
     EXTERNAL_CHAPTER_TITLE: "External chapter"
 }))
 
+vi.mock("../../core/repositories/chapters", () => ({
+    saveResolvedChapter: mocks.saveResolvedChapter,
+    findSameSourceTitle: vi.fn(async () => undefined),
+    trackExternalChapter: mocks.trackExternalChapter
+}))
+
 vi.mock("../../database", () => ({
     db: { manga: { get: mocks.mangaGet } },
-    saveResolvedChapter: mocks.saveResolvedChapter,
     updateManga: mocks.updateManga,
-    trackExternalChapter: mocks.trackExternalChapter,
-    findSameSourceTitle: vi.fn(async () => undefined),
     removeManga: vi.fn()
 }))
 vi.mock("../sources/sources", () => ({

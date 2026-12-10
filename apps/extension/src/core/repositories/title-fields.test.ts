@@ -30,6 +30,7 @@ vi.stubGlobal("fetch", fetchMock)
 
 const { _resetProtectedStoreForTests } = await import("../protected-store")
 const database = await import("../../database")
+const chapters = await import("./chapters")
 const backups = await import("./backups")
 const { db } = database
 const progress = await import("./progress")
@@ -311,7 +312,7 @@ describe("chapter capture (saveResolvedChapter)", () => {
         const before = full(ID, "demo", A_VALUES, "a")
         await db.manga.put(before)
         const visited = chapter(ID, "demo", 3)
-        await database.saveResolvedChapter({
+        await chapters.saveResolvedChapter({
             manga: capturedManga(ID),
             chapter: visited,
             sourceLink: sourceLink(ID, "demo")
@@ -328,7 +329,7 @@ describe("chapter capture (saveResolvedChapter)", () => {
         const before = full(ID, "demo", A_VALUES, "a")
         await db.manga.put(before)
         const visited = chapter(ID, "demo", 30)
-        await database.saveResolvedChapter({
+        await chapters.saveResolvedChapter({
             manga: capturedManga(ID),
             chapter: visited,
             sourceLink: sourceLink(ID, "demo")
@@ -626,7 +627,7 @@ describe("undoing a source change (restoreTitleFromBackup)", () => {
 describe("visiting a chapter of a tracked title (trackExternalChapter)", () => {
     const ID = `demo:manga:${SLUG}`
     const visit = (n: number) =>
-        database.trackExternalChapter({
+        chapters.trackExternalChapter({
             url: `${HOST}/series/${SLUG}/chapter-${n}`,
             sourceId: "demo",
             mangaInfo: { sourceMangaId: SLUG, mangaUrl: `${HOST}/series/${SLUG}` }
@@ -1315,7 +1316,7 @@ describe("odd chapter numbers", () => {
     it("a visited id-sized chapter number does not raise the latest", async () => {
         await db.manga.put(plain(ID, { latestChapterNumber: 20, latestChapterId: `${ID}:chapter:20` }))
         await db.sourceLinks.put(sourceLink(ID, "demo"))
-        await database.trackExternalChapter({
+        await chapters.trackExternalChapter({
             url: `${HOST}/series/${SLUG}/chapter-250000`,
             sourceId: "demo",
             mangaInfo: { sourceMangaId: SLUG, mangaUrl: `${HOST}/series/${SLUG}` }
@@ -1508,7 +1509,7 @@ async function mainApplyUpdateCheckResult(input: {
         if (input.purgeStaleMangahub) {
             await input.purgeStaleMangahub(new Set(input.chapters.map(c => c.id)))
         }
-        if (input.profileListed) await database.foldVisitRows(current, stored, input.chapters)
+        if (input.profileListed) await chapters.foldVisitRows(current, stored, input.chapters)
         const latest = input.latest
         const previousNumber = input.profileListed ? current.latestChapterNumber : input.previousLatestChapterNumber
         const previousId = input.profileListed ? current.latestChapterId : input.previousLatestChapterId
@@ -1671,7 +1672,7 @@ describe("an update check against the run's snapshot and earlier writes", () => 
             ...(profile ? { profileListed: true } : {})
         })
     const visit = (visited: ChapterRecord) =>
-        database.saveResolvedChapter({ manga: capturedManga(ID), chapter: visited, sourceLink: sourceLink(ID, "demo") })
+        chapters.saveResolvedChapter({ manga: capturedManga(ID), chapter: visited, sourceLink: sourceLink(ID, "demo") })
 
     // The three below behave the same on main (the update check oracle above runs main's code): each needs latest
     // high-water + latest clock (follow-up PR).

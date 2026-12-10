@@ -8,23 +8,25 @@ import {
     addImportedManga,
     applyCleanupGroup,
     applyUpdateCheckResult,
-    clampIdSizedChapterNumbers,
     guardMangaOnCreate,
     guardMangaOnUpdate,
     db,
-    fixupDanglingChapterIds,
     mergeMangaRecords,
-    putChapters,
     rekeyManga,
-    remapExternalChapterProgress,
     removeManga,
+    seedDatabase,
+    switchMangaSource
+} from "./database"
+import {
+    clampIdSizedChapterNumbers,
+    fixupDanglingChapterIds,
+    putChapters,
+    remapExternalChapterProgress,
     saveLinkedChapters,
     saveReaderResolvedChapter,
     saveResolvedChapter,
-    seedDatabase,
-    switchMangaSource,
     trackExternalChapter
-} from "./database"
+} from "./core/repositories/chapters"
 import {
     createBackup,
     exportDatabase,

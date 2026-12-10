@@ -6,17 +6,13 @@ import {
     type SourceChapter,
     type SourceManga
 } from "@amr/source-sdk"
+import { db, removeManga, updateManga, trackTitles, type LibraryManga } from "../../database"
 import {
-    db,
     findSameSourceTitle,
     foldVisitRows,
-    removeManga,
     saveResolvedChapter,
-    trackExternalChapter,
-    updateManga,
-    trackTitles,
-    type LibraryManga
-} from "../../database"
+    trackExternalChapter
+} from "../../core/repositories/chapters"
 import { chapterUrlWithoutPage, EXTERNAL_CHAPTER_TITLE, isSiteWideUrl } from "../../core/chapter-urls"
 import { createBackup } from "../../core/repositories/backups"
 import { saveProgress } from "../../core/repositories/progress"

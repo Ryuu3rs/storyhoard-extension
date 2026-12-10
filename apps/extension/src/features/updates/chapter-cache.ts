@@ -6,7 +6,8 @@ import {
     type SourceAdapter,
     type SourceChapter
 } from "@amr/source-sdk"
-import { chaptersForUpdateCheck, db, trackKeys, trackTitles, type LibraryManga } from "../../database"
+import { db, trackKeys, trackTitles, type LibraryManga } from "../../database"
+import { chaptersForUpdateCheck } from "../../core/repositories/chapters"
 import { getSettings } from "../../settings"
 import { findSource, listChaptersBySource, listChaptersFromSourceHtml, tabOriginsForSource } from "../sources/sources"
 import { fetchChapterHtmlViaTab } from "../sources/tab-fetch"

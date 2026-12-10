@@ -16,7 +16,8 @@ import {
     type SourceAdapter,
     type SourcePageMatch
 } from "@amr/source-sdk"
-import { db, dropRenumberedRows, foldVisitRows, trackTitles } from "../../database"
+import { db, trackTitles } from "../../database"
+import { dropRenumberedRows, foldVisitRows } from "../../core/repositories/chapters"
 import { MAX_GAP, isVisitRow } from "../../core/chapter-urls"
 import { notifyNewChapters } from "../updates/notifications"
 import { sanitizePageText } from "../../core/page-text"

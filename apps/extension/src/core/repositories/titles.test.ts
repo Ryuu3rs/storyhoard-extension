@@ -8,7 +8,8 @@ vi.stubGlobal("browser", fakeBrowser)
 
 const database = await import("../../database")
 const backups = await import("./backups")
-const { db, rekeyManga, mergeMangaRecords, saveResolvedChapter } = database
+const { db, rekeyManga, mergeMangaRecords } = database
+const { saveResolvedChapter } = await import("./chapters")
 const { applyLatest, captureTitle, keepIdsWithTheirNumbers, mergeRelinkedTitle, mergeTitleRows, recordRead } =
     await import("./titles")
 const { libraryMangaSchema } = await import("../validate")

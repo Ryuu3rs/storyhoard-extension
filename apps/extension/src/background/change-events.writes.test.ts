@@ -2,16 +2,13 @@ import "fake-indexeddb/auto"
 import type { ChapterRecord, MangaRecord, SourceLinkRecord } from "@amr/contracts"
 import { afterEach, beforeEach, describe, expect, it } from "vitest"
 import { changeBus, mergeChanges, type ChangeBatch, type ChangeEvent, type ChangeTable } from "../core/events"
+import { db, rekeyManga, removeManga, updateManga } from "../database"
 import {
-    db,
     putChapters,
-    rekeyManga,
-    removeManga,
     saveLinkedChapters,
     saveReaderResolvedChapter,
-    saveResolvedChapter,
-    updateManga
-} from "../database"
+    saveResolvedChapter
+} from "../core/repositories/chapters"
 import { saveProgress } from "../core/repositories/progress"
 import { toggleBookmark } from "../core/repositories/bookmarks"
 import type { LibraryManga } from "../database"

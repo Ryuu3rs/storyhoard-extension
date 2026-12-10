@@ -13,18 +13,20 @@ import {
     applyCleanupGroup,
     clearLibrary,
     isHttpUrl,
-    linkMangaToUrl,
     mergeMangaRecords,
-    putChapters,
-    relinkMangaWithChapter,
     removeManga,
-    saveLinkedChapters,
-    saveResolvedChapter,
     switchMangaSource,
     setMangaNote,
     updateManga,
     type LibraryManga
 } from "../../database"
+import {
+    linkMangaToUrl,
+    putChapters,
+    relinkMangaWithChapter,
+    saveLinkedChapters,
+    saveResolvedChapter
+} from "../../core/repositories/chapters"
 import { humanizeSlug } from "../../core/chapter-urls"
 import { createBackup } from "../../core/repositories/backups"
 import { forgetSyncShadows } from "../../core/repositories/shadows"

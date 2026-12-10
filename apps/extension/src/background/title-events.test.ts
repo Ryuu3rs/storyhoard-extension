@@ -6,13 +6,9 @@ import { changedFields } from "../core/repositories/row-changes"
 import {
     applyCleanupGroup,
     applyUpdateCheckResult,
-    clampIdSizedChapterNumbers,
     clearLibrary,
     db,
-    dropRenumberedRows,
-    fixupDanglingChapterIds,
     healFutureUpdatedAt,
-    linkMangaToUrl,
     mergeImportedManga,
     mergeMangaRecords,
     moveMangaToNewAddress,
@@ -20,16 +16,22 @@ import {
     rekeyManga,
     removeManga,
     removeSyncedMangaUnlessNewer,
+    seedDatabase,
+    switchMangaSource,
+    updateManga,
+    type LibraryManga
+} from "../database"
+import {
+    clampIdSizedChapterNumbers,
+    dropRenumberedRows,
+    fixupDanglingChapterIds,
+    linkMangaToUrl,
     repairMangahubChapters,
     saveLinkedChapters,
     saveReaderResolvedChapter,
     saveResolvedChapter,
-    seedDatabase,
-    switchMangaSource,
-    trackExternalChapter,
-    updateManga,
-    type LibraryManga
-} from "../database"
+    trackExternalChapter
+} from "../core/repositories/chapters"
 import { createBackup, exportDatabase, importDatabase, restoreBackup } from "../core/repositories/backups"
 import {
     addSyncedManga,

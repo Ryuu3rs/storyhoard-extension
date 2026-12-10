@@ -2,15 +2,12 @@ import type { SourceLinkRecord } from "@amr/contracts"
 import { sourceRegistry } from "@amr/sources"
 import { isNumberedChapter, latestNumberedChapter, SourceChallengeError, SourceRequestError } from "@amr/source-sdk"
 import { normalizeTitle } from "@amr/normalize"
+import { applyUpdateCheckResult, db, updateManga, type LibraryManga } from "../../database"
 import {
-    applyUpdateCheckResult,
     chaptersForUpdateCheck,
     clampIdSizedChapterNumbers,
-    db,
-    repairMangahubChapters,
-    updateManga,
-    type LibraryManga
-} from "../../database"
+    repairMangahubChapters
+} from "../../core/repositories/chapters"
 import { restoreSourceLink } from "../../core/repositories/shadows"
 import { cacheCover } from "../../core/repositories/covers"
 import {
