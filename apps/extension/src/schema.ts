@@ -17,6 +17,7 @@ export const libraryMangaSchema = mangaRecordSchema
         lastReadChapterId: z.string().optional(),
         latestChapterNumber: z.number().finite().optional(),
         lastReadChapterNumber: z.number().finite().optional(),
+        lastReadChapterUrl: z.string().optional(),
         latestChapterAt: z.number().int().nonnegative().optional(),
         lastReadAt: z.number().int().nonnegative().optional(),
         manualTracking: z.boolean().optional(),
@@ -45,6 +46,7 @@ export const libraryMangaSchema = mangaRecordSchema
         listBaselinePending: z.boolean().optional(),
         sourceRestoredAt: z.number().int().nonnegative().optional(),
         autoAddedAt: z.number().int().nonnegative().optional(),
+        placedAt: z.number().int().nonnegative().optional(),
         altTitles: z.array(z.string()).optional(),
         mediaType: z.enum(["manga", "manhwa", "manhua", "webtoon", "novel", "book"]).optional()
     })

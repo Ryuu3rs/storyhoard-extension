@@ -7,14 +7,23 @@ import { db, type LibraryManga } from "../database"
 const mocks = vi.hoisted(() => ({
     findMovedSeriesFor: vi.fn(),
     listMangaChapters: vi.fn(),
-    recordTombstone: vi.fn(async () => undefined)
+    parked: [] as Array<{ ids: readonly string[]; replacedBy: string | undefined }>
 }))
 
 vi.mock("../sources", () => ({
     findMovedSeriesFor: mocks.findMovedSeriesFor,
     listMangaChapters: mocks.listMangaChapters
 }))
-vi.mock("../account", () => ({ recordTombstone: mocks.recordTombstone }))
+vi.mock("../account", () => ({
+    removeEverywhere: async (
+        ids: () => Promise<readonly string[]>,
+        replacedBy: string | undefined,
+        remove: () => Promise<unknown>
+    ) => {
+        mocks.parked.push({ ids: await ids(), replacedBy })
+        return remove()
+    }
+}))
 
 const { adoptFormerSeriesEntries, followMovedSeries, isSeriesGone } = await import("./moved-series")
 
@@ -60,6 +69,7 @@ const chapterRow = (n: number) => ({
 
 beforeEach(async () => {
     vi.clearAllMocks()
+    mocks.parked.length = 0
     await Promise.all(db.tables.map(table => table.clear()))
     await db.manga.put(item)
     await db.sourceLinks.put(link)
@@ -110,7 +120,7 @@ describe("followMovedSeries", () => {
         expect(await db.chapters.where("mangaId").equals(NEW_ID).count()).toBe(4)
         expect(await db.chapters.where("mangaId").equals(OLD_ID).count()).toBe(0)
         expect(await db.progress.where("mangaId").equals(NEW_ID).count()).toBe(1)
-        expect(mocks.recordTombstone).toHaveBeenCalledWith(OLD_ID, NEW_ID)
+        expect(mocks.parked).toEqual([{ ids: [OLD_ID], replacedBy: NEW_ID }])
     })
 
     it("lists the new address before touching anything, and leaves the title alone if it has no list", async () => {
