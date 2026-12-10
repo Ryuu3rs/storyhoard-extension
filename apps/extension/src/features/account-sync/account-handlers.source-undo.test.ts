@@ -12,7 +12,8 @@ storageReturnsCopies()
 const fetchMock = vi.fn<typeof fetch>()
 vi.stubGlobal("fetch", fetchMock)
 
-const { db, createBackup, restoreTitleFromBackup } = await import("../../database")
+const { db } = await import("../../database")
+const { createBackup, restoreTitleFromBackup } = await import("../../core/repositories/backups")
 const { runAccountSync } = await import("./account-handlers")
 
 const TOKEN = "weeb_test_token_1234567890"

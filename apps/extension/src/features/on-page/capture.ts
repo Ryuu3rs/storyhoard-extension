@@ -8,7 +8,6 @@ import {
 } from "@amr/source-sdk"
 import {
     chapterUrlWithoutPage,
-    createBackup,
     db,
     EXTERNAL_CHAPTER_TITLE,
     findSameSourceTitle,
@@ -21,6 +20,7 @@ import {
     trackTitles,
     type LibraryManga
 } from "../../database"
+import { createBackup } from "../../core/repositories/backups"
 import { saveProgress } from "../../core/repositories/progress"
 import { cacheCover } from "../../core/repositories/covers"
 import { recordAnalyticsEvent } from "../../core/repositories/analytics"

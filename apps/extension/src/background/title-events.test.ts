@@ -8,13 +8,10 @@ import {
     applyUpdateCheckResult,
     clampIdSizedChapterNumbers,
     clearLibrary,
-    createBackup,
     db,
     dropRenumberedRows,
-    exportDatabase,
     fixupDanglingChapterIds,
     healFutureUpdatedAt,
-    importDatabase,
     linkMangaToUrl,
     mergeImportedManga,
     mergeMangaRecords,
@@ -24,7 +21,6 @@ import {
     removeManga,
     removeSyncedMangaUnlessNewer,
     repairMangahubChapters,
-    restoreBackup,
     saveLinkedChapters,
     saveReaderResolvedChapter,
     saveResolvedChapter,
@@ -34,6 +30,7 @@ import {
     updateManga,
     type LibraryManga
 } from "../database"
+import { createBackup, exportDatabase, importDatabase, restoreBackup } from "../core/repositories/backups"
 import {
     addSyncedManga,
     applySyncAnswer,

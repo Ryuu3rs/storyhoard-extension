@@ -1,15 +1,8 @@
 import "fake-indexeddb/auto"
 import type { ChapterRecord, MangaRecord, ReadingProgress } from "@amr/contracts"
 import { beforeEach, describe, expect, it } from "vitest"
-import {
-    db,
-    exportDatabase,
-    importDatabase,
-    applyUpdateCheckResult,
-    fixupDanglingChapterIds,
-    mergeMangaRecords,
-    type LibraryManga
-} from "./database"
+import { db, applyUpdateCheckResult, fixupDanglingChapterIds, mergeMangaRecords, type LibraryManga } from "./database"
+import { exportDatabase, importDatabase } from "./core/repositories/backups"
 import { saveProgress } from "./core/repositories/progress"
 
 function manga(o: Partial<LibraryManga> = {}): LibraryManga {

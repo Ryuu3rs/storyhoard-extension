@@ -18,7 +18,8 @@ vi.stubGlobal(
     vi.fn(() => Promise.reject(new Error("no network")))
 )
 
-const { db, exportDatabase, importDatabase } = await import("../../database")
+const { db } = await import("../../database")
+const { exportDatabase, importDatabase } = await import("../../core/repositories/backups")
 const { readerHandlers, MAX_AUTO_ADDED_PER_SITE_PER_HOUR, MAX_AUTO_ADDED_PER_SITE_PER_DAY, MAX_AUTO_ADDED_PER_HOUR } =
     await import("./handlers")
 

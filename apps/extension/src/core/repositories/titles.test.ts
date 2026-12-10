@@ -7,6 +7,7 @@ import type { LibraryManga } from "../../database"
 vi.stubGlobal("browser", fakeBrowser)
 
 const database = await import("../../database")
+const backups = await import("./backups")
 const { db, rekeyManga, mergeMangaRecords, saveResolvedChapter } = database
 const { applyLatest, captureTitle, keepIdsWithTheirNumbers, mergeRelinkedTitle, mergeTitleRows, recordRead } =
     await import("./titles")
@@ -68,10 +69,10 @@ beforeEach(async () => {
 // The library holds `live`; a backup file holding `file` is restored over it.
 async function restoreOver(live: LibraryManga, file: LibraryManga): Promise<LibraryManga | undefined> {
     await db.manga.put(file)
-    const envelope = await database.exportDatabase()
+    const envelope = await backups.exportDatabase()
     await db.manga.clear()
     await db.manga.put(live)
-    await database.importDatabase(envelope)
+    await backups.importDatabase(envelope)
     return db.manga.get(live.id)
 }
 
@@ -402,21 +403,21 @@ describe("restoring a backup file over the library (importDatabase)", () => {
 
     it("restoring a file with another note twice does not grow the note", async () => {
         await db.manga.put(title("t", { notes: "From the file" }))
-        const envelope = await database.exportDatabase()
+        const envelope = await backups.exportDatabase()
         await db.manga.put(title("t", { notes: "Live note" }))
-        await database.importDatabase(envelope)
+        await backups.importDatabase(envelope)
         const once = (await db.manga.get("t"))?.notes
-        await database.importDatabase(envelope)
+        await backups.importDatabase(envelope)
         expect(once).toBe("Live note\n\nFrom the file")
         expect((await db.manga.get("t"))?.notes).toBe(once)
     })
 
     it("a file's note fills a title with none, and restoring it again does not grow it", async () => {
         await db.manga.put(title("t", { notes: "From the file" }))
-        const envelope = await database.exportDatabase()
+        const envelope = await backups.exportDatabase()
         await db.manga.put(title("t"))
-        await database.importDatabase(envelope)
-        await database.importDatabase(envelope)
+        await backups.importDatabase(envelope)
+        await backups.importDatabase(envelope)
         expect((await db.manga.get("t"))?.notes).toBe("From the file")
     })
 })

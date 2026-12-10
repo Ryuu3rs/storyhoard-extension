@@ -10,7 +10,8 @@ vi.mock("@amr/sources", () => ({
     }
 }))
 
-const { db, exportDatabase, importDatabase } = await import("../../database")
+const { db } = await import("../../database")
+const { exportDatabase, importDatabase } = await import("../../core/repositories/backups")
 const { listAllVersions } = await import("../../core/repositories/versions")
 const { putWorkOverride, listWorkOverrides } = await import("../../core/repositories/sources")
 const { ensureOwnSourceVersions, versionIdFor, ownSourceVersion, recordMirrorVersions } =

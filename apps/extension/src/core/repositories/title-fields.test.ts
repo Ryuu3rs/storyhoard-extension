@@ -30,6 +30,7 @@ vi.stubGlobal("fetch", fetchMock)
 
 const { _resetProtectedStoreForTests } = await import("../protected-store")
 const database = await import("../../database")
+const backups = await import("./backups")
 const { db } = database
 const progress = await import("./progress")
 const { toSyncItem } = await import("../../features/account-sync/account")
@@ -412,10 +413,10 @@ describe("restoring a backup file over the library (importDatabase merge)", () =
     ] as const) {
         it(`keeps groups whole: ${label}`, async () => {
             await db.manga.put(imported)
-            const envelope = await database.exportDatabase()
+            const envelope = await backups.exportDatabase()
             await db.manga.clear()
             await db.manga.put(live)
-            await database.importDatabase(envelope)
+            await backups.importDatabase(envelope)
             const after = await db.manga.get(ID)
             // autoAddedAt and placedAt never leave this device, so the file's copy has neither.
             expectNone(mergeProblems(after, [live, without(imported, "autoAddedAt", "placedAt")]))
@@ -597,10 +598,10 @@ describe("undoing a source change (restoreTitleFromBackup)", () => {
 
     it("puts the source back and keeps the reader's fields as they are now", async () => {
         await db.manga.put(full(ID, "demo", B_VALUES, "backup"))
-        const backupId = await database.createBackup("auto")
+        const backupId = await backups.createBackup("auto")
         const now = full(ID, "demo", A_VALUES, "now")
         await db.manga.put(now)
-        await database.restoreTitleFromBackup(backupId, ID)
+        await backups.restoreTitleFromBackup(backupId, ID)
         const after = await db.manga.get(ID)
         const backup = full(ID, "demo", B_VALUES, "backup")
         expectNone(

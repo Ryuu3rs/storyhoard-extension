@@ -11,19 +11,13 @@ import {
     clampIdSizedChapterNumbers,
     guardMangaOnCreate,
     guardMangaOnUpdate,
-    createBackup,
     db,
-    exportDatabase,
     fixupDanglingChapterIds,
-    importDatabase,
-    libraryChangeSignature,
-    listBackups,
     mergeMangaRecords,
     putChapters,
     rekeyManga,
     remapExternalChapterProgress,
     removeManga,
-    restoreBackup,
     saveLinkedChapters,
     saveReaderResolvedChapter,
     saveResolvedChapter,
@@ -31,6 +25,14 @@ import {
     switchMangaSource,
     trackExternalChapter
 } from "./database"
+import {
+    createBackup,
+    exportDatabase,
+    importDatabase,
+    libraryChangeSignature,
+    listBackups,
+    restoreBackup
+} from "./core/repositories/backups"
 import { listArchProfiles, putArchProfile } from "./core/repositories/sources"
 import { saveProgress } from "./core/repositories/progress"
 import { cacheCover, getCachedCovers } from "./core/repositories/covers"

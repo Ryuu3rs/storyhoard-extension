@@ -1,15 +1,14 @@
 import { normalizeTitle } from "@amr/normalize"
 import {
     clampTimestamp,
-    createBackup,
     db,
     healFutureUpdatedAt,
     isHttpUrl,
     promoteDetectedManga,
     removeSyncedMangaUnlessNewer,
-    sanitizeMangaRow,
     type LibraryManga
 } from "../../database"
+import { createBackup, sanitizeMangaRow } from "../../core/repositories/backups"
 import {
     addSyncedManga,
     applySyncAnswer,

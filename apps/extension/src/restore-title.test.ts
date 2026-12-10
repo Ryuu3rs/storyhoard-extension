@@ -7,7 +7,8 @@ import type { LibraryManga } from "./database"
 vi.stubGlobal("browser", fakeBrowser)
 storageReturnsCopies()
 
-const { db, createBackup, restoreTitleFromBackup } = await import("./database")
+const { db } = await import("./database")
+const { createBackup, restoreTitleFromBackup } = await import("./core/repositories/backups")
 const { applyRemoteItem } = await import("./features/account-sync/account-handlers")
 
 const T0 = 1_700_000_000_000

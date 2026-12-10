@@ -1,14 +1,13 @@
+import { db, seedDatabase } from "../../database"
 import {
     createBackup,
-    db,
     exportDatabase,
     importDatabase,
     libraryChangeSignature,
     listBackups,
     previewImport,
-    restoreBackup,
-    seedDatabase
-} from "../../database"
+    restoreBackup
+} from "../../core/repositories/backups"
 import { getSettings, updateSettings } from "../../settings"
 import { exportContentSignature, getSyncConfig, getSyncStatus, pullFromGist, pushToGist, setSyncConfig } from "./sync"
 import { configureBackupAlarm, configureSyncAlarm, configureUpdateAlarm } from "../../background/alarms"

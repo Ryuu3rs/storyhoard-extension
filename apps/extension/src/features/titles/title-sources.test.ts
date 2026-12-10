@@ -24,7 +24,8 @@ vi.mock("../../diag-log", () => ({ diag: { info: vi.fn(), warn: vi.fn(), error: 
 vi.mock("../updates/chapter-cache", () => ({ scheduleChapterListRefresh: vi.fn() }))
 vi.mock("../../settings", () => ({ getSettings: vi.fn().mockResolvedValue({ language: "en" }) }))
 
-const { db, listBackups, removeManga } = await import("../../database")
+const { db, removeManga } = await import("../../database")
+const { listBackups } = await import("../../core/repositories/backups")
 import type { LibraryManga, VersionRecord } from "../../database"
 const { listTitleSources, setPreferredSource, removeTitleVersion, linkAnotherSite, previewChange, isUnresolvedTitle } =
     await import("./title-sources")

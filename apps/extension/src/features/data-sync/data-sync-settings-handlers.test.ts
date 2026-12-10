@@ -486,7 +486,7 @@ describe("account sync starts over after the library is rewritten", () => {
 
     it("after a backup restore", async () => {
         const { dataSyncSettingsHandlers } = await import("./data-sync-settings-handlers")
-        const { createBackup } = await import("../../database")
+        const { createBackup } = await import("../../core/repositories/backups")
         await db.manga.add(manga)
         const id = await createBackup("auto")
         await linkedWithShadow()
