@@ -13,6 +13,7 @@
     import { getCachedCovers, type LibraryManga } from "../../src/database"
     import { hasNewerChapters, neverRead } from "../../src/reading-status"
     import { rowSubtitle } from "../../src/popup-row"
+    import { PopupCovers } from "../../src/popup-covers"
     import { libraryCoverMode, proxiedCoverUrl } from "../../src/cover-crossorigin"
     import { isCatalogAdd } from "../../src/find-source"
     import UsageNotice from "../app/UsageNotice.svelte"
@@ -101,6 +102,7 @@
     // The cached cover blobs the app renders from (read straight out of IndexedDB), falling back to the
     // title's cover address the way the app's library does.
     let coverSrcs = $state<Record<string, string>>({})
+    const covers = new PopupCovers(getCachedCovers)
     let failedCovers = $state<Set<string>>(new Set())
     let permittedOrigins = $state<readonly string[]>(browser.runtime.getManifest().host_permissions ?? [])
     // Held and dismissed start true so the offer never flashes up before they are read.
@@ -132,10 +134,16 @@
         void sendRuntimeMessage<LibraryManga[]>({ type: "library:list" })
             .then(list => {
                 library = list
-                void loadCovers(list)
+                void loadCovers()
             })
             .catch(() => (library = []))
             .finally(() => (libraryLoaded = true))
+        const revokeCovers = () => covers.revokeAll()
+        window.addEventListener("pagehide", revokeCovers)
+        return () => {
+            window.removeEventListener("pagehide", revokeCovers)
+            revokeCovers()
+        }
     })
 
     // The chapter on screen when its site is a registered source, and whether this site's access is held already
@@ -303,15 +311,13 @@
         void browser.storage.local.set({ [FOLLOW_ALL_DISMISSED_KEY]: true }).catch(() => undefined)
     }
 
-    async function loadCovers(list: LibraryManga[]): Promise<void> {
-        try {
-            const covers = await getCachedCovers(list.filter(m => !m.displayCoverUrl).map(m => m.id))
-            const next: Record<string, string> = {}
-            for (const [id, record] of covers) next[id] = URL.createObjectURL(record.blob)
-            coverSrcs = next
-        } catch {
-            // No covers is fine - rows fall back to a title initial.
-        }
+    // Covers only for the rows the list renders.
+    async function loadCovers(): Promise<void> {
+        coverSrcs = await covers.load(overview)
+    }
+
+    async function reloadCovers(): Promise<void> {
+        coverSrcs = await covers.reload(overview)
     }
 
     // Unread-first overview: titles with new chapters float to the top (the review's core ask),
@@ -404,7 +410,7 @@
                   : "Already in your library. This chapter is marked read."
             if (result.created) {
                 library = await sendRuntimeMessage<LibraryManga[]>({ type: "library:list" }).catch(() => library)
-                void loadCovers(library)
+                void reloadCovers()
             }
         } catch (cause) {
             message = cause instanceof Error ? cause.message : "This title could not be added."
