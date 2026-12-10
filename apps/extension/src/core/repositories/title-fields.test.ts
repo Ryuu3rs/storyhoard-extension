@@ -896,6 +896,55 @@ describe("typing a latest chapter number by hand (library:numbers)", () => {
         expect(after.latestResetAt).toBeTypeOf("number")
     })
 
+    const checkAgain = async (listed: ChapterRecord[]) => {
+        const typed = (await db.manga.get(ID))!
+        const { advanced } = await database.applyUpdateCheckResult({
+            mangaId: ID,
+            chapters: listed,
+            latest: listed[listed.length - 1],
+            previousLatestChapterId: typed.latestChapterId,
+            previousLatestChapterNumber: typed.latestChapterNumber
+        })
+        return { advanced, after: (await db.manga.get(ID))! }
+    }
+
+    it("a typed latest below the listed one is not announced as new by the next check of the same list", async () => {
+        await db.manga.put(plain(ID, { latestChapterNumber: 15, latestChapterId: `${ID}:chapter:15` }))
+        const listed = [chapter(ID, "demo", 10), chapter(ID, "demo", 15)]
+        await db.chapters.bulkPut(listed)
+        await numbers(10)
+        const { advanced, after } = await checkAgain(listed)
+        expect({ advanced, latestChapterAt: after.latestChapterAt }).toEqual({
+            advanced: false,
+            latestChapterAt: undefined
+        })
+    })
+
+    it("a typed latest above the list is not lowered or reset by the next check of the same list", async () => {
+        await db.manga.put(plain(ID, { latestChapterNumber: 15, latestChapterId: `${ID}:chapter:15` }))
+        const listed = [chapter(ID, "demo", 10), chapter(ID, "demo", 15)]
+        await db.chapters.bulkPut(listed)
+        await numbers(30)
+        const { advanced, after } = await checkAgain(listed)
+        expect({ advanced, number: after.latestChapterNumber, resetAt: after.latestResetAt ?? null }).toEqual({
+            advanced: false,
+            number: 30,
+            resetAt: null
+        })
+    })
+
+    it("a typed latest above the list still rises with a genuinely new chapter", async () => {
+        await db.manga.put(plain(ID, { latestChapterNumber: 15, latestChapterId: `${ID}:chapter:15` }))
+        await db.chapters.bulkPut([chapter(ID, "demo", 10), chapter(ID, "demo", 15)])
+        await numbers(30)
+        const { advanced, after } = await checkAgain([chapter(ID, "demo", 15), chapter(ID, "demo", 31)])
+        expect({ advanced, number: after.latestChapterNumber, id: after.latestChapterId }).toEqual({
+            advanced: true,
+            number: 31,
+            id: `${ID}:chapter:31`
+        })
+    })
+
     it("blanking the latest number drops its chapter id too", async () => {
         await db.manga.put(plain(ID, { latestChapterNumber: 20, latestChapterId: `${ID}:chapter:20` }))
         await numbers(null)

@@ -2232,6 +2232,9 @@ export async function applyUpdateCheckResult(input: {
             }
         }
         const stored = input.profileListed ? await db.chapters.where("mangaId").equals(input.mangaId).toArray() : []
+        // A latest this title already had listed before this check is not news. The title's latest can sit apart
+        // from it only after a typed number, a merge or a pull moved it, never because the site added a chapter.
+        const listedBefore = input.latest !== undefined && (await db.chapters.get(input.latest.id)) !== undefined
         await db.chapters.bulkPut(input.chapters)
         if (input.purgeStaleMangahub) {
             await input.purgeStaleMangahub(new Set(input.chapters.map(c => c.id)))
@@ -2245,11 +2248,22 @@ export async function applyUpdateCheckResult(input: {
             latest !== undefined &&
             previousNumber !== undefined &&
             latest.sortKey < previousNumber
-        if (latest && latest.id !== previousId && !stoppedShort) {
+        // A latest with no chapter of its own (a number typed above the list) is only lowered by a list that shows
+        // something new; the same list it was typed against proves nothing.
+        const unprovenLowering =
+            latest !== undefined &&
+            previousId === undefined &&
+            listedBefore &&
+            previousNumber !== undefined &&
+            latest.sortKey < previousNumber
+        if (latest && latest.id !== previousId && !stoppedShort && !unprovenLowering) {
             const baseline =
                 input.profileListed === true &&
                 (current.listBaselinePending === true || (previousNumber === undefined && previousId === undefined))
-            advanced = !baseline && (!Number.isFinite(latest.sortKey) || latest.sortKey > (previousNumber ?? -1))
+            advanced =
+                !baseline &&
+                !listedBefore &&
+                (!Number.isFinite(latest.sortKey) || latest.sortKey > (previousNumber ?? -1))
             // The source itself may now list a lower latest (a re-slug or a removed chapter), which sync may
             // then lower too. The new-chapter time is stamped only on a genuine advance, not on a re-slug, so
             // "recently updated" reflects real releases.
