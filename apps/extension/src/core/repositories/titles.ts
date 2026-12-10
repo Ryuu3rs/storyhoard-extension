@@ -33,16 +33,17 @@ function setValue(row: Fields, field: TitleField, value: unknown): void {
     else row[field] = value
 }
 
-const known = (values: unknown[]): number[] =>
-    values.filter((value): value is number => typeof value === "number" && Number.isFinite(value))
+type Dated = { addedAt?: number; updatedAt?: number }
 
-// When a title was first added, from two rows of it: the earlier time. A row stored without one falls back to
-// the other row's, then to the earlier row clock, then to now, so the result is never NaN.
-function firstAdded(a: { addedAt?: number; updatedAt?: number }, b: { addedAt?: number; updatedAt?: number }): number {
-    const added = known([a.addedAt, b.addedAt])
-    if (added.length > 0) return Math.min(...added)
-    const updated = known([a.updatedAt, b.updatedAt])
-    return updated.length > 0 ? Math.min(...updated) : Date.now()
+const isTime = (value: unknown): value is number => typeof value === "number" && Number.isFinite(value)
+
+// When a title was first added, from the stored rows of it: the earliest add time, where a row stored without one
+// counts from its own clock (it existed by then). Only when no row knows either does `otherwise` (a capture's
+// time) or now count, so the result is never NaN and never later than a stored row proves.
+function firstAdded(rows: Dated[], otherwise?: number): number {
+    const times = rows.map(row => (isTime(row.addedAt) ? row.addedAt : row.updatedAt)).filter(isTime)
+    if (times.length > 0) return Math.min(...times)
+    return isTime(otherwise) ? otherwise : Date.now()
 }
 
 export type CaptureInput = {
@@ -75,7 +76,7 @@ export function captureTitle(existing: LibraryManga | undefined, input: CaptureI
     for (const field of CAPTURE_KEEPS) setValue(row, field, existing[field])
     // rating is part of what a site may give; the stored one stays when the site gives none.
     if (manga.rating) row["rating"] = manga.rating
-    row["addedAt"] = firstAdded(existing, manga)
+    row["addedAt"] = firstAdded([existing], manga.addedAt)
 
     const stored = existing.latestChapterNumber
     const rises =
@@ -199,7 +200,7 @@ export function mergeTitleRows(
         "notes",
         primary.notes && other.notes ? joinNotes(primary.notes, other.notes) : (primary.notes ?? other.notes)
     )
-    row["addedAt"] = firstAdded(primary, other)
+    row["addedAt"] = firstAdded([primary, other])
     return row as LibraryManga
 }
 

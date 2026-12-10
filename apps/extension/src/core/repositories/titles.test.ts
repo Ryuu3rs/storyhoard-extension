@@ -405,6 +405,15 @@ describe("mergeTitleRows: notes and categories", () => {
     })
 })
 
+describe("addedAt", () => {
+    it("two rows with addedAt merge to the earlier in either order", () => {
+        const a = title("a", { addedAt: 50 })
+        const b = title("b", { addedAt: 70 })
+        expect(mergeTitleRows(a, b, { sameSource: true }).addedAt).toBe(50)
+        expect(mergeTitleRows(b, a, { sameSource: true }).addedAt).toBe(50)
+    })
+})
+
 describe("an old stored row without addedAt", () => {
     const stored = (id: string) => {
         const row = title(id, { updatedAt: 50 })
@@ -412,7 +421,7 @@ describe("an old stored row without addedAt", () => {
         return row
     }
 
-    it("a capture over it stores a time, not NaN", () => {
+    it("a capture over it takes the stored row's clock, not the capture time, and never NaN", () => {
         const captured = captureTitle(stored("t"), {
             manga: {
                 id: "t",
@@ -426,8 +435,14 @@ describe("an old stored row without addedAt", () => {
             chapter: chapter("t", 3),
             sourceLink: link("t")
         })
-        expect(captured.addedAt).toBe(5000)
+        // The stored row's own clock proves the title existed by then, so the capture's time is not taken: a
+        // removal made elsewhere between the two must still count as a removal, not a re-add.
+        expect(captured.addedAt).toBe(50)
         expect(libraryMangaSchema.safeParse(captured).success).toBe(true)
+    })
+
+    it("a merge with it takes the earlier of its clock and the other copy's add time", () => {
+        expect(mergeTitleRows(title("p", { addedAt: 70 }), stored("l"), { sameSource: true }).addedAt).toBe(50)
     })
 
     it("a merge with it takes the other copy's time", () => {
