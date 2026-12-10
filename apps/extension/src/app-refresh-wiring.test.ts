@@ -8,6 +8,7 @@ const app = read("../entrypoints/app/App.svelte")
 const statsSection = read("../entrypoints/app/sections/StatsSection.svelte")
 const settingsSection = read("../entrypoints/app/sections/SettingsSection.svelte")
 const dataSection = read("../entrypoints/app/sections/DataSection.svelte")
+const sourcesSection = read("../entrypoints/app/sections/SourcesSection.svelte")
 
 describe("app live refresh wiring", () => {
     it("refreshes the library only while the tab is visible, plus once on every return to it", () => {
@@ -18,8 +19,9 @@ describe("app live refresh wiring", () => {
         expect(app).not.toMatch(/addEventListener\("visibilitychange"/)
     })
 
-    it("reloads site sessions only while the tab is visible", () => {
-        expect(app).toContain('subscribeLiveWhenVisible(["siteSessions"], () => void loadSiteSessions())')
+    it("reloads site sessions only while the tab is visible, from the open Sources section", () => {
+        expect(sourcesSection).toContain('subscribeLiveWhenVisible(["siteSessions"], () => void loadSiteSessions())')
+        expect(app).not.toContain("site-session:list")
     })
 })
 
@@ -88,6 +90,31 @@ describe("app section loading", () => {
         expect(app).toMatch(/account\.pullGist\(async \(\) => \{[^}]*backupsVersion \+= 1/)
         expect(dataSection).toMatch(
             /if \(backupsVersion === backupsSeenVersion\) return\s*backupsSeenVersion = backupsVersion\s*void loadBackups\(\)/
+        )
+    })
+    it("loads the Sources section only once Sources is opened, and hands it a popup's find request", () => {
+        expect(app).not.toMatch(/^\s*import (?!type )[\w{}, ]+ from "\.\/sections\/SourcesSection\.svelte"/m)
+        expect(app.match(/import\("\.\/sections\/SourcesSection\.svelte"\)/g)).toHaveLength(1)
+        expect(app).toMatch(
+            /if \(nav\.section === "Sources" && !SourcesSection\) \{\s*void import\("\.\/sections\/SourcesSection\.svelte"\)/
+        )
+        expect(app).toMatch(/\{:else if nav\.section === "Sources"\}\s*\{#if SourcesSection\}\s*<SourcesSection\s/)
+        for (const type of ["sources:ping", "source:find-titles", "source:move", "source:rename", "source:remove"]) {
+            expect(app).not.toContain(`type: "${type}"`)
+            expect(sourcesSection).toContain(`type: "${type}"`)
+        }
+        expect(app).toMatch(
+            /nav\.section = "Sources"\s*window\.history\.replaceState\([^)]*\)\s*sourcesFindOn = findOn/
+        )
+        expect(sourcesSection).toMatch(
+            /if \(!findOn\) return\s*const sourceId = findOn\s*onfindstarted\(\)\s*void findTitlesHere\(sourceId\)/
+        )
+        expect(sourcesSection).not.toContain('nav.section === "Sources"')
+    })
+
+    it("still stops a running find on page close after the Sources section is left", () => {
+        expect(sourcesSection).toMatch(
+            /<script module lang="ts">[\s\S]*window\.addEventListener\("pagehide", \(\) => \{\s*if \(findPanel\?\.phase === "looking"\) cancelFindOn\(findPanel\.sourceId\)[\s\S]*<\/script>\s*<script lang="ts">/
         )
     })
     it("requests stats from the open Stats section, once per stale mark", () => {
