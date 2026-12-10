@@ -12,8 +12,8 @@
         statusOf,
         readChapterLabel,
         effectiveReadingStatus,
-        isOngoing,
-        unreadChapterCount
+        unreadChapterCount,
+        hasUpdates
     } from "../../src/reading-status"
     import type { AppSettings } from "../../src/settings"
     import { SITE_BASE, type AccountProfile } from "../../src/account"
@@ -105,7 +105,6 @@
     import { pruneSelectionToVisible } from "../../src/library-selection"
     import {
         LIBRARY_SORTS,
-        LIBRARY_STATUSES,
         MORE_STATUSES,
         TAB_STATUSES,
         filterTokens,
@@ -116,6 +115,7 @@
         type FilterTokenKey,
         type LibraryStatus
     } from "../../src/library-controls"
+    import { countStatuses, statusFacts, statusMatches } from "../../src/status-filter"
     import { subscribeLiveWhenVisible } from "../../src/live"
     import { isValidUrl, openExternal } from "../../src/open-external"
     import ActivityHeatmap from "./ActivityHeatmap.svelte"
@@ -289,7 +289,7 @@
         for (const el of node.querySelectorAll("[data-settings-section]")) io.observe(el)
         return { destroy: () => io.disconnect() }
     }
-    let library = $state<LibraryManga[]>([])
+    let library = $state.raw<LibraryManga[]>([])
     let settings = $state<AppSettings | undefined>()
     const showCommunityLink = $derived((settings?.showCommunity ?? true) && siteReachable)
     // Local optimistic mirrors of specific settings controls - driven synchronously by
@@ -996,7 +996,7 @@
         void refresh()
     }
     let failedCovers = $state<Set<string>>(new Set())
-    let coverSrcs = $state<Record<string, string>>({})
+    let coverSrcs = $state.raw<Record<string, string>>({})
     // cachedAt of the covers-table row each entry in coverSrcs was created from -
     // lets loadCachedCovers detect that a blob was re-cached (capture.ts rewrites
     // the cover on every successful capture) and revoke+recreate just that one
@@ -2046,7 +2046,7 @@
         chapterUrl?: string | null
         mangaUrl?: string | null
     }
-    let history = $state<HistoryEntry[]>([])
+    let history = $state.raw<HistoryEntry[]>([])
     let historyLoaded = $state(false)
     let expandedHistory = $state<Set<string>>(new Set())
 
@@ -2127,16 +2127,6 @@
 
     function isRecentlyAdded(manga: LibraryManga): boolean {
         return manga.addedAt > Date.now() - DAY_MS
-    }
-
-    // Updates-list / "Updated"-chip membership: newer chapters, OR a never-opened title
-    // that has any chapter to read. Kept distinct from hasNewerChapters so the badge and
-    // the Updates list can disagree on the never-read case exactly as they did before.
-    function hasUpdates(manga: LibraryManga): boolean {
-        return (
-            hasNewerChapters(manga) ||
-            (neverRead(manga) && (manga.latestChapterId !== undefined || manga.latestChapterNumber !== undefined))
-        )
     }
 
     let unsubscribeLive: (() => void) | undefined
@@ -4296,19 +4286,9 @@
     }
 
     // The status-chip predicate for a given filter value, independent of the active chip and of
-    // the search/tag/advanced filters - so it can drive both the current filter and the per-chip
-    // counts shown next to each status.
+    // the search/tag/advanced filters.
     function matchesStatus(m: LibraryManga, f: string): boolean {
-        if (f === "all") return true
-        if (f === "manual") return Boolean(m.manualTracking) && !hasNoSite(m)
-        if (f === "no-site") return hasNoSite(m)
-        const effective = effectiveReadingStatus(m, { autoPauseDays, now: Date.now() })
-        if (f === "updates") {
-            return hasUpdates(m) && effective !== "on-hold" && effective !== "dropped" && effective !== "completed"
-        }
-        if (f === "ongoing") return isOngoing(effective)
-        // "unread" | "reading" | "completed" | "on-hold" | "dropped" map 1:1 to the effective status.
-        return effective === f
+        return f === "all" || statusMatches(f, statusFacts(m, { autoPauseDays, now: Date.now() }))
     }
 
     function matchesFilter(m: LibraryManga): boolean {
@@ -4394,7 +4374,6 @@
         libraryFilterSettled = true
         if (libraryFilter === "updates" && (statusCounts["updates"] ?? 0) === 0) libraryFilter = "ongoing"
     })
-    const LIBRARY_FILTERS = LIBRARY_STATUSES
     // Per-chip counts shown next to each status. Counted over the library narrowed by the
     // search + tag/genre + advanced filters (but NOT the active status chip), so each number is
     // "how many you'd see if you clicked this chip".
@@ -4412,12 +4391,8 @@
         )
     })
     const statusCounts = $derived.by(() => {
-        const counts: Record<string, number> = {}
-        for (const f of LIBRARY_FILTERS) counts[f] = 0
-        for (const m of statusCountBase) {
-            for (const f of LIBRARY_FILTERS) if (matchesStatus(m, f)) counts[f] = (counts[f] ?? 0) + 1
-        }
-        return counts
+        const opts = { autoPauseDays, now: Date.now() }
+        return countStatuses(statusCountBase, m => statusFacts(m, opts))
     })
 
     // Library toolbar: one calm bar, four status tabs plus More, one Filter sheet, one tools menu.
@@ -5088,7 +5063,7 @@
     let weebDiscover = $state<WeebDiscover | null>(null)
     let weebDiscoverLoading = $state(false)
     const discoverColdStart = $derived(libraryLoaded && isColdStartLibrary(library.length))
-    const weebRails = $derived(weebDiscover ? withoutOwned(weebDiscover.rails, library) : [])
+    const weebRails = $derived(weebDiscover ? withoutOwned(weebDiscover.rails, ownedIndex) : [])
     async function loadWeebDiscover() {
         weebDiscoverLoading = true
         try {
@@ -7601,6 +7576,8 @@
                                     {#if (coverSrcs[manga.id] ?? manga.coverUrl) && !failedCovers.has(manga.id)}<img
                                             src={proxiedCoverUrl(coverSrcs[manga.id] ?? manga.coverUrl)}
                                             alt={manga.title}
+                                            loading="lazy"
+                                            decoding="async"
                                             data-source={manga.sourceId}
                                             class:nsfw-blur={manga.nsfw && (settings?.blurNsfw ?? true)}
                                             onerror={() => coverFailed(manga.id)} />{:else}<span
@@ -7689,6 +7666,8 @@
                                 {#if (coverSrcs[manga.id] ?? manga.coverUrl) && !failedCovers.has(manga.id)}<img
                                         src={proxiedCoverUrl(coverSrcs[manga.id] ?? manga.coverUrl)}
                                         alt=""
+                                        loading="lazy"
+                                        decoding="async"
                                         data-source={manga.sourceId}
                                         class:nsfw-blur={manga.nsfw && (settings?.blurNsfw ?? true)}
                                         onerror={() => coverFailed(manga.id)} />{:else}<span

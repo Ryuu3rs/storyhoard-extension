@@ -18,6 +18,7 @@ import {
     type WeebDiscoverRail
 } from "./weeb-discover"
 import { runtimeRequestSchema } from "./runtime"
+import { indexLibrary } from "./search-view"
 
 const SITE = "https://weeb.example"
 
@@ -362,17 +363,21 @@ describe("library exclusion and the near-empty switch", () => {
     ]
 
     it("never shows a title the library has, by AniList id, Work id, name or other name", () => {
-        expect(withoutOwned(rails, [{ title: "Something else", anilistId: 105398 }])[0]!.items).toHaveLength(2)
-        expect(withoutOwned(rails, [{ title: "Renamed by me", workId: "w_two" }])[0]!.items).toHaveLength(2)
-        expect(withoutOwned(rails, [{ title: "na honjaman level-up" }])[0]!.items).toHaveLength(2)
-        expect(withoutOwned(rails, [{ title: "Drittes" }])[0]!.items.map(i => i.title)).toEqual([
+        expect(
+            withoutOwned(rails, indexLibrary([{ title: "Something else", anilistId: 105398 }]))[0]!.items
+        ).toHaveLength(2)
+        expect(withoutOwned(rails, indexLibrary([{ title: "Renamed by me", workId: "w_two" }]))[0]!.items).toHaveLength(
+            2
+        )
+        expect(withoutOwned(rails, indexLibrary([{ title: "na honjaman level-up" }]))[0]!.items).toHaveLength(2)
+        expect(withoutOwned(rails, indexLibrary([{ title: "Drittes" }]))[0]!.items.map(i => i.title)).toEqual([
             "Solo Leveling",
             "Second Title"
         ])
     })
 
     it("drops a rail the library empties", () => {
-        expect(withoutOwned(rails, [{ title: "Only Pick" }]).map(r => r.rail)).toEqual(["trending"])
+        expect(withoutOwned(rails, indexLibrary([{ title: "Only Pick" }])).map(r => r.rail)).toEqual(["trending"])
     })
 
     it("leads with weeb.ltd rails below five titles", () => {
@@ -499,7 +504,7 @@ describe("planToReadRequest", () => {
                 items: [parseDiscoverItem({ ...item, anilistId: 7, workId: null, title: "Drittes", altTitles: [] })!]
             }
         ]
-        expect(withoutOwned(rails, [{ title: "Third Title", altTitles: ["Drittes"] }])).toEqual([])
+        expect(withoutOwned(rails, indexLibrary([{ title: "Third Title", altTitles: ["Drittes"] }]))).toEqual([])
     })
 })
 
@@ -527,8 +532,8 @@ const oneRail = (items: WeebDiscoverRail["items"]): WeebDiscoverRail => ({
 describe("owned titles leave the rails", () => {
     it("drops a short-named title the library already has under the same name", () => {
         const short = parseDiscoverItem(rawItem(116589, "86"))!
-        expect(withoutOwned([oneRail([short])], [{ title: "86" }])).toEqual([])
-        expect(withoutOwned([oneRail([short])], [{ title: "86 Eighty Six" }])).toHaveLength(1)
+        expect(withoutOwned([oneRail([short])], indexLibrary([{ title: "86" }]))).toEqual([])
+        expect(withoutOwned([oneRail([short])], indexLibrary([{ title: "86 Eighty Six" }]))).toHaveLength(1)
     })
 
     it("reads each library title once when filtering four rails against a 3000-title library", () => {
@@ -556,7 +561,7 @@ describe("owned titles leave the rails", () => {
         const itemCount = rails.reduce((sum, rail) => sum + rail.items.length, 0)
 
         const start = performance.now()
-        const kept = withoutOwned(rails, library)
+        const kept = withoutOwned(rails, indexLibrary(library))
         const elapsed = performance.now() - start
 
         expect(kept.flatMap(rail => rail.items)).toHaveLength(itemCount)
