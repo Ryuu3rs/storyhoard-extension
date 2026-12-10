@@ -40,7 +40,7 @@ vi.mock("./panel-injection", () => ({ injectPanelForTab: mocks.injectPanelForTab
 vi.mock("./tab-fetch", () => ({ isInternalTab: mocks.isInternalTab, isInternalUrl: mocks.isInternalUrl }))
 vi.mock("./user-sources-ready", () => ({ userSourcesReady: mocks.userSourcesReady }))
 
-const { handleTabUpdated, forgetTab, recheckTab } = await import("./tab-updated")
+const { handleTabUpdated, forgetTab, listenForTabUpdates, recheckTab } = await import("./tab-updated")
 
 const permissions = { contains: vi.fn() }
 const tabs = { get: vi.fn() }
@@ -124,6 +124,70 @@ describe("cold start: added sources are registered before any decision", () => {
 
         expect(mocks.setAddAvailableBadge).not.toHaveBeenCalled()
         expect(mocks.injectPanelForTab).toHaveBeenCalledTimes(1)
+    })
+})
+
+describe("changes that are neither a status nor an address", () => {
+    it("return before waiting for registration and touch nothing", async () => {
+        mocks.userSourcesReady.mockReturnValue(new Promise<void>(() => {}))
+
+        const changes: Array<{ status?: string; url?: string; title?: string; favIconUrl?: string }> = [
+            {},
+            { title: "New title" },
+            { favIconUrl: "https://reader.example/f.ico" }
+        ]
+        for (const changeInfo of changes) {
+            await handleTabUpdated(1, changeInfo, { url: READER_URL })
+        }
+
+        expect(mocks.userSourcesReady).not.toHaveBeenCalled()
+        expect(mocks.isInternalTab).not.toHaveBeenCalled()
+        expect(mocks.clearAddAvailableBadge).not.toHaveBeenCalled()
+        expect(mocks.captureChapter).not.toHaveBeenCalled()
+        expect(mocks.findSource).not.toHaveBeenCalled()
+        expect(mocks.injectPanelForTab).not.toHaveBeenCalled()
+        expect(mocks.setAddAvailableBadge).not.toHaveBeenCalled()
+    })
+
+    it("still waits for registration on a status change alone", async () => {
+        await handleTabUpdated(1, { status: "loading" }, { url: READER_URL })
+        expect(mocks.userSourcesReady).toHaveBeenCalledTimes(1)
+    })
+
+    it("still clears the badge and waits on an address change alone", async () => {
+        await handleTabUpdated(1, { url: READER_URL }, { url: READER_URL })
+        expect(mocks.clearAddAvailableBadge).toHaveBeenCalledWith(1)
+        expect(mocks.userSourcesReady).toHaveBeenCalledTimes(1)
+        expect(mocks.captureChapter).toHaveBeenCalledWith(READER_URL)
+    })
+})
+
+describe("listenForTabUpdates", () => {
+    const listener = () => {}
+
+    afterEach(() => {
+        vi.unstubAllEnvs()
+    })
+
+    it("asks Firefox for status and address changes only", () => {
+        vi.stubEnv("BROWSER", "firefox")
+        const addListener = vi.fn()
+        vi.stubGlobal("browser", { tabs: { onUpdated: { addListener } } })
+
+        listenForTabUpdates(listener)
+
+        expect(addListener).toHaveBeenCalledWith(listener, { properties: ["status", "url"] })
+    })
+
+    it("passes no filter on Chromium, which takes none", () => {
+        vi.stubEnv("BROWSER", "chrome")
+        const addListener = vi.fn()
+        vi.stubGlobal("browser", { tabs: { onUpdated: { addListener } } })
+
+        listenForTabUpdates(listener)
+
+        expect(addListener).toHaveBeenCalledTimes(1)
+        expect(addListener.mock.calls[0]).toEqual([listener])
     })
 })
 

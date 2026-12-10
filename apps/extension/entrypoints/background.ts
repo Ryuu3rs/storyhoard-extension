@@ -14,7 +14,7 @@ import { parseRuntimeRequest, type RuntimeRequest } from "../src/runtime"
 import { searchMangaStreaming } from "../src/sources"
 import { success, failure, type HandlerContext } from "../src/background/handler-types"
 import { clearAddedBadge, ADD_BADGE_ALARM_NAME, repairSiteWideStubs } from "../src/background/capture"
-import { handleTabUpdated, forgetTab } from "../src/background/tab-updated"
+import { handleTabUpdated, forgetTab, listenForTabUpdates } from "../src/background/tab-updated"
 import { onPermissionsAdded } from "../src/background/follow-all"
 import { onSiteGrantAdded } from "../src/background/site-grant"
 import { applyClientIdentityRule } from "../src/background/client-identity"
@@ -260,9 +260,9 @@ export default defineBackground(() => {
         })()
     })
 
-    // Unfiltered on both browsers: a user-added site's origin is not in SOURCE_ORIGINS, so a
-    // Firefox URL filter would never fire for it. captureChapter ignores non-source URLs internally.
-    browser.tabs.onUpdated.addListener((tabId, changeInfo, tab) => {
+    // No URL filter on either browser (see listenForTabUpdates). captureChapter ignores non-source URLs
+    // internally.
+    listenForTabUpdates((tabId, changeInfo, tab) => {
         void handleTabUpdated(tabId, changeInfo, tab).catch(error => {
             console.warn("[AMR] Tab update handling failed", error)
         })
