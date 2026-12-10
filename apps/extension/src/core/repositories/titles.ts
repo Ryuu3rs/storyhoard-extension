@@ -127,11 +127,18 @@ function mergePosition(
     setValue(row, group.clock, laterOf(primary[group.clock], other[group.clock]))
 }
 
+// The status comes whole from the copy that changed it last, as in sync: a later clear beats an older status.
+// Only when a copy has no stamp (a status from before stamps existed) does the one held win, the primary's first.
 function mergeStatus(row: Fields, primary: LibraryManga, other: LibraryManga): void {
+    const mine = primary.readingStatusUpdatedAt
+    const theirs = other.readingStatusUpdatedAt
+    if (mine !== undefined && theirs !== undefined) {
+        const winner = theirs > mine || (theirs === mine && primary.readingStatus === undefined) ? other : primary
+        return setGroup(row, STATUS_GROUP.fields, winner)
+    }
     if (primary.readingStatus !== undefined) return setGroup(row, STATUS_GROUP.fields, primary)
     if (other.readingStatus !== undefined) return setGroup(row, STATUS_GROUP.fields, other)
-    // Neither holds a status: the later clear is the one that counts.
-    setValue(row, "readingStatusUpdatedAt", laterOf(primary.readingStatusUpdatedAt, other.readingStatusUpdatedAt))
+    setValue(row, "readingStatusUpdatedAt", laterOf(mine, theirs))
 }
 
 const holdsGroup = (group: FieldGroup, row: Partial<LibraryManga>) => group.fields.some(f => row[f] !== undefined)

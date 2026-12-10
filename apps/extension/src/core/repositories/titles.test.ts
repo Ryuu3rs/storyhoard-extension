@@ -6,7 +6,9 @@ import type { LibraryManga } from "../../database"
 
 vi.stubGlobal("browser", fakeBrowser)
 
-const { db, rekeyManga, mergeMangaRecords, saveResolvedChapter } = await import("../../database")
+const database = await import("../../database")
+const { db, rekeyManga, mergeMangaRecords, saveResolvedChapter } = database
+const { mergeTitleRows } = await import("./titles")
 
 const HOST = "https://reader.example.invalid"
 
@@ -50,8 +52,26 @@ const clocks = {
 
 beforeEach(async () => {
     fakeBrowser.reset()
-    await Promise.all([db.manga.clear(), db.chapters.clear(), db.sourceLinks.clear()])
+    await Promise.all([
+        db.manga.clear(),
+        db.chapters.clear(),
+        db.sourceLinks.clear(),
+        db.progress.clear(),
+        db.historyEvents.clear(),
+        db.backups.clear(),
+        db.versions.clear()
+    ])
 })
+
+// The library holds `live`; a backup file holding `file` is restored over it.
+async function restoreOver(live: LibraryManga, file: LibraryManga): Promise<LibraryManga | undefined> {
+    await db.manga.put(file)
+    const envelope = await database.exportDatabase()
+    await db.manga.clear()
+    await db.manga.put(live)
+    await database.importDatabase(envelope)
+    return db.manga.get(live.id)
+}
 
 describe("chapter capture (saveResolvedChapter)", () => {
     const capture = (n: number) =>
@@ -98,5 +118,54 @@ describe("mergeMangaRecords", () => {
         await db.manga.put(title("l", { readingStatus: "dropped", readingStatusUpdatedAt: 700 }))
         const merged = await mergeMangaRecords("p", ["l"])
         expect(merged).toMatchObject({ readingStatus: "dropped", readingStatusUpdatedAt: 700 })
+    })
+
+    it("takes the loser's status when it was set after the primary's", async () => {
+        await db.manga.bulkPut([
+            title("p", { readingStatus: "planning", readingStatusUpdatedAt: 100 }),
+            title("l", { readingStatus: "paused", readingStatusUpdatedAt: 900 })
+        ])
+        const merged = await mergeMangaRecords("p", ["l"])
+        expect(merged).toMatchObject({ readingStatus: "paused", readingStatusUpdatedAt: 900 })
+    })
+
+    it("does not bring back a status the primary cleared later", async () => {
+        await db.manga.bulkPut([
+            title("p", { readingStatusUpdatedAt: 900 }),
+            title("l", { readingStatus: "dropped", readingStatusUpdatedAt: 100 })
+        ])
+        const merged = await mergeMangaRecords("p", ["l"])
+        expect(merged?.readingStatus).toBeUndefined()
+        expect(merged?.readingStatusUpdatedAt).toBe(900)
+    })
+})
+
+describe("mergeTitleRows: the status group", () => {
+    it("keeps a later clear on the primary over an older status on the other copy", () => {
+        const merged = mergeTitleRows(
+            title("p", { readingStatusUpdatedAt: 5000 }),
+            title("l", { readingStatus: "dropped", readingStatusUpdatedAt: 3000 }),
+            { sameSource: true }
+        )
+        expect(merged.readingStatus).toBeUndefined()
+        expect(merged.readingStatusUpdatedAt).toBe(5000)
+    })
+
+    it("keeps the primary's status whole when it has no stamp to compare", () => {
+        const merged = mergeTitleRows(
+            title("p", { readingStatus: "paused" }),
+            title("l", { readingStatus: "dropped", readingStatusUpdatedAt: 800 }),
+            { sameSource: true }
+        )
+        expect(merged.readingStatus).toBe("paused")
+        expect(merged).not.toHaveProperty("readingStatusUpdatedAt")
+    })
+
+    it("a restored backup does not bring back a status cleared since", async () => {
+        const after = await restoreOver(
+            title("t", { readingStatusUpdatedAt: 5000 }),
+            title("t", { readingStatus: "dropped", readingStatusUpdatedAt: 3000 })
+        )
+        expect(after?.readingStatus).toBeUndefined()
     })
 })
