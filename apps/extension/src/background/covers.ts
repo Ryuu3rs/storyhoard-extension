@@ -1,26 +1,8 @@
-import { isPublicHttpsUrl } from "@amr/source-sdk"
 import { isAnimatedBlob } from "../animated-image"
+import { isPublicCoverUrl } from "../core/cover-url"
 
 const MAX_COVER_BYTES = 2 * 1024 * 1024
 const COVER_TIMEOUT_MS = 15_000
-
-// The only cover addresses kept on a row: a refused one would still be loaded by <img> on every view.
-export function isPublicCoverUrl(raw: unknown): raw is string {
-    if (typeof raw !== "string") return false
-    try {
-        return isPublicHttpsUrl(new URL(raw))
-    } catch {
-        return false
-    }
-}
-
-export const MAX_COVER_URL_LENGTH = 2048
-
-// A cover named in a server answer: public https and a sane length, or none. A longer one is refused, not
-// cut, since a cut address is another address.
-export function publicCoverOrNull(raw: unknown): string | null {
-    return typeof raw === "string" && raw.length <= MAX_COVER_URL_LENGTH && isPublicCoverUrl(raw) ? raw : null
-}
 
 // Read at most MAX_COVER_BYTES of the body, stopping (and cancelling the transfer) the moment it is
 // exceeded, so a hostile host cannot make the worker buffer an unbounded response. A response that

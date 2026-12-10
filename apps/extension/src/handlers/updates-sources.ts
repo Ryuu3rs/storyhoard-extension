@@ -23,7 +23,8 @@ import {
     resolveGenresFor,
     searchManga
 } from "../sources"
-import { fetchCoverBlob, isPublicCoverUrl } from "../background/covers"
+import { fetchCoverBlob } from "../background/covers"
+import { isPublicCoverUrl } from "../core/cover-url"
 import { proxiedCoverUrl } from "../cover-crossorigin"
 import { resolveMetadata } from "../metadata"
 import { diag } from "../diag-log"

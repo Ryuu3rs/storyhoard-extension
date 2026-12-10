@@ -1,5 +1,5 @@
 import { restartUsageWindow } from "./core/usage-window"
-import { isPublicCoverUrl } from "./background/covers"
+import { isPublicCoverUrl } from "./core/cover-url"
 import { SITE_BASE } from "./core/config"
 import type { LibraryManga } from "./database"
 import { getProtected, removeProtected, setProtected } from "./protected-store"

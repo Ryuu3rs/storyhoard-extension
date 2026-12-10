@@ -3,7 +3,7 @@
 // rate limited) AniList answers instead, mapped to the same shape. Neither ever returns a reader site:
 // where to read is worked out afterwards on the user's own sites.
 
-import { publicCoverOrNull } from "./background/covers"
+import { publicCoverOrNull } from "./core/cover-url"
 import { sanitizePageText, sanitizeTextList } from "./page-text"
 import { isWorkId } from "./work-identity"
 

@@ -19,7 +19,7 @@ import {
     type SyncShadow
 } from "../database"
 import { libraryMangaSchema } from "../schema"
-import { isPublicCoverUrl } from "../background/covers"
+import { isPublicCoverUrl } from "../core/cover-url"
 import {
     AccountAuthError,
     AccountSuspendedError,
