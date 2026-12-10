@@ -453,7 +453,7 @@ describe("Load samples", () => {
             await dataSyncSettingsHandlers["data:seed"]!({ type: "data:seed" }, {} as HandlerContext)
             expect(await labDb.manga.where("id").startsWith("seed-").count()).toBeGreaterThan(0)
         } finally {
-            vi.doUnmock("../build-flavor")
+            vi.doUnmock("../../build-flavor")
             vi.resetModules()
         }
     })
