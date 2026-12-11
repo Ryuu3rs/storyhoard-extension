@@ -156,8 +156,8 @@ export default tseslint.config(
         }
     },
     {
-        // Pages sit above the background: they never import the database, background or handler code. Warn
-        // only while old imports remain; scripts/arch/boundary-baseline.mjs keeps the count from growing.
+        // Pages sit above the background: they never import the database, background or handler code. Saved
+        // covers are the one read they make themselves, through src/core/views/covers.
         files: [
             "apps/extension/entrypoints/app/**/*.{ts,svelte}",
             "apps/extension/entrypoints/popup/**/*.{ts,svelte}",
@@ -165,7 +165,7 @@ export default tseslint.config(
         ],
         rules: {
             "no-restricted-imports": [
-                "warn",
+                "error",
                 {
                     patterns: [
                         {

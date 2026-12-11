@@ -38,9 +38,6 @@ jobs:
             - name: Lint
               run: npm run lint
 
-            - name: Boundary baseline
-              run: npm run lint:boundaries
-
             - name: Typecheck
               run: npm run typecheck
 
