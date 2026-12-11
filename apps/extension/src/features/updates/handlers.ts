@@ -31,13 +31,14 @@ import { getSettings } from "../../settings"
 import { recordChallengedSites } from "../sources/site-session"
 import { updateCheckCause, type RelinkReason } from "./update-check-cause"
 import { mergeSiteOffTitles, mergeSourceStatus, mergeTitleStatus, type MergeableStatus } from "./update-status-merge"
-import { isNewerVersion } from "../self-update/update-check"
 import {
     AMO_ADDON_API_URL,
     amoListingUrl,
+    isNewerVersion,
     parseAmoAddon,
+    selfUpdateAllowed,
     type FirefoxStoreUpdate
-} from "../self-update/firefox-store-update"
+} from "../self-update"
 import {
     HostQueue,
     hostOf,
@@ -76,7 +77,6 @@ import { titleRows } from "../../core/views/title-rows"
 import { UNLISTED_SOURCE_LABEL } from "../../core/source-labels"
 import { listSourceLabels, listSourcePingTargets, onSourceDomain } from "../sources/source-prefs"
 import { notifyNewChapters } from "./notifications"
-import { selfUpdateAllowed } from "../self-update/self-update"
 
 // Failed titles kept in the stored status, enough for the fix-it page to list each one.
 const ERROR_ROWS_CAP = 200
