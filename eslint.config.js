@@ -12,6 +12,26 @@ const wxtGlobals = {
 }
 
 const CORE_IMPORT_MESSAGE = "src/core must not import feature or background code; move the shared piece into src/core."
+// updateManga was a generic partial patch to a title. Every title write is now an intent function in
+// src/core/repositories/titles.ts that keeps its field groups whole (ECO_EXTENSION_ARCHITECTURE.md 5.4).
+const NO_GENERIC_TITLE_PATCH = [
+    "FunctionDeclaration[id.name='updateManga']",
+    "VariableDeclarator[id.name='updateManga']",
+    "ImportSpecifier[imported.name='updateManga']",
+    "ImportSpecifier[imported.value='updateManga']",
+    "ExportSpecifier[exported.name='updateManga']",
+    "ExportSpecifier[exported.value='updateManga']",
+    "Property[key.name='updateManga']",
+    "Property[key.value='updateManga']",
+    "MethodDefinition[key.name='updateManga']",
+    "MemberExpression[property.name='updateManga']",
+    "MemberExpression[computed=true][property.value='updateManga']",
+    "MemberExpression[computed=true][property.quasis.0.value.cooked='updateManga']",
+    "CallExpression[callee.name='updateManga']"
+].map(selector => ({
+    selector,
+    message: "updateManga is gone: write a title through an intent function in src/core/repositories/titles.ts"
+}))
 const PAGE_IMPORT_MESSAGE =
     "Pages reach the database, background and handlers through runtime messages, not imports (ECO_EXTENSION_ARCHITECTURE.md 5.4)."
 
@@ -89,7 +109,8 @@ export default tseslint.config(
                     selector:
                         "LogicalExpression[operator='||'] > CallExpression.left[callee.object.name='Math'][callee.property.name='max']",
                     message: "Math.max(...) || undefined wipes a genuine chapter 0; use maxDefined"
-                }
+                },
+                ...NO_GENERIC_TITLE_PATCH
             ]
         }
     },
@@ -115,8 +136,25 @@ export default tseslint.config(
                         "CallExpression[callee.object.object.name='db'][callee.property.name=/^(put|bulkPut|add|bulkAdd|update|delete|bulkDelete|modify|clear)$/]",
                     message:
                         "Handlers must not write Dexie directly; move the write into a named function in src/core/repositories"
-                }
+                },
+                {
+                    // db.table("manga").update(...), and a write to a collection of a table
+                    // (db.table("manga").where(...).modify(...), db.manga.where(...).delete()).
+                    selector:
+                        "CallExpression[callee.property.name=/^(put|bulkPut|add|bulkAdd|update|delete|bulkDelete|modify|clear)$/] > MemberExpression.callee :matches(CallExpression[callee.object.name='db'][callee.property.name='table'], CallExpression > MemberExpression.callee[object.object.name='db'])",
+                    message:
+                        "Handlers must not write Dexie directly; move the write into a named function in src/core/repositories"
+                },
+                ...NO_GENERIC_TITLE_PATCH
             ]
+        }
+    },
+    {
+        // Pages and their components have no other no-restricted-syntax block, so the updateManga guard is
+        // given to them here (src/**/*.svelte.ts is already under the src block above).
+        files: ["apps/extension/entrypoints/**/*.{ts,mts,js,mjs,svelte}", "apps/extension/src/**/*.svelte"],
+        rules: {
+            "no-restricted-syntax": ["error", ...NO_GENERIC_TITLE_PATCH]
         }
     },
     {
@@ -171,6 +209,28 @@ export default tseslint.config(
                         {
                             regex: "(^|/)src/(background|core/db|core/repositories)(/|$)|(^|/)src/features/[^/]+/[^/]*handlers$",
                             message: PAGE_IMPORT_MESSAGE
+                        }
+                    ]
+                }
+            ]
+        }
+    },
+    {
+        // patchSyncedManga writes a title as given, with no field groups kept whole: only account sync's own
+        // stamps go through it. The typescript-eslint rule is used so it stacks with the core
+        // no-restricted-imports blocks above instead of replacing them.
+        files: ["apps/extension/src/**/*.{ts,svelte}", "apps/extension/entrypoints/**/*.{ts,svelte}"],
+        ignores: ["apps/extension/src/core/**", "apps/extension/src/features/account-sync/**", "**/*.test.ts"],
+        rules: {
+            "@typescript-eslint/no-restricted-imports": [
+                "error",
+                {
+                    patterns: [
+                        {
+                            regex: "(^|/)core/repositories/shadows$",
+                            importNames: ["patchSyncedManga"],
+                            message:
+                                "patchSyncedManga is account sync's own write; write a title through an intent function in src/core/repositories/titles.ts"
                         }
                     ]
                 }

@@ -22,6 +22,23 @@ vi.mock("../library/covers", async importOriginal => ({
     fetchCoverBlob: vi.fn()
 }))
 vi.mock("../updates/chapter-cache", () => ({ scheduleChapterListRefresh: vi.fn() }))
+// AniList's network, for the AniList pass run on a device.
+const aniList = vi.hoisted(() => ({
+    getAniListConfig: vi.fn(),
+    setAniListConfig: vi.fn(),
+    getViewerProgress: vi.fn(),
+    saveViewerProgress: vi.fn(),
+    getViewerMangaList: vi.fn(),
+    getViewerListEntry: vi.fn(),
+    getMediaListEntryId: vi.fn(),
+    saveMediaStatus: vi.fn(),
+    getKnownMembership: vi.fn(),
+    setKnownMembership: vi.fn()
+}))
+vi.mock("../anilist/anilist", async importOriginal => ({
+    ...(await importOriginal<typeof import("../anilist/anilist")>()),
+    ...aniList
+}))
 
 vi.stubGlobal("browser", fakeBrowser)
 storageReturnsCopies()
@@ -36,6 +53,8 @@ const { libraryHandlers } = await import("../library/handlers")
 const { buildPatch } = await import("./sync-merge")
 const { resolveChapterUrl, findSource } = await import("../sources/sources")
 const { applyUpdateCheckResult } = await import("../../core/repositories/library")
+const titles = await import("../../core/repositories/titles")
+const { runAniListSync } = await import("../anilist/handlers")
 
 const ctx = { sender: {} as never }
 const TOKEN = "weeb_test_token_1234567890"
@@ -964,6 +983,305 @@ describe("two devices, shuffled orders", () => {
                 expect(device.manga, device.name).toEqual([])
                 await settled(device)
             }
+        }
+    )
+})
+
+describe("an AniList completion pulled on one device", () => {
+    // A has read past both its latest and AniList's total. Invariant 1: the completion never lowers that read, so
+    // nothing lower goes to the account, both devices keep 105 with its link, and A keeps the chapter id it had.
+    it.each(SEEDS)("a read past the total stays, with its chapter id here (seed %i)", async seed => {
+        const random = rng(seed)
+        account.pageSize = 1 + Math.floor(random() * 3)
+        const readId = "t:chapter:105"
+        const [a, b] = await startWith(
+            title("t", {
+                lastReadChapterNumber: 105,
+                lastReadChapterUrl: chapterUrl("t", 105),
+                lastReadChapterId: readId,
+                lastReadAt: Date.now(),
+                latestChapterNumber: 102
+            })
+        )
+
+        tick()
+        await on(a, () => titles.markCompletedFromAniList("t", 100, Date.now()))
+        for (const step of shuffle(["A", "B"], random)) await sync(step === "A" ? a : b)
+        await converge(a, b)
+
+        expect(account.rows.get("t")).toMatchObject({
+            lastReadChapterNumber: 105,
+            lastReadChapterUrl: chapterUrl("t", 105)
+        })
+        for (const device of [a, b]) {
+            expect(
+                device.manga.find(m => m.id === "t"),
+                device.name
+            ).toMatchObject({ lastReadChapterNumber: 105, lastReadChapterUrl: chapterUrl("t", 105) })
+            await settled(device)
+        }
+        expect(a.manga.find(m => m.id === "t")?.lastReadChapterId).toBe(readId)
+    })
+
+    // The AniList pass decides from the library as it was when it started, and stamps with that time. A pause set
+    // on A after that time is the newer status. Invariant 1: the completion does not clear it, here or on the
+    // account, and the row clock never goes back.
+    it.each(SEEDS)("a status set after the pass's time survives the completion (seed %i)", async seed => {
+        const random = rng(seed)
+        account.pageSize = 1 + Math.floor(random() * 3)
+        const [a, b] = await startWith(
+            title("t", { lastReadChapterNumber: 9, lastReadChapterUrl: chapterUrl("t", 9), lastReadAt: Date.now() })
+        )
+
+        tick()
+        const passStarted = Date.now()
+        tick()
+        await on(a, () => titles.setReadingStatus("t", "paused"))
+        const pausedAt = Date.now()
+        tick()
+        await on(a, () => titles.markCompletedFromAniList("t", 20, passStarted))
+        for (const step of shuffle(["A", "B"], random)) await sync(step === "A" ? a : b)
+        await converge(a, b)
+
+        expect(account.rows.get("t")).toMatchObject({ readingStatus: "paused", readingStatusUpdatedAt: pausedAt })
+        for (const device of [a, b]) {
+            expect(
+                device.manga.find(m => m.id === "t"),
+                device.name
+            ).toMatchObject({
+                status: "completed",
+                lastReadChapterNumber: 20,
+                readingStatus: "paused",
+                readingStatusUpdatedAt: pausedAt
+            })
+            await settled(device)
+        }
+    })
+
+    // A progress reset made after the pass's time, on A or on B and synced to A, lowered the read on purpose.
+    // Invariant 1: the completion decided before it does not raise the read back, here or on the account.
+    it.each(cases(["on A", "on B"] as const))(
+        "a reset made after the pass's time survives the completion ($timing, seed $seed)",
+        async ({ timing: resetOn, seed }) => {
+            const random = rng(seed)
+            account.pageSize = 1 + Math.floor(random() * 3)
+            const [a, b] = await startWith(
+                title("t", {
+                    lastReadChapterNumber: 45,
+                    lastReadChapterUrl: chapterUrl("t", 45),
+                    lastReadAt: Date.now()
+                })
+            )
+
+            tick()
+            const passStarted = Date.now()
+            tick()
+            if (resetOn === "on A") await on(a, () => titles.setChapterNumbers("t", { lastReadChapterNumber: 10 }))
+            else {
+                await on(b, () => titles.setChapterNumbers("t", { lastReadChapterNumber: 10 }))
+                await sync(b)
+                await sync(a)
+            }
+            tick()
+            await on(a, () => titles.markCompletedFromAniList("t", 50, passStarted))
+            for (const step of shuffle(["A", "B"], random)) await sync(step === "A" ? a : b)
+            await converge(a, b)
+
+            expect(account.rows.get("t")).toMatchObject({ lastReadChapterNumber: 10 })
+            for (const device of [a, b]) {
+                expect(
+                    device.manga.find(m => m.id === "t"),
+                    device.name
+                ).toMatchObject({ lastReadChapterNumber: 10 })
+                await settled(device)
+            }
+        }
+    )
+
+    // A read the completion raises reaches the account and B without a link (no chapter of the total is stored
+    // on A), and nothing is left to send.
+    it.each(SEEDS)("a raised read reaches the other device (seed %i)", async seed => {
+        const random = rng(seed)
+        account.pageSize = 1 + Math.floor(random() * 3)
+        const [a, b] = await startWith(
+            title("t", { lastReadChapterNumber: 40, lastReadChapterUrl: chapterUrl("t", 40), lastReadAt: Date.now() })
+        )
+
+        tick()
+        await on(a, () => titles.markCompletedFromAniList("t", 50, Date.now() - 500_000))
+        for (const step of shuffle(["A", "B"], random)) await sync(step === "A" ? a : b)
+        await converge(a, b)
+
+        expect(account.rows.get("t")).toMatchObject({ lastReadChapterNumber: 50, lastReadChapterUrl: null })
+        for (const device of [a, b]) {
+            const row = device.manga.find(m => m.id === "t")
+            expect(row, device.name).toMatchObject({ lastReadChapterNumber: 50 })
+            expect(row?.lastReadChapterUrl ?? null, device.name).toBeNull()
+            await settled(device)
+        }
+    })
+})
+
+// --- the AniList pass ---------------------------------------------------------------------------------------
+
+// One AniList pass on the loaded device, AniList answering `entry` for every title. `duringProgress` runs while the
+// progress pass is on the network, before the status pass.
+async function aniListPass(
+    directions: { push: boolean; pull: boolean },
+    entry: Record<string, unknown>,
+    duringProgress?: () => Promise<void>
+) {
+    aniList.getAniListConfig.mockResolvedValue({
+        token: "t",
+        autoSync: false,
+        syncMembership: false,
+        statusPush: directions.push,
+        statusPull: directions.pull
+    })
+    aniList.setAniListConfig.mockResolvedValue({})
+    aniList.getViewerProgress.mockImplementation(async () => {
+        tick()
+        await duringProgress?.()
+        tick()
+        return 9999
+    })
+    aniList.getViewerListEntry.mockResolvedValue(entry)
+    aniList.saveMediaStatus.mockReset()
+    aniList.saveMediaStatus.mockResolvedValue(undefined)
+    const realTimeout = globalThis.setTimeout
+    globalThis.setTimeout = ((fn: () => void) => {
+        fn()
+        return 0
+    }) as never
+    try {
+        return await runAniListSync()
+    } finally {
+        globalThis.setTimeout = realTimeout
+    }
+}
+
+const onAniList = (extra: Partial<LibraryManga> = {}) =>
+    title("t", {
+        anilistId: 7,
+        lastReadChapterNumber: 9,
+        lastReadChapterUrl: chapterUrl("t", 9),
+        lastReadAt: Date.now() - 10_000_000,
+        latestChapterNumber: 12,
+        ...extra
+    })
+
+describe("a status the AniList pass writes, stamped with the pass's time", () => {
+    // A pulls DROPPED stamped with the pass's start, older than the moment it is written and pushed. Invariant 7:
+    // the account takes it over the older status it holds, and B follows.
+    it.each(SEEDS)("an older pass-time stamp still reaches the account and B (seed %i)", async seed => {
+        const random = rng(seed)
+        account.pageSize = 1 + Math.floor(random() * 3)
+        const [a, b] = await startWith(onAniList({ readingStatus: "paused", readingStatusUpdatedAt: Date.now() }))
+        tick()
+        const passStarted = Date.now()
+        await on(a, () =>
+            aniListPass(
+                { push: false, pull: true },
+                { progress: 9, status: "DROPPED", updatedAt: Math.floor((passStarted - 500) / 1000) }
+            )
+        )
+        expect(a.manga[0]).toMatchObject({ readingStatus: "dropped", readingStatusUpdatedAt: passStarted })
+        for (const step of shuffle(["A", "B"], random)) await sync(step === "A" ? a : b)
+        await converge(a, b)
+
+        expect(account.rows.get("t")).toMatchObject({ readingStatus: "dropped", readingStatusUpdatedAt: passStarted })
+        for (const device of [a, b]) {
+            expect(device.manga[0], device.name).toMatchObject({ readingStatus: "dropped" })
+            await settled(device)
+        }
+    })
+
+    // B set a status before A's pass began and synced it; A had not pulled it. The pass's stamp is newer and wins.
+    it.each(SEEDS)("a status set on B before the pass loses to the pull (seed %i)", async seed => {
+        const random = rng(seed)
+        account.pageSize = 1 + Math.floor(random() * 3)
+        const [a, b] = await startWith(onAniList())
+        tick()
+        await on(b, () => titles.setReadingStatus("t", "paused"))
+        await sync(b)
+        tick()
+        const passStarted = Date.now()
+        await on(a, () =>
+            aniListPass(
+                { push: false, pull: true },
+                { progress: 9, status: "DROPPED", updatedAt: Math.floor(passStarted / 1000) - 1 }
+            )
+        )
+        for (const step of shuffle(["A", "B"], random)) await sync(step === "A" ? a : b)
+        await converge(a, b)
+
+        expect(account.rows.get("t")).toMatchObject({ readingStatus: "dropped", readingStatusUpdatedAt: passStarted })
+        for (const device of [a, b]) {
+            expect(device.manga[0], device.name).toMatchObject({ readingStatus: "dropped" })
+            await settled(device)
+        }
+    })
+
+    // A drop for a title found removed from the list is stamped with the pass's start and still goes out.
+    it.each(SEEDS)("a drop at the pass's time reaches the account and B (seed %i)", async seed => {
+        const random = rng(seed)
+        account.pageSize = 1 + Math.floor(random() * 3)
+        const [a, b] = await startWith(onAniList({ readingStatus: "paused", readingStatusUpdatedAt: Date.now() }))
+        tick()
+        const passStarted = Date.now()
+        tick()
+        tick()
+        await on(a, () => titles.dropRemovedFromAniList("t", passStarted))
+        for (const step of shuffle(["A", "B"], random)) await sync(step === "A" ? a : b)
+        await converge(a, b)
+
+        expect(account.rows.get("t")).toMatchObject({ readingStatus: "dropped", readingStatusUpdatedAt: passStarted })
+        for (const device of [a, b]) {
+            expect(device.manga[0], device.name).toMatchObject({ readingStatus: "dropped" })
+            await settled(device)
+        }
+    })
+
+    // WEEB-78: A's pass starts (P), B pauses and syncs (after P), then the reader sets DROPPED on AniList (newest).
+    // A's status pass reads DROPPED and pulls it stamped P, so the account keeps B's PAUSED, and B, with status push
+    // only, pushes PAUSED over the reader's newest AniList change. Came with stamping pulls with the pass's start;
+    // heals once any device pulls. One representative seed.
+    it.fails(
+        "WEEB-78 an AniList change made after the pass started beats a push-only device's older status",
+        async () => {
+            account.pageSize = 2
+            const [a, b] = await startWith(onAniList())
+            tick()
+            const passStarted = Date.now()
+            vi.setSystemTime(passStarted + 5_000)
+            await on(b, () => titles.setReadingStatus("t", "paused"))
+            await on(b, () => runAccountSync())
+            const droppedOnAniList = passStarted + 20_000
+            vi.setSystemTime(passStarted)
+            await on(a, () =>
+                aniListPass(
+                    { push: false, pull: true },
+                    { progress: 9, status: "DROPPED", updatedAt: Math.floor(droppedOnAniList / 1000) },
+                    async () => {
+                        vi.setSystemTime(passStarted + 30_000)
+                    }
+                )
+            )
+            vi.setSystemTime(passStarted + 60_000)
+            await sync(a)
+            await sync(b)
+            await converge(a, b)
+            const onAccount = account.rows.get("t")?.["readingStatus"]
+            await on(b, () =>
+                aniListPass(
+                    { push: true, pull: false },
+                    { progress: 9, status: "DROPPED", updatedAt: Math.floor(droppedOnAniList / 1000) }
+                )
+            )
+            expect({ onAccount, pushedByB: aniList.saveMediaStatus.mock.calls }).toEqual({
+                onAccount: "dropped",
+                pushedByB: []
+            })
         }
     )
 })

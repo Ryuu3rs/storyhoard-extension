@@ -1,6 +1,6 @@
 import { normalizeTitle } from "@amr/normalize"
-import { db, trackTitles, type LibraryManga } from "../../core/db/database"
-import { addImportedManga, updateManga } from "../../core/repositories/library"
+import { db, type LibraryManga } from "../../core/db/database"
+import { addImportedManga } from "../../core/repositories/library"
 import { getSettings } from "../../settings"
 import { neverRead, hasKnownLatest, hasNewerChapters, seriesFinished } from "../library/reading-status"
 import {
@@ -25,7 +25,12 @@ import { resolveMetadata } from "../metadata"
 import { configureAniListAlarm } from "../../background/alarms"
 import type { HandlerMap } from "../../background/handler-types"
 import { SyncDataPermissionError, syncDataAllowed } from "../account-sync/sync-data-permission"
-import { setStatus } from "../../core/repositories/titles"
+import {
+    dropRemovedFromAniList,
+    markCompletedFromAniList,
+    setAnilistId,
+    setReadingStatus
+} from "../../core/repositories/titles"
 
 let anilistSyncRunning = false
 let anilistSyncAborted = false
@@ -179,6 +184,9 @@ export async function runAniListSync(): Promise<AniListSyncResult> {
         // don't resolve every library title here to keep the request budget bounded. With
         // status sync on, any title carrying an AniList id is in scope so its status can be
         // reconciled even if it has no read progress (e.g. a dropped-before-reading title).
+        // Every local write decided from this snapshot is stamped with the time it was taken, so a
+        // change the reader makes while the pass runs is newer and is kept.
+        const passStartedAt = Date.now()
         const mangas = await db.manga
             .filter(
                 m =>
@@ -237,7 +245,7 @@ export async function runAniListSync(): Promise<AniListSyncResult> {
                     // means "metadata enrichment (status/cover/genres) was attempted", and
                     // this sync fetched none of that - stamping it would make the enrichment
                     // pass skip the title for the full retry window.
-                    await updateManga(manga.id, { anilistId } as Partial<LibraryManga>)
+                    await setAnilistId(manga.id, anilistId)
                 }
             }
             if (anilistId === undefined) {
@@ -256,7 +264,7 @@ export async function runAniListSync(): Promise<AniListSyncResult> {
                 !neverRead(manga) &&
                 manga.readingStatus !== "dropped"
             ) {
-                await updateManga(manga.id, setStatus("dropped", Date.now()))
+                await dropRemovedFromAniList(manga.id, passStartedAt)
                 continue
             }
 
@@ -346,41 +354,11 @@ export async function runAniListSync(): Promise<AniListSyncResult> {
                             // a real total is known - never stamp publication-finished from the
                             // user's list status alone (S7, same rule as import).
                             if (entry?.totalChapters !== undefined && entry.seriesFinished) {
-                                // Never LOWER the local latest to AniList's total: a
-                                // scanlation mirror is frequently ahead of AniList's chapter
-                                // count, and overwriting would hide real chapters from the
-                                // reader/badge. Never RAISE lastRead past what actually
-                                // exists locally either (no phantom "read" chapters).
-                                const total = entry.totalChapters
-                                const nextLatest = Math.max(manga.latestChapterNumber ?? 0, total)
-                                const nextLastRead = Math.min(
-                                    nextLatest,
-                                    Math.max(manga.lastReadChapterNumber ?? 0, total)
-                                )
-                                await trackTitles([manga.id], () =>
-                                    db.table("manga").update(manga.id, {
-                                        status: "completed",
-                                        latestChapterNumber: nextLatest,
-                                        latestChapterAt: nowMs,
-                                        lastReadChapterNumber: nextLastRead,
-                                        readingStatus: undefined,
-                                        readingStatusUpdatedAt: nowMs,
-                                        updatedAt: nowMs
-                                    })
-                                )
+                                await markCompletedFromAniList(manga.id, entry.totalChapters, passStartedAt)
                                 statusPulled++
                             }
                         } else {
-                            // A cleared override (null) needs the untyped update path -
-                            // exactOptionalPropertyTypes rejects readingStatus: undefined in a
-                            // typed Partial<LibraryManga>.
-                            await trackTitles([manga.id], () =>
-                                db.table("manga").update(manga.id, {
-                                    readingStatus: local.readingStatus ?? undefined,
-                                    readingStatusUpdatedAt: nowMs,
-                                    updatedAt: nowMs
-                                })
-                            )
+                            await setReadingStatus(manga.id, local.readingStatus ?? undefined, passStartedAt)
                             statusPulled++
                         }
                     }

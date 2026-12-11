@@ -39,7 +39,8 @@ const { toSyncItem } = await import("../../features/account-sync/account")
 const { buildPatch, latestRuleSide, mergePulled } = await import("../../features/account-sync/sync-merge")
 const { applyRemoteItem } = await import("../../features/account-sync/account-handlers")
 const { libraryHandlers } = await import("../../features/library/handlers")
-const { captureTitle, mergeRelinkedTitle, mergeTitleRows } = await import("./titles")
+const intents = await import("./titles")
+const { captureTitle, mergeRelinkedTitle, mergeTitleRows } = intents
 const { resolveChapterUrl, findSource, listChaptersForSource } = await import("../../features/sources/sources")
 
 type Row = Partial<LibraryManga>
@@ -303,6 +304,123 @@ it("assigns every title field to a group or a kind", () => {
     const grouped = new Set(FIELD_GROUPS.flatMap(g => g.fields))
     for (const [field, kind] of Object.entries(TITLE_FIELD_KIND)) {
         if (["read", "latest", "status", "display"].includes(kind)) expect(grouped).toContain(field)
+    }
+})
+
+// A single-title intent write: exactly the fields it names change, and a field group it touches changes whole
+// (no field of it keeps a value from before beside the new ones).
+function intentProblems(result: Row | undefined, before: Row, changes: readonly TitleField[]): string[] {
+    if (!result) return ["row missing"]
+    const changed = (Object.keys(TITLE_FIELD_KIND) as TitleField[]).filter(f => !same(result[f], before[f]))
+    const problems = [
+        ...changed.filter(f => !changes.includes(f)).map(f => `${f} changed, but the write does not name it`),
+        ...changes.filter(f => !changed.includes(f)).map(f => `${f} named, but not written`)
+    ]
+    for (const group of FIELD_GROUPS) {
+        const touched = group.fields.filter(f => changed.includes(f))
+        const stale = group.fields.filter(f => !changed.includes(f) && result[f] !== undefined)
+        if (touched.length > 0 && stale.length > 0) {
+            problems.push(`${group.name} group split: ${touched.join(", ")} changed, ${stale.join(", ")} kept`)
+        }
+    }
+    return problems
+}
+
+// `from` is the stored row the write is made on, when the write is only ever made on a row of that shape.
+type IntentCase = {
+    name: string
+    write: (id: string) => Promise<unknown>
+    changes: readonly TitleField[]
+    from?: (row: LibraryManga) => LibraryManga
+}
+
+const INTENT_CASES: IntentCase[] = [
+    { name: "setRating", write: id => intents.setRating(id, 2), changes: ["rating", "updatedAt"] },
+    {
+        name: "setManualTracking",
+        write: id => intents.setManualTracking(id, true),
+        changes: ["manualTracking", "updatedAt"]
+    },
+    { name: "setOnHold", write: id => intents.setOnHold(id, true), changes: ["onHold", "updatedAt"] },
+    { name: "setNsfw", write: id => intents.setNsfw(id, true), changes: ["nsfw", "updatedAt"] },
+    { name: "setCategories", write: id => intents.setCategories(id, ["cat-b"]), changes: ["categories", "updatedAt"] },
+    {
+        name: "setReadingPrefs",
+        write: id => intents.setReadingPrefs(id, { pageFit: "height", readerTheme: undefined }),
+        changes: ["pageFit", "readerTheme", "updatedAt"]
+    },
+    {
+        name: "setReadingStatus",
+        write: id => intents.setReadingStatus(id, "dropped"),
+        changes: ["readingStatus", "readingStatusUpdatedAt", "updatedAt"]
+    },
+    {
+        name: "moveToManualSource",
+        write: id => intents.moveToManualSource(id),
+        changes: ["sourceId", "manualTracking"]
+    },
+    {
+        name: "setChapterNumbers moving the read forward",
+        write: id => intents.setChapterNumbers(id, { lastReadChapterNumber: 12 }),
+        changes: [...READ_FIELDS, "readingStatus", "readingStatusUpdatedAt", "updatedAt"]
+    },
+    {
+        name: "setChapterNumbers blanking the read",
+        write: id => intents.setChapterNumbers(id, { lastReadChapterNumber: null }),
+        changes: [...READ_FIELDS, "progressResetAt", "updatedAt"]
+    },
+    {
+        name: "setCover",
+        write: id => intents.setCover(id, "https://covers.example.invalid/new.jpg"),
+        changes: ["coverUrl"]
+    },
+    {
+        name: "dropPlaceholderChapter on a title just added with no chapter list",
+        write: id => intents.dropPlaceholderChapter(id, `${HOST}/series/${SLUG}`),
+        changes: ["latestChapterId", "sourceUrl"],
+        from: row => without(row, "latestChapterNumber", "latestChapterAt") as LibraryManga
+    },
+    { name: "setAnilistId", write: id => intents.setAnilistId(id, 222), changes: ["anilistId"] },
+    {
+        name: "dropRemovedFromAniList",
+        write: id => intents.dropRemovedFromAniList(id),
+        changes: ["readingStatus", "readingStatusUpdatedAt"]
+    },
+    { name: "setGenres", write: id => intents.setGenres(id, ["Drama"]), changes: ["genres"] },
+    {
+        name: "setSeriesDetails",
+        write: id =>
+            intents.setSeriesDetails(id, {
+                name: { title: "Night Walker Returns", normalizedTitle: "night walker returns" },
+                coverUrl: "https://covers.example.invalid/s.jpg"
+            }),
+        changes: ["title", "normalizedTitle", "coverUrl"]
+    },
+    {
+        name: "recordMetadataLookup",
+        write: id =>
+            intents.recordMetadataLookup(
+                id,
+                {
+                    status: "completed",
+                    genres: ["Drama"],
+                    anilistId: 222,
+                    coverUrl: "https://covers.example.invalid/m.jpg"
+                },
+                5000
+            ),
+        changes: ["status", "genres", "anilistId", "coverUrl", "metadataUpdatedAt"]
+    }
+]
+
+describe("single-title intent writes (core/repositories/titles)", () => {
+    for (const { name, write, changes, from = (row: LibraryManga) => row } of INTENT_CASES) {
+        it(`${name} changes only its own fields and keeps groups whole`, async () => {
+            const before = from(full("src-a:manga:t1", "src-a", A_VALUES, "a"))
+            await db.manga.put(before)
+            await write(before.id)
+            expectNone(intentProblems(await db.manga.get(before.id), before, changes))
+        })
     }
 })
 
@@ -992,6 +1110,223 @@ describe("typing a latest chapter number by hand (library:numbers)", () => {
         expect(after.latestChapterNumber).toBeUndefined()
         expect(after.latestChapterId).toBeUndefined()
         expect(after.latestResetAt).toBeTypeOf("number")
+    })
+})
+
+describe("AniList completing a finished series (markCompletedFromAniList)", () => {
+    const ID = "src-a:manga:t1"
+    const AT = 5000
+    const splits = (problems: string[]) => problems.filter(p => p.includes("group split"))
+    const named = (problems: string[]) => problems.filter(p => !p.includes("group split"))
+
+    it("changes only its own fields, the read group whole but for its time", async () => {
+        const before = full(ID, "src-a", A_VALUES, "a")
+        await db.manga.put(before)
+        await intents.markCompletedFromAniList(ID, 30, AT)
+        const after = await db.manga.get(ID)
+        const problems = intentProblems(after, before, [
+            "status",
+            "latestChapterNumber",
+            "latestChapterAt",
+            "lastReadChapterNumber",
+            "lastReadChapterUrl",
+            "lastReadChapterId",
+            "readingStatus",
+            "readingStatusUpdatedAt",
+            "updatedAt"
+        ])
+        expectNone(named(problems))
+        expect(splits(problems)).toEqual([
+            "read group split: lastReadChapterNumber, lastReadChapterUrl, lastReadChapterId changed, lastReadAt kept",
+            "latest group split: latestChapterNumber, latestChapterAt changed, latestChapterId kept"
+        ])
+        expect(after).toMatchObject({
+            status: "completed",
+            latestChapterNumber: 30,
+            latestChapterAt: AT,
+            lastReadChapterNumber: 30,
+            readingStatusUpdatedAt: AT,
+            updatedAt: AT
+        })
+        expect(after?.readingStatus).toBeUndefined()
+    })
+
+    it("a read that moves takes the id of the stored chapter at its new number", async () => {
+        await db.manga.put(full(ID, "src-a", A_VALUES, "a"))
+        await db.chapters.bulkPut([chapter(ID, "src-a", 9), chapter(ID, "src-a", 20)])
+        await intents.markCompletedFromAniList(ID, 20, AT)
+        const after = (await db.manga.get(ID))!
+        expect({
+            number: after.lastReadChapterNumber,
+            id: after.lastReadChapterId,
+            url: after.lastReadChapterUrl ?? null
+        }).toEqual({ number: 20, id: `${ID}:chapter:20`, url: null })
+    })
+
+    it("a read already at the total keeps its whole group", async () => {
+        const before = full(ID, "src-a", { ...A_VALUES, lastReadChapterNumber: 20 }, "a")
+        await db.manga.put(before)
+        await intents.markCompletedFromAniList(ID, 20, AT)
+        expect(pickRead((await db.manga.get(ID))!)).toEqual(pickRead(before))
+    })
+
+    it("a read past both the local latest and the total is never lowered and keeps its whole group", async () => {
+        const before = full(ID, "src-a", { ...A_VALUES, lastReadChapterNumber: 105, latestChapterNumber: 102 }, "a")
+        await db.manga.put(before)
+        await db.chapters.bulkPut([chapter(ID, "src-a", 100), chapter(ID, "src-a", 102)])
+        await intents.markCompletedFromAniList(ID, 100, AT)
+        const after = (await db.manga.get(ID))!
+        expect(pickRead(after)).toEqual(pickRead(before))
+        expect(after.progressResetAt).toBe(before.progressResetAt)
+        expect(after.latestChapterNumber).toBe(102)
+    })
+
+    it("a read past the total on a title with no known latest is never lowered", async () => {
+        const before = without(
+            full(ID, "src-a", { ...A_VALUES, lastReadChapterNumber: 105 }, "a"),
+            "latestChapterNumber"
+        )
+        await db.manga.put(before as LibraryManga)
+        await intents.markCompletedFromAniList(ID, 100, AT)
+        const after = (await db.manga.get(ID))!
+        expect(pickRead(after)).toEqual(pickRead(before as LibraryManga))
+        expect(after.latestChapterNumber).toBe(100)
+    })
+
+    it("a status stamped after the completion's time stays, and the row clock never goes back", async () => {
+        const before = full(
+            ID,
+            "src-a",
+            { ...A_VALUES, readingStatus: "paused", readingStatusUpdatedAt: AT + 10, updatedAt: AT + 10 },
+            "a"
+        )
+        await db.manga.put(before)
+        await intents.markCompletedFromAniList(ID, 30, AT)
+        expect(await db.manga.get(ID)).toMatchObject({
+            status: "completed",
+            lastReadChapterNumber: 30,
+            readingStatus: "paused",
+            readingStatusUpdatedAt: AT + 10,
+            updatedAt: AT + 10
+        })
+    })
+
+    it("a status stamped at the completion's time is cleared", async () => {
+        await db.manga.put(full(ID, "src-a", { ...A_VALUES, readingStatusUpdatedAt: AT }, "a"))
+        await intents.markCompletedFromAniList(ID, 30, AT)
+        const after = (await db.manga.get(ID))!
+        expect({ status: after.readingStatus ?? null, stamp: after.readingStatusUpdatedAt }).toEqual({
+            status: null,
+            stamp: AT
+        })
+    })
+
+    it("a read lowered on purpose after the completion's time keeps its whole group", async () => {
+        const before = full(
+            ID,
+            "src-a",
+            {
+                ...A_VALUES,
+                lastReadChapterNumber: 10,
+                lastReadAt: AT + 10,
+                progressResetAt: AT + 10,
+                latestChapterNumber: 50,
+                updatedAt: AT + 10
+            },
+            "a"
+        )
+        await db.manga.put(before)
+        await db.chapters.put(chapter(ID, "src-a", 50))
+        await intents.markCompletedFromAniList(ID, 50, AT)
+        const after = (await db.manga.get(ID))!
+        expect(pickRead(after)).toEqual(pickRead(before))
+        expect(after.progressResetAt).toBe(AT + 10)
+        expect(after.status).toBe("completed")
+    })
+
+    it("a read exactly at the total keeps its whole group, its time too", async () => {
+        const before = full(ID, "src-a", { ...A_VALUES, lastReadChapterNumber: 50, lastReadAt: AT - 1 }, "a")
+        await db.manga.put(before)
+        await db.chapters.put(chapter(ID, "src-a", 50))
+        await intents.markCompletedFromAniList(ID, 50, AT)
+        expect(pickRead((await db.manga.get(ID))!)).toEqual(pickRead(before))
+    })
+
+    it("a fractional read just below the total rises to the total", async () => {
+        await db.manga.put(
+            full(ID, "src-a", { ...A_VALUES, lastReadChapterNumber: 49.5, latestChapterNumber: 49.5 }, "a")
+        )
+        await intents.markCompletedFromAniList(ID, 50, AT)
+        expect(await db.manga.get(ID)).toMatchObject({ lastReadChapterNumber: 50, latestChapterNumber: 50 })
+    })
+
+    it("a completion over a newer status still raises the read, with the read time and the status as they were", async () => {
+        const before = full(
+            ID,
+            "src-a",
+            {
+                ...A_VALUES,
+                lastReadChapterNumber: 5,
+                lastReadAt: AT - 5,
+                readingStatus: "paused",
+                readingStatusUpdatedAt: AT + 10,
+                updatedAt: AT + 10
+            },
+            "a"
+        )
+        await db.manga.put(before)
+        await intents.markCompletedFromAniList(ID, 20, AT)
+        const after = await db.manga.get(ID)
+        expect(after).toMatchObject({
+            lastReadChapterNumber: 20,
+            lastReadAt: AT - 5,
+            readingStatus: "paused",
+            readingStatusUpdatedAt: AT + 10,
+            updatedAt: AT + 10
+        })
+        expectNone(
+            named(
+                intentProblems(after, before, [
+                    "status",
+                    "latestChapterAt",
+                    "lastReadChapterNumber",
+                    "lastReadChapterUrl",
+                    "lastReadChapterId"
+                ])
+            )
+        )
+    })
+
+    it("a title that is gone writes nothing", async () => {
+        await intents.markCompletedFromAniList(ID, 20, AT)
+        expect(await db.manga.count()).toBe(0)
+    })
+
+    // The latest's id is a mark of the listed latest the update check compares against: pairing a raised number
+    // with a chapter id, or dropping the old one, lets the next check lower the latest back with a reset stamp
+    // that syncs. Same open question as a typed latest. WEEB-76/77 style, needs owner call.
+    it.fails("a raised latest drops the id of the lower chapter it replaced", async () => {
+        await db.manga.put(full(ID, "src-a", A_VALUES, "a"))
+        await intents.markCompletedFromAniList(ID, 30, AT)
+        expect((await db.manga.get(ID))!.latestChapterId).toBeUndefined()
+    })
+
+    // The read time moves with a read the reader made; whether AniList completing the series counts as one
+    // (it re-sorts recent reads and resets the inactivity clock on every device) is not settled.
+    // WEEB-76/77 style, needs owner call.
+    it.fails("a read raised by the completion moves the read time with it", async () => {
+        await db.manga.put(full(ID, "src-a", A_VALUES, "a"))
+        await intents.markCompletedFromAniList(ID, 30, AT)
+        expect((await db.manga.get(ID))!.lastReadAt).toBe(AT)
+    })
+
+    // The completion has always stamped the latest's detection time, which shows as "updated" and sorts the
+    // title as recently updated even when no chapter was added. WEEB-76/77 style, needs owner call.
+    it.fails("a completion that leaves the latest as it is leaves its detection time too", async () => {
+        const before = full(ID, "src-a", A_VALUES, "a")
+        await db.manga.put(before)
+        await intents.markCompletedFromAniList(ID, 15, AT)
+        expect((await db.manga.get(ID))!.latestChapterAt).toBe(before.latestChapterAt)
     })
 })
 

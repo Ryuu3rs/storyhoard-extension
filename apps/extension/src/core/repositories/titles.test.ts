@@ -1,6 +1,6 @@
 import "fake-indexeddb/auto"
 import { fakeBrowser } from "wxt/testing"
-import { beforeEach, describe, expect, it, vi } from "vitest"
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import type { ChapterRecord, SourceLinkRecord } from "@amr/contracts"
 import type { LibraryManga } from "../db/database"
 
@@ -14,6 +14,7 @@ const { saveResolvedChapter } = await import("./chapters")
 const { applyLatest, captureTitle, keepIdsWithTheirNumbers, mergeRelinkedTitle, mergeTitleRows, recordRead } =
     await import("./titles")
 const { libraryMangaSchema } = await import("../validate")
+const intents = await import("./titles")
 
 const HOST = "https://reader.example.invalid"
 
@@ -664,5 +665,273 @@ describe("merges and reads that must not loop or go back", () => {
         const once = mergeTitleRows(a, b, { sameSource: true })
         expect(mergeTitleRows(once, a, { sameSource: true })).toEqual(once)
         expect(mergeTitleRows(once, b, { sameSource: true })).toEqual(once)
+    })
+})
+
+describe("the reader's own title edits", () => {
+    const AT = 9_000
+    const stored = async (extra: Partial<LibraryManga> = {}) => {
+        await db.manga.put(title("t", { updatedAt: 100, ...extra }))
+    }
+    const row = async () => (await db.manga.get("t"))!
+
+    beforeEach(() => {
+        vi.spyOn(Date, "now").mockReturnValue(AT)
+    })
+    afterEach(() => {
+        vi.restoreAllMocks()
+    })
+
+    it("setRating sets the rating with the row clock, and 0 clears it", async () => {
+        await stored()
+        await intents.setRating("t", 4)
+        expect(await row()).toMatchObject({ rating: 4, updatedAt: AT })
+        await intents.setRating("t", 0)
+        expect(await row()).not.toHaveProperty("rating")
+    })
+
+    it("setManualTracking, setOnHold and setNsfw store true or nothing, with the row clock", async () => {
+        await stored()
+        await intents.setManualTracking("t", true)
+        await intents.setOnHold("t", true)
+        await intents.setNsfw("t", true)
+        expect(await row()).toMatchObject({ manualTracking: true, onHold: true, nsfw: true, updatedAt: AT })
+        await intents.setManualTracking("t", false)
+        await intents.setOnHold("t", false)
+        await intents.setNsfw("t", false)
+        const cleared = await row()
+        for (const field of ["manualTracking", "onHold", "nsfw"]) expect(cleared).not.toHaveProperty(field)
+    })
+
+    it("setCategories trims, drops blanks and repeats, and clears when none are left", async () => {
+        await stored({ categories: ["old"] })
+        await intents.setCategories("t", [" fav ", "fav", "", "later"])
+        expect(await row()).toMatchObject({ categories: ["fav", "later"], updatedAt: AT })
+        await intents.setCategories("t", ["  "])
+        expect(await row()).not.toHaveProperty("categories")
+    })
+
+    it("setReadingPrefs changes only the preferences named, and naming none writes nothing", async () => {
+        await stored({ pageFit: "width", readerTheme: "dark" })
+        await intents.setReadingPrefs("t", {})
+        expect((await row()).updatedAt).toBe(100)
+        await intents.setReadingPrefs("t", { readingDirection: "rtl", pageFit: undefined })
+        const after = await row()
+        expect(after).toMatchObject({ readingDirection: "rtl", readerTheme: "dark", updatedAt: AT })
+        expect(after).not.toHaveProperty("pageFit")
+    })
+
+    it("setReadingStatus writes the status with its own stamp, and a clear keeps the stamp", async () => {
+        await stored({ readingStatus: "paused", readingStatusUpdatedAt: 50 })
+        await intents.setReadingStatus("t", "dropped")
+        expect(await row()).toMatchObject({ readingStatus: "dropped", readingStatusUpdatedAt: AT, updatedAt: AT })
+        vi.spyOn(Date, "now").mockReturnValue(AT + 1)
+        await intents.setReadingStatus("t", undefined)
+        const cleared = await row()
+        expect(cleared).not.toHaveProperty("readingStatus")
+        expect(cleared).toMatchObject({ readingStatusUpdatedAt: AT + 1, updatedAt: AT + 1 })
+    })
+
+    it("setReadingStatus at a given time leaves a status stamped after it as it is", async () => {
+        await stored({ readingStatus: "paused", readingStatusUpdatedAt: AT + 10, updatedAt: AT + 10 })
+        await intents.setReadingStatus("t", "dropped", AT)
+        expect(await row()).toMatchObject({
+            readingStatus: "paused",
+            readingStatusUpdatedAt: AT + 10,
+            updatedAt: AT + 10
+        })
+    })
+
+    it("setReadingStatus at a given time never moves the row clock back", async () => {
+        await stored({ readingStatus: "paused", readingStatusUpdatedAt: 50, updatedAt: AT + 10 })
+        await intents.setReadingStatus("t", "dropped", AT)
+        expect(await row()).toMatchObject({ readingStatus: "dropped", readingStatusUpdatedAt: AT, updatedAt: AT + 10 })
+    })
+
+    it("setReadingStatus at a given time over a status with no stamp replaces it and keeps the row clock", async () => {
+        await stored({ readingStatus: "paused", updatedAt: AT + 10 })
+        await intents.setReadingStatus("t", "dropped", AT)
+        expect(await row()).toMatchObject({ readingStatus: "dropped", readingStatusUpdatedAt: AT, updatedAt: AT + 10 })
+    })
+
+    it("setReadingStatus at a given time on a title that is gone creates nothing", async () => {
+        await intents.setReadingStatus("t", "paused", AT)
+        expect(await db.manga.count()).toBe(0)
+    })
+
+    it("moveToManualSource keeps the title as tracked by hand without moving the row clock", async () => {
+        await stored({ sourceId: "broken.example.invalid" })
+        await intents.moveToManualSource("t")
+        expect(await row()).toMatchObject({ sourceId: "manual", manualTracking: true, updatedAt: 100 })
+    })
+
+    it("an edit to a title that is gone creates nothing", async () => {
+        await intents.setRating("t", 3)
+        await intents.setReadingStatus("t", "paused")
+        expect(await db.manga.count()).toBe(0)
+    })
+})
+
+describe("setChapterNumbers", () => {
+    const AT = 9_000
+    const ID = "demo:manga:t"
+    const row = async () => (await db.manga.get(ID))!
+
+    beforeEach(() => {
+        vi.spyOn(Date, "now").mockReturnValue(AT)
+    })
+    afterEach(() => {
+        vi.restoreAllMocks()
+    })
+
+    it("a read typed forward takes its chapter's id and time, and clears a pause with the same stamp", async () => {
+        await db.manga.put(
+            title(ID, {
+                lastReadChapterNumber: 3,
+                lastReadChapterId: `${ID}:chapter:3`,
+                lastReadAt: 300,
+                readingStatus: "paused",
+                readingStatusUpdatedAt: 200
+            })
+        )
+        await db.chapters.bulkPut([chapter(ID, 3), chapter(ID, 7)])
+        await intents.setChapterNumbers(ID, { lastReadChapterNumber: 7 })
+        const after = await row()
+        expect(after).toMatchObject({
+            lastReadChapterNumber: 7,
+            lastReadChapterId: `${ID}:chapter:7`,
+            lastReadAt: AT,
+            readingStatusUpdatedAt: AT,
+            updatedAt: AT
+        })
+        expect(after).not.toHaveProperty("readingStatus")
+        expect(after).not.toHaveProperty("progressResetAt")
+    })
+
+    it("a read or latest typed lower carries its reset stamp", async () => {
+        await db.manga.put(title(ID, { lastReadChapterNumber: 9, lastReadAt: 900, latestChapterNumber: 20 }))
+        await intents.setChapterNumbers(ID, { lastReadChapterNumber: 4, latestChapterNumber: 10 })
+        expect(await row()).toMatchObject({
+            lastReadChapterNumber: 4,
+            progressResetAt: AT,
+            latestChapterNumber: 10,
+            latestResetAt: AT
+        })
+    })
+
+    it("blanking the read clears its number, id and time, stamped as a reset", async () => {
+        await db.manga.put(
+            title(ID, { lastReadChapterNumber: 9, lastReadChapterId: `${ID}:chapter:9`, lastReadAt: 900 })
+        )
+        await intents.setChapterNumbers(ID, { lastReadChapterNumber: null })
+        const after = await row()
+        for (const field of ["lastReadChapterNumber", "lastReadChapterId", "lastReadAt"]) {
+            expect(after).not.toHaveProperty(field)
+        }
+        expect(after).toMatchObject({ progressResetAt: AT, updatedAt: AT })
+    })
+
+    it("nothing typed writes nothing, and a title that is gone is not created", async () => {
+        await db.manga.put(title(ID, { updatedAt: 100 }))
+        await intents.setChapterNumbers(ID, {})
+        expect((await row()).updatedAt).toBe(100)
+        await intents.setChapterNumbers("demo:manga:gone", { lastReadChapterNumber: 2 })
+        expect(await db.manga.get("demo:manga:gone")).toBeUndefined()
+    })
+})
+
+describe("series fields the extension fills in", () => {
+    const row = async () => (await db.manga.get("t"))!
+
+    it("setCover replaces the cover address and nothing else", async () => {
+        await db.manga.put(title("t", { coverUrl: "https://covers.example.invalid/old.jpg" }))
+        await intents.setCover("t", "https://covers.example.invalid/new.jpg")
+        expect(await row()).toEqual(title("t", { coverUrl: "https://covers.example.invalid/new.jpg" }))
+    })
+
+    it("setSeriesDetails writes the name with its match key, and the cover, only as given", async () => {
+        await db.manga.put(title("t", { title: "night-walker", normalizedTitle: "night-walker" }))
+        await intents.setSeriesDetails("t", { name: { title: "Night Walker", normalizedTitle: "night walker" } })
+        expect(await row()).toEqual(title("t"))
+        await intents.setSeriesDetails("t", { coverUrl: "https://covers.example.invalid/n.jpg" })
+        expect(await row()).toEqual(title("t", { coverUrl: "https://covers.example.invalid/n.jpg" }))
+    })
+
+    it("dropPlaceholderChapter forgets the placeholder's id and points the title at its series page", async () => {
+        await db.manga.put(title("t", { latestChapterId: "t:pending", sourceUrl: `${HOST}/series/night-walker/x` }))
+        await intents.dropPlaceholderChapter("t", `${HOST}/series/night-walker`)
+        const after = await row()
+        expect(after).not.toHaveProperty("latestChapterId")
+        expect(after.sourceUrl).toBe(`${HOST}/series/night-walker`)
+        expect(after.updatedAt).toBe(1)
+    })
+})
+
+describe("what AniList gives a title", () => {
+    const row = async () => (await db.manga.get("t"))!
+
+    it("setAnilistId stores the id alone, without stamping the metadata pass", async () => {
+        await db.manga.put(title("t"))
+        await intents.setAnilistId("t", 4242)
+        expect(await row()).toEqual(title("t", { anilistId: 4242 }))
+    })
+
+    it("dropRemovedFromAniList drops the title with the status's own stamp and keeps the row clock", async () => {
+        await db.manga.put(title("t", { readingStatus: "paused", readingStatusUpdatedAt: 10 }))
+        await intents.dropRemovedFromAniList("t", 5000)
+        expect(await row()).toEqual(title("t", { readingStatus: "dropped", readingStatusUpdatedAt: 5000 }))
+    })
+
+    it("dropRemovedFromAniList on a title that is gone creates nothing", async () => {
+        await intents.dropRemovedFromAniList("t", 5000)
+        expect(await db.manga.count()).toBe(0)
+    })
+
+    it.each([
+        ["no reset", undefined, 50],
+        ["a reset at 0", 0, 50],
+        ["a reset at the completion's time", 5000, 50],
+        ["a reset one ms after it", 5001, 10]
+    ] as const)("markCompletedFromAniList raises the read over %s as expected", async (_name, resetAt, read) => {
+        await db.manga.put(
+            title("t", {
+                lastReadChapterNumber: 10,
+                latestChapterNumber: 12,
+                ...(resetAt !== undefined ? { progressResetAt: resetAt } : {})
+            })
+        )
+        await intents.markCompletedFromAniList("t", 50, 5000)
+        expect((await row()).lastReadChapterNumber).toBe(read)
+    })
+
+    it("dropRemovedFromAniList leaves a status set after its time as it is", async () => {
+        const stored = title("t", { readingStatus: "paused", readingStatusUpdatedAt: 5010 })
+        await db.manga.put(stored)
+        await intents.dropRemovedFromAniList("t", 5000)
+        expect(await row()).toEqual(stored)
+    })
+})
+
+describe("what the metadata pass gives a title", () => {
+    const row = async () => (await db.manga.get("t"))!
+
+    it("setGenres stores the genres alone", async () => {
+        await db.manga.put(title("t"))
+        await intents.setGenres("t", ["Action", "Drama"])
+        expect(await row()).toEqual(title("t", { genres: ["Action", "Drama"] }))
+    })
+
+    it("recordMetadataLookup stamps the lookup and writes only what was found", async () => {
+        await db.manga.put(title("t", { status: "unknown", anilistId: 7 }))
+        await intents.recordMetadataLookup("t", { status: "completed", genres: ["Drama"] }, 4000)
+        expect(await row()).toEqual(
+            title("t", { status: "completed", genres: ["Drama"], anilistId: 7, metadataUpdatedAt: 4000 })
+        )
+    })
+
+    it("a lookup that found nothing still stamps its time", async () => {
+        await db.manga.put(title("t"))
+        await intents.recordMetadataLookup("t", {}, 4000)
+        expect(await row()).toEqual(title("t", { metadataUpdatedAt: 4000 }))
     })
 })

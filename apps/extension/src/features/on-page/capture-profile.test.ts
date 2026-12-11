@@ -4,7 +4,7 @@ const mocks = vi.hoisted(() => ({
     mangaGet: vi.fn(),
     saveResolvedChapter: vi.fn(),
     saveProgress: vi.fn(),
-    updateManga: vi.fn(),
+    setSeriesDetails: vi.fn(),
     cacheCover: vi.fn(),
     trackExternalChapter: vi.fn(),
     recordAnalyticsEvent: vi.fn(),
@@ -37,7 +37,9 @@ vi.mock("../../core/repositories/chapters", () => ({
     trackExternalChapter: mocks.trackExternalChapter
 }))
 
-vi.mock("../../core/repositories/library", () => ({ updateManga: mocks.updateManga, removeManga: vi.fn() }))
+vi.mock("../../core/repositories/library", () => ({ removeManga: vi.fn() }))
+
+vi.mock("../../core/repositories/titles", () => ({ setSeriesDetails: mocks.setSeriesDetails, setCover: vi.fn() }))
 
 vi.mock("../../core/db/database", () => ({
     db: { manga: { get: mocks.mangaGet } }
@@ -89,16 +91,16 @@ describe("capturing a chapter on a profile (added) source", () => {
     it("fills the real title and cover from the series page for a newly created row", async () => {
         await captureChapter(CHAPTER_URL)
 
-        await vi.waitFor(() => expect(mocks.updateManga).toHaveBeenCalled())
+        await vi.waitFor(() => expect(mocks.setSeriesDetails).toHaveBeenCalled())
         expect(mocks.resolveMangaMetadata).toHaveBeenCalledWith({
             sourceId: SOURCE_ID,
             sourceMangaId: "demo-title",
             mangaUrl: "https://reader.example/manga/demo-title"
         })
-        expect(mocks.updateManga).toHaveBeenCalledWith(
-            MANGA_ID,
-            expect.objectContaining({ title: "Demo Title", coverUrl: "https://reader.example/cover.jpg" })
-        )
+        expect(mocks.setSeriesDetails).toHaveBeenCalledWith(MANGA_ID, {
+            name: { title: "Demo Title", normalizedTitle: "demo title" },
+            coverUrl: "https://reader.example/cover.jpg"
+        })
     })
 
     it("never fetches series metadata for a bundled source", async () => {
@@ -133,7 +135,9 @@ describe("capturing a chapter on a profile (added) source", () => {
 
         await captureChapter(CHAPTER_URL)
 
-        await vi.waitFor(() => expect(mocks.updateManga).toHaveBeenCalled())
-        expect(mocks.updateManga).toHaveBeenCalledWith(MANGA_ID, expect.objectContaining({ title: "The Demo Title" }))
+        await vi.waitFor(() => expect(mocks.setSeriesDetails).toHaveBeenCalled())
+        expect(mocks.setSeriesDetails).toHaveBeenCalledWith(MANGA_ID, {
+            name: { title: "The Demo Title", normalizedTitle: "the demo title" }
+        })
     })
 })

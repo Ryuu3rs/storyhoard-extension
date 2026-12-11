@@ -15,8 +15,7 @@ import {
     mergeMangaRecords,
     removeManga,
     switchMangaSource,
-    setMangaNote,
-    updateManga
+    setMangaNote
 } from "../../core/repositories/library"
 import {
     linkMangaToUrl,
@@ -61,7 +60,21 @@ import { isPlaceholderCoverUrl, placeholderBlobIds, placeholderCoverIds } from "
 import { isStillSample } from "../../core/sample-rows"
 import { WORK_SOURCE_ID, isWorkId, workRowId, workRowUrl } from "../../core/work-identity"
 import { isChapterLink } from "../../core/chapter-link"
-import { relinkTitle, setStatus } from "../../core/repositories/titles"
+import {
+    dropPlaceholderChapter,
+    moveToManualSource,
+    relinkTitle,
+    setCategories,
+    setChapterNumbers,
+    setCover,
+    setManualTracking,
+    setNsfw,
+    setOnHold,
+    setRating,
+    setReadingPrefs,
+    setReadingStatus,
+    type ReadingPrefs
+} from "../../core/repositories/titles"
 
 const COVER_BACKFILL_BATCH = 20
 
@@ -316,7 +329,7 @@ async function writeCoverIfUnchanged(mangaId: string, seen: CoverSnapshot, write
             await dropPlaceholderCover(mangaId)
             return true
         }
-        if (write.coverUrl !== undefined) await updateManga(mangaId, { coverUrl: write.coverUrl })
+        if (write.coverUrl !== undefined) await setCover(mangaId, write.coverUrl)
         if (write.blob === null) await dropCachedCover(mangaId)
         else if (write.blob) await cacheCover(mangaId, write.blob)
         return true
@@ -648,10 +661,7 @@ export const libraryHandlers: HandlerMap = {
                 sortKey: UNNUMBERED_SORT_KEY
             }
             await saveResolvedChapter({ manga, chapter: placeholder, sourceLink, chapters: [] })
-            await updateManga(mangaId, {
-                latestChapterId: undefined,
-                sourceUrl: request.mangaUrl
-            } as unknown as Partial<LibraryManga>)
+            await dropPlaceholderChapter(mangaId, request.mangaUrl)
         }
 
         // Best-effort cover cache so the cover renders from the extension origin (some CDNs
@@ -705,40 +715,24 @@ export const libraryHandlers: HandlerMap = {
     },
 
     "library:rate": async request => {
-        const rating = request.rating === 0 ? undefined : request.rating
-        // Stamp updatedAt so this edit is picked up by the account-sync push (it selects rows
-        // by updatedAt > lastPushAt); without it a rating set on one device never crosses.
-        await updateManga(request.mangaId, { rating, updatedAt: Date.now() } as Partial<LibraryManga>)
+        await setRating(request.mangaId, request.rating)
         return null
     },
 
     "library:manual": async request => {
-        await updateManga(request.mangaId, {
-            manualTracking: request.manual ? true : undefined,
-            updatedAt: Date.now()
-        } as Partial<LibraryManga>)
+        await setManualTracking(request.mangaId, request.manual)
         return null
     },
 
     "library:hold": async request => {
-        await updateManga(request.mangaId, {
-            onHold: request.onHold ? true : undefined,
-            updatedAt: Date.now()
-        } as Partial<LibraryManga>)
+        await setOnHold(request.mangaId, request.onHold)
         return null
     },
 
     // Manual reading-status override for the non-derivable states (paused/dropped/
     // planning). null clears it, restoring the derived reading/completed/unread status.
     "library:status": async request => {
-        // Stamp the change time so bidirectional AniList status sync can last-writer-wins
-        // against the remote entry's updatedAt, and so the account-sync push selects the row.
-        const now = Date.now()
-        await updateManga(request.mangaId, {
-            readingStatus: request.status ?? undefined,
-            readingStatusUpdatedAt: now,
-            updatedAt: now
-        } as Partial<LibraryManga>)
+        await setReadingStatus(request.mangaId, request.status ?? undefined)
         return null
     },
 
@@ -746,12 +740,7 @@ export const libraryHandlers: HandlerMap = {
         // Clear the hostname-style sourceId that flags this as a broken import
         // so it no longer appears in the reconcile panel.
         const target = await db.manga.get(request.mangaId)
-        if (target && target.sourceId.includes(".")) {
-            await updateManga(request.mangaId, {
-                sourceId: "manual",
-                manualTracking: true
-            } as Partial<LibraryManga>)
-        }
+        if (target && target.sourceId.includes(".")) await moveToManualSource(request.mangaId)
         return null
     },
 
@@ -1155,63 +1144,16 @@ export const libraryHandlers: HandlerMap = {
     },
 
     "library:numbers": async request => {
-        const patch: Record<string, number | string | undefined> = {}
-        const before = await db.manga.get(request.mangaId)
-        const now = Date.now()
-        const lowers = (next: number | null, current: number | undefined) =>
-            current !== undefined && (next === null || next < current)
-        if (request.latestChapterNumber !== undefined) {
-            patch["latestChapterNumber"] = request.latestChapterNumber ?? undefined
-            if (lowers(request.latestChapterNumber, before?.latestChapterNumber)) patch["latestResetAt"] = now
-        }
-        if (request.lastReadChapterNumber !== undefined) {
-            patch["lastReadChapterNumber"] = request.lastReadChapterNumber ?? undefined
-            // Lowering on purpose is a reset, and sync would refuse it without the stamp.
-            if (lowers(request.lastReadChapterNumber, before?.lastReadChapterNumber)) patch["progressResetAt"] = now
-        }
-        if (request.lastReadChapterId !== undefined) {
-            patch["lastReadChapterId"] = request.lastReadChapterId ?? undefined
-        } else if (request.lastReadChapterNumber !== undefined) {
-            // A number typed by hand moves the read chapter with it: left on the old row, opening the title
-            // would keep resuming at the chapter the user just moved past.
-            const wanted = request.lastReadChapterNumber
-            const match =
-                wanted === null
-                    ? undefined
-                    : (await db.chapters.where("mangaId").equals(request.mangaId).toArray()).find(
-                          chapter => chapter.sortKey === wanted
-                      )
-            patch["lastReadChapterId"] = match?.id
-        }
-        // Advancing the read position (e.g. bulk "Mark caught up") must behave like actually
-        // reading: refresh lastReadAt so the inactivity auto-pause clock resets, and clear a
-        // stored paused/dropped override so a caught-up title doesn't stay stuck On Hold. Mirrors
-        // saveProgress's clearOverride/lastReadAt on a forward read.
-        const advancingRead =
-            (typeof request.lastReadChapterId === "string" && request.lastReadChapterId.length > 0) ||
-            typeof request.lastReadChapterNumber === "number"
-        if (advancingRead) {
-            patch["lastReadAt"] = now
-            if (before?.readingStatus === "paused" || before?.readingStatus === "dropped") {
-                Object.assign(patch, setStatus(undefined, now))
-            }
-        } else if (request.lastReadChapterNumber === null) {
-            // Blanking means not started, so the read position's time goes too.
-            patch["lastReadAt"] = undefined
-        }
-        if (Object.keys(patch).length > 0) {
-            patch["updatedAt"] = now
-            await updateManga(request.mangaId, patch as Partial<LibraryManga>)
-        }
+        await setChapterNumbers(request.mangaId, {
+            latestChapterNumber: request.latestChapterNumber,
+            lastReadChapterNumber: request.lastReadChapterNumber,
+            lastReadChapterId: request.lastReadChapterId
+        })
         return null
     },
 
     "library:categories": async request => {
-        const categories = [...new Set(request.categories.map(c => c.trim()).filter(Boolean))]
-        await updateManga(request.mangaId, {
-            categories: categories.length > 0 ? categories : undefined,
-            updatedAt: Date.now()
-        } as Partial<LibraryManga>)
+        await setCategories(request.mangaId, request.categories)
         return null
     },
 
@@ -1469,10 +1411,7 @@ export const libraryHandlers: HandlerMap = {
     },
 
     "library:nsfw": async request => {
-        await updateManga(request.mangaId, {
-            nsfw: request.nsfw ? true : undefined,
-            updatedAt: Date.now()
-        } as Partial<LibraryManga>)
+        await setNsfw(request.mangaId, request.nsfw)
         return null
     },
 
@@ -1682,23 +1621,14 @@ export const libraryHandlers: HandlerMap = {
             const manga = await db.manga.get(request.mangaId)
             if (!manga || !titleIsOnSenderSite(manga, ctx)) return null
         }
-        const patch: {
-            readingDirection?: LibraryManga["readingDirection"] | undefined
-            pageFit?: LibraryManga["pageFit"] | undefined
-            pageWidthPct?: number | undefined
-            noGapContinuous?: boolean | undefined
-            continuousScroll?: boolean | undefined
-            readerTheme?: LibraryManga["readerTheme"] | undefined
-        } = {}
+        const patch: ReadingPrefs = {}
         if (request.readingDirection !== undefined) patch.readingDirection = request.readingDirection ?? undefined
         if (request.pageFit !== undefined) patch.pageFit = request.pageFit ?? undefined
         if (request.pageWidthPct !== undefined) patch.pageWidthPct = request.pageWidthPct ?? undefined
         if (request.noGapContinuous !== undefined) patch.noGapContinuous = request.noGapContinuous ?? undefined
         if (request.continuousScroll !== undefined) patch.continuousScroll = request.continuousScroll ?? undefined
         if (request.readerTheme !== undefined) patch.readerTheme = request.readerTheme ?? undefined
-        if (Object.keys(patch).length > 0) {
-            await updateManga(request.mangaId, { ...patch, updatedAt: Date.now() } as Partial<LibraryManga>)
-        }
+        await setReadingPrefs(request.mangaId, patch)
         return null
     }
 }

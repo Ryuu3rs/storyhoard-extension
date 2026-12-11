@@ -1,6 +1,6 @@
 import type { ReadingProgress } from "@amr/contracts"
 import { db, isHttpUrl } from "../../core/db/database"
-import { updateManga } from "../../core/repositories/library"
+import { setSeriesDetails, type SeriesDetails } from "../../core/repositories/titles"
 import { putChapters, saveReaderResolvedChapter, trackExternalChapter } from "../../core/repositories/chapters"
 import { humanizeSlug, isVisitRow } from "../../core/chapter-urls"
 import { listVersionsByWork } from "../../core/repositories/versions"
@@ -594,13 +594,15 @@ export const readerHandlers: HandlerMap = {
             // resolve above already returned when we have it, otherwise best-effort pull it by
             // series id, mirroring the auto-capture external-track path (capture.ts).
             if (resolvedManga) {
-                const patch: Parameters<typeof updateManga>[1] = {}
+                const details: SeriesDetails = {}
                 if (resolvedManga.manga.title && !isSlugLikeTitle(resolvedManga.manga.title)) {
-                    patch.title = resolvedManga.manga.title
-                    patch.normalizedTitle = resolvedManga.manga.title.toLocaleLowerCase("en").replace(/\s+/g, " ")
+                    details.name = {
+                        title: resolvedManga.manga.title,
+                        normalizedTitle: resolvedManga.manga.title.toLocaleLowerCase("en").replace(/\s+/g, " ")
+                    }
                 }
-                if (resolvedManga.manga.coverUrl) patch.coverUrl = resolvedManga.manga.coverUrl
-                if (Object.keys(patch).length > 0) await updateManga(tracked.mangaId, patch)
+                if (resolvedManga.manga.coverUrl) details.coverUrl = resolvedManga.manga.coverUrl
+                if (Object.keys(details).length > 0) await setSeriesDetails(tracked.mangaId, details)
             } else if (mangaInfo) {
                 void refreshExternalMangaMetadata(source.manifest.id, mangaInfo, tracked.mangaId)
             }
@@ -662,7 +664,9 @@ export const readerHandlers: HandlerMap = {
                 // trackExternalChapter titles a fresh record from a generic path segment; the series slug read
                 // from this site's own chapter address is a better placeholder.
                 const title = sanitizePageText(humanizeSlug(decodeSlug(page.sourceMangaId))) || result.title
-                await updateManga(result.mangaId, { title, normalizedTitle: title.toLocaleLowerCase("en") })
+                await setSeriesDetails(result.mangaId, {
+                    name: { title, normalizedTitle: title.toLocaleLowerCase("en") }
+                })
                 result.title = title
             }
             return result

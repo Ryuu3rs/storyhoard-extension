@@ -16,8 +16,7 @@ import {
     removeManga,
     removeSyncedMangaUnlessNewer,
     seedDatabase,
-    switchMangaSource,
-    updateManga
+    switchMangaSource
 } from "../core/repositories/library"
 import {
     clampIdSizedChapterNumbers,
@@ -31,15 +30,28 @@ import {
     trackExternalChapter
 } from "../core/repositories/chapters"
 import { createBackup, exportDatabase, importDatabase, restoreBackup } from "../core/repositories/backups"
-import {
-    addSyncedManga,
-    applySyncAnswer,
-    applySyncedManga,
-    mergeSyncedManga,
-    patchSyncedManga
-} from "../core/repositories/shadows"
+import { addSyncedManga, applySyncAnswer, mergeSyncedManga, patchSyncedManga } from "../core/repositories/shadows"
 import { replaceArchProfileRecipe } from "../core/repositories/sources"
 import { saveProgress } from "../core/repositories/progress"
+import {
+    dropPlaceholderChapter,
+    dropRemovedFromAniList,
+    markCompletedFromAniList,
+    moveToManualSource,
+    recordMetadataLookup,
+    setAnilistId,
+    setCategories,
+    setChapterNumbers,
+    setCover,
+    setGenres,
+    setManualTracking,
+    setNsfw,
+    setOnHold,
+    setRating,
+    setReadingPrefs,
+    setReadingStatus,
+    setSeriesDetails
+} from "../core/repositories/titles"
 import { dropPlaceholderCover } from "../core/repositories/covers"
 import { recordObservedChapters } from "../features/on-page/observed-chapter-list"
 import { wakesLibrary } from "../ui/page-refresh"
@@ -162,20 +174,178 @@ const shadow = { clientId: TITLE } as never
 
 const singleTitleCases: TitleCase[] = [
     {
-        name: "library:rate (updateManga)",
+        name: "library:rate (setRating)",
         seed: () => seedTitle(),
-        write: () => updateManga(TITLE, { rating: 4, updatedAt: 99 }),
+        write: () => setRating(TITLE, 4),
         changes: true
     },
     {
-        name: "library:rate with the value already stored",
-        seed: () => seedTitle(TITLE, { rating: 4 }),
-        write: () => updateManga(TITLE, { rating: 4 }),
+        name: "library:manual (setManualTracking)",
+        seed: () => seedTitle(),
+        write: () => setManualTracking(TITLE, true),
+        changes: true
+    },
+    {
+        name: "library:hold (setOnHold)",
+        seed: () => seedTitle(TITLE, { onHold: true }),
+        write: () => setOnHold(TITLE, false),
+        changes: true
+    },
+    {
+        name: "library:nsfw (setNsfw)",
+        seed: () => seedTitle(),
+        write: () => setNsfw(TITLE, true),
+        changes: true
+    },
+    {
+        name: "library:categories (setCategories)",
+        seed: () => seedTitle(),
+        write: () => setCategories(TITLE, ["fav"]),
+        changes: true
+    },
+    {
+        name: "library:reading-prefs (setReadingPrefs)",
+        seed: () => seedTitle(),
+        write: () => setReadingPrefs(TITLE, { pageFit: "width", readerTheme: "dark" }),
+        changes: true
+    },
+    {
+        name: "library:reading-prefs naming nothing (setReadingPrefs)",
+        seed: () => seedTitle(),
+        write: () => setReadingPrefs(TITLE, {}),
         changes: false
     },
     {
-        name: "library:status on a title that is gone",
-        write: () => updateManga(GONE, { readingStatus: "paused" }),
+        name: "library:status (setReadingStatus)",
+        seed: () => seedTitle(),
+        write: () => setReadingStatus(TITLE, "paused"),
+        changes: true
+    },
+    {
+        name: "library:status on a title that is gone (setReadingStatus)",
+        write: () => setReadingStatus(GONE, "paused"),
+        changes: false
+    },
+    {
+        name: "library:numbers (setChapterNumbers)",
+        seed: () => seedTitle(TITLE, { lastReadChapterNumber: 1, readingStatus: "paused", readingStatusUpdatedAt: 5 }),
+        write: () => setChapterNumbers(TITLE, { lastReadChapterNumber: 2, latestChapterNumber: 2 }),
+        changes: true
+    },
+    {
+        name: "library:numbers typing nothing (setChapterNumbers)",
+        seed: () => seedTitle(),
+        write: () => setChapterNumbers(TITLE, {}),
+        changes: false
+    },
+    {
+        name: "covers:backfill (setCover)",
+        seed: () => seedTitle(),
+        write: () => setCover(TITLE, "https://covers.example.invalid/c.jpg"),
+        changes: true
+    },
+    {
+        name: "covers:backfill with the cover already stored (setCover)",
+        seed: () => seedTitle(TITLE, { coverUrl: "https://covers.example.invalid/c.jpg" }),
+        write: () => setCover(TITLE, "https://covers.example.invalid/c.jpg"),
+        changes: false
+    },
+    {
+        name: "library:add with no chapter list (dropPlaceholderChapter)",
+        seed: () => seedTitle(TITLE, { latestChapterId: `${TITLE}:pending` }),
+        write: () => dropPlaceholderChapter(TITLE, `https://source-a.test/title/${TITLE}`),
+        changes: true
+    },
+    {
+        name: "anilist:sync finds the title's entry (setAnilistId)",
+        seed: () => seedTitle(),
+        write: () => setAnilistId(TITLE, 4242),
+        changes: true
+    },
+    {
+        name: "anilist:sync sees the title taken off the list (dropRemovedFromAniList)",
+        seed: () => seedTitle(),
+        write: () => dropRemovedFromAniList(TITLE, 99),
+        changes: true
+    },
+    {
+        name: "anilist:sync pulls a completed series (markCompletedFromAniList)",
+        seed: () => seedTitle(TITLE, { lastReadChapterNumber: 2, readingStatus: "paused", readingStatusUpdatedAt: 5 }),
+        write: () => markCompletedFromAniList(TITLE, 10, 99),
+        changes: true
+    },
+    {
+        name: "anilist:sync pulls a completed series for a title that is gone (markCompletedFromAniList)",
+        write: () => markCompletedFromAniList(GONE, 10, 99),
+        changes: false
+    },
+    {
+        name: "anilist:sync pulls a status at the sync's time (setReadingStatus)",
+        seed: () => seedTitle(),
+        write: () => setReadingStatus(TITLE, "paused", 99),
+        changes: true
+    },
+    {
+        name: "anilist:sync pulls a status older than the one here (setReadingStatus)",
+        seed: () => seedTitle(TITLE, { readingStatus: "paused", readingStatusUpdatedAt: 200, updatedAt: 200 }),
+        write: () => setReadingStatus(TITLE, "dropped", 99),
+        changes: false
+    },
+    {
+        name: "anilist:sync finds the title removed after a newer status here (dropRemovedFromAniList)",
+        seed: () => seedTitle(TITLE, { readingStatus: "paused", readingStatusUpdatedAt: 200 }),
+        write: () => dropRemovedFromAniList(TITLE, 99),
+        changes: false
+    },
+    {
+        name: "anilist:sync finds a title removed that is gone here (dropRemovedFromAniList)",
+        write: () => dropRemovedFromAniList(GONE, 99),
+        changes: false
+    },
+    {
+        name: "anilist:sync completes a title whose status here is newer (markCompletedFromAniList)",
+        seed: () =>
+            seedTitle(TITLE, {
+                lastReadChapterNumber: 2,
+                readingStatus: "paused",
+                readingStatusUpdatedAt: 200,
+                updatedAt: 200
+            }),
+        write: () => markCompletedFromAniList(TITLE, 10, 99),
+        changes: true
+    },
+    {
+        name: "manga:genres (setGenres)",
+        seed: () => seedTitle(),
+        write: () => setGenres(TITLE, ["Action"]),
+        changes: true
+    },
+    {
+        name: "library:metadata:backfill (recordMetadataLookup)",
+        seed: () => seedTitle(),
+        write: () => recordMetadataLookup(TITLE, { status: "completed" }, 99),
+        changes: true
+    },
+    {
+        name: "chapter:track names a new title from its series page (setSeriesDetails)",
+        seed: () => seedTitle(),
+        write: () =>
+            setSeriesDetails(TITLE, {
+                name: { title: "Real Name", normalizedTitle: "real name" },
+                coverUrl: "https://covers.example.invalid/r.jpg"
+            }),
+        changes: true
+    },
+    {
+        name: "library:dismiss (moveToManualSource)",
+        seed: () => seedTitle(TITLE, { sourceId: "broken.example.invalid" }),
+        write: () => moveToManualSource(TITLE),
+        changes: true
+    },
+    {
+        name: "library:dismiss on a title already tracked by hand (moveToManualSource)",
+        seed: () => seedTitle(TITLE, { sourceId: "manual", manualTracking: true }),
+        write: () => moveToManualSource(TITLE),
         changes: false
     },
     {
@@ -236,9 +406,9 @@ const singleTitleCases: TitleCase[] = [
         changes: true
     },
     {
-        name: "account:sync applies a pulled copy (applySyncedManga)",
+        name: "account:sync applies a pulled copy (mergeSyncedManga)",
         seed: () => seedTitle(),
-        write: () => applySyncedManga(TITLE, { rating: 5, updatedAt: 50 }),
+        write: () => mergeSyncedManga(TITLE, shadow, () => ({ rating: 5, updatedAt: 50 })),
         changes: true
     },
     {
@@ -600,7 +770,7 @@ const bulkCases: TitleCase[] = [
             await seedTitle(TITLE, { rating: 2 })
             await seedTitle(OTHER)
             envelope = await exportDatabase()
-            await updateManga(TITLE, { rating: undefined })
+            await db.manga.update(TITLE, { rating: undefined })
         },
         write: () => importDatabase(envelope),
         changes: true
@@ -610,7 +780,7 @@ const bulkCases: TitleCase[] = [
         seed: async () => {
             await seedTitle()
             await createBackup("pre-import")
-            await updateManga(TITLE, { rating: 3 })
+            await db.manga.update(TITLE, { rating: 3 })
         },
         write: async () => {
             const [backup] = await db.backups.toArray()

@@ -4,8 +4,8 @@ import { SourceRequestError } from "@amr/source-sdk"
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest"
 import { fakeBrowser } from "wxt/testing"
 import { storageReturnsCopies } from "../../test-support/fake-storage"
-import { db } from "../../core/db/database"
-import { updateManga } from "../../core/repositories/library"
+import { db, trackTitles } from "../../core/db/database"
+import { setCover } from "../../core/repositories/titles"
 import { listBackups } from "../../core/repositories/backups"
 import { cacheCover } from "../../core/repositories/covers"
 import type { LibraryManga } from "../../core/db/database"
@@ -1403,7 +1403,7 @@ describe("library:covers:backfill keeps real covers safe", () => {
         await vi.waitFor(() => expect(resolveCoverFor).toHaveBeenCalled())
 
         const realCover = "https://cdn.site.example/covers/title-a-real.jpg"
-        await updateManga(a.id, { coverUrl: realCover })
+        await setCover(a.id, realCover)
         await cacheCover(a.id, new Blob(["real-cover-bytes"], { type: "image/jpeg" }))
 
         scrape.resolve(undefined)
@@ -1433,7 +1433,7 @@ describe("library:covers:backfill keeps real covers safe", () => {
         await vi.waitFor(() => expect(fetchCoverBlob).toHaveBeenCalledWith(oldCover))
 
         const newCover = "https://new-site.example/covers/t.jpg"
-        await updateManga(title.id, { coverUrl: newCover, sourceId: "new-site" })
+        await trackTitles([title.id], () => db.manga.update(title.id, { coverUrl: newCover, sourceId: "new-site" }))
         await cacheCover(title.id, new Blob(["new-site-cover"], { type: "image/jpeg" }))
 
         oldDownload.resolve(new Blob(["old-site-cover-bytes"], { type: "image/jpeg" }))

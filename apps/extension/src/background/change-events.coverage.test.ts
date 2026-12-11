@@ -177,7 +177,7 @@ describe("writes report change events", () => {
             .flatMap(file => chunks(readFileSync(join(SRC, file), "utf8")))
             .filter(chunk => WRITE.test(chunk.body))
         expect(writers.map(chunk => chunk.name)).toEqual(
-            expect.arrayContaining(["updateManga", "saveProgressRows", "rekeyRows", "AmrDatabase"])
+            expect.arrayContaining(["setMangaNote", "saveProgressRows", "rekeyRows", "AmrDatabase"])
         )
     })
 })

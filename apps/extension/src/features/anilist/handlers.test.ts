@@ -78,7 +78,7 @@ function makeManga(o: Partial<LibraryManga> = {}): LibraryManga {
 }
 
 beforeEach(async () => {
-    await db.manga.clear()
+    await Promise.all([db.manga.clear(), db.chapters.clear()])
     getAniListConfigMock.mockReset()
     getAniListConfigMock.mockResolvedValue({ token: "t", autoSync: false, syncMembership: false })
     setAniListConfigMock.mockReset()
@@ -620,6 +620,225 @@ describe("runAniListSync bidirectional status sync", () => {
         expect(u?.lastReadChapterNumber).toBe(145) // raised to the total, capped at the real local latest
     })
 
+    const completeFromAniList = async (row: Partial<LibraryManga>, total: number) => {
+        const { runAniListSync } = await import("./handlers")
+        getAniListConfigMock.mockResolvedValue({
+            token: "t",
+            autoSync: false,
+            syncMembership: false,
+            statusPush: false,
+            statusPull: true
+        })
+        await db.manga.add(makeManga({ id: "mc", anilistId: 93, status: "ongoing", ...row }))
+        getViewerProgressMock.mockResolvedValue(row.lastReadChapterNumber)
+        getViewerListEntryMock.mockResolvedValue({
+            progress: row.lastReadChapterNumber,
+            status: "COMPLETED",
+            updatedAt: 5,
+            totalChapters: total,
+            seriesFinished: true
+        })
+        await runAniListSync()
+        return (await db.manga.get("mc"))!
+    }
+
+    const chapterRow = (n: number) => ({
+        id: `mc:chapter:${n}`,
+        mangaId: "mc",
+        sourceId: "mangadex",
+        title: `Chapter ${n}`,
+        url: `https://x.example.invalid/c/${n}`,
+        sortKey: n
+    })
+
+    it("pull-COMPLETED moves the read chapter id with the raised read number", async () => {
+        await db.chapters.bulkPut([chapterRow(40), chapterRow(50)])
+        const after = await completeFromAniList(
+            {
+                lastReadChapterNumber: 40,
+                lastReadChapterId: "mc:chapter:40",
+                lastReadChapterUrl: "https://x.example.invalid/c/40",
+                latestChapterNumber: 50,
+                latestChapterId: "mc:chapter:50"
+            },
+            50
+        )
+        expect({
+            number: after.lastReadChapterNumber,
+            id: after.lastReadChapterId,
+            url: after.lastReadChapterUrl ?? null
+        }).toEqual({ number: 50, id: "mc:chapter:50", url: null })
+    })
+
+    it("pull-COMPLETED drops a read chapter id no stored chapter of the new number has", async () => {
+        await db.chapters.put(chapterRow(40))
+        const after = await completeFromAniList(
+            {
+                lastReadChapterNumber: 40,
+                lastReadChapterId: "mc:chapter:40",
+                lastReadChapterUrl: "https://x.example.invalid/c/40"
+            },
+            50
+        )
+        expect({
+            number: after.lastReadChapterNumber,
+            id: after.lastReadChapterId ?? null,
+            url: after.lastReadChapterUrl ?? null
+        }).toEqual({ number: 50, id: null, url: null })
+    })
+
+    it("pull-COMPLETED leaves a read above AniList's total as it is, chapter id and link too", async () => {
+        await db.chapters.bulkPut([chapterRow(100), chapterRow(105)])
+        const after = await completeFromAniList(
+            {
+                lastReadChapterNumber: 105,
+                lastReadChapterId: "mc:chapter:105",
+                lastReadChapterUrl: "https://x.example.invalid/c/105",
+                latestChapterNumber: 102
+            },
+            100
+        )
+        expect({
+            number: after.lastReadChapterNumber,
+            id: after.lastReadChapterId,
+            url: after.lastReadChapterUrl,
+            latest: after.latestChapterNumber,
+            reset: after.progressResetAt ?? null
+        }).toEqual({
+            number: 105,
+            id: "mc:chapter:105",
+            url: "https://x.example.invalid/c/105",
+            latest: 102,
+            reset: null
+        })
+    })
+
+    // The pass reads the library first, then pushes progress title by title (about 1.3 s each) before it reconciles
+    // statuses. A status the reader sets in between is newer than every decision the pass made from what it read.
+    const pullWithStatusSetDuringProgressPass = async (
+        row: Partial<LibraryManga> & { id: string },
+        entry: Record<string, unknown>,
+        status: "paused" | "dropped"
+    ) => {
+        const { runAniListSync } = await import("./handlers")
+        const { setReadingStatus } = await import("../../core/repositories/titles")
+        getAniListConfigMock.mockResolvedValue({
+            token: "t",
+            autoSync: false,
+            syncMembership: false,
+            statusPush: false,
+            statusPull: true
+        })
+        vi.useFakeTimers({ toFake: ["Date"] })
+        vi.setSystemTime(1_700_000_000_000)
+        try {
+            await db.manga.add(makeManga(row))
+            getViewerProgressMock.mockImplementation(async () => {
+                vi.setSystemTime(Date.now() + 1000)
+                await setReadingStatus(row.id, status)
+                vi.setSystemTime(Date.now() + 1000)
+                return row.lastReadChapterNumber
+            })
+            getViewerListEntryMock.mockResolvedValue(entry)
+            await runAniListSync()
+            return (await db.manga.get(row.id))!
+        } finally {
+            vi.useRealTimers()
+        }
+    }
+
+    it("pull-COMPLETED keeps a pause set during the progress pass, and still completes the title", async () => {
+        const after = await pullWithStatusSetDuringProgressPass(
+            { id: "mcp", anilistId: 94, lastReadChapterNumber: 40, lastReadAt: 1 },
+            { progress: 40, status: "COMPLETED", updatedAt: 5, totalChapters: 50, seriesFinished: true },
+            "paused"
+        )
+        expect(after).toMatchObject({
+            status: "completed",
+            lastReadChapterNumber: 50,
+            readingStatus: "paused",
+            readingStatusUpdatedAt: 1_700_000_001_000,
+            updatedAt: 1_700_000_001_000
+        })
+    })
+
+    it("a pulled status keeps a status set during the progress pass", async () => {
+        const after = await pullWithStatusSetDuringProgressPass(
+            { id: "mpp", anilistId: 95, lastReadChapterNumber: 5, readingStatusUpdatedAt: 1 },
+            { progress: 5, status: "PAUSED", updatedAt: 9999 },
+            "dropped"
+        )
+        expect(after).toMatchObject({
+            readingStatus: "dropped",
+            readingStatusUpdatedAt: 1_700_000_001_000,
+            updatedAt: 1_700_000_001_000
+        })
+    })
+
+    // WEEB-78: a reset made during a pass is kept by that pass (its stamp is after the pass's time), but the next
+    // pass reads the title as a derived "reading", pulls AniList's COMPLETED again and compares the reset with its own,
+    // later start, so the read is raised back to the total. Suggested fix: compare progressResetAt with the AniList
+    // entry's updatedAt instead of the pass's time.
+    it.fails("WEEB-78 a reset made during a pass survives that pass, and the next one", async () => {
+        const { runAniListSync } = await import("./handlers")
+        const { setChapterNumbers } = await import("../../core/repositories/titles")
+        getAniListConfigMock.mockResolvedValue({
+            token: "t",
+            autoSync: false,
+            syncMembership: false,
+            statusPush: true,
+            statusPull: true
+        })
+        vi.useFakeTimers({ toFake: ["Date"] })
+        vi.setSystemTime(1_800_000_000_000)
+        try {
+            await db.manga.add(
+                makeManga({
+                    id: "rp",
+                    anilistId: 96,
+                    status: "completed",
+                    lastReadChapterNumber: 45,
+                    lastReadAt: 1_790_000_000_000,
+                    latestChapterNumber: 50
+                })
+            )
+            getViewerListEntryMock.mockResolvedValue({
+                progress: 50,
+                status: "COMPLETED",
+                updatedAt: 1_800_000_000 - 10,
+                totalChapters: 50,
+                seriesFinished: true
+            })
+            getViewerProgressMock
+                .mockImplementationOnce(async () => {
+                    vi.setSystemTime(Date.now() + 1000)
+                    await setChapterNumbers("rp", { lastReadChapterNumber: 10 })
+                    vi.setSystemTime(Date.now() + 1000)
+                    return 50
+                })
+                .mockResolvedValue(50)
+            await runAniListSync()
+            expect((await db.manga.get("rp"))?.lastReadChapterNumber, "after the pass the reset was made in").toBe(10)
+            vi.setSystemTime(Date.now() + 1000)
+            await runAniListSync()
+            expect((await db.manga.get("rp"))?.lastReadChapterNumber, "after the next pass").toBe(10)
+        } finally {
+            vi.useRealTimers()
+        }
+    })
+
+    it("pull-COMPLETED stamps the status clear, the row clock and the latest's time with one time", async () => {
+        const after = await completeFromAniList(
+            { lastReadChapterNumber: 40, readingStatus: "paused", readingStatusUpdatedAt: 1, updatedAt: 1 },
+            50
+        )
+        expect(after.status).toBe("completed")
+        expect(after.readingStatus).toBeUndefined()
+        expect(after.readingStatusUpdatedAt).toBeGreaterThan(1)
+        expect(after.updatedAt).toBe(after.readingStatusUpdatedAt)
+        expect(after.latestChapterAt).toBe(after.readingStatusUpdatedAt)
+    })
+
     it("does not run the status pass when both directions are off (default)", async () => {
         const { runAniListSync } = await import("./handlers")
         await db.manga.add(makeManga({ id: "m4", anilistId: 88, lastReadChapterNumber: 2, readingStatus: "dropped" }))
@@ -651,6 +870,36 @@ describe("runAniListSync reconcile (removed on AniList)", () => {
         expect(after?.readingStatus).toBe("dropped")
         // Stamped, or account sync and status sync would let an older status elsewhere win it back.
         expect(after?.readingStatusUpdatedAt).toBeGreaterThanOrEqual(before)
+    })
+
+    it("keeps a status set during the progress pass on a title removed on AniList", async () => {
+        const { runAniListSync } = await import("./handlers")
+        const { setReadingStatus } = await import("../../core/repositories/titles")
+        getAniListConfigMock.mockResolvedValue({ token: "t", autoSync: false, syncMembership: true })
+        vi.useFakeTimers({ toFake: ["Date"] })
+        vi.setSystemTime(1_700_000_000_000)
+        try {
+            // "a-kept" is pushed first; while its progress goes out the reader pauses "b-gone".
+            await db.manga.bulkPut([
+                makeManga({ id: "a-kept", anilistId: 501, lastReadChapterNumber: 3 }),
+                makeManga({ id: "b-gone", anilistId: 500, lastReadChapterNumber: 12 })
+            ])
+            getKnownMembershipMock.mockResolvedValue([500, 501])
+            getViewerMangaListMock.mockResolvedValue([{ anilistId: 501 }])
+            getViewerProgressMock.mockImplementation(async () => {
+                vi.setSystemTime(Date.now() + 1000)
+                await setReadingStatus("b-gone", "paused")
+                vi.setSystemTime(Date.now() + 1000)
+                return 3
+            })
+            await runAniListSync()
+        } finally {
+            vi.useRealTimers()
+        }
+        expect(await db.manga.get("b-gone")).toMatchObject({
+            readingStatus: "paused",
+            readingStatusUpdatedAt: 1_700_000_001_000
+        })
     })
 
     it("first sync (empty known membership) drops nothing even when a read title is absent remotely", async () => {

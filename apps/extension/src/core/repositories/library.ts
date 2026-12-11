@@ -665,13 +665,6 @@ export async function applyCleanupGroup(
     )
 }
 
-// Thin wrapper so handlers never call db.manga.update directly (see the
-// no-restricted-syntax guard scoped to handlers/** in eslint.config.js). Passing
-// `undefined` for a field clears it, matching Dexie's update() semantics.
-export async function updateManga(mangaId: string, patch: Partial<LibraryManga>): Promise<void> {
-    await trackTitles([mangaId], () => db.manga.update(mangaId, patch))
-}
-
 // Sets or clears (undefined) a title's note, stamping updatedAt so the account-sync push selects it.
 // Reports the change once it commits; a title that is gone writes and reports nothing.
 export async function setMangaNote(mangaId: string, note: string | undefined): Promise<void> {

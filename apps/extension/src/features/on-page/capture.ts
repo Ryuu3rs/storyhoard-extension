@@ -7,7 +7,8 @@ import {
     type SourceManga
 } from "@amr/source-sdk"
 import { db, trackTitles, type LibraryManga } from "../../core/db/database"
-import { removeManga, updateManga } from "../../core/repositories/library"
+import { removeManga } from "../../core/repositories/library"
+import { setCover, setSeriesDetails, type SeriesDetails } from "../../core/repositories/titles"
 import {
     findSameSourceTitle,
     foldVisitRows,
@@ -345,7 +346,7 @@ async function fillMissingCover(manga: SourceManga): Promise<void> {
             mangaUrl: manga.url
         })
         if (!coverUrl) return
-        await updateManga(manga.manga.id, { coverUrl })
+        await setCover(manga.manga.id, coverUrl)
         const blob = await fetchCoverBlob(proxiedCoverUrl(coverUrl))
         if (blob) await cacheCover(manga.manga.id, blob)
     } catch (error) {
@@ -462,7 +463,7 @@ export async function refreshExternalMangaMetadata(
             mangaUrl: mangaInfo.mangaUrl
         })
         if (!meta) return
-        const patch: Parameters<typeof updateManga>[1] = {}
+        const details: SeriesDetails = {}
         // Only replace the title trackExternalChapter already humanized (dashes/underscores
         // -> spaced, title-cased) when resolveManga returned a REAL title, not an adapter's
         // raw-slug fallback (e.g. comix returns "solo-leveling-season-2" on a parse miss).
@@ -472,12 +473,14 @@ export async function refreshExternalMangaMetadata(
         const stored = await db.manga.get(mangaId)
         const storedIsPlaceholder = !stored || isPlaceholderTitle(stored.title, mangaInfo.sourceMangaId)
         if (meta.title && !isSlugLikeTitle(meta.title) && storedIsPlaceholder) {
-            patch.title = meta.title
-            patch.normalizedTitle = meta.title.toLocaleLowerCase("en").replace(/\s+/g, " ")
+            details.name = {
+                title: meta.title,
+                normalizedTitle: meta.title.toLocaleLowerCase("en").replace(/\s+/g, " ")
+            }
         }
-        if (meta.coverUrl) patch.coverUrl = meta.coverUrl
-        if (Object.keys(patch).length === 0) return
-        await updateManga(mangaId, patch)
+        if (meta.coverUrl) details.coverUrl = meta.coverUrl
+        if (Object.keys(details).length === 0) return
+        await setSeriesDetails(mangaId, details)
         if (meta.coverUrl) {
             try {
                 const blob = await fetchCoverBlob(proxiedCoverUrl(meta.coverUrl))
