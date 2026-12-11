@@ -42,7 +42,9 @@ import { replaceArchProfileRecipe } from "../core/repositories/sources"
 import { saveProgress } from "../core/repositories/progress"
 import {
     dropPlaceholderChapter,
+    dropRemovedFromAniList,
     moveToManualSource,
+    setAnilistId,
     setCategories,
     setChapterNumbers,
     setCover,
@@ -255,6 +257,18 @@ const singleTitleCases: TitleCase[] = [
         name: "library:add with no chapter list (dropPlaceholderChapter)",
         seed: () => seedTitle(TITLE, { latestChapterId: `${TITLE}:pending` }),
         write: () => dropPlaceholderChapter(TITLE, `https://source-a.test/title/${TITLE}`),
+        changes: true
+    },
+    {
+        name: "anilist:sync finds the title's entry (setAnilistId)",
+        seed: () => seedTitle(),
+        write: () => setAnilistId(TITLE, 4242),
+        changes: true
+    },
+    {
+        name: "anilist:sync sees the title taken off the list (dropRemovedFromAniList)",
+        seed: () => seedTitle(),
+        write: () => dropRemovedFromAniList(TITLE, 99),
         changes: true
     },
     {

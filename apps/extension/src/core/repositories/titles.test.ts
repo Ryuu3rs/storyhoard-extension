@@ -831,3 +831,19 @@ describe("series fields the extension fills in", () => {
         expect(after.updatedAt).toBe(1)
     })
 })
+
+describe("what AniList gives a title", () => {
+    const row = async () => (await db.manga.get("t"))!
+
+    it("setAnilistId stores the id alone, without stamping the metadata pass", async () => {
+        await db.manga.put(title("t"))
+        await intents.setAnilistId("t", 4242)
+        expect(await row()).toEqual(title("t", { anilistId: 4242 }))
+    })
+
+    it("dropRemovedFromAniList drops the title with the status's own stamp and keeps the row clock", async () => {
+        await db.manga.put(title("t", { readingStatus: "paused", readingStatusUpdatedAt: 10 }))
+        await intents.dropRemovedFromAniList("t", 5000)
+        expect(await row()).toEqual(title("t", { readingStatus: "dropped", readingStatusUpdatedAt: 5000 }))
+    })
+})

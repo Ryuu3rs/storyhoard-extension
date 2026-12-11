@@ -1,6 +1,6 @@
 import { normalizeTitle } from "@amr/normalize"
 import { db, trackTitles, type LibraryManga } from "../../core/db/database"
-import { addImportedManga, updateManga } from "../../core/repositories/library"
+import { addImportedManga } from "../../core/repositories/library"
 import { getSettings } from "../../settings"
 import { neverRead, hasKnownLatest, hasNewerChapters, seriesFinished } from "../library/reading-status"
 import {
@@ -25,7 +25,7 @@ import { resolveMetadata } from "../metadata"
 import { configureAniListAlarm } from "../../background/alarms"
 import type { HandlerMap } from "../../background/handler-types"
 import { SyncDataPermissionError, syncDataAllowed } from "../account-sync/sync-data-permission"
-import { setStatus } from "../../core/repositories/titles"
+import { dropRemovedFromAniList, setAnilistId } from "../../core/repositories/titles"
 
 let anilistSyncRunning = false
 let anilistSyncAborted = false
@@ -237,7 +237,7 @@ export async function runAniListSync(): Promise<AniListSyncResult> {
                     // means "metadata enrichment (status/cover/genres) was attempted", and
                     // this sync fetched none of that - stamping it would make the enrichment
                     // pass skip the title for the full retry window.
-                    await updateManga(manga.id, { anilistId } as Partial<LibraryManga>)
+                    await setAnilistId(manga.id, anilistId)
                 }
             }
             if (anilistId === undefined) {
@@ -256,7 +256,7 @@ export async function runAniListSync(): Promise<AniListSyncResult> {
                 !neverRead(manga) &&
                 manga.readingStatus !== "dropped"
             ) {
-                await updateManga(manga.id, setStatus("dropped", Date.now()))
+                await dropRemovedFromAniList(manga.id)
                 continue
             }
 

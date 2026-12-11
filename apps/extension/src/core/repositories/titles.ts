@@ -514,3 +514,15 @@ export async function setCover(mangaId: string, coverUrl: string): Promise<void>
 export async function dropPlaceholderChapter(mangaId: string, seriesUrl: string): Promise<void> {
     await writeTitle(mangaId, { latestChapterId: undefined, sourceUrl: seriesUrl })
 }
+
+// The title's AniList entry, found by a lookup. Only the id: this is not the metadata pass, whose
+// `metadataUpdatedAt` would hold the title out of that pass.
+export async function setAnilistId(mangaId: string, anilistId: number): Promise<void> {
+    await writeTitle(mangaId, { anilistId })
+}
+
+// The reader took the title off their AniList list: it becomes dropped, with the status's own stamp. The row
+// clock stays as it was.
+export async function dropRemovedFromAniList(mangaId: string, at = Date.now()): Promise<void> {
+    await writeTitle(mangaId, setStatus("dropped", at))
+}

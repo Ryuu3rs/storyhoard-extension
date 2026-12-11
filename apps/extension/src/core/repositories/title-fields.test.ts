@@ -379,6 +379,12 @@ const INTENT_CASES: IntentCase[] = [
         write: id => intents.dropPlaceholderChapter(id, `${HOST}/series/${SLUG}`),
         changes: ["latestChapterId", "sourceUrl"],
         from: row => without(row, "latestChapterNumber", "latestChapterAt") as LibraryManga
+    },
+    { name: "setAnilistId", write: id => intents.setAnilistId(id, 222), changes: ["anilistId"] },
+    {
+        name: "dropRemovedFromAniList",
+        write: id => intents.dropRemovedFromAniList(id),
+        changes: ["readingStatus", "readingStatusUpdatedAt"]
     }
 ]
 
