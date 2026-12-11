@@ -32,6 +32,8 @@ const NO_GENERIC_TITLE_PATCH = [
     selector,
     message: "updateManga is gone: write a title through an intent function in src/core/repositories/titles.ts"
 }))
+const FEATURE_IMPORT_MESSAGE =
+    'Another feature is reached only through its index: import from "../<feature>", never its files or handlers (ECO_EXTENSION_ARCHITECTURE.md 5.4).'
 const PAGE_IMPORT_MESSAGE =
     "Pages reach the database, background and handlers through runtime messages, not imports (ECO_EXTENSION_ARCHITECTURE.md 5.4)."
 
@@ -188,6 +190,22 @@ export default tseslint.config(
                             regex: "^\\.\\./\\.\\./(?!features/account-sync/sync-merge$)",
                             message: CORE_IMPORT_MESSAGE
                         }
+                    ]
+                }
+            ]
+        }
+    },
+    {
+        // A feature shows other features only its index.ts. Tests may still reach into another feature to seed
+        // or mock it; vi.mock has to name the file a module really lives in anyway.
+        files: ["apps/extension/src/features/**/*.ts"],
+        ignores: ["**/*.test.ts", "**/*.fixture.ts"],
+        rules: {
+            "no-restricted-imports": [
+                "error",
+                {
+                    patterns: [
+                        { regex: "^\\.\\./(?!\\.\\./)[^/]+/|^(\\.\\./)+features/", message: FEATURE_IMPORT_MESSAGE }
                     ]
                 }
             ]

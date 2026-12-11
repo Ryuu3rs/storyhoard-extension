@@ -1,4 +1,4 @@
-import { getAccountProfile } from "../account-sync/account"
+import { getAccountProfile } from "../account-sync"
 import {
     analyticsConfigured,
     apiSendUsage,

@@ -65,11 +65,11 @@ vi.mock("./notifications", () => ({
     notifyNewChapters: notifyNewChaptersMock
 }))
 
-const MANGAHUB_INTERNAL_ID_MIN = 100_000
+const ID_SIZED_CHAPTER_MIN = 100_000
 
 vi.mock("./chapter-cache", () => ({
     purgeStaleMangahubChapterRows: purgeStaleMangahubChapterRowsMock,
-    MANGAHUB_INTERNAL_ID_MIN
+    ID_SIZED_CHAPTER_MIN
 }))
 
 // Minimal Map-backed stand-in for browser.storage.local - matches handlers.test.ts.

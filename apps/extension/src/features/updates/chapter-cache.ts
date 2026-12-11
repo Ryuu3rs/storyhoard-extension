@@ -9,8 +9,13 @@ import {
 import { db, trackKeys, trackTitles, type LibraryManga } from "../../core/db/database"
 import { chaptersForUpdateCheck } from "../../core/repositories/chapters"
 import { getSettings } from "../../settings"
-import { findSource, listChaptersBySource, listChaptersFromSourceHtml, tabOriginsForSource } from "../sources/sources"
-import { fetchChapterHtmlViaTab } from "../sources/tab-fetch"
+import {
+    fetchChapterHtmlViaTab,
+    findSource,
+    listChaptersBySource,
+    listChaptersFromSourceHtml,
+    tabOriginsForSource
+} from "../sources"
 
 // Manga IDs currently having their chapter list refreshed, mapped to the in-flight
 // refresh promise - dedupes concurrent calls for the same manga (e.g. capturing
@@ -133,7 +138,7 @@ export async function listChaptersViaRenderedTab(
 // anchors - see INTERNAL_ID_MIN in the mangahub adapter, now in the site lab (that package only
 // exposes a single entrypoint, so this app-side copy mirrors the same threshold rather
 // than importing it; keep the two in sync if it ever changes).
-export const MANGAHUB_INTERNAL_ID_MIN = 100_000
+export const ID_SIZED_CHAPTER_MIN = 100_000
 
 // Delete MangaHub chapter rows left over from before extractChapters' dominant-slug/
 // canonical-vs-id-slug dedupe fix - poisoned rows have a junk sortKey (a site-wide
@@ -146,7 +151,7 @@ export async function purgeStaleMangahubChapterRows(mangaId: string, freshChapte
     const stale = await db.chapters
         .where("mangaId")
         .equals(mangaId)
-        .filter(c => c.sourceId === "mangahub" && c.sortKey >= MANGAHUB_INTERNAL_ID_MIN && !freshChapterIds.has(c.id))
+        .filter(c => c.sourceId === "mangahub" && c.sortKey >= ID_SIZED_CHAPTER_MIN && !freshChapterIds.has(c.id))
         .toArray()
     const staleIds = stale.map(c => c.id)
     if (staleIds.length > 0) await trackKeys("chapters", staleIds, () => db.chapters.bulkDelete(staleIds))

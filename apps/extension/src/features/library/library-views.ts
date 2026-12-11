@@ -1,19 +1,8 @@
-import { KeyedView, ViewSummary, invalidateAllViews, titleKeys } from "../../core/views/keyed-view"
+import { ViewSummary, invalidateAllViews } from "../../core/views/keyed-view"
+import { titleRows } from "../../core/views/title-rows"
 import { db, type LibraryManga } from "../../core/db/database"
-import { isCatalogAdd } from "../titles/find-source"
+import { isCatalogAdd } from "../titles"
 import { hasNewerChapters, neverRead } from "./reading-status"
-
-// Every library title by id, as stored. The views built from the library share it, so the background reads
-// the titles table whole once and afterwards only the titles a change names.
-export const titleRows = new KeyedView<LibraryManga>({
-    tables: ["manga"],
-    keysOf: event => titleKeys(event),
-    loadAll: async () => new Map((await db.manga.toArray()).map(row => [row.id, row])),
-    load: async ids => {
-        const rows = await db.manga.bulkGet([...ids])
-        return new Map(rows.flatMap(row => (row ? [[row.id, row] as const] : [])))
-    }
-})
 
 // The library as one full read, newest change first. A page asks for it when it opens or after a change that
 // names no titles, so it is also where every view is read again from scratch: a write no event reported is

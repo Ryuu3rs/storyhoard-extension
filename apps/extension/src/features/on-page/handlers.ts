@@ -11,40 +11,49 @@ import { chapterNumberInPath } from "../../core/chapter-number"
 import { diag } from "../../core/log"
 import { OPAQUE_ID_MIN, parseChapterLabel } from "@amr/source-sdk"
 import { workKeyOf } from "../../core/work-identity"
-import { getRankedSourceOrder, labelForSource } from "../sources/source-prefs"
-import { rankWorkVersions, shouldShowBetterHint, withDerivedCanonical, type VersionCtx } from "../titles/work-ranking"
-import { recordMirrorVersions, versionIdFor } from "../titles/work-versions"
-import { looksLikeReaderPage } from "@amr/source-engine"
 import {
+    adoptFormerSeriesEntries,
     captureTabSignals,
     chapterListForUrl,
+    chaptersForLanguage,
+    DETECTED_SOURCE_PREFIX,
+    detectedPageFor,
+    fetchChapterHtmlViaTab,
+    findSource,
+    getCachedOfficialSites,
+    getRankedSourceOrder,
+    getSourceById,
+    isOfficialHost,
     isProfileSource,
     isTextNumberedSource,
-    renderedSelectorsOf
-} from "../sources/arch-sources"
-import { chaptersFromObservedList, observedTargetOf, recordObservedChapters } from "./observed-chapter-list"
-import { getCachedOfficialSites, isOfficialHost, isVerifiedOfficialHost } from "../sources/official-sources"
-import {
-    chaptersForLanguage,
-    findSource,
-    getSourceById,
+    isVerifiedOfficialHost,
+    labelForSource,
     listChaptersBySource,
+    registrableDomain,
+    renderedSelectorsOf,
     resolveChapterFromHtml,
     resolveChapterUrl,
     tabOriginsForSource
-} from "../sources/sources"
+} from "../sources"
+import {
+    rankWorkVersions,
+    recordMirrorVersions,
+    shouldShowBetterHint,
+    versionIdFor,
+    withDerivedCanonical,
+    type VersionCtx
+} from "../titles"
+import { looksLikeReaderPage } from "@amr/source-engine"
+import { chaptersFromObservedList, observedTargetOf, recordObservedChapters } from "./observed-chapter-list"
 import { getSettings } from "../../settings"
-import { DETECTED_SOURCE_PREFIX, detectedPageFor } from "../sources/detected-site"
-import { registrableDomain } from "../sources/source-scope"
 import { sanitizePageText } from "../../core/page-text"
 import { holdPromotion } from "../../core/promotion-lock"
 import {
     ensureChapterListRefreshed,
-    MANGAHUB_INTERNAL_ID_MIN,
+    ID_SIZED_CHAPTER_MIN,
     mineAndCacheEpisodesFromHtml,
     scheduleChapterListRefresh
-} from "../updates/chapter-cache"
-import { fetchChapterHtmlViaTab } from "../sources/tab-fetch"
+} from "../updates"
 import {
     captureChapter,
     isBotBlocked,
@@ -53,7 +62,6 @@ import {
     nameTitleFromPage,
     refreshExternalMangaMetadata
 } from "./capture"
-import { adoptFormerSeriesEntries } from "../sources/moved-series"
 import {
     contentScriptPage,
     fromContentScript,
@@ -81,7 +89,7 @@ function urlFromOtherSite(ctx: HandlerContext, url: string): boolean {
 // "next" past the true latest chapter (the "Next always available on MangaHub" bug).
 function dropMangahubInternalIds<T extends { sourceId: string; sortKey: number }>(chapters: T[]): T[] {
     return chapters.filter(
-        c => !(c.sourceId === "mangahub" && Number.isFinite(c.sortKey) && c.sortKey >= MANGAHUB_INTERNAL_ID_MIN)
+        c => !(c.sourceId === "mangahub" && Number.isFinite(c.sortKey) && c.sortKey >= ID_SIZED_CHAPTER_MIN)
     )
 }
 

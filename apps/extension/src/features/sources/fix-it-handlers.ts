@@ -1,7 +1,7 @@
 import { stripSlugHash } from "@amr/source-engine"
 import { browser } from "wxt/browser"
 import type { HandlerMap } from "../../background/handler-types"
-import { isSlugLikeTitle, refreshExternalMangaMetadata } from "../on-page/capture"
+import { isSlugLikeTitle, refreshExternalMangaMetadata } from "../on-page"
 import {
     isProfileSource,
     lacksSiteAccess,
@@ -11,15 +11,14 @@ import {
 } from "./arch-sources"
 import { db, type LibraryManga } from "../../core/db/database"
 import { isSiteWideUrl } from "../../core/chapter-urls"
-import { buildAdoptRequest } from "../titles/find-source"
+import { buildAdoptRequest, resolveSource } from "../titles"
 import { isHostnameTitle } from "./fix-it-groups"
 import { accessPatternsOf, librarySiteProfile, saveLibrarySiteProfile } from "./library-site"
 import { isStillSample } from "../../core/sample-rows"
 import { approveSiteOrigins, holdsChosenAccess } from "./site-approvals"
 import { getSourceById } from "./sources"
-import { resolveSource } from "../titles/source-resolver"
 import type { SiteAccessState } from "./library-site-access"
-import { libraryHandlers } from "../library/handlers"
+import { switchSource } from "../library"
 
 // The handlers behind the update-check fix-it page. Each one acts on a whole group the page shows, so
 // the user fixes a problem with one click instead of opening titles one at a time.
@@ -145,7 +144,7 @@ export const fixItHandlers: HandlerMap = {
 
     // Finds each title on the user's other sites and relinks it only on a sure match, the same rule the
     // import uses, so a wrong source is never attached. Progress, notes and the read chapter are kept.
-    "fixit:find": async (request, ctx) => {
+    "fixit:find": async request => {
         const results: Array<{ mangaId: string; outcome: "relinked" | "pick" | "missing" }> = []
         for (const mangaId of request.mangaIds.slice(0, MAX_FIND_PER_CALL)) {
             const manga = await db.manga.get(mangaId)
@@ -162,7 +161,7 @@ export const fixItHandlers: HandlerMap = {
                     results.push({ mangaId, outcome: "pick" })
                     continue
                 }
-                await libraryHandlers["library:switch"]!(buildAdoptRequest(mangaId, found.best, false), ctx)
+                await switchSource(buildAdoptRequest(mangaId, found.best, false))
                 results.push({ mangaId, outcome: "relinked" })
             } catch {
                 results.push({ mangaId, outcome: "pick" })

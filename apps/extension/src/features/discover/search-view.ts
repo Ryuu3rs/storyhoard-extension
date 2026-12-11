@@ -1,5 +1,6 @@
 import type { CatalogTitle } from "./catalog-search"
 import { longEnough, nameKey } from "../../core/name-key"
+// eslint-disable-next-line no-restricted-imports -- pages load this module; the sources index would pull background code into them
 import { OFFICIAL_SITES_DEFAULT, isOfficialHost, type OfficialSite } from "../sources/official-sources"
 
 // Pure helpers for the search popover's "pick a title, then see where to read it" flow.

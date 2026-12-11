@@ -1,5 +1,5 @@
 import { sourceRegistry } from "@amr/sources"
-import { getCachedOfficialSites, isOfficialHost, type OfficialSite } from "../sources/official-sources"
+import { getCachedOfficialSites, isOfficialHost, type OfficialSite } from "../sources"
 import { hasNoSite } from "./find-source"
 import { workKeyOf } from "../../core/work-identity"
 import { db, isHttpUrl, trackKeys, type LibraryManga, type VersionRecord } from "../../core/db/database"

@@ -5,7 +5,7 @@
 // the log ever leaves the device - both known values (passed in) and by token pattern.
 
 import type { LogEntry } from "../../core/db/database"
-import { flatten } from "../updates/updates-failure-log"
+import { flatten } from "../updates"
 
 // Backstop patterns for tokens that might appear in a captured message even if the exact
 // value wasn't passed in `secrets` (e.g. a token echoed inside a fetch error string).

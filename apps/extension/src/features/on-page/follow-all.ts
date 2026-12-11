@@ -1,5 +1,5 @@
 import { FOLLOW_ALL_INTENT_KEY, liveFollowAllIntent } from "./follow-all-offer"
-import { ALL_SITES_ORIGIN, allSitesPermission } from "../sources/permissions"
+import { ALL_SITES_ORIGIN, allSitesPermission } from "../sources"
 import { updateSettings } from "../../settings"
 import type { HandlerMap } from "../../background/handler-types"
 import { recheckTab } from "./tab-updated"

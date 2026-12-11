@@ -1,12 +1,18 @@
 import { looksLikeChapterUrl, looksLikeReaderPage } from "@amr/source-engine"
-import { captureTabSignals, findUpgradeableSeed } from "../sources/arch-sources"
-import { addSourceFromTab, deriveSeedListOnVisit, knownSourceFor } from "../sources/add-source-handlers"
+import {
+    addSourceFromTab,
+    captureTabSignals,
+    deriveSeedListOnVisit,
+    findSource,
+    findUpgradeableSeed,
+    isAddableUrl,
+    isInternalTab,
+    isInternalUrl,
+    knownSourceFor
+} from "../sources"
 import { getSettings } from "../../settings"
-import { isAddableUrl } from "../sources/source-scope"
-import { findSource } from "../sources/sources"
 import { captureChapter, clearAddAvailableBadge, nameTitleFromTab, setAddAvailableBadge } from "./capture"
 import { injectPanelForTab } from "./panel-injection"
-import { isInternalTab, isInternalUrl } from "../sources/tab-fetch"
 import { userSourcesReady } from "../../background/user-sources-ready"
 
 // A single-page reader changes its address without a page load: tabs.onUpdated reports the new url

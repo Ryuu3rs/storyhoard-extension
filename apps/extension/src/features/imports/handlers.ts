@@ -4,10 +4,9 @@ import { db, type LibraryManga } from "../../core/db/database"
 import { addImportedManga, mergeImportedManga, type ImportGroup } from "../../core/repositories/library"
 import { createBackup } from "../../core/repositories/backups"
 import { getImportFormat, type ImportedManga } from "./"
-import { buildAdoptRequest, entryNeedsSource } from "../titles/find-source"
+import { buildAdoptRequest, entryNeedsSource, resolveSource } from "../titles"
 import { sanitizePageText } from "../../core/page-text"
-import { resolveSource } from "../titles/source-resolver"
-import { libraryHandlers } from "../library/handlers"
+import { switchSource } from "../library"
 
 // Upper bound on how many sourceless rows one auto-resolve pass will touch, so a huge
 // imported library can't fire hundreds of live source searches in a single run. The
@@ -134,7 +133,7 @@ export const importHandlers: HandlerMap = {
     // so one dead candidate never aborts the sweep. Reuses the validated library:switch
     // primitive (with allowTabFallback:false - the background never opens a tab), so an
     // adopted source is proven to have chapters and all progress/notes/workId is kept.
-    "import:resolve": async (_request, ctx) => {
+    "import:resolve": async () => {
         const rows = await db.manga.toArray()
         const needing = rows.filter(m => entryNeedsSource(m))
         const targets = needing.slice(0, MAX_AUTO_RESOLVE)
@@ -146,7 +145,7 @@ export const importHandlers: HandlerMap = {
                     ...(manga.anilistId !== undefined ? { anilistId: manga.anilistId } : {})
                 })
                 if (result.confidence !== "high" || !result.best) continue
-                await libraryHandlers["library:switch"]!(buildAdoptRequest(manga.id, result.best, false), ctx)
+                await switchSource(buildAdoptRequest(manga.id, result.best, false))
                 resolved++
             } catch {
                 // Leave this row as a tracking entry; auto-resolve is best-effort.
@@ -161,7 +160,7 @@ export const importHandlers: HandlerMap = {
     // focused on that title. The sender gate lets it in from the weeb.ltd bridge only; the title
     // is still page text, so it is cleaned and capped. Opening the tab is what makes the button
     // feel like "read".
-    "site:open": async (request, ctx) => {
+    "site:open": async request => {
         const now = Date.now()
         const id = `anilist:manga:${request.anilistId}`
         const title = sanitizePageText(request.title) || `AniList ${request.anilistId}`
@@ -187,7 +186,7 @@ export const importHandlers: HandlerMap = {
         try {
             const result = await resolveSource({ title, anilistId: request.anilistId })
             if (result.confidence === "high" && result.best) {
-                await libraryHandlers["library:switch"]!(buildAdoptRequest(id, result.best, false), ctx)
+                await switchSource(buildAdoptRequest(id, result.best, false))
                 resolved = true
             }
         } catch {

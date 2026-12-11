@@ -19,7 +19,7 @@ import {
 import { db, trackTitles } from "../../core/db/database"
 import { dropRenumberedRows, foldVisitRows } from "../../core/repositories/chapters"
 import { MAX_GAP, isVisitRow } from "../../core/chapter-urls"
-import { notifyNewChapters } from "../updates/notifications"
+import { notifyNewChapters } from "../updates"
 import { sanitizePageText } from "../../core/page-text"
 
 export const MAX_OBSERVED_ITEMS = 2000

@@ -22,14 +22,18 @@ import { cacheCover } from "../../core/repositories/covers"
 import { recordAnalyticsEvent } from "../../core/repositories/analytics"
 import { diag } from "../../core/log"
 import { ADD_AVAILABLE_BADGE } from "./follow-all-offer"
-import { isHostnameTitle } from "../sources/fix-it-groups"
-import { isProfileSource } from "../sources/arch-sources"
-import { findSource, resolveChapterUrl, resolveCoverFor, resolveMangaMetadata } from "../sources/sources"
+import {
+    adoptFormerSeriesEntries,
+    findSource,
+    isHostnameTitle,
+    isProfileSource,
+    resolveChapterUrl,
+    resolveCoverFor,
+    resolveMangaMetadata
+} from "../sources"
 import { getSettings } from "../../settings"
-import { scheduleChapterListRefresh } from "../updates/chapter-cache"
-import { fetchCoverBlob } from "../library/covers"
-import { proxiedCoverUrl } from "../library/cover-crossorigin"
-import { adoptFormerSeriesEntries } from "../sources/moved-series"
+import { scheduleChapterListRefresh } from "../updates"
+import { fetchCoverBlob, proxiedCoverUrl } from "../library"
 import { seriesNameFromPage, type PageNameSignals } from "./series-name"
 
 // URLs currently being captured - deduplicate concurrent calls for the same URL

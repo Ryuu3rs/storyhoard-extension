@@ -40,7 +40,7 @@ import {
     setExtraSourceOrigins,
     wrapFetch
 } from "./sources"
-import { scheduleChapterListRefresh } from "../updates/chapter-cache"
+import { scheduleChapterListRefresh } from "../updates"
 import { fetchChapterHtmlViaTab } from "./tab-fetch"
 import { diag } from "../../core/log"
 import { forgetProfileHealth, isDegradedHealth, readProfileHealth, type ProfileHealth } from "./profile-health"

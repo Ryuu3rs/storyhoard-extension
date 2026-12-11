@@ -1,3 +1,4 @@
+// eslint-disable-next-line no-restricted-imports -- pages load this module; the library index would pull background code into them
 import { effectiveReadingStatus } from "../library/reading-status"
 import type { LibraryManga } from "../../core/db/database"
 

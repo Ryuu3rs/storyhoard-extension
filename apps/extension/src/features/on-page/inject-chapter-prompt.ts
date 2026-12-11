@@ -10,7 +10,7 @@
 // are observed only: label, on-page chapter list, prev/next and progress, with none of the above.
 // Preserves the existing mechanics: luminance dark, scroll progress, Webtoons and hinted nav
 // seeding, chapter:siblings, chapter:track.
-import type { OfficialSite } from "../sources/official-sources"
+import type { OfficialSite } from "../sources"
 import type { PanelMode, PanelState, PanelStateInput, PanelText } from "./panel-state"
 
 export type ChapterPromptSupport = { sourceName: string; sourceUrl: string | null; amrUrl: string; amrLabel: string }

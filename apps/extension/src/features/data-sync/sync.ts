@@ -4,7 +4,7 @@
 // merge). Last push wins at the gist level - per-record LWW merge is future work.
 
 import { getProtected, setProtected } from "../../core/protected-store"
-import { SyncDataPermissionError, syncDataAllowed } from "../account-sync/sync-data-permission"
+import { syncDataAllowed, SyncDataPermissionError } from "../account-sync"
 
 const GIST_FILENAME = "amr-library.json"
 const API = "https://api.github.com"

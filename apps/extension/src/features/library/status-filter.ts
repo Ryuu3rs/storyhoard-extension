@@ -1,4 +1,5 @@
 import type { LibraryManga } from "../../core/db/database"
+// eslint-disable-next-line no-restricted-imports -- pages load this module; the titles index would pull background code into them
 import { hasNoSite } from "../titles/find-source"
 import { LIBRARY_STATUSES } from "./library-controls"
 import { effectiveReadingStatus, hasUpdates, isOngoing, type ReadingStatus } from "./reading-status"

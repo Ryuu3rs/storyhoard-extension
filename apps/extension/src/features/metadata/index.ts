@@ -72,3 +72,6 @@ export async function resolveSearchTitles(anilistId: number): Promise<string[]> 
     }
     return []
 }
+
+export { aniListQuery, anilistProvider, findOtherNames } from "./anilist"
+export type { RecCandidate } from "./recommendations"

@@ -15,29 +15,45 @@ import { cacheCover } from "../../core/repositories/covers"
 import {
     chaptersForLanguage,
     checkSourcePermission,
+    followMovedSeries,
     getMangaChapters,
+    inSlowLane,
+    isDetectedSourceId,
+    isProfileSource,
+    isSeriesGone,
+    isTabListSource,
+    isTrackingOnlySource,
+    lacksSiteAccess,
     listChaptersForSource,
     listMangaChapters,
+    listSourceLabels,
+    listSourcePingTargets,
+    onSiteApprovalsChanged,
+    onSourceDomain,
+    readProfileHealth,
+    recordChallengedSites,
+    recordProfileRuns,
     resolveCoverFor,
     resolveGenresFor,
-    searchManga
-} from "../sources/sources"
-import { fetchCoverBlob } from "../library/covers"
+    rollBackHealedRecipe,
+    searchManga,
+    type ProfileRunObservation
+} from "../sources"
+import { fetchCoverBlob, proxiedCoverUrl } from "../library"
 import { isPublicCoverUrl } from "../../core/cover-url"
-import { proxiedCoverUrl } from "../library/cover-crossorigin"
 import { resolveMetadata } from "../metadata"
 import { diag } from "../../core/log"
 import { getSettings } from "../../settings"
-import { recordChallengedSites } from "../sources/site-session"
 import { updateCheckCause, type RelinkReason } from "./update-check-cause"
 import { mergeSiteOffTitles, mergeSourceStatus, mergeTitleStatus, type MergeableStatus } from "./update-status-merge"
-import { isNewerVersion } from "../self-update/update-check"
 import {
     AMO_ADDON_API_URL,
     amoListingUrl,
+    isNewerVersion,
     parseAmoAddon,
+    selfUpdateAllowed,
     type FirefoxStoreUpdate
-} from "../self-update/firefox-store-update"
+} from "../self-update"
 import {
     HostQueue,
     hostOf,
@@ -56,27 +72,14 @@ import {
     GITHUB_RELEASES_URL,
     scheduleUpdateContinuation
 } from "../../background/alarms"
-import {
-    isProfileSource,
-    isTabListSource,
-    isTrackingOnlySource,
-    lacksSiteAccess,
-    rollBackHealedRecipe
-} from "../sources/arch-sources"
-import { inSlowLane, readProfileHealth, recordProfileRuns, type ProfileRunObservation } from "../sources/profile-health"
-import { isDetectedSourceId } from "../sources/detected-site"
-import { isBotBlocked } from "../on-page/capture"
-import { followMovedSeries, isSeriesGone } from "../sources/moved-series"
-import { MANGAHUB_INTERNAL_ID_MIN, listChaptersViaRenderedTab, purgeStaleMangahubChapterRows } from "./chapter-cache"
+import { isBotBlocked } from "../on-page"
+import { ID_SIZED_CHAPTER_MIN, listChaptersViaRenderedTab, purgeStaleMangahubChapterRows } from "./chapter-cache"
 import { delay, type HandlerMap } from "../../background/handler-types"
 import { userSourcesReady } from "../../background/user-sources-ready"
 import { KeyedView, ViewSummary, titleKeys } from "../../core/views/keyed-view"
-import { onSiteApprovalsChanged } from "../sources/site-approvals"
-import { titleRows } from "../library/library-views"
+import { titleRows } from "../../core/views/title-rows"
 import { UNLISTED_SOURCE_LABEL } from "../../core/source-labels"
-import { listSourceLabels, listSourcePingTargets, onSourceDomain } from "../sources/source-prefs"
 import { notifyNewChapters } from "./notifications"
-import { selfUpdateAllowed } from "../self-update/self-update"
 
 // Failed titles kept in the stored status, enough for the fix-it page to list each one.
 const ERROR_ROWS_CAP = 200
@@ -323,15 +326,21 @@ const siteOffTitles = new ViewSummary([titleRows, linkRows], async (): Promise<S
     return rows
 })
 let siteOffRegistry: readonly unknown[] = []
+let watchingApprovals = false
 
 // Site access was added or removed, so any site's off answer may have changed.
 export function siteAccessChanged(): void {
     siteOffTitles.invalidate()
 }
-// Whether a site counts as on also depends on the sites the user approved in this browser.
-onSiteApprovalsChanged(siteAccessChanged)
 
 async function siteOffRows(): Promise<SiteOffRow[]> {
+    // Whether a site counts as on also depends on the sites the user approved in this browser. Hooked on the
+    // first read rather than at load: the list holds nothing before it, and the sources feature sits on an
+    // import cycle with this module, so a load-time call could run before site-approvals is set up.
+    if (!watchingApprovals) {
+        watchingApprovals = true
+        onSiteApprovalsChanged(siteAccessChanged)
+    }
     const registry = sourceRegistry.list()
     if (registry.length !== siteOffRegistry.length || registry.some((adapter, i) => adapter !== siteOffRegistry[i])) {
         siteOffTitles.invalidate()
@@ -407,8 +416,8 @@ async function runUpdateCheck(sourceIds: string[] | undefined, scheduled: boolea
             // for the one-time sweep, which only runs when the library page opens.
             const poisoned = all.filter(
                 item =>
-                    (item.latestChapterNumber ?? 0) >= MANGAHUB_INTERNAL_ID_MIN ||
-                    (item.lastReadChapterNumber ?? 0) >= MANGAHUB_INTERNAL_ID_MIN
+                    (item.latestChapterNumber ?? 0) >= ID_SIZED_CHAPTER_MIN ||
+                    (item.lastReadChapterNumber ?? 0) >= ID_SIZED_CHAPTER_MIN
             )
             if (poisoned.length > 0) {
                 for (const item of poisoned) await clampIdSizedChapterNumbers(item.id).catch(() => false)
@@ -1041,8 +1050,8 @@ export async function repairMangahubChapterNumbers(): Promise<void> {
         poisoned = await db.manga
             .filter(
                 m =>
-                    (m.latestChapterNumber ?? 0) >= MANGAHUB_INTERNAL_ID_MIN ||
-                    (m.lastReadChapterNumber ?? 0) >= MANGAHUB_INTERNAL_ID_MIN
+                    (m.latestChapterNumber ?? 0) >= ID_SIZED_CHAPTER_MIN ||
+                    (m.lastReadChapterNumber ?? 0) >= ID_SIZED_CHAPTER_MIN
             )
             .toArray()
     } catch (error) {

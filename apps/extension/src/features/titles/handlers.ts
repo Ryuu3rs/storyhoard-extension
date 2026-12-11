@@ -5,8 +5,7 @@ import { listVersionsByWork, putVersions } from "../../core/repositories/version
 import { cancelFind, findAvailability, findTitlesOnSource } from "./find-on-source"
 import { diag } from "../../core/log"
 import { buildAdoptRequest, hasNoSite } from "./find-source"
-import { getCachedOfficialSites } from "../sources/official-sources"
-import { getSourceById } from "../sources/sources"
+import { getCachedOfficialSites, getSourceById } from "../sources"
 import {
     linkAnotherSite,
     listTitleSources,
@@ -17,7 +16,7 @@ import {
 } from "./title-sources"
 import { keptSourceVersion, recordMirrorVersions } from "./work-versions"
 import { workKeyOf } from "../../core/work-identity"
-import { libraryHandlers } from "../library/handlers"
+import { switchSource } from "../library"
 import type { HandlerMap } from "../../background/handler-types"
 
 async function alreadyOnSite(manga: LibraryManga, sourceId: string): Promise<boolean> {
@@ -44,22 +43,19 @@ export const titleSourcesHandlers: HandlerMap = {
     // Every source change goes through library:switch, which keeps the title's id and maps the read chapter
     // by number. A restore point is taken first so the change can be undone, and the source being left is
     // kept as a known version of the title.
-    "title:source-change": async (request, ctx) => {
+    "title:source-change": async request => {
         const existing = await db.manga.get(request.mangaId)
         if (!existing) throw new SourceError("not-found", "That title is not in your library")
         const backupId = await createBackup("pre-source-change")
         const kept = keptSourceVersion(existing, await getCachedOfficialSites(), Date.now())
-        const result = await libraryHandlers["library:switch"]!(
-            {
-                type: "library:switch",
-                mangaId: request.mangaId,
-                sourceId: request.sourceId,
-                sourceMangaId: request.sourceMangaId,
-                mangaUrl: request.mangaUrl,
-                ...(request.allowTabFallback !== undefined ? { allowTabFallback: request.allowTabFallback } : {})
-            },
-            ctx
-        )
+        const result = await switchSource({
+            type: "library:switch",
+            mangaId: request.mangaId,
+            sourceId: request.sourceId,
+            sourceMangaId: request.sourceMangaId,
+            mangaUrl: request.mangaUrl,
+            ...(request.allowTabFallback !== undefined ? { allowTabFallback: request.allowTabFallback } : {})
+        })
         // Written once the title has moved, so a library load running alongside cannot take it for the main
         // row and drop it as left behind.
         if (kept && !(kept.sourceId === request.sourceId && kept.sourceMangaId === request.sourceMangaId)) {
@@ -79,7 +75,7 @@ export const titleSourcesHandlers: HandlerMap = {
     // Titles the user picked from a "Find my titles here" run. A title already on a site gets this one as another
     // source; a title on no site yet is moved onto it, as Fix-it's "Find on my other sites" does. A title already
     // on this site, or with it already as another source, changes nothing and is counted apart from the added ones.
-    "source:add-found": async (request, ctx) => {
+    "source:add-found": async request => {
         const adapter = getSourceById(request.sourceId)
         if (!adapter) throw new SourceError("not-found", "That site is not available")
         let added = 0
@@ -102,7 +98,7 @@ export const titleSourcesHandlers: HandlerMap = {
                     continue
                 }
                 if (hasNoSite(manga)) {
-                    await libraryHandlers["library:switch"]!(buildAdoptRequest(pick.mangaId, candidate, false), ctx)
+                    await switchSource(buildAdoptRequest(pick.mangaId, candidate, false))
                 } else {
                     await recordMirrorVersions(pick.mangaId, [candidate])
                 }
