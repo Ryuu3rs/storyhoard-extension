@@ -1,6 +1,12 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { createChangeBus } from "./bus"
-import { CHANGES_MESSAGE, forwardChangesToPages, subscribeChanges, type ChangesMessage } from "./pages"
+import {
+    CHANGES_MESSAGE,
+    forwardChangesToPages,
+    subscribeChanges,
+    subscribeChangesWhenVisible,
+    type ChangesMessage
+} from "./pages"
 
 type Sender = { url?: string; tab?: unknown }
 type MessageListener = (message: unknown, sender?: Sender) => void
@@ -113,5 +119,61 @@ describe("page change transport", () => {
 
         expect(listener).not.toHaveBeenCalled()
         expect(listeners.size).toBe(0)
+    })
+})
+
+describe("subscribeChangesWhenVisible", () => {
+    let visibility: DocumentVisibilityState
+    let onVisibility: Set<() => void>
+
+    beforeEach(() => {
+        visibility = "visible"
+        onVisibility = new Set()
+        vi.stubGlobal("document", {
+            get visibilityState() {
+                return visibility
+            },
+            addEventListener: (_type: string, listener: () => void) => onVisibility.add(listener),
+            removeEventListener: (_type: string, listener: () => void) => onVisibility.delete(listener)
+        })
+    })
+
+    afterEach(() => {
+        vi.unstubAllGlobals()
+    })
+
+    function show() {
+        visibility = "visible"
+        for (const listener of [...onVisibility]) listener()
+    }
+
+    it("calls the listener at once while the page is visible", () => {
+        const seen: unknown[] = []
+        subscribeChangesWhenVisible(["siteSessions"], batch => seen.push(batch))
+        deliver({ type: CHANGES_MESSAGE, batch: [{ table: "siteSessions", ids: ["a"] }] })
+        expect(seen).toEqual([[{ table: "siteSessions", ids: ["a"] }]])
+    })
+
+    it("keeps batches while hidden and hands them over once on show", () => {
+        const seen: unknown[] = []
+        subscribeChangesWhenVisible(["siteSessions"], batch => seen.push(batch))
+        visibility = "hidden"
+        deliver({ type: CHANGES_MESSAGE, batch: [{ table: "siteSessions", ids: ["a"] }] })
+        deliver({ type: CHANGES_MESSAGE, batch: [{ table: "siteSessions", ids: ["b"] }] })
+        expect(seen).toEqual([])
+        show()
+        expect(seen).toHaveLength(1)
+        expect(seen[0]).toEqual([{ table: "siteSessions", ids: ["a", "b"] }])
+        show()
+        expect(seen).toHaveLength(1)
+    })
+
+    it("stops listening for changes and visibility on unsubscribe", () => {
+        const seen: unknown[] = []
+        const stop = subscribeChangesWhenVisible(["siteSessions"], batch => seen.push(batch))
+        stop()
+        deliver({ type: CHANGES_MESSAGE, batch: [{ table: "siteSessions", ids: ["a"] }] })
+        expect(seen).toEqual([])
+        expect(onVisibility.size).toBe(0)
     })
 })

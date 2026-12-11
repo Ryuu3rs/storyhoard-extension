@@ -1,5 +1,5 @@
-import type { ChangeBus } from "./bus"
-import type { ChangeBatch, ChangeTable } from "./types"
+import { mergeChanges, type ChangeBus } from "./bus"
+import type { ChangeBatch, ChangeEvent, ChangeTable } from "./types"
 import { CHANGE_TABLES } from "./types"
 
 // Pages run in their own contexts, so the background forwards each batch to them as a runtime message.
@@ -62,4 +62,31 @@ export function subscribeChanges(tables: readonly ChangeTable[], listener: (batc
     }
     browser.runtime.onMessage.addListener(onMessage)
     return () => browser.runtime.onMessage.removeListener(onMessage)
+}
+
+// subscribeChanges for a tab the user may not be looking at: while the page is hidden a matching batch is only
+// kept, and `listener` gets everything kept, merged, once when the page is shown again.
+export function subscribeChangesWhenVisible(
+    tables: readonly ChangeTable[],
+    listener: (batch: ChangeBatch) => void
+): () => void {
+    let missed: ChangeEvent[] = []
+    const unsubscribe = subscribeChanges(tables, batch => {
+        if (document.visibilityState !== "visible") {
+            missed = mergeChanges([...missed, ...batch])
+            return
+        }
+        listener(batch)
+    })
+    const onVisibilityChange = () => {
+        if (document.visibilityState !== "visible") return
+        const kept = missed
+        missed = []
+        if (kept.length > 0) listener(kept)
+    }
+    document.addEventListener("visibilitychange", onVisibilityChange)
+    return () => {
+        unsubscribe()
+        document.removeEventListener("visibilitychange", onVisibilityChange)
+    }
 }

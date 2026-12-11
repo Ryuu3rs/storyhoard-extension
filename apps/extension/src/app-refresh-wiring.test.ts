@@ -15,7 +15,7 @@ describe("app live refresh wiring", () => {
     })
 
     it("reloads site sessions only while the tab is visible", () => {
-        expect(app).toContain('subscribeLiveWhenVisible(["siteSessions"], () => void loadSiteSessions())')
+        expect(app).toContain('subscribeChangesWhenVisible(["siteSessions"], () => void loadSiteSessions())')
     })
 })
 
