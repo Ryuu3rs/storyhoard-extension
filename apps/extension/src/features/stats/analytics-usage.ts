@@ -9,7 +9,7 @@
 
 import type { AnalyticsEvent } from "../../core/db/database"
 import type { AppSettings } from "../../settings"
-import { getCommunityProfile, noteUsageDataChoice, usageDataHeldForCommunityOnly } from "../community/community"
+import { getCommunityProfile, noteUsageDataChoice, usageDataHeldForCommunityOnly } from "../community"
 import { restartUsageWindow, type UsageWatermarks } from "../../core/usage-window"
 
 const STALE_INSTALL_ID_KEY = "analyticsInstallId"
