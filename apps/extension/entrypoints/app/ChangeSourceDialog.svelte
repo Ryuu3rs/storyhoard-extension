@@ -1,6 +1,6 @@
 <script lang="ts">
     import { sendRuntimeMessage } from "../../src/runtime"
-    import type { ChangePreview, SourceCandidate } from "../../src/title-sources"
+    import type { ChangePreview, SourceCandidate } from "../../src/features/titles/title-sources"
 
     // The one place a title's source is changed: from the title page's "Change source", a mirror's
     // "Switch", the "Find source" pick and "Make main" on a listed version. It shows what the other source

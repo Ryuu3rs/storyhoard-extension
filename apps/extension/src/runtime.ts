@@ -1,10 +1,12 @@
 import { z } from "zod"
 import { validateUsername } from "@amr/normalize"
-import { isUpdateIntervalMinutes } from "./update-schedule"
-import { WORK_ID } from "./work-identity"
+import { isUpdateIntervalMinutes } from "./features/updates/update-schedule"
+import { WORK_ID } from "./core/work-identity"
 
 export const runtimeRequestSchema = z.discriminatedUnion("type", [
     z.object({ type: z.literal("library:list") }),
+    z.object({ type: z.literal("library:rows"), ids: z.array(z.string().min(1)).max(5000) }),
+    z.object({ type: z.literal("library:overview") }),
     z.object({ type: z.literal("library:get"), mangaId: z.string().min(1) }),
     z.object({ type: z.literal("library:remove"), mangaId: z.string().min(1) }),
     z.object({ type: z.literal("library:clear") }),
@@ -161,6 +163,7 @@ export const runtimeRequestSchema = z.discriminatedUnion("type", [
         sourceIds: z.array(z.string().min(1)).max(500).optional()
     }),
     z.object({ type: z.literal("updates:get") }),
+    z.object({ type: z.literal("updates:repair-chapter-numbers") }),
     z.object({ type: z.literal("site-session:list") }),
     z.object({ type: z.literal("site-session:set"), origin: z.url(), enabled: z.boolean() }),
     z.object({ type: z.literal("extension-update:check"), force: z.boolean().optional() }),

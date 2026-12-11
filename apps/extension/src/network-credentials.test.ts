@@ -9,12 +9,12 @@ import { describe, expect, it } from "vitest"
 const COOKIES_ALLOWED: Record<string, string> = {
     // The per-site "send my cookies" option: the user turned it on for that site, and the site's own
     // fetch decides between "include" and "omit".
-    "src/sources.ts": "per-site session option",
+    "src/features/sources/sources.ts": "per-site session option",
     // Pass-throughs into catalog-search, whose own calls set credentials themselves.
-    "src/handlers/library.ts": "pass-through to catalog-search",
-    "src/handlers/resolve-sources.ts": "pass-through to catalog-search",
+    "src/features/library/handlers.ts": "pass-through to catalog-search",
+    "src/features/discover/resolve-sources-handlers.ts": "pass-through to catalog-search",
     // Page downloads of the local reader build, never in the store build.
-    "src/handlers/downloads-bookmarks-analytics.ts": "local reader build only"
+    "src/features/data-sync/downloads-bookmarks-analytics-handlers.ts": "local reader build only"
 }
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..")

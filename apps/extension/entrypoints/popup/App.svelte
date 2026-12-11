@@ -1,20 +1,21 @@
 <script lang="ts">
     import { onMount } from "svelte"
     import { sendRuntimeMessage } from "../../src/runtime"
-    import { UPDATE_MODE_LABEL, type UpdateMode } from "../../src/update-mode"
-    import { allSitesPermission } from "../../src/permissions"
+    import { UPDATE_MODE_LABEL, type UpdateMode } from "../../src/features/sources/update-mode"
+    import { allSitesPermission } from "../../src/features/sources/permissions"
     import {
         FOLLOW_ALL_DISMISSED_KEY,
         FOLLOW_ALL_INTENT_KEY,
         shouldOfferFollowAll,
         type FollowAllIntent
-    } from "../../src/follow-all-offer"
-    import { SITE_GRANT_INTENT_KEY, type SiteGrantIntent } from "../../src/site-grant-intent"
-    import { getCachedCovers, type LibraryManga } from "../../src/database"
-    import { hasNewerChapters } from "../../src/reading-status"
-    import { popupOverview, rowSubtitle, visibleRows } from "../../src/popup-row"
-    import { PopupCovers } from "../../src/popup-covers"
-    import { libraryCoverMode, proxiedCoverUrl } from "../../src/cover-crossorigin"
+    } from "../../src/features/on-page/follow-all-offer"
+    import { SITE_GRANT_INTENT_KEY, type SiteGrantIntent } from "../../src/features/sources/site-grant-intent"
+    import { savedCoversFor } from "../../src/core/views/covers"
+    import type { LibraryManga, LibraryOverview } from "../../src/ui/row-types"
+    import { hasNewerChapters } from "../../src/features/library/reading-status"
+    import { rowSubtitle, visibleRows } from "../../src/features/library/popup-row"
+    import { PopupCovers } from "../../src/ui/popup-covers"
+    import { libraryCoverMode, proxiedCoverUrl } from "../../src/features/library/cover-crossorigin"
     import UsageNotice from "../app/UsageNotice.svelte"
 
     type PageState = {
@@ -95,14 +96,14 @@
     // A site just added that the app can look through for the rest of the library.
     let findOnSourceId = $state<string | null>(null)
     let busy = $state(false)
-    let library = $state<LibraryManga[]>([])
+    let overview = $state.raw<LibraryOverview>({ rows: [], unreadCount: 0, sourceIds: [] })
     let libraryLoaded = $state(false)
     let showAll = $state(false)
     let opening = $state<string | null>(null)
     // The cached cover blobs the app renders from (read straight out of IndexedDB), falling back to the
     // title's cover address the way the app's library does.
     let coverSrcs = $state<Record<string, string>>({})
-    const covers = new PopupCovers(getCachedCovers)
+    const covers = new PopupCovers(savedCoversFor)
     // Cover addresses that failed to load, by address: the same title can still show a different cover.
     let failedCovers = $state<Set<string>>(new Set())
     let permittedOrigins = $state<readonly string[]>(browser.runtime.getManifest().host_permissions ?? [])
@@ -132,9 +133,9 @@
         // Page detection and the library overview load in parallel; neither blocks the other.
         void loadCurrentPage()
         void detectCurrentPage()
-        void sendRuntimeMessage<LibraryManga[]>({ type: "library:list" })
-            .then(list => showLibrary(list))
-            .catch(() => (library = []))
+        void sendRuntimeMessage<LibraryOverview>({ type: "library:overview" })
+            .then(next => showOverview(next))
+            .catch(() => undefined)
             .finally(() => (libraryLoaded = true))
         const revokeCovers = () => covers.revokeAll()
         window.addEventListener("pagehide", revokeCovers)
@@ -311,20 +312,20 @@
 
     // Covers are read only for the rows the list renders, and before those rows render, so no row starts on
     // its cover address and then swaps to the cached copy.
-    async function showLibrary(list: LibraryManga[], reload = false): Promise<void> {
-        const rows = visibleRows(popupOverview(list), showAll)
+    async function showOverview(next: LibraryOverview, reload = false): Promise<void> {
+        const rows = visibleRows(next.rows, showAll)
         coverSrcs = reload ? await covers.reload(rows) : await covers.load(rows)
-        library = list
+        overview = next
     }
 
     async function showAllRows(): Promise<void> {
-        coverSrcs = await covers.load(overview)
+        coverSrcs = await covers.load(overview.rows)
         showAll = true
     }
 
-    const overview = $derived(popupOverview(library))
-    const shown = $derived(visibleRows(overview, showAll))
-    const unreadCount = $derived(overview.filter(hasNewerChapters).length)
+    // Unread-first overview, built and kept by the background (see libraryOverview). Counts cover every title.
+    const shown = $derived(visibleRows(overview.rows, showAll))
+    const unreadCount = $derived(overview.unreadCount)
 
     // Count of unread chapters when both numbers are known, else null (show a plain "New" badge).
     function newCount(m: LibraryManga): number | null {
@@ -338,7 +339,7 @@
     // Titles in the library on some other site (or none yet). The page's own title, still filed under the
     // observe-only site until the add moved it, does not count.
     function hasOtherTitles(sourceId: string): boolean {
-        return library.some(m => m.sourceId !== sourceId && !m.sourceId.startsWith("detected:"))
+        return overview.sourceIds.some(id => id !== sourceId && !id.startsWith("detected:"))
     }
 
     function findMyTitles(sourceId: string) {
@@ -402,8 +403,10 @@
                   ? "Added to your library. This chapter is marked read."
                   : "Already in your library. This chapter is marked read."
             if (result.created) {
-                const list = await sendRuntimeMessage<LibraryManga[]>({ type: "library:list" }).catch(() => undefined)
-                if (list) void showLibrary(list, true)
+                const next = await sendRuntimeMessage<LibraryOverview>({ type: "library:overview" }).catch(
+                    () => undefined
+                )
+                if (next) void showOverview(next, true)
             }
         } catch (cause) {
             message = cause instanceof Error ? cause.message : "This title could not be added."
@@ -506,7 +509,7 @@
 
     {#if !libraryLoaded}
         <p class="muted pad">Loading your library…</p>
-    {:else if overview.length === 0}
+    {:else if overview.rows.length === 0}
         <div class="empty">
             <p>Your library is empty.</p>
             <p class="muted">Open a chapter on a supported source, or browse Discover in the library.</p>
@@ -546,8 +549,8 @@
                 </li>
             {/each}
         </ul>
-        {#if shown.length < overview.length}
-            <button type="button" class="icon show-all" onclick={showAllRows}>Show all {overview.length}</button>
+        {#if shown.length < overview.rows.length}
+            <button type="button" class="icon show-all" onclick={showAllRows}>Show all {overview.rows.length}</button>
         {/if}
     {/if}
 </main>

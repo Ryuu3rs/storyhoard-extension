@@ -1,0 +1,21 @@
+{
+    "client": "extension",
+    "build": "0.35.1",
+    "origin": "exported",
+    "source": "all-mangas-reader-2: apps/extension/src/sync-merge.ts buildPatch, through runAccountSync",
+    "commit": "08edfb62",
+    "capturedOn": "2026-12-09",
+    "note": "A chapter read. The chapter link only travels with the read number it belongs to, and with the read time.",
+    "body": {
+        "items": [
+            {
+                "clientId": "asurascans:manga:the-breaker-3",
+                "patch": true,
+                "clientUpdatedAt": 1793793600002,
+                "lastReadChapterNumber": 101,
+                "lastReadChapterUrl": "https://asurascans.example/chapter/the-breaker-3-101",
+                "lastReadAt": 1793793600001
+            }
+        ]
+    }
+}

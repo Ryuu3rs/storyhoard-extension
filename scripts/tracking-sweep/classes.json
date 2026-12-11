@@ -17,14 +17,14 @@
                 {
                     "id": "N1b",
                     "kind": "unit",
-                    "file": "apps/extension/src/observed-chapter-list.test.ts",
+                    "file": "apps/extension/src/features/on-page/observed-chapter-list.test.ts",
                     "grep": "moves a volume-numbered row to its chapter number",
                     "incident": "stored rows repair themselves after the volume fix (0.33.1 #185)"
                 },
                 {
                     "id": "N1c",
                     "kind": "unit",
-                    "file": "apps/extension/src/chapter-row-moves.test.ts",
+                    "file": "apps/extension/src/features/on-page/chapter-row-moves.test.ts",
                     "grep": "keeps the read state on the chapter the user actually read",
                     "incident": "renumbered rows keep the read chapter (0.33.1 #185)"
                 },
@@ -45,21 +45,21 @@
                 {
                     "id": "N2c",
                     "kind": "unit",
-                    "file": "apps/extension/src/chapter-row-moves.test.ts",
+                    "file": "apps/extension/src/features/on-page/chapter-row-moves.test.ts",
                     "grep": "moves an id-numbered visit's history onto the listed row",
                     "incident": "id-numbered visit healed onto the real row (#189)"
                 },
                 {
                     "id": "N2d",
                     "kind": "unit",
-                    "file": "apps/extension/src/handlers/updates-sources.test.ts",
+                    "file": "apps/extension/src/features/updates/handlers.test.ts",
                     "grep": "corrects a poisoned",
                     "incident": "Check heals a poisoned latest number (#189)"
                 },
                 {
                     "id": "N2e",
                     "kind": "unit",
-                    "file": "apps/extension/src/handlers/reader-detected.test.ts",
+                    "file": "apps/extension/src/features/on-page/reader-detected.test.ts",
                     "grep": "numbers an opaque-id chapter from the page label",
                     "incident": "opaque-id chapter numbered from its label (#189, #195)"
                 },
@@ -73,14 +73,14 @@
                 {
                     "id": "N4",
                     "kind": "unit",
-                    "file": "apps/extension/src/chapter-number-in-address.test.ts",
+                    "file": "apps/extension/src/core/chapter-number.test.ts",
                     "grep": "reads the chapter keyword after a series name that starts with a number",
                     "incident": "series slug digits read as the chapter (Discord 2026-11-13, #154)"
                 },
                 {
                     "id": "N4b",
                     "kind": "unit",
-                    "file": "apps/extension/src/handlers/reader-label-trust.test.ts",
+                    "file": "apps/extension/src/features/on-page/reader-label-trust.test.ts",
                     "grep": "the document.title fallback of a series named with a number",
                     "incident": "series named with a number is not the chapter (#154)"
                 },
@@ -94,7 +94,7 @@
                 {
                     "id": "N5b",
                     "kind": "unit",
-                    "file": "apps/extension/src/handlers/reader-detected.test.ts",
+                    "file": "apps/extension/src/features/on-page/reader-detected.test.ts",
                     "grep": "records the visit from the page title's 第N話 label",
                     "incident": "CJK chapter labels recorded on a visit (#195)"
                 },
@@ -115,28 +115,28 @@
                 {
                     "id": "N6",
                     "kind": "unit",
-                    "file": "apps/extension/src/handlers/updates-sources.test.ts",
+                    "file": "apps/extension/src/features/updates/handlers.test.ts",
                     "grep": "does not advance/notify/count a new chapter that is in a non-preferred language",
                     "incident": "updates counted for other languages (Discord 2026-10-08, #122)"
                 },
                 {
                     "id": "N6b",
                     "kind": "unit",
-                    "file": "apps/extension/src/handlers/updates-sources.test.ts",
+                    "file": "apps/extension/src/features/updates/handlers.test.ts",
                     "grep": "falls back to the full list for a title translated only in another language",
                     "incident": "language filter never strands a title (#122)"
                 },
                 {
                     "id": "N7",
                     "kind": "unit",
-                    "file": "apps/extension/src/background/chapter-cache.test.ts",
+                    "file": "apps/extension/src/features/updates/chapter-cache.test.ts",
                     "grep": "advances to the highest NUMBERED chapter, ignoring an unnumbered chapter",
                     "incident": "bonus chapters do not win the latest number (#104)"
                 },
                 {
                     "id": "N9",
                     "kind": "unit",
-                    "file": "apps/extension/src/handlers/updates-sources.test.ts",
+                    "file": "apps/extension/src/features/updates/handlers.test.ts",
                     "grep": "does not count a chapter as new again after the list briefly came back one short",
                     "incident": "short list does not re-announce a chapter"
                 }
@@ -195,7 +195,7 @@
                 {
                     "id": "D4",
                     "kind": "unit",
-                    "file": "apps/extension/src/background/panel-state.test.ts",
+                    "file": "apps/extension/src/features/on-page/panel-state.test.ts",
                     "grep": "never claims success before anything resolves",
                     "incident": "first-load race (#126)"
                 },
@@ -216,7 +216,7 @@
                 {
                     "id": "D5b",
                     "kind": "unit",
-                    "file": "apps/extension/src/background/inject-chapter-prompt.test.ts",
+                    "file": "apps/extension/src/features/on-page/inject-chapter-prompt.test.ts",
                     "grep": "goes to the next chapter once the mark is saved",
                     "incident": "Mark & next waits for the save"
                 },
@@ -257,14 +257,14 @@
                 {
                     "id": "V1",
                     "kind": "unit",
-                    "file": "apps/extension/src/background/capture-profile.test.ts",
+                    "file": "apps/extension/src/features/on-page/capture-profile.test.ts",
                     "grep": "keeps a real stored title and cover on a re-capture",
                     "incident": "capture of a cover-less chapter page wiped the cover (0.32.0)"
                 },
                 {
                     "id": "V1b",
                     "kind": "unit",
-                    "file": "apps/extension/src/handlers/library.test.ts",
+                    "file": "apps/extension/src/features/library/handlers.test.ts",
                     "grep": "does not wipe a real cover that capture saved while a placeholder title was being looked up",
                     "incident": "cover wipe during a name lookup"
                 },
@@ -278,21 +278,21 @@
                 {
                     "id": "V3",
                     "kind": "unit",
-                    "file": "apps/extension/src/placeholder-covers.test.ts",
+                    "file": "apps/extension/src/features/library/placeholder-covers.test.ts",
                     "grep": "flags loader and spacer files and inline SVG",
                     "incident": "spinner covers in the library (Discord 2026-11-14, #155, #163)"
                 },
                 {
                     "id": "V3b",
                     "kind": "unit",
-                    "file": "apps/extension/src/placeholder-covers.test.ts",
+                    "file": "apps/extension/src/features/library/placeholder-covers.test.ts",
                     "grep": "flags one image shared by titles with different names",
                     "incident": "one placeholder image shared by many titles (#164)"
                 },
                 {
                     "id": "V3c",
                     "kind": "unit",
-                    "file": "apps/extension/src/animated-image.test.ts",
+                    "file": "apps/extension/src/features/library/animated-image.test.ts",
                     "grep": "tells an animated GIF from a still one",
                     "incident": "animated covers (#163)"
                 },
@@ -313,14 +313,14 @@
                 {
                     "id": "V5-share",
                     "kind": "unit",
-                    "file": "apps/extension/src/handlers/library.test.ts",
+                    "file": "apps/extension/src/features/library/handlers.test.ts",
                     "grep": "keeps the cover two entries of the same work share under different names",
                     "incident": "same work under two names keeps its cover"
                 },
                 {
                     "id": "V6",
                     "kind": "unit",
-                    "file": "apps/extension/src/handlers/library.test.ts",
+                    "file": "apps/extension/src/features/library/handlers.test.ts",
                     "grep": "falls back to the metadata catalog cover when the source cannot resolve one",
                     "incident": "Load missing covers only scraped the source (0.18)"
                 }
@@ -350,56 +350,56 @@
                 {
                     "id": "Y2",
                     "kind": "unit",
-                    "file": "apps/extension/src/handlers/account.test.ts",
+                    "file": "apps/extension/src/features/account-sync/account-handlers.test.ts",
                     "grep": "pushes only rows that differ from what the account showed",
                     "incident": "rating and status never crossed devices (2026-09-19)"
                 },
                 {
                     "id": "Y2b",
                     "kind": "unit",
-                    "file": "apps/extension/src/handlers/account.test.ts",
+                    "file": "apps/extension/src/features/account-sync/account-handlers.test.ts",
                     "grep": "does not regress updatedAt when a user edit lands during applyRemoteItem",
                     "incident": "remote apply raced a user edit (#106)"
                 },
                 {
                     "id": "Y3",
                     "kind": "unit",
-                    "file": "apps/extension/src/handlers/account.test.ts",
+                    "file": "apps/extension/src/features/account-sync/account-handlers.test.ts",
                     "grep": "clearTombstones only removes ids whose timestamp still matches",
                     "incident": "removed title resurrected (2026-09-11)"
                 },
                 {
                     "id": "Y3b",
                     "kind": "unit",
-                    "file": "apps/extension/src/handlers/account.test.ts",
+                    "file": "apps/extension/src/features/account-sync/account-handlers.test.ts",
                     "grep": "keeps a removal the server did not accept, and sends it again",
                     "incident": "removal lost when the server refused it"
                 },
                 {
                     "id": "Y3c",
                     "kind": "unit",
-                    "file": "apps/extension/src/handlers/account.test.ts",
+                    "file": "apps/extension/src/features/account-sync/account-handlers.test.ts",
                     "grep": "applies pulled items: creates, updates newer, removes tombstoned, keeps newer local edits",
                     "incident": "pull applies removals and keeps newer local edits"
                 },
                 {
                     "id": "Y4",
                     "kind": "unit",
-                    "file": "apps/extension/src/handlers/account.test.ts",
+                    "file": "apps/extension/src/features/account-sync/account-handlers.test.ts",
                     "grep": "carries readingStatusUpdatedAt across a device through the sync contract",
                     "incident": "status clobbered across devices (#106)"
                 },
                 {
                     "id": "Y4b",
                     "kind": "unit",
-                    "file": "apps/extension/src/handlers/account.test.ts",
+                    "file": "apps/extension/src/features/account-sync/account-handlers.test.ts",
                     "grep": "follows the keyset cursor across pages and stores the final cursor",
                     "incident": "pull cursor kept across pages (#106)"
                 },
                 {
                     "id": "Y6",
                     "kind": "unit",
-                    "file": "apps/extension/src/sync.large-gist.test.ts",
+                    "file": "apps/extension/src/features/data-sync/sync.large-gist.test.ts",
                     "grep": "reads the whole file from raw_url",
                     "incident": "restore failed on backups over 1 MB (Discord, #170)"
                 },
@@ -429,35 +429,35 @@
                 {
                     "id": "T1",
                     "kind": "unit",
-                    "file": "apps/extension/src/background/capture.test.ts",
+                    "file": "apps/extension/src/features/on-page/capture.test.ts",
                     "grep": "does not treat a real series title as a placeholder",
                     "incident": "URL-style names instead of real titles (Discord 2026-10-06)"
                 },
                 {
                     "id": "T1b",
                     "kind": "unit",
-                    "file": "apps/extension/src/series-name.test.ts",
+                    "file": "apps/extension/src/features/on-page/series-name.test.ts",
                     "grep": "takes the site's name off, from og:site_name or the host",
                     "incident": "site name kept in the series name"
                 },
                 {
                     "id": "T2",
                     "kind": "unit",
-                    "file": "apps/extension/src/background/capture.test.ts",
+                    "file": "apps/extension/src/features/on-page/capture.test.ts",
                     "grep": "placeholder named after the title number",
                     "incident": "\"Title No:\" shown instead of the title (Discord 2026-11-05)"
                 },
                 {
                     "id": "T3",
                     "kind": "unit",
-                    "file": "apps/extension/src/fix-it-groups.test.ts",
+                    "file": "apps/extension/src/features/sources/fix-it-groups.test.ts",
                     "grep": "does not take a dotted real title for a hostname",
                     "incident": "title named after the hostname (owner log 2026-11-26, #215 for the heal)"
                 },
                 {
                     "id": "T4",
                     "kind": "unit",
-                    "file": "apps/extension/src/background/capture-page-name.test.ts",
+                    "file": "apps/extension/src/features/on-page/capture-page-name.test.ts",
                     "grep": "is named from the slug without its per-series hash",
                     "incident": "slug plus hash used as the name (#177)"
                 },
@@ -492,7 +492,7 @@
                 {
                     "id": "T7",
                     "kind": "unit",
-                    "file": "apps/extension/src/background/capture.test.ts",
+                    "file": "apps/extension/src/features/on-page/capture.test.ts",
                     "grep": "accepts a genuinely hyphenated single-token display title",
                     "incident": "hyphenated real title rejected as a slug (#104)"
                 },
@@ -506,7 +506,7 @@
                 {
                     "id": "T10b",
                     "kind": "unit",
-                    "file": "apps/extension/src/background/capture-moved-slug.test.ts",
+                    "file": "apps/extension/src/features/on-page/capture-moved-slug.test.ts",
                     "grep": "advances the tracked title's read position instead of starting a second title",
                     "incident": "moved slug stays on the tracked title (#203)"
                 }
