@@ -323,15 +323,21 @@ const siteOffTitles = new ViewSummary([titleRows, linkRows], async (): Promise<S
     return rows
 })
 let siteOffRegistry: readonly unknown[] = []
+let watchingApprovals = false
 
 // Site access was added or removed, so any site's off answer may have changed.
 export function siteAccessChanged(): void {
     siteOffTitles.invalidate()
 }
-// Whether a site counts as on also depends on the sites the user approved in this browser.
-onSiteApprovalsChanged(siteAccessChanged)
 
 async function siteOffRows(): Promise<SiteOffRow[]> {
+    // Whether a site counts as on also depends on the sites the user approved in this browser. Hooked on the
+    // first read rather than at load: the list holds nothing before it, and the sources feature sits on an
+    // import cycle with this module, so a load-time call could run before site-approvals is set up.
+    if (!watchingApprovals) {
+        watchingApprovals = true
+        onSiteApprovalsChanged(siteAccessChanged)
+    }
     const registry = sourceRegistry.list()
     if (registry.length !== siteOffRegistry.length || registry.some((adapter, i) => adapter !== siteOffRegistry[i])) {
         siteOffTitles.invalidate()
