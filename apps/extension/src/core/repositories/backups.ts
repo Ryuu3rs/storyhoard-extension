@@ -160,7 +160,7 @@ export async function exportDatabase(): Promise<LibraryExportEnvelope> {
                 await db.progress.toArray(),
                 await db.historyEvents.toArray(),
                 // pageBookmarks round-trip through export/import (previously silently
-                // dropped - see schema.ts's pageBookmarkSchema comment). db.downloads is
+                // dropped - see validate.ts's pageBookmarkSchema comment). db.downloads is
                 // intentionally NOT exported here: it holds full-page Blobs and would bloat
                 // a backup file enormously. db.covers is intentionally NOT exported either:
                 // covers are re-fetchable from the source on demand, and are also Blobs.
@@ -200,7 +200,7 @@ function withoutLocalOnlyFields<T>(row: T): T {
 // db.manga going forward, and the version(9) migration heals already-corrupt rows on
 // open - but this is a last line of defense on the export path itself: a sentinel that
 // somehow survives to here must never round-trip through JSON.stringify (which turns
-// Infinity into null) into a backup file, where schema.ts's `z.number().finite()` would
+// Infinity into null) into a backup file, where validate.ts's `z.number().finite()` would
 // then reject the whole record on restore.
 function stripNonFiniteLatestChapterNumber(m: LibraryManga): LibraryManga {
     // JSON.stringify turns Infinity into null, which libraryMangaSchema's finite() then
@@ -772,7 +772,7 @@ const AUTO_MAX = 7
 const SAFETY_MAX = 5
 
 // Automatic, silent safety-net snapshot. Taken before any import/sync-pull mutation
-// (see the data:import and sync:pull handlers in handlers/data-sync-settings.ts) and,
+// (see the data:import and sync:pull handlers in features/data-sync/data-sync-settings-handlers.ts) and,
 // with reason "auto", once a day by the daily backup alarm. No user prompt - zero
 // friction by design.
 export async function createBackup(reason: LibraryBackup["reason"]): Promise<number> {

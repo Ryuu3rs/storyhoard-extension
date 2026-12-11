@@ -403,7 +403,7 @@ export async function listChaptersWithTabFallback(
     if (chapters.length === 0) return 0
     const counted = await chaptersForUpdateCheck(mangaId, chapters, (await getSettings()).language)
     // Same bulkPut + stale-purge + latest-count write sequence as checkUpdates in
-    // updates-sources.ts - wrapped in one transaction there for the same SW-restart
+    // features/updates/handlers.ts - wrapped in one transaction there for the same SW-restart
     // reason, so this sibling call site needs it too. Like mineAndCacheEpisodesFromHtml, a no-op
     // re-fetch reports nothing, so the reader's sibling reload cannot re-drive this crawl.
     await trackTitles(

@@ -1664,7 +1664,7 @@ describe("library:clear", () => {
 })
 
 // library:merge subsumes the old App.svelte migrateLoserData + 5-message field-merge
-// sequence into a single mergeMangaRecords transaction (see src/database.ts) - these
+// sequence into a single mergeMangaRecords transaction (see src/core/repositories/library.ts) - these
 // tests exercise the row re-pointing, cleanup, and field-merge rules directly against
 // the handler.
 describe("library:merge", () => {

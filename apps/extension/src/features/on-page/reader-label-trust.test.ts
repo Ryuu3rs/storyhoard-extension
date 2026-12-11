@@ -77,7 +77,7 @@ describe("chapter:track label on an id-sized address", () => {
         const url = `${HOST}/series/demo/chapter-764275`
         await readerHandlers["chapter:track"]!({ type: "chapter:track", url, label: "Chapter 99999" }, pageCtx(url))
         const after = await db.manga.get(mangaId)
-        // MAX_GAP (database.ts:2279) says a number > 50 past what the title knows is a stray.
+        // MAX_GAP (core/chapter-urls.ts) says a number > 50 past what the title knows is a stray.
         expect(after?.lastReadChapterNumber).toBeLessThanOrEqual(12 + 50)
     })
 

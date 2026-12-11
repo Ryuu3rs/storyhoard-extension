@@ -1,6 +1,6 @@
 // User-added sources. Profiles persist in the Dexie `archProfiles` store, so they survive
 // restarts and flow into backup/export like real data, and are re-registered into the live
-// registry on every startup. They are created by the typed source:* handlers (handlers/add-source.ts).
+// registry on every startup. They are created by the typed source:* handlers (add-source-handlers.ts).
 
 import {
     createBoundedRequestClient,

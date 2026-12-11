@@ -466,7 +466,7 @@
         sourceId?: string
         startedAt: number
     } | null>(null)
-    // Must match STALE_PROGRESS_TIMEOUT_MS in src/handlers/updates-sources.ts - a
+    // Must match STALE_PROGRESS_TIMEOUT_MS in src/features/updates/handlers.ts - a
     // running=true progress record older than this is treated as a crashed check
     // rather than a real one still in flight.
     const UPDATE_PROGRESS_STALE_MS = 15 * 60 * 1000
@@ -686,7 +686,7 @@
                 // service worker died mid-loop) would otherwise disable "Check all"
                 // forever if automatic interval checks are off - mirrors the same
                 // STALE_PROGRESS_TIMEOUT_MS threshold the updates:check handler uses to
-                // self-heal server-side (src/handlers/updates-sources.ts).
+                // self-heal server-side (src/features/updates/handlers.ts).
                 const isStale = stored.running && Date.now() - stored.startedAt > UPDATE_PROGRESS_STALE_MS
                 checkingUpdates = stored.running && !isStale
             }

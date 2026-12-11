@@ -28,7 +28,7 @@ import { recordFirstTitleAdded } from "./analytics"
 // single chapter id - trackExternalChapter can attach a SECOND (or later) external
 // chapter read to an already-fallback-created manga record (see its direct-id-lookup
 // and slug-match branches), so a loser can carry more than one tracked chapter. Used
-// by the library cleanup tool (handlers/library.ts) as part of applyCleanupGroup,
+// by the library cleanup tool (features/library/handlers.ts) as part of applyCleanupGroup,
 // always inside that function's own transaction - never call this outside a
 // transaction that also covers db.progress/db.historyEvents.
 // Returns the canonical chapters this loser's ext chapters were actually translated

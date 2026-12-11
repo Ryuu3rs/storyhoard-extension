@@ -122,7 +122,7 @@ export default defineBackground(() => {
     })
 
     // One-time, additive seed of generic-engine profiles for the sources in THIS library (see
-    // src/migration/seed-register.ts). A failure must never break install/update housekeeping.
+    // src/features/sources/seed-register.ts). A failure must never break install/update housekeeping.
     const migrationSeed = (): Promise<void> =>
         runSourceMigrationSeed().then(
             () => undefined,

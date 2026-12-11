@@ -78,7 +78,7 @@ beforeEach(async () => {
 })
 
 describe("link pairing: rekeyManga merging into a row that already exists", () => {
-    // A moved series (background/moved-series.ts moveTitle spreads the old row, link included) whose new
+    // A moved series (features/sources/moved-series.ts moveTitle spreads the old row, link included) whose new
     // address already holds a copy that is read further. rekeyManga maxes the number but keeps `next`'s link.
     it("never pairs the merged read number with the other copy's chapter link", async () => {
         const U5 = `${HOST}/night-walker/5`

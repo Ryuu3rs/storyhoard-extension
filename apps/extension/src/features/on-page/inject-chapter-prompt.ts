@@ -38,7 +38,7 @@ export function injectChapterPrompt(
     const HOST_ID = "__amr-chapter-prompt__"
     // The panel belongs to a chapter, not a page of it. A reader that keeps the page in its address would
     // otherwise never match the saved chapter, and every page turn would look like a new chapter. Inline
-    // copies of the ones in database.ts (this function is serialised into the page and cannot import);
+    // copies of the ones in core/chapter-urls.ts (this function is serialised into the page and cannot import);
     // panel-state.test.ts keeps them in sync.
     const NON_TITLE_SEGMENTS = new Set(["chapter", "chapters", "chap", "viewer", "episode", "episodes", "reader"])
     const OPAQUE_ID = /^(?:[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}|[0-9a-f]{16,})$/i

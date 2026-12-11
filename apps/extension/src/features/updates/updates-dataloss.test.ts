@@ -72,7 +72,7 @@ vi.mock("./chapter-cache", () => ({
     MANGAHUB_INTERNAL_ID_MIN
 }))
 
-// Minimal Map-backed stand-in for browser.storage.local - matches updates-sources.test.ts.
+// Minimal Map-backed stand-in for browser.storage.local - matches handlers.test.ts.
 function createStorageLocalStub() {
     const store = new Map<string, unknown>()
     return {

@@ -904,7 +904,7 @@ describe("chapter-0 progress survives merge, import, and relink (falsy-0 merge b
     })
 })
 
-// The cleanup tool's core correctness requirements (see handlers/library.ts) - two
+// The cleanup tool's core correctness requirements (see features/library/handlers.ts) - two
 // separate adversarial reviews of the original plan caught real bugs here: a naive
 // per-loser (not per-chapter) remap corrupts history for any loser that tracked more
 // than one external chapter, and a naive "only fix lastReadChapterId if the number
@@ -1300,7 +1300,7 @@ describe("applyCleanupGroup", () => {
     // This is the empirical check that Dexie really does nest applyCleanupGroup's
     // outer transaction with mergeMangaRecords' own internal db.transaction() call
     // (same tables, same "rw" mode) instead of deadlocking or throwing - see
-    // applyCleanupGroup's doc comment in database.ts.
+    // applyCleanupGroup's doc comment in core/repositories/library.ts.
     it("runs remap + merge + the dangling-id fixup in one call without deadlocking or throwing (Dexie nested-transaction check)", async () => {
         const canonicalId = "mangafreak:manga:Foo"
         const loserId = "mangafreak:manga:read1-foo-1"
@@ -1463,7 +1463,7 @@ describe("archProfiles round-trip through export/import (Arch A)", () => {
 // hook tripwire already refuses to WRITE a non-finite latestChapterNumber through the
 // app's own Dexie instance, and the v9 migration heals already-corrupt rows on open -
 // but exportDatabase() must never emit one anyway, since JSON.stringify turns Infinity
-// into null and schema.ts's z.number().finite() then rejects the whole record on
+// into null and validate.ts's z.number().finite() then rejects the whole record on
 // restore.
 describe("exportDatabase strips a non-finite latestChapterNumber defensively", () => {
     it("omits latestChapterNumber entirely for a manga record that is somehow non-finite, without touching other fields", async () => {
@@ -1867,7 +1867,7 @@ describe("pre-import backups (Bug 4)", () => {
     })
 
     // The cleanup tool's apply handler needs the id back to hand the user an "Undo"
-    // affordance (see handlers/library.ts and App.svelte's cleanup apply flow).
+    // affordance (see features/library/handlers.ts and App.svelte's cleanup apply flow).
     it("createBackup returns the new backup's id, and accepts the pre-cleanup reason", async () => {
         const id = await createBackup("pre-cleanup")
         expect(typeof id).toBe("number")
@@ -3331,10 +3331,10 @@ describe("database version 8 migration (cover blob extraction)", () => {
 })
 
 // Repair migration for the UNNUMBERED_SORT_KEY (Infinity) leak class: profiles
-// poisoned by pre-fix aggregation bugs (chapter-cache.ts, updates-sources.ts) already
+// poisoned by pre-fix aggregation bugs (chapter-cache.ts, features/updates/handlers.ts) already
 // carry a non-finite latestChapterNumber in IndexedDB (structured clone keeps
 // Infinity), and their backups already fail to restore (JSON.stringify turns it into
-// null, then schema.ts's z.number().finite() rejects the whole record). Seeds a
+// null, then validate.ts's z.number().finite() rejects the whole record). Seeds a
 // physical v8 database directly (bypassing the app's own hooks, simulating an
 // already-corrupted pre-fix install) then reopens the real singleton so Dexie runs
 // the declared v9 .upgrade() for real.

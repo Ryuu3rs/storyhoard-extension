@@ -111,7 +111,7 @@ export type LibraryManga = MangaRecord & {
     altTitles?: string[]
     mediaType?: "manga" | "manhwa" | "manhua" | "webtoon" | "novel" | "book"
     // When a visit to a detected site added this title with no click. Only these rows count against the
-    // auto-add caps (handlers/reader.ts), so titles synced, imported or added by hand never use them up.
+    // auto-add caps (features/on-page/handlers.ts), so titles synced, imported or added by hand never use them up.
     // Local to this device: dropped on every export (file, gist, backup) and import, never in the account sync.
     autoAddedAt?: number
     // When the user moved this title onto its id: a relink to another site, or a merge into it. A removal of
@@ -181,8 +181,8 @@ export type LogEntry = {
 
 // Full export envelope, snapshotted automatically before any import/sync-pull
 // mutation so a bad import can be undone. See createBackup/listBackups/restoreBackup
-// below and the data:backup:list / data:backup:restore handlers in
-// handlers/data-sync-settings.ts.
+// in core/repositories/backups.ts and the data:backup:list / data:backup:restore handlers in
+// features/data-sync/data-sync-settings-handlers.ts.
 export type LibraryBackup = {
     id?: number
     createdAt: number
@@ -457,7 +457,7 @@ export class AmrDatabase extends Dexie {
         // aggregation bugs (a plain Math.max/reduce over sortKey with no finite filter)
         // could persist a non-finite latestChapterNumber. IndexedDB keeps Infinity
         // (structured clone), but JSON.stringify turns it into null on backup export,
-        // and schema.ts's `z.number().finite()` then rejects the whole record on
+        // and validate.ts's `z.number().finite()` then rejects the whole record on
         // restore - the title silently vanishes from a restored library. Delete the
         // poisoned field entirely (never zero it - 0 is a genuine Chapter 0) so it
         // self-heals via the next real update check instead of staying corrupt forever.

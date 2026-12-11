@@ -528,7 +528,7 @@
     }
 
     // Merging duplicates is a single backend transaction (library:merge - see
-    // mergeMangaRecords in src/database.ts) that re-points progress/historyEvents/
+    // mergeMangaRecords in src/core/repositories/library.ts) that re-points progress/historyEvents/
     // downloads/pageBookmarks onto the chosen primary and folds every field-merge
     // rule (numbers, categories, rating, notes, nsfw, etc.) into one atomic write,
     // instead of the multi-message replay this used to do.

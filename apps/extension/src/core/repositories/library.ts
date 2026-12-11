@@ -1015,8 +1015,8 @@ export async function switchMangaSource(input: {
 // number, or an unnumberable chapter) - the caller uses that to count the title as
 // updated. An id change with a same-or-lower number is a
 // re-slug / post-merge correction, still written, but not reported as an update.
-// purgeStaleMangahub is injected (not imported) to keep database.ts free of a
-// circular import on background/chapter-cache; it runs inside this transaction.
+// purgeStaleMangahub is injected (not imported) to keep the core free of an
+// import of features/updates/chapter-cache; it runs inside this transaction.
 //
 // profileListed: the list came from a site profile, whose regex read of one page can stop short of what the
 // title already has (a paginated list, a redesign), and whose titles often began as visits:

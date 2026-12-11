@@ -121,7 +121,7 @@ export const archProfileSchema = z
 // NOTE: this schema validates a *whole array* per table in one shot - if any single
 // record in `data.chapters` (etc.) fails, the whole array (and therefore the whole
 // envelope) fails to parse. That's intentional for these "is this a well-formed
-// envelope shape" tests, but the real import path (database.ts's parseImportData)
+// envelope shape" tests, but the real import path (core/repositories/backups.ts's parseImportData)
 // does NOT use this schema to decide what to write: it validates records one at a
 // time via the per-record schemas above so a single malformed record is skipped and
 // reported instead of aborting the entire import. See envelopeStructureSchema below
@@ -157,7 +157,7 @@ export const exportEnvelopeSchema = z
 
 export type ExportEnvelope = z.infer<typeof exportEnvelopeSchema>
 
-// Lenient structural check used by the real import path (database.ts's
+// Lenient structural check used by the real import path (core/repositories/backups.ts's
 // parseImportData): only confirms this is genuinely an AMR envelope (right format
 // marker, right version, `data` is an object) and hard-fails on anything else - a
 // JSON file from some other tool, or a future version this build doesn't understand.
