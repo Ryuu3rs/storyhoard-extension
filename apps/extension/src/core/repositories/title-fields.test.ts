@@ -346,7 +346,21 @@ const INTENT_CASES: IntentCase[] = [
         write: id => intents.setReadingStatus(id, "dropped"),
         changes: ["readingStatus", "readingStatusUpdatedAt", "updatedAt"]
     },
-    { name: "moveToManualSource", write: id => intents.moveToManualSource(id), changes: ["sourceId", "manualTracking"] }
+    {
+        name: "moveToManualSource",
+        write: id => intents.moveToManualSource(id),
+        changes: ["sourceId", "manualTracking"]
+    },
+    {
+        name: "setChapterNumbers moving the read forward",
+        write: id => intents.setChapterNumbers(id, { lastReadChapterNumber: 12 }),
+        changes: [...READ_FIELDS, "readingStatus", "readingStatusUpdatedAt", "updatedAt"]
+    },
+    {
+        name: "setChapterNumbers blanking the read",
+        write: id => intents.setChapterNumbers(id, { lastReadChapterNumber: null }),
+        changes: [...READ_FIELDS, "progressResetAt", "updatedAt"]
+    }
 ]
 
 describe("single-title intent writes (core/repositories/titles)", () => {

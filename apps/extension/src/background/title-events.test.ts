@@ -43,6 +43,7 @@ import { saveProgress } from "../core/repositories/progress"
 import {
     moveToManualSource,
     setCategories,
+    setChapterNumbers,
     setManualTracking,
     setNsfw,
     setOnHold,
@@ -222,6 +223,18 @@ const singleTitleCases: TitleCase[] = [
     {
         name: "library:status on a title that is gone (setReadingStatus)",
         write: () => setReadingStatus(GONE, "paused"),
+        changes: false
+    },
+    {
+        name: "library:numbers (setChapterNumbers)",
+        seed: () => seedTitle(TITLE, { lastReadChapterNumber: 1, readingStatus: "paused", readingStatusUpdatedAt: 5 }),
+        write: () => setChapterNumbers(TITLE, { lastReadChapterNumber: 2, latestChapterNumber: 2 }),
+        changes: true
+    },
+    {
+        name: "library:numbers typing nothing (setChapterNumbers)",
+        seed: () => seedTitle(),
+        write: () => setChapterNumbers(TITLE, {}),
         changes: false
     },
     {

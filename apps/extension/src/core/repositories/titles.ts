@@ -445,3 +445,59 @@ export async function setReadingStatus(mangaId: string, status: LibraryManga["re
 export async function moveToManualSource(mangaId: string): Promise<void> {
     await writeTitle(mangaId, { sourceId: "manual", manualTracking: true } as Partial<LibraryManga>)
 }
+
+export type TypedNumbers = {
+    latestChapterNumber?: number | null | undefined
+    lastReadChapterNumber?: number | null | undefined
+    lastReadChapterId?: string | null | undefined
+}
+
+// Chapter numbers typed by hand: undefined leaves one as it is, null blanks it. Lowering one on purpose is a
+// reset, and sync would refuse it without the stamp.
+export async function setChapterNumbers(mangaId: string, typed: TypedNumbers): Promise<void> {
+    const patch: Record<string, number | string | undefined> = {}
+    const before = await db.manga.get(mangaId)
+    const now = Date.now()
+    const lowers = (next: number | null, current: number | undefined) =>
+        current !== undefined && (next === null || next < current)
+    if (typed.latestChapterNumber !== undefined) {
+        patch["latestChapterNumber"] = typed.latestChapterNumber ?? undefined
+        if (lowers(typed.latestChapterNumber, before?.latestChapterNumber)) patch["latestResetAt"] = now
+    }
+    if (typed.lastReadChapterNumber !== undefined) {
+        patch["lastReadChapterNumber"] = typed.lastReadChapterNumber ?? undefined
+        if (lowers(typed.lastReadChapterNumber, before?.lastReadChapterNumber)) patch["progressResetAt"] = now
+    }
+    if (typed.lastReadChapterId !== undefined) {
+        patch["lastReadChapterId"] = typed.lastReadChapterId ?? undefined
+    } else if (typed.lastReadChapterNumber !== undefined) {
+        // A number typed by hand moves the read chapter with it: left on the old row, opening the title
+        // would keep resuming at the chapter the user just moved past.
+        const wanted = typed.lastReadChapterNumber
+        const match =
+            wanted === null
+                ? undefined
+                : (await db.chapters.where("mangaId").equals(mangaId).toArray()).find(
+                      chapter => chapter.sortKey === wanted
+                  )
+        patch["lastReadChapterId"] = match?.id
+    }
+    // Advancing the read position (e.g. bulk "Mark caught up") behaves like reading: the read time moves, so
+    // the inactivity auto-pause clock resets, and a paused or dropped status clears, as saveProgress does.
+    const advancingRead =
+        (typeof typed.lastReadChapterId === "string" && typed.lastReadChapterId.length > 0) ||
+        typeof typed.lastReadChapterNumber === "number"
+    if (advancingRead) {
+        patch["lastReadAt"] = now
+        if (before?.readingStatus === "paused" || before?.readingStatus === "dropped") {
+            Object.assign(patch, setStatus(undefined, now))
+        }
+    } else if (typed.lastReadChapterNumber === null) {
+        // Blanking means not started, so the read position's time goes too.
+        patch["lastReadAt"] = undefined
+    }
+    if (Object.keys(patch).length > 0) {
+        patch["updatedAt"] = now
+        await writeTitle(mangaId, patch as Partial<LibraryManga>)
+    }
+}

@@ -744,3 +744,71 @@ describe("the reader's own title edits", () => {
         expect(await db.manga.count()).toBe(0)
     })
 })
+
+describe("setChapterNumbers", () => {
+    const AT = 9_000
+    const ID = "demo:manga:t"
+    const row = async () => (await db.manga.get(ID))!
+
+    beforeEach(() => {
+        vi.spyOn(Date, "now").mockReturnValue(AT)
+    })
+    afterEach(() => {
+        vi.restoreAllMocks()
+    })
+
+    it("a read typed forward takes its chapter's id and time, and clears a pause with the same stamp", async () => {
+        await db.manga.put(
+            title(ID, {
+                lastReadChapterNumber: 3,
+                lastReadChapterId: `${ID}:chapter:3`,
+                lastReadAt: 300,
+                readingStatus: "paused",
+                readingStatusUpdatedAt: 200
+            })
+        )
+        await db.chapters.bulkPut([chapter(ID, 3), chapter(ID, 7)])
+        await intents.setChapterNumbers(ID, { lastReadChapterNumber: 7 })
+        const after = await row()
+        expect(after).toMatchObject({
+            lastReadChapterNumber: 7,
+            lastReadChapterId: `${ID}:chapter:7`,
+            lastReadAt: AT,
+            readingStatusUpdatedAt: AT,
+            updatedAt: AT
+        })
+        expect(after).not.toHaveProperty("readingStatus")
+        expect(after).not.toHaveProperty("progressResetAt")
+    })
+
+    it("a read or latest typed lower carries its reset stamp", async () => {
+        await db.manga.put(title(ID, { lastReadChapterNumber: 9, lastReadAt: 900, latestChapterNumber: 20 }))
+        await intents.setChapterNumbers(ID, { lastReadChapterNumber: 4, latestChapterNumber: 10 })
+        expect(await row()).toMatchObject({
+            lastReadChapterNumber: 4,
+            progressResetAt: AT,
+            latestChapterNumber: 10,
+            latestResetAt: AT
+        })
+    })
+
+    it("blanking the read clears its number, id and time, stamped as a reset", async () => {
+        await db.manga.put(
+            title(ID, { lastReadChapterNumber: 9, lastReadChapterId: `${ID}:chapter:9`, lastReadAt: 900 })
+        )
+        await intents.setChapterNumbers(ID, { lastReadChapterNumber: null })
+        const after = await row()
+        for (const field of ["lastReadChapterNumber", "lastReadChapterId", "lastReadAt"]) {
+            expect(after).not.toHaveProperty(field)
+        }
+        expect(after).toMatchObject({ progressResetAt: AT, updatedAt: AT })
+    })
+
+    it("nothing typed writes nothing, and a title that is gone is not created", async () => {
+        await db.manga.put(title(ID, { updatedAt: 100 }))
+        await intents.setChapterNumbers(ID, {})
+        expect((await row()).updatedAt).toBe(100)
+        await intents.setChapterNumbers("demo:manga:gone", { lastReadChapterNumber: 2 })
+        expect(await db.manga.get("demo:manga:gone")).toBeUndefined()
+    })
+})

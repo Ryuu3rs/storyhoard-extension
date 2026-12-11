@@ -70,8 +70,8 @@ import {
     setOnHold,
     setRating,
     setReadingPrefs,
+    setChapterNumbers,
     setReadingStatus,
-    setStatus,
     type ReadingPrefs
 } from "../../core/repositories/titles"
 
@@ -1146,54 +1146,11 @@ export const libraryHandlers: HandlerMap = {
     },
 
     "library:numbers": async request => {
-        const patch: Record<string, number | string | undefined> = {}
-        const before = await db.manga.get(request.mangaId)
-        const now = Date.now()
-        const lowers = (next: number | null, current: number | undefined) =>
-            current !== undefined && (next === null || next < current)
-        if (request.latestChapterNumber !== undefined) {
-            patch["latestChapterNumber"] = request.latestChapterNumber ?? undefined
-            if (lowers(request.latestChapterNumber, before?.latestChapterNumber)) patch["latestResetAt"] = now
-        }
-        if (request.lastReadChapterNumber !== undefined) {
-            patch["lastReadChapterNumber"] = request.lastReadChapterNumber ?? undefined
-            // Lowering on purpose is a reset, and sync would refuse it without the stamp.
-            if (lowers(request.lastReadChapterNumber, before?.lastReadChapterNumber)) patch["progressResetAt"] = now
-        }
-        if (request.lastReadChapterId !== undefined) {
-            patch["lastReadChapterId"] = request.lastReadChapterId ?? undefined
-        } else if (request.lastReadChapterNumber !== undefined) {
-            // A number typed by hand moves the read chapter with it: left on the old row, opening the title
-            // would keep resuming at the chapter the user just moved past.
-            const wanted = request.lastReadChapterNumber
-            const match =
-                wanted === null
-                    ? undefined
-                    : (await db.chapters.where("mangaId").equals(request.mangaId).toArray()).find(
-                          chapter => chapter.sortKey === wanted
-                      )
-            patch["lastReadChapterId"] = match?.id
-        }
-        // Advancing the read position (e.g. bulk "Mark caught up") must behave like actually
-        // reading: refresh lastReadAt so the inactivity auto-pause clock resets, and clear a
-        // stored paused/dropped override so a caught-up title doesn't stay stuck On Hold. Mirrors
-        // saveProgress's clearOverride/lastReadAt on a forward read.
-        const advancingRead =
-            (typeof request.lastReadChapterId === "string" && request.lastReadChapterId.length > 0) ||
-            typeof request.lastReadChapterNumber === "number"
-        if (advancingRead) {
-            patch["lastReadAt"] = now
-            if (before?.readingStatus === "paused" || before?.readingStatus === "dropped") {
-                Object.assign(patch, setStatus(undefined, now))
-            }
-        } else if (request.lastReadChapterNumber === null) {
-            // Blanking means not started, so the read position's time goes too.
-            patch["lastReadAt"] = undefined
-        }
-        if (Object.keys(patch).length > 0) {
-            patch["updatedAt"] = now
-            await updateManga(request.mangaId, patch as Partial<LibraryManga>)
-        }
+        await setChapterNumbers(request.mangaId, {
+            latestChapterNumber: request.latestChapterNumber,
+            lastReadChapterNumber: request.lastReadChapterNumber,
+            lastReadChapterId: request.lastReadChapterId
+        })
         return null
     },
 
