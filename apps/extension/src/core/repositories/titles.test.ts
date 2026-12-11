@@ -812,3 +812,22 @@ describe("setChapterNumbers", () => {
         expect(await db.manga.get("demo:manga:gone")).toBeUndefined()
     })
 })
+
+describe("series fields the extension fills in", () => {
+    const row = async () => (await db.manga.get("t"))!
+
+    it("setCover replaces the cover address and nothing else", async () => {
+        await db.manga.put(title("t", { coverUrl: "https://covers.example.invalid/old.jpg" }))
+        await intents.setCover("t", "https://covers.example.invalid/new.jpg")
+        expect(await row()).toEqual(title("t", { coverUrl: "https://covers.example.invalid/new.jpg" }))
+    })
+
+    it("dropPlaceholderChapter forgets the placeholder's id and points the title at its series page", async () => {
+        await db.manga.put(title("t", { latestChapterId: "t:pending", sourceUrl: `${HOST}/series/night-walker/x` }))
+        await intents.dropPlaceholderChapter("t", `${HOST}/series/night-walker`)
+        const after = await row()
+        expect(after).not.toHaveProperty("latestChapterId")
+        expect(after.sourceUrl).toBe(`${HOST}/series/night-walker`)
+        expect(after.updatedAt).toBe(1)
+    })
+})

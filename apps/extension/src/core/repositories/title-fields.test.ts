@@ -307,7 +307,8 @@ it("assigns every title field to a group or a kind", () => {
     }
 })
 
-// A single-title intent write: exactly the fields it names change, and a field group it touches changes whole.
+// A single-title intent write: exactly the fields it names change, and a field group it touches changes whole
+// (no field of it keeps a value from before beside the new ones).
 function intentProblems(result: Row | undefined, before: Row, changes: readonly TitleField[]): string[] {
     if (!result) return ["row missing"]
     const changed = (Object.keys(TITLE_FIELD_KIND) as TitleField[]).filter(f => !same(result[f], before[f]))
@@ -317,14 +318,21 @@ function intentProblems(result: Row | undefined, before: Row, changes: readonly 
     ]
     for (const group of FIELD_GROUPS) {
         const touched = group.fields.filter(f => changed.includes(f))
-        if (touched.length > 0 && touched.length < group.fields.length) {
-            problems.push(`${group.name} group split: only ${touched.join(", ")} changed`)
+        const stale = group.fields.filter(f => !changed.includes(f) && result[f] !== undefined)
+        if (touched.length > 0 && stale.length > 0) {
+            problems.push(`${group.name} group split: ${touched.join(", ")} changed, ${stale.join(", ")} kept`)
         }
     }
     return problems
 }
 
-type IntentCase = { name: string; write: (id: string) => Promise<unknown>; changes: readonly TitleField[] }
+// `from` is the stored row the write is made on, when the write is only ever made on a row of that shape.
+type IntentCase = {
+    name: string
+    write: (id: string) => Promise<unknown>
+    changes: readonly TitleField[]
+    from?: (row: LibraryManga) => LibraryManga
+}
 
 const INTENT_CASES: IntentCase[] = [
     { name: "setRating", write: id => intents.setRating(id, 2), changes: ["rating", "updatedAt"] },
@@ -360,13 +368,24 @@ const INTENT_CASES: IntentCase[] = [
         name: "setChapterNumbers blanking the read",
         write: id => intents.setChapterNumbers(id, { lastReadChapterNumber: null }),
         changes: [...READ_FIELDS, "progressResetAt", "updatedAt"]
+    },
+    {
+        name: "setCover",
+        write: id => intents.setCover(id, "https://covers.example.invalid/new.jpg"),
+        changes: ["coverUrl"]
+    },
+    {
+        name: "dropPlaceholderChapter on a title just added with no chapter list",
+        write: id => intents.dropPlaceholderChapter(id, `${HOST}/series/${SLUG}`),
+        changes: ["latestChapterId", "sourceUrl"],
+        from: row => without(row, "latestChapterNumber", "latestChapterAt") as LibraryManga
     }
 ]
 
 describe("single-title intent writes (core/repositories/titles)", () => {
-    for (const { name, write, changes } of INTENT_CASES) {
+    for (const { name, write, changes, from = (row: LibraryManga) => row } of INTENT_CASES) {
         it(`${name} changes only its own fields and keeps groups whole`, async () => {
-            const before = full("src-a:manga:t1", "src-a", A_VALUES, "a")
+            const before = from(full("src-a:manga:t1", "src-a", A_VALUES, "a"))
             await db.manga.put(before)
             await write(before.id)
             expectNone(intentProblems(await db.manga.get(before.id), before, changes))

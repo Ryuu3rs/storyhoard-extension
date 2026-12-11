@@ -41,9 +41,11 @@ import {
 import { replaceArchProfileRecipe } from "../core/repositories/sources"
 import { saveProgress } from "../core/repositories/progress"
 import {
+    dropPlaceholderChapter,
     moveToManualSource,
     setCategories,
     setChapterNumbers,
+    setCover,
     setManualTracking,
     setNsfw,
     setOnHold,
@@ -236,6 +238,24 @@ const singleTitleCases: TitleCase[] = [
         seed: () => seedTitle(),
         write: () => setChapterNumbers(TITLE, {}),
         changes: false
+    },
+    {
+        name: "covers:backfill (setCover)",
+        seed: () => seedTitle(),
+        write: () => setCover(TITLE, "https://covers.example.invalid/c.jpg"),
+        changes: true
+    },
+    {
+        name: "covers:backfill with the cover already stored (setCover)",
+        seed: () => seedTitle(TITLE, { coverUrl: "https://covers.example.invalid/c.jpg" }),
+        write: () => setCover(TITLE, "https://covers.example.invalid/c.jpg"),
+        changes: false
+    },
+    {
+        name: "library:add with no chapter list (dropPlaceholderChapter)",
+        seed: () => seedTitle(TITLE, { latestChapterId: `${TITLE}:pending` }),
+        write: () => dropPlaceholderChapter(TITLE, `https://source-a.test/title/${TITLE}`),
+        changes: true
     },
     {
         name: "library:dismiss (moveToManualSource)",

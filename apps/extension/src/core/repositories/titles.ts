@@ -386,15 +386,17 @@ export function keepIdsWithTheirNumbers(
     }
 }
 
+// A field given as undefined is cleared.
+type TitlePatch = { [K in keyof LibraryManga]?: LibraryManga[K] | undefined }
+
 // One title's own write: reports the fields it changed once it commits. A title that is gone writes and
-// reports nothing. Passing `undefined` for a field clears it.
-async function writeTitle(mangaId: string, patch: Partial<LibraryManga>): Promise<void> {
-    await trackTitles([mangaId], () => db.manga.update(mangaId, patch))
+// reports nothing.
+async function writeTitle(mangaId: string, patch: TitlePatch): Promise<void> {
+    await trackTitles([mangaId], () => db.manga.update(mangaId, patch as Partial<LibraryManga>))
 }
 
 // The reader's own edits below stamp `updatedAt`, the row clock account sync compares against a pulled copy.
-const edited = (patch: Record<string, unknown>, at = Date.now()) =>
-    ({ ...patch, updatedAt: at }) as Partial<LibraryManga>
+const edited = (patch: TitlePatch, at = Date.now()): TitlePatch => ({ ...patch, updatedAt: at })
 
 // A rating of 0 or none clears it.
 export async function setRating(mangaId: string, rating: number | undefined): Promise<void> {
@@ -443,7 +445,7 @@ export async function setReadingStatus(mangaId: string, status: LibraryManga["re
 
 // A title whose source could not be named (a broken import) is kept as one tracked by hand.
 export async function moveToManualSource(mangaId: string): Promise<void> {
-    await writeTitle(mangaId, { sourceId: "manual", manualTracking: true } as Partial<LibraryManga>)
+    await writeTitle(mangaId, { sourceId: "manual", manualTracking: true })
 }
 
 export type TypedNumbers = {
@@ -498,6 +500,17 @@ export async function setChapterNumbers(mangaId: string, typed: TypedNumbers): P
     }
     if (Object.keys(patch).length > 0) {
         patch["updatedAt"] = now
-        await writeTitle(mangaId, patch as Partial<LibraryManga>)
+        await writeTitle(mangaId, patch as TitlePatch)
     }
+}
+
+// The series' cover address. The cached image is the covers repository's.
+export async function setCover(mangaId: string, coverUrl: string): Promise<void> {
+    await writeTitle(mangaId, { coverUrl })
+}
+
+// A title added while its chapter list could not be read was saved through a placeholder chapter: the latest
+// keeps no id of it (it never had a number), and the title points at its series page.
+export async function dropPlaceholderChapter(mangaId: string, seriesUrl: string): Promise<void> {
+    await writeTitle(mangaId, { latestChapterId: undefined, sourceUrl: seriesUrl })
 }

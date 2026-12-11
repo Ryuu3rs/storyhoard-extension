@@ -15,8 +15,7 @@ import {
     mergeMangaRecords,
     removeManga,
     switchMangaSource,
-    setMangaNote,
-    updateManga
+    setMangaNote
 } from "../../core/repositories/library"
 import {
     linkMangaToUrl,
@@ -62,15 +61,17 @@ import { isStillSample } from "../../core/sample-rows"
 import { WORK_SOURCE_ID, isWorkId, workRowId, workRowUrl } from "../../core/work-identity"
 import { isChapterLink } from "../../core/chapter-link"
 import {
+    dropPlaceholderChapter,
     moveToManualSource,
     relinkTitle,
     setCategories,
+    setChapterNumbers,
+    setCover,
     setManualTracking,
     setNsfw,
     setOnHold,
     setRating,
     setReadingPrefs,
-    setChapterNumbers,
     setReadingStatus,
     type ReadingPrefs
 } from "../../core/repositories/titles"
@@ -328,7 +329,7 @@ async function writeCoverIfUnchanged(mangaId: string, seen: CoverSnapshot, write
             await dropPlaceholderCover(mangaId)
             return true
         }
-        if (write.coverUrl !== undefined) await updateManga(mangaId, { coverUrl: write.coverUrl })
+        if (write.coverUrl !== undefined) await setCover(mangaId, write.coverUrl)
         if (write.blob === null) await dropCachedCover(mangaId)
         else if (write.blob) await cacheCover(mangaId, write.blob)
         return true
@@ -660,10 +661,7 @@ export const libraryHandlers: HandlerMap = {
                 sortKey: UNNUMBERED_SORT_KEY
             }
             await saveResolvedChapter({ manga, chapter: placeholder, sourceLink, chapters: [] })
-            await updateManga(mangaId, {
-                latestChapterId: undefined,
-                sourceUrl: request.mangaUrl
-            } as unknown as Partial<LibraryManga>)
+            await dropPlaceholderChapter(mangaId, request.mangaUrl)
         }
 
         // Best-effort cover cache so the cover renders from the extension origin (some CDNs
