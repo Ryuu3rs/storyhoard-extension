@@ -1,23 +1,33 @@
 import { describe, expect, it } from "vitest"
 import { runtimeRequestSchema } from "../runtime"
-import { MUTATION_SCOPES, READ_ONLY_TYPES } from "./mutation-scopes"
+import { CHANGE_EVENT_TYPES, MUTATION_SCOPES, READ_ONLY_TYPES } from "./mutation-scopes"
 
 // Mirrors dispatch.test.ts's exhaustiveness pattern: every RuntimeRequest type
-// must be classified as either mutating (MUTATION_SCOPES, with at least one
-// LiveScope) or read-only (READ_ONLY_TYPES) - no gaps, no type claimed by both.
+// must be classified exactly once: mutating (MUTATION_SCOPES, with at least one
+// LiveScope), reporting its own change events (CHANGE_EVENT_TYPES) or read-only
+// (READ_ONLY_TYPES) - no gaps, no type claimed twice.
 describe("mutation-scopes exhaustiveness", () => {
     const allRequestTypes = runtimeRequestSchema.options.map(option => option.shape.type.value)
 
-    it("classifies every RuntimeRequest type as mutating or read-only", () => {
+    it("classifies every RuntimeRequest type as mutating, change-event or read-only", () => {
         const missing = allRequestTypes.filter(
-            type => !(type in MUTATION_SCOPES) && !READ_ONLY_TYPES.has(type as never)
+            type =>
+                !(type in MUTATION_SCOPES) &&
+                !CHANGE_EVENT_TYPES.has(type as never) &&
+                !READ_ONLY_TYPES.has(type as never)
         )
         expect(missing).toEqual([])
     })
 
-    it("has no type claimed by both MUTATION_SCOPES and READ_ONLY_TYPES", () => {
-        const duplicates = Object.keys(MUTATION_SCOPES).filter(type => READ_ONLY_TYPES.has(type as never))
+    it("has no type claimed by more than one of the three", () => {
+        const claims = [...Object.keys(MUTATION_SCOPES), ...CHANGE_EVENT_TYPES, ...READ_ONLY_TYPES]
+        const duplicates = claims.filter((type, index) => claims.indexOf(type) !== index)
         expect(duplicates).toEqual([])
+    })
+
+    it("has no CHANGE_EVENT_TYPES entry for a type that isn't in RuntimeRequest", () => {
+        const extra = [...CHANGE_EVENT_TYPES].filter(type => !allRequestTypes.includes(type as never))
+        expect(extra).toEqual([])
     })
 
     it("has no MUTATION_SCOPES entry for a type that isn't in RuntimeRequest", () => {
@@ -36,8 +46,15 @@ describe("mutation-scopes exhaustiveness", () => {
         }
     })
 
-    it("matches the total count of MUTATION_SCOPES + READ_ONLY_TYPES with no overlap", () => {
-        expect(Object.keys(MUTATION_SCOPES).length + READ_ONLY_TYPES.size).toBe(allRequestTypes.length)
+    it("matches the total count of the three sets with no overlap", () => {
+        expect(Object.keys(MUTATION_SCOPES).length + CHANGE_EVENT_TYPES.size + READ_ONLY_TYPES.size).toBe(
+            allRequestTypes.length
+        )
+    })
+
+    it("moves library:note to change events, so the dispatcher no longer publishes for it", () => {
+        expect(CHANGE_EVENT_TYPES.has("library:note")).toBe(true)
+        expect(MUTATION_SCOPES["library:note"]).toBeUndefined()
     })
 
     it("classifies reader:resolve as mutating with the chapters + library scopes", () => {

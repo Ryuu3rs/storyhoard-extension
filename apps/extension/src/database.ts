@@ -22,6 +22,7 @@ import { holdPromotion } from "./core/promotion-lock"
 import { isDistinctiveName } from "./core/name-key"
 import { isStillSample } from "./core/sample-rows"
 import { sanitizeSourceName, type SourcePref } from "./core/source-labels"
+import { afterCommit } from "./core/events"
 import { laterCopyValues, type SyncValues } from "./sync-merge"
 import {
     envelopeStructureSchema,
@@ -1791,6 +1792,15 @@ export async function saveReaderResolvedChapter(input: {
 // `undefined` for a field clears it, matching Dexie's update() semantics.
 export async function updateManga(mangaId: string, patch: Partial<LibraryManga>): Promise<void> {
     await db.manga.update(mangaId, patch)
+}
+
+// Sets or clears (undefined) a title's note, stamping updatedAt so the account-sync push selects it.
+// Reports the change once it commits; a title that is gone writes and reports nothing.
+export async function setMangaNote(mangaId: string, note: string | undefined): Promise<void> {
+    await afterCommit(async record => {
+        const updated = await db.manga.update(mangaId, { notes: note, updatedAt: Date.now() } as Partial<LibraryManga>)
+        if (updated > 0) record({ table: "manga", ids: [mangaId], fields: ["notes", "updatedAt"] })
+    })
 }
 
 // Bulk-adds imported library entries (e.g. an AniList list pull), skipping any that

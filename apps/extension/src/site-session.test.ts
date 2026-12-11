@@ -15,6 +15,7 @@ import {
     siteSessionOrigins
 } from "./site-session"
 import { _resetProtectedStoreForTests, getProtected, setProtected } from "./protected-store"
+import { changeBus, type ChangeBatch } from "./core/events"
 
 beforeEach(() => _resetProtectedStoreForTests())
 
@@ -127,11 +128,27 @@ describe("the per-site session setting", () => {
     })
 
     it("tells open pages each time the choices change, since they live outside storage.local", async () => {
+        changeBus.flush()
+        const batches: ChangeBatch[] = []
+        const stop = changeBus.subscribe(batch => batches.push(batch))
         await recordChallengedSites([SITE])
-        expect(publishLive).toHaveBeenLastCalledWith(["siteSessions"])
-        publishLive.mockClear()
+        changeBus.flush()
+        expect(batches).toEqual([[{ table: "siteSessions" }]])
         await setSiteSession(ORIGIN, true)
-        expect(publishLive).toHaveBeenCalledWith(["siteSessions"])
+        changeBus.flush()
+        stop()
+        expect(batches).toEqual([[{ table: "siteSessions" }], [{ table: "siteSessions" }]])
+        expect(publishLive).not.toHaveBeenCalled()
+    })
+
+    it("reports nothing for a turn-on the store refused", async () => {
+        changeBus.flush()
+        const batches: ChangeBatch[] = []
+        const stop = changeBus.subscribe(batch => batches.push(batch))
+        expect(await setSiteSession(ORIGIN, true)).toBe(false)
+        changeBus.flush()
+        stop()
+        expect(batches).toEqual([])
     })
 
     it("survives a worker restart", async () => {

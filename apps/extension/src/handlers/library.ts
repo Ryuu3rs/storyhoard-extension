@@ -30,6 +30,7 @@ import {
     saveLinkedChapters,
     saveResolvedChapter,
     switchMangaSource,
+    setMangaNote,
     updateManga,
     type LibraryManga
 } from "../database"
@@ -1685,10 +1686,7 @@ export const libraryHandlers: HandlerMap = {
     },
 
     "library:note": async request => {
-        await updateManga(request.mangaId, {
-            notes: request.note.trim() || undefined,
-            updatedAt: Date.now()
-        } as Partial<LibraryManga>)
+        await setMangaNote(request.mangaId, request.note.trim() || undefined)
         return null
     },
 

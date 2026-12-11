@@ -70,6 +70,8 @@ import { autoPush, runAutoBackup } from "../src/handlers/data-sync-settings"
 import { getSettings } from "../src/settings"
 import { handlers } from "../src/background/dispatch"
 import { MUTATION_SCOPES } from "../src/background/mutation-scopes"
+import { bridgeChangesToLive } from "../src/background/live-bridge"
+import { changeBus, forwardChangesToPages } from "../src/core/events"
 import { publishLive } from "../src/live"
 import { assertSenderMayRequest, fromExtensionOrigin } from "../src/background/sender-gate"
 import { closeLeftoverInternalTabs } from "../src/background/tab-fetch"
@@ -77,6 +79,8 @@ import { lockStorageToExtension } from "../src/background/storage-access"
 import { protectedStoreReady } from "../src/protected-store"
 
 export default defineBackground(() => {
+    bridgeChangesToLive()
+    forwardChangesToPages(changeBus)
     void lockStorageToExtension()
     void protectedStoreReady().catch(error => console.error("[AMR] Could not open the protected store", error))
     // The in-memory registry is rebuilt on every worker start (including an idle wake), so profile
