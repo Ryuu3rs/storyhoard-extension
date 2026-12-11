@@ -4,20 +4,12 @@
     import { isStillSample } from "../../src/sample-rows"
     import { selfUpdateAllowed } from "../../src/self-update"
     import { firefoxUpdateWaiting } from "../../src/firefox-store-update"
-    import {
-        neverRead,
-        hasNewerChapters,
-        hasKnownLatest,
-        statusOf,
-        readChapterLabel,
-        effectiveReadingStatus
-    } from "../../src/reading-status"
+    import { neverRead } from "../../src/reading-status"
     import type { AppSettings } from "../../src/settings"
     import { account } from "../../src/ui/stores/account.svelte"
     import { onDestroy, onMount, tick, untrack } from "svelte"
     import { sendRuntimeMessage } from "../../src/runtime"
-    import { runSettled } from "../../src/bulk"
-    import { allSitesPermission, patternCoversUrl, sourceOrigins } from "../../src/permissions"
+    import { allSitesPermission, sourceOrigins } from "../../src/permissions"
     import {
         libraryAccessGap,
         libraryAccessMessage,
@@ -33,40 +25,7 @@
         relinkCandidates
     } from "../../src/fix-it-groups"
     import { PROFILE_HEALTH_KEY, sanitizeProfileHealth, type ProfileHealth } from "../../src/profile-health"
-    import { groupSearchResultsIntoWorks } from "../../src/search-grouping"
-    import {
-        catalogKey,
-        type CatalogSearchResult,
-        type CatalogMediaType,
-        type CatalogTitle,
-        type OfficialOffer
-    } from "../../src/catalog-search"
-    import {
-        indexLibrary,
-        matchNames,
-        ownedEntry,
-        resultIsTitle,
-        siteSearchHosts,
-        siteSearchUrl,
-        titleFacts
-    } from "../../src/search-view"
-    import {
-        OFFICIAL_SITES_DEFAULT,
-        getCachedOfficialSites,
-        isVerifiedOfficialHost,
-        type OfficialSite
-    } from "../../src/official-sources"
     import type { Suggestion } from "../../src/suggestions"
-    import {
-        discoverItemAsTitle,
-        isColdStartLibrary,
-        planToReadRequest,
-        withoutOwned,
-        type WeebDiscover,
-        type WeebDiscoverItem,
-        type WeebDiscoverRail
-    } from "../../src/weeb-discover"
-    import { WEB_SEARCH_PERMISSION, runWebSearch, webSearchAvailable, webSearchText } from "../../src/web-search"
     import { coverCrossOrigin, proxiedCoverUrl } from "../../src/cover-crossorigin"
     import { repairMangahubChapterNumbers } from "../../src/handlers/updates-sources"
     import { formatUpdateFailureLog } from "../../src/updates-failure-log"
@@ -87,33 +46,18 @@
     } from "../../src/analytics-usage"
     import { syncDataAllowed } from "../../src/sync-data-permission"
     import { DATA_COLLECTED, CONSENT_SUMMARY, POLICY_URL } from "../../src/privacy-policy"
-    import { pruneSelectionToVisible } from "../../src/library-selection"
-    import {
-        LIBRARY_SORTS,
-        MORE_STATUSES,
-        TAB_STATUSES,
-        filterTokens,
-        moveMenuFocus,
-        nextTabIndex,
-        sortLabel,
-        statusLabel,
-        type FilterTokenKey,
-        type LibraryStatus
-    } from "../../src/library-controls"
-    import { countStatuses, statusFacts, statusMatches } from "../../src/status-filter"
-    import { subscribeLiveWhenVisible } from "../../src/live"
     import { isValidUrl, openExternal } from "../../src/open-external"
-    import FindSource from "./FindSource.svelte"
-    import TitleSources from "./TitleSources.svelte"
     import ChangeSourceDialog from "./ChangeSourceDialog.svelte"
     import type ActivitySectionComponent from "./sections/ActivitySection.svelte"
     import type DataSectionComponent from "./sections/DataSection.svelte"
+    import type { DiscoverRequest } from "./sections/DiscoverSection.svelte"
+    import { loadDiscoverSection, loadedDiscoverSection } from "./discover-section"
+    import { loadLibrarySection, loadedLibrarySection } from "./library-section"
     import type SettingsSectionComponent from "./sections/SettingsSection.svelte"
     import type SourcesSectionComponent from "./sections/SourcesSection.svelte"
     import type { SettingsSectionId } from "./sections/SettingsSection.svelte"
     import type StatsSectionComponent from "./sections/StatsSection.svelte"
-    import { stripSlugHash } from "@amr/source-engine"
-    import CoverLoader from "./CoverLoader.svelte"
+    import type TitleDrawerComponent from "./sections/TitleDrawer.svelte"
     import UsageNotice from "./UsageNotice.svelte"
     import NavIcon from "./NavIcon.svelte"
     import {
@@ -126,12 +70,11 @@
     import { nav, sections, type Section } from "../../src/ui/stores/nav.svelte"
     import { settingsStore } from "../../src/ui/stores/settings.svelte"
     import { sources } from "../../src/ui/stores/sources.svelte"
-    import { copyText } from "../../src/ui/copy-text"
-    import { keepFocusIn } from "../../src/focus-trap"
-    import { uniqueBy } from "../../src/unique"
-    import { normalizeTitle } from "@amr/normalize"
+    import { libraryStore } from "../../src/ui/stores/library.svelte"
+    import { libraryPage } from "../../src/ui/stores/library-page.svelte"
+    import { suggestions as suggestionsStore } from "../../src/ui/stores/suggestions.svelte"
     import type { SourceCandidate } from "../../src/title-sources"
-    import { entryNeedsSource, hasNoSite, isCatalogAdd, isFlaggedForRelink } from "../../src/find-source"
+    import { isCatalogAdd } from "../../src/find-source"
 
     let sidebarRemembered = $state(primedSidebarCollapsed())
     let windowWidth = $state(window.innerWidth)
@@ -184,7 +127,6 @@
         void browser.tabs.create({ url: `${WEEB_SITE_URL}/join` })
     }
 
-    let library = $state.raw<LibraryManga[]>([])
     const settings = $derived(settingsStore.value)
     const showCommunityLink = $derived((settings?.showCommunity ?? true) && siteReachable)
     // Local optimistic mirrors of specific settings controls - driven synchronously by
@@ -195,7 +137,6 @@
     let updateIntervalSavedTimer: ReturnType<typeof setTimeout> | undefined
     let noGapSelection = $state(false)
 
-    const sourceName = sources.name
     let noGapSelectionSaved = $state(false)
     let noGapSelectionSavedTimer: ReturnType<typeof setTimeout> | undefined
     // Local mirror of the auto-pause window (days of no reading before a title reads as
@@ -203,372 +144,11 @@
     // filtering, so keep it in sync with settings on every load/refresh.
     let autoPauseDays = $state(0)
     let loading = $state(true)
-    // Set once the first library load has answered, so nothing that depends on the library's size paints
-    // a guess first.
-    let libraryLoaded = $state(false)
-    let query = $state("")
-    let librarySort = $state<
-        "updates-first" | "recent-read" | "recent-added" | "recently-updated" | "title" | "latest-chapter"
-    >("updates-first")
-    // Persist the chosen sort so the library reopens the same way. Saved on change only
-    // (never via an effect) so the default can't clobber the stored value on startup.
-    function persistLibrarySort() {
-        void browser.storage.local.set({ librarySort })
-    }
-    let categoryFilter = $state("")
-    // Reveals the rename/delete tag manager inline in the Library (replaces the old
-    // dedicated Tags tab, which was mostly a redundant filtered-library view).
-    let manageTags = $state(false)
-    let genreFilter = $state("")
-    let sourceFilter = $state("")
-    let ratingFilter = $state(0)
-    let updatedSinceFilter = $state(0)
-    let showFiltersPanel = $state(false)
-    let selectMode = $state(false)
-    let selectedIds = $state<Set<string>>(new Set())
-    let bulkCategory = $state("")
-    let bulkMessage = $state("")
-    let bulkWorking = $state(false)
-
-    function toggleSelect(id: string) {
-        const next = new Set(selectedIds)
-        if (next.has(id)) next.delete(id)
-        else next.add(id)
-        selectedIds = next
-        disarmBulkRemove()
-    }
-
-    function clearSelection() {
-        selectedIds = new Set()
-        selectMode = false
-        bulkMessage = ""
-        disarmBulkRemove()
-    }
-
-    // Select (or, if they're all already selected, deselect) every title on the current
-    // page - the rows actually rendered (pagedLibrary), not the whole filtered set. Bulk
-    // actions must never reach a title the user can't see, so a selection can only ever
-    // contain rendered rows; use "Load more" to bring more into range, then select again.
-    function toggleSelectAllVisible() {
-        const allSelected = pagedLibrary.length > 0 && pagedLibrary.every(m => selectedIds.has(m.id))
-        const next = new Set(selectedIds)
-        for (const m of pagedLibrary) {
-            if (allSelected) next.delete(m.id)
-            else next.add(m.id)
-        }
-        selectedIds = next
-        disarmBulkRemove()
-    }
-
-    // Remove is irreversible and acts on a whole selection, so it takes two clicks: the
-    // first arms it (showing exactly how many titles are about to go), the second runs
-    // it. Arming lapses on a timer, on Cancel, and whenever the selection or the visible
-    // set changes underneath it - so a count the user read can never be the count that
-    // actually gets deleted.
-    let bulkRemoveArmed = $state(false)
-    let bulkRemoveArmTimer: ReturnType<typeof setTimeout> | undefined
-    // The exact id set the confirm was armed against. The second click only deletes if
-    // the current on-screen selection still equals this - so ANY change between arm and
-    // confirm (a filter change, a partial-failure re-selection from another bulk action,
-    // a background refresh) forces a fresh arm instead of deleting a set the user never
-    // confirmed. This content check is the authoritative guard; the explicit disarm calls
-    // elsewhere are just for immediate visual feedback.
-    let bulkRemoveArmedKey = ""
-    const BULK_REMOVE_ARM_MS = 5000
-
-    function selectionKey(ids: string[]): string {
-        return [...ids].sort().join("\n")
-    }
-
-    function disarmBulkRemove() {
-        bulkRemoveArmed = false
-        bulkRemoveArmedKey = ""
-        if (bulkRemoveArmTimer) clearTimeout(bulkRemoveArmTimer)
-        bulkRemoveArmTimer = undefined
-    }
-
-    function requestBulkRemove() {
-        if (bulkWorking) return
-        const current = selectedVisibleIds()
-        if (!bulkRemoveArmed || selectionKey(current) !== bulkRemoveArmedKey) {
-            // First click, or the selection changed under an existing arm: (re-)arm.
-            if (current.length === 0) {
-                disarmBulkRemove()
-                return
-            }
-            bulkRemoveArmed = true
-            bulkRemoveArmedKey = selectionKey(current)
-            if (bulkRemoveArmTimer) clearTimeout(bulkRemoveArmTimer)
-            bulkRemoveArmTimer = setTimeout(disarmBulkRemove, BULK_REMOVE_ARM_MS)
-            return
-        }
-        disarmBulkRemove()
-        void bulkRemove()
-    }
-
-    // Bulk actions act only on titles the user can currently see. The view-change effect
-    // further down already prunes the selection, so this is the hard guard at the moment
-    // of action - Remove is destructive and has no confirmation step, so it must never be
-    // able to reach an id that isn't on screen.
-    function selectedVisibleIds(): string[] {
-        return [
-            ...pruneSelectionToVisible(
-                selectedIds,
-                pagedLibrary.map(m => m.id)
-            )
-        ]
-    }
-
-    // Each id is removed independently - a mid-loop failure (SW restart, transient
-    // error, one bad id) must not leave the local library out of sync with what was
-    // actually deleted. Only the ids that actually succeeded are dropped from
-    // `library` and cleared from the selection; failed ids stay selected so the
-    // user can see what didn't go through and retry just those.
-    async function bulkRemove() {
-        const ids = selectedVisibleIds()
-        bulkMessage = ""
-        bulkWorking = true
-        let succeeded: string[] = []
-        let failed: string[] = []
-        try {
-            ;({ succeeded, failed } = await runSettled(ids, async id => {
-                await sendRuntimeMessage({ type: "library:remove", mangaId: id })
-            }))
-        } finally {
-            bulkWorking = false
-        }
-        const removedIds = new Set(succeeded)
-        library = library.filter(m => !removedIds.has(m.id))
-        if (failed.length > 0) {
-            selectedIds = new Set([...selectedIds].filter(id => !removedIds.has(id)))
-            bulkMessage = `Removed ${removedIds.size} of ${ids.length}. ${failed.length} failed - still selected, try again.`
-        } else {
-            clearSelection()
-        }
-    }
-
-    async function bulkAddCategory() {
-        const tags = bulkCategory
-            .split(",")
-            .map(s => s.trim())
-            .filter(Boolean)
-        if (tags.length === 0 || bulkWorking) return
-        const ids = selectedVisibleIds()
-        bulkMessage = ""
-        // Hold bulkWorking like bulkRemove/bulkManual so a concurrent Remove can't run
-        // against the same selection while this loop is mid-flight, and use runSettled so
-        // one failing id neither throws out of the loop (aborting the rest) nor claims the
-        // tag was applied when the write never landed - only succeeded ids are patched
-        // locally and cleared from the selection.
-        bulkWorking = true
-        const pending = new Map(
-            ids.map(id => [id, [...new Set([...(library.find(x => x.id === id)?.categories ?? []), ...tags])]])
-        )
-        let succeeded: string[] = []
-        let failed: string[] = []
-        try {
-            ;({ succeeded, failed } = await runSettled(ids, async id => {
-                await sendRuntimeMessage({ type: "library:categories", mangaId: id, categories: pending.get(id)! })
-            }))
-        } finally {
-            bulkWorking = false
-        }
-        const done = new Set(succeeded)
-        library = library.map(x => (done.has(x.id) ? applyCategories(x, x.id, pending.get(x.id)!) : x))
-        if (failed.length > 0) {
-            selectedIds = new Set([...selectedIds].filter(id => !done.has(id)))
-            bulkMessage = `Tagged ${done.size} of ${ids.length}. ${failed.length} failed - still selected, try again.`
-        } else {
-            bulkCategory = ""
-            clearSelection()
-        }
-    }
-
-    // Same per-id success/failure tracking as bulkRemove: only the ids that
-    // actually succeeded get their local manualTracking flag flipped and cleared
-    // from the selection, so a mid-loop failure can't make the dashboard claim a
-    // manga is manual (or not) when the write never landed.
-    async function bulkManual(on: boolean) {
-        const ids = selectedVisibleIds()
-        bulkMessage = ""
-        bulkWorking = true
-        let succeeded: string[] = []
-        let failed: string[] = []
-        try {
-            ;({ succeeded, failed } = await runSettled(ids, async id => {
-                await sendRuntimeMessage({ type: "library:manual", mangaId: id, manual: on })
-            }))
-        } finally {
-            bulkWorking = false
-        }
-        const updatedIds = new Set(succeeded)
-        library = library.map(m => (updatedIds.has(m.id) ? { ...m, manualTracking: on } : m))
-        if (failed.length > 0) {
-            selectedIds = new Set([...selectedIds].filter(id => !updatedIds.has(id)))
-            bulkMessage = `Updated ${updatedIds.size} of ${ids.length}. ${failed.length} failed - still selected, try again.`
-        } else {
-            clearSelection()
-        }
-    }
-
-    // Bulk "Caught up": set every selected title's last-read to its own latest chapter, so
-    // a batch of titles clears their New-ch badge at once. Same per-id success/failure
-    // tracking as bulkManual - only ids whose write landed get their local numbers moved.
-    // Titles with no known latest chapter can't be caught up and are skipped, not failed.
-    async function bulkCaughtUp() {
-        const ids = selectedVisibleIds()
-        const byId = new Map(library.map(m => [m.id, m]))
-        const actionable = ids.filter(id => byId.get(id)?.latestChapterNumber !== undefined)
-        bulkMessage = ""
-        bulkWorking = true
-        let succeeded: string[] = []
-        let failed: string[] = []
-        try {
-            ;({ succeeded, failed } = await runSettled(actionable, async id => {
-                const m = byId.get(id)!
-                await sendRuntimeMessage({
-                    type: "library:numbers",
-                    mangaId: id,
-                    lastReadChapterNumber: m.latestChapterNumber,
-                    ...(m.latestChapterId ? { lastReadChapterId: m.latestChapterId } : {})
-                })
-            }))
-        } finally {
-            bulkWorking = false
-        }
-        const done = new Set(succeeded)
-        library = library.map(m => {
-            if (!done.has(m.id) || m.latestChapterNumber === undefined) return m
-            return {
-                ...m,
-                lastReadChapterNumber: m.latestChapterNumber,
-                ...(m.latestChapterId ? { lastReadChapterId: m.latestChapterId } : {})
-            }
-        })
-        if (failed.length > 0) {
-            selectedIds = new Set([...selectedIds].filter(id => !done.has(id)))
-            bulkMessage = `Marked ${done.size} caught up. ${failed.length} failed - still selected, try again.`
-        } else {
-            clearSelection()
-        }
-    }
-
-    // Bulk-set a reading status (or On Hold, or clear both) across the selection - the multi-
-    // select equivalent of the detail modal's status buttons.
-    async function bulkStatus(kind: "on-hold" | "planning" | "dropped" | "clear") {
-        const ids = selectedVisibleIds()
-        bulkMessage = ""
-        bulkWorking = true
-        let succeeded: string[] = []
-        let failed: string[] = []
-        try {
-            ;({ succeeded, failed } = await runSettled(ids, async id => {
-                if (kind === "on-hold") {
-                    await sendRuntimeMessage({ type: "library:hold", mangaId: id, onHold: true })
-                } else if (kind === "clear") {
-                    await sendRuntimeMessage({ type: "library:status", mangaId: id, status: null })
-                    await sendRuntimeMessage({ type: "library:hold", mangaId: id, onHold: false })
-                } else {
-                    await sendRuntimeMessage({ type: "library:status", mangaId: id, status: kind })
-                }
-            }))
-        } finally {
-            bulkWorking = false
-        }
-        const done = new Set(succeeded)
-        library = library.map(m => {
-            if (!done.has(m.id)) return m
-            if (kind === "on-hold") return { ...m, onHold: true }
-            if (kind === "clear") {
-                const { readingStatus: _drop, ...rest } = m
-                return { ...rest, onHold: false }
-            }
-            return { ...m, readingStatus: kind }
-        })
-        if (failed.length > 0) {
-            selectedIds = new Set([...selectedIds].filter(id => !done.has(id)))
-            bulkMessage = `Updated ${done.size}. ${failed.length} failed - still selected, try again.`
-        } else {
-            clearSelection()
-        }
-    }
-
-    let showDuplicates = $state(false)
-    // A group's stable key = its lexicographically-smallest member id (independent of which
-    // copy is chosen to keep). Tracks which group's "keep which copy?" menu is open, and
-    // which groups have a merge in flight so the button disables + shows progress.
-    function groupKeyOf(group: LibraryManga[]): string {
-        return [...group].map(m => m.id).sort()[0] ?? ""
-    }
-    let dupMenuFor = $state<string | null>(null)
-    let mergingGroups = $state<Set<string>>(new Set())
-
-    // Group duplicates by title AND by source + rotation-stable slug, unioned. The slug key
-    // catches the Asura class where a rotated per-series hash forks a second entry whose title
-    // may also have drifted (a stale "... Chapter N" or a hash-in-slug) - the title key alone
-    // misses those. Cross-source same-title entries still group as before.
-    const duplicateGroups = $derived.by(() => {
-        const items = library.filter(m => !isSeedData(m))
-        const parent = new Map<string, string>()
-        const find = (x: string): string => {
-            const p = parent.get(x)
-            if (p === undefined || p === x) return x
-            const root = find(p)
-            parent.set(x, root)
-            return root
-        }
-        const union = (a: string, b: string) => parent.set(find(a), find(b))
-        for (const m of items) parent.set(m.id, m.id)
-        // Strip a legacy numeric prefix and a trailing hex hash so a rotated slug collapses to
-        // its stable base. Mirrors asurascans baseSlug EXACTLY (6+ digit prefix; an 8-char hex
-        // suffix only when it is a real hash - a mix of a letter and a digit) so the tool never
-        // groups slugs the rotation matcher itself would treat as distinct. Every other source uses the
-        // engine's rule (a trailing hash only after a real word), the one its on-visit matcher uses.
-        const baseSlug = (s: string) =>
-            s
-                .replace(/^\d{6,}-/, "")
-                .replace(/-([0-9a-f]{8})$/i, (whole, hash: string) =>
-                    /[a-f]/i.test(hash) && /[0-9]/.test(hash) ? "" : whole
-                )
-        const repByKey = new Map<string, string>()
-        for (const m of items) {
-            const keys = [`t:${(m.normalizedTitle || m.title).trim().toLowerCase()}`]
-            if (m.sourceMangaId) {
-                const stable =
-                    m.sourceId === "asurascans"
-                        ? baseSlug(m.sourceMangaId)
-                        : stripSlugHash(m.sourceMangaId).toLocaleLowerCase("en")
-                keys.push(`s:${m.sourceId}:${stable}`)
-            }
-            for (const key of keys) {
-                const rep = repByKey.get(key)
-                if (rep) union(m.id, rep)
-                else repByKey.set(key, m.id)
-            }
-        }
-        const groups = new Map<string, LibraryManga[]>()
-        for (const m of items) {
-            const root = find(m.id)
-            const arr = groups.get(root) ?? []
-            arr.push(m)
-            groups.set(root, arr)
-        }
-        return [...groups.values()].filter(group => group.length > 1)
-    })
-
-    // Deterministic primary pick, shared by mergeDuplicates and the merge-suggestion UI
-    // so the badge shown before confirming always matches who actually wins the merge.
     // Deterministic hue (0-359) from a title, so each placeholder cover gets its own colour.
     function coverHue(title: string): number {
         let h = 0
         for (let i = 0; i < title.length; i++) h = (h * 31 + title.charCodeAt(i)) >>> 0
         return h % 360
-    }
-
-    function primaryOfGroup(group: LibraryManga[]): LibraryManga | undefined {
-        return [...group].sort(
-            (a, b) => (b.lastReadChapterNumber ?? 0) - (a.lastReadChapterNumber ?? 0) || b.updatedAt - a.updatedAt
-        )[0]
     }
 
     // A title added from Discover as "already read" is a synthetic catalog entry with read
@@ -580,39 +160,6 @@
         return isCatalogAdd(m) && !neverRead(m)
     }
 
-    // Merging duplicates is a single backend transaction (library:merge - see
-    // mergeMangaRecords in src/database.ts) that re-points progress/historyEvents/
-    // downloads/pageBookmarks onto the chosen primary and folds every field-merge
-    // rule (numbers, categories, rating, notes, nsfw, etc.) into one atomic write,
-    // instead of the multi-message replay this used to do.
-    async function mergeDuplicates(group: LibraryManga[], keepId?: string) {
-        dupMenuFor = null
-        // keepId lets the user override the suggested primary via the dropdown.
-        const primary = keepId ? group.find(m => m.id === keepId) : primaryOfGroup(group)
-        if (!primary) return
-        // loserIds is a fresh plain string[] (map over the $derived group), not a $state proxy,
-        // so it structured-clones across the message boundary cleanly.
-        const loserIds = group.filter(m => m.id !== primary.id).map(m => m.id)
-        if (loserIds.length === 0) return
-        const key = groupKeyOf(group)
-        if (mergingGroups.has(key)) return
-        mergingGroups = new Set(mergingGroups).add(key)
-        try {
-            await sendRuntimeMessage({ type: "library:merge", primaryId: primary.id, loserIds })
-            // Optimistically drop the merged-away copies so the row disappears immediately,
-            // instead of waiting on the full refresh() round-trip (the old code left the row
-            // sitting there for a beat and made Merge feel like it did nothing).
-            const gone = new Set(loserIds)
-            library = library.filter(m => !gone.has(m.id))
-            clearSelection()
-        } catch (error) {
-            showSugToast(`Merge failed: ${error instanceof Error ? error.message : String(error)}`)
-        } finally {
-            mergingGroups = new Set([...mergingGroups].filter(k => k !== key))
-        }
-        // Reconcile merged numbers/progress/covers in the background - never block the click.
-        void refresh()
-    }
     let failedCovers = $state<Set<string>>(new Set())
     let coverSrcs = $state.raw<Record<string, string>>({})
     // cachedAt of the covers-table row each entry in coverSrcs was created from -
@@ -634,9 +181,6 @@
         next.add(id)
         failedCovers = next
     }
-    let addUrl = $state("")
-    let addMessage = $state("")
-    let adding = $state(false)
     // The Stats section loads when first opened. A load or refresh bumps statsVersion, which tells it its numbers
     // are stale; it fetches them again only while it shows.
     let statsVersion = $state(0)
@@ -667,6 +211,39 @@
             void import("./sections/SourcesSection.svelte").then(loaded => (SourcesSection = loaded.default))
         }
     })
+    // Discover is usually loaded before the app mounts (main.ts), since it is the default start page.
+    let DiscoverSection = $state.raw(loadedDiscoverSection())
+    // A search or "find similar" asked for from another page, carried out once Discover shows.
+    let discoverRequest = $state.raw<DiscoverRequest | null>(null)
+    $effect(() => {
+        if (nav.section === "Discover" && !DiscoverSection) {
+            void loadDiscoverSection().then(loaded => (DiscoverSection = loaded))
+        }
+    })
+    // The title drawer opens from many pages, so its chunk is fetched once the browser is idle after the page
+    // mounts, and opening a title never waits on it.
+    let TitleDrawer = $state.raw<typeof TitleDrawerComponent | null>(null)
+    function loadTitleDrawer() {
+        if (!TitleDrawer) void import("./sections/TitleDrawer.svelte").then(loaded => (TitleDrawer ??= loaded.default))
+    }
+    onMount(() => {
+        if (typeof requestIdleCallback === "function") {
+            const handle = requestIdleCallback(loadTitleDrawer, { timeout: 2000 })
+            return () => cancelIdleCallback(handle)
+        }
+        const handle = setTimeout(loadTitleDrawer, 200)
+        return () => clearTimeout(handle)
+    })
+    $effect(() => {
+        if (detailManga && !TitleDrawer) loadTitleDrawer()
+    })
+    // The Library is loaded before the app mounts (main.ts) when it is the start page.
+    let LibrarySection = $state.raw(loadedLibrarySection())
+    $effect(() => {
+        if (nav.section === "Library" && !LibrarySection) {
+            void loadLibrarySection().then(loaded => (LibrarySection = loaded))
+        }
+    })
     let DataSection = $state.raw<typeof DataSectionComponent | null>(null)
     $effect(() => {
         if (nav.section === "Data" && !DataSection) {
@@ -679,7 +256,7 @@
     const showRestoreBanner = $derived(
         !loading &&
             !restoreBannerDismissed &&
-            library.length === 0 &&
+            libraryStore.rows.length === 0 &&
             Boolean(account.syncStatus?.hasToken) &&
             !importWorking
     )
@@ -961,59 +538,9 @@
     let searchDisabledSourceIds = $state<string[]>([])
     let checkingUpdates = $state(false)
     let detailManga = $state<LibraryManga | null>(null)
-    let detailCommunityStats = $state<{ avgRating: number | null; ratingCount: number; readerCount: number } | null>(
-        null
-    )
     let changeDialog = $state<{ mangaId: string; title: string; candidate: SourceCandidate | null } | null>(null)
-
-    // Fold this title into another library title: its reading history, progress and chapters move onto the
-    // one picked, which keeps its own id. Used when a site moved a series and a visit started a second copy.
-    let mergeIntoFor = $state<string | null>(null)
-    let mergeIntoQuery = $state("")
-    let mergeIntoBusy = $state(false)
-    let mergeIntoError = $state("")
-    const mergeIntoCandidates = $derived.by(() => {
-        const self = mergeIntoFor ? library.find(m => m.id === mergeIntoFor) : undefined
-        if (!self) return []
-        const query = mergeIntoQuery.trim().toLocaleLowerCase("en")
-        const others = library.filter(m => m.id !== self.id && !isSeedData(m))
-        const matches = query
-            ? others.filter(m => m.title.toLocaleLowerCase("en").includes(query))
-            : others.filter(m => m.sourceId === self.sourceId)
-        return matches.sort((a, b) => a.title.localeCompare(b.title)).slice(0, 8)
-    })
-
-    function openMergeInto(manga: LibraryManga) {
-        mergeIntoFor = manga.id
-        mergeIntoQuery = ""
-        mergeIntoError = ""
-    }
-
-    async function mergeInto(source: LibraryManga, target: LibraryManga) {
-        if (
-            !confirm(
-                `Merge "${source.title}" into "${target.title}"? Its reading history and progress move to "${target.title}" and this copy is removed. A restore point is saved first.`
-            )
-        )
-            return
-        mergeIntoBusy = true
-        mergeIntoError = ""
-        try {
-            await sendRuntimeMessage({ type: "library:merge", primaryId: target.id, loserIds: [source.id] })
-            mergeIntoFor = null
-            await load()
-            if (detailManga?.id === source.id) detailManga = library.find(m => m.id === target.id) ?? null
-        } catch (error) {
-            mergeIntoError = `Merge failed: ${error instanceof Error ? error.message : String(error)}`
-        } finally {
-            mergeIntoBusy = false
-        }
-    }
     let sourcesRefresh = $state(0)
     let unresolvedIds = $state<Set<string>>(new Set())
-    let mirrorResults = $state<SearchResult[]>([])
-    let mirrorChecking = $state(false)
-    let mirrorCheckedFor = $state("")
     // openInReader awaits chapter:resume before opening the tab; without a guard a
     // fast double-click resolves twice and opens two reader tabs.
     let openingReader = false
@@ -1026,106 +553,9 @@
     function reconcileDetailManga() {
         const openDetailId = detailManga?.id
         if (openDetailId) {
-            const updated = library.find(m => m.id === openDetailId)
+            const updated = libraryStore.rows.find(m => m.id === openDetailId)
             if (updated) detailManga = updated
         }
-    }
-
-    function closeDetail() {
-        // A merge in flight finishes on the open title; closing now would let Remove or a reopen race it.
-        if (mergeIntoBusy) return
-        detailManga = null
-        mergeIntoFor = null
-        mergeIntoQuery = ""
-        mergeIntoError = ""
-        openSourceError = ""
-        mirrorResults = []
-        mirrorCheckedFor = ""
-    }
-
-    function normTitle(s: string): string {
-        return s
-            .toLowerCase()
-            .replace(/[^a-z0-9]+/g, " ")
-            .trim()
-    }
-
-    // Same-source search endpoints can return duplicate/near-duplicate entries for
-    // one underlying series - different sourceMangaIds under slightly different
-    // title variants or translations (a catalog-data issue on the source's end).
-    // Collapse those per-source so the mirror list doesn't show the same series
-    // twice; entries from DIFFERENT sources are never merged even when titles
-    // match closely, since that's a legitimate multi-mirror scenario. When a pair
-    // differs on chapter count, keep whichever result has a real number.
-    function dedupeMirrors(results: SearchResult[]): SearchResult[] {
-        const kept: SearchResult[] = []
-        for (const result of results) {
-            const norm = normTitle(result.title)
-            const dupIdx = kept.findIndex(k => {
-                if (k.sourceId !== result.sourceId) return false
-                const kNorm = normTitle(k.title)
-                return kNorm === norm || kNorm.includes(norm) || norm.includes(kNorm)
-            })
-            if (dupIdx === -1) {
-                kept.push(result)
-                continue
-            }
-            const existing = kept[dupIdx]!
-            const existingHasChapter = !!existing.latestChapter
-            const candidateHasChapter = !!result.latestChapter
-            if (!existingHasChapter && candidateHasChapter) {
-                kept[dupIdx] = result
-            } else if (existingHasChapter && candidateHasChapter) {
-                const existingNum = parseFloat(existing.latestChapter ?? "0") || 0
-                const candidateNum = parseFloat(result.latestChapter ?? "0") || 0
-                if (candidateNum > existingNum) kept[dupIdx] = result
-            }
-        }
-        return kept
-    }
-
-    // Search every supported source for this title and show which mirrors carry
-    // it, sorted by the latest hosted chapter so the freshest mirror is on top.
-    async function checkMirrors(manga: LibraryManga) {
-        mirrorChecking = true
-        mirrorResults = []
-        mirrorCheckedFor = manga.id
-        try {
-            const all = await sendRuntimeMessage<SearchResult[]>({ type: "manga:search", query: manga.title })
-            const want = normTitle(manga.title)
-            mirrorResults = dedupeMirrors(
-                all.filter(r => {
-                    const t = normTitle(r.title)
-                    return t === want || t.includes(want) || want.includes(t)
-                })
-            ).sort((a, b) => (parseFloat(b.latestChapter ?? "0") || 0) - (parseFloat(a.latestChapter ?? "0") || 0))
-            // Record these as cross-source versions so the best-version ranker + on-site hint have
-            // real alternatives for this title. Fire-and-forget; failure never blocks the UI.
-            if (mirrorResults.length > 0) {
-                void sendRuntimeMessage({
-                    type: "work:record-mirrors",
-                    mangaId: manga.id,
-                    mirrors: mirrorResults.map(r => ({
-                        sourceId: r.sourceId,
-                        ...(r.sourceMangaId ? { sourceMangaId: r.sourceMangaId } : {}),
-                        url: r.url,
-                        ...(r.latestChapter ? { latestChapter: r.latestChapter } : {})
-                    }))
-                }).catch(() => {})
-            }
-        } catch {
-            mirrorResults = []
-        } finally {
-            mirrorChecking = false
-        }
-    }
-
-    function switchToMirror(manga: LibraryManga, result: SearchResult) {
-        openChangeSource(manga, {
-            sourceId: result.sourceId,
-            sourceMangaId: result.sourceMangaId,
-            mangaUrl: result.url
-        })
     }
 
     function openChangeSource(manga: LibraryManga, candidate: SourceCandidate | null) {
@@ -1136,7 +566,7 @@
     // page is pointed at the same row. Labels are re-read because a new source can take a new number.
     async function onSourceChanged(mangaId: string) {
         await load()
-        detailManga = library.find(m => m.id === mangaId) ?? null
+        detailManga = libraryStore.rows.find(m => m.id === mangaId) ?? null
         reconcileIds = reconcileIds.filter(rid => rid !== mangaId)
         sourcesRefresh += 1
         void sendRuntimeMessage({ type: "library:covers:backfill", mangaId }).catch(() => {})
@@ -1157,7 +587,7 @@
     // summary's per-title list (where Re-link / Check mirrors live).
     onMount(() =>
         nav.handleOpenTitle(mangaId => {
-            const manga = library.find(m => m.id === mangaId)
+            const manga = libraryStore.rows.find(m => m.id === mangaId)
             if (manga) detailManga = manga
         })
     )
@@ -1165,7 +595,6 @@
 
     let hasPermission = $state(false)
     let onboardingDismissed = $state(true)
-    let browseQuery = $state("")
 
     async function dismissOnboarding() {
         onboardingDismissed = true
@@ -1176,228 +605,6 @@
         await grantPermission()
         if (hasPermission) void backfillCovers()
     }
-    type SearchResult = {
-        sourceId: string
-        sourceMangaId: string
-        title: string
-        url: string
-        coverUrl?: string
-        latestChapter?: string
-    }
-    let searchResults = $state<SearchResult[]>([])
-    let searchLoading = $state(false)
-    // True once a search has been run this session and not yet cleared. Keeps the results
-    // popover open even when a search settles with zero matches, so the "No results" message
-    // shows instead of the popover silently unmounting (searchResults stays empty then).
-    let hasSearched = $state(false)
-    let searchTotal = $state(0)
-    let searchSettled = $state(0)
-    let expandedSourceGroups = $state<Set<string>>(new Set())
-    // The first source to return results this search; auto-expanded until the user toggles a group.
-    let autoExpandSourceId = $state<string | null>(null)
-    // Search-result view: ON collapses the same work across mirrors into one card
-    // carrying a source chip per mirror; OFF restores today's per-source grouping.
-    let groupDuplicates = $state(true)
-    function toggleSourceGroup(sourceId: string) {
-        const next = new Set(expandedSourceGroups)
-        if (next.has(sourceId)) next.delete(sourceId)
-        else next.add(sourceId)
-        expandedSourceGroups = next
-    }
-    let selectedManga = $state<{ title: string } | null>(null)
-    let mangaChapters = $state<Array<{ id: string; title: string; chapter?: string; url: string }>>([])
-    let chaptersLoading = $state(false)
-    // True while the chapter list or global search results are showing on Home - the
-    // continue-reading/recently-added shelves aren't relevant then and would otherwise
-    // render directly underneath with no separation, reading as a layout glitch.
-    const searchActive = $derived(
-        Boolean(selectedManga) ||
-            (browseQuery.trim().length > 0 && (searchLoading || searchResults.length > 0 || hasSearched))
-    )
-
-    // Search popover, step one: which title the user means (the shared catalog). Step two, once a
-    // title is picked: where to read it - officially, in the library, on the user's own sites.
-    let catalogResults = $state<CatalogTitle[]>([])
-    let catalogLoading = $state(false)
-    let catalogUnavailable = $state(false)
-    let catalogFor = ""
-    // The term the site results currently belong to: the user's search, or a picked title's name.
-    let siteResultsFor = ""
-    let selectedTitle = $state<CatalogTitle | null>(null)
-    let selectedTitleOffer = $state<OfficialOffer | null>(null)
-    // Set when the title page was opened from a weeb.ltd Discover rail, so going back returns to Discover.
-    let titleFromRail = $state(false)
-    let webSearchMessage = $state("")
-    let webSearchShown = $state(true)
-    let webSearchCopied = $state(false)
-    // Sites the user reads on most come first; the rest of their sources wait behind "+N more".
-    const SITE_CHIPS_SHOWN = 8
-    let allSiteChips = $state(false)
-    let showAllSiteResults = $state(false)
-    let brokenCovers = $state<Set<string>>(new Set())
-    // The other names of the picked title, tried in turn when a site search under its main name finds nothing.
-    let titleNameQueue: string[] = []
-
-    function markCoverBroken(url: string | null) {
-        if (url) brokenCovers = new Set(brokenCovers).add(url)
-    }
-
-    async function runCatalogSearch(term: string) {
-        catalogFor = term
-        catalogLoading = true
-        catalogUnavailable = false
-        catalogResults = []
-        try {
-            const found = await sendRuntimeMessage<CatalogSearchResult>({ type: "catalog:search", term })
-            if (catalogFor === term) {
-                catalogResults = found.results
-                catalogUnavailable = found.unavailable === true
-            }
-        } catch {
-            if (catalogFor === term) {
-                catalogResults = []
-                catalogUnavailable = true
-            }
-        } finally {
-            if (catalogFor === term) catalogLoading = false
-        }
-    }
-
-    // Back from a title's page to the grid. The site results under the grid must be the user's own search
-    // again, not the picked title's.
-    function backToTitles() {
-        const opener = titleOpener
-        if (titleFromRail) {
-            clearSearch()
-        } else {
-            selectedTitle = null
-            selectedTitleOffer = null
-            titleNameQueue = []
-            const query = browseQuery.trim()
-            if (query && siteResultsFor !== query) siteSearch(query)
-        }
-        restoreFocus(opener)
-    }
-
-    // The title view is a modal dialog: opening it moves focus in, and leaving it gives focus back to the
-    // card that opened it, found again by key since a search card is drawn anew when the grid comes back.
-    let titleDialog = $state<HTMLElement>()
-    let titleBack = $state<HTMLButtonElement>()
-    let titleHeading = $state<HTMLElement>()
-    let titleOpener: string | null = null
-
-    function restoreFocus(opener: string | null) {
-        void tick().then(() => {
-            const card = opener ? document.querySelector<HTMLElement>(`[data-opener="${CSS.escape(opener)}"]`) : null
-            ;(card ?? document.querySelector<HTMLElement>(".home-search input"))?.focus()
-        })
-    }
-
-    function openTitle(title: CatalogTitle, opener: string | null = null) {
-        selectedTitle = title
-        titleOpener = opener
-        void tick().then(() => titleBack?.focus())
-        // The stored title is a state proxy of a fresh object (a rail item), so the offer check compares to it.
-        const shown = selectedTitle
-        selectedTitleOffer = null
-        webSearchMessage = ""
-        showAllSiteResults = false
-        // A leftover search for a suggestion's other names must not take over this title's page.
-        suggestionSearchQueue = []
-        titleNameQueue = title.altTitles.filter(name => /[a-z]/i.test(name)).slice(0, 3)
-        siteSearch(title.title)
-        const id = title.workId ?? title.anilistId
-        if (id !== null) {
-            void sendRuntimeMessage<OfficialOffer | null>({ type: "catalog:offer", id })
-                .then(offer => {
-                    if (selectedTitle === shown) selectedTitleOffer = offer
-                })
-                .catch(() => {})
-        }
-    }
-
-    const selectedTitleNames = $derived(selectedTitle ? matchNames(selectedTitle) : [])
-    const selectedTitleSiteResults = $derived(
-        selectedTitle
-            ? searchResults
-                  .filter(result => resultIsTitle(result.title, selectedTitleNames))
-                  .sort((a, b) => Number(isOfficialUrl(b.url)) - Number(isOfficialUrl(a.url)))
-            : []
-    )
-    type SiteChapters =
-        | { state: "checking" }
-        | { state: "done"; count: number; latest?: number; latestAt?: number }
-        | { state: "failed" }
-    let siteChapters = $state<Record<string, SiteChapters>>({})
-    let comparingSites = $state(false)
-
-    // Reads each site's chapter list for the title in view, one site after another, so a site that is
-    // behind or has stopped shows before the title is tracked.
-    async function compareSiteChapters() {
-        if (comparingSites) return
-        comparingSites = true
-        try {
-            for (const result of selectedTitleSiteResults) {
-                const key = resultKey(result)
-                if (siteChapters[key]?.state === "done") continue
-                siteChapters = { ...siteChapters, [key]: { state: "checking" } }
-                try {
-                    const summary = await sendRuntimeMessage<{ count: number; latest?: number; latestAt?: number }>({
-                        type: "catalog:site-chapters",
-                        sourceId: result.sourceId,
-                        sourceMangaId: result.sourceMangaId,
-                        url: result.url
-                    })
-                    siteChapters = { ...siteChapters, [key]: { state: "done", ...summary } }
-                } catch {
-                    siteChapters = { ...siteChapters, [key]: { state: "failed" } }
-                }
-            }
-        } finally {
-            comparingSites = false
-        }
-    }
-
-    function updatedAgo(at: number): string {
-        const days = Math.floor((Date.now() - at) / 86_400_000)
-        if (days <= 0) return "updated today"
-        if (days === 1) return "updated yesterday"
-        if (days < 60) return `updated ${days} days ago`
-        return `updated ${new Date(at).toLocaleDateString()}`
-    }
-
-    function siteChaptersText(info: SiteChapters | undefined, latestChapter: string | undefined): string {
-        if (!info) return latestChapter ? `Latest ch ${latestChapter}` : ""
-        if (info.state === "checking") return "Checking…"
-        if (info.state === "failed") return "Couldn't read its chapters"
-        const parts = [`${info.count} ch`]
-        if (info.latest !== undefined) parts.push(`up to ${info.latest}`)
-        if (info.latestAt !== undefined) parts.push(updatedAgo(info.latestAt))
-        return parts.join(" · ")
-    }
-
-    const ownedIndex = $derived(indexLibrary(library))
-    const selectedTitleLibraryEntry = $derived(selectedTitle ? ownedEntry(selectedTitle, ownedIndex) : undefined)
-    // A title added with no site yet points at its catalog page, which is not a site the user reads on.
-    let officialSites = $state<readonly OfficialSite[]>(OFFICIAL_SITES_DEFAULT)
-    onMount(async () => {
-        officialSites = await getCachedOfficialSites()
-    })
-    const readingHosts = $derived.by(() => {
-        const searchable = new Set(sources.list.filter(s => s.canSearch).map(s => s.id))
-        return siteSearchHosts(
-            library.filter(entry => !hasNoSite(entry)).map(entry => entry.mangaUrl ?? entry.sourceUrl),
-            sources.ordered.filter(info => !searchable.has(info.id)).flatMap(info => info.domains.slice(0, 1)),
-            officialSites
-        )
-    })
-    // If the title being browsed in the chapters panel is already in the library,
-    // match it by normalized title so the last-read chapter can be highlighted.
-    const selectedMangaLibraryEntry = $derived.by(() => {
-        if (!selectedManga) return undefined
-        const want = normTitle(selectedManga.title)
-        return library.find(m => normTitle(m.title) === want)
-    })
 
     $effect(() => {
         document.documentElement.dataset["theme"] = settings?.theme ?? "dark"
@@ -1408,34 +615,6 @@
         return isStillSample(manga)
     }
 
-    // The card-face label: what the reader cares about (their own progress/state), shown
-    // in place of the source name. Source is tracker-first now - a swappable provider, not
-    // an identity - so it lives in the detail panel, not on every card. "Reading" splits
-    // into New chapter / Up to date / Reading so a caught-up ongoing title reads as caught
-    // up without needing the chapter numbers.
-    function faceStatus(manga: LibraryManga): string {
-        switch (effectiveReadingStatus(manga, { autoPauseDays, now: Date.now() })) {
-            case "completed":
-                return "Completed"
-            case "dropped":
-                return "Dropped"
-            case "on-hold":
-                return "On hold"
-            case "planning":
-                return "Planning"
-            case "unread":
-                return "Unread"
-            default:
-                return hasNewerChapters(manga) ? "New chapter" : hasKnownLatest(manga) ? "Up to date" : "Reading"
-        }
-    }
-
-    const DAY_MS = 86_400_000
-
-    function isRecentlyAdded(manga: LibraryManga): boolean {
-        return manga.addedAt > Date.now() - DAY_MS
-    }
-
     let unsubscribeLive: (() => void) | undefined
 
     onMount(async () => {
@@ -1444,9 +623,7 @@
         // A hidden tab skips live refreshes. When a dashboard tab that's already open regains focus (e.g. the
         // reader's "back to dashboard" refocuses it rather than opening a fresh one), it picks up the reading
         // session's changes with one cheap indexed re-query, without re-triggering the cover backfill cascade.
-        unsubscribeLive = subscribeLiveWhenVisible(["library", "chapters", "progress", "all"], () => void refresh(), {
-            everyShow: true
-        })
+        unsubscribeLive = libraryStore.listen(() => void refresh())
         // Probe the companion site once. A no-cors HEAD resolves (opaquely) when the site
         // answers and rejects when it's unreachable, gating the Community links either way.
         void fetch(WEEB_SITE_URL, { method: "HEAD", mode: "no-cors", credentials: "omit" })
@@ -1461,7 +638,7 @@
             const params = new URLSearchParams(window.location.search)
             const openId = params.get("open")
             if (openId) {
-                const target = library.find(m => m.id === openId)
+                const target = libraryStore.rows.find(m => m.id === openId)
                 if (target) openSeriesPage(target)
                 window.history.replaceState(null, "", window.location.pathname)
             }
@@ -1489,21 +666,6 @@
             onboardingDismissed = Boolean(stored["onboardingDismissed"])
         } catch {
             onboardingDismissed = false
-        }
-        try {
-            const v = (await browser.storage.local.get("librarySort"))["librarySort"]
-            if (
-                v === "updates-first" ||
-                v === "recent-read" ||
-                v === "recent-added" ||
-                v === "recently-updated" ||
-                v === "title" ||
-                v === "latest-chapter"
-            ) {
-                librarySort = v
-            }
-        } catch {
-            // keep the default sort
         }
         await account.loadSync()
         await account.loadAniList()
@@ -1566,7 +728,7 @@
         unsubscribeLive?.()
         componentAlive = false
         if (updateLogCopyTimer) clearTimeout(updateLogCopyTimer)
-        if (bulkRemoveArmTimer) clearTimeout(bulkRemoveArmTimer)
+        libraryPage.disarmBulkRemove()
         // Full revoke-everything sweep so nothing leaks when the tab closes -
         // loadCachedCovers only revokes URLs for ids that drop out of the library
         // between refreshes, not the ones still current when the component unmounts.
@@ -1587,7 +749,7 @@
     // cachedAt is unchanged keep their existing URL untouched, same as before.
     async function loadCachedCovers() {
         // A saved image is the source's, so it must not hide a cover the account has fixed.
-        const records = await getCachedCovers(library.filter(m => !m.displayCoverUrl).map(m => m.id))
+        const records = await getCachedCovers(libraryStore.rows.filter(m => !m.displayCoverUrl).map(m => m.id))
         const next: Record<string, string> = {}
         const nextCachedAt: Record<string, number> = {}
         // Revoke only after coverSrcs points at the replacement URLs, so no
@@ -1669,17 +831,6 @@
         void backfillCovers()
     }
 
-    // Manually kick the metadata enrichment pass (genres/cover/status) over the whole library.
-    async function backfillMetadata() {
-        toolsOpen = false
-        try {
-            await sendRuntimeMessage({ type: "library:metadata:backfill" })
-            showSugToast("Filling in genres, covers & status in the background…")
-        } catch {
-            showSugToast("Couldn't start the metadata refresh")
-        }
-    }
-
     async function backfillCovers() {
         if (refreshingCovers) return
         refreshingCovers = true
@@ -1744,10 +895,10 @@
         loading = true
         try {
             const [nextLibrary, nextSettings] = await Promise.all([
-                sendRuntimeMessage<LibraryManga[]>({ type: "library:list" }),
+                libraryStore.list(),
                 sendRuntimeMessage<AppSettings>({ type: "settings:get" })
             ])
-            library = nextLibrary
+            libraryStore.rows = nextLibrary
             settingsStore.set(nextSettings)
             updateIntervalSelection = nextSettings.updateIntervalMinutes
             noGapSelection = nextSettings.noGapContinuous
@@ -1772,7 +923,7 @@
             // and a hostname-style sourceId (contains ".") were imported from an unknown
             // source. Adapter IDs like "madara"/"mangadex" never contain dots, so this
             // correctly skips titles the user deliberately marked manual.
-            const libraryNeedsAttention = library
+            const libraryNeedsAttention = libraryStore.rows
                 .filter(m => m.manualTracking && m.sourceId.includes(".") && !isReadOnlyDiscoverAdd(m))
                 .map(m => m.id)
             if (libraryNeedsAttention.length > 0) {
@@ -1780,7 +931,7 @@
             }
         } finally {
             loading = false
-            libraryLoaded = true
+            libraryStore.loaded = true
         }
         reconcileDetailManga()
         void loadCachedCovers()
@@ -1792,20 +943,16 @@
     // refocus-triggered refresh() racing a live-event-triggered one could
     // otherwise let the slower response's stale library data land last and
     // clobber the newer one.
-    let refreshGeneration = 0
-
     async function refresh() {
-        refreshGeneration += 1
-        const generation = refreshGeneration
+        const ticket = libraryStore.ticket()
         const [nextLibrary, nextSettings] = await Promise.all([
-            sendRuntimeMessage<LibraryManga[]>({ type: "library:list" }),
+            libraryStore.list(),
             sendRuntimeMessage<AppSettings>({ type: "settings:get" })
         ])
         // A newer refresh() call started while this one was in flight - let it win.
-        if (generation !== refreshGeneration) return
+        if (!libraryStore.isCurrent(ticket)) return
 
-        library = nextLibrary
-        libraryLoaded = true
+        libraryStore.set(nextLibrary)
         settingsStore.set(nextSettings)
         updateIntervalSelection = nextSettings.updateIntervalMinutes
         noGapSelection = nextSettings.noGapContinuous
@@ -1825,7 +972,7 @@
         void sendRuntimeMessage<typeof extensionUpdate>({ type: "extension-update:check" }).then(result => {
             if (result) extensionUpdate = result
         })
-        const libraryNeedsAttention = library
+        const libraryNeedsAttention = libraryStore.rows
             .filter(m => m.manualTracking && m.sourceId.includes(".") && !isReadOnlyDiscoverAdd(m))
             .map(m => m.id)
         if (libraryNeedsAttention.length > 0) {
@@ -1865,8 +1012,8 @@
     function openSeriesPage(manga: LibraryManga, e?: MouseEvent) {
         // auxclick fires for right-click too - don't hijack the context menu.
         if (e?.button === 2) return
-        if (selectMode) {
-            toggleSelect(manga.id)
+        if (libraryPage.selectMode) {
+            libraryPage.toggleSelect(manga.id)
             return
         }
         openExternal(manga.mangaUrl ?? manga.sourceUrl, e?.button !== 1)
@@ -1900,8 +1047,8 @@
     function read(manga: LibraryManga, event?: MouseEvent) {
         // auxclick fires for right-click too - don't hijack the context menu.
         if (event?.button === 2) return
-        if (selectMode) {
-            toggleSelect(manga.id)
+        if (libraryPage.selectMode) {
+            libraryPage.toggleSelect(manga.id)
             return
         }
         if (event && (event.ctrlKey || event.metaKey || event.button === 1)) {
@@ -1914,7 +1061,7 @@
 
     async function remove(mangaId: string) {
         await sendRuntimeMessage({ type: "library:remove", mangaId })
-        library = library.filter(m => m.id !== mangaId)
+        libraryStore.rows = libraryStore.rows.filter(m => m.id !== mangaId)
     }
 
     // The "open the site first" notice: a site the user closed it for stays closed; a different site asking
@@ -1942,7 +1089,7 @@
 
     async function stopChecking(mangaId: string) {
         await sendRuntimeMessage({ type: "library:manual", mangaId, manual: true })
-        library = library.map(m => (m.id === mangaId ? { ...m, manualTracking: true } : m))
+        libraryStore.rows = libraryStore.rows.map(m => (m.id === mangaId ? { ...m, manualTracking: true } : m))
     }
 
     function applyCategories<T extends { id: string; categories?: string[] }>(item: T, id: string, next?: string[]): T {
@@ -1957,7 +1104,7 @@
         const deduped = [...new Set(categories.map(c => c.trim()).filter(Boolean))]
         await sendRuntimeMessage({ type: "library:categories", mangaId: manga.id, categories: deduped })
         const next = deduped.length > 0 ? deduped : undefined
-        library = library.map(m => applyCategories(m, manga.id, next))
+        libraryStore.rows = libraryStore.rows.map(m => applyCategories(m, manga.id, next))
         if (detailManga && detailManga.id === manga.id) detailManga = applyCategories(detailManga, manga.id, next)
     }
 
@@ -1974,231 +1121,16 @@
             tagsOf(manga).filter(t => t !== tag)
         )
     }
-
-    let tagDraft = $state("")
-    async function addTagDraft(manga: LibraryManga) {
-        const parts = tagDraft
-            .split(",")
-            .map(s => s.trim())
-            .filter(Boolean)
-        if (parts.length === 0) return
-        await addTags(manga, parts)
-        tagDraft = ""
-    }
-
-    // Suggested tags pulled from the source's genre list (best-effort).
-    let genreSuggestions = $state<string[]>([])
-    let genresLoading = $state(false)
-    let genresForId = $state<string | null>(null)
-    async function loadGenres(manga: LibraryManga) {
-        genresForId = manga.id
-        genresLoading = true
-        genreSuggestions = []
-        try {
-            const result = await sendRuntimeMessage<string[]>({ type: "manga:genres", mangaId: manga.id })
-            // Guard against a stale response landing after the user already switched
-            // to a different title - don't overwrite what's now on screen.
-            if (detailManga?.id === manga.id) genreSuggestions = result
-        } catch {
-            if (detailManga?.id === manga.id) genreSuggestions = []
-        } finally {
-            if (detailManga?.id === manga.id) genresLoading = false
-        }
-    }
-    $effect(() => {
-        const id = detailManga?.id
-        if (id && genresForId !== id) {
-            genresForId = id
-            if (detailManga) void loadGenres(detailManga)
-        }
-    })
-
-    // Same previous-id-guard pattern as the genres effect above: without it, a
-    // live-triggered refresh() reassigning detailManga to a new object reference
-    // for the SAME id would re-run this effect (Svelte 5 effects re-run on
-    // reference changes even when the id is unchanged), clearing and re-fetching
-    // community stats on every refresh and causing a visible flicker.
-    let communityStatsForId = $state<string | null>(null)
-    $effect(() => {
-        const id = detailManga?.id
-        const title = detailManga?.title
-        if (!id || communityStatsForId === id) return
-        communityStatsForId = id
-        detailCommunityStats = null
-        if (title) {
-            void sendRuntimeMessage<{ avgRating: number | null; ratingCount: number; readerCount: number }>({
-                type: "community:manga-stats",
-                mangaTitle: title
-            })
-                .then(s => {
-                    // Guard against a stale response landing after the user switched titles.
-                    if (detailManga?.id === id) detailCommunityStats = s
-                })
-                .catch(() => {})
-        }
-    })
-
-    // Genres shown read-only in the detail modal: the stored (auto-enriched) genres unioned
-    // with any freshly fetched from the source. Genres are enrichment data, distinct from the
-    // user's own tags - no longer offered as "tags to add".
-    function detailGenres(dm: LibraryManga): string[] {
-        return [...new Set([...(dm.genres ?? []), ...genreSuggestions])]
-    }
-
-    // Effective status of the title open in the detail modal, for the Status button row.
-    const detailEff = $derived(
-        detailManga ? effectiveReadingStatus(detailManga, { autoPauseDays, now: Date.now() }) : "reading"
-    )
-    let detailRightEl: HTMLDivElement | undefined = $state()
-
-    function showDetailSources() {
-        detailRightEl?.querySelector("#detail-sources")?.scrollIntoView({ behavior: "smooth", block: "start" })
-    }
-
     async function rate(manga: LibraryManga, value: number) {
         const next = manga.rating === value ? 0 : value
         await sendRuntimeMessage({ type: "library:rate", mangaId: manga.id, rating: next })
         const nextRating = next === 0 ? undefined : next
-        library = library.map(m => (m.id === manga.id ? { ...m, rating: nextRating } : m))
+        libraryStore.rows = libraryStore.rows.map(m => (m.id === manga.id ? { ...m, rating: nextRating } : m))
         if (detailManga && detailManga.id === manga.id) detailManga = { ...detailManga, rating: nextRating }
         if (next > 0) {
             void sendRuntimeMessage({ type: "community:rate", mangaTitle: manga.title, rating: next }).catch(() => {})
         }
     }
-
-    // Each of these one-way-bound (checked/value={state}) controls updates state only
-    // after the write resolves. On a failed write, revertControls() reassigns the backing
-    // state to a fresh reference so Svelte snaps the control back to its true value instead
-    // of leaving it showing the user's change for a setting that was never applied.
-    function revertControls() {
-        if (detailManga) detailManga = { ...detailManga }
-        library = [...library]
-    }
-
-    async function setNsfw(manga: LibraryManga, nsfw: boolean) {
-        try {
-            await sendRuntimeMessage({ type: "library:nsfw", mangaId: manga.id, nsfw })
-            library = library.map(m => (m.id === manga.id ? { ...m, nsfw } : m))
-            if (detailManga && detailManga.id === manga.id) detailManga = { ...detailManga, nsfw }
-        } catch {
-            revertControls()
-        }
-    }
-
-    async function setManual(manga: LibraryManga, manual: boolean) {
-        try {
-            await sendRuntimeMessage({ type: "library:manual", mangaId: manga.id, manual })
-            library = library.map(m => (m.id === manga.id ? { ...m, manualTracking: manual } : m))
-            if (detailManga && detailManga.id === manga.id) detailManga = { ...detailManga, manualTracking: manual }
-        } catch {
-            revertControls()
-        }
-    }
-
-    // The detail-modal Status buttons, kept mutually exclusive: On Hold sets the onHold flag and
-    // clears any stored override; the others clear onHold and set (or clear, for Reading) the
-    // readingStatus. Reading = the default derived state.
-    async function detailSetStatus(manga: LibraryManga, kind: "reading" | "on-hold" | "dropped" | "planning") {
-        try {
-            if (kind === "on-hold") {
-                await sendRuntimeMessage({ type: "library:status", mangaId: manga.id, status: null })
-                await sendRuntimeMessage({ type: "library:hold", mangaId: manga.id, onHold: true })
-            } else {
-                await sendRuntimeMessage({ type: "library:hold", mangaId: manga.id, onHold: false })
-                await sendRuntimeMessage({
-                    type: "library:status",
-                    mangaId: manga.id,
-                    status: kind === "reading" ? null : kind
-                })
-            }
-            await load()
-        } catch {
-            revertControls()
-        }
-    }
-
-    async function setNumber(manga: LibraryManga, field: "lastReadChapterNumber" | "latestChapterNumber", raw: string) {
-        const trimmed = raw.trim()
-        const value = trimmed === "" ? null : Math.max(0, Number(trimmed))
-        if (value !== null && !Number.isFinite(value)) return
-        try {
-            await sendRuntimeMessage({ type: "library:numbers", mangaId: manga.id, [field]: value })
-            const applyNumber = (m: LibraryManga): LibraryManga => {
-                const next = { ...m }
-                if (value === null) delete next[field]
-                else next[field] = value
-                return next
-            }
-            library = library.map(m => (m.id === manga.id ? applyNumber(m) : m))
-            if (detailManga && detailManga.id === manga.id) detailManga = applyNumber(detailManga)
-        } catch {
-            revertControls()
-        }
-    }
-
-    async function resetProgress(manga: LibraryManga) {
-        if (!confirm(`Reset your progress on "${manga.title}"? This also applies on your other devices.`)) return
-        try {
-            await sendRuntimeMessage({ type: "library:numbers", mangaId: manga.id, lastReadChapterNumber: null })
-            await load()
-            if (detailManga?.id === manga.id) detailManga = library.find(m => m.id === manga.id) ?? null
-        } catch {
-            revertControls()
-        }
-    }
-
-    async function setReadingDirection(manga: LibraryManga, raw: string) {
-        const value = raw === "" ? null : (raw as "ltr" | "rtl" | "vertical")
-        try {
-            await sendRuntimeMessage({ type: "library:reading-prefs", mangaId: manga.id, readingDirection: value })
-            const apply = (m: LibraryManga): LibraryManga => {
-                const next = { ...m }
-                if (value === null) delete next.readingDirection
-                else next.readingDirection = value
-                return next
-            }
-            library = library.map(m => (m.id === manga.id ? apply(m) : m))
-            if (detailManga && detailManga.id === manga.id) detailManga = apply(detailManga)
-        } catch {
-            revertControls()
-        }
-    }
-
-    async function setReadingPageFit(manga: LibraryManga, raw: string) {
-        const value = raw === "" ? null : (raw as "width" | "height" | "contain" | "original" | "actual")
-        try {
-            await sendRuntimeMessage({ type: "library:reading-prefs", mangaId: manga.id, pageFit: value })
-            const apply = (m: LibraryManga): LibraryManga => {
-                const next = { ...m }
-                if (value === null) delete next.pageFit
-                else next.pageFit = value
-                return next
-            }
-            library = library.map(m => (m.id === manga.id ? apply(m) : m))
-            if (detailManga && detailManga.id === manga.id) detailManga = apply(detailManga)
-        } catch {
-            revertControls()
-        }
-    }
-
-    async function setReadingPageWidth(manga: LibraryManga, raw: string) {
-        const n = raw === "" ? null : Number(raw)
-        const value = n === null || !Number.isFinite(n) ? null : Math.max(30, Math.min(100, Math.round(n)))
-        try {
-            await sendRuntimeMessage({ type: "library:reading-prefs", mangaId: manga.id, pageWidthPct: value })
-            const apply = (m: LibraryManga): LibraryManga => {
-                const next = { ...m }
-                if (value === null) delete next.pageWidthPct
-                else next.pageWidthPct = value
-                return next
-            }
-            library = library.map(m => (m.id === manga.id ? apply(m) : m))
-            if (detailManga && detailManga.id === manga.id) detailManga = apply(detailManga)
-        } catch {
-            revertControls()
-        }
-    }
-
     async function updateSetting(patch: Partial<AppSettings>) {
         try {
             await settingsStore.update(patch)
@@ -2256,7 +1188,7 @@
         nav.section === "Library" && libraryAccess.origins.length > 0 && !libraryAccessHidden
     )
     const libraryAccessText = $derived(libraryAccessMessage(libraryAccess.sourceIds.length))
-    const librarySourceKey = $derived([...new Set(library.map(manga => manga.sourceId))].sort().join("\n"))
+    const librarySourceKey = $derived([...new Set(libraryStore.rows.map(manga => manga.sourceId))].sort().join("\n"))
 
     async function refreshLibraryAccess() {
         const run = ++libraryAccessRun
@@ -2343,64 +1275,6 @@
         if (granted) followedSitesLost = false
     }
 
-    // An explicit add from the extension's own page, so it keeps the title whatever automatic adding is set to.
-    // It asks only for the pasted site, and only when that site is one the extension knows, so an unknown
-    // address never brings up a prompt for a site that cannot be added anyway.
-    async function addByUrl() {
-        addMessage = ""
-        let parsed: URL
-        try {
-            parsed = new URL(addUrl.trim())
-        } catch {
-            addMessage = "That is not a link. Paste the address of a chapter."
-            return
-        }
-        if (parsed.protocol === "http:") parsed.protocol = "https:"
-        if (parsed.protocol !== "https:") {
-            addMessage = "That is not a web link. Paste the address of a chapter."
-            return
-        }
-        parsed.hostname = parsed.hostname.replace(/\.$/, "")
-        parsed.username = ""
-        parsed.password = ""
-        const known = [...sourceOrigins(), ...followedSiteOrigins].some(pattern => patternCoversUrl(pattern, parsed))
-        adding = true
-        try {
-            if (known) {
-                const granted = await browser.permissions
-                    .request({ origins: [`https://${parsed.hostname}/*`] })
-                    .catch(() => false)
-                if (!granted) {
-                    addMessage = "Site access is required to add this title."
-                    return
-                }
-            }
-            const result = await sendRuntimeMessage<{ supported?: boolean; tracked?: boolean; created?: boolean }>({
-                type: "chapter:track",
-                url: parsed.toString()
-            })
-            if (result.supported === false) {
-                addMessage = known
-                    ? "StoryHoard can't add a title from this link. Paste the address of a chapter page, not the series page."
-                    : "StoryHoard does not know this site yet. Open the chapter in this browser, then use the StoryHoard button in the toolbar to add the site."
-                return
-            }
-            if (!result.tracked) {
-                addMessage = "This title could not be added from this link."
-                return
-            }
-            addMessage = result.created
-                ? "Added to your library. This chapter is marked read."
-                : "Already in your library. This chapter is marked read."
-            addUrl = ""
-            await load()
-        } catch (cause) {
-            addMessage = cause instanceof Error ? cause.message : "The link could not be added."
-        } finally {
-            adding = false
-        }
-    }
-
     async function checkForUpdates(sourceId?: string) {
         checkingUpdates = true
         try {
@@ -2428,7 +1302,9 @@
         updateProgress && updateProgress.total > 0 ? Math.round((updateProgress.done / updateProgress.total) * 100) : 0
     )
 
-    const librarySources = $derived([...new Set(library.filter(m => !isSeedData(m)).map(m => m.sourceId))].sort())
+    const librarySources = $derived(
+        [...new Set(libraryStore.rows.filter(m => !isSeedData(m)).map(m => m.sourceId))].sort()
+    )
 
     async function checkForExtensionUpdate() {
         checkingExtUpdate = true
@@ -2479,179 +1355,6 @@
         hasPermission = await browser.permissions.request({ origins: sourceOrigins() })
     }
 
-    // Only one search-stream port should ever be in flight - a new search (typed or
-    // submitted) disconnects whatever the previous one started so rapid typing doesn't
-    // pile up concurrent streaming searches.
-    let searchPort: ReturnType<typeof browser.runtime.connect> | null = null
-    let searchDebounceHandle: ReturnType<typeof setTimeout> | null = null
-    const SEARCH_DEBOUNCE_MS = 450
-    const SEARCH_MIN_LENGTH = 3
-
-    // The same series under its other names (Demon Slayer, Kimetsu no Yaiba). Sites index one or the
-    // other, so a search that finds nothing tries them in turn, and one that finds something offers them.
-    let otherNames = $state<string[]>([])
-    let otherNamesFor = ""
-    async function offerOtherNames(term: string) {
-        if (otherNamesFor === term) return
-        otherNamesFor = term
-        const names = await sendRuntimeMessage<string[]>({ type: "search:other-names", term }).catch(
-            () => [] as string[]
-        )
-        if (browseQuery.trim() !== term) return
-        otherNames = [...new Set(names)]
-        // Searching again under another name restarts the popover, so never while the user is on a title.
-        if (selectedTitle) return
-        if (searchResults.length === 0 && !searchLoading && suggestionSearchQueue.length === 0 && names.length > 0) {
-            suggestionSearchQueue = names.slice(1)
-            searchOtherName(names[0]!)
-        }
-    }
-    function searchOtherName(name: string) {
-        otherNamesFor = name
-        browseQuery = name
-        doSearch()
-    }
-
-    function doSearch() {
-        const query = browseQuery.trim()
-        if (!query) return
-        if (searchDebounceHandle) {
-            clearTimeout(searchDebounceHandle)
-            searchDebounceHandle = null
-        }
-        // A new term has its own names. A click on one of these names keeps the list up.
-        if (!otherNames.includes(query)) {
-            otherNames = []
-            if (otherNamesFor !== query) otherNamesFor = ""
-        }
-        selectedTitle = null
-        selectedTitleOffer = null
-        titleFromRail = false
-        showAllSiteResults = false
-        webSearchMessage = ""
-        titleNameQueue = []
-        void runCatalogSearch(query)
-        siteSearch(query)
-    }
-
-    // Searches every site the extension can search, streaming results in as each one answers.
-    function siteSearch(query: string) {
-        if (searchPort) {
-            searchPort.disconnect()
-            searchPort = null
-        }
-        siteResultsFor = query
-        searchLoading = true
-        searchResults = []
-        hasSearched = true
-        searchAddMessage = ""
-        autoExpandSourceId = null
-        searchTotal = 0
-        searchSettled = 0
-        expandedSourceGroups = new Set()
-        selectedManga = null
-
-        const port = browser.runtime.connect({ name: "search-stream" })
-        searchPort = port
-
-        port.onMessage.addListener(
-            (msg: { type: string; total?: number; results?: SearchResult[]; sourceId?: string }) => {
-                if (msg.type === "start") {
-                    searchTotal = msg.total ?? 0
-                } else if (msg.type === "partial" && msg.results) {
-                    searchResults = uniqueBy([...searchResults, ...msg.results], resultKey)
-                    // Pin the first source that returns results as the auto-expanded group, so
-                    // the ungrouped view doesn't re-pick "first" (and collapse what the user is
-                    // reading) every time searchBySource re-sorts by count on a later partial.
-                    if (autoExpandSourceId === null && msg.results[0]) autoExpandSourceId = msg.results[0].sourceId
-                } else if (msg.type === "settled") {
-                    // One source finished (matched, empty, timed out, or errored). Count
-                    // settlements, not partials, so "X/Y sources" reflects true progress.
-                    searchSettled++
-                } else if (msg.type === "done") {
-                    searchLoading = false
-                    port.disconnect()
-                    if (searchPort === port) searchPort = null
-                    if (selectedTitle && selectedTitleSiteResults.length === 0 && titleNameQueue.length > 0) {
-                        siteSearch(titleNameQueue.shift()!)
-                        return
-                    }
-                    void offerOtherNames(query)
-                    // Suggestion search found nothing under this title - try the next variant
-                    // (english/romaji/synonym) so a romaji-only Korean/Chinese title still resolves.
-                    if (!selectedTitle && searchResults.length === 0 && suggestionSearchQueue.length > 0) {
-                        const next = suggestionSearchQueue.shift()
-                        if (next) searchOtherName(next)
-                    }
-                }
-            }
-        )
-
-        port.onDisconnect.addListener(() => {
-            searchLoading = false
-            if (searchPort === port) searchPort = null
-        })
-
-        port.postMessage({ type: "manga:search", query })
-    }
-
-    // Close the search popover and return to the normal Discover page: stop any in-flight
-    // search, drop the query and every result, so nothing lingers underneath the suggestions.
-    function clearSearch() {
-        if (searchDebounceHandle) {
-            clearTimeout(searchDebounceHandle)
-            searchDebounceHandle = null
-        }
-        if (searchPort) {
-            searchPort.disconnect()
-            searchPort = null
-        }
-        browseQuery = ""
-        otherNames = []
-        otherNamesFor = ""
-        catalogFor = ""
-        catalogResults = []
-        catalogLoading = false
-        catalogUnavailable = false
-        siteResultsFor = ""
-        selectedTitle = null
-        selectedTitleOffer = null
-        titleFromRail = false
-        titleOpener = null
-        showAllSiteResults = false
-        titleNameQueue = []
-        searchResults = []
-        searchLoading = false
-        hasSearched = false
-        suggestionSearchQueue = []
-        searchTotal = 0
-        searchSettled = 0
-        selectedManga = null
-        mangaChapters = []
-        searchAddMessage = ""
-        autoExpandSourceId = null
-        expandedSourceGroups = new Set()
-    }
-
-    $effect(() => {
-        if (!searchActive) return
-        const closeOnEscape = (event: KeyboardEvent) => {
-            const dialog =
-                event.target instanceof Element
-                    ? event.target.closest('[role="dialog"], [role="alertdialog"], dialog')
-                    : null
-            if (paletteOpen || confirmLinkHandle !== null || (dialog && dialog !== titleDialog)) return
-            if (event.key === "Escape") {
-                if (selectedTitle) backToTitles()
-                else clearSearch()
-            } else if (event.key === "Tab" && selectedTitle && titleDialog) {
-                keepFocusIn(titleDialog, event)
-            }
-        }
-        window.addEventListener("keydown", closeOnEscape)
-        return () => window.removeEventListener("keydown", closeOnEscape)
-    })
-
     // Jump from the Library filter to a full source search for the same term: switch to
     // Discover, seed the query, and run it so the results popover opens. Lets the Library
     // filter double as "find something new" when a title isn't in the list yet.
@@ -2659,56 +1362,13 @@
         const q = term.trim()
         if (!q) return
         nav.section = "Discover"
-        browseQuery = q
-        doSearch()
+        discoverRequest = { search: q }
     }
-
-    // Debounced type-to-search: fires ~450ms after the user stops typing, once the
-    // query is at least 3 characters. Enter/submit (doSearch called directly) always
-    // fires immediately regardless of this timer or the minimum length. Emptying the
-    // field closes the popover straight away rather than leaving stale results behind.
-    function scheduleAutoSearch() {
-        if (searchDebounceHandle) clearTimeout(searchDebounceHandle)
-        // The user is typing their own query - drop any suggestion fallback chain so we don't
-        // hijack their search by retrying a suggestion's alternate titles.
-        suggestionSearchQueue = []
-        if (browseQuery.trim().length === 0) {
-            clearSearch()
-            return
-        }
-        searchDebounceHandle = setTimeout(() => {
-            searchDebounceHandle = null
-            if (browseQuery.trim().length >= SEARCH_MIN_LENGTH) doSearch()
-        }, SEARCH_DEBOUNCE_MS)
-    }
-
-    // Generation guard (mirrors refreshGeneration): two chapter-list loads can be in flight
-    // at once (the user opens result Y while X's slow load is pending). Without this, X's late
-    // response would land into mangaChapters while selectedManga still shows Y - the header and
-    // the chapter list would disagree, and "Read" would open the wrong series' chapter.
-    let openResultSeq = 0
-    // A source with a chapters API can list chapters; other sources open the manga page directly.
-    async function openResult(result: SearchResult) {
-        if (result.sourceId !== "mangadex") {
-            openExternal(result.url)
-            return
-        }
-        const seq = ++openResultSeq
-        selectedManga = { title: result.title }
-        chaptersLoading = true
-        mangaChapters = []
-        try {
-            const chapters = await sendRuntimeMessage<typeof mangaChapters>({
-                type: "manga:chapters",
-                mangaId: result.sourceMangaId
-            })
-            if (seq !== openResultSeq) return // a newer openResult superseded this one
-            mangaChapters = chapters
-        } catch {
-            if (seq === openResultSeq) mangaChapters = []
-        } finally {
-            if (seq === openResultSeq) chaptersLoading = false
-        }
+    // Send the user to the global search prefilled with a suggestion's title so they can
+    // add it from whichever mirror carries it.
+    function findSuggestion(title: string, searchTitles?: string[]) {
+        nav.section = "Discover"
+        discoverRequest = { find: title, ...(searchTitles ? { searchTitles } : {}) }
     }
 
     async function readChapter(chapterUrl: string) {
@@ -2716,464 +1376,9 @@
         openExternal(chapterUrl)
     }
 
-    let addingResultKey = $state<string | null>(null)
-    let searchAddMessage = $state("")
-    // The "Added to your library." (and error) notice clears itself after 10s so it doesn't
-    // sit on screen indefinitely. Re-arms on each new message; cleared if the message is reset.
-    $effect(() => {
-        if (!searchAddMessage) return
-        const t = setTimeout(() => (searchAddMessage = ""), 10000)
-        return () => clearTimeout(t)
-    })
-
-    function resultKey(result: SearchResult): string {
-        return `${result.sourceId}:${result.sourceMangaId}`
-    }
-
-    function resultInLibrary(result: SearchResult): boolean {
-        const id = `${result.sourceId}:manga:${result.sourceMangaId}`
-        return library.some(m => m.id === id)
-    }
-
-    // Primary click on a search result adds the series in an unread state instead of
-    // leaving the app. library:add takes the result's own series-level fields and works
-    // for EVERY source (unlike the old page:capture path, which needed a capturable
-    // chapter URL a search result never carries, so most sources fell back to
-    // "open on site"). Dedupe is handled up front by the stable library id and again in
-    // the handler, which reports added:false for a title already present.
-    // `displayTitle` is the name the user picked the title under (a Discover page), kept over the source's
-    // own name, which can be a romanization nobody searches for.
-    async function addResult(result: SearchResult, displayTitle?: string) {
-        const title = displayTitle?.trim() || result.title
-        if (resultInLibrary(result)) {
-            searchAddMessage = `${title} is already in your library.`
-            return
-        }
-        addingResultKey = resultKey(result)
-        searchAddMessage = ""
-        try {
-            const granted = await browser.permissions.request({ origins: sourceOrigins() })
-            if (!granted) {
-                searchAddMessage = "Site access was not granted."
-                return
-            }
-            const added = await sendRuntimeMessage<{ added: boolean; mangaId: string }>({
-                type: "library:add",
-                sourceId: result.sourceId,
-                sourceMangaId: result.sourceMangaId,
-                mangaUrl: result.url,
-                title,
-                ...(result.coverUrl ? { coverUrl: result.coverUrl } : {})
-            })
-            if (added.added) {
-                searchAddMessage = "Added to your library."
-                await load()
-            } else {
-                searchAddMessage = `${title} is already in your library.`
-            }
-        } catch (cause) {
-            searchAddMessage = cause instanceof Error ? cause.message : "This title could not be added."
-        } finally {
-            addingResultKey = null
-        }
-    }
-
-    // Ctrl/Cmd-click keeps the old behavior (open on the source site / API chapter
-    // list) so that route isn't lost now that a plain click adds to the library.
-    function activateResult(event: MouseEvent, result: SearchResult, displayTitle?: string) {
-        if (event.ctrlKey || event.metaKey) {
-            void openResult(result)
-            return
-        }
-        void addResult(result, displayTitle)
-    }
-
-    // Middle-click opens on the source site without adding.
-    function auxActivateResult(event: MouseEvent, result: SearchResult) {
-        if (event.button === 1) {
-            event.preventDefault()
-            void openResult(result)
-        }
-    }
-
-    const allCategories = $derived(
-        [...new Set(library.flatMap(m => m.categories ?? []))].sort((a, b) => a.localeCompare(b))
-    )
-
-    // Genres come from the source (backfilled per-title), unlike tags which are user-created.
-    const allGenres = $derived([...new Set(library.flatMap(m => m.genres ?? []))].sort((a, b) => a.localeCompare(b)))
-
-    // Tag organisation: counts per tag, plus rename/delete across the whole library.
-    const tagCounts = $derived.by(() => {
-        const counts = new Map<string, number>()
-        for (const m of library) for (const tag of m.categories ?? []) counts.set(tag, (counts.get(tag) ?? 0) + 1)
-        return [...counts.entries()].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))
-    })
-    let tagBusy = $state(false)
-    async function renameTag(oldTag: string, rawNew: string) {
-        const newTag = rawNew.trim()
-        if (!newTag || newTag === oldTag) return
-        tagBusy = true
-        try {
-            for (const m of library.filter(x => (x.categories ?? []).includes(oldTag))) {
-                await commitCategories(
-                    m,
-                    (m.categories ?? []).map(t => (t === oldTag ? newTag : t))
-                )
-            }
-            // A tag currently used as the active filter no longer matches anything once
-            // renamed away - follow the rename so the view doesn't silently go empty.
-            if (categoryFilter === oldTag) categoryFilter = newTag
-        } finally {
-            tagBusy = false
-        }
-    }
-    async function deleteTag(tag: string) {
-        tagBusy = true
-        try {
-            for (const m of library.filter(x => (x.categories ?? []).includes(tag))) await removeTag(m, tag)
-            // Same reasoning as renameTag - a deleted tag can't stay the active filter,
-            // or the library view is stuck on "no titles match" with no way to clear it
-            // (the category dropdown itself disappears once no tags remain).
-            if (categoryFilter === tag) categoryFilter = ""
-        } finally {
-            tagBusy = false
-        }
-    }
     function filterByTag(tag: string) {
-        categoryFilter = tag
+        libraryPage.categoryFilter = tag
         nav.section = "Library"
-    }
-
-    // The status-chip predicate for a given filter value, independent of the active chip and of
-    // the search/tag/advanced filters.
-    function matchesStatus(m: LibraryManga, f: string): boolean {
-        return f === "all" || statusMatches(f, statusFacts(m, { autoPauseDays, now: Date.now() }))
-    }
-
-    function matchesFilter(m: LibraryManga): boolean {
-        if (sourceFilter && m.sourceId !== sourceFilter) return false
-        if (ratingFilter > 0 && (m.rating ?? 0) < ratingFilter) return false
-        if (updatedSinceFilter > 0 && m.updatedAt < Date.now() - updatedSinceFilter * 86_400_000) return false
-        return matchesStatus(m, libraryFilter)
-    }
-
-    const advancedFilterCount = $derived(
-        (sourceFilter ? 1 : 0) + (ratingFilter > 0 ? 1 : 0) + (updatedSinceFilter > 0 ? 1 : 0)
-    )
-
-    function clearAdvancedFilters() {
-        sourceFilter = ""
-        ratingFilter = 0
-        updatedSinceFilter = 0
-        categoryFilter = ""
-        genreFilter = ""
-    }
-
-    const visibleLibrary = $derived.by(() => {
-        const q = query.trim().toLowerCase()
-        const filtered = library.filter(
-            m =>
-                m.normalizedTitle.includes(q) &&
-                (!categoryFilter || (m.categories ?? []).includes(categoryFilter)) &&
-                (!genreFilter || (m.genres ?? []).includes(genreFilter)) &&
-                matchesFilter(m)
-        )
-        const sorted = [...filtered]
-        switch (librarySort) {
-            case "updates-first":
-                // Titles with a new/unread chapter first, then by freshest update - the default,
-                // so what needs reading floats to the top.
-                sorted.sort(
-                    (a, b) =>
-                        Number(hasNewerChapters(b)) - Number(hasNewerChapters(a)) ||
-                        (b.latestChapterAt ?? b.updatedAt) - (a.latestChapterAt ?? a.updatedAt)
-                )
-                break
-            case "recent-read":
-                sorted.sort((a, b) => (b.lastReadAt ?? 0) - (a.lastReadAt ?? 0) || b.updatedAt - a.updatedAt)
-                break
-            case "recent-added":
-                sorted.sort((a, b) => b.addedAt - a.addedAt)
-                break
-            case "title":
-                sorted.sort((a, b) => a.title.localeCompare(b.title))
-                break
-            case "latest-chapter":
-                sorted.sort((a, b) => (b.latestChapterNumber ?? 0) - (a.latestChapterNumber ?? 0))
-                break
-            case "recently-updated":
-                // Freshest new chapter first; fall back to updatedAt for titles not yet
-                // re-checked since this field was added.
-                sorted.sort((a, b) => (b.latestChapterAt ?? b.updatedAt) - (a.latestChapterAt ?? a.updatedAt))
-                break
-        }
-        return sorted
-    })
-
-    // "Find better sources" scope: an explicit Select-mode selection when there is one,
-    // otherwise the currently visible (filtered) library minus manually-tracked titles.
-    const relinkScopeIds = $derived(
-        selectedIds.size > 0 ? [...selectedIds] : visibleLibrary.filter(m => !m.manualTracking).map(m => m.id)
-    )
-
-    // Library view: grid (covers) or list (rows), with a user-set page size so
-    // large libraries don't render everything at once.
-    let libraryView = $state<"grid" | "list">("grid")
-    // Collapsible "Tools" menu in the library toolbar (Manage tags / covers / Find sources / etc).
-    let toolsOpen = $state(false)
-    const missingCoverCount = $derived(
-        library.filter(m => !isSeedData(m) && ((!coverSrcs[m.id] && !m.coverUrl) || failedCovers.has(m.id))).length
-    )
-    let libraryFilter = $state<LibraryStatus>("updates")
-    // People open the library to read what is new. With nothing new, opening on an empty list would look
-    // like a lost library, so the first load falls back. After that the filter is left alone.
-    let libraryFilterSettled = false
-    $effect(() => {
-        if (libraryFilterSettled || library.length === 0) return
-        libraryFilterSettled = true
-        if (libraryFilter === "updates" && (statusCounts["updates"] ?? 0) === 0) libraryFilter = "ongoing"
-    })
-    // Per-chip counts shown next to each status. Counted over the library narrowed by the
-    // search + tag/genre + advanced filters (but NOT the active status chip), so each number is
-    // "how many you'd see if you clicked this chip".
-    const statusCountBase = $derived.by(() => {
-        const q = query.trim().toLowerCase()
-        const now = Date.now()
-        return library.filter(
-            m =>
-                m.normalizedTitle.includes(q) &&
-                (!categoryFilter || (m.categories ?? []).includes(categoryFilter)) &&
-                (!genreFilter || (m.genres ?? []).includes(genreFilter)) &&
-                (!sourceFilter || m.sourceId === sourceFilter) &&
-                (ratingFilter === 0 || (m.rating ?? 0) >= ratingFilter) &&
-                (updatedSinceFilter === 0 || m.updatedAt >= now - updatedSinceFilter * 86_400_000)
-        )
-    })
-    const statusCounts = $derived.by(() => {
-        const opts = { autoPauseDays, now: Date.now() }
-        return countStatuses(statusCountBase, m => statusFacts(m, opts))
-    })
-
-    // Library toolbar: one calm bar, four status tabs plus More, one Filter sheet, one tools menu.
-    let moreStatusOpen = $state(false)
-    let filterSheetEl = $state<HTMLElement>()
-    let filterButtonEl = $state<HTMLButtonElement>()
-    let toolsButtonEl = $state<HTMLButtonElement>()
-    let moreButtonEl = $state<HTMLButtonElement>()
-    let showAddUrl = $state(false)
-    let showAllGenres = $state(false)
-    const GENRES_SHOWN = 12
-    const libraryFilterCount = $derived(advancedFilterCount + (categoryFilter ? 1 : 0) + (genreFilter ? 1 : 0))
-    const libraryTokens = $derived(
-        filterTokens({
-            tag: categoryFilter,
-            genre: genreFilter,
-            source: sourceFilter,
-            sourceLabel: sourceFilter ? sourceName(sourceFilter) : "",
-            rating: ratingFilter,
-            updatedDays: updatedSinceFilter
-        })
-    )
-    function clearFilterToken(key: FilterTokenKey) {
-        if (key === "tag") categoryFilter = ""
-        else if (key === "genre") genreFilter = ""
-        else if (key === "source") sourceFilter = ""
-        else if (key === "rating") ratingFilter = 0
-        else updatedSinceFilter = 0
-    }
-    // Counts inside the Filter sheet: how many titles each option would show, given every other active
-    // filter and the current status. Only read while the sheet is open.
-    const facetBase = $derived.by(() => {
-        const q = query.trim().toLowerCase()
-        return library.filter(m => m.normalizedTitle.includes(q) && matchesStatus(m, libraryFilter))
-    })
-    function facetCount(skip: FilterTokenKey, test: (m: LibraryManga) => boolean): number {
-        const now = Date.now()
-        let n = 0
-        for (const m of facetBase) {
-            if (skip !== "tag" && categoryFilter && !(m.categories ?? []).includes(categoryFilter)) continue
-            if (skip !== "genre" && genreFilter && !(m.genres ?? []).includes(genreFilter)) continue
-            if (skip !== "source" && sourceFilter && m.sourceId !== sourceFilter) continue
-            if (skip !== "rating" && ratingFilter > 0 && (m.rating ?? 0) < ratingFilter) continue
-            if (skip !== "updated" && updatedSinceFilter > 0 && m.updatedAt < now - updatedSinceFilter * 86_400_000)
-                continue
-            if (test(m)) n++
-        }
-        return n
-    }
-    const tagFacetCounts = $derived(
-        Object.fromEntries(allCategories.map(t => [t, facetCount("tag", m => (m.categories ?? []).includes(t))]))
-    )
-    const genreFacetCounts = $derived(
-        Object.fromEntries(allGenres.map(g => [g, facetCount("genre", m => (m.genres ?? []).includes(g))]))
-    )
-    const sourceFacetCounts = $derived(
-        Object.fromEntries(librarySources.map(s => [s, facetCount("source", m => m.sourceId === s)]))
-    )
-    const shownGenres = $derived(
-        showAllGenres || allGenres.length <= GENRES_SHOWN
-            ? allGenres
-            : [
-                  ...allGenres.slice(0, GENRES_SHOWN),
-                  ...(genreFilter && allGenres.indexOf(genreFilter) >= GENRES_SHOWN ? [genreFilter] : [])
-              ]
-    )
-    const moreStatusActive = $derived(MORE_STATUSES.includes(libraryFilter))
-
-    function closeFilterSheet(returnFocus = true) {
-        showFiltersPanel = false
-        if (returnFocus) void tick().then(() => filterButtonEl?.focus())
-    }
-    function closeToolsMenu(returnFocus = true) {
-        toolsOpen = false
-        if (returnFocus) void tick().then(() => toolsButtonEl?.focus())
-    }
-    function closeMoreMenu(returnFocus = true) {
-        moreStatusOpen = false
-        if (returnFocus) void tick().then(() => moreButtonEl?.focus())
-    }
-    function focusFirstItem(node: HTMLElement) {
-        void tick().then(() =>
-            (
-                node.querySelector<HTMLElement>('[aria-checked="true"]') ??
-                node.querySelector<HTMLElement>(
-                    '[role="menuitem"]:not(:disabled), [role="menuitemradio"]:not(:disabled), button:not(:disabled)'
-                )
-            )?.focus()
-        )
-    }
-    function menuKeydown(e: KeyboardEvent, close: (returnFocus?: boolean) => void) {
-        if (e.key === "Escape") {
-            e.preventDefault()
-            e.stopPropagation()
-            close()
-        } else if (e.key === "Tab") {
-            close(false)
-        } else if (moveMenuFocus(e.currentTarget as HTMLElement, e.key)) {
-            e.preventDefault()
-        }
-    }
-    function sheetKeydown(e: KeyboardEvent) {
-        if (e.key === "Escape") {
-            e.preventDefault()
-            e.stopPropagation()
-            closeFilterSheet()
-        } else if (e.key === "Tab" && filterSheetEl && sheetIsModal) {
-            keepFocusIn(filterSheetEl, e)
-        }
-    }
-    // On a wide window the sheet is a popover under the bar, not a modal: moving focus out of it closes it.
-    const sheetIsModal = $derived(windowWidth <= 680)
-    function sheetFocusOut(e: FocusEvent) {
-        if (sheetIsModal) return
-        const next = e.relatedTarget instanceof Element ? e.relatedTarget : null
-        if (next && !next.closest(".lib-sheet, .lib-filter-btn, .palette-overlay")) closeFilterSheet(false)
-    }
-    function tabKeydown(e: KeyboardEvent, index: number) {
-        const next = nextTabIndex(index, TAB_STATUSES.length, e.key)
-        if (next === null) return
-        e.preventDefault()
-        const status = TAB_STATUSES[next]
-        if (!status) return
-        libraryFilter = status
-        const list = (e.currentTarget as HTMLElement).closest('[role="tablist"]')
-        void tick().then(() => list?.querySelectorAll<HTMLElement>('[role="tab"]')[next]?.focus())
-    }
-    function startSelecting() {
-        selectMode = true
-        toolsOpen = false
-    }
-    // A click anywhere outside an open Library menu or the sheet closes it.
-    $effect(() => {
-        if (!toolsOpen && !moreStatusOpen && !showFiltersPanel) return
-        const close = (event: Event) => {
-            const t = event.target instanceof Element ? event.target : null
-            if (toolsOpen && !t?.closest(".lib-tools")) toolsOpen = false
-            if (moreStatusOpen && !t?.closest(".lib-more")) moreStatusOpen = false
-            if (showFiltersPanel && !t?.closest(".lib-sheet, .lib-filter-btn, .palette-overlay"))
-                showFiltersPanel = false
-        }
-        document.addEventListener("pointerdown", close)
-        return () => document.removeEventListener("pointerdown", close)
-    })
-    $effect(() => {
-        if (nav.section !== "Library") {
-            untrack(() => {
-                toolsOpen = false
-                moreStatusOpen = false
-                showFiltersPanel = false
-            })
-        }
-    })
-    const SHOW_ALL_PER_PAGE = Number.MAX_SAFE_INTEGER
-    let libraryPageSize = $state(50)
-    let libraryLimit = $state(50)
-    const pagedLibrary = $derived(visibleLibrary.slice(0, libraryLimit))
-    const allVisibleSelected = $derived(pagedLibrary.length > 0 && pagedLibrary.every(m => selectedIds.has(m.id)))
-    $effect(() => {
-        // Reset paging whenever the FILTERED VIEW changes. Deliberately depends only on
-        // the filter/search/sort inputs - not selectedIds - so selecting a title doesn't
-        // collapse a "Load more" back to the first page.
-        void query
-        void categoryFilter
-        void genreFilter
-        void librarySort
-        void libraryFilter
-        void sourceFilter
-        void ratingFilter
-        void updatedSinceFilter
-        libraryLimit = libraryPageSize
-    })
-
-    $effect(() => {
-        // Drop any selected id the current page no longer renders. Without this, selecting
-        // under one filter and then changing it left off-screen ids armed, and Remove
-        // deleted titles that were nowhere on screen. Disarm the remove confirm ONLY when
-        // this actually changed the selection - the view-derived reads here recompute a
-        // fresh array on any unrelated background refresh (a capture/update elsewhere), so
-        // disarming unconditionally would silently cancel an active confirm mid-window.
-        // pruneSelectionToVisible returns a subset, so a size match means an exact match.
-        if (selectedIds.size > 0) {
-            const pruned = pruneSelectionToVisible(
-                selectedIds,
-                pagedLibrary.map(m => m.id)
-            )
-            if (pruned.size !== selectedIds.size) {
-                selectedIds = pruned
-                disarmBulkRemove()
-            }
-        }
-    })
-
-    // Per-row chapter navigation (resolved on demand from the source).
-    let rowBusy = $state<string | null>(null)
-    let rowMessage = $state<{ id: string; text: string } | null>(null)
-
-    async function openAdjacent(manga: LibraryManga, which: "next" | "prev") {
-        rowBusy = manga.id
-        rowMessage = null
-        try {
-            const adj = await sendRuntimeMessage<{
-                current: number | null
-                next: { url: string; title: string; number: number } | null
-                prev: { url: string; title: string; number: number } | null
-            }>({ type: "chapter:adjacent", mangaId: manga.id })
-            const target = which === "next" ? adj.next : adj.prev
-            if (!target) {
-                rowMessage = {
-                    id: manga.id,
-                    text: which === "next" ? "No next chapter found." : "No previous chapter."
-                }
-                return
-            }
-            // Both paths now open on the source itself; the in-app reader is retired.
-            openExternal(target.url)
-        } catch {
-            rowMessage = { id: manga.id, text: "Could not resolve chapters." }
-        } finally {
-            rowBusy = null
-        }
     }
 
     async function markCaughtUp(manga: LibraryManga) {
@@ -3190,29 +1395,8 @@
             lastReadChapterNumber: latest,
             ...(manga.latestChapterId ? { lastReadChapterId: manga.latestChapterId } : {})
         })
-        library = library.map(m => (m.id === manga.id ? caughtUp(m) : m))
+        libraryStore.rows = libraryStore.rows.map(m => (m.id === manga.id ? caughtUp(m) : m))
         if (detailManga?.id === manga.id) detailManga = caughtUp(detailManga)
-    }
-
-    const isBehindLatest = (manga: LibraryManga) =>
-        manga.latestChapterNumber !== undefined &&
-        Number.isFinite(manga.latestChapterNumber) &&
-        (manga.lastReadChapterNumber === undefined || manga.lastReadChapterNumber < manga.latestChapterNumber)
-
-    const unreadPool = $derived(
-        library.filter(m => {
-            const status = effectiveReadingStatus(m, { autoPauseDays, now: Date.now() })
-            return status !== "completed" && status !== "on-hold" && status !== "dropped"
-        })
-    )
-    function surpriseMe() {
-        const pool = unreadPool.length > 0 ? unreadPool : library
-        if (pool.length === 0) return
-        const pick = pool[Math.floor(Math.random() * pool.length)]
-        // Surprise Me is a navigation action, not a card click - it should always
-        // open the pick, even if select mode happens to be active.
-        if (selectMode) clearSelection()
-        if (pick) read(pick)
     }
 
     // Command palette (Ctrl/Cmd-K): jump to a tab or a library title.
@@ -3228,7 +1412,7 @@
             .filter(s => !q || s.toLowerCase().includes(q))
             .map(s => ({ kind: "tab", label: s, section: s }))
         if (!q) return tabs
-        const titles: PaletteItem[] = library
+        const titles: PaletteItem[] = libraryStore.rows
             .filter(m => m.title.toLowerCase().includes(q))
             .slice(0, 8)
             .map(m => ({ kind: "manga", label: m.title, manga: m }))
@@ -3239,7 +1423,7 @@
         else {
             // The palette is a navigation shortcut - jumping to a title should always
             // open it, even if select mode happens to be active in the library view.
-            if (selectMode) clearSelection()
+            if (libraryPage.selectMode) libraryPage.clearSelection()
             read(item.manga)
         }
         paletteOpen = false
@@ -3257,34 +1441,6 @@
     }
     function autofocus(node: HTMLInputElement) {
         node.focus()
-    }
-
-    // Per-manga freeform notes (saved from the detail overlay). $state, not a
-    // writable $derived: a writable derived resets on ANY detailManga
-    // reassignment, including a same-id reassignment from a live-triggered
-    // refresh(), which would clobber in-progress typing. Reset only via the
-    // previous-id-guard effect below, mirroring the genresForId pattern.
-    let noteDraft = $state("")
-    let noteDraftForId = $state<string | null>(null)
-    $effect(() => {
-        const id = detailManga?.id ?? null
-        if (id === noteDraftForId) return
-        noteDraftForId = id
-        noteDraft = detailManga?.notes ?? ""
-    })
-    function applyNote<T extends { id: string; notes?: string }>(item: T, id: string, note: string): T {
-        if (item.id !== id) return item
-        const copy = { ...item }
-        if (note) copy.notes = note
-        else delete copy.notes
-        return copy
-    }
-
-    async function saveNote(manga: LibraryManga) {
-        const note = noteDraft.trim()
-        await sendRuntimeMessage({ type: "library:note", mangaId: manga.id, note })
-        library = library.map(m => applyNote(m, manga.id, note))
-        if (detailManga && detailManga.id === manga.id) detailManga = applyNote(detailManga, manga.id, note)
     }
 
     type CommunityProfile = {
@@ -3397,7 +1553,7 @@
         consentRequested = false
         await toggleCommunity(true)
         if (!communityProfile?.enabled) return
-        showSugToast(
+        suggestionsStore.showToast(
             communityProfile.username
                 ? `Community features are on. Your username is ${communityProfile.username}.`
                 : "Community features are on."
@@ -3424,359 +1580,6 @@
         }
     }
 
-    // Suggestions tab. Content-based (AniList co-recommendations + local genre/author
-    // overlap) computed in the background handler; community "readers also read" picks
-    // arrive folded into the same list with a `community` marker. Empty/unreachable
-    // AniList degrades to an empty state, never an error.
-    let suggestions = $state<Suggestion[]>([])
-    // Cold-start editor picks: shown only when the library is empty and there are no
-    // recommendations yet. Clicking one runs a full source search so it can be added.
-    const EDITOR_PICKS = [
-        "One Piece",
-        "Chainsaw Man",
-        "Jujutsu Kaisen",
-        "Solo Leveling",
-        "Berserk",
-        "Vinland Saga",
-        "Frieren",
-        "One Punch Man",
-        "Vagabond",
-        "Oshi no Ko"
-    ]
-    // anilistId of the suggestion whose "More" menu is open (null = none).
-    let sugMenuFor = $state<number | null>(null)
-    // anilist ids the user quick-added this session; filtered out of every suggestions fetch
-    // so a stale cache can't re-surface a title they've already logged.
-    const quickAddedIds = new Set<number>()
-    // Transient confirmation after a quick-add (mark-read / plan-to-read). An optional
-    // action (label + handler) renders as a button in the toast, used for "Undo" after
-    // hiding a suggestion.
-    let sugToast = $state("")
-    let sugToastAction = $state<{ label: string; run: () => void } | null>(null)
-    let sugToastTimer: ReturnType<typeof setTimeout> | undefined
-    function showSugToast(msg: string, action: { label: string; run: () => void } | null = null) {
-        sugToast = msg
-        sugToastAction = action
-        clearTimeout(sugToastTimer)
-        sugToastTimer = setTimeout(
-            () => {
-                sugToast = ""
-                sugToastAction = null
-            },
-            action ? 6000 : 2800
-        )
-    }
-    let suggestionsRequestedForVisit = $state(false)
-    let suggestionsLoading = $state(false)
-    let suggestionsFailed = $state(false)
-    // "Continue the series": sequels of read titles the user doesn't own. Loaded once per
-    // Discover visit alongside the main suggestions; filtered of anything just quick-added.
-    let nextInSeries = $state<Suggestion[]>([])
-    const visibleNextInSeries = $derived(nextInSeries.filter(s => !quickAddedIds.has(s.anilistId)))
-    // "Trending in the community": most-read titles across all opted-in users (public
-    // aggregate). Owned titles are filtered out so it stays a discovery rail.
-    let trending = $state<{ title: string; sourceId: string; count: number }[]>([])
-    const visibleTrending = $derived.by(() => {
-        const owned = new Set(library.map(m => normalizeTitle(m.title)))
-        return uniqueBy(trending, t => t.title)
-            .filter(t => !owned.has(normalizeTitle(t.title)))
-            .slice(0, 15)
-    })
-    const communitySuggestions = $derived(suggestions.filter(s => s.community))
-    // Suggestions-tab filters. Genre keys are lowercased; a suggestion must carry ALL
-    // selected genres (AND narrowing). Community-only keeps just the "readers also read"
-    // picks. Sort re-orders the already score-ranked list.
-    let sugQuery = $state("")
-    let sugGenres = $state<string[]>([])
-    let sugCommunityOnly = $state(false)
-    let sugSort = $state<"score" | "frequency" | "title">("score")
-    const sugFiltersActive = $derived(sugQuery.trim() !== "" || sugGenres.length > 0 || sugCommunityOnly)
-    // Distinct genres present across the current suggestions, most-common first, keeping the
-    // first-seen casing for display. Drives the filter chip row.
-    const suggestionGenreOptions = $derived.by(() => {
-        const counts = new Map<string, { name: string; count: number }>()
-        for (const s of suggestions) {
-            const seen = new Set<string>()
-            for (const g of s.genres ?? []) {
-                const key = g.toLocaleLowerCase("en")
-                if (seen.has(key)) continue
-                seen.add(key)
-                const e = counts.get(key)
-                if (e) e.count += 1
-                else counts.set(key, { name: g, count: 1 })
-            }
-        }
-        return [...counts.values()].sort((a, b) => b.count - a.count || a.name.localeCompare(b.name))
-    })
-    const filteredSuggestions = $derived.by(() => {
-        const q = sugQuery.trim().toLocaleLowerCase("en")
-        const need = sugGenres
-        const out = suggestions.filter(s => {
-            if (sugCommunityOnly && !s.community) return false
-            if (q && !s.title.toLocaleLowerCase("en").includes(q)) return false
-            if (need.length > 0) {
-                const have = new Set((s.genres ?? []).map(g => g.toLocaleLowerCase("en")))
-                for (const g of need) if (!have.has(g)) return false
-            }
-            return true
-        })
-        // `suggestions` arrives already score-sorted; only re-sort for the other modes.
-        if (sugSort === "frequency")
-            out.sort((a, b) => b.frequency - a.frequency || b.score - a.score || a.title.localeCompare(b.title))
-        else if (sugSort === "title") out.sort((a, b) => a.title.localeCompare(b.title))
-        return out
-    })
-    function toggleSugGenre(key: string) {
-        sugGenres = sugGenres.includes(key) ? sugGenres.filter(g => g !== key) : [...sugGenres, key]
-        suggestionsShown = SUGGESTIONS_PAGE
-    }
-    function clearSugFilters() {
-        sugQuery = ""
-        sugGenres = []
-        sugCommunityOnly = false
-        suggestionsShown = SUGGESTIONS_PAGE
-    }
-    // The cached handler hands back up to ~60 items at once; rendering every card (and
-    // firing every cover fetch) up front makes the tab feel slow. Grow a visible slice
-    // instead, one page at a time as the user scrolls to the end.
-    const SUGGESTIONS_PAGE = 12
-    let suggestionsShown = $state(SUGGESTIONS_PAGE)
-    let suggestionsSentinel = $state<HTMLElement>()
-    async function loadSuggestions(force: boolean) {
-        suggestionsLoading = true
-        suggestionsFailed = false
-        suggestionsShown = SUGGESTIONS_PAGE
-        try {
-            const fetched = await sendRuntimeMessage<Suggestion[]>({
-                type: "suggestions:get",
-                ...(force ? { force: true } : {})
-            })
-            // Keep just-added titles out even if the (stale-while-revalidate) cache still
-            // carries them - the user logged them as read/planning, so they must not reappear.
-            suggestions = uniqueBy(fetched, s => s.anilistId).filter(s => !quickAddedIds.has(s.anilistId))
-            suggestionsFailed = false
-        } catch {
-            // A failed refresh (AniList unreachable / rate-limited) must NOT blank the page -
-            // keep whatever we already have. The empty-state error only shows on a genuine
-            // cold start (no suggestions at all). A manual Refresh gets a toast so the user
-            // knows it didn't take.
-            suggestionsFailed = true
-            if (force && suggestions.length > 0) showSugToast("Couldn't refresh right now - showing your last picks")
-        } finally {
-            suggestionsLoading = false
-        }
-    }
-    async function loadNextInSeries() {
-        try {
-            nextInSeries = uniqueBy(
-                await sendRuntimeMessage<Suggestion[]>({ type: "suggestions:continue" }),
-                s => s.anilistId
-            )
-        } catch {
-            // A failed load just means no rail this visit - never blocks the rest of Discover.
-        }
-    }
-    // weeb.ltd's public rails (trending, this season, staff and community picks) lead Discover; the personal
-    // picks follow below them.
-    let weebDiscover = $state<WeebDiscover | null>(null)
-    let weebDiscoverLoading = $state(false)
-    const discoverColdStart = $derived(libraryLoaded && isColdStartLibrary(library.length))
-    const weebRails = $derived(weebDiscover ? withoutOwned(weebDiscover.rails, ownedIndex) : [])
-    async function loadWeebDiscover() {
-        weebDiscoverLoading = true
-        try {
-            weebDiscover = await sendRuntimeMessage<WeebDiscover>({ type: "discover:weeb" })
-        } catch {
-            // weeb.ltd unreachable: Discover simply shows no weeb.ltd rails this visit.
-        } finally {
-            weebDiscoverLoading = false
-        }
-    }
-    // A rail item opens the same title page a search result does: where to read, official offers (asked for
-    // only now), and Track on the user's own sites.
-    function openDiscoverItem(item: WeebDiscoverItem, opener: string) {
-        void sendRuntimeMessage({ type: "analytics:record", event: "discover_rail_open" }).catch(() => {})
-        browseQuery = item.title
-        otherNames = []
-        otherNamesFor = item.title
-        showAllSiteResults = false
-        openTitle(discoverItemAsTitle(item), opener)
-        titleFromRail = true
-    }
-    // Adds the title on show with no site yet, as Plan to read (the same quick-add Discover suggestions use).
-    // It then leaves the rails, and the user's sites can be searched for it from its library entry.
-    let addingTitle = $state(false)
-    async function addTitleToLibrary(title: CatalogTitle) {
-        const request = planToReadRequest(title)
-        if (!request || addingTitle) return
-        addingTitle = true
-        try {
-            const res = await sendRuntimeMessage<{ added: boolean }>(request)
-            const { anilistId } = request
-            if (anilistId !== undefined) {
-                quickAddedIds.add(anilistId)
-                suggestions = suggestions.filter(s => s.anilistId !== anilistId)
-            }
-            showSugToast(
-                res.added ? `Added “${title.title}” to plan-to-read` : `“${title.title}” is already in your library`
-            )
-            const generation = ++refreshGeneration
-            const nextLibrary = await sendRuntimeMessage<LibraryManga[]>({ type: "library:list" })
-            if (generation === refreshGeneration) library = nextLibrary
-        } catch (cause) {
-            showSugToast(`Add failed: ${cause instanceof Error ? cause.message : String(cause)}`)
-        } finally {
-            addingTitle = false
-            // The focused Add button is gone or disabled now; keep focus in the title view.
-            void tick().then(() => {
-                if (titleDialog && !titleDialog.contains(document.activeElement)) titleHeading?.focus()
-            })
-        }
-    }
-    // The browser's own default search engine, in a new tab. The permission request is the first call so
-    // the browser still sees the click.
-    function searchTheWeb(title: { title: string; mediaType: CatalogMediaType | null }) {
-        const granted = browser.permissions.request(WEB_SEARCH_PERMISSION).catch(() => false)
-        webSearchMessage = ""
-        void granted.then(async ok => {
-            if (!ok) {
-                webSearchMessage = "Web search needs the browser's search permission, which was not given."
-                return
-            }
-            const api = (browser as unknown as { search?: Parameters<typeof runWebSearch>[0] }).search
-            const done = await runWebSearch(api, webSearchText(title), import.meta.env.BROWSER)
-            if (!done) webSearchMessage = "Couldn't open a web search in this browser."
-        })
-    }
-    onMount(() => {
-        void browser.runtime
-            .getPlatformInfo()
-            .then(info => (webSearchShown = webSearchAvailable(info.os)))
-            .catch(() => {})
-    })
-    async function loadTrending() {
-        try {
-            trending = await sendRuntimeMessage<{ title: string; sourceId: string; count: number }[]>({
-                type: "community:trending"
-            })
-        } catch {
-            // Community offline / not configured - just no trending rail this visit.
-        }
-    }
-    $effect(() => {
-        // One load attempt per visit to the tab: the flag guards against re-firing while
-        // we stay on the tab, and resets when we leave, so a failed first load retries on
-        // the next visit (and a success revalidates cheaply via the cached handler).
-        if (nav.section === "Discover") {
-            if (!suggestionsRequestedForVisit) {
-                suggestionsRequestedForVisit = true
-                void loadSuggestions(false)
-                void loadNextInSeries()
-                void loadTrending()
-                void loadWeebDiscover()
-            }
-        } else {
-            suggestionsRequestedForVisit = false
-            // Leaving Discover clears any "More like X" focus so returning shows the full
-            // page, not a stale focused view from a "Find similar" click.
-            discoverFocus = null
-        }
-    })
-    // "Next in your series" lives in the Library header: load it once per Library visit.
-    let seriesRequestedForVisit = $state(false)
-    let seriesPopOpen = $state(false)
-    $effect(() => {
-        if (nav.section === "Library") {
-            if (!seriesRequestedForVisit) {
-                seriesRequestedForVisit = true
-                void loadNextInSeries()
-            }
-        } else {
-            seriesRequestedForVisit = false
-            seriesPopOpen = false
-        }
-    })
-    $effect(() => {
-        // Reveal the next page when the end-of-list sentinel scrolls into view. The effect
-        // re-runs whenever the sentinel is (re)mounted; once every item is shown the
-        // sentinel is removed from the DOM and this cleanup tears the observer down.
-        const el = suggestionsSentinel
-        if (!el) return
-        const observer = new IntersectionObserver(entries => {
-            if (entries.some(e => e.isIntersecting) && suggestionsShown < restSuggestionsCount) {
-                suggestionsShown = Math.min(suggestionsShown + SUGGESTIONS_PAGE, restSuggestionsCount)
-            }
-        })
-        observer.observe(el)
-        return () => observer.disconnect()
-    })
-    // Send the user to the global search prefilled with a suggestion's title so they can
-    // add it from whichever mirror carries it.
-    // Remaining fallback titles for the active suggestion search. A suggestion's AniList title
-    // (often romaji for a Korean/Chinese series) frequently doesn't match how scanlation sites
-    // index it, so we try english/romaji/synonyms in turn until a search returns results.
-    let suggestionSearchQueue: string[] = []
-    function findSuggestion(title: string, searchTitles?: string[]) {
-        const list = (searchTitles && searchTitles.length > 0 ? searchTitles : [title])
-            .map(t => t.trim())
-            .filter(Boolean)
-        const uniq = [...new Set(list)]
-        nav.section = "Discover"
-        suggestionSearchQueue = uniq.slice(1)
-        browseQuery = uniq[0] ?? title
-        doSearch()
-    }
-    // Quick-add a suggestion to the library as already-read/completed or plan-to-read, without
-    // needing a source. Removes it from the on-screen list (now owned) and refreshes the
-    // suggestions so the recommendation engine reweights against the updated taste profile.
-    async function quickAddSuggestion(s: Suggestion, mode: "read" | "planning") {
-        sugMenuFor = null
-        try {
-            const res = await sendRuntimeMessage<{ added: boolean }>({
-                type: "library:quick-add",
-                anilistId: s.anilistId,
-                title: s.title,
-                ...(s.coverUrl ? { coverUrl: s.coverUrl } : {}),
-                // s.genres is a Svelte $state proxy array; spread to a plain array so
-                // runtime.sendMessage can structured-clone it ("Proxy could not be cloned").
-                ...(s.genres ? { genres: [...s.genres] } : {}),
-                mode
-            })
-            const label = mode === "read" ? "already read" : "plan-to-read"
-            showSugToast(res.added ? `Added “${s.title}” to ${label}` : `“${s.title}” is already in your library`)
-            quickAddedIds.add(s.anilistId)
-            suggestions = suggestions.filter(x => x.anilistId !== s.anilistId)
-            void loadSuggestions(true)
-        } catch (cause) {
-            showSugToast(`Add failed: ${cause instanceof Error ? cause.message : String(cause)}`)
-        }
-    }
-    // "Not interested": hide a suggestion so the engine never surfaces it again. Remove it
-    // from the on-screen list immediately and offer an Undo - a mis-click shouldn't cost the
-    // pick permanently. Undo re-shows it on the next refresh.
-    async function hideSuggestion(s: Suggestion) {
-        sugMenuFor = null
-        suggestions = suggestions.filter(x => x.anilistId !== s.anilistId)
-        try {
-            await sendRuntimeMessage<{ hidden: number }>({ type: "suggestions:hide", anilistId: s.anilistId })
-            showSugToast(`Hidden “${s.title}”`, {
-                label: "Undo",
-                run: () => {
-                    void sendRuntimeMessage({ type: "suggestions:unhide", anilistId: s.anilistId })
-                        .then(() => loadSuggestions(false))
-                        .catch(() => {})
-                }
-            })
-        } catch (cause) {
-            showSugToast(`Couldn't hide: ${cause instanceof Error ? cause.message : String(cause)}`)
-        }
-    }
-    // Flip the "mix it up" ordering and re-render from the (cheap, cached) handler so the
-    // change is visible immediately without a fresh AniList fetch.
-    async function toggleDiversify() {
-        await updateSetting({ discoverDiversify: !(settings?.discoverDiversify ?? true) })
-        void loadSuggestions(false)
-    }
     function suggestionWhy(s: Suggestion): string {
         if (s.reasons.length > 0) return `Recommended because you read ${s.reasons.slice(0, 2).join(", ")}`
         if (s.genres && s.genres.length > 0) return `Matches genres you read: ${s.genres.slice(0, 2).join(", ")}`
@@ -3787,7 +1590,7 @@
     // is kept for display, and up to three owning titles are collected as examples.
     const genreBreakdown = $derived.by(() => {
         const counts = new Map<string, { name: string; count: number; titles: string[] }>()
-        for (const m of library) {
+        for (const m of libraryStore.rows) {
             const seen = new Set<string>()
             for (const genre of m.genres ?? []) {
                 const key = genre.toLocaleLowerCase("en")
@@ -3804,75 +1607,9 @@
         }
         return [...counts.values()].sort((a, b) => b.count - a.count || a.name.localeCompare(b.name))
     })
-    // The user's strongest genres, used to highlight matched-genre chips on the podium.
-    const topGenreKeys = $derived(new Set(genreBreakdown.slice(0, 10).map(g => g.name.toLocaleLowerCase("en"))))
-    function matchedGenres(s: Suggestion): string[] {
-        if (!s.genres) return []
-        return s.genres.filter(g => topGenreKeys.has(g.toLocaleLowerCase("en"))).slice(0, 3)
-    }
-    // Suggestions past the top-3 podium feed the paginated grid; keep its lazy-load slice
-    // counting against this so the podium picks are never duplicated below. Based on the
-    // filtered list so paging respects the active filters.
-    const restSuggestionsCount = $derived(Math.max(0, filteredSuggestions.length - 3))
-
-    // --- Discover rails (all derived from the already-fetched `suggestions`, no new network) ---
-    // "Because you read X": group suggestions by the owned titles that led to them (a
-    // Suggestion carries the owned titles in `reasons`). One rail per owned title with
-    // enough picks, strongest first.
-    const becauseYouReadRails = $derived.by(() => {
-        const byTitle = new Map<string, Suggestion[]>()
-        for (const s of suggestions) {
-            for (const reason of new Set(s.reasons)) {
-                const arr = byTitle.get(reason) ?? []
-                if (arr.length < 24) arr.push(s)
-                byTitle.set(reason, arr)
-            }
-        }
-        return [...byTitle.entries()]
-            .filter(([, items]) => items.length >= 3)
-            .sort((a, b) => b[1].length - a[1].length)
-            .slice(0, 6)
-            .map(([title, items]) => ({ title, items: items.slice(0, 15) }))
-    })
-    // "More <genre>": one rail per the user's strongest genres, filled from suggestions
-    // carrying that genre. Skipped when a genre has too few picks to be worth a row.
-    const byGenreRails = $derived.by(() => {
-        const rails: { genre: string; items: Suggestion[] }[] = []
-        for (const g of genreBreakdown) {
-            const key = g.name.toLocaleLowerCase("en")
-            const items = suggestions.filter(s => (s.genres ?? []).some(x => x.toLocaleLowerCase("en") === key))
-            if (items.length >= 4) rails.push({ genre: g.name, items: items.slice(0, 15) })
-            if (rails.length >= 5) break
-        }
-        return rails
-    })
-    // "Hidden gems": highly rated on AniList but not widely read. Filter to well-scored picks
-    // that carry a popularity figure, then surface the LEAST popular of them - a great title
-    // most people haven't found. Needs a few to be worth a rail of its own.
-    const hiddenGems = $derived.by(() => {
-        const scored = suggestions.filter(s => (s.averageScore ?? 0) >= 75 && typeof s.popularity === "number")
-        if (scored.length < 4) return []
-        return [...scored]
-            .sort(
-                (a, b) =>
-                    (a.popularity as number) - (b.popularity as number) || (b.averageScore ?? 0) - (a.averageScore ?? 0)
-            )
-            .slice(0, 15)
-    })
-    // Focus mode: "Find similar" on a library title opens Discover scoped to that title's
-    // picks (the suggestions whose `reasons` cite it). Null = the full Discover page.
-    let discoverFocus = $state<string | null>(null)
-    const focusedSuggestions = $derived(
-        discoverFocus ? suggestions.filter(s => s.reasons.includes(discoverFocus as string)) : []
-    )
     function discoverSimilarTo(title: string) {
-        discoverFocus = title
         nav.section = "Discover"
-        suggestionsShown = SUGGESTIONS_PAGE
-        if (!suggestionsRequestedForVisit && suggestions.length === 0) void loadSuggestions(false)
-    }
-    function clearDiscoverFocus() {
-        discoverFocus = null
+        discoverRequest = { similar: title }
     }
     async function reloadCommunityProfile() {
         communityProfile = await sendRuntimeMessage<CommunityProfile>({ type: "community:status" }).catch(
@@ -3911,30 +1648,7 @@
         }
     }
 
-    // Search results grouped by source, with display name + homepage from the registry.
     const sourceMeta = $derived(new Map(sources.list.map(s => [s.id, s])))
-    const searchBySource = $derived.by(() => {
-        const groups = new Map<string, SearchResult[]>()
-        for (const r of searchResults) {
-            const arr = groups.get(r.sourceId) ?? []
-            arr.push(r)
-            groups.set(r.sourceId, arr)
-        }
-        return [...groups.entries()].sort((a, b) => b[1].length - a[1].length)
-    })
-    // Cross-mirror "works" view: pure grouping by AniList id when present, else by a
-    // normalized title key. No network - safe with every server off.
-    const searchWorks = $derived(groupSearchResultsIntoWorks(searchResults))
-
-    // Labels a verified official site, never by name. Uses the baked allowlist - fine for labeling, and
-    // avoids pulling the background's merged list into the app.
-    function isOfficialUrl(url: string): boolean {
-        try {
-            return isVerifiedOfficialHost(new URL(url).hostname, OFFICIAL_SITES_DEFAULT)
-        } catch {
-            return false
-        }
-    }
 
     const relinkBySource = $derived(new Map(Object.entries(updateStatus?.needsRelink ?? {})))
     const relinkTotal = $derived([...relinkBySource.values()].reduce((sum, n) => sum + n, 0))
@@ -4253,30 +1967,6 @@
             </div>
         {/if}
 
-        <!-- StoryHoard does not search reading sites. This hands the name to the browser instead: its own search
-             engine where it has a search API, and a copy to paste into its search bar where it has none
-             (Firefox for Android). -->
-        {#snippet webSearchRow(item: { title: string; mediaType: CatalogMediaType | null })}
-            {@const text = webSearchText(item)}
-            {#if text}
-                <div class="where-web">
-                    {#if webSearchShown}
-                        <button type="button" class="btn-sm btn-quiet" onclick={() => searchTheWeb(item)}
-                            >Search the web ↗</button>
-                        <span class="where-web-hint">Your browser's own search engine, for “{text}”</span>
-                    {:else}
-                        <button
-                            type="button"
-                            class="btn-sm btn-quiet"
-                            onclick={() => void copyText(text, v => (webSearchCopied = v))}
-                            >{webSearchCopied ? "Copied ✓" : "Copy name"}</button>
-                        <span class="where-web-hint"
-                            >Paste “{text}” into your browser's search bar to find it on your sites.</span>
-                    {/if}
-                </div>
-                {#if webSearchMessage}<p class="where-empty">{webSearchMessage}</p>{/if}
-            {/if}
-        {/snippet}
         {#snippet sugActions(s: Suggestion)}
             <div class="sug-actions">
                 <button
@@ -4287,26 +1977,30 @@
                     type="button"
                     class="btn-sm sug-more-btn"
                     aria-haspopup="menu"
-                    aria-expanded={sugMenuFor === s.anilistId}
-                    onclick={() => (sugMenuFor = sugMenuFor === s.anilistId ? null : s.anilistId)}>More ▾</button>
-                {#if sugMenuFor === s.anilistId}
+                    aria-expanded={suggestionsStore.menuFor === s.anilistId}
+                    onclick={() =>
+                        (suggestionsStore.menuFor = suggestionsStore.menuFor === s.anilistId ? null : s.anilistId)}
+                    >More ▾</button>
+                {#if suggestionsStore.menuFor === s.anilistId}
                     <div class="sug-menu" role="menu">
                         <button
                             type="button"
                             role="menuitem"
                             onclick={() => {
-                                sugMenuFor = null
+                                suggestionsStore.menuFor = null
                                 findSuggestion(s.title, s.searchTitles)
                             }}>Find on a source</button>
-                        <button type="button" role="menuitem" onclick={() => void quickAddSuggestion(s, "read")}
+                        <button type="button" role="menuitem" onclick={() => void suggestionsStore.quickAdd(s, "read")}
                             >Mark as already read</button>
-                        <button type="button" role="menuitem" onclick={() => void quickAddSuggestion(s, "planning")}
-                            >Add to plan-to-read</button>
+                        <button
+                            type="button"
+                            role="menuitem"
+                            onclick={() => void suggestionsStore.quickAdd(s, "planning")}>Add to plan-to-read</button>
                         <button
                             type="button"
                             role="menuitem"
                             class="sug-menu-danger"
-                            onclick={() => void hideSuggestion(s)}>Not interested</button>
+                            onclick={() => void suggestionsStore.hide(s)}>Not interested</button>
                     </div>
                 {/if}
             </div>
@@ -4334,1764 +2028,72 @@
             </article>
         {/snippet}
         {#if nav.section === "Discover"}
-            {#if !hasPermission && !onboardingDismissed}
-                <div class="onboarding">
-                    <h2>Welcome to StoryHoard</h2>
-                    <p class="muted">
-                        Track and read manga from many sources - everything stays local in your browser.
-                    </p>
-                    <ol class="onboarding-steps">
-                        <li>Grant access to the manga sites you use.</li>
-                        <li>Open a chapter and click “Read in StoryHoard”, or paste a chapter URL below.</li>
-                        <li>Search across every source, or set up Gist sync under Data.</li>
-                    </ol>
-                    <div class="onboarding-actions">
-                        <button type="button" onclick={() => void onboardGrant()}>Grant source access</button>
-                        <button type="button" class="btn-outline" onclick={() => void dismissOnboarding()}>
-                            Maybe later
-                        </button>
-                    </div>
-                </div>
-            {/if}
-
-            <form
-                class="search-bar global-search home-search"
-                onsubmit={e => {
-                    e.preventDefault()
-                    doSearch()
-                }}>
-                <input
-                    bind:value={browseQuery}
-                    oninput={scheduleAutoSearch}
-                    placeholder="Search every source for a title…"
-                    aria-label="Search all sources" />
-                <button type="submit" disabled={searchLoading || !browseQuery.trim()}>
-                    {searchLoading ? "Searching…" : "Search"}
-                </button>
-            </form>
-            {#if searchActive}
-                <!-- Results live in a popover over the page, not inline, so a long result list
-                     no longer shoves the Discover shelves down. Clicking the dim backdrop or the
-                     close button (or emptying the field) returns to the normal Discover page. -->
-                <div class="search-overlay">
-                    <button type="button" class="search-backdrop" aria-label="Close search" onclick={clearSearch}
-                    ></button>
-                    <div class="search-popover" aria-label="Search results">
-                        <button type="button" class="search-close" aria-label="Close search" onclick={clearSearch}
-                            >×</button>
-                        {#if selectedManga}
-                            <div class="chapters-panel">
-                                <button
-                                    type="button"
-                                    class="btn-back"
-                                    onclick={() => {
-                                        selectedManga = null
-                                        mangaChapters = []
-                                    }}>← Back to search</button>
-                                <h2 class="chapters-title">{selectedManga.title}</h2>
-                                {#if chaptersLoading}
-                                    <p class="muted">Loading chapters...</p>
-                                {:else if mangaChapters.length === 0}
-                                    <p class="muted">No English chapters found.</p>
-                                {:else}
-                                    <p class="muted chapters-count">
-                                        {mangaChapters.length} chapter{mangaChapters.length === 1 ? "" : "s"}
-                                        {#if selectedMangaLibraryEntry?.lastReadChapterNumber !== undefined}
-                                            · last read ch {selectedMangaLibraryEntry.lastReadChapterNumber}
-                                        {/if}
-                                    </p>
-                                    <div class="chapter-list">
-                                        {#each mangaChapters as ch}
-                                            {@const isLastRead =
-                                                !!selectedMangaLibraryEntry &&
-                                                selectedMangaLibraryEntry.lastReadChapterId === ch.id}
-                                            <div class="chapter-row" class:chapter-row-current={isLastRead}>
-                                                <p class="chapter-title">
-                                                    {ch.title}
-                                                    {#if isLastRead}<span class="chapter-lastread-badge">Last read</span
-                                                        >{/if}
-                                                </p>
-                                                <button type="button" onclick={() => void readChapter(ch.url)}
-                                                    >Read</button>
-                                            </div>
-                                        {/each}
-                                    </div>
-                                {/if}
-                            </div>
-                        {:else if selectedTitle}
-                            {@const title = selectedTitle}
-                            {@const owned = selectedTitleLibraryEntry}
-                            <div
-                                class="title-detail"
-                                role="dialog"
-                                aria-modal="true"
-                                aria-labelledby="title-view-name"
-                                bind:this={titleDialog}>
-                                <button type="button" class="search-back" bind:this={titleBack} onclick={backToTitles}
-                                    >{titleFromRail ? "← Discover" : "← All titles"}</button>
-                                <div class="title-hero">
-                                    <div class="title-cover title-hero-cover">
-                                        {#if title.cover && !brokenCovers.has(title.cover)}
-                                            <img
-                                                crossorigin={coverMode(title.cover)}
-                                                src={proxiedCoverUrl(title.cover)}
-                                                alt=""
-                                                onerror={() => markCoverBroken(title.cover)} />
-                                        {:else}
-                                            <span>{title.title.charAt(0)}</span>
-                                        {/if}
-                                    </div>
-                                    <div class="title-hero-info">
-                                        <h2
-                                            class="title-hero-name"
-                                            id="title-view-name"
-                                            tabindex="-1"
-                                            bind:this={titleHeading}>
-                                            {title.title}
-                                        </h2>
-                                        {#if title.altTitles.length > 0}
-                                            <p class="title-hero-alt">{title.altTitles.slice(0, 3).join(" · ")}</p>
-                                        {/if}
-                                        <div class="title-add">
-                                            {#if owned}
-                                                <button type="button" class="btn-sm btn-quiet" disabled
-                                                    >✓ In your library</button>
-                                            {:else}
-                                                <button
-                                                    type="button"
-                                                    class="btn-sm"
-                                                    disabled={addingTitle}
-                                                    onclick={() => void addTitleToLibrary(title)}
-                                                    >{addingTitle ? "Adding…" : "Add to library"}</button>
-                                                <span class="title-add-hint">as Plan to read, no site needed</span>
-                                            {/if}
-                                        </div>
-                                        <div class="title-chips">
-                                            {#each titleFacts(title) as fact (fact)}<span class="title-chip"
-                                                    >{fact}</span
-                                                >{/each}
-                                            {#each title.genres.slice(0, 5) as genre (genre)}<span
-                                                    class="title-chip title-chip-soft">{genre}</span
-                                                >{/each}
-                                        </div>
-                                    </div>
-                                </div>
-
-                                <h3 class="where-heading">Where to read</h3>
-                                {#if selectedTitleOffer}
-                                    {@const offer = selectedTitleOffer}
-                                    <div class="where-row where-official">
-                                        <span class="where-badge">Official</span>
-                                        <span class="where-site"
-                                            >{offer.name}{offer.format ? ` · ${offer.format}` : ""}</span>
-                                        <button type="button" class="btn-sm" onclick={() => openExternal(offer.outUrl)}
-                                            >Open ↗</button>
-                                    </div>
-                                {/if}
-                                {#if owned}
-                                    <div class="where-row where-owned">
-                                        <span class="where-badge where-badge-library">Library</span>
-                                        <span class="where-site">
-                                            {owned.lastReadChapterNumber !== undefined
-                                                ? `You're on chapter ${owned.lastReadChapterNumber}`
-                                                : owned.readingStatus === "planning"
-                                                  ? "In your library, plan to read"
-                                                  : "In your library, not started"}
-                                        </span>
-                                        {#if !hasNoSite(owned)}<button
-                                                type="button"
-                                                class="btn-sm"
-                                                onclick={() => {
-                                                    clearSearch()
-                                                    read(owned)
-                                                }}>Continue</button
-                                            >{/if}
-                                    </div>
-                                {/if}
-
-                                <p class="where-label">
-                                    On your sites
-                                    {#if searchLoading}<span class="where-progress"
-                                            >checking {searchSettled}/{searchTotal}…</span
-                                        >{/if}
-                                    {#if !searchLoading && selectedTitleSiteResults.length > 0}
-                                        <button
-                                            type="button"
-                                            class="btn-sm btn-outline where-compare"
-                                            disabled={comparingSites}
-                                            title="Read each site's chapter list to see which one is furthest along"
-                                            onclick={() => void compareSiteChapters()}>
-                                            {comparingSites ? "Comparing…" : "Compare chapters"}
-                                        </button>
-                                    {/if}
-                                </p>
-                                {#each selectedTitleSiteResults as result (resultKey(result))}
-                                    {@const inLibrary = resultInLibrary(result)}
-                                    <div class="where-row">
-                                        {#if isOfficialUrl(result.url)}<span class="where-badge">Official</span>{/if}
-                                        <span class="where-site">{sourceName(result.sourceId)}</span>
-                                        <span class="where-latest"
-                                            >{siteChaptersText(
-                                                siteChapters[resultKey(result)],
-                                                result.latestChapter
-                                            )}</span>
-                                        <button
-                                            type="button"
-                                            class="btn-sm"
-                                            disabled={inLibrary || addingResultKey === resultKey(result)}
-                                            title={inLibrary
-                                                ? "Already in your library"
-                                                : "Track it (Ctrl-click or middle-click to open on site)"}
-                                            onclick={e => activateResult(e, result, title.title)}
-                                            onauxclick={e => auxActivateResult(e, result)}>
-                                            {#if inLibrary}✓ Tracking{:else if addingResultKey === resultKey(result)}Adding…{:else}Track{/if}
-                                        </button>
-                                        <button
-                                            type="button"
-                                            class="btn-sm btn-quiet"
-                                            aria-label="Read {title.title} on {sourceName(result.sourceId)}"
-                                            onclick={() => void openResult(result)}>Read ↗</button>
-                                    </div>
-                                {:else}
-                                    {#if !searchLoading}
-                                        <p class="where-empty">Not found on your sites under this name.</p>
-                                    {/if}
-                                {/each}
-
-                                {#if readingHosts.length > 0}
-                                    <p class="where-label">Search a site yourself</p>
-                                    <div class="title-chips" data-site-search-chips>
-                                        {#each allSiteChips ? readingHosts : readingHosts.slice(0, SITE_CHIPS_SHOWN) as host (host)}
-                                            <button
-                                                type="button"
-                                                class="title-chip title-chip-link"
-                                                onclick={() => openExternal(siteSearchUrl(host, title.title))}
-                                                >{host} ↗</button>
-                                        {/each}
-                                        {#if readingHosts.length > SITE_CHIPS_SHOWN}
-                                            <button
-                                                type="button"
-                                                class="title-chip"
-                                                aria-expanded={allSiteChips}
-                                                onclick={() => (allSiteChips = !allSiteChips)}
-                                                >{allSiteChips
-                                                    ? "Show fewer"
-                                                    : `+${readingHosts.length - SITE_CHIPS_SHOWN} more`}</button>
-                                        {/if}
-                                    </div>
-                                {/if}
-                                {@render webSearchRow(title)}
-                                {#if searchAddMessage}<p class="notice">{searchAddMessage}</p>{/if}
-                            </div>
-                        {:else if !showAllSiteResults}
-                            <div class="title-results">
-                                <p class="search-heading">Titles matching “{browseQuery.trim()}”</p>
-                                {#if catalogLoading && catalogResults.length === 0}
-                                    <div class="title-grid" aria-busy="true">
-                                        {#each Array.from({ length: 8 }, (_, i) => i) as i (i)}
-                                            <div class="title-card title-card-skeleton">
-                                                <div class="title-cover"></div>
-                                                <span class="skeleton-line"></span>
-                                                <span class="skeleton-line skeleton-line-short"></span>
-                                            </div>
-                                        {/each}
-                                    </div>
-                                {:else if catalogResults.length > 0}
-                                    <div class="title-grid">
-                                        {#each catalogResults as title (catalogKey(title))}
-                                            {@const owned = ownedEntry(title, ownedIndex)}
-                                            {@const opener = `title:${catalogKey(title)}`}
-                                            <button
-                                                type="button"
-                                                class="title-card"
-                                                data-opener={opener}
-                                                onclick={() => openTitle(title, opener)}>
-                                                <div class="title-cover">
-                                                    {#if title.cover && !brokenCovers.has(title.cover)}
-                                                        <img
-                                                            crossorigin={coverMode(title.cover)}
-                                                            src={proxiedCoverUrl(title.cover)}
-                                                            alt=""
-                                                            loading="lazy"
-                                                            onerror={() => markCoverBroken(title.cover)} />
-                                                    {:else}
-                                                        <span>{title.title.charAt(0)}</span>
-                                                    {/if}
-                                                    {#if owned}<span class="title-card-badge">In library</span>{/if}
-                                                </div>
-                                                <span class="title-card-name">{title.title}</span>
-                                                <span class="title-card-meta">{titleFacts(title).join(" · ")}</span>
-                                            </button>
-                                        {/each}
-                                    </div>
-                                {:else if catalogUnavailable}
-                                    <p class="where-empty">
-                                        Title search is unavailable right now. Try again in a moment, or see what your
-                                        sites have below.
-                                        <button
-                                            type="button"
-                                            class="link-btn"
-                                            onclick={() => void runCatalogSearch(browseQuery.trim())}>Try again</button>
-                                    </p>
-                                {:else if !catalogLoading}
-                                    <p class="where-empty">No titles found for “{browseQuery.trim()}”.</p>
-                                    {@render webSearchRow({ title: browseQuery.trim(), mediaType: null })}
-                                {/if}
-                                <button
-                                    type="button"
-                                    class="search-all-sites"
-                                    onclick={() => (showAllSiteResults = true)}>
-                                    Not here? See every result from your sites
-                                    <span class="search-all-count"
-                                        >{searchLoading ? `${searchResults.length}…` : searchResults.length}</span>
-                                </button>
-                            </div>
-                        {:else}
-                            <button type="button" class="search-back" onclick={() => (showAllSiteResults = false)}
-                                >← Titles</button>
-                            {#if otherNames.length > 0}
-                                <p class="search-other-names">
-                                    <span class="muted">Also known as:</span>
-                                    {#each otherNames as name (name)}
-                                        <button type="button" class="link-btn" onclick={() => searchOtherName(name)}
-                                            >{name}</button>
-                                    {/each}
-                                </p>
-                            {/if}
-                            {#if searchLoading && searchResults.length === 0}
-                                <p class="muted">
-                                    Searching…{searchTotal > 0 ? ` (${searchSettled}/${searchTotal} sources)` : ""}
-                                </p>
-                            {/if}
-                            {#if searchResults.length > 0}
-                                {#if searchLoading}
-                                    <p class="muted search-progress">
-                                        Searching… {searchSettled}/{searchTotal} sources - {searchResults.length} result{searchResults.length ===
-                                        1
-                                            ? ""
-                                            : "s"} so far
-                                    </p>
-                                {/if}
-                                <div style="display:flex;align-items:center;gap:8px;margin:4px 0 12px">
-                                    <label class="toggle">
-                                        <input
-                                            type="checkbox"
-                                            bind:checked={groupDuplicates}
-                                            aria-label="Group duplicate results across sources" />
-                                        <span class="track"></span>
-                                    </label>
-                                    <span class="muted">Group duplicates across sources</span>
-                                </div>
-                                {#if searchAddMessage}<p class="notice">{searchAddMessage}</p>{/if}
-                                {#if groupDuplicates}
-                                    <div class="search-results">
-                                        {#each searchWorks as work (work.key)}
-                                            {@const bestOfficial = isOfficialUrl(work.best.url)}
-                                            {@const bestInLibrary = resultInLibrary(work.best)}
-                                            <div class="search-result">
-                                                <div class="result-cover">
-                                                    {#if work.coverUrl}<img
-                                                            src={proxiedCoverUrl(work.coverUrl)}
-                                                            alt={work.title} />{:else}<span>{work.title[0]}</span>{/if}
-                                                </div>
-                                                <div class="result-info">
-                                                    <p class="result-title">{work.title}</p>
-                                                    <p class="muted">
-                                                        {#if bestOfficial}Read on the official site{:else if work.best.latestChapter}latest
-                                                            ch {work.best.latestChapter}{:else}Best available version{/if}
-                                                    </p>
-                                                    <div style="display:flex;gap:6px;margin-top:4px;align-items:center">
-                                                        <button
-                                                            type="button"
-                                                            class="btn-sm"
-                                                            disabled={bestInLibrary ||
-                                                                addingResultKey === resultKey(work.best)}
-                                                            title={bestInLibrary
-                                                                ? "Already in your library"
-                                                                : "Add the best version (Ctrl-click or middle-click to open on site)"}
-                                                            onclick={e => activateResult(e, work.best)}
-                                                            onauxclick={e => auxActivateResult(e, work.best)}>
-                                                            {bestInLibrary ? "✓ In library" : "Add"}
-                                                        </button>
-                                                        <button
-                                                            type="button"
-                                                            class="btn-sm"
-                                                            title="Open on site"
-                                                            aria-label="Open {work.title} on site"
-                                                            onclick={() => void openResult(work.best)}>Read ↗</button>
-                                                    </div>
-                                                    {#if work.members.length > 1}
-                                                        <details style="margin-top:6px">
-                                                            <summary class="muted" style="cursor:pointer"
-                                                                >Other versions ({work.members.length})</summary>
-                                                            <div
-                                                                style="display:flex;flex-wrap:wrap;gap:6px;margin-top:4px">
-                                                                {#each work.members as member, i (member.sourceId + ":" + member.sourceMangaId)}
-                                                                    {@const inLibrary = resultInLibrary(member)}
-                                                                    {@const official = isOfficialUrl(member.url)}
-                                                                    <span
-                                                                        style="display:inline-flex;align-items:center;gap:2px">
-                                                                        <button
-                                                                            type="button"
-                                                                            class="btn-sm"
-                                                                            disabled={inLibrary ||
-                                                                                addingResultKey === resultKey(member)}
-                                                                            title={inLibrary
-                                                                                ? "Already in your library"
-                                                                                : "Add this version (Ctrl-click or middle-click to open on site)"}
-                                                                            onclick={e => activateResult(e, member)}
-                                                                            onauxclick={e =>
-                                                                                auxActivateResult(e, member)}>
-                                                                            {inLibrary ? "✓ " : ""}{official
-                                                                                ? "Official"
-                                                                                : "Version " + (i + 1)}
-                                                                        </button>
-                                                                        <button
-                                                                            type="button"
-                                                                            class="btn-sm"
-                                                                            title="Open on site"
-                                                                            aria-label="Open this version on site"
-                                                                            onclick={() => void openResult(member)}
-                                                                            >↗</button>
-                                                                    </span>
-                                                                {/each}
-                                                            </div>
-                                                        </details>
-                                                    {/if}
-                                                </div>
-                                            </div>
-                                        {/each}
-                                    </div>
-                                {:else}
-                                    {#each searchBySource as [sourceId, results]}
-                                        {@const expanded =
-                                            expandedSourceGroups.has(sourceId) ||
-                                            (expandedSourceGroups.size === 0 && sourceId === autoExpandSourceId)}
-                                        <div class="source-group">
-                                            <button
-                                                type="button"
-                                                class="source-group-head"
-                                                aria-expanded={expanded}
-                                                onclick={() => toggleSourceGroup(sourceId)}>
-                                                <span class="source-name">{sourceName(sourceId)}</span>
-                                                <span class="muted"
-                                                    >{results.length} result{results.length === 1 ? "" : "s"}</span>
-                                                <span class="source-caret">{expanded ? "▾" : "▸"}</span>
-                                            </button>
-                                            {#if expanded}
-                                                <div class="search-results">
-                                                    {#each results as result}
-                                                        {@const inLibrary = resultInLibrary(result)}
-                                                        <div class="search-result">
-                                                            <div class="result-cover">
-                                                                {#if result.coverUrl}<img
-                                                                        src={proxiedCoverUrl(result.coverUrl)}
-                                                                        alt={result.title} />{:else}<span
-                                                                        >{result.title[0]}</span
-                                                                    >{/if}
-                                                            </div>
-                                                            <div class="result-info">
-                                                                <p class="result-title">{result.title}</p>
-                                                                <p class="muted">
-                                                                    {#if result.latestChapter}latest ch {result.latestChapter}{:else}-{/if}
-                                                                </p>
-                                                            </div>
-                                                            <div
-                                                                style="display:flex;gap:6px;align-items:center;flex-shrink:0">
-                                                                <button
-                                                                    type="button"
-                                                                    disabled={inLibrary ||
-                                                                        addingResultKey === resultKey(result)}
-                                                                    title={inLibrary
-                                                                        ? "Already in your library"
-                                                                        : "Add to library (Ctrl-click or middle-click to open on site)"}
-                                                                    onclick={e => activateResult(e, result)}
-                                                                    onauxclick={e => auxActivateResult(e, result)}>
-                                                                    {#if inLibrary}✓ In library{:else if addingResultKey === resultKey(result)}Adding…{:else}Add{/if}
-                                                                </button>
-                                                                <button
-                                                                    type="button"
-                                                                    title={result.sourceId === "mangadex"
-                                                                        ? "Browse chapters"
-                                                                        : "Open on source site"}
-                                                                    aria-label={result.sourceId === "mangadex"
-                                                                        ? "Browse chapters"
-                                                                        : "Open on source site"}
-                                                                    onclick={() => void openResult(result)}>
-                                                                    {result.sourceId === "mangadex" ? "Chapters" : "↗"}
-                                                                </button>
-                                                            </div>
-                                                        </div>
-                                                    {/each}
-                                                </div>
-                                            {/if}
-                                        </div>
-                                    {/each}
-                                {/if}
-                            {:else if browseQuery.trim() && !searchLoading}
-                                <p class="muted">No results across any source.</p>
-                            {/if}
-                        {/if}
-                    </div>
-                </div>
-            {/if}
-            {#if !searchActive}
-                {#snippet rail(heading: string, items: Suggestion[])}
-                    <section class="disc-rail">
-                        <h2 class="disc-rail-head">{heading}</h2>
-                        <div class="disc-rail-track">
-                            {#each uniqueBy(items, s => s.anilistId) as s (s.anilistId)}
-                                {@render sugCard(s)}
-                            {/each}
-                        </div>
-                    </section>
-                {/snippet}
-                {#snippet weebRail(r: WeebDiscoverRail, main: boolean)}
-                    {@const ranked = main && r.rail === "trending"}
-                    <section class="weeb-rail" class:weeb-rail-main={main} aria-label={r.label}>
-                        <header class="weeb-rail-head">
-                            <h2>{r.label}</h2>
-                            {#if r.note}<p class="weeb-rail-note">{r.note}</p>{/if}
-                        </header>
-                        <div class="weeb-rail-track">
-                            {#each r.items as item, i (`${item.anilistId ?? ""}:${item.workId ?? ""}`)}
-                                {@const opener = `rail:${r.rail}:${item.anilistId ?? ""}:${item.workId ?? ""}`}
-                                <button
-                                    type="button"
-                                    class="weeb-card"
-                                    class:weeb-card-ranked={ranked}
-                                    data-opener={opener}
-                                    onclick={() => openDiscoverItem(item, opener)}>
-                                    {#if ranked}<span class="weeb-rank" aria-hidden="true">{i + 1}</span>{/if}
-                                    <span class="weeb-cover">
-                                        {#if item.cover && !brokenCovers.has(item.cover)}<img
-                                                crossorigin={coverMode(item.cover)}
-                                                src={proxiedCoverUrl(item.cover)}
-                                                alt=""
-                                                loading="lazy"
-                                                decoding="async"
-                                                onerror={() => markCoverBroken(item.cover)} />{:else}<span
-                                                class="cover-initial"
-                                                style="--ph-hue:{coverHue(item.title)}">{item.title.charAt(0)}</span
-                                            >{/if}
-                                    </span>
-                                    <span class="weeb-card-title">{item.title}</span>
-                                    {#if item.metric}<span class="weeb-card-metric">{item.metric}</span>{/if}
-                                </button>
-                            {/each}
-                        </div>
-                    </section>
-                {/snippet}
-                {#if !discoverFocus && libraryLoaded}
-                    {#if weebRails.length > 0}
-                        <div class="weeb-discover weeb-discover-main">
-                            <div class="weeb-intro">
-                                <p class="weeb-kicker">From weeb.ltd</p>
-                                <h2>What readers are picking up</h2>
-                                {#if discoverColdStart}
-                                    <p class="muted">
-                                        Open any title to add it to your library or see where to read or buy it. Once
-                                        your library has a few titles, Discover picks for you.
-                                    </p>
-                                {:else}
-                                    <p class="muted">Open any title to add it or see where to read or buy it.</p>
-                                {/if}
-                            </div>
-                            {#each weebRails as r (r.rail)}
-                                {@render weebRail(r, true)}
-                            {/each}
-                        </div>
-                    {:else if weebDiscoverLoading && !weebDiscover}
-                        <div class="weeb-discover weeb-discover-main" aria-busy="true">
-                            <div class="weeb-rail-track">
-                                {#each Array.from({ length: 6 }, (_, i) => i) as i (i)}
-                                    <div class="weeb-card weeb-card-skeleton"><span class="weeb-cover"></span></div>
-                                {/each}
-                            </div>
-                        </div>
-                    {/if}
-                {/if}
-                {#if discoverFocus}
-                    <div class="disc-focus-head">
-                        <button type="button" class="link-btn" onclick={clearDiscoverFocus}>‹ Back to Discover</button>
-                        <h2>More like {discoverFocus}</h2>
-                    </div>
-                    {#if focusedSuggestions.length === 0}
-                        <p class="muted">
-                            No similar picks for {discoverFocus} yet. Read a bit more of it, then hit Refresh.
-                        </p>
-                    {:else}
-                        <div class="poster-grid">
-                            {#each focusedSuggestions as s (s.anilistId)}
-                                {@render sugCard(s)}
-                            {/each}
-                        </div>
-                    {/if}
-                {:else if !libraryLoaded || (suggestionsLoading && suggestions.length === 0)}
-                    <p class="muted">Finding titles you might like…</p>
-                {:else if suggestions.length === 0}
-                    {#if suggestionsFailed && library.length > 0}
-                        <p class="muted">
-                            Couldn't reach AniList for recommendations right now. Try Refresh again later.
-                        </p>
-                    {:else}
-                        <div class="disc-empty">
-                            {#if !account.linked}
-                                <div class="disc-signup">
-                                    <p class="disc-signup-title">Never lose your library</p>
-                                    <p class="muted">
-                                        A free weeb.ltd account syncs your list across devices and keeps an automatic
-                                        cloud backup, so a reinstall or new browser never loses your progress.
-                                    </p>
-                                    <button type="button" onclick={startSignIn}>Create a free account</button>
-                                </div>
-                            {/if}
-                            {#if discoverColdStart && weebRails.length > 0}
-                                <h2>Bring a list you already have</h2>
-                                <p class="muted">
-                                    Recommendations grow from what you read. Import your list, or add a few titles from
-                                    above.
-                                </p>
-                            {:else if !discoverColdStart}
-                                <h2>No picks for you yet</h2>
-                                <p class="muted">
-                                    Discover picks from your titles once they are matched on AniList. That happens in
-                                    the background; connecting your AniList list matches them faster.
-                                </p>
-                            {:else}
-                                <h2>Start your library</h2>
-                                <p class="muted">
-                                    Recommendations grow from what you read. Add one of these editor picks to get going,
-                                    or bring a list you already have.
-                                </p>
-                                <div class="disc-picks">
-                                    {#each EDITOR_PICKS as pick}
-                                        <button type="button" class="disc-pick" onclick={() => searchSourcesFor(pick)}>
-                                            {pick}
-                                        </button>
-                                    {/each}
-                                </div>
-                            {/if}
-                            <div class="disc-empty-actions">
-                                {#if !discoverColdStart}
-                                    <button
-                                        type="button"
-                                        class="btn-sm"
-                                        disabled={suggestionsLoading}
-                                        onclick={() => void loadSuggestions(true)}>
-                                        {suggestionsLoading ? "Refreshing…" : "Refresh"}
-                                    </button>
-                                {/if}
-                                <button type="button" class="btn-sm" onclick={() => (nav.section = "Data")}>
-                                    Import a backup (JSON)
-                                </button>
-                                <button type="button" class="btn-sm" onclick={() => (nav.section = "Data")}>
-                                    Connect an AniList list
-                                </button>
-                                <button type="button" class="btn-sm" onclick={() => (nav.section = "Sources")}>
-                                    Browse sources
-                                </button>
-                            </div>
-                            <p class="muted disc-empty-hint">
-                                Or use the search box above to find any title across every source.
-                            </p>
-                        </div>
-                    {/if}
-                {:else}
-                    <div class="picks-head" data-picks-head>
-                        <div>
-                            <h2 class="picks-heading">Picks for you</h2>
-                            <p class="muted">Based on the genres and authors you read.</p>
-                        </div>
-                        <div class="disc-head-actions">
-                            <button
-                                type="button"
-                                class="btn-sm btn-outline sug-mix-btn"
-                                class:on={settings?.discoverDiversify ?? true}
-                                aria-pressed={settings?.discoverDiversify ?? true}
-                                title="Reorder picks to break up runs of the same genre"
-                                onclick={() => void toggleDiversify()}>Mix it up</button>
-                            <button
-                                type="button"
-                                class="btn-sm btn-outline"
-                                disabled={suggestionsLoading}
-                                onclick={() => void loadSuggestions(true)}>
-                                {suggestionsLoading ? "Refreshing…" : "Refresh"}
-                            </button>
-                        </div>
-                    </div>
-                    <div class="sug-filters">
-                        <input
-                            class="sug-search"
-                            type="search"
-                            placeholder="Filter by title…"
-                            bind:value={sugQuery}
-                            oninput={() => (suggestionsShown = SUGGESTIONS_PAGE)} />
-                        <label class="sug-control">
-                            <span>Sort</span>
-                            <select bind:value={sugSort} onchange={() => (suggestionsShown = SUGGESTIONS_PAGE)}>
-                                <option value="score">Best match</option>
-                                <option value="frequency">Most recommended</option>
-                                <option value="title">Title A-Z</option>
-                            </select>
-                        </label>
-                        <label class="sug-control sug-toggle">
-                            <input
-                                type="checkbox"
-                                bind:checked={sugCommunityOnly}
-                                onchange={() => (suggestionsShown = SUGGESTIONS_PAGE)} />
-                            <span>Community picks</span>
-                        </label>
-                        {#if sugFiltersActive}
-                            <button type="button" class="btn-sm" onclick={clearSugFilters}>
-                                Clear ({filteredSuggestions.length})
-                            </button>
-                        {/if}
-                    </div>
-                    {#if suggestionGenreOptions.length > 0}
-                        <div class="sug-genre-chips">
-                            {#each suggestionGenreOptions as g (g.name)}
-                                {@const key = g.name.toLocaleLowerCase("en")}
-                                <button
-                                    type="button"
-                                    class="genre-chip genre-chip-btn"
-                                    class:genre-chip-on={sugGenres.includes(key)}
-                                    aria-pressed={sugGenres.includes(key)}
-                                    onclick={() => toggleSugGenre(key)}>
-                                    {g.name} <span class="genre-chip-count">{g.count}</span>
-                                </button>
-                            {/each}
-                        </div>
-                    {/if}
-                    {#if filteredSuggestions.length === 0}
-                        <p class="muted">
-                            No suggestions match these filters.
-                            <button type="button" class="link-btn" onclick={clearSugFilters}>Clear filters</button>
-                        </p>
-                    {:else}
-                        <div class="podium">
-                            {#each filteredSuggestions.slice(0, 3) as s, i (s.anilistId)}
-                                {@const matched = matchedGenres(s)}
-                                <article class="podium-item" class:podium-first={i === 0}>
-                                    <div class="poster-wrap">
-                                        <button
-                                            type="button"
-                                            class="poster"
-                                            onclick={() => findSuggestion(s.title, s.searchTitles)}>
-                                            {#if s.coverUrl}<img
-                                                    src={proxiedCoverUrl(s.coverUrl)}
-                                                    alt={s.title}
-                                                    loading="lazy"
-                                                    decoding="async" />{:else}<span
-                                                    class="cover-initial"
-                                                    style="--ph-hue:{coverHue(s.title)}">{s.title[0]}</span
-                                                >{/if}
-                                            <span class="podium-rank podium-rank-{i + 1}"
-                                                >{i === 0 ? "1st" : i === 1 ? "2nd" : "3rd"}</span>
-                                            {#if s.community}
-                                                <div class="poster-badges">
-                                                    <span class="updated-chip">Readers also read</span>
-                                                </div>
-                                            {/if}
-                                        </button>
-                                    </div>
-                                    <p class="poster-title">{s.title}</p>
-                                    {#if s.reasons.length > 0}
-                                        <p class="poster-sub muted">
-                                            Because you read {s.reasons.slice(0, 2).join(", ")}
-                                        </p>
-                                    {:else if matched.length === 0}
-                                        <p class="poster-sub muted">Popular with readers like you</p>
-                                    {/if}
-                                    {#if matched.length > 0}
-                                        <div class="podium-chips">
-                                            {#each matched as g}<span class="genre-chip">{g}</span>{/each}
-                                        </div>
-                                    {/if}
-                                    {@render sugActions(s)}
-                                </article>
-                            {/each}
-                        </div>
-                        {#if restSuggestionsCount > 0}
-                            <div class="poster-grid">
-                                {#each filteredSuggestions.slice(3, 3 + suggestionsShown) as s (s.anilistId)}
-                                    {@render sugCard(s)}
-                                {/each}
-                            </div>
-                            {#if suggestionsShown < restSuggestionsCount}
-                                <div bind:this={suggestionsSentinel} class="suggestions-sentinel">
-                                    <button
-                                        type="button"
-                                        class="btn-sm"
-                                        onclick={() =>
-                                            (suggestionsShown = Math.min(
-                                                suggestionsShown + SUGGESTIONS_PAGE,
-                                                restSuggestionsCount
-                                            ))}>
-                                        Load more ({restSuggestionsCount - suggestionsShown} remaining)
-                                    </button>
-                                </div>
-                            {/if}
-                        {/if}
-                    {/if}
-                    {#if !sugFiltersActive && communitySuggestions.length > 0}
-                        <h2 style="margin-top:8px">Readers also read</h2>
-                        <p class="muted">Popular with readers who share your library.</p>
-                        <div class="poster-grid">
-                            {#each communitySuggestions as s (s.anilistId)}
-                                {@render sugCard(s)}
-                            {/each}
-                        </div>
-                    {/if}
-                    {#if !sugFiltersActive}
-                        <!-- Supplementary discovery rails, below the main picks so the familiar
-                         top-3 + genre-filter layout leads. Hidden while a filter is active. -->
-                        {#if hiddenGems.length > 0}
-                            {@render rail("Hidden gems", hiddenGems)}
-                        {/if}
-                        {#if visibleTrending.length > 0}
-                            <section class="disc-rail">
-                                <h2 class="disc-rail-head">Trending in the community</h2>
-                                <div class="disc-rail-track">
-                                    {#each visibleTrending as t (t.title)}
-                                        <article class="disc-card trend-card">
-                                            <p class="poster-title">{t.title}</p>
-                                            <p class="poster-sub muted">
-                                                {t.count}
-                                                {t.count === 1 ? "reader" : "readers"}
-                                            </p>
-                                            <div class="sug-actions">
-                                                <button
-                                                    type="button"
-                                                    class="btn-sm sug-find-btn"
-                                                    onclick={() => findSuggestion(t.title)}>Find</button>
-                                            </div>
-                                        </article>
-                                    {/each}
-                                </div>
-                            </section>
-                        {/if}
-                        {#each becauseYouReadRails as r (r.title)}
-                            {@render rail(`Because you read ${r.title}`, r.items)}
-                        {/each}
-                        {#each byGenreRails as r (r.genre)}
-                            {@render rail(`More ${r.genre}`, r.items)}
-                        {/each}
-                    {/if}
-                {/if}
-                {#if !discoverFocus && weebRails.length > 0}
-                    <p class="muted weeb-credit">
-                        Rails powered by <button type="button" class="link-btn" onclick={openWeebSite}>weeb.ltd</button
-                        >.
-                        {#if visibleNextInSeries.length > 0}Sequels to series you read are in Library, under Next in
-                            your series.{/if}
-                    </p>
-                {/if}
+            {#if DiscoverSection}
+                <DiscoverSection
+                    library={libraryStore.rows}
+                    libraryLoaded={libraryStore.loaded}
+                    {hasPermission}
+                    {onboardingDismissed}
+                    {dismissOnboarding}
+                    {onboardGrant}
+                    {load}
+                    reloadLibraryList={() => libraryStore.reload()}
+                    {read}
+                    {readChapter}
+                    {coverHue}
+                    {coverMode}
+                    {openWeebSite}
+                    {startSignIn}
+                    {genreBreakdown}
+                    {sugCard}
+                    {sugActions}
+                    overlayOpen={paletteOpen || confirmLinkHandle !== null}
+                    request={discoverRequest}
+                    onrequestdone={() => (discoverRequest = null)} />
             {/if}
         {:else if nav.section === "Library"}
-            {#if libraryAccessShown}
-                <div class="update-banner" role="status" data-library-site-access>
-                    <span>{libraryAccessText}</span>
-                    <button
-                        type="button"
-                        class="btn-sm"
-                        disabled={libraryAccessBusy}
-                        onclick={() => void allowLibraryAccess()}>
-                        {libraryAccessBusy ? "Turning on…" : "Allow access"}
-                    </button>
-                    <button type="button" class="btn-outline btn-sm" onclick={() => (libraryAccessHidden = true)}>
-                        Not now
-                    </button>
-                    {#if libraryAccessNote}<span class="update-hint">{libraryAccessNote}</span>{/if}
-                </div>
-            {/if}
-            {#if selectMode}
-                <div class="lib-ctxbar" role="group" aria-label="Selected titles">
-                    <span class="lib-ctx-n" aria-live="polite">{selectedIds.size} selected</span>
-                    <button
-                        type="button"
-                        class="btn-sm btn-outline"
-                        disabled={visibleLibrary.length === 0}
-                        onclick={toggleSelectAllVisible}>
-                        {allVisibleSelected ? "Deselect all" : `Select all ${pagedLibrary.length}`}
-                    </button>
-                    <input
-                        class="lib-ctx-tags"
-                        bind:value={bulkCategory}
-                        placeholder="Tags (comma-separated)…"
-                        aria-label="Bulk tags" />
-                    <button
-                        type="button"
-                        class="btn-sm"
-                        disabled={selectedIds.size === 0 || !bulkCategory.trim() || bulkWorking}
-                        onclick={() => void bulkAddCategory()}>Add tags</button>
-                    <select
-                        class="lib-ctx-select"
-                        aria-label="Set status for selected"
-                        disabled={selectedIds.size === 0 || bulkWorking}
-                        onchange={e => {
-                            const v = e.currentTarget.value
-                            e.currentTarget.value = ""
-                            if (v) void bulkStatus(v as "on-hold" | "planning" | "dropped" | "clear")
-                        }}>
-                        <option value="">Set status…</option>
-                        <option value="on-hold">On Hold</option>
-                        <option value="planning">Plan to read</option>
-                        <option value="dropped">Dropped</option>
-                        <option value="clear">Clear status</option>
-                    </select>
-                    <button
-                        type="button"
-                        class="btn-sm btn-outline"
-                        disabled={selectedIds.size === 0 || bulkWorking}
-                        title="Set each selected title's progress to its latest chapter"
-                        onclick={() => void bulkCaughtUp()}>{bulkWorking ? "Working…" : "Mark caught up"}</button>
-                    <button
-                        type="button"
-                        class="btn-sm btn-outline"
-                        disabled={selectedIds.size === 0 || bulkWorking}
-                        onclick={() => void bulkManual(true)}>{bulkWorking ? "Working…" : "Mark manual"}</button>
-                    <button
-                        type="button"
-                        class="btn-sm btn-outline"
-                        disabled={selectedIds.size === 0 || bulkWorking}
-                        onclick={() => void bulkManual(false)}>{bulkWorking ? "Working…" : "Unmark manual"}</button>
-                    <button
-                        type="button"
-                        class="btn-sm lib-ctx-remove confirm-remove-btn"
-                        class:armed={bulkRemoveArmed}
-                        disabled={selectedIds.size === 0 || bulkWorking}
-                        onclick={requestBulkRemove}
-                        >{bulkWorking
-                            ? "Working…"
-                            : bulkRemoveArmed
-                              ? `Confirm remove ${selectedIds.size}`
-                              : "Remove"}</button>
-                    {#if bulkRemoveArmed && !bulkWorking}
-                        <button type="button" class="btn-sm btn-outline" onclick={disarmBulkRemove}>Cancel</button>
-                    {/if}
-                    <span class="lib-ctx-gap"></span>
-                    <button type="button" class="btn-sm btn-quiet lib-ctx-done" onclick={clearSelection}>Done</button>
-                    {#if selectedIds.size === 0}<p class="muted lib-ctx-note">Click titles to pick them.</p>{/if}
-                    {#if bulkMessage}<p class="notice lib-ctx-note" role="status" aria-live="polite">
-                            {bulkMessage}
-                        </p>{/if}
-                </div>
-            {:else}
-                <div class="lib-bar">
-                    <div class="lib-search">
-                        <svg class="lib-ic" viewBox="0 0 24 24" aria-hidden="true"
-                            ><circle cx="11" cy="11" r="7"></circle><path d="M20 20l-3.5-3.5"></path></svg>
-                        <input
-                            class="lib-search-input"
-                            type="search"
-                            bind:value={query}
-                            onkeydown={e => {
-                                if (e.key === "Enter") {
-                                    e.preventDefault()
-                                    searchSourcesFor(query)
-                                }
-                            }}
-                            aria-label="Search library"
-                            aria-describedby="lib-search-hint"
-                            placeholder="Search your library" />
-                        <span id="lib-search-hint" class="lib-search-hint" class:typing={query.length > 0}
-                            ><kbd>Enter</kbd> searches all sources</span>
-                    </div>
-                    <div class="lib-seg" role="group" aria-label="View">
-                        <button
-                            type="button"
-                            class:on={libraryView === "grid"}
-                            aria-pressed={libraryView === "grid"}
-                            onclick={() => (libraryView = "grid")}
-                            ><svg class="lib-ic sm" viewBox="0 0 24 24" aria-hidden="true"
-                                ><rect x="4" y="4" width="7" height="7" rx="1"></rect><rect
-                                    x="13"
-                                    y="4"
-                                    width="7"
-                                    height="7"
-                                    rx="1"></rect
-                                ><rect x="4" y="13" width="7" height="7" rx="1"></rect><rect
-                                    x="13"
-                                    y="13"
-                                    width="7"
-                                    height="7"
-                                    rx="1"></rect
-                                ></svg
-                            >Grid</button>
-                        <button
-                            type="button"
-                            class:on={libraryView === "list"}
-                            aria-pressed={libraryView === "list"}
-                            onclick={() => (libraryView = "list")}
-                            ><svg class="lib-ic sm" viewBox="0 0 24 24" aria-hidden="true"
-                                ><path d="M9 6h11M9 12h11M9 18h11M4 6h1M4 12h1M4 18h1"></path></svg
-                            >List</button>
-                    </div>
-                    <select
-                        class="lib-sort"
-                        aria-label="Sort library"
-                        bind:value={librarySort}
-                        onchange={persistLibrarySort}>
-                        {#each LIBRARY_SORTS as [value, label] (value)}
-                            <option {value}>{label}</option>
-                        {/each}
-                    </select>
-                    <button
-                        type="button"
-                        class="lib-filter-btn"
-                        class:active={showFiltersPanel || libraryFilterCount > 0}
-                        bind:this={filterButtonEl}
-                        aria-haspopup="dialog"
-                        aria-expanded={showFiltersPanel}
-                        onclick={() => (showFiltersPanel ? closeFilterSheet(false) : (showFiltersPanel = true))}>
-                        <svg class="lib-ic" viewBox="0 0 24 24" aria-hidden="true"
-                            ><path d="M4 6h10M18 6h2M4 12h4M12 12h8M4 18h12"></path><circle cx="16" cy="6" r="2"
-                            ></circle
-                            ><circle cx="10" cy="12" r="2"></circle><circle cx="18" cy="18" r="2"></circle></svg>
-                        Filter{#if libraryFilterCount > 0}<span class="count-pill"
-                                ><span class="visually-hidden">, </span>{libraryFilterCount}<span
-                                    class="visually-hidden">
-                                    active</span
-                                ></span
-                            >{/if}
-                    </button>
-                    <div class="lib-tools">
-                        <button
-                            type="button"
-                            class="lib-iconbtn"
-                            bind:this={toolsButtonEl}
-                            aria-label="Library tools"
-                            aria-haspopup="menu"
-                            aria-expanded={toolsOpen}
-                            onclick={() => (toolsOpen = !toolsOpen)}
-                            ><svg class="lib-ic" viewBox="0 0 24 24" aria-hidden="true"
-                                ><circle cx="5" cy="12" r="1.2"></circle><circle cx="12" cy="12" r="1.2"></circle
-                                ><circle cx="19" cy="12" r="1.2"></circle></svg
-                            ></button>
-                        {#if toolsOpen}
-                            <div
-                                class="lib-menu lib-tools-menu"
-                                role="menu"
-                                tabindex="-1"
-                                aria-label="Library tools"
-                                use:focusFirstItem
-                                onkeydown={e => menuKeydown(e, closeToolsMenu)}>
-                                <button type="button" role="menuitem" onclick={startSelecting}>Select titles</button>
-                                <button
-                                    type="button"
-                                    role="menuitem"
-                                    onclick={() => {
-                                        showAddUrl = true
-                                        toolsOpen = false
-                                        void refreshAllSites()
-                                    }}>Add chapter by URL</button>
-                                {#if allCategories.length > 0}
-                                    <button
-                                        type="button"
-                                        role="menuitem"
-                                        onclick={() => {
-                                            manageTags = !manageTags
-                                            toolsOpen = false
-                                        }}>{manageTags ? "Hide tag manager" : "Manage tags"}</button>
-                                {/if}
-                                <span class="lib-menu-sep" role="separator"></span>
-                                <button
-                                    type="button"
-                                    role="menuitem"
-                                    disabled={refreshingCovers || !hasPermission}
-                                    title={hasPermission ? "Fetch missing covers" : "Grant source access first"}
-                                    onclick={() => {
-                                        void backfillCovers()
-                                        closeToolsMenu()
-                                    }}>
-                                    {refreshingCovers
-                                        ? coverProgress
-                                            ? `Fetching… ${coverProgress.done}/${coverProgress.total}`
-                                            : "Fetching…"
-                                        : missingCoverCount > 0
-                                          ? `Missing covers (${missingCoverCount})`
-                                          : "Refresh covers"}
-                                </button>
-                                <button
-                                    type="button"
-                                    role="menuitem"
-                                    title="Fetch genres, covers and publication status for titles missing them"
-                                    onclick={() => {
-                                        void backfillMetadata()
-                                        closeToolsMenu()
-                                    }}>Fill genres &amp; metadata</button>
-                                <button
-                                    type="button"
-                                    role="menuitem"
-                                    disabled={relinkScopeIds.length === 0}
-                                    onclick={() => {
-                                        libScanIds = relinkScopeIds
-                                        nav.section = "Data"
-                                        toolsOpen = false
-                                    }}>
-                                    Find better sources ({relinkScopeIds.length})
-                                </button>
-                                {#if duplicateGroups.length > 0}
-                                    <button
-                                        type="button"
-                                        role="menuitem"
-                                        onclick={() => {
-                                            showDuplicates = !showDuplicates
-                                            toolsOpen = false
-                                        }}>Duplicates ({duplicateGroups.length})</button>
-                                {/if}
-                                <span class="lib-menu-sep" role="separator"></span>
-                                <button
-                                    type="button"
-                                    role="menuitem"
-                                    disabled={library.length === 0}
-                                    onclick={() => {
-                                        surpriseMe()
-                                        toolsOpen = false
-                                    }}>🎲 Surprise me</button>
-                            </div>
-                        {/if}
-                    </div>
-                    {#if showFiltersPanel}
-                        <div class="lib-sheet-scrim" aria-hidden="true"></div>
-                        <div
-                            class="lib-sheet"
-                            role="dialog"
-                            aria-modal={sheetIsModal}
-                            aria-labelledby="lib-sheet-h"
-                            tabindex="-1"
-                            bind:this={filterSheetEl}
-                            use:focusFirstItem
-                            onkeydown={sheetKeydown}
-                            onfocusout={sheetFocusOut}>
-                            <div class="lib-sheet-h">
-                                <h2 id="lib-sheet-h">Filter</h2>
-                                <button
-                                    type="button"
-                                    class="lib-iconbtn"
-                                    aria-label="Close filters"
-                                    onclick={() => closeFilterSheet()}
-                                    ><svg class="lib-ic" viewBox="0 0 24 24" aria-hidden="true"
-                                        ><path d="M6 6l12 12M18 6L6 18"></path></svg
-                                    ></button>
-                            </div>
-                            <div class="lib-sheet-b">
-                                <div class="lib-grp" role="group" aria-labelledby="lib-grp-status">
-                                    <p class="lib-gh" id="lib-grp-status">Status</p>
-                                    <div class="lib-opts">
-                                        {#each [...TAB_STATUSES, ...MORE_STATUSES] as f (f)}
-                                            <button
-                                                type="button"
-                                                class="chip"
-                                                class:active={libraryFilter === f}
-                                                aria-pressed={libraryFilter === f}
-                                                onclick={() => (libraryFilter = f)}
-                                                >{statusLabel(f)}<span class="chip-count">{statusCounts[f] ?? 0}</span
-                                                ></button>
-                                        {/each}
-                                    </div>
-                                </div>
-                                {#if allCategories.length > 0}
-                                    <div class="lib-grp" role="group" aria-labelledby="lib-grp-tags">
-                                        <p class="lib-gh">
-                                            <span id="lib-grp-tags">Tags</span>
-                                            <button
-                                                type="button"
-                                                class="btn-sm btn-quiet lib-gh-act"
-                                                onclick={() => {
-                                                    manageTags = true
-                                                    closeFilterSheet()
-                                                }}>Manage</button>
-                                        </p>
-                                        <div class="lib-opts">
-                                            {#each allCategories as cat (cat)}
-                                                <button
-                                                    type="button"
-                                                    class="chip"
-                                                    class:active={categoryFilter === cat}
-                                                    aria-pressed={categoryFilter === cat}
-                                                    onclick={() => (categoryFilter = categoryFilter === cat ? "" : cat)}
-                                                    >{cat}<span class="chip-count">{tagFacetCounts[cat] ?? 0}</span
-                                                    ></button>
-                                            {/each}
-                                        </div>
-                                    </div>
-                                {/if}
-                                {#if allGenres.length > 0}
-                                    <div class="lib-grp" role="group" aria-labelledby="lib-grp-genre">
-                                        <p class="lib-gh" id="lib-grp-genre">Genre</p>
-                                        <div class="lib-opts">
-                                            {#each shownGenres as genre (genre)}
-                                                <button
-                                                    type="button"
-                                                    class="chip"
-                                                    class:active={genreFilter === genre}
-                                                    aria-pressed={genreFilter === genre}
-                                                    onclick={() => (genreFilter = genreFilter === genre ? "" : genre)}
-                                                    >{genre}<span class="chip-count"
-                                                        >{genreFacetCounts[genre] ?? 0}</span
-                                                    ></button>
-                                            {/each}
-                                            {#if allGenres.length > GENRES_SHOWN}
-                                                <button
-                                                    type="button"
-                                                    class="chip lib-chip-more"
-                                                    aria-expanded={showAllGenres}
-                                                    onclick={() => (showAllGenres = !showAllGenres)}
-                                                    >{showAllGenres
-                                                        ? "Fewer"
-                                                        : `+${allGenres.length - GENRES_SHOWN} more`}</button>
-                                            {/if}
-                                        </div>
-                                    </div>
-                                {/if}
-                                <div class="lib-grp" role="group" aria-labelledby="lib-grp-rating">
-                                    <p class="lib-gh" id="lib-grp-rating">Rating and freshness</p>
-                                    <div class="lib-opts" role="group" aria-label="Minimum rating">
-                                        {#each [0, 1, 2, 3, 4, 5] as r (r)}
-                                            <button
-                                                type="button"
-                                                class="chip"
-                                                class:active={ratingFilter === r}
-                                                aria-pressed={ratingFilter === r}
-                                                onclick={() => (ratingFilter = r)}
-                                                >{r === 0 ? "Any rating" : r === 5 ? "5" : `${r}+`}</button>
-                                        {/each}
-                                    </div>
-                                    <div class="lib-opts" role="group" aria-label="Updated since">
-                                        {#each [0, 7, 30, 90] as d (d)}
-                                            <button
-                                                type="button"
-                                                class="chip"
-                                                class:active={updatedSinceFilter === d}
-                                                aria-pressed={updatedSinceFilter === d}
-                                                onclick={() => (updatedSinceFilter = d)}
-                                                >{d === 0 ? "Updated any time" : `${d} days`}</button>
-                                        {/each}
-                                    </div>
-                                </div>
-                                {#if librarySources.length > 0}
-                                    <div class="lib-grp" role="group" aria-labelledby="lib-grp-source">
-                                        <p class="lib-gh" id="lib-grp-source">Source</p>
-                                        <div class="lib-opts">
-                                            <button
-                                                type="button"
-                                                class="chip"
-                                                class:active={!sourceFilter}
-                                                aria-pressed={!sourceFilter}
-                                                onclick={() => (sourceFilter = "")}>Any</button>
-                                            {#each librarySources as sid (sid)}
-                                                <button
-                                                    type="button"
-                                                    class="chip"
-                                                    class:active={sourceFilter === sid}
-                                                    aria-pressed={sourceFilter === sid}
-                                                    onclick={() => (sourceFilter = sourceFilter === sid ? "" : sid)}
-                                                    >{sourceName(sid)}<span class="chip-count"
-                                                        >{sourceFacetCounts[sid] ?? 0}</span
-                                                    ></button>
-                                            {/each}
-                                        </div>
-                                    </div>
-                                {/if}
-                                <div class="lib-grp lib-grp-last" role="group" aria-labelledby="lib-grp-display">
-                                    <p class="lib-gh" id="lib-grp-display">Display</p>
-                                    <div class="lib-display">
-                                        <label class="lib-field">
-                                            <span class="muted">Sort</span>
-                                            <select bind:value={librarySort} onchange={persistLibrarySort}>
-                                                {#each LIBRARY_SORTS as [value, label] (value)}
-                                                    <option {value}>{label}</option>
-                                                {/each}
-                                            </select>
-                                        </label>
-                                        <label class="lib-field">
-                                            <span class="muted">Per page</span>
-                                            <select aria-label="Items per page" bind:value={libraryPageSize}>
-                                                {#each [10, 15, 20, 50, 100] as n (n)}
-                                                    <option value={n}>{n}</option>
-                                                {/each}
-                                                <option value={SHOW_ALL_PER_PAGE}>All</option>
-                                            </select>
-                                        </label>
-                                        <div class="lib-field">
-                                            <span class="muted" id="lib-view-l">View</span>
-                                            <div class="lib-seg" role="group" aria-labelledby="lib-view-l">
-                                                <button
-                                                    type="button"
-                                                    class:on={libraryView === "grid"}
-                                                    aria-pressed={libraryView === "grid"}
-                                                    onclick={() => (libraryView = "grid")}>Grid</button>
-                                                <button
-                                                    type="button"
-                                                    class:on={libraryView === "list"}
-                                                    aria-pressed={libraryView === "list"}
-                                                    onclick={() => (libraryView = "list")}>List</button>
-                                            </div>
-                                        </div>
-                                    </div>
-                                </div>
-                            </div>
-                            <div class="lib-sheet-f">
-                                <button
-                                    type="button"
-                                    class="btn-outline"
-                                    disabled={libraryFilterCount === 0}
-                                    onclick={clearAdvancedFilters}>Clear all</button>
-                                <button type="button" onclick={() => closeFilterSheet()}>
-                                    Show {visibleLibrary.length} title{visibleLibrary.length === 1 ? "" : "s"}
-                                </button>
-                            </div>
-                        </div>
-                    {/if}
-                </div>
-            {/if}
-            <div class="lib-tabs">
-                <div class="lib-tablist" role="tablist" aria-label="Status">
-                    {#each TAB_STATUSES as f, i (f)}
-                        <button
-                            type="button"
-                            role="tab"
-                            class="lib-tab"
-                            class:on={libraryFilter === f}
-                            aria-selected={libraryFilter === f}
-                            tabindex={libraryFilter === f || (moreStatusActive && i === 0) ? 0 : -1}
-                            onclick={() => (libraryFilter = f)}
-                            onkeydown={e => tabKeydown(e, i)}
-                            >{statusLabel(f)} <span class="lib-count">{statusCounts[f] ?? 0}</span></button>
-                    {/each}
-                </div>
-                <div class="lib-more">
-                    <button
-                        type="button"
-                        class="lib-tab"
-                        class:on={moreStatusActive}
-                        bind:this={moreButtonEl}
-                        aria-haspopup="menu"
-                        aria-expanded={moreStatusOpen}
-                        onclick={() => (moreStatusOpen = !moreStatusOpen)}>
-                        {#if moreStatusActive}{statusLabel(libraryFilter)}
-                            <span class="lib-count">{statusCounts[libraryFilter] ?? 0}</span>{:else}More{/if}<svg
-                            class="lib-ic sm"
-                            viewBox="0 0 24 24"
-                            aria-hidden="true"><path d="M6 9l6 6 6-6"></path></svg>
-                    </button>
-                    {#if moreStatusOpen}
-                        <div
-                            class="lib-menu lib-more-menu"
-                            role="menu"
-                            tabindex="-1"
-                            aria-label="More statuses"
-                            use:focusFirstItem
-                            onkeydown={e => menuKeydown(e, closeMoreMenu)}>
-                            {#each MORE_STATUSES as f (f)}
-                                <button
-                                    type="button"
-                                    role="menuitemradio"
-                                    aria-checked={libraryFilter === f}
-                                    onclick={() => {
-                                        libraryFilter = f
-                                        closeMoreMenu()
-                                    }}
-                                    ><span>{statusLabel(f)}</span><span class="lib-count">{statusCounts[f] ?? 0}</span
-                                    ></button>
-                            {/each}
-                        </div>
-                    {/if}
-                </div>
-            </div>
-            <div class="lib-tokens">
-                {#if selectMode && query.trim()}
-                    <button
-                        type="button"
-                        class="lib-token"
-                        aria-label={`Clear search ${query.trim()}`}
-                        onclick={() => {
-                            query = ""
-                            void tick().then(() =>
-                                (
-                                    document.querySelector<HTMLElement>(".lib-token") ??
-                                    document.querySelector<HTMLElement>(".lib-ctx-done")
-                                )?.focus()
-                            )
-                        }}
-                        >Search:{query.trim()}<svg class="lib-ic xs" viewBox="0 0 24 24" aria-hidden="true"
-                            ><path d="M6 6l12 12M18 6L6 18"></path></svg
-                        ></button>
-                {/if}
-                {#each libraryTokens as t (t.key)}
-                    <button
-                        type="button"
-                        class="lib-token"
-                        aria-label={`Remove filter ${t.label}`}
-                        onclick={() => {
-                            clearFilterToken(t.key)
-                            void tick().then(() =>
-                                (document.querySelector<HTMLElement>(".lib-token") ?? filterButtonEl)?.focus()
-                            )
-                        }}
-                        >{t.label}<svg class="lib-ic xs" viewBox="0 0 24 24" aria-hidden="true"
-                            ><path d="M6 6l12 12M18 6L6 18"></path></svg
-                        ></button>
-                {/each}
-                {#if libraryTokens.length > 0}
-                    <button
-                        type="button"
-                        class="btn-sm btn-quiet lib-clear"
-                        onclick={() => {
-                            clearAdvancedFilters()
-                            void tick().then(() => filterButtonEl?.focus())
-                        }}>Clear all</button>
-                {/if}
-                <span class="lib-summary muted" aria-live="polite"
-                    >{visibleLibrary.length} title{visibleLibrary.length === 1 ? "" : "s"} · {sortLabel(
-                        librarySort
-                    ).toLowerCase()}</span>
-                {#if visibleNextInSeries.length > 0}
-                    <div class="series-pop-wrap">
-                        <button
-                            type="button"
-                            class="btn-sm btn-outline series-pop-btn"
-                            aria-expanded={seriesPopOpen}
-                            data-next-in-series
-                            onclick={() => (seriesPopOpen = !seriesPopOpen)}>
-                            Next in your series <span class="count-pill">{visibleNextInSeries.length}</span>
-                        </button>
-                        {#if seriesPopOpen}
-                            <div class="series-pop" role="dialog" aria-label="Next in your series">
-                                <div class="series-pop-head">
-                                    <p class="muted">Other parts of series you read.</p>
-                                    <button
-                                        type="button"
-                                        class="btn-sm btn-outline"
-                                        onclick={() => (seriesPopOpen = false)}>Close</button>
-                                </div>
-                                <div class="series-pop-grid">
-                                    {#each visibleNextInSeries as s (s.anilistId)}
-                                        {@render sugCard(s)}
-                                    {/each}
-                                </div>
-                            </div>
-                        {/if}
-                    </div>
-                {/if}
-            </div>
-            {#if showAddUrl}
-                <div class="lib-panel">
-                    <div class="lib-panel-h">
-                        <p class="row-label">Add chapter by URL</p>
-                        <button
-                            type="button"
-                            class="btn-sm btn-quiet"
-                            onclick={() => {
-                                showAddUrl = false
-                                addMessage = ""
-                            }}>Close</button>
-                    </div>
-                    <form
-                        class="url-form"
-                        onsubmit={e => {
-                            e.preventDefault()
-                            void addByUrl()
-                        }}>
-                        <!-- svelte-ignore a11y_autofocus -->
-                        <input
-                            bind:value={addUrl}
-                            type="url"
-                            required
-                            autofocus
-                            aria-label="Chapter URL"
-                            placeholder="Paste a chapter link..." />
-                        <button type="submit" disabled={adding}>{adding ? "Adding..." : "Add"}</button>
-                    </form>
-                    {#if addMessage}<p class="notice">{addMessage}</p>{/if}
-                </div>
-            {/if}
-            {#if manageTags}
-                <div class="tag-manage">
-                    <p class="muted search-hint">
-                        Rename or delete a tag to update every title at once. Add tags per title from the ⋯ details
-                        panel.
-                    </p>
-                    {#if tagCounts.length === 0}
-                        <p class="muted">No tags yet. Open a title's details to add some.</p>
-                    {:else}
-                        <div class="tag-table">
-                            {#each tagCounts as [tag, count] (tag)}
-                                <div class="tag-row">
-                                    <button
-                                        type="button"
-                                        class="tag-name"
-                                        onclick={() => filterByTag(tag)}
-                                        title="Filter library">{tag}</button>
-                                    <span class="tag-count muted">{count} title{count === 1 ? "" : "s"}</span>
-                                    <input
-                                        class="tag-rename"
-                                        value={tag}
-                                        disabled={tagBusy}
-                                        aria-label={`Rename ${tag}`}
-                                        onchange={e => void renameTag(tag, e.currentTarget.value)} />
-                                    <button
-                                        type="button"
-                                        class="btn-sm confirm-remove-btn"
-                                        disabled={tagBusy}
-                                        onclick={() => void deleteTag(tag)}>Delete</button>
-                                </div>
-                            {/each}
-                        </div>
-                    {/if}
-                </div>
-            {/if}
-            {#if showDuplicates && duplicateGroups.length > 0}
-                <div class="dup-panel">
-                    <p class="row-label">Possible duplicates</p>
-                    {#each duplicateGroups as group}
-                        {@const primary = primaryOfGroup(group)}
-                        {@const distinctTitles = [...new Set(group.map(m => m.title.trim()))]}
-                        {@const groupKey = groupKeyOf(group)}
-                        <div class="dup-group">
-                            <span class="dup-title">{distinctTitles.join("  ·  ")}</span>
-                            {#if distinctTitles.length > 1}
-                                <span
-                                    class="list-badge badge-warn"
-                                    title="This group holds more than one distinct title - check before merging, they may be different series">
-                                    {distinctTitles.length} titles
-                                </span>
-                            {/if}
-                            <span class="muted">{group.map(m => sourceName(m.sourceId)).join(", ")}</span>
-                            {#if primary}
-                                <span
-                                    class="list-badge badge-keep"
-                                    title="This copy is kept; the rest are merged into it">
-                                    Keeps: {sourceName(primary.sourceId)}
-                                </span>
-                            {/if}
-                            <div class="dup-actions">
-                                <button
-                                    type="button"
-                                    class="btn-sm"
-                                    disabled={mergingGroups.has(groupKey)}
-                                    aria-haspopup="menu"
-                                    aria-expanded={dupMenuFor === groupKey}
-                                    onclick={() => (dupMenuFor = dupMenuFor === groupKey ? null : groupKey)}>
-                                    {mergingGroups.has(groupKey) ? "Merging…" : `Merge ${group.length} ▾`}
-                                </button>
-                                {#if dupMenuFor === groupKey}
-                                    <div class="dup-menu" role="menu">
-                                        <p class="dup-menu-head">Keep which copy?</p>
-                                        {#each group as m (m.id)}
-                                            <button
-                                                type="button"
-                                                role="menuitem"
-                                                onclick={() => void mergeDuplicates(group, m.id)}>
-                                                <span class="dup-menu-src">{sourceName(m.sourceId)}</span>
-                                                {#if distinctTitles.length > 1}<span class="dup-menu-t">{m.title}</span
-                                                    >{/if}
-                                                {#if m.id === primary?.id}<span class="muted">suggested</span>{/if}
-                                            </button>
-                                        {/each}
-                                    </div>
-                                {/if}
-                            </div>
-                        </div>
-                    {/each}
-                </div>
-            {/if}
-            {#if visibleLibrary.length === 0}
-                <p class="muted" style="margin-top:16px">
-                    {query || libraryFilter !== "all" ? "No titles match." : "Your library is empty."}
-                </p>
-                {#if query.trim()}
-                    <button type="button" class="btn-sm" style="margin-top:8px" onclick={() => searchSourcesFor(query)}>
-                        Search all sources for “{query.trim()}”
-                    </button>
-                {/if}
-            {:else if libraryView === "grid"}
-                <div class="poster-grid">
-                    {#each pagedLibrary as manga (manga.id)}
-                        <article class:selected={selectMode && selectedIds.has(manga.id)}>
-                            <div class="poster-wrap">
-                                <button
-                                    type="button"
-                                    class="poster"
-                                    class:sample={isSeedData(manga)}
-                                    onclick={e => read(manga, e)}
-                                    onauxclick={e => read(manga, e)}>
-                                    {#if (coverSrcs[manga.id] ?? manga.coverUrl) && !failedCovers.has(manga.id)}<img
-                                            src={proxiedCoverUrl(coverSrcs[manga.id] ?? manga.coverUrl)}
-                                            alt={manga.title}
-                                            loading="lazy"
-                                            decoding="async"
-                                            data-source={manga.sourceId}
-                                            class:nsfw-blur={manga.nsfw && (settings?.blurNsfw ?? true)}
-                                            onerror={() => coverFailed(manga.id)} />{:else}<span
-                                            class="cover-initial"
-                                            class:loading={refreshingCovers}
-                                            style="--ph-hue:{coverHue(manga.title)}"
-                                            >{#if refreshingCovers}<CoverLoader />{:else}{manga.title[0]}{/if}</span
-                                        >{/if}
-                                    {#if isSeedData(manga)}<span class="sample-chip">Sample</span>{/if}
-                                    <div class="poster-badges">
-                                        {#if hasNoSite(manga)}<span class="nosite-chip">No site yet</span
-                                            >{:else if manga.manualTracking}<span class="manual-chip">Manual</span>{/if}
-                                        {#if !isSeedData(manga) && hasNewerChapters(manga)}
-                                            <span class="new-chip">New ch</span>
-                                        {:else if isRecentlyAdded(manga)}
-                                            <span class="added-chip">New</span>
-                                        {/if}
-                                    </div>
-                                </button>
-                                <button
-                                    type="button"
-                                    class="poster-menu-btn"
-                                    aria-label="Options"
-                                    onclick={e => {
-                                        e.stopPropagation()
-                                        detailManga = manga
-                                    }}>⋯</button>
-                                {#if !isSeedData(manga)}
-                                    <button
-                                        type="button"
-                                        class="poster-similar-btn"
-                                        aria-label={`Find titles similar to ${manga.title}`}
-                                        title="Find similar"
-                                        onclick={e => {
-                                            e.stopPropagation()
-                                            discoverSimilarTo(manga.title)
-                                        }}>≈</button>
-                                {/if}
-                                {#if selectMode}
-                                    <span class="select-check" class:on={selectedIds.has(manga.id)} aria-hidden="true"
-                                        >{selectedIds.has(manga.id) ? "✓" : ""}</span>
-                                {/if}
-                            </div>
-                            <p class="poster-title">{manga.title}</p>
-                            <p class="poster-sub muted">{faceStatus(manga)}</p>
-                            {#if !neverRead(manga) || manga.latestChapterNumber !== undefined}
-                                <p class="poster-chapter">
-                                    {readChapterLabel(manga)}{#if manga.latestChapterNumber !== undefined}<span
-                                            class="muted">
-                                            / {manga.latestChapterNumber}</span
-                                        >{/if}
-                                </p>
-                            {/if}
-                            <div class="poster-rating" role="group" aria-label={`Rate ${manga.title}`}>
-                                {#each [1, 2, 3, 4, 5] as star}
-                                    <button
-                                        type="button"
-                                        class="star"
-                                        class:filled={(manga.rating ?? 0) >= star}
-                                        aria-label={`${star} star${star > 1 ? "s" : ""}`}
-                                        aria-pressed={(manga.rating ?? 0) >= star}
-                                        onclick={() => void rate(manga, star)}>★</button>
-                                {/each}
-                            </div>
-                        </article>
-                    {/each}
-                </div>
-            {:else}
-                <div class="list-view">
-                    {#each pagedLibrary as manga (manga.id)}
-                        {@const status = effectiveReadingStatus(manga, { autoPauseDays, now: Date.now() })}
-                        <div class="list-row" class:selected={selectMode && selectedIds.has(manga.id)}>
-                            {#if selectMode}
-                                <span
-                                    class="select-check list-select-check"
-                                    class:on={selectedIds.has(manga.id)}
-                                    aria-hidden="true">{selectedIds.has(manga.id) ? "✓" : ""}</span>
-                            {/if}
-                            <button
-                                type="button"
-                                class="list-cover"
-                                class:sample={isSeedData(manga)}
-                                onclick={e => openSeriesPage(manga, e)}
-                                onauxclick={e => openSeriesPage(manga, e)}
-                                aria-label={`Open ${manga.title}`}>
-                                {#if (coverSrcs[manga.id] ?? manga.coverUrl) && !failedCovers.has(manga.id)}<img
-                                        src={proxiedCoverUrl(coverSrcs[manga.id] ?? manga.coverUrl)}
-                                        alt=""
-                                        loading="lazy"
-                                        decoding="async"
-                                        data-source={manga.sourceId}
-                                        class:nsfw-blur={manga.nsfw && (settings?.blurNsfw ?? true)}
-                                        onerror={() => coverFailed(manga.id)} />{:else}<span
-                                        class="cover-initial"
-                                        class:loading={refreshingCovers}
-                                        style="--ph-hue:{coverHue(manga.title)}"
-                                        >{#if refreshingCovers}<CoverLoader />{:else}{manga.title[0]}{/if}</span
-                                    >{/if}
-                            </button>
-                            <div class="list-main">
-                                <button type="button" class="list-title" onclick={() => openSeriesPage(manga)}
-                                    >{manga.title}</button>
-                                <p class="muted list-meta">
-                                    {faceStatus(manga)}
-                                    {#if hasNoSite(manga)}· no site yet{:else if manga.manualTracking}· manual{/if}
-                                    {#if manga.notes}· 📝{/if}
-                                </p>
-                                {#if unresolvedIds.has(manga.id) || (!isSeedData(manga) && hasNewerChapters(manga)) || isRecentlyAdded(manga)}
-                                    <div class="list-badges">
-                                        {#if unresolvedIds.has(manga.id)}
-                                            <span class="list-badge badge-unread">Needs relink</span>
-                                        {/if}
-                                        {#if !isSeedData(manga) && hasNewerChapters(manga)}
-                                            <span class="list-badge badge-unread">New ch</span>
-                                        {:else if isRecentlyAdded(manga)}
-                                            <span class="list-badge badge-added">New</span>
-                                        {/if}
-                                    </div>
-                                {/if}
-                                {#if rowMessage && rowMessage.id === manga.id}
-                                    <p class="muted list-rowmsg">{rowMessage.text}</p>
-                                {/if}
-                            </div>
-                            <span class="list-status status-{status}">{status}</span>
-                            <span class="list-progress">
-                                {readChapterLabel(manga)}{#if manga.latestChapterNumber !== undefined}<span
-                                        class="muted">
-                                        / {manga.latestChapterNumber}</span
-                                    >{/if}
-                            </span>
-                            <div class="list-actions">
-                                <button
-                                    type="button"
-                                    class="btn-sm"
-                                    disabled={rowBusy === manga.id || hasNoSite(manga)}
-                                    title="Previous chapter"
-                                    onclick={() => void openAdjacent(manga, "prev")}>‹ Prev</button>
-                                <button
-                                    type="button"
-                                    class="btn-sm"
-                                    disabled={rowBusy === manga.id || hasNoSite(manga)}
-                                    title="Next chapter"
-                                    onclick={() => void openAdjacent(manga, "next")}>
-                                    {rowBusy === manga.id ? "…" : "Next ›"}
-                                </button>
-                                <button
-                                    type="button"
-                                    class="btn-sm"
-                                    disabled={manga.latestChapterNumber === undefined ||
-                                        statusOf(manga) === "completed"}
-                                    title="Mark caught up to the latest chapter"
-                                    onclick={() => void markCaughtUp(manga)}>Caught up</button>
-                                <button type="button" class="btn-sm" onclick={() => (detailManga = manga)}>⋯</button>
-                            </div>
-                        </div>
-                    {/each}
-                </div>
-            {/if}
-            {#if visibleLibrary.length > libraryLimit}
-                <div class="load-more">
-                    <button type="button" class="btn-sm" onclick={() => (libraryLimit += libraryPageSize)}>
-                        Load more ({visibleLibrary.length - libraryLimit} left)
-                    </button>
-                </div>
+            {#if LibrarySection}
+                <LibrarySection
+                    bind:detailManga
+                    bind:libScanIds
+                    bind:libraryAccessHidden
+                    {hasPermission}
+                    {autoPauseDays}
+                    {windowWidth}
+                    {unresolvedIds}
+                    {librarySources}
+                    {coverSrcs}
+                    {failedCovers}
+                    {refreshingCovers}
+                    {coverProgress}
+                    {libraryAccessShown}
+                    {libraryAccessText}
+                    {libraryAccessBusy}
+                    {libraryAccessNote}
+                    getFollowedSiteOrigins={() => followedSiteOrigins}
+                    {load}
+                    {refresh}
+                    {refreshAllSites}
+                    {allowLibraryAccess}
+                    {backfillCovers}
+                    {coverFailed}
+                    {coverHue}
+                    {read}
+                    {rate}
+                    {markCaughtUp}
+                    {openSeriesPage}
+                    {applyCategories}
+                    {commitCategories}
+                    {removeTag}
+                    {filterByTag}
+                    {searchSourcesFor}
+                    {discoverSimilarTo}
+                    {sugCard} />
             {/if}
         {:else if nav.section === "Activity"}
             {#if ActivitySection}
                 <ActivitySection
-                    {library}
+                    library={libraryStore.rows}
                     {coverSrcs}
                     {autoPauseDays}
                     {checkingUpdates}
@@ -6117,7 +2119,7 @@
                 <SourcesSection
                     bind:sourcesPage
                     bind:searchDisabledSourceIds
-                    {library}
+                    library={libraryStore.rows}
                     {remove}
                     {stopChecking}
                     {hasPermission}
@@ -6136,14 +2138,14 @@
                     findOn={sourcesFindOn}
                     onfindstarted={() => (sourcesFindOn = null)}
                     showLibraryFor={id => {
-                        sourceFilter = id
+                        libraryPage.sourceFilter = id
                         nav.section = "Library"
                     }} />
             {/if}
         {:else if nav.section === "Data"}
             {#if DataSection}
                 <DataSection
-                    {library}
+                    library={libraryStore.rows}
                     {load}
                     {refresh}
                     {backfillCovers}
@@ -6162,7 +2164,7 @@
             <SettingsSection
                 jumpTo={settingsJump}
                 onjumped={() => (settingsJump = null)}
-                onlibrarycleared={() => (library = [])}
+                onlibrarycleared={() => (libraryStore.rows = [])}
                 {startSignIn}
                 {allSitesGranted}
                 {followedSitesLost}
@@ -6197,543 +2199,47 @@
 </div>
 
 {#if detailManga}
-    {@const noSite = hasNoSite(detailManga)}
-    {@const relink = isFlaggedForRelink(updateStatus?.relinkTitles, detailManga.id)}
-    {@const readCh = detailManga.lastReadChapterNumber}
-    {@const latestCh = detailManga.latestChapterNumber}
-    {@const behindBy =
-        readCh !== undefined && latestCh !== undefined && latestCh > readCh
-            ? Math.round((latestCh - readCh) * 10) / 10
-            : 0}
-    <div
-        class="detail-overlay"
-        role="button"
-        tabindex="0"
-        onclick={closeDetail}
-        onkeydown={e => {
-            if (e.key === "Escape" || e.key === "Enter") closeDetail()
-        }}>
-        <div
-            class="detail-card"
-            role="dialog"
-            aria-label={detailManga.title}
-            tabindex="0"
-            onclick={e => e.stopPropagation()}
-            onkeydown={() => {}}>
-            <button
-                type="button"
-                class="btn-icon detail-close"
-                aria-label="Close"
-                disabled={mergeIntoBusy}
-                onclick={closeDetail}>×</button>
-            <aside class="detail-left">
-                <div class="detail-id">
-                    <div class="detail-cover">
-                        {#if (coverSrcs[detailManga.id] ?? detailManga.coverUrl) && !failedCovers.has(detailManga.id)}<img
-                                src={proxiedCoverUrl(coverSrcs[detailManga.id] ?? detailManga.coverUrl)}
-                                alt=""
-                                class:nsfw-blur={detailManga.nsfw && (settings?.blurNsfw ?? true)}
-                                onerror={() => detailManga && coverFailed(detailManga.id)} />{:else}<span
-                                class="cover-initial"
-                                class:loading={refreshingCovers}
-                                style="--ph-hue:{coverHue(detailManga.title)}"
-                                >{#if refreshingCovers}<CoverLoader />{:else}{detailManga.title[0]}{/if}</span
-                            >{/if}
-                    </div>
-                    <div class="detail-id-text">
-                        <h2>{detailManga.title}</h2>
-                        <p class="detail-meta">
-                            {noSite
-                                ? "No site yet"
-                                : sourceName(detailManga.sourceId)}{#if sources.officialIds.has(detailManga.sourceId)}
-                                <span class="where-badge">Official</span>{/if} · {detailManga.status}
-                            {#if detailManga.authors && detailManga.authors.length > 0}
-                                <br />by {detailManga.authors.join(", ")}
-                            {/if}
-                        </p>
-                        <div class="poster-rating" role="group" aria-label="Rate">
-                            {#each [1, 2, 3, 4, 5] as star}
-                                <button
-                                    type="button"
-                                    class="star"
-                                    class:filled={(detailManga.rating ?? 0) >= star}
-                                    aria-label={`${star} star`}
-                                    onclick={() => {
-                                        if (detailManga) void rate(detailManga, star)
-                                    }}>★</button>
-                            {/each}
-                        </div>
-                        {#if detailCommunityStats && (detailCommunityStats.ratingCount > 0 || detailCommunityStats.readerCount > 0)}
-                            <div class="community-stats-row">
-                                {#if detailCommunityStats.ratingCount > 0}
-                                    <span class="community-stat">
-                                        ★ {detailCommunityStats.avgRating?.toFixed(1)}
-                                        <span class="muted">({detailCommunityStats.ratingCount})</span>
-                                    </span>
-                                {/if}
-                                {#if detailCommunityStats.readerCount > 0}
-                                    <span class="community-stat muted">{detailCommunityStats.readerCount} readers</span>
-                                {/if}
-                            </div>
-                        {/if}
-                    </div>
-                </div>
-
-                {#if noSite}
-                    <div class="detail-progress detail-progress-empty">
-                        <strong>No site yet</strong>
-                        <span class="detail-hint">Find or link a site to start tracking chapters.</span>
-                        <button type="button" class="btn-sm btn-secondary" onclick={showDetailSources}
-                            >Find a site</button>
-                    </div>
-                {:else}
-                    <div class="detail-progress">
-                        <div class="detail-progress-nums">
-                            <span class="detail-progress-ch"
-                                >Ch {readCh ?? 0}{#if latestCh !== undefined}<small> / {latestCh}</small>{/if}</span>
-                            {#if relink}
-                                <span class="detail-pill detail-pill-warn">Needs relink</span>
-                            {:else if behindBy > 0}
-                                <span class="detail-pill">{behindBy} new</span>
-                            {/if}
-                        </div>
-                        {#if latestCh}
-                            <div class="detail-bar" class:stale={relink}>
-                                <span style="width:{Math.min(100, Math.max(0, ((readCh ?? 0) / latestCh) * 100))}%"
-                                ></span>
-                            </div>
-                        {/if}
-                        <span class="detail-hint">
-                            {#if relink}
-                                Its site stopped answering. Your progress is kept.
-                            {:else if behindBy > 0 && readCh !== undefined}
-                                Next: Ch {readCh + 1} of {latestCh}
-                            {:else if detailManga.manualTracking}
-                                Manual tracking
-                            {:else}
-                                Up to date
-                            {/if}
-                        </span>
-                    </div>
-                    <button type="button" class="detail-wide" onclick={() => detailManga && openInReader(detailManga)}
-                        >Continue reading</button>
-                    {#if relink}
-                        <button type="button" class="btn-secondary detail-wide" onclick={showDetailSources}
-                            >Fix source</button>
-                    {:else if isBehindLatest(detailManga)}
-                        <button
-                            type="button"
-                            class="btn-secondary detail-wide"
-                            title={`Mark read up to chapter ${latestCh}`}
-                            onclick={() => detailManga && void markCaughtUp(detailManga)}>
-                            ✓ Read up to latest (Ch {latestCh})
-                        </button>
-                    {/if}
-                {/if}
-
-                <div class="detail-status">
-                    <p class="detail-sec-h">Status</p>
-                    <div class="detail-status-seg" role="group" aria-label="Status">
-                        <button
-                            type="button"
-                            class:active={detailEff === "reading" ||
-                                detailEff === "unread" ||
-                                detailEff === "completed"}
-                            aria-pressed={detailEff === "reading" ||
-                                detailEff === "unread" ||
-                                detailEff === "completed"}
-                            title="Clear override (back to reading)"
-                            onclick={() => detailManga && void detailSetStatus(detailManga, "reading")}>Reading</button>
-                        <button
-                            type="button"
-                            class:active={detailEff === "on-hold"}
-                            aria-pressed={detailEff === "on-hold"}
-                            title="Skips update checks and hides from the Reading tab without removing the title"
-                            onclick={() => detailManga && void detailSetStatus(detailManga, "on-hold")}>On Hold</button>
-                        <button
-                            type="button"
-                            class:active={detailEff === "dropped"}
-                            aria-pressed={detailEff === "dropped"}
-                            onclick={() => detailManga && void detailSetStatus(detailManga, "dropped")}>Dropped</button>
-                        <button
-                            type="button"
-                            class:active={detailEff === "planning"}
-                            aria-pressed={detailEff === "planning"}
-                            onclick={() => detailManga && void detailSetStatus(detailManga, "planning")}
-                            >Planning</button>
-                    </div>
-                </div>
-
-                <div class="detail-left-foot">
-                    <button
-                        type="button"
-                        class="btn-sm btn-plain"
-                        onclick={() => detailManga && openInBrowser(detailManga, true, { fallback: true })}>
-                        Open source
-                    </button>
-                    <button
-                        type="button"
-                        class="btn-sm btn-plain"
-                        onclick={() => {
-                            if (detailManga) {
-                                const t = detailManga.title
-                                closeDetail()
-                                discoverSimilarTo(t)
-                            }
-                        }}>
-                        Find similar
-                    </button>
-                    <button
-                        type="button"
-                        class="btn-sm btn-plain"
-                        disabled={mergeIntoBusy}
-                        aria-expanded={mergeIntoFor === detailManga.id}
-                        onclick={() => {
-                            if (!detailManga) return
-                            if (mergeIntoFor === detailManga.id) mergeIntoFor = null
-                            else openMergeInto(detailManga)
-                        }}>
-                        Merge into…
-                    </button>
-                    <button
-                        type="button"
-                        class="btn-sm btn-text-danger detail-remove"
-                        disabled={mergeIntoBusy}
-                        onclick={() => {
-                            if (!detailManga || mergeIntoBusy) return
-                            if (
-                                !confirm(
-                                    `Remove "${detailManga.title}" from your library? Its reading history goes with it. To keep the history on another copy of this title, use Merge into instead.`
-                                )
-                            )
-                                return
-                            void remove(detailManga.id)
-                            closeDetail()
-                        }}>Remove</button>
-                    {#if mergeIntoFor === detailManga.id}
-                        {@const self = detailManga}
-                        <div class="merge-into" role="group" aria-label="Merge into another title">
-                            <p class="merge-into-h">Move this title's history onto another title</p>
-                            <input
-                                type="search"
-                                placeholder="Search your library"
-                                aria-label="Search your library for the title to keep"
-                                bind:value={mergeIntoQuery} />
-                            {#if mergeIntoCandidates.length === 0}
-                                <p class="merge-into-empty">
-                                    {mergeIntoQuery.trim()
-                                        ? "No title in your library matches."
-                                        : "Type part of the title to keep."}
-                                </p>
-                            {:else}
-                                <ul class="merge-into-list">
-                                    {#each mergeIntoCandidates as candidate (candidate.id)}
-                                        <li>
-                                            <button
-                                                type="button"
-                                                class="btn-sm btn-plain"
-                                                disabled={mergeIntoBusy}
-                                                onclick={() => void mergeInto(self, candidate)}>
-                                                {candidate.title}
-                                                {#if candidate.lastReadChapterNumber !== undefined}<span
-                                                        class="merge-into-meta"
-                                                        >read {candidate.lastReadChapterNumber}</span
-                                                    >{/if}
-                                            </button>
-                                        </li>
-                                    {/each}
-                                </ul>
-                            {/if}
-                            {#if mergeIntoError}<p class="detail-error">{mergeIntoError}</p>{/if}
-                        </div>
-                    {/if}
-                    {#if openSourceError}<p class="detail-error">{openSourceError}</p>{/if}
-                </div>
-            </aside>
-
-            <div class="detail-right" bind:this={detailRightEl}>
-                {#snippet chaptersSection()}
-                    <section class="detail-sec">
-                        <p class="detail-sec-h">Chapters</p>
-                        <div class="detail-two">
-                            <div class="detail-ch-row">
-                                <label class="menu-num">
-                                    Read ch
-                                    <input
-                                        type="number"
-                                        min="0"
-                                        step="0.1"
-                                        value={detailManga?.lastReadChapterNumber ?? ""}
-                                        onchange={e =>
-                                            detailManga &&
-                                            void setNumber(
-                                                detailManga,
-                                                "lastReadChapterNumber",
-                                                e.currentTarget.value
-                                            )} />
-                                </label>
-                                {#if detailManga?.lastReadChapterNumber !== undefined}
-                                    <button
-                                        type="button"
-                                        class="link-btn"
-                                        onclick={() => detailManga && void resetProgress(detailManga)}>
-                                        Reset progress
-                                    </button>
-                                {/if}
-                                <label class="menu-num">
-                                    Latest ch
-                                    <input
-                                        type="number"
-                                        min="0"
-                                        step="0.1"
-                                        value={detailManga?.latestChapterNumber ?? ""}
-                                        onchange={e =>
-                                            detailManga &&
-                                            void setNumber(
-                                                detailManga,
-                                                "latestChapterNumber",
-                                                e.currentTarget.value
-                                            )} />
-                                </label>
-                            </div>
-                            <div class="detail-stack">
-                                <label class="menu-toggle">
-                                    <input
-                                        type="checkbox"
-                                        checked={detailManga?.manualTracking ?? false}
-                                        onchange={e =>
-                                            detailManga && void setManual(detailManga, e.currentTarget.checked)} />
-                                    Manual tracking
-                                </label>
-                                <p class="detail-hint">
-                                    Keeps the numbers you set. The site is not checked for new chapters.
-                                </p>
-                            </div>
-                        </div>
-                        {#if detailManga && trackingOnlySourceIds.includes(detailManga.sourceId)}
-                            <p class="detail-hint">
-                                Updates when you visit: new chapters for this title are picked up when you open the
-                                site, not by background checks.
-                            </p>
-                        {/if}
-                    </section>
-                {/snippet}
-
-                {#if !noSite}{@render chaptersSection()}{/if}
-
-                <section class="detail-sec" id="detail-sources">
-                    <TitleSources
-                        mangaId={detailManga.id}
-                        refreshKey={sourcesRefresh}
-                        onMakeMain={candidate => detailManga && openChangeSource(detailManga, candidate)}
-                        onChangeSource={() => detailManga && openChangeSource(detailManga, null)}
-                        onChanged={() => void load()} />
-                    {#if entryNeedsSource(detailManga, relink)}
-                        <div class="detail-find">
-                            <p class="detail-sec-h">Find a live source (keeps your progress)</p>
-                            <FindSource
-                                manga={detailManga}
-                                {hasPermission}
-                                onPick={candidate => detailManga && openChangeSource(detailManga, candidate)} />
-                        </div>
-                    {/if}
-                    <div class="detail-mirrors">
-                        <button
-                            type="button"
-                            class="btn-sm btn-plain"
-                            disabled={mirrorChecking || !hasPermission}
-                            title={hasPermission
-                                ? "Search every supported source for this title"
-                                : "Grant source access first"}
-                            onclick={() => detailManga && void checkMirrors(detailManga)}>
-                            {mirrorChecking ? "Checking mirrors…" : "Check mirrors"}
-                        </button>
-                        {#if !mirrorChecking && mirrorCheckedFor === detailManga.id}
-                            {#if mirrorResults.length === 0}
-                                <span class="muted">No other supported mirror found.</span>
-                            {:else}
-                                <div class="mirror-list">
-                                    {#each mirrorResults as r}
-                                        {@const official = isOfficialUrl(r.url)}
-                                        <div class="mirror-row">
-                                            <span class="mirror-source"
-                                                >{official
-                                                    ? `Official · ${sourceName(r.sourceId)}`
-                                                    : sourceName(r.sourceId)}</span>
-                                            <span class="muted"
-                                                >{r.latestChapter ? `latest ch ${r.latestChapter}` : "-"}</span>
-                                            {#if detailManga && r.sourceId !== detailManga.sourceId}
-                                                <button
-                                                    type="button"
-                                                    class="btn-sm btn-secondary"
-                                                    onclick={() => detailManga && switchToMirror(detailManga, r)}>
-                                                    Switch
-                                                </button>
-                                            {:else}
-                                                <span class="muted">current</span>
-                                            {/if}
-                                            <button
-                                                type="button"
-                                                class="btn-sm btn-outline"
-                                                onclick={() => openExternal(r.url)}>Open</button>
-                                        </div>
-                                    {/each}
-                                </div>
-                            {/if}
-                        {/if}
-                    </div>
-                </section>
-
-                {#if noSite}{@render chaptersSection()}{/if}
-
-                <section class="detail-sec detail-two">
-                    <div class="detail-stack">
-                        <p class="detail-sec-h">Tags</p>
-                        {#if (detailManga.categories ?? []).length > 0}
-                            <div class="tag-chips">
-                                {#each detailManga.categories ?? [] as tag}
-                                    <span class="tag-chip">
-                                        <button
-                                            type="button"
-                                            class="tag-chip-label"
-                                            title={`Filter library by "${tag}"`}
-                                            onclick={() => {
-                                                filterByTag(tag)
-                                                closeDetail()
-                                            }}>{tag}</button>
-                                        <button
-                                            type="button"
-                                            class="tag-x"
-                                            aria-label={`Remove ${tag}`}
-                                            onclick={() => detailManga && void removeTag(detailManga, tag)}>×</button>
-                                    </span>
-                                {/each}
-                            </div>
-                        {:else}
-                            <p class="detail-hint">No tags yet.</p>
-                        {/if}
-                        <div class="tag-add">
-                            <input
-                                type="text"
-                                placeholder="Add tags (comma-separated)…"
-                                bind:value={tagDraft}
-                                onkeydown={e => {
-                                    if (e.key === "Enter") {
-                                        e.preventDefault()
-                                        if (detailManga) void addTagDraft(detailManga)
-                                    }
-                                }} />
-                            <button
-                                type="button"
-                                class="btn-sm btn-outline"
-                                disabled={!tagDraft.trim()}
-                                onclick={() => detailManga && void addTagDraft(detailManga)}>Add</button>
-                        </div>
-                    </div>
-                    <div class="detail-stack">
-                        <p class="detail-sec-h">Genres</p>
-                        {#if detailGenres(detailManga).length > 0}
-                            <div class="tag-chips">
-                                {#each detailGenres(detailManga) as g}
-                                    <span class="tag-chip genre-chip-ro">{g}</span>
-                                {/each}
-                            </div>
-                            <p class="detail-hint">From the source or AniList</p>
-                        {:else if genresLoading}
-                            <p class="detail-hint">Loading genres…</p>
-                        {:else}
-                            <p class="detail-hint">No genres known yet.</p>
-                        {/if}
-                    </div>
-                </section>
-
-                <section class="detail-sec">
-                    <div class="detail-sec-head">
-                        <label class="detail-sec-h" for="detail-notes">Notes</label>
-                        <label class="menu-toggle">
-                            <input
-                                type="checkbox"
-                                checked={detailManga.nsfw ?? false}
-                                onchange={e => detailManga && void setNsfw(detailManga, e.currentTarget.checked)} />
-                            NSFW (blur cover)
-                        </label>
-                    </div>
-                    <textarea
-                        id="detail-notes"
-                        class="detail-notes"
-                        rows="3"
-                        placeholder="Private notes about this title…"
-                        bind:value={noteDraft}
-                        onblur={() => detailManga && void saveNote(detailManga)}></textarea>
-                </section>
-
-                <section class="detail-sec">
-                    <div class="detail-sec-head">
-                        <p class="detail-sec-h">Reader for this title</p>
-                        <span class="detail-hint">Global default follows Settings</span>
-                    </div>
-                    <div class="detail-reading-row">
-                        <label class="menu-num">
-                            Direction
-                            <select
-                                value={detailManga.readingDirection ?? ""}
-                                onchange={e =>
-                                    detailManga && void setReadingDirection(detailManga, e.currentTarget.value)}>
-                                <option value="">Global default</option>
-                                <option value="ltr">Left → Right</option>
-                                <option value="rtl">Right → Left</option>
-                                <option value="vertical">Vertical</option>
-                            </select>
-                        </label>
-                        <label class="menu-num">
-                            Zoom / fit
-                            <select
-                                value={detailManga.pageFit ?? ""}
-                                onchange={e =>
-                                    detailManga && void setReadingPageFit(detailManga, e.currentTarget.value)}>
-                                <option value="">Global default</option>
-                                <option value="width">Fit width</option>
-                                <option value="height">Fit height</option>
-                                <option value="contain">Contain</option>
-                                <option value="original">Original size</option>
-                                <option value="actual">Actual size</option>
-                            </select>
-                        </label>
-                        <label class="menu-num">
-                            Page width
-                            <select
-                                value={detailManga.pageWidthPct != null ? String(detailManga.pageWidthPct) : ""}
-                                onchange={e =>
-                                    detailManga && void setReadingPageWidth(detailManga, e.currentTarget.value)}>
-                                <option value="">Global default</option>
-                                <option value="100">100%</option>
-                                <option value="90">90%</option>
-                                <option value="80">80%</option>
-                                <option value="70">70%</option>
-                                <option value="60">60%</option>
-                                <option value="50">50%</option>
-                                <option value="40">40%</option>
-                            </select>
-                        </label>
-                    </div>
-                </section>
-            </div>
-        </div>
-    </div>
+    {#if TitleDrawer}
+        <TitleDrawer
+            bind:library={libraryStore.rows}
+            bind:detailManga
+            bind:openSourceError
+            {updateStatus}
+            {hasPermission}
+            {autoPauseDays}
+            {coverSrcs}
+            {failedCovers}
+            {refreshingCovers}
+            {sourcesRefresh}
+            {trackingOnlySourceIds}
+            {load}
+            {coverFailed}
+            {coverHue}
+            {rate}
+            {markCaughtUp}
+            {remove}
+            {addTags}
+            {removeTag}
+            {filterByTag}
+            {discoverSimilarTo}
+            {openInReader}
+            {openInBrowser}
+            {openChangeSource} />
+    {/if}
 {/if}
 
-{#if sugToast}
+{#if suggestionsStore.toast}
     <div class="sug-toast" role="status" aria-live="polite">
-        <span>{sugToast}</span>
-        {#if sugToastAction}
+        <span>{suggestionsStore.toast}</span>
+        {#if suggestionsStore.toastAction}
             <button
                 type="button"
                 class="sug-toast-action"
                 onclick={() => {
-                    sugToastAction?.run()
-                    sugToast = ""
-                    sugToastAction = null
-                }}>{sugToastAction.label}</button>
+                    suggestionsStore.toastAction?.run()
+                    suggestionsStore.toast = ""
+                    suggestionsStore.toastAction = null
+                }}>{suggestionsStore.toastAction.label}</button>
         {/if}
     </div>
 {/if}
