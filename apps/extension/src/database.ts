@@ -8,6 +8,8 @@ import { z } from "zod"
 import { isPublicCoverUrl } from "./core/cover-url"
 import { isChapterLink } from "./chapter-link"
 import { chapterNumberInPath, matchReadChapterId } from "./core/chapter-number"
+import { afterCommit } from "./core/events"
+import { trackAllTitleWrites, trackTitleWrites } from "./core/repositories/title-changes"
 import {
     applyLatest,
     captureTitle,
@@ -22,7 +24,6 @@ import { holdPromotion } from "./core/promotion-lock"
 import { isDistinctiveName } from "./core/name-key"
 import { isStillSample } from "./core/sample-rows"
 import { sanitizeSourceName, type SourcePref } from "./core/source-labels"
-import { afterCommit } from "./core/events"
 import { laterCopyValues, type SyncValues } from "./sync-merge"
 import {
     envelopeStructureSchema,
@@ -338,12 +339,15 @@ const CLAMPED_MANGA_TIMESTAMPS = [
 // placement is too, since it would outrank every later removal.
 export async function healFutureUpdatedAt(now = Date.now()): Promise<number> {
     const limit = now + CLOCK_SKEW_MS
-    return db.manga
-        .filter(m => m.updatedAt > limit || (m.placedAt !== undefined && m.placedAt > limit))
-        .modify(m => {
+    const future = (row: LibraryManga) => row.updatedAt > limit || (row.placedAt !== undefined && row.placedAt > limit)
+    const ids = await db.manga.filter(future).primaryKeys()
+    if (ids.length === 0) return 0
+    return trackTitles(ids, () =>
+        db.manga.filter(future).modify(m => {
             if (m.updatedAt > limit) m.updatedAt = now
             if (m.placedAt !== undefined && m.placedAt > limit) m.placedAt = now
         })
+    )
 }
 
 const versionRecordImportSchema = z
@@ -724,6 +728,18 @@ function assertFiniteLatestChapterNumber(candidate: Partial<LibraryManga>): void
 
 export const db = new AmrDatabase()
 
+// Every title write runs through one of these, so it reports the rows and fields it changed once it commits.
+const trackTitles = <T>(ids: Iterable<string>, write: () => Promise<T>): Promise<T> =>
+    trackTitleWrites(db.manga, ids, write)
+const trackAllTitles = <T>(write: () => Promise<T>): Promise<T> => trackAllTitleWrites(db.manga, write)
+
+// The next list each title of this source gets is its baseline, not new chapters. Runs inside the caller's
+// transaction over archProfiles and manga.
+async function holdBackFirstLists(sourceId: string): Promise<void> {
+    const ids = await db.manga.where("sourceId").equals(sourceId).primaryKeys()
+    await trackTitles(ids, () => db.manga.where("sourceId").equals(sourceId).modify({ listBaselinePending: true }))
+}
+
 // ARCH TRACK A (experimental): CRUD for user-imported source profiles.
 export async function putArchProfile(id: string, profile: unknown, origin: ArchProfileOrigin = "user"): Promise<void> {
     await db.archProfiles.put({ id, profile, importedAt: Date.now(), origin })
@@ -755,7 +771,7 @@ export async function storeDerivedSeedList(
         const row = await db.archProfiles.get(id)
         if (!row || !isStillSeed(row)) return false
         await db.archProfiles.put({ ...row, origin: "seed", derivedList })
-        await db.manga.where("sourceId").equals(id).modify({ listBaselinePending: true })
+        await holdBackFirstLists(id)
         return true
     })
 }
@@ -771,7 +787,7 @@ export async function storeReprobedSiteProfile(
         const row = await db.archProfiles.get(id)
         if (!row || !isUnchanged(row)) return false
         await db.archProfiles.put({ ...row, profile })
-        await db.manga.where("sourceId").equals(id).modify({ listBaselinePending: true })
+        await holdBackFirstLists(id)
         return true
     })
 }
@@ -788,7 +804,7 @@ export async function replaceArchProfileRecipe(
         const next = row ? change(row) : undefined
         if (!next || next.id !== id) return false
         await db.archProfiles.put(next)
-        await db.manga.where("sourceId").equals(id).modify({ listBaselinePending: true })
+        await holdBackFirstLists(id)
         return true
     })
 }
@@ -884,10 +900,12 @@ export async function dropCachedCover(mangaId: string): Promise<void> {
 
 // A placeholder a site served as the cover is worse than none: without it the library shows the title's initial.
 export async function dropPlaceholderCover(mangaId: string): Promise<void> {
-    await db.transaction("rw", [db.manga, db.covers], async () => {
-        await db.manga.update(mangaId, { coverUrl: undefined })
-        await db.covers.delete(mangaId)
-    })
+    await trackTitles([mangaId], () =>
+        db.transaction("rw", [db.manga, db.covers], async () => {
+            await db.manga.update(mangaId, { coverUrl: undefined })
+            await db.covers.delete(mangaId)
+        })
+    )
 }
 
 export async function getCachedCover(mangaId: string): Promise<Blob | undefined> {
@@ -910,6 +928,10 @@ export async function getCachedCovers(mangaIds: readonly string[]): Promise<Map<
 
 // Returns the ids of the titles it cleared. What the account showed for them goes too.
 export async function clearLibrary(): Promise<string[]> {
+    return trackAllTitles(() => clearLibraryRows())
+}
+
+async function clearLibraryRows(): Promise<string[]> {
     return db.transaction(
         "rw",
         [
@@ -950,7 +972,7 @@ export async function clearHistory(): Promise<void> {
 // Account-sync writes (handlers/account.ts). A pulled server copy is applied only after the
 // caller has checked it is newer than the local row, so these are plain writes with no merge.
 export async function applySyncedManga(mangaId: string, patch: Partial<LibraryManga>): Promise<void> {
-    await db.manga.update(mangaId, patch)
+    await trackTitles([mangaId], () => db.manga.update(mangaId, patch))
 }
 
 // What the account last showed for one row. Sync treats a field that differs from it as a local edit.
@@ -977,7 +999,7 @@ export async function clearSyncShadows(): Promise<void> {
 
 // Untyped table, so `undefined` clears a field. Same idiom as the repair sweeps.
 export async function patchSyncedManga(mangaId: string, patch: Record<string, unknown>): Promise<void> {
-    await db.table("manga").update(mangaId, patch)
+    await trackTitles([mangaId], () => db.table("manga").update(mangaId, patch))
 }
 
 // One pulled row: re-reads inside a transaction, because a member's edit can land during a long paged
@@ -987,16 +1009,18 @@ export async function mergeSyncedManga(
     shadow: SyncShadow,
     merge: (local: LibraryManga) => Record<string, unknown>
 ): Promise<boolean> {
-    return db.transaction("rw", db.manga, db.syncShadow, db.chapters, async () => {
-        const local = await db.manga.get(mangaId)
-        if (!local) return false
-        const patch = merge(local)
-        await db.syncShadow.put(shadow)
-        if (Object.keys(patch).length === 0) return false
-        await keepSyncedIdsWithTheirNumbers(local, patch)
-        await db.table("manga").update(mangaId, patch)
-        return true
-    })
+    return trackTitles([mangaId], () =>
+        db.transaction("rw", db.manga, db.syncShadow, db.chapters, async () => {
+            const local = await db.manga.get(mangaId)
+            if (!local) return false
+            const patch = merge(local)
+            await db.syncShadow.put(shadow)
+            if (Object.keys(patch).length === 0) return false
+            await keepSyncedIdsWithTheirNumbers(local, patch)
+            await db.table("manga").update(mangaId, patch)
+            return true
+        })
+    )
 }
 
 // Chapter ids never sync, so a number taken from the account keeps this device's id only when that id's
@@ -1018,16 +1042,18 @@ export async function applySyncAnswer(
         shadow: SyncShadow | undefined
     ) => { shadow: SyncShadow; patch: Record<string, unknown> }
 ): Promise<boolean> {
-    return db.transaction("rw", db.manga, db.syncShadow, db.chapters, async () => {
-        const local = await db.manga.get(mangaId)
-        if (!local) return false
-        const { shadow, patch } = answer(local, await db.syncShadow.get(mangaId))
-        await db.syncShadow.put(shadow)
-        if (Object.keys(patch).length === 0) return false
-        await keepSyncedIdsWithTheirNumbers(local, patch)
-        await db.table("manga").update(mangaId, patch)
-        return true
-    })
+    return trackTitles([mangaId], () =>
+        db.transaction("rw", db.manga, db.syncShadow, db.chapters, async () => {
+            const local = await db.manga.get(mangaId)
+            if (!local) return false
+            const { shadow, patch } = answer(local, await db.syncShadow.get(mangaId))
+            await db.syncShadow.put(shadow)
+            if (Object.keys(patch).length === 0) return false
+            await keepSyncedIdsWithTheirNumbers(local, patch)
+            await db.table("manga").update(mangaId, patch)
+            return true
+        })
+    )
 }
 
 // The link a row's own address implies. Without a link a title is never checked for updates.
@@ -1048,13 +1074,15 @@ function impliedSourceLink(row: LibraryManga): SourceLinkRecord | undefined {
 // A pulled title that is not here. Returns false, writing nothing, when a title with its id was added here
 // since the caller looked: that one is merged with the pulled copy instead of replaced by it.
 export async function addSyncedManga(record: LibraryManga): Promise<boolean> {
-    return db.transaction("rw", db.manga, db.sourceLinks, async () => {
-        if (await db.manga.get(record.id)) return false
-        await db.manga.put(record)
-        const link = impliedSourceLink(record)
-        if (link && !(await db.sourceLinks.get(record.id))) await db.sourceLinks.put(link)
-        return true
-    })
+    return trackTitles([record.id], () =>
+        db.transaction("rw", db.manga, db.sourceLinks, async () => {
+            if (await db.manga.get(record.id)) return false
+            await db.manga.put(record)
+            const link = impliedSourceLink(record)
+            if (link && !(await db.sourceLinks.get(record.id))) await db.sourceLinks.put(link)
+            return true
+        })
+    )
 }
 
 // Titles pulled from the account sync before addSyncedManga wrote a link have none. Rebuilds it from the
@@ -1101,12 +1129,18 @@ async function deleteMangaRows(row: LibraryManga | undefined, mangaId: string): 
 }
 
 export async function removeManga(mangaId: string): Promise<void> {
-    await db.transaction("rw", mangaTables(), async () => deleteMangaRows(await db.manga.get(mangaId), mangaId))
+    await trackTitles([mangaId], () =>
+        db.transaction("rw", mangaTables(), async () => deleteMangaRows(await db.manga.get(mangaId), mangaId))
+    )
 }
 
 // A pulled delete: re-reads inside the transaction, because the backup taken before it is slow and a
 // member's edit can land meanwhile. A row edited after the delete was made stays. Returns whether it went.
 export async function removeSyncedMangaUnlessNewer(mangaId: string, deletedAt: number): Promise<boolean> {
+    return trackTitles([mangaId], () => removeSyncedRowUnlessNewer(mangaId, deletedAt))
+}
+
+async function removeSyncedRowUnlessNewer(mangaId: string, deletedAt: number): Promise<boolean> {
     return db.transaction("rw", mangaTables(), async () => {
         const local = await db.manga.get(mangaId)
         if (!local || local.updatedAt > deletedAt) return false
@@ -1120,6 +1154,15 @@ export async function rekeyManga(
     next: LibraryManga,
     newSourceLink: SourceLinkRecord,
     { relinked = false }: { relinked?: boolean } = {}
+): Promise<void> {
+    await trackTitles([oldId, next.id], () => rekeyRows(oldId, next, newSourceLink, relinked))
+}
+
+async function rekeyRows(
+    oldId: string,
+    next: LibraryManga,
+    newSourceLink: SourceLinkRecord,
+    relinked: boolean
 ): Promise<void> {
     await db.transaction(
         "rw",
@@ -1318,75 +1361,89 @@ async function promoteOne(
             // later can briefly mint a second `:chapter:` row under the new slug until the visit/list fold runs.
             // Acceptable and self-healing, so it is not reconciled here.
             const nextId = `${toSourceId}:manga:${sourceMangaId}`
-            const here = await db.manga.get(nextId)
-            if (here) {
-                // A copy pulled from the account keeps a value it changed later than the title here did.
-                const later = fromSync
-                    ? laterCopyValues(
-                          here as unknown as SyncValues,
-                          await db.syncShadow.get(nextId),
-                          { ...row, clientUpdatedAt: row.updatedAt } as unknown as SyncValues,
-                          here.updatedAt
-                      )
-                    : {}
-                // The detected site and the followed one are the same site with the same numbering, so a
-                // title the followed source already has takes what the detected copy read further, and the
-                // chapters and progress it holds are carried over rather than dropped with the old row.
-                const kept = await db.chapters.where("mangaId").equals(nextId).toArray()
-                await remapExternalChapterProgress(row.id, kept)
-                for (const chapter of await db.chapters.where("mangaId").equals(row.id).toArray()) {
-                    if (findCanonicalChapter(chapter, kept)) continue
-                    await db.chapters.update(chapter.id, { mangaId: nextId, sourceId: toSourceId })
-                }
-                await mergeMangaRecords(nextId, [row.id], { sameSite: true })
-                await db.manga.update(nextId, { ...(later as Partial<LibraryManga>), listBaselinePending: true })
-                return nextId
-            }
-            const removedAt = removedHere[nextId]
-            if (fromSync && removedAt !== undefined && removedAt >= row.updatedAt) {
-                for (const table of [db.chapters, db.progress, db.historyEvents, db.downloads, db.pageBookmarks]) {
-                    await table.where("mangaId").equals(row.id).delete()
-                }
-                await db.covers.delete(row.id)
-                await db.sourceLinks.delete(row.id)
-                await db.manga.delete(row.id)
-                return nextId
-            }
-            const now = Date.now()
-            const link = await db.sourceLinks.get(row.id)
-            await db.manga.delete(row.id)
-            await db.manga.put({
-                ...row,
-                id: nextId,
-                sourceId: toSourceId,
-                sourceMangaId,
-                ...(mangaUrl !== undefined ? { mangaUrl } : {}),
-                listBaselinePending: true,
-                updatedAt: fromSync ? row.updatedAt : now
-            })
-            await db.sourceLinks.delete(row.id)
-            await db.sourceLinks.put({
-                mangaId: nextId,
-                sourceId: toSourceId,
-                url: mangaUrl ?? link?.url ?? row.sourceUrl,
-                sourceMangaId,
-                title: row.title,
-                addedAt: link?.addedAt ?? row.addedAt,
-                updatedAt: now
-            })
-            await db.chapters.where("mangaId").equals(row.id).modify({ mangaId: nextId, sourceId: toSourceId })
-            await db.progress.where("mangaId").equals(row.id).modify({ mangaId: nextId })
-            await db.historyEvents.where("mangaId").equals(row.id).modify({ mangaId: nextId })
-            await db.downloads.where("mangaId").equals(row.id).modify({ mangaId: nextId })
-            await db.pageBookmarks.where("mangaId").equals(row.id).modify({ mangaId: nextId })
-            const cover = await db.covers.get(row.id)
-            if (cover) {
-                await db.covers.put({ ...cover, mangaId: nextId })
-                await db.covers.delete(row.id)
-            }
-            return nextId
+            return trackTitles([row.id, nextId], () =>
+                promoteRow(row, nextId, toSourceId, sourceMangaId, mangaUrl, { fromSync, removedHere })
+            )
         }
     )
+}
+
+// The writes of promoteOne once the moved title's new id is known, inside promoteOne's transaction.
+async function promoteRow(
+    row: LibraryManga,
+    nextId: string,
+    toSourceId: string,
+    sourceMangaId: string,
+    mangaUrl: string | undefined,
+    { fromSync = false, removedHere = {} }: PromoteOptions
+): Promise<string> {
+    const here = await db.manga.get(nextId)
+    if (here) {
+        // A copy pulled from the account keeps a value it changed later than the title here did.
+        const later = fromSync
+            ? laterCopyValues(
+                  here as unknown as SyncValues,
+                  await db.syncShadow.get(nextId),
+                  { ...row, clientUpdatedAt: row.updatedAt } as unknown as SyncValues,
+                  here.updatedAt
+              )
+            : {}
+        // The detected site and the followed one are the same site with the same numbering, so a
+        // title the followed source already has takes what the detected copy read further, and the
+        // chapters and progress it holds are carried over rather than dropped with the old row.
+        const kept = await db.chapters.where("mangaId").equals(nextId).toArray()
+        await remapExternalChapterProgress(row.id, kept)
+        for (const chapter of await db.chapters.where("mangaId").equals(row.id).toArray()) {
+            if (findCanonicalChapter(chapter, kept)) continue
+            await db.chapters.update(chapter.id, { mangaId: nextId, sourceId: toSourceId })
+        }
+        await mergeMangaRecords(nextId, [row.id], { sameSite: true })
+        await db.manga.update(nextId, { ...(later as Partial<LibraryManga>), listBaselinePending: true })
+        return nextId
+    }
+    const removedAt = removedHere[nextId]
+    if (fromSync && removedAt !== undefined && removedAt >= row.updatedAt) {
+        for (const table of [db.chapters, db.progress, db.historyEvents, db.downloads, db.pageBookmarks]) {
+            await table.where("mangaId").equals(row.id).delete()
+        }
+        await db.covers.delete(row.id)
+        await db.sourceLinks.delete(row.id)
+        await db.manga.delete(row.id)
+        return nextId
+    }
+    const now = Date.now()
+    const link = await db.sourceLinks.get(row.id)
+    await db.manga.delete(row.id)
+    await db.manga.put({
+        ...row,
+        id: nextId,
+        sourceId: toSourceId,
+        sourceMangaId,
+        ...(mangaUrl !== undefined ? { mangaUrl } : {}),
+        listBaselinePending: true,
+        updatedAt: fromSync ? row.updatedAt : now
+    })
+    await db.sourceLinks.delete(row.id)
+    await db.sourceLinks.put({
+        mangaId: nextId,
+        sourceId: toSourceId,
+        url: mangaUrl ?? link?.url ?? row.sourceUrl,
+        sourceMangaId,
+        title: row.title,
+        addedAt: link?.addedAt ?? row.addedAt,
+        updatedAt: now
+    })
+    await db.chapters.where("mangaId").equals(row.id).modify({ mangaId: nextId, sourceId: toSourceId })
+    await db.progress.where("mangaId").equals(row.id).modify({ mangaId: nextId })
+    await db.historyEvents.where("mangaId").equals(row.id).modify({ mangaId: nextId })
+    await db.downloads.where("mangaId").equals(row.id).modify({ mangaId: nextId })
+    await db.pageBookmarks.where("mangaId").equals(row.id).modify({ mangaId: nextId })
+    const cover = await db.covers.get(row.id)
+    if (cover) {
+        await db.covers.put({ ...cover, mangaId: nextId })
+        await db.covers.delete(row.id)
+    }
+    return nextId
 }
 
 // Merges one or more "loser" duplicate manga records into a single surviving
@@ -1405,6 +1462,14 @@ export async function mergeMangaRecords(
     primaryId: string,
     loserIds: string[],
     options: { sameSite?: boolean; placedAt?: number } = {}
+): Promise<LibraryManga> {
+    return trackTitles([primaryId, ...loserIds], () => mergeRows(primaryId, loserIds, options))
+}
+
+async function mergeRows(
+    primaryId: string,
+    loserIds: string[],
+    options: { sameSite?: boolean; placedAt?: number }
 ): Promise<LibraryManga> {
     return db.transaction(
         "rw",
@@ -1702,7 +1767,7 @@ export async function fixupDanglingChapterIds(
         patch.latestChapterId = match?.id
     }
     if (Object.keys(patch).length > 0) {
-        await db.manga.update(mangaId, patch as Partial<LibraryManga>)
+        await trackTitles([mangaId], () => db.manga.update(mangaId, patch as Partial<LibraryManga>))
     }
 }
 
@@ -1754,12 +1819,14 @@ export async function saveResolvedChapter(input: {
     sourceLink: SourceLinkRecord
     chapters?: ChapterRecord[]
 }): Promise<void> {
-    await db.transaction("rw", db.manga, db.sourceLinks, db.chapters, async () => {
-        const manga = captureTitle(await db.manga.get(input.manga.id), input)
-        await db.manga.put(manga)
-        await db.sourceLinks.put(input.sourceLink)
-        await db.chapters.bulkPut(input.chapters ?? [input.chapter])
-    })
+    await trackTitles([input.manga.id], () =>
+        db.transaction("rw", db.manga, db.sourceLinks, db.chapters, async () => {
+            const manga = captureTitle(await db.manga.get(input.manga.id), input)
+            await db.manga.put(manga)
+            await db.sourceLinks.put(input.sourceLink)
+            await db.chapters.bulkPut(input.chapters ?? [input.chapter])
+        })
+    )
 }
 
 // Persists the reader's freshly-resolved chapter, and (only if the library entry
@@ -1782,7 +1849,7 @@ export async function saveReaderResolvedChapter(input: {
         if (existing === undefined) return
         await db.chapters.put(input.chapter)
         if (input.coverUrl && !existing.coverUrl) {
-            await db.manga.update(input.mangaId, { coverUrl: input.coverUrl })
+            await trackTitles([input.mangaId], () => db.manga.update(input.mangaId, { coverUrl: input.coverUrl }))
         }
     })
 }
@@ -1791,7 +1858,7 @@ export async function saveReaderResolvedChapter(input: {
 // no-restricted-syntax guard scoped to handlers/** in eslint.config.js). Passing
 // `undefined` for a field clears it, matching Dexie's update() semantics.
 export async function updateManga(mangaId: string, patch: Partial<LibraryManga>): Promise<void> {
-    await db.manga.update(mangaId, patch)
+    await trackTitles([mangaId], () => db.manga.update(mangaId, patch))
 }
 
 // Sets or clears (undefined) a title's note, stamping updatedAt so the account-sync push selects it.
@@ -2049,33 +2116,40 @@ export async function mergeImportedManga(
         for (const row of rows) counts[row.group]++
         if (dryRun) return { rows, counts }
 
-        for (const [id, patch] of patches) {
-            const update: Partial<LibraryManga> = { ...patch }
-            // The read number and its chapter id move together: point the id at the furthest cached
-            // chapter at or below the new number, or clear it so no stale id outlives the number.
-            if (patch.lastReadChapterNumber !== undefined) {
-                const chapters = await db.chapters.where("mangaId").equals(id).toArray()
-                ;(update as Record<string, unknown>).lastReadChapterId = matchReadChapterId(
-                    chapters,
-                    patch.lastReadChapterNumber
-                )
-                // A raised latest takes the id of its own chapter, or none.
-                const latestNumber = patch.latestChapterNumber
-                if (latestNumber !== undefined) {
-                    const chapterId = chapters.find(c => c.sortKey === latestNumber)?.id
-                    Object.assign(
-                        update,
-                        applyLatest(undefined, { chapterId, number: latestNumber }, now, { isNew: false })
+        return trackTitles([...patches.keys(), ...toWrite.map(row => row.id)], async () => {
+            for (const [id, patch] of patches) {
+                const update: Partial<LibraryManga> = { ...patch }
+                // The read number and its chapter id move together: point the id at the furthest cached
+                // chapter at or below the new number, or clear it so no stale id outlives the number.
+                if (patch.lastReadChapterNumber !== undefined) {
+                    const chapters = await db.chapters.where("mangaId").equals(id).toArray()
+                    ;(update as Record<string, unknown>).lastReadChapterId = matchReadChapterId(
+                        chapters,
+                        patch.lastReadChapterNumber
                     )
+                    // A raised latest takes the id of its own chapter, or none.
+                    const latestNumber = patch.latestChapterNumber
+                    if (latestNumber !== undefined) {
+                        const chapterId = chapters.find(c => c.sortKey === latestNumber)?.id
+                        Object.assign(
+                            update,
+                            applyLatest(undefined, { chapterId, number: latestNumber }, now, { isNew: false })
+                        )
+                    }
                 }
+                if (
+                    patch.lastReadChapterNumber !== undefined ||
+                    patch.categories ||
+                    patch.notes ||
+                    patch.readingStatus
+                ) {
+                    update.updatedAt = now
+                }
+                await db.manga.update(id, update)
             }
-            if (patch.lastReadChapterNumber !== undefined || patch.categories || patch.notes || patch.readingStatus) {
-                update.updatedAt = now
-            }
-            await db.manga.update(id, update)
-        }
-        if (toWrite.length > 0) await db.manga.bulkPut(toWrite)
-        return { rows, counts }
+            if (toWrite.length > 0) await db.manga.bulkPut(toWrite)
+            return { rows, counts }
+        })
     })
 }
 
@@ -2147,10 +2221,12 @@ export async function linkMangaToUrl(
     mangaPatch: Partial<LibraryManga>,
     sourceLink: SourceLinkRecord
 ): Promise<void> {
-    await db.transaction("rw", db.manga, db.sourceLinks, async () => {
-        await db.manga.update(mangaId, mangaPatch)
-        await db.sourceLinks.put(sourceLink)
-    })
+    await trackTitles([mangaId], () =>
+        db.transaction("rw", db.manga, db.sourceLinks, async () => {
+            await db.manga.update(mangaId, mangaPatch)
+            await db.sourceLinks.put(sourceLink)
+        })
+    )
 }
 
 // library:link-url background chapter fetch - store the fetched chapters and,
@@ -2160,13 +2236,15 @@ export async function saveLinkedChapters(
     chapters: ChapterRecord[],
     latestPatch: Partial<LibraryManga> | undefined
 ): Promise<void> {
-    await db.transaction("rw", db.chapters, db.manga, async () => {
-        // The chapter list is fetched over the network first; if the user removed the title in
-        // the meantime, writing its chapters now would orphan them (no parent manga row). Skip.
-        if ((await db.manga.get(mangaId)) === undefined) return
-        await db.chapters.bulkPut(chapters)
-        if (latestPatch) await db.manga.update(mangaId, latestPatch)
-    })
+    await trackTitles([mangaId], () =>
+        db.transaction("rw", db.chapters, db.manga, async () => {
+            // The chapter list is fetched over the network first; if the user removed the title in
+            // the meantime, writing its chapters now would orphan them (no parent manga row). Skip.
+            if ((await db.manga.get(mangaId)) === undefined) return
+            await db.chapters.bulkPut(chapters)
+            if (latestPatch) await db.manga.update(mangaId, latestPatch)
+        })
+    )
 }
 
 // library:switch - swap a title's source: drop the old mirror's now-stale chapter
@@ -2180,26 +2258,28 @@ export async function switchMangaSource(input: {
     numberingUnreliable: boolean
     sourceLink: SourceLinkRecord
 }): Promise<void> {
-    await db.transaction("rw", db.manga, db.sourceLinks, db.chapters, async () => {
-        // library:switch fetches the new mirror's list over the network before this write, so
-        // re-check: a concurrent library:remove would otherwise leave orphan chapters AND an
-        // orphan source link (the latter silently drops the title from update checks).
-        if ((await db.manga.get(input.mangaId)) === undefined) return
-        await db.chapters
-            .where("mangaId")
-            .equals(input.mangaId)
-            .and(c => c.sourceId !== input.sourceId)
-            .delete()
-        await db.chapters.bulkPut(input.chapters)
-        await db.manga.update(input.mangaId, input.mangaPatch)
-        await db.manga.update(input.mangaId, {
-            manualTracking: undefined
-        } as unknown as Partial<LibraryManga>)
-        await db.manga.update(input.mangaId, {
-            chapterNumberingUnreliable: input.numberingUnreliable ? true : undefined
-        } as Partial<LibraryManga>)
-        await db.sourceLinks.put(input.sourceLink)
-    })
+    await trackTitles([input.mangaId], () =>
+        db.transaction("rw", db.manga, db.sourceLinks, db.chapters, async () => {
+            // library:switch fetches the new mirror's list over the network before this write, so
+            // re-check: a concurrent library:remove would otherwise leave orphan chapters AND an
+            // orphan source link (the latter silently drops the title from update checks).
+            if ((await db.manga.get(input.mangaId)) === undefined) return
+            await db.chapters
+                .where("mangaId")
+                .equals(input.mangaId)
+                .and(c => c.sourceId !== input.sourceId)
+                .delete()
+            await db.chapters.bulkPut(input.chapters)
+            await db.manga.update(input.mangaId, input.mangaPatch)
+            await db.manga.update(input.mangaId, {
+                manualTracking: undefined
+            } as unknown as Partial<LibraryManga>)
+            await db.manga.update(input.mangaId, {
+                chapterNumberingUnreliable: input.numberingUnreliable ? true : undefined
+            } as Partial<LibraryManga>)
+            await db.sourceLinks.put(input.sourceLink)
+        })
+    )
 }
 
 // updates:check per-title write - store the freshly-listed chapters (optionally
@@ -2235,64 +2315,66 @@ export async function applyUpdateCheckResult(input: {
     let advanced = false
     let stoppedShort = false
     let superseded = false
-    await db.transaction("rw", [db.chapters, db.manga, db.sourceLinks, db.progress, db.historyEvents], async () => {
-        // If the user removed (or merged away) this title during the multi-hundred-ms
-        // chapter-list fetch, its chapter rows were deleted with it - writing the freshly
-        // fetched chapters back would leave orphan rows with no parent manga. Gate on the
-        // manga still existing, same as repairMangahubChapters.
-        const current = await db.manga.get(input.mangaId)
-        if (current === undefined) return
-        if (input.listedFrom) {
-            const link = await db.sourceLinks.get(input.mangaId)
-            if (
-                link?.sourceId !== input.listedFrom.sourceId ||
-                link.url !== input.listedFrom.url ||
-                (link.sourceMangaId ?? "") !== (input.listedFrom.sourceMangaId ?? "")
-            ) {
-                superseded = true
-                return
+    await trackTitles([input.mangaId], () =>
+        db.transaction("rw", [db.chapters, db.manga, db.sourceLinks, db.progress, db.historyEvents], async () => {
+            // If the user removed (or merged away) this title during the multi-hundred-ms
+            // chapter-list fetch, its chapter rows were deleted with it - writing the freshly
+            // fetched chapters back would leave orphan rows with no parent manga. Gate on the
+            // manga still existing, same as repairMangahubChapters.
+            const current = await db.manga.get(input.mangaId)
+            if (current === undefined) return
+            if (input.listedFrom) {
+                const link = await db.sourceLinks.get(input.mangaId)
+                if (
+                    link?.sourceId !== input.listedFrom.sourceId ||
+                    link.url !== input.listedFrom.url ||
+                    (link.sourceMangaId ?? "") !== (input.listedFrom.sourceMangaId ?? "")
+                ) {
+                    superseded = true
+                    return
+                }
             }
-        }
-        const stored = input.profileListed ? await db.chapters.where("mangaId").equals(input.mangaId).toArray() : []
-        await db.chapters.bulkPut(input.chapters)
-        if (input.purgeStaleMangahub) {
-            await input.purgeStaleMangahub(new Set(input.chapters.map(c => c.id)))
-        }
-        if (input.profileListed) await foldVisitRows(current, stored, input.chapters)
-        const latest = input.latest
-        const previousNumber = input.profileListed ? current.latestChapterNumber : input.previousLatestChapterNumber
-        const previousId = input.profileListed ? current.latestChapterId : input.previousLatestChapterId
-        stoppedShort =
-            input.profileListed === true &&
-            latest !== undefined &&
-            previousNumber !== undefined &&
-            latest.sortKey < previousNumber
-        if (latest && latest.id !== previousId && !stoppedShort) {
-            const baseline =
+            const stored = input.profileListed ? await db.chapters.where("mangaId").equals(input.mangaId).toArray() : []
+            await db.chapters.bulkPut(input.chapters)
+            if (input.purgeStaleMangahub) {
+                await input.purgeStaleMangahub(new Set(input.chapters.map(c => c.id)))
+            }
+            if (input.profileListed) await foldVisitRows(current, stored, input.chapters)
+            const latest = input.latest
+            const previousNumber = input.profileListed ? current.latestChapterNumber : input.previousLatestChapterNumber
+            const previousId = input.profileListed ? current.latestChapterId : input.previousLatestChapterId
+            stoppedShort =
                 input.profileListed === true &&
-                (current.listBaselinePending === true || (previousNumber === undefined && previousId === undefined))
-            advanced = !baseline && (!Number.isFinite(latest.sortKey) || latest.sortKey > (previousNumber ?? -1))
-            // The source itself may now list a lower latest (a re-slug or a removed chapter), which sync may
-            // then lower too. The new-chapter time is stamped only on a genuine advance, not on a re-slug, so
-            // "recently updated" reflects real releases.
-            const now = Date.now()
-            await db.manga.update(input.mangaId, {
-                ...applyLatest(
-                    previousNumber,
-                    { chapterId: latest.id, number: Number.isFinite(latest.sortKey) ? latest.sortKey : undefined },
-                    now,
-                    { isNew: advanced }
-                ),
-                sourceUrl: latest.url,
-                updatedAt: now
-            })
-        }
-        if (current.listBaselinePending && input.chapters.length > 0) {
-            await db.manga.update(input.mangaId, {
-                listBaselinePending: undefined
-            } as unknown as Partial<LibraryManga>)
-        }
-    })
+                latest !== undefined &&
+                previousNumber !== undefined &&
+                latest.sortKey < previousNumber
+            if (latest && latest.id !== previousId && !stoppedShort) {
+                const baseline =
+                    input.profileListed === true &&
+                    (current.listBaselinePending === true || (previousNumber === undefined && previousId === undefined))
+                advanced = !baseline && (!Number.isFinite(latest.sortKey) || latest.sortKey > (previousNumber ?? -1))
+                // The source itself may now list a lower latest (a re-slug or a removed chapter), which sync may
+                // then lower too. The new-chapter time is stamped only on a genuine advance, not on a re-slug, so
+                // "recently updated" reflects real releases.
+                const now = Date.now()
+                await db.manga.update(input.mangaId, {
+                    ...applyLatest(
+                        previousNumber,
+                        { chapterId: latest.id, number: Number.isFinite(latest.sortKey) ? latest.sortKey : undefined },
+                        now,
+                        { isNew: advanced }
+                    ),
+                    sourceUrl: latest.url,
+                    updatedAt: now
+                })
+            }
+            if (current.listBaselinePending && input.chapters.length > 0) {
+                await db.manga.update(input.mangaId, {
+                    listBaselinePending: undefined
+                } as unknown as Partial<LibraryManga>)
+            }
+        })
+    )
     return { advanced, stoppedShort, superseded }
 }
 
@@ -2333,41 +2415,43 @@ export async function repairMangahubChapters(input: {
     latest: ChapterRecord | undefined
     purgeStaleMangahub: (freshChapterIds: Set<string>) => Promise<void>
 }): Promise<boolean> {
-    return db.transaction("rw", db.chapters, db.manga, async () => {
-        const existing = await db.manga.get(input.mangaId)
-        if (existing === undefined) return false
-        await db.chapters.bulkPut(input.chapters)
-        await input.purgeStaleMangahub(new Set(input.chapters.map(c => c.id)))
-        // A pre-fix trackExternalChapter stored an internal id (>= floor) as
-        // lastReadChapterNumber - it can't be a real read position (real chapters never
-        // reach the floor), and left as-is it freezes the ratchet and shows a garbage
-        // number on the Updates page. Clear it (and the ext id it points at) so the
-        // position re-derives from the next real read.
-        if (input.latest) {
-            await db.manga.update(input.mangaId, {
-                latestChapterId: input.latest.id,
-                sourceUrl: input.latest.url,
-                ...(Number.isFinite(input.latest.sortKey) ? { latestChapterNumber: input.latest.sortKey } : {}),
-                latestResetAt: Date.now(),
-                updatedAt: Date.now()
-            })
-        }
-        // Clear a poisoned lastReadChapterNumber (an internal id the pre-fix trackExternalChapter
-        // stored) so the ratchet unfreezes and the Updates page stops showing a garbage number;
-        // the position re-derives from the next real read. Uses the untyped table so `undefined`
-        // clears the field (the typed db.manga.update rejects undefined under
-        // exactOptionalPropertyTypes) - same idiom as the coverUrl clear in the v-migration above.
-        if ((existing.lastReadChapterNumber ?? 0) >= MANGAHUB_INTERNAL_ID_MIN) {
-            await db.table("manga").update(input.mangaId, {
-                lastReadChapterNumber: undefined,
-                lastReadChapterId: undefined,
-                lastReadAt: undefined,
-                progressResetAt: Date.now(),
-                updatedAt: Date.now()
-            })
-        }
-        return true
-    })
+    return trackTitles([input.mangaId], () =>
+        db.transaction("rw", db.chapters, db.manga, async () => {
+            const existing = await db.manga.get(input.mangaId)
+            if (existing === undefined) return false
+            await db.chapters.bulkPut(input.chapters)
+            await input.purgeStaleMangahub(new Set(input.chapters.map(c => c.id)))
+            // A pre-fix trackExternalChapter stored an internal id (>= floor) as
+            // lastReadChapterNumber - it can't be a real read position (real chapters never
+            // reach the floor), and left as-is it freezes the ratchet and shows a garbage
+            // number on the Updates page. Clear it (and the ext id it points at) so the
+            // position re-derives from the next real read.
+            if (input.latest) {
+                await db.manga.update(input.mangaId, {
+                    latestChapterId: input.latest.id,
+                    sourceUrl: input.latest.url,
+                    ...(Number.isFinite(input.latest.sortKey) ? { latestChapterNumber: input.latest.sortKey } : {}),
+                    latestResetAt: Date.now(),
+                    updatedAt: Date.now()
+                })
+            }
+            // Clear a poisoned lastReadChapterNumber (an internal id the pre-fix trackExternalChapter
+            // stored) so the ratchet unfreezes and the Updates page stops showing a garbage number;
+            // the position re-derives from the next real read. Uses the untyped table so `undefined`
+            // clears the field (the typed db.manga.update rejects undefined under
+            // exactOptionalPropertyTypes) - same idiom as the coverUrl clear in the v-migration above.
+            if ((existing.lastReadChapterNumber ?? 0) >= MANGAHUB_INTERNAL_ID_MIN) {
+                await db.table("manga").update(input.mangaId, {
+                    lastReadChapterNumber: undefined,
+                    lastReadChapterId: undefined,
+                    lastReadAt: undefined,
+                    progressResetAt: Date.now(),
+                    updatedAt: Date.now()
+                })
+            }
+            return true
+        })
+    )
 }
 
 // Purely local heal for a title of any source whose chapter numbers hold a site-wide internal id (at or above
@@ -2377,6 +2461,10 @@ export async function repairMangahubChapters(input: {
 // comes from the row the read visit moved onto, else the furthest completed real chapter, else it is cleared:
 // an internal id says nothing about how far the user got. Returns true when it changed anything.
 export async function clampIdSizedChapterNumbers(mangaId: string): Promise<boolean> {
+    return trackTitles([mangaId], () => clampIdSizedRows(mangaId))
+}
+
+async function clampIdSizedRows(mangaId: string): Promise<boolean> {
     return db.transaction("rw", db.chapters, db.manga, db.progress, db.historyEvents, async () => {
         const existing = await db.manga.get(mangaId)
         if (existing === undefined) return false
@@ -2657,7 +2745,7 @@ async function moveChapterRows(
         if (manga.lastReadChapterId === fromId) patch.lastReadChapterId = toId
         if (manga.latestChapterId === fromId) patch.latestChapterId = toId
     }
-    if (Object.keys(patch).length > 0) await db.manga.update(manga.id, patch)
+    if (Object.keys(patch).length > 0) await trackTitles([manga.id], () => db.manga.update(manga.id, patch))
 }
 
 // Rows a list now numbers better, moved onto the list's row for the same address with their progress, history
@@ -2698,7 +2786,8 @@ export async function dropRenumberedRows(
     await db.chapters.bulkPut(listed.filter(chapter => [...moves.values()].includes(chapter.id)))
     await moveChapterRows(manga, moves)
     if (readTo && readTo.sortKey > (manga.lastReadChapterNumber ?? -1)) {
-        await db.manga.update(manga.id, { lastReadChapterNumber: readTo.sortKey, lastReadChapterId: readTo.id })
+        const read = { lastReadChapterNumber: readTo.sortKey, lastReadChapterId: readTo.id }
+        await trackTitles([manga.id], () => db.manga.update(manga.id, read))
     }
 }
 
@@ -2906,7 +2995,8 @@ export async function trackExternalChapter(input: {
                     updatedAt: now,
                     ...(input.autoAdded ? { autoAddedAt: now } : {})
                 }
-                await db.manga.put(manga)
+                const added = manga
+                await trackTitles([added.id], () => db.manga.put(added))
                 // Persist sourceMangaId on the link too - listMangaChapters (sources.ts)
                 // refuses to refresh a link without it ("The source link cannot be
                 // refreshed"), so an external-tracked title added while scraping was blocked
@@ -2932,11 +3022,14 @@ export async function trackExternalChapter(input: {
                     input.mangaInfo.mangaUrl && input.mangaInfo.mangaUrl !== manga.mangaUrl
                         ? input.mangaInfo.mangaUrl
                         : undefined
-                await db.manga.update(manga.id, {
-                    sourceMangaId,
-                    ...(nextMangaUrl ? { mangaUrl: nextMangaUrl } : {}),
-                    updatedAt: now
-                } as Partial<LibraryManga>)
+                const matched = manga
+                await trackTitles([matched.id], () =>
+                    db.manga.update(matched.id, {
+                        sourceMangaId,
+                        ...(nextMangaUrl ? { mangaUrl: nextMangaUrl } : {}),
+                        updatedAt: now
+                    } as Partial<LibraryManga>)
+                )
                 manga.sourceMangaId = sourceMangaId
                 const link = await db.sourceLinks.get(manga.id)
                 if (link) {
@@ -3018,7 +3111,9 @@ export async function trackExternalChapter(input: {
                 number > known &&
                 number - known <= MAX_GAP
             ) {
-                await db.manga.update(manga.id, applyLatest(known, { chapterId, number }, now, { isNew: false }))
+                const raised = applyLatest(known, { chapterId, number }, now, { isNew: false })
+                const raisedId = manga.id
+                await trackTitles([raisedId], () => db.manga.update(raisedId, raised))
             }
             return { tracked: true, title: manga.title, chapterNumber: number ?? null, mangaId: manga.id, created }
         }
@@ -3030,6 +3125,10 @@ export async function trackExternalChapter(input: {
 }
 
 export async function saveProgress(progress: ReadingProgress): Promise<void> {
+    await trackTitles([progress.mangaId], () => saveProgressRows(progress))
+}
+
+async function saveProgressRows(progress: ReadingProgress): Promise<void> {
     await db.transaction("rw", db.progress, db.manga, db.chapters, db.historyEvents, async () => {
         // Don't write progress/history for a title that isn't in the library: the reader's
         // autosave can fire just after the user removed the title, and db.manga.update on a
@@ -3683,7 +3782,12 @@ export async function importDatabase(
             db.sourcePrefs
         ],
         async () => {
-            if (mangaToWrite.length > 0) await db.manga.bulkPut(mangaToWrite)
+            if (mangaToWrite.length > 0) {
+                await trackTitles(
+                    mangaToWrite.map(row => row.id),
+                    () => db.manga.bulkPut(mangaToWrite)
+                )
+            }
             if (sourceLinksToWrite.length > 0) await db.sourceLinks.bulkPut(sourceLinksToWrite)
             if (chaptersToWrite.length > 0) await db.chapters.bulkPut(chaptersToWrite)
             if (candidateProgress.length > 0) {
@@ -3896,47 +4000,49 @@ export async function restoreTitleFromBackup(backupId: number, mangaId: string):
     if (!manga) throw new Error("That title was not in the restore point")
     const link = data.sourceLinks.find(l => l.mangaId === mangaId)
     const chapters = data.chapters.filter(c => c.mangaId === mangaId)
-    await db.transaction("rw", [db.manga, db.sourceLinks, db.chapters, db.versions], async () => {
-        const now = Date.now()
-        const current = await db.manga.get(mangaId)
-        // The source being undone stays one of the title's other sources only if it already was one at the
-        // restore point; one it was moved to from a search or a pasted address goes with the undo.
-        // The row as it stands now is put back, not the restore point's copy, so a newer count or grouping key stays.
-        const leftId = current?.sourceMangaId ? `${current.sourceId}:${current.sourceMangaId}` : undefined
-        const restoredId = manga.sourceMangaId ? `${manga.sourceId}:${manga.sourceMangaId}` : manga.id
-        const leftBefore = leftId && leftId !== restoredId ? data.versions.find(v => v.id === leftId) : undefined
-        if (leftBefore && leftBefore.observedVia !== "own-source") {
-            const live = await db.versions.get(leftBefore.id)
-            await db.versions.put({ ...(live ?? leftBefore), observedVia: leftBefore.observedVia })
-        }
-        const back = await db.versions.get(restoredId)
-        if (back && back.observedVia !== "own-source") await db.versions.put({ ...back, observedVia: "own-source" })
-        await db.chapters.where("mangaId").equals(mangaId).delete()
-        await db.chapters.bulkPut(chapters)
-        await db.sourceLinks.delete(mangaId)
-        if (link) await db.sourceLinks.put({ ...link, updatedAt: now })
-        if (!current) {
-            await db.manga.put({ ...manga, updatedAt: now })
-            return
-        }
-        const restored: Record<string, unknown> = { ...current, sourceRestoredAt: now }
-        for (const field of SOURCE_FIELDS) {
-            if (manga[field] === undefined) delete restored[field]
-            else restored[field] = manga[field]
-        }
-        const readChapterId = restoredReadChapterId(current, chapters)
-        if (readChapterId) restored["lastReadChapterId"] = readChapterId
-        else delete restored["lastReadChapterId"]
-        // The undone source counts its own chapters, so a lower latest is a deliberate reset that sync must carry.
-        const restoredLatest = restored["latestChapterNumber"]
-        if (
-            current.latestChapterNumber !== undefined &&
-            (typeof restoredLatest !== "number" || restoredLatest < current.latestChapterNumber)
-        ) {
-            restored["latestResetAt"] = now
-        }
-        await db.manga.put(restored as LibraryManga)
-    })
+    await trackTitles([mangaId], () =>
+        db.transaction("rw", [db.manga, db.sourceLinks, db.chapters, db.versions], async () => {
+            const now = Date.now()
+            const current = await db.manga.get(mangaId)
+            // The source being undone stays one of the title's other sources only if it already was one at the
+            // restore point; one it was moved to from a search or a pasted address goes with the undo.
+            // The row as it stands now is put back, not the restore point's copy, so a newer count or grouping key stays.
+            const leftId = current?.sourceMangaId ? `${current.sourceId}:${current.sourceMangaId}` : undefined
+            const restoredId = manga.sourceMangaId ? `${manga.sourceId}:${manga.sourceMangaId}` : manga.id
+            const leftBefore = leftId && leftId !== restoredId ? data.versions.find(v => v.id === leftId) : undefined
+            if (leftBefore && leftBefore.observedVia !== "own-source") {
+                const live = await db.versions.get(leftBefore.id)
+                await db.versions.put({ ...(live ?? leftBefore), observedVia: leftBefore.observedVia })
+            }
+            const back = await db.versions.get(restoredId)
+            if (back && back.observedVia !== "own-source") await db.versions.put({ ...back, observedVia: "own-source" })
+            await db.chapters.where("mangaId").equals(mangaId).delete()
+            await db.chapters.bulkPut(chapters)
+            await db.sourceLinks.delete(mangaId)
+            if (link) await db.sourceLinks.put({ ...link, updatedAt: now })
+            if (!current) {
+                await db.manga.put({ ...manga, updatedAt: now })
+                return
+            }
+            const restored: Record<string, unknown> = { ...current, sourceRestoredAt: now }
+            for (const field of SOURCE_FIELDS) {
+                if (manga[field] === undefined) delete restored[field]
+                else restored[field] = manga[field]
+            }
+            const readChapterId = restoredReadChapterId(current, chapters)
+            if (readChapterId) restored["lastReadChapterId"] = readChapterId
+            else delete restored["lastReadChapterId"]
+            // The undone source counts its own chapters, so a lower latest is a deliberate reset that sync must carry.
+            const restoredLatest = restored["latestChapterNumber"]
+            if (
+                current.latestChapterNumber !== undefined &&
+                (typeof restoredLatest !== "number" || restoredLatest < current.latestChapterNumber)
+            ) {
+                restored["latestResetAt"] = now
+            }
+            await db.manga.put(restored as LibraryManga)
+        })
+    )
 }
 
 export async function restoreBackup(id: number): Promise<{ manga: number; chapters: number; skipped: ImportSkip[] }> {
@@ -3981,26 +4087,27 @@ export async function restoreBackup(id: number): Promise<{ manga: number; chapte
             db.covers,
             db.downloads
         ],
-        async () => {
-            await clearImportableTables()
-            const result = await importDatabase(envelope)
-            // Covers/downloads are deliberately outside the backup envelope (see
-            // clearImportableTables), so a title present locally but absent from the backup
-            // keeps its cover/download rows after the wholesale replace - orphans whose
-            // parent manga/chapter is now gone, and which a later same-slug re-add would
-            // wrongly reuse. Drop any cover/download whose parent no longer exists.
-            const validMangaIds = new Set(await db.manga.toCollection().primaryKeys())
-            const validChapterIds = new Set(await db.chapters.toCollection().primaryKeys())
-            const orphanCoverIds = (await db.covers.toArray())
-                .filter(c => !validMangaIds.has(c.mangaId))
-                .map(c => c.mangaId)
-            if (orphanCoverIds.length > 0) await db.covers.bulkDelete(orphanCoverIds)
-            const orphanDownloadIds = (await db.downloads.toArray())
-                .filter(d => !validMangaIds.has(d.mangaId) || !validChapterIds.has(d.chapterId))
-                .map(d => d.chapterId)
-            if (orphanDownloadIds.length > 0) await db.downloads.bulkDelete(orphanDownloadIds)
-            return result
-        }
+        () =>
+            trackAllTitles(async () => {
+                await clearImportableTables()
+                const result = await importDatabase(envelope)
+                // Covers/downloads are deliberately outside the backup envelope (see
+                // clearImportableTables), so a title present locally but absent from the backup
+                // keeps its cover/download rows after the wholesale replace - orphans whose
+                // parent manga/chapter is now gone, and which a later same-slug re-add would
+                // wrongly reuse. Drop any cover/download whose parent no longer exists.
+                const validMangaIds = new Set(await db.manga.toCollection().primaryKeys())
+                const validChapterIds = new Set(await db.chapters.toCollection().primaryKeys())
+                const orphanCoverIds = (await db.covers.toArray())
+                    .filter(c => !validMangaIds.has(c.mangaId))
+                    .map(c => c.mangaId)
+                if (orphanCoverIds.length > 0) await db.covers.bulkDelete(orphanCoverIds)
+                const orphanDownloadIds = (await db.downloads.toArray())
+                    .filter(d => !validMangaIds.has(d.mangaId) || !validChapterIds.has(d.chapterId))
+                    .map(d => d.chapterId)
+                if (orphanDownloadIds.length > 0) await db.downloads.bulkDelete(orphanDownloadIds)
+                return result
+            })
     )
 }
 
@@ -4033,14 +4140,16 @@ export async function seedDatabase(seedEntries: readonly SampleEntry[]): Promise
     }))
     await db.transaction("rw", db.manga, db.sourceLinks, db.chapters, async () => {
         const staleIds = (await db.manga.where("id").startsWith("seed-").primaryKeys()) as string[]
-        if (staleIds.length > 0) {
-            await db.manga.bulkDelete(staleIds)
-            await db.sourceLinks.bulkDelete(staleIds)
-            await db.chapters.where("mangaId").anyOf(staleIds).delete()
-        }
-        await db.manga.bulkPut(seedManga)
-        await db.sourceLinks.bulkPut(seedLinks)
-        await db.chapters.bulkPut(seedChapters)
+        await trackTitles([...staleIds, ...seedManga.map(row => row.id)], async () => {
+            if (staleIds.length > 0) {
+                await db.manga.bulkDelete(staleIds)
+                await db.sourceLinks.bulkDelete(staleIds)
+                await db.chapters.where("mangaId").anyOf(staleIds).delete()
+            }
+            await db.manga.bulkPut(seedManga)
+            await db.sourceLinks.bulkPut(seedLinks)
+            await db.chapters.bulkPut(seedChapters)
+        })
     })
 }
 

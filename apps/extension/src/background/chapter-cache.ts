@@ -7,6 +7,7 @@ import {
     type SourceChapter
 } from "@amr/source-sdk"
 import { chaptersForUpdateCheck, db, type LibraryManga } from "../database"
+import { trackTitleWrites } from "../core/repositories/title-changes"
 import { getSettings } from "../settings"
 import { findSource, listChaptersBySource, listChaptersFromSourceHtml, tabOriginsForSource } from "../sources"
 import { fetchChapterHtmlViaTab } from "./tab-fetch"
@@ -312,10 +313,12 @@ export async function mineAndCacheEpisodesFromHtml(
         const existing = await db.manga.get(mangaId)
         let latestChanged = false
         if (existing && maxEpNo > (existing.latestChapterNumber ?? -1)) {
-            await db.manga.update(mangaId, {
-                latestChapterNumber: maxEpNo,
-                latestChapterId: `${sourceId}:chapter:${sourceMangaId}:${maxEpNo}`
-            })
+            await trackTitleWrites(db.manga, [mangaId], () =>
+                db.manga.update(mangaId, {
+                    latestChapterNumber: maxEpNo,
+                    latestChapterId: `${sourceId}:chapter:${sourceMangaId}:${maxEpNo}`
+                })
+            )
             latestChanged = true
         }
         changed = addedNew || stale.length > 0 || latestChanged
@@ -432,10 +435,12 @@ export async function listChaptersWithTabFallback(
         const existing = await db.manga.get(mangaId)
         let latestChanged = false
         if (existing && latestChapter && latestChapter.sortKey > (existing.latestChapterNumber ?? -1)) {
-            await db.manga.update(mangaId, {
-                latestChapterNumber: latestChapter.sortKey,
-                latestChapterId: latestChapter.id
-            })
+            await trackTitleWrites(db.manga, [mangaId], () =>
+                db.manga.update(mangaId, {
+                    latestChapterNumber: latestChapter.sortKey,
+                    latestChapterId: latestChapter.id
+                })
+            )
             latestChanged = true
         }
         changed = addedNew || latestChanged

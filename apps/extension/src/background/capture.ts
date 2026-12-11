@@ -23,6 +23,7 @@ import {
     updateManga,
     type LibraryManga
 } from "../database"
+import { trackTitleWrites } from "../core/repositories/title-changes"
 import { diag } from "../diag-log"
 import { ADD_AVAILABLE_BADGE } from "../follow-all-offer"
 import { isHostnameTitle } from "../fix-it-groups"
@@ -562,10 +563,12 @@ export async function nameTitleFromPage(input: {
     const renamed = await db.transaction("rw", db.manga, async () => {
         const row = await db.manga.get(input.mangaId)
         if (!row || !isPlaceholderTitle(row.title, input.sourceMangaId) || sameName(row.title, name)) return false
-        await db.manga.update(input.mangaId, {
-            title: name,
-            normalizedTitle: name.toLocaleLowerCase("en").replace(/\s+/g, " ")
-        })
+        await trackTitleWrites(db.manga, [input.mangaId], () =>
+            db.manga.update(input.mangaId, {
+                title: name,
+                normalizedTitle: name.toLocaleLowerCase("en").replace(/\s+/g, " ")
+            })
+        )
         return true
     })
     if (!renamed) {
