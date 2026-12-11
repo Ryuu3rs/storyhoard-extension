@@ -946,6 +946,38 @@ describe("checkUpdates latestChapterNumber advance gate", () => {
         expect(publishLiveMock).toHaveBeenCalledWith(["chapters", "library"], [manga.id])
     })
 
+    // WEEB-76, main's own behaviour: after a list once showed a mis-numbered chapter 1000 and took it down, the update
+    // check's stored per-title high-water keeps 1000 as the previous number for a week, so the real chapters after it
+    // are written but not counted as new.
+    it.fails("counts the chapters after the first one past a bogus chapter the list took down", async () => {
+        const { checkUpdates } = await import("./updates-sources")
+        const id = "mangadex:manga:hw"
+        const at = (n: number): ChapterRecord => ({
+            id: `${id}:chapter:${n}`,
+            mangaId: id,
+            sourceId: "mangadex",
+            title: `Chapter ${n}`,
+            url: `https://mangadex.org/chapter/hw-${n}`,
+            sortKey: n
+        })
+        const upTo = (n: number) => Array.from({ length: n }, (_, i) => at(i + 1))
+        await db.manga.put(makeManga({ id, latestChapterId: at(50).id, latestChapterNumber: 50 }))
+        await db.sourceLinks.put(makeLink(id))
+        await db.chapters.bulkPut(upTo(50))
+        const updatedAfter = async (listed: ChapterRecord[]) => {
+            listMangaChaptersMock.mockResolvedValue(listed)
+            await checkUpdates()
+            return {
+                updated: (storageLocal.store.get("updateStatus") as { updated: number }).updated,
+                latest: (await db.manga.get(id))?.latestChapterNumber
+            }
+        }
+        expect(await updatedAfter([...upTo(50), at(1000)])).toEqual({ updated: 1, latest: 1000 })
+        expect((await updatedAfter(upTo(50))).latest).toBe(50)
+        expect((await updatedAfter(upTo(51))).latest).toBe(51)
+        expect(await updatedAfter(upTo(52))).toEqual({ updated: 1, latest: 52 })
+    })
+
     it("keeps counting an id change whose latest has a non-finite sortKey", async () => {
         const { checkUpdates } = await import("./updates-sources")
 

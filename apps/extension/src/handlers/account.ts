@@ -381,7 +381,7 @@ export async function applyRemoteItem(raw: SyncItem): Promise<boolean> {
     // Removed and added again here before a sync: the account's copy is of the old title, which the re-add
     // replaces, so it must not be merged into the new one.
     const parkedRemoval = (await getTombstones())[item.clientId]
-    if (parkedRemoval !== undefined && present.addedAt > parkedRemoval) return false
+    if (parkedRemoval !== undefined && placedHereAt(present) > parkedRemoval) return false
     const shadow = await db.syncShadow.get(item.clientId)
     // Saved as the new shadow once merged; its address fields are set below.
     const saved = { ...values } as SyncShadow
@@ -504,13 +504,20 @@ export function resetSyncBaseline(): Promise<void> {
     })
 }
 
+// When the title was last put under its id here: added, or moved or merged onto it by the user. A merge keeps the
+// earlier add time of its copies, so only its placement says the title is there again since a removal.
+function placedHereAt(manga: LibraryManga): number {
+    return Math.max(manga.addedAt, manga.placedAt ?? 0)
+}
+
 // A title removed and added again starts over everywhere: a device that never saw the removal still holds
-// the old progress and status, so the re-add carries a reset at the moment it was added. Reading done after
-// that, here or on another device, still counts.
+// the old progress and status, so the re-add carries a reset at the moment it was placed here again. Reading
+// done after that, here or on another device, still counts.
 async function stampFreshStart(manga: LibraryManga): Promise<LibraryManga> {
+    const placed = placedHereAt(manga)
     const stamps = {
-        progressResetAt: Math.max(manga.progressResetAt ?? 0, manga.addedAt),
-        readingStatusUpdatedAt: Math.max(manga.readingStatusUpdatedAt ?? 0, manga.addedAt)
+        progressResetAt: Math.max(manga.progressResetAt ?? 0, placed),
+        readingStatusUpdatedAt: Math.max(manga.readingStatusUpdatedAt ?? 0, placed)
     }
     await patchSyncedManga(manga.id, stamps)
     return { ...manga, ...stamps }
@@ -698,7 +705,7 @@ async function syncOnce(run: AccountRun, token: string): Promise<AccountProfile>
                         if (!local) continue
                         // Only a title placed here after the removal is a real re-add: added, or moved onto this
                         // id by the user. A row that a background write merely touched goes with the removal.
-                        if (Math.max(local.addedAt, local.placedAt ?? 0) > r.server.clientUpdatedAt) {
+                        if (placedHereAt(local) > r.server.clientUpdatedAt) {
                             refused.add(r.clientId)
                             reAdds.push({ ...toSyncItem(await stampFreshStart(local)), deleted: false })
                         } else {
@@ -729,7 +736,7 @@ async function syncOnce(run: AccountRun, token: string): Promise<AccountProfile>
         // old one, so the removal goes first and the title then goes as an explicit re-add, which starts fresh
         // instead of taking back the old progress.
         const parked = await getTombstones()
-        const reAddedHere = library.filter(m => parked[m.id] !== undefined && m.addedAt > parked[m.id]!)
+        const reAddedHere = library.filter(m => parked[m.id] !== undefined && placedHereAt(m) > parked[m.id]!)
         const freshReAdds = new Set<string>()
         await pushBatches(
             reAddedHere.map(m => ({

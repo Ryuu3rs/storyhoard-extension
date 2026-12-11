@@ -1378,6 +1378,19 @@ describe("hostile or malformed account payloads", () => {
         expect((await getAccountProfile()).lastPushAt).toBeLessThanOrEqual(Date.now())
     })
 
+    // A future placement would count every later removal from another device as older than a re-add here.
+    it("heals a placement stamped in the future", async () => {
+        await db.manga.bulkPut([
+            manga({ id: "placed", title: "Placed", updatedAt: 10, placedAt: FAR_FUTURE }),
+            manga({ id: "fine", title: "Fine", updatedAt: 10, placedAt: 5 })
+        ])
+        const { healFutureUpdatedAt } = await import("../database")
+        await healFutureUpdatedAt(Date.now())
+
+        expect((await db.manga.get("placed"))!.placedAt).toBeLessThanOrEqual(Date.now())
+        expect((await db.manga.get("fine"))!).toMatchObject({ placedAt: 5, updatedAt: 10 })
+    })
+
     it("clamps a future serverTime before storing lastSyncAt", async () => {
         routeFetch({
             "GET /api/sync/status": () => json(statusBody),

@@ -902,6 +902,8 @@ describe("typing a latest chapter number by hand (library:numbers)", () => {
 
     // A typed latest writes the number alone, as on main: pairing it with its chapter id made the next update
     // check announce chapters already listed. Doing both needs latest high-water + latest clock (follow-up PR).
+    // WEEB-76: row high-water mark attempt withdrawn 2026-12-10 after three review rounds;
+    // needs a written design first.
     it.fails("a typed latest number takes its chapter id with it", async () => {
         await db.manga.put(plain(ID, { latestChapterNumber: 20, latestChapterId: `${ID}:chapter:20` }))
         await db.chapters.bulkPut([chapter(ID, "demo", 20), chapter(ID, "demo", 25)])
@@ -911,6 +913,8 @@ describe("typing a latest chapter number by hand (library:numbers)", () => {
 
     // A typed latest writes the number alone, as on main: pairing it with its chapter id made the next update
     // check announce chapters already listed. Doing both needs latest high-water + latest clock (follow-up PR).
+    // WEEB-76: row high-water mark attempt withdrawn 2026-12-10 after three review rounds;
+    // needs a written design first.
     it.fails(
         "a typed latest number with no chapter of that number drops the old id and stamps a lowering",
         async () => {
@@ -975,6 +979,8 @@ describe("typing a latest chapter number by hand (library:numbers)", () => {
 
     // A typed latest writes the number alone, as on main: pairing it with its chapter id made the next update
     // check announce chapters already listed. Doing both needs latest high-water + latest clock (follow-up PR).
+    // WEEB-76: row high-water mark attempt withdrawn 2026-12-10 after three review rounds;
+    // needs a written design first.
     it.fails("blanking the latest number drops its chapter id too", async () => {
         await db.manga.put(plain(ID, { latestChapterNumber: 20, latestChapterId: `${ID}:chapter:20` }))
         await numbers(null)
@@ -1443,6 +1449,8 @@ describe("what an update check announces (applyUpdateCheckResult)", () => {
 
     // A latest lowered on purpose leaves no record of the higher one the list had, so the list coming back to it is
     // announced again, as on main: needs latest high-water + latest clock (follow-up PR).
+    // WEEB-76: row high-water mark attempt withdrawn 2026-12-10 after three review rounds;
+    // needs a written design first.
     it.fails("a chapter removed and then put back at the same id is not announced a second time", async () => {
         const live = plain(ID, { latestChapterNumber: 49, latestChapterId: `${ID}:chapter:49`, latestResetAt: 10 })
         await db.manga.put(live)
@@ -1450,6 +1458,8 @@ describe("what an update check announces (applyUpdateCheckResult)", () => {
         expect((await check(50, live)).advanced).toBe(false)
     })
 
+    // WEEB-76: row high-water mark attempt withdrawn 2026-12-10 after three review rounds;
+    // needs a written design first.
     it.fails("a blanked latest is not announced again from the chapters already listed", async () => {
         const live = plain(ID, { latestResetAt: 10 })
         await db.manga.put(live)
@@ -1663,6 +1673,8 @@ describe("an update check against the run's snapshot and earlier writes", () => 
 
     // The three below behave the same on main (the update check oracle above runs main's code): each needs latest
     // high-water + latest clock (follow-up PR).
+    // WEEB-76: row high-water mark attempt withdrawn 2026-12-10 after three review rounds;
+    // needs a written design first.
     it.fails(
         "a chapter a page-observed list already announced is not announced again by a run that started before it",
         async () => {
@@ -1675,6 +1687,8 @@ describe("an update check against the run's snapshot and earlier writes", () => 
         }
     )
 
+    // WEEB-76: row high-water mark attempt withdrawn 2026-12-10 after three review rounds;
+    // needs a written design first.
     it.fails(
         "visiting an older chapter of a title with no numbered chapters does not make the next check announce the unchanged latest",
         async () => {
@@ -1690,6 +1704,8 @@ describe("an update check against the run's snapshot and earlier writes", () => 
         }
     )
 
+    // WEEB-76: row high-water mark attempt withdrawn 2026-12-10 after three review rounds;
+    // needs a written design first.
     it.fails("a new chapter first reached by visiting it is stamped as new by the check", async () => {
         await db.manga.put(caughtUp())
         await db.chapters.bulkPut(upTo(50))
