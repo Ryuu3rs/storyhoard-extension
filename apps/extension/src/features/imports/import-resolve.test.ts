@@ -19,10 +19,10 @@ vi.mock("../titles/source-resolver", () => ({
     resolveSource: (input: unknown) => resolveSource(input)
 }))
 
-// The adopt reuses the real library:switch handler; stub the whole library module so
+// The adopt reuses the real library source switch; stub the whole library module so
 // the test asserts which rows get adopted without loading the live switch/network path.
 vi.mock("../library/handlers", () => ({
-    libraryHandlers: { "library:switch": switchHandler }
+    switchSource: switchHandler
 }))
 
 import { importHandlers } from "./handlers"
@@ -78,8 +78,7 @@ describe("import:resolve (auto-resolve on import)", () => {
                 sourceId: "mangadex",
                 sourceMangaId: "md-1",
                 allowTabFallback: false
-            }),
-            ctx
+            })
         )
     })
 

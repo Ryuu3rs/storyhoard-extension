@@ -56,6 +56,7 @@ import { matchReadChapterId } from "../../core/chapter-number"
 import { matchReadChapterByUrl } from "../titles/reconcile-match"
 import { removeFromAniList } from "../anilist/handlers"
 import { contentScriptPage, fromContentScript, type HandlerMap } from "../../background/handler-types"
+import type { RuntimeRequest } from "../../runtime"
 import { isPlaceholderCoverUrl, placeholderBlobIds, placeholderCoverIds } from "./placeholder-covers"
 import { isStillSample } from "../../core/sample-rows"
 import { WORK_SOURCE_ID, isWorkId, workRowId, workRowUrl } from "../../core/work-identity"
@@ -508,6 +509,138 @@ function titleIsOnSenderSite(manga: LibraryManga, ctx: Parameters<typeof content
 }
 
 const QUICK_ADD_READ_CHAPTER = "quick-add:read"
+
+type LibrarySwitchRequest = Extract<RuntimeRequest, { type: "library:switch" }>
+
+// Moves a title to another source: fetches the new mirror's chapters and swaps them in, keeping the read
+// position where the numbering allows. Other features change a title's source through this.
+export async function switchSource(
+    request: LibrarySwitchRequest
+): Promise<{ sourceId: string; latest: number | null }> {
+    const existing = await db.manga.get(request.mangaId)
+    if (!existing) throw new SourceError("not-found", "That title is not in your library")
+    // Bounded tighter than the default (~15s timeout x 2 retries, ~46s worst
+    // case) because the reconcile "Search all" sweep can try up to 3 candidates
+    // sequentially per title with no outer race - one hanging candidate at the
+    // default budget would blow the whole sweep's time estimate by itself.
+    // Worst case here: ~10s + one retry with ~300-600ms backoff.
+    let chapters: ChapterRecord[]
+    try {
+        chapters = await listChaptersForSource(existing, request.sourceId, request.sourceMangaId, request.mangaUrl, {
+            timeoutMs: 10_000,
+            maxRetries: 1
+        })
+    } catch (cause) {
+        // Only the manual per-mirror Switch button opts into the tab-render
+        // fallback (allowTabFallback) - the auto-link sweep never opens a tab, it
+        // just fails this candidate and moves to the next ranked one. And only a
+        // bot-block-shaped rejection (e.g. kagane's Cloudflare-gated series page)
+        // is worth the ~25s tab cost; any other failure (timeout, invalid-response,
+        // etc.) rethrows exactly as before.
+        if (!request.allowTabFallback || !isBotBlocked(cause)) throw cause
+        const html = await fetchChapterHtmlViaTab(request.mangaUrl, tabOriginsForSource(request.sourceId))
+        chapters = await listChaptersFromSourceHtml(
+            existing,
+            request.sourceId,
+            request.sourceMangaId,
+            request.mangaUrl,
+            html
+        )
+    }
+    const switchAdapter = sourceRegistry.get(request.sourceId)
+    const hasPages = switchAdapter?.manifest.capabilities.includes("pages") ?? true
+    if (chapters.length === 0 && hasPages) throw new SourceError("invalid-response", "No chapters on that mirror")
+    // Prefer the highest NUMBERED chapter so an unnumbered chapter (sortKey ===
+    // UNNUMBERED_SORT_KEY / Infinity) can't win the pick and leave latestChapterId/
+    // sourceUrl pointing at it while the finite-guarded latestChapterNumber stays
+    // unset. Fall back to the raw reduce only when nothing is numbered.
+    const latest =
+        latestNumberedChapter(chapters) ??
+        chapters.reduce(
+            (current, chapter) => (chapter.sortKey > (current?.sortKey ?? -1) ? chapter : current),
+            chapters[0]
+        )
+    // MangaHub numbers chapters by its own internal sequential URL slug
+    // (chapter-N), which can diverge from the numbering other sources use for
+    // the same manga. This handler never touches the existing
+    // lastReadChapterNumber, so after switching TO mangahub from a different
+    // source it sits next to mangahub's latestChapterNumber with nothing
+    // indicating the two may not be directly comparable. Flag it so a future
+    // UI can warn instead of silently comparing chapter counts that don't mean
+    // what they look like they mean.
+    const numberingMayMismatch =
+        request.sourceId === "mangahub" &&
+        existing.sourceId !== "mangahub" &&
+        existing.lastReadChapterNumber !== undefined
+    // The old lastReadChapterId points at a chapter row that switchMangaSource is
+    // about to delete. Re-point it at the equivalent chapter in the new mirror by
+    // the source-independent read number, so a caught-up title stays caught up
+    // instead of resetting to unread. Skipped when the numbering may not be
+    // comparable across the two mirrors (mangahub).
+    const remappedReadChapterId = numberingMayMismatch
+        ? undefined
+        : matchReadChapterId(chapters, existing.lastReadChapterNumber)
+    // When the read number was never known (a numberless import that preserved only
+    // the last-read chapter URL), recover position by matching that URL against the
+    // new mirror's chapters - the trailing chapter id (uuid/ulid/numeric) is stable
+    // across a same-source re-fetch. Recovers both the id and, when the matched
+    // chapter is numbered, the read number itself.
+    const recoveredReadChapter =
+        !remappedReadChapterId && existing.lastReadChapterNumber === undefined && existing.lastReadChapterId
+            ? matchReadChapterByUrl(chapters, (await db.chapters.get(existing.lastReadChapterId))?.url)
+            : undefined
+    // The old lastReadChapterId points at a row switchMangaSource is about to delete.
+    // When we couldn't remap OR recover it onto the new mirror (e.g. the new mirror's
+    // lowest chapter is above the read position, or a mangahub switch skips the remap),
+    // leaving it in place would dangle the id at a deleted row and break chapter:resume.
+    // Explicitly clear it so it never points at a dead row - lastReadChapterNumber (the
+    // source-independent read position) is deliberately left untouched.
+    const clearDanglingReadId =
+        existing.lastReadChapterId !== undefined && !remappedReadChapterId && !recoveredReadChapter
+    // Old mirror's chapters are stale by definition after switching source -
+    // switchMangaSource drops them (any row whose sourceId isn't the new one)
+    // before writing the new mirror's, so chapter:siblings never interleaves
+    // dead and live URLs in prev/next.
+    await switchMangaSource({
+        mangaId: request.mangaId,
+        sourceId: request.sourceId,
+        chapters,
+        mangaPatch: {
+            sourceId: request.sourceId,
+            sourceMangaId: request.sourceMangaId,
+            mangaUrl: request.mangaUrl,
+            ...(remappedReadChapterId ? { lastReadChapterId: remappedReadChapterId } : {}),
+            ...(recoveredReadChapter
+                ? {
+                      lastReadChapterId: recoveredReadChapter.id,
+                      ...(Number.isFinite(recoveredReadChapter.sortKey)
+                          ? { lastReadChapterNumber: recoveredReadChapter.sortKey }
+                          : {})
+                  }
+                : {}),
+            ...(clearDanglingReadId ? { lastReadChapterId: undefined } : {}),
+            ...(latest
+                ? {
+                      sourceUrl: latest.url,
+                      latestChapterId: latest.id,
+                      ...(Number.isFinite(latest.sortKey) ? { latestChapterNumber: latest.sortKey } : {})
+                  }
+                : {}),
+            updatedAt: Date.now()
+        } as Partial<LibraryManga>,
+        numberingUnreliable: numberingMayMismatch,
+        sourceLink: {
+            mangaId: request.mangaId,
+            sourceId: request.sourceId,
+            sourceMangaId: request.sourceMangaId,
+            url: request.mangaUrl,
+            title: existing.title,
+            addedAt: existing.addedAt,
+            updatedAt: Date.now()
+        }
+    })
+    return { sourceId: request.sourceId, latest: latest?.sortKey ?? null }
+}
 
 export const libraryHandlers: HandlerMap = {
     "library:list": async () => {
@@ -1278,137 +1411,7 @@ export const libraryHandlers: HandlerMap = {
         return { sourceId }
     },
 
-    "library:switch": async request => {
-        const existing = await db.manga.get(request.mangaId)
-        if (!existing) throw new SourceError("not-found", "That title is not in your library")
-        // Bounded tighter than the default (~15s timeout x 2 retries, ~46s worst
-        // case) because the reconcile "Search all" sweep can try up to 3 candidates
-        // sequentially per title with no outer race - one hanging candidate at the
-        // default budget would blow the whole sweep's time estimate by itself.
-        // Worst case here: ~10s + one retry with ~300-600ms backoff.
-        let chapters: ChapterRecord[]
-        try {
-            chapters = await listChaptersForSource(
-                existing,
-                request.sourceId,
-                request.sourceMangaId,
-                request.mangaUrl,
-                {
-                    timeoutMs: 10_000,
-                    maxRetries: 1
-                }
-            )
-        } catch (cause) {
-            // Only the manual per-mirror Switch button opts into the tab-render
-            // fallback (allowTabFallback) - the auto-link sweep never opens a tab, it
-            // just fails this candidate and moves to the next ranked one. And only a
-            // bot-block-shaped rejection (e.g. kagane's Cloudflare-gated series page)
-            // is worth the ~25s tab cost; any other failure (timeout, invalid-response,
-            // etc.) rethrows exactly as before.
-            if (!request.allowTabFallback || !isBotBlocked(cause)) throw cause
-            const html = await fetchChapterHtmlViaTab(request.mangaUrl, tabOriginsForSource(request.sourceId))
-            chapters = await listChaptersFromSourceHtml(
-                existing,
-                request.sourceId,
-                request.sourceMangaId,
-                request.mangaUrl,
-                html
-            )
-        }
-        const switchAdapter = sourceRegistry.get(request.sourceId)
-        const hasPages = switchAdapter?.manifest.capabilities.includes("pages") ?? true
-        if (chapters.length === 0 && hasPages) throw new SourceError("invalid-response", "No chapters on that mirror")
-        // Prefer the highest NUMBERED chapter so an unnumbered chapter (sortKey ===
-        // UNNUMBERED_SORT_KEY / Infinity) can't win the pick and leave latestChapterId/
-        // sourceUrl pointing at it while the finite-guarded latestChapterNumber stays
-        // unset. Fall back to the raw reduce only when nothing is numbered.
-        const latest =
-            latestNumberedChapter(chapters) ??
-            chapters.reduce(
-                (current, chapter) => (chapter.sortKey > (current?.sortKey ?? -1) ? chapter : current),
-                chapters[0]
-            )
-        // MangaHub numbers chapters by its own internal sequential URL slug
-        // (chapter-N), which can diverge from the numbering other sources use for
-        // the same manga. This handler never touches the existing
-        // lastReadChapterNumber, so after switching TO mangahub from a different
-        // source it sits next to mangahub's latestChapterNumber with nothing
-        // indicating the two may not be directly comparable. Flag it so a future
-        // UI can warn instead of silently comparing chapter counts that don't mean
-        // what they look like they mean.
-        const numberingMayMismatch =
-            request.sourceId === "mangahub" &&
-            existing.sourceId !== "mangahub" &&
-            existing.lastReadChapterNumber !== undefined
-        // The old lastReadChapterId points at a chapter row that switchMangaSource is
-        // about to delete. Re-point it at the equivalent chapter in the new mirror by
-        // the source-independent read number, so a caught-up title stays caught up
-        // instead of resetting to unread. Skipped when the numbering may not be
-        // comparable across the two mirrors (mangahub).
-        const remappedReadChapterId = numberingMayMismatch
-            ? undefined
-            : matchReadChapterId(chapters, existing.lastReadChapterNumber)
-        // When the read number was never known (a numberless import that preserved only
-        // the last-read chapter URL), recover position by matching that URL against the
-        // new mirror's chapters - the trailing chapter id (uuid/ulid/numeric) is stable
-        // across a same-source re-fetch. Recovers both the id and, when the matched
-        // chapter is numbered, the read number itself.
-        const recoveredReadChapter =
-            !remappedReadChapterId && existing.lastReadChapterNumber === undefined && existing.lastReadChapterId
-                ? matchReadChapterByUrl(chapters, (await db.chapters.get(existing.lastReadChapterId))?.url)
-                : undefined
-        // The old lastReadChapterId points at a row switchMangaSource is about to delete.
-        // When we couldn't remap OR recover it onto the new mirror (e.g. the new mirror's
-        // lowest chapter is above the read position, or a mangahub switch skips the remap),
-        // leaving it in place would dangle the id at a deleted row and break chapter:resume.
-        // Explicitly clear it so it never points at a dead row - lastReadChapterNumber (the
-        // source-independent read position) is deliberately left untouched.
-        const clearDanglingReadId =
-            existing.lastReadChapterId !== undefined && !remappedReadChapterId && !recoveredReadChapter
-        // Old mirror's chapters are stale by definition after switching source -
-        // switchMangaSource drops them (any row whose sourceId isn't the new one)
-        // before writing the new mirror's, so chapter:siblings never interleaves
-        // dead and live URLs in prev/next.
-        await switchMangaSource({
-            mangaId: request.mangaId,
-            sourceId: request.sourceId,
-            chapters,
-            mangaPatch: {
-                sourceId: request.sourceId,
-                sourceMangaId: request.sourceMangaId,
-                mangaUrl: request.mangaUrl,
-                ...(remappedReadChapterId ? { lastReadChapterId: remappedReadChapterId } : {}),
-                ...(recoveredReadChapter
-                    ? {
-                          lastReadChapterId: recoveredReadChapter.id,
-                          ...(Number.isFinite(recoveredReadChapter.sortKey)
-                              ? { lastReadChapterNumber: recoveredReadChapter.sortKey }
-                              : {})
-                      }
-                    : {}),
-                ...(clearDanglingReadId ? { lastReadChapterId: undefined } : {}),
-                ...(latest
-                    ? {
-                          sourceUrl: latest.url,
-                          latestChapterId: latest.id,
-                          ...(Number.isFinite(latest.sortKey) ? { latestChapterNumber: latest.sortKey } : {})
-                      }
-                    : {}),
-                updatedAt: Date.now()
-            } as Partial<LibraryManga>,
-            numberingUnreliable: numberingMayMismatch,
-            sourceLink: {
-                mangaId: request.mangaId,
-                sourceId: request.sourceId,
-                sourceMangaId: request.sourceMangaId,
-                url: request.mangaUrl,
-                title: existing.title,
-                addedAt: existing.addedAt,
-                updatedAt: Date.now()
-            }
-        })
-        return { sourceId: request.sourceId, latest: latest?.sortKey ?? null }
-    },
+    "library:switch": request => switchSource(request),
 
     "library:nsfw": async request => {
         await setNsfw(request.mangaId, request.nsfw)

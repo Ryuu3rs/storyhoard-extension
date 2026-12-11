@@ -18,12 +18,12 @@ vi.mock("../on-page/capture", async importOriginal => ({
     ...(await importOriginal<typeof import("../on-page/capture")>()),
     refreshExternalMangaMetadata: vi.fn()
 }))
-vi.mock("../library/handlers", () => ({ libraryHandlers: { "library:switch": vi.fn(async () => ({})) } }))
+vi.mock("../library/handlers", () => ({ switchSource: vi.fn(async () => ({})) }))
 
 const { db } = await import("../../core/db/database")
 const { exportDatabase, importDatabase } = await import("../../core/repositories/backups")
 const { resolveSource } = await import("../titles/source-resolver")
-const { libraryHandlers } = await import("../library/handlers")
+const { switchSource } = await import("../library/handlers")
 const { refreshExternalMangaMetadata } = await import("../on-page/capture")
 const { approveSiteOrigins } = await import("./site-approvals")
 const { validateProfileScope } = await import("./source-scope")
@@ -76,7 +76,7 @@ beforeEach(async () => {
     await db.manga.clear()
     await db.archProfiles.clear()
     vi.mocked(resolveSource).mockReset()
-    vi.mocked(libraryHandlers["library:switch"]!).mockClear()
+    vi.mocked(switchSource).mockClear()
     vi.mocked(refreshExternalMangaMetadata).mockReset()
     vi.mocked(approveSiteOrigins).mockClear()
 })
@@ -303,7 +303,7 @@ describe("fixit:find", () => {
             { mangaId: "unsure", outcome: "pick" },
             { mangaId: "missing", outcome: "missing" }
         ])
-        expect(libraryHandlers["library:switch"]).toHaveBeenCalledTimes(1)
+        expect(switchSource).toHaveBeenCalledTimes(1)
     })
 })
 
