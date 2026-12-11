@@ -766,6 +766,77 @@ describe("checkUpdates storage writes", () => {
 })
 
 describe("checkUpdates live-bus publishing", () => {
+    describe("batching", () => {
+        beforeEach(() => {
+            fakeClock.active = true
+            fakeClock.now = Date.parse("2026-01-01T12:00:00Z")
+            vi.spyOn(Date, "now").mockImplementation(() => fakeClock.now)
+        })
+        afterEach(() => {
+            fakeClock.active = false
+        })
+
+        const seedAdvancing = async (count: number) => {
+            const ids = Array.from({ length: count }, (_, i) => `adv-${i}`)
+            for (const id of ids) {
+                await db.manga.put(makeManga({ id, latestChapterId: `${id}:1`, latestChapterNumber: 1 }))
+                await db.sourceLinks.put(makeLink(id))
+            }
+            listMangaChaptersMock.mockImplementation(async (item: LibraryManga) => [
+                {
+                    id: `${item.id}:1`,
+                    mangaId: item.id,
+                    sourceId: "mangadex",
+                    title: "1",
+                    url: "https://x/1",
+                    sortKey: 1
+                },
+                {
+                    id: `${item.id}:2`,
+                    mangaId: item.id,
+                    sourceId: "mangadex",
+                    title: "2",
+                    url: "https://x/2",
+                    sortKey: 2
+                }
+            ])
+            return ids
+        }
+
+        it("publishes the first advanced title at once and the rest of a quick run once at its end", async () => {
+            const { checkUpdates } = await import("./updates-sources")
+            const ids = await seedAdvancing(5)
+
+            await checkUpdates()
+
+            expect(publishLiveMock).toHaveBeenCalledTimes(2)
+            expect(publishLiveMock).toHaveBeenNthCalledWith(1, ["chapters", "library"], [ids[0]])
+            expect(publishLiveMock).toHaveBeenNthCalledWith(2, ["chapters", "library"], ids.slice(1))
+        })
+
+        it("publishes at most every 15 s during a long run, and every advanced title exactly once", async () => {
+            const { checkUpdates } = await import("./updates-sources")
+            const ids = await seedAdvancing(12)
+            const inner = listMangaChaptersMock.getMockImplementation()!
+            listMangaChaptersMock.mockImplementation(async (...args: unknown[]) => {
+                fakeClock.now += 4_000
+                return inner(...args)
+            })
+            const publishedAt: number[] = []
+            publishLiveMock.mockImplementation(() => publishedAt.push(fakeClock.now))
+
+            await checkUpdates()
+
+            const published = publishLiveMock.mock.calls.flatMap(call => call[1] as string[])
+            expect(published.sort()).toEqual([...ids].sort())
+            expect(publishLiveMock.mock.calls.length).toBeGreaterThan(2)
+            expect(publishLiveMock.mock.calls.length).toBeLessThan(ids.length)
+            for (let i = 1; i < publishedAt.length - 1; i++) {
+                expect(publishedAt[i]! - publishedAt[i - 1]!).toBeGreaterThanOrEqual(15_000)
+            }
+        })
+    })
+
     it("publishes chapters+library for a title whose latest chapter changed", async () => {
         const { checkUpdates } = await import("./updates-sources")
 
@@ -873,6 +944,38 @@ describe("checkUpdates latestChapterNumber advance gate", () => {
         const status = storageLocal.store.get("updateStatus") as { updated: number }
         expect(status.updated).toBe(1)
         expect(publishLiveMock).toHaveBeenCalledWith(["chapters", "library"], [manga.id])
+    })
+
+    // WEEB-76, main's own behaviour: after a list once showed a mis-numbered chapter 1000 and took it down, the update
+    // check's stored per-title high-water keeps 1000 as the previous number for a week, so the real chapters after it
+    // are written but not counted as new.
+    it.fails("counts the chapters after the first one past a bogus chapter the list took down", async () => {
+        const { checkUpdates } = await import("./updates-sources")
+        const id = "mangadex:manga:hw"
+        const at = (n: number): ChapterRecord => ({
+            id: `${id}:chapter:${n}`,
+            mangaId: id,
+            sourceId: "mangadex",
+            title: `Chapter ${n}`,
+            url: `https://mangadex.org/chapter/hw-${n}`,
+            sortKey: n
+        })
+        const upTo = (n: number) => Array.from({ length: n }, (_, i) => at(i + 1))
+        await db.manga.put(makeManga({ id, latestChapterId: at(50).id, latestChapterNumber: 50 }))
+        await db.sourceLinks.put(makeLink(id))
+        await db.chapters.bulkPut(upTo(50))
+        const updatedAfter = async (listed: ChapterRecord[]) => {
+            listMangaChaptersMock.mockResolvedValue(listed)
+            await checkUpdates()
+            return {
+                updated: (storageLocal.store.get("updateStatus") as { updated: number }).updated,
+                latest: (await db.manga.get(id))?.latestChapterNumber
+            }
+        }
+        expect(await updatedAfter([...upTo(50), at(1000)])).toEqual({ updated: 1, latest: 1000 })
+        expect((await updatedAfter(upTo(50))).latest).toBe(50)
+        expect((await updatedAfter(upTo(51))).latest).toBe(51)
+        expect(await updatedAfter(upTo(52))).toEqual({ updated: 1, latest: 52 })
     })
 
     it("keeps counting an id change whose latest has a non-finite sortKey", async () => {
@@ -3733,6 +3836,19 @@ describe("statusWithSiteOffTitles", () => {
         expect(status.relinkTitles?.map(row => row.mangaId).sort()).toEqual(["m-gone", "m-nolink"])
         expect(status.needsRelink).toEqual({ "gone-site": 2 })
         expect(stored()).toEqual(status)
+    })
+
+    it("reads the source links in one pass instead of looking each title up", async () => {
+        const { statusWithSiteOffTitles } = await import("./updates-sources")
+        await seedLibrary()
+        const bulkGet = vi.spyOn(db.sourceLinks, "bulkGet")
+        const toArray = vi.spyOn(db.sourceLinks, "toArray")
+
+        const status = (await statusWithSiteOffTitles()) as Status
+        expect(status.relinkTitles?.map(row => row.mangaId).sort()).toEqual(["m-gone", "m-off", "m-off-2"])
+
+        expect(bulkGet).not.toHaveBeenCalled()
+        expect(toArray).toHaveBeenCalledTimes(1)
     })
 })
 

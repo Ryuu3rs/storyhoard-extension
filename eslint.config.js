@@ -139,6 +139,17 @@ export default tseslint.config(
         }
     },
     {
+        // The repositories wrap database.ts (the Dexie instance and row types) and sync-merge's stamp rules
+        // until M7 moves both into src/core; nothing else outside the core is open to them.
+        files: ["apps/extension/src/core/repositories/*.ts"],
+        rules: {
+            "no-restricted-imports": [
+                "error",
+                { patterns: [{ regex: "^\\.\\./\\.\\./(?!(database|sync-merge)$)", message: CORE_IMPORT_MESSAGE }] }
+            ]
+        }
+    },
+    {
         // Pages sit above the background: they never import the database, background or handler code. Warn
         // only while old imports remain; scripts/arch/boundary-baseline.mjs keeps the count from growing.
         files: [

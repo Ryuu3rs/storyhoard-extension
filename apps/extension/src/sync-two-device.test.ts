@@ -1,0 +1,945 @@
+import "fake-indexeddb/auto"
+import { fakeBrowser } from "wxt/testing"
+import { storageReturnsCopies } from "./test-support/fake-storage"
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
+import type { LibraryManga, SyncShadow } from "./database"
+import type { PushResult, SyncItem } from "./account"
+
+// Two devices against one in-memory account, run in seeded shuffled orders and checked against the sync
+// invariants (StoryHoard-Ecosystem/docs/RETRO_0.35.1_SYNC.md). The account applies the server's merge rules for
+// rows, patches and deletes (weeb-ltd lib/sync/merge-rules.ts), so held and adjusted answers come from the same
+// decisions the real account makes. Each device is a snapshot of the library, its shadows, its account profile
+// and its parked removals, loaded into the one test database while that device acts.
+
+vi.mock("./sources", async importOriginal => ({
+    ...(await importOriginal<typeof import("./sources")>()),
+    resolveChapterUrl: vi.fn(),
+    findSource: vi.fn()
+}))
+vi.mock("./background/covers", async importOriginal => ({
+    ...(await importOriginal<typeof import("./background/covers")>()),
+    fetchCoverBlob: vi.fn()
+}))
+vi.mock("./background/chapter-cache", () => ({ scheduleChapterListRefresh: vi.fn() }))
+
+vi.stubGlobal("browser", fakeBrowser)
+storageReturnsCopies()
+const fetchMock = vi.fn<typeof fetch>()
+vi.stubGlobal("fetch", fetchMock)
+
+const { _resetProtectedStoreForTests, getProtected, setProtected } = await import("./protected-store")
+const { db } = await import("./database")
+const { getTombstones, toSyncItem } = await import("./account")
+const { runAccountSync } = await import("./handlers/account")
+const { libraryHandlers } = await import("./handlers/library")
+const { buildPatch } = await import("./sync-merge")
+const { resolveChapterUrl, findSource } = await import("./sources")
+const database = await import("./database")
+
+const ctx = { sender: {} as never }
+const TOKEN = "weeb_test_token_1234567890"
+const SEEDS = [1, 2, 3, 4, 5, 6, 7, 8]
+
+// --- the account --------------------------------------------------------------------------------------------
+
+type Row = Record<string, unknown> & { clientId: string; clientUpdatedAt: number; deleted: boolean; seq: number }
+type Merged =
+    | { kind: "write"; columns: Record<string, unknown>; adjusted: string[] }
+    | { kind: "noop"; adjusted: string[] }
+    | { kind: "reject"; reason: "stale" | "deleted" | "held" }
+    | { kind: "unknown" }
+
+const ROW_CLOCK = [
+    "anilistId",
+    "coverUrl",
+    "genres",
+    "status",
+    "rating",
+    "notes",
+    "categories",
+    "onHold",
+    "manualTracking",
+    "nsfw",
+    "pageWidthPct",
+    "readingDirection",
+    "pageFit",
+    "noGapContinuous",
+    "continuousScroll",
+    "readerTheme"
+]
+const NULL_KEEPS = ["sourceId", "sourceMangaId", "mangaUrl"]
+const NOT_DATA = new Set(["clientId", "clientUpdatedAt", "patch", "deleted"])
+const WIPED = Object.fromEntries(
+    [
+        ...ROW_CLOCK,
+        ...NULL_KEEPS,
+        "readingStatus",
+        "lastReadChapterNumber",
+        "lastReadChapterUrl",
+        "latestChapterNumber",
+        "lastReadAt",
+        "readingStatusUpdatedAt",
+        "progressResetAt",
+        "latestResetAt"
+    ].map(key => [key, null])
+)
+
+type Item = Record<string, unknown> & { clientId: string; clientUpdatedAt: number }
+const num = (v: unknown): number | null => (typeof v === "number" ? v : null)
+const comparable = (v: unknown) => JSON.stringify(v ?? null)
+
+function inVocabulary(raw: Item): Item {
+    const out = { ...raw }
+    if (typeof out["status"] === "string" && !["ongoing", "completed", "hiatus", "cancelled"].includes(out["status"]))
+        delete out["status"]
+    const rating = out["rating"]
+    if (typeof rating === "number" && !(Number.isInteger(rating) && rating >= 1 && rating <= 5)) delete out["rating"]
+    return out
+}
+
+function mergeProgress(stored: Row | null, item: Item): Record<string, unknown> {
+    const reset = num(item["progressResetAt"]) || null
+    const storedReset = num(stored?.["progressResetAt"])
+    if (reset !== null && (storedReset === null || reset > storedReset)) {
+        const number = num(item["lastReadChapterNumber"])
+        return {
+            lastReadChapterNumber: number,
+            lastReadChapterUrl: number === null ? null : (item["lastReadChapterUrl"] ?? null),
+            lastReadAt: number === null ? null : reset,
+            progressResetAt: reset
+        }
+    }
+    const number = item["lastReadChapterNumber"]
+    const read = num(item["lastReadAt"]) || null
+    const storedNumber = num(stored?.["lastReadChapterNumber"])
+    const storedRead = num(stored?.["lastReadAt"])
+    const sinceReset = storedReset === null || (read !== null && read >= storedReset)
+    const claimsNumber = typeof number === "number"
+    const rises = claimsNumber && sinceReset && (storedNumber === null || number > storedNumber)
+    const behind = claimsNumber && storedNumber !== null && number < storedNumber
+    const readRises = read !== null && sinceReset && !behind && (storedRead === null || read > storedRead)
+    const storedUrl = stored?.["lastReadChapterUrl"] ?? null
+    const sameAgain = claimsNumber && number === storedNumber && readRises && item["lastReadChapterUrl"] != null
+    return {
+        lastReadChapterNumber: rises ? number : storedNumber,
+        lastReadChapterUrl: rises
+            ? (item["lastReadChapterUrl"] ?? null)
+            : sameAgain
+              ? item["lastReadChapterUrl"]
+              : storedUrl,
+        lastReadAt: readRises ? read : storedRead
+    }
+}
+
+function mergeLatest(stored: Row | null, item: Item): Record<string, unknown> {
+    const reset = num(item["latestResetAt"]) || null
+    const storedReset = num(stored?.["latestResetAt"])
+    if (reset !== null && (storedReset === null || reset > storedReset))
+        return { latestChapterNumber: item["latestChapterNumber"] ?? null, latestResetAt: reset }
+    const number = item["latestChapterNumber"]
+    const storedNumber = num(stored?.["latestChapterNumber"])
+    const rises = typeof number === "number" && (storedNumber === null || number > storedNumber)
+    return { latestChapterNumber: rises ? number : storedNumber }
+}
+
+function mergeReadingStatus(stored: Row | null, item: Item): Record<string, unknown> {
+    if (item["readingStatus"] === undefined) return {}
+    const stamp = num(item["readingStatusUpdatedAt"]) || null
+    const storedStamp = num(stored?.["readingStatusUpdatedAt"])
+    if (stamp === null) return storedStamp === null ? { readingStatus: item["readingStatus"] } : {}
+    if (storedStamp !== null && stamp <= storedStamp) return {}
+    return { readingStatus: item["readingStatus"], readingStatusUpdatedAt: stamp }
+}
+
+function differing(stored: Row | null, columns: Record<string, unknown>): Record<string, unknown> {
+    if (!stored) return columns
+    return Object.fromEntries(Object.entries(columns).filter(([key, v]) => comparable(v) !== comparable(stored[key])))
+}
+
+function notTaken(raw: Item, stored: Row | null, columns: Record<string, unknown>): string[] {
+    return Object.entries(raw)
+        .filter(([key, value]) => {
+            if (NOT_DATA.has(key) || value === undefined) return false
+            return comparable(value) !== comparable(key in columns ? columns[key] : stored?.[key])
+        })
+        .map(([key]) => key)
+}
+
+function mergeFullRow(cur: Row | null, raw: Item): Merged {
+    const clock = raw.clientUpdatedAt
+    const storedClock = cur?.clientUpdatedAt ?? -1
+    if (clock < storedClock) return { kind: "reject", reason: "stale" }
+    if (raw["deleted"] === true) {
+        if (clock === storedClock)
+            return cur?.deleted ? { kind: "noop", adjusted: [] } : { kind: "reject", reason: "stale" }
+        return {
+            kind: "write",
+            columns: { ...WIPED, title: raw.clientId, normalizedTitle: raw.clientId, deleted: true },
+            adjusted: []
+        }
+    }
+    if (cur?.deleted && raw["deleted"] !== false) return { kind: "reject", reason: "deleted" }
+    const stored = cur && !cur.deleted ? cur : null
+    const item = inVocabulary(raw)
+    const columns: Record<string, unknown> = {
+        ...(cur?.deleted ? WIPED : {}),
+        deleted: false,
+        title: item["title"],
+        normalizedTitle: item["normalizedTitle"],
+        ...mergeProgress(stored, item),
+        ...mergeLatest(stored, item),
+        ...mergeReadingStatus(stored, item)
+    }
+    for (const key of ROW_CLOCK) if (item[key] !== undefined) columns[key] = item[key]
+    for (const key of NULL_KEEPS) if (item[key] != null) columns[key] = item[key]
+    const changes = differing(cur, columns)
+    const adjusted = notTaken(raw, cur, columns)
+    if (clock === storedClock)
+        return Object.keys(changes).length > 0 ? { kind: "reject", reason: "stale" } : { kind: "noop", adjusted }
+    return { kind: "write", columns: changes, adjusted }
+}
+
+function mergePatchRow(cur: Row | null, raw: Item): Merged {
+    if (!cur) return { kind: "unknown" }
+    if (cur.deleted) return { kind: "reject", reason: "deleted" }
+    const clock = raw.clientUpdatedAt
+    if (clock <= cur.clientUpdatedAt) return { kind: "reject", reason: "stale" }
+    const item = inVocabulary(raw)
+    const columns: Record<string, unknown> = {
+        ...mergeProgress(cur, item),
+        ...mergeLatest(cur, item),
+        ...mergeReadingStatus(cur, {
+            ...item,
+            readingStatusUpdatedAt: item["readingStatusUpdatedAt"] ?? clock
+        })
+    }
+    for (const key of [...ROW_CLOCK, ...NULL_KEEPS, "title", "normalizedTitle"])
+        if (item[key] !== undefined) columns[key] = item[key]
+    const changes = differing(cur, columns)
+    const adjusted = notTaken(raw, cur, columns)
+    if (Object.keys(changes).length === 0 && adjusted.length > 0) return { kind: "reject", reason: "held" }
+    return { kind: "write", columns: changes, adjusted }
+}
+
+class FakeAccount {
+    rows = new Map<string, Row>()
+    seq = 0
+    pageSize = 2
+    // Runs while a push is on the network, before the account applies it.
+    duringNextPush: (() => Promise<void>) | undefined
+    answers: PushResult[] = []
+
+    item(row: Row): SyncItem {
+        const { seq: _seq, deleted, ...rest } = row
+        if (deleted) {
+            return {
+                clientId: row.clientId,
+                title: row.clientId,
+                normalizedTitle: row.clientId,
+                deleted: true,
+                clientUpdatedAt: row.clientUpdatedAt
+            }
+        }
+        return { lastReadChapterUrl: null, ...rest } as unknown as SyncItem
+    }
+
+    pull(cursor: string | null) {
+        const after = Number(cursor ?? 0)
+        const pending = [...this.rows.values()].filter(row => row.seq > after).sort((a, b) => a.seq - b.seq)
+        const page = pending.slice(0, this.pageSize)
+        const last = page.at(-1)?.seq
+        return {
+            items: page.map(row => this.item(row)),
+            nextCursor: last !== undefined ? String(last) : cursor,
+            hasMore: pending.length > page.length,
+            serverTime: Date.now()
+        }
+    }
+
+    apply(items: Item[]): PushResult {
+        const result: Required<Pick<PushResult, "accepted" | "rejected" | "adjusted" | "invalid">> = {
+            accepted: [],
+            rejected: [],
+            adjusted: [],
+            invalid: []
+        }
+        for (const raw of items) {
+            const cur = this.rows.get(raw.clientId) ?? null
+            const merged = raw["patch"] === true ? mergePatchRow(cur, raw) : mergeFullRow(cur, raw)
+            if (merged.kind === "unknown") {
+                result.invalid.push({ clientId: raw.clientId, issues: ["patch: unknown clientId"] })
+                continue
+            }
+            if (merged.kind === "reject") {
+                result.rejected.push({ clientId: raw.clientId, reason: merged.reason, server: this.item(cur!) })
+                continue
+            }
+            let row = cur
+            if (merged.kind === "write") {
+                const base = merged.columns["deleted"] === true ? {} : (cur ?? {})
+                row = {
+                    ...base,
+                    ...merged.columns,
+                    clientId: raw.clientId,
+                    clientUpdatedAt: raw.clientUpdatedAt,
+                    deleted:
+                        merged.columns["deleted"] === true ||
+                        (merged.columns["deleted"] === undefined && !!cur?.deleted),
+                    seq: ++this.seq
+                } as Row
+                this.rows.set(raw.clientId, row)
+            }
+            result.accepted.push(raw.clientId)
+            if (merged.adjusted.length > 0 && row) {
+                result.adjusted.push({ clientId: raw.clientId, fields: merged.adjusted, server: this.item(row) })
+            }
+        }
+        return { ...result, serverTime: Date.now() }
+    }
+
+    live(): Map<string, Row> {
+        return new Map([...this.rows].filter(([, row]) => !row.deleted))
+    }
+}
+
+let account: FakeAccount
+
+function json(body: unknown, status = 200): Response {
+    return new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } })
+}
+
+function serve() {
+    fetchMock.mockImplementation(async (input, init) => {
+        const url = new URL(typeof input === "string" ? input : input instanceof URL ? input.href : input.url)
+        const key = `${init?.method ?? "GET"} ${url.pathname}`
+        if (key === "GET /api/sync/status") return json({ userId: "u1", name: "Ryu", image: null, itemCount: 0 })
+        if (key === "GET /api/sync/v2") return json(account.pull(url.searchParams.get("cursor")))
+        if (key === "POST /api/sync/v2") {
+            const { items } = JSON.parse(init!.body as string) as { items: Item[] }
+            const during = account.duringNextPush
+            account.duringNextPush = undefined
+            await during?.()
+            const answer = account.apply(items)
+            account.answers.push(answer)
+            return json(answer)
+        }
+        throw new Error(`unexpected fetch ${key}`)
+    })
+}
+
+// --- devices ------------------------------------------------------------------------------------------------
+
+type Device = {
+    name: string
+    manga: LibraryManga[]
+    shadows: SyncShadow[]
+    profile: unknown
+    storage: Record<string, unknown>
+}
+
+function newDevice(name: string): Device {
+    return {
+        name,
+        manga: [],
+        shadows: [],
+        profile: { token: TOKEN, userId: "u1", invalid: false, lastPushAt: 0, lastSyncAt: 0, autoSync: true },
+        storage: {}
+    }
+}
+
+async function load(device: Device) {
+    await Promise.all(
+        [db.manga, db.syncShadow, db.sourceLinks, db.chapters, db.progress, db.historyEvents, db.backups].map(t =>
+            t.clear()
+        )
+    )
+    await db.manga.bulkPut(device.manga)
+    await db.syncShadow.bulkPut(device.shadows)
+    await setProtected("account", device.profile)
+    await fakeBrowser.storage.local.clear()
+    await fakeBrowser.storage.local.set(device.storage)
+}
+
+async function save(device: Device) {
+    device.manga = await db.manga.toArray()
+    device.shadows = await db.syncShadow.toArray()
+    device.profile = await getProtected("account")
+    device.storage = await fakeBrowser.storage.local.get()
+}
+
+async function on<T>(device: Device, act: () => Promise<T>): Promise<T> {
+    await load(device)
+    try {
+        return await act()
+    } finally {
+        await save(device)
+    }
+}
+
+// A later moment for every step, so no two edits share a clock.
+const tick = () => vi.setSystemTime(Date.now() + 1000)
+
+async function sync(device: Device) {
+    tick()
+    const profile = await on(device, () => runAccountSync())
+    expect(profile.syncProblem, `${device.name} sync`).toBeUndefined()
+}
+
+function title(id: string, extra: Partial<LibraryManga> = {}): LibraryManga {
+    return {
+        id,
+        title: `Title ${id}`,
+        normalizedTitle: `title ${id}`,
+        sourceId: "demo",
+        sourceMangaId: id,
+        sourceUrl: `https://demo.example/manga/${id}`,
+        mangaUrl: `https://demo.example/manga/${id}`,
+        authors: [],
+        status: "ongoing",
+        addedAt: Date.now(),
+        updatedAt: Date.now(),
+        ...extra
+    }
+}
+
+const chapterUrl = (id: string, n: number) => `https://demo.example/manga/${id}/ch-${n}`
+
+// The fields saveProgress writes when a chapter is read here.
+async function readHere(id: string, n: number) {
+    tick()
+    await db.manga.update(id, {
+        lastReadChapterNumber: n,
+        lastReadChapterUrl: chapterUrl(id, n),
+        lastReadAt: Date.now(),
+        updatedAt: Date.now()
+    })
+}
+
+async function rateHere(id: string, rating: number) {
+    tick()
+    await libraryHandlers["library:rate"]!({ type: "library:rate", mangaId: id, rating } as never, ctx)
+}
+
+async function removeHere(id: string) {
+    tick()
+    await libraryHandlers["library:remove"]!({ type: "library:remove", mangaId: id } as never, ctx)
+    await vi.waitFor(async () => expect((await getTombstones())[id]).toBeDefined())
+}
+
+async function clearHere() {
+    tick()
+    await libraryHandlers["library:clear"]!({ type: "library:clear" } as never, ctx)
+}
+
+// Both devices hold `titles`, added on A and pulled by B.
+async function startWith(...titles: LibraryManga[]): Promise<[Device, Device]> {
+    const a = newDevice("A")
+    const b = newDevice("B")
+    a.manga = titles
+    await sync(a)
+    await sync(b)
+    expect(b.manga.map(m => m.id).sort()).toEqual(titles.map(m => m.id).sort())
+    return [a, b]
+}
+
+async function converge(a: Device, b: Device) {
+    for (const device of [a, b, a, b]) await sync(device)
+}
+
+// Nothing either device still has to send, and nothing parked.
+async function settled(device: Device) {
+    await on(device, async () => {
+        for (const manga of await db.manga.toArray()) {
+            const shadow = await db.syncShadow.get(manga.id)
+            expect(shadow, `${device.name} ${manga.id} shadow`).toBeDefined()
+            expect(buildPatch(toSyncItem(manga), shadow!, Date.now()), `${device.name} ${manga.id} dirty`).toBeNull()
+        }
+        expect(await getTombstones(), `${device.name} parked removals`).toEqual({})
+    })
+}
+
+function rng(seed: number) {
+    let t = seed >>> 0
+    return () => {
+        t = (t + 0x6d2b79f5) >>> 0
+        let r = Math.imul(t ^ (t >>> 15), 1 | t)
+        r = (r + Math.imul(r ^ (r >>> 7), 61 | r)) ^ r
+        return ((r ^ (r >>> 14)) >>> 0) / 4294967296
+    }
+}
+
+function shuffle<T>(items: T[], random: () => number): T[] {
+    const out = [...items]
+    for (let i = out.length - 1; i > 0; i--) {
+        const j = Math.floor(random() * (i + 1))
+        ;[out[i], out[j]] = [out[j]!, out[i]!]
+    }
+    return out
+}
+
+// Every timing under test, each run with every seed.
+const cases = <T extends string>(timings: readonly T[]) =>
+    timings.flatMap(timing => SEEDS.map(seed => ({ timing, seed })))
+
+beforeEach(async () => {
+    vi.useFakeTimers({ toFake: ["Date"] })
+    vi.setSystemTime(1_800_000_000_000)
+    await _resetProtectedStoreForTests()
+    fakeBrowser.reset()
+    fetchMock.mockReset()
+    account = new FakeAccount()
+    serve()
+})
+
+afterEach(() => {
+    vi.useRealTimers()
+})
+
+// --- scenarios ----------------------------------------------------------------------------------------------
+
+describe("two devices, shuffled orders", () => {
+    // A reads on while its push is on the network and the account holds back the number it sent, because B had
+    // read further. Invariant 1 (no reader value lost) and 7 (convergence): the highest chapter read anywhere,
+    // with its own link, ends on the account and on both devices.
+    it.each(
+        cases(["held during A push", "adjusted during A push", "held after A sync", "adjusted after A sync"] as const)
+    )(
+        "a chapter read during a push survives a held or adjusted answer ($timing, seed $seed)",
+        async ({ timing, seed }) => {
+            const random = rng(seed)
+            account.pageSize = 1 + Math.floor(random() * 3)
+            const [a, b] = await startWith(
+                title("t", { lastReadChapterNumber: 5, lastReadChapterUrl: chapterUrl("t", 5) })
+            )
+
+            // B reads to 9 and pushes it while A's push is on the network, as B would send it.
+            let bPatch: Item | undefined
+            const bReads = async () => {
+                await on(b, async () => {
+                    await readHere("t", 9)
+                    const row = (await db.manga.get("t"))!
+                    bPatch = buildPatch(toSyncItem(row), (await db.syncShadow.get("t"))!, Date.now()) as unknown as Item
+                })
+            }
+            const bFirst = random() < 0.5
+            if (bFirst) await bReads()
+            await on(a, () => readHere("t", 6))
+            if (!bFirst) await bReads()
+            // With another field changed the account takes the row and adjusts the number. With the number all it
+            // sent, it holds the whole row back.
+            if (timing.startsWith("adjusted")) await on(a, () => rateHere("t", 4))
+
+            account.duringNextPush = async () => {
+                account.apply([bPatch!])
+                if (timing.endsWith("during A push")) await readHere("t", 15)
+            }
+            await sync(a)
+            const answer = account.answers.at(-1)!
+            if (timing.startsWith("held"))
+                expect(answer.rejected).toContainEqual(expect.objectContaining({ reason: "held" }))
+            else expect(answer.adjusted?.[0]?.fields).toContain("lastReadChapterNumber")
+            if (timing.endsWith("after A sync")) await on(a, () => readHere("t", 15))
+
+            for (const step of shuffle(["A", "B"], random)) await sync(step === "A" ? a : b)
+            await converge(a, b)
+
+            const server = account.rows.get("t")!
+            expect(server).toMatchObject({ lastReadChapterNumber: 15, lastReadChapterUrl: chapterUrl("t", 15) })
+            for (const device of [a, b]) {
+                expect(
+                    device.manga.find(m => m.id === "t"),
+                    device.name
+                ).toMatchObject({
+                    lastReadChapterNumber: 15,
+                    lastReadChapterUrl: chapterUrl("t", 15)
+                })
+                await settled(device)
+            }
+        }
+    )
+
+    // A removes a title before its sync, while its push of other rows is on the network, or between syncs, while
+    // both devices edit other titles and B removes one of its own. Invariant 3 (removals stick), 1 and 7.
+    it.each(cases(["before A sync", "during A push", "between syncs"] as const))(
+        "a removal made at any point of a sync reaches the account and the other device ($timing, seed $seed)",
+        async ({ timing: removeX, seed }) => {
+            const random = rng(seed)
+            account.pageSize = 1 + Math.floor(random() * 3)
+            const [a, b] = await startWith(title("x"), title("y"), title("z"), title("w"))
+
+            const steps = shuffle(
+                [
+                    "A rates y",
+                    "B rates z",
+                    "B removes w",
+                    "A syncs",
+                    "B syncs",
+                    ...(removeX === "between syncs" ? ["A removes x"] : [])
+                ],
+                random
+            )
+            let pushHookSet = false
+            for (const step of steps) {
+                if (step === "A rates y") await on(a, () => rateHere("y", 3))
+                else if (step === "B rates z") await on(b, () => rateHere("z", 5))
+                else if (step === "B removes w") await on(b, () => removeHere("w"))
+                else if (step === "A removes x") await on(a, () => removeHere("x"))
+                else if (step === "A syncs") {
+                    if (removeX === "before A sync" && !pushHookSet) await on(a, () => removeHere("x"))
+                    if (removeX === "during A push" && !pushHookSet) {
+                        // A push only runs with something to send.
+                        await on(a, () => rateHere("y", 3))
+                        account.duringNextPush = () => removeHere("x")
+                    }
+                    pushHookSet = true
+                    await sync(a)
+                } else await sync(b)
+            }
+            await converge(a, b)
+
+            expect([...account.live().keys()].sort()).toEqual(["y", "z"])
+            for (const device of [a, b]) {
+                expect(device.manga.map(m => m.id).sort(), device.name).toEqual(["y", "z"])
+                expect(device.manga.find(m => m.id === "y")?.rating, device.name).toBe(3)
+                expect(device.manga.find(m => m.id === "z")?.rating, device.name).toBe(5)
+                await settled(device)
+            }
+        }
+    )
+
+    // B removes a title and A, not yet knowing, merges a copy into it a moment later. Owner ruling: the merge keeps
+    // the title, as a relink does, whether the removal reaches A on its pull, meets A's push on the account, or
+    // arrives after A has pushed. Invariant 1 (the merged copy's reading and rating are not lost) and 7.
+    it.each(cases(["B syncs first", "B removal during A push", "A syncs first"] as const))(
+        "a merge onto a title another device removed keeps the merged title everywhere ($timing, seed $seed)",
+        async ({ timing, seed }) => {
+            const random = rng(seed)
+            account.pageSize = 1 + Math.floor(random() * 3)
+            const [a, b] = await startWith(
+                title("p"),
+                title("l", { lastReadChapterNumber: 7, lastReadChapterUrl: chapterUrl("l", 7), rating: 4 }),
+                title("x")
+            )
+
+            await on(b, () => removeHere("p"))
+            const removedAt = Date.now()
+            tick()
+            await on(a, () =>
+                libraryHandlers["library:merge"]!(
+                    { type: "library:merge", primaryId: "p", loserIds: ["l"] } as never,
+                    ctx
+                )
+            )
+            for (const step of shuffle(["A rates x", "B rates x"], random)) {
+                await on(step === "A rates x" ? a : b, () => rateHere("x", step === "A rates x" ? 2 : 3))
+            }
+
+            if (timing === "B syncs first") {
+                await sync(b)
+                await sync(a)
+            } else if (timing === "A syncs first") {
+                await sync(a)
+                await sync(b)
+            } else {
+                account.duringNextPush = async () => {
+                    account.apply([
+                        { clientId: "p", title: "p", normalizedTitle: "p", deleted: true, clientUpdatedAt: removedAt }
+                    ])
+                }
+                await sync(a)
+                await sync(b)
+            }
+            await converge(a, b)
+
+            expect([...account.live().keys()].sort()).toEqual(["p", "x"])
+            for (const device of [a, b]) {
+                expect(device.manga.map(m => m.id).sort(), device.name).toEqual(["p", "x"])
+                expect(
+                    device.manga.find(m => m.id === "p"),
+                    device.name
+                ).toMatchObject({
+                    lastReadChapterNumber: 7,
+                    rating: 4
+                })
+                await settled(device)
+            }
+        }
+    )
+
+    // B reads a title further, then A removes it, adds it again and merges an older copy into it. The merge keeps
+    // the copies' earlier add time, but the placement makes it a re-add: the removal goes first and the title starts
+    // over at the placement. Invariant 3 (B's reading from before the removal does not come back), 1 and 7. B's read
+    // reaches the account before the removal is made, or after A has synced; a patch is clocked when it is sent, so a
+    // read sent after the removal was made but before it reached the account is newer than it there by design.
+    it.each(cases(["B synced before the removal", "B syncs after A"] as const))(
+        "a title removed, added again and merged with an older copy starts over everywhere ($timing, seed $seed)",
+        async ({ timing, seed }) => {
+            const random = rng(seed)
+            account.pageSize = 1 + Math.floor(random() * 3)
+            const [a, b] = await startWith(
+                title("p", { lastReadChapterNumber: 5, lastReadChapterUrl: chapterUrl("p", 5) }),
+                title("l", { lastReadChapterNumber: 3, lastReadChapterUrl: chapterUrl("l", 3) }),
+                title("x")
+            )
+
+            await on(b, () => readHere("p", 60))
+            if (timing === "B synced before the removal") await sync(b)
+            await on(a, async () => {
+                await removeHere("p")
+                tick()
+                await db.manga.put(title("p"))
+                tick()
+                await libraryHandlers["library:merge"]!(
+                    { type: "library:merge", primaryId: "p", loserIds: ["l"] } as never,
+                    ctx
+                )
+            })
+            for (const step of shuffle(["A rates x", "B rates x"], random)) {
+                await on(step === "A rates x" ? a : b, () => rateHere("x", step === "A rates x" ? 2 : 3))
+            }
+            for (const device of timing === "B syncs after A" ? [a, b] : shuffle([a, b], random)) await sync(device)
+            await converge(a, b)
+
+            expect([...account.live().keys()].sort()).toEqual(["p", "x"])
+            expect(account.rows.get("p")).toMatchObject({ lastReadChapterNumber: 3 })
+            for (const device of [a, b]) {
+                expect(device.manga.map(m => m.id).sort(), device.name).toEqual(["p", "x"])
+                expect(
+                    device.manga.find(m => m.id === "p"),
+                    device.name
+                ).toMatchObject({
+                    lastReadChapterNumber: 3,
+                    lastReadChapterUrl: chapterUrl("l", 3)
+                })
+                await settled(device)
+            }
+        }
+    )
+
+    // Three devices hold a title. C reads it further and has not synced, B removes it, and A, not yet knowing, moves
+    // another copy onto it a moment after the removal: a merge into it, or a relink onto it. Owner ruling: the moved
+    // title stays, and C's reading from before the removal does not come back with it.
+    async function moveOntoRemoved(timing: string, seed: number) {
+        const random = rng(seed)
+        account.pageSize = 1 + Math.floor(random() * 3)
+        const relink = timing.startsWith("relink")
+        const target = relink ? "other:manga:n" : "p"
+        const [a, b] = await startWith(
+            title(target, {
+                ...(relink ? { sourceId: "other" } : {}),
+                lastReadChapterNumber: 5,
+                lastReadChapterUrl: chapterUrl(target, 5)
+            }),
+            title("l", { lastReadChapterNumber: 7, lastReadChapterUrl: chapterUrl("l", 7), rating: 4 }),
+            title("x")
+        )
+        const c = newDevice("C")
+        await sync(c)
+
+        await on(c, () => readHere(target, 60))
+        const removedAt = await on(b, async () => {
+            await removeHere(target)
+            return (await getTombstones())[target]!
+        })
+        tick()
+        const moved = await on(a, async () => {
+            if (relink) {
+                vi.mocked(resolveChapterUrl).mockResolvedValue({
+                    manga: {
+                        manga: { ...title(target), sourceId: undefined },
+                        sourceId: "other",
+                        sourceMangaId: "n",
+                        url: `https://other.example/manga/n`
+                    },
+                    chapter: {
+                        id: "other:chapter:n:1",
+                        mangaId: target,
+                        sourceId: "other",
+                        title: "Ch 1",
+                        url: "https://other.example/manga/n/ch-1",
+                        sortKey: 1
+                    },
+                    pages: []
+                } as never)
+                vi.mocked(findSource).mockReturnValue({ manifest: { id: "other" } } as never)
+                await libraryHandlers["library:relink"]!(
+                    { type: "library:relink", mangaId: "l", url: "https://other.example/manga/n/ch-1" } as never,
+                    ctx
+                )
+            } else {
+                await libraryHandlers["library:merge"]!(
+                    { type: "library:merge", primaryId: target, loserIds: ["l"] } as never,
+                    ctx
+                )
+            }
+            return (await db.manga.get(target))!
+        })
+        for (const step of shuffle(["A rates x", "C rates x"], random)) {
+            await on(step === "A rates x" ? a : c, () => rateHere("x", step === "A rates x" ? 2 : 3))
+        }
+
+        for (const device of timing.endsWith("A syncs first") ? [a, b] : [b, a]) await sync(device)
+        await sync(c)
+        for (const device of [a, b, c, a, b, c]) await sync(device)
+
+        const read = moved.lastReadChapterNumber
+        expect(read).not.toBe(60)
+        expect([...account.live().keys()].sort()).toEqual([target, "x"].sort())
+        expect(account.rows.get(target)).toMatchObject({ lastReadChapterNumber: read, rating: 4 })
+        expect(account.rows.get(target)?.["progressResetAt"]).toBeGreaterThanOrEqual(removedAt)
+        for (const device of [a, b, c]) {
+            expect(device.manga.map(m => m.id).sort(), device.name).toEqual([target, "x"].sort())
+            expect(
+                device.manga.find(m => m.id === target),
+                device.name
+            ).toMatchObject({
+                lastReadChapterNumber: read,
+                rating: 4
+            })
+            await settled(device)
+        }
+    }
+
+    it.each(cases(["merge, B syncs first", "relink, B syncs first"] as const))(
+        "a title moved onto one another device removed keeps the move, without a third device's older reading ($timing, seed $seed)",
+        ({ timing, seed }) => moveOntoRemoved(timing, seed)
+    )
+
+    // WEEB-77: merge or relink onto a title another device removed is order-dependent with three devices. When the
+    // moved row reaches the account before the removal, the removal is refused as stale and no fresh start is
+    // stamped, so C's reading from before the removal (60) wins. A fix must not reset titles on every refused
+    // removal: see the plain-edit tests below.
+    it.fails.each(cases(["merge, A syncs first", "relink, A syncs first"] as const))(
+        "a title moved onto one another device removed ends the same when the move reaches the account first ($timing, seed $seed)",
+        ({ timing, seed }) => moveOntoRemoved(timing, seed)
+    )
+
+    // A plain edit on A after B's removal (a rating, or a background update check) that reaches the account first
+    // keeps the title, and nobody put it back: C's reading (60) must survive. Guards a WEEB-77 fix that resets a title
+    // on any refused removal.
+    async function plainEditAfterRemoval(timing: "A syncs first" | "B syncs first", edit: "rating" | "update check") {
+        const [a, b] = await startWith(
+            title("t", { lastReadChapterNumber: 5, lastReadChapterUrl: chapterUrl("t", 5) }),
+            title("x")
+        )
+        const c = newDevice("C")
+        await sync(c)
+        await on(c, () => readHere("t", 60))
+        await on(b, () => removeHere("t"))
+        tick()
+        await on(a, async () => {
+            if (edit === "rating") return rateHere("t", 2)
+            tick()
+            const listed = {
+                id: "demo:chapter:t:6",
+                mangaId: "t",
+                sourceId: "demo",
+                title: "Ch 6",
+                url: chapterUrl("t", 6),
+                sortKey: 6
+            }
+            await database.applyUpdateCheckResult({
+                mangaId: "t",
+                chapters: [listed],
+                latest: listed,
+                previousLatestChapterId: undefined,
+                previousLatestChapterNumber: undefined
+            })
+        })
+        for (const device of timing === "A syncs first" ? [a, b] : [b, a]) await sync(device)
+        await sync(c)
+        for (const device of [a, b, c, a, b, c]) await sync(device)
+        return { c, row: account.rows.get("t") }
+    }
+
+    it.each(["rating", "update check"] as const)(
+        "a plain %s on another device after a removal, reaching the account first, keeps a third device's reading",
+        async edit => {
+            const { c, row } = await plainEditAfterRemoval("A syncs first", edit)
+            expect(row?.deleted).toBe(false)
+            expect({ reset: row?.["progressResetAt"] ?? null, read: row?.["lastReadChapterNumber"] }).toEqual({
+                reset: null,
+                read: 60
+            })
+            expect(c.manga.find(m => m.id === "t")?.lastReadChapterNumber).toBe(60)
+        },
+        30_000
+    )
+
+    // Open, not caused by this branch's moves: a removal and a later plain edit on another device end differently by
+    // order. Edit first, the title stays with C's reading; removal first, the edit is refused and the title goes.
+    it.fails(
+        "a plain rating on another device after a removal ends the same in either order",
+        async () => {
+            const first = await plainEditAfterRemoval("A syncs first", "rating")
+            const outcome = (r: Row | undefined) =>
+                r && !r.deleted ? { live: true, read: r["lastReadChapterNumber"] } : { live: false }
+            const aFirst = outcome(first.row)
+            account = new FakeAccount()
+            serve()
+            const second = await plainEditAfterRemoval("B syncs first", "rating")
+            expect(aFirst).toEqual(outcome(second.row))
+        },
+        30_000
+    )
+
+    // A device puts a removed title back (a merge) and syncs; the remover pulls it, and while the remover's removal
+    // is on the network the other device reads chapter 70 and its patch reaches the account. That reading is kept.
+    it("a chapter read after a removal and synced during the remover's run is kept", async () => {
+        const [a, b] = await startWith(
+            title("p", { lastReadChapterNumber: 5, lastReadChapterUrl: chapterUrl("p", 5) }),
+            title("l", { lastReadChapterNumber: 7, lastReadChapterUrl: chapterUrl("l", 7), rating: 4 })
+        )
+        await on(a, () => removeHere("p"))
+        tick()
+        await on(b, () =>
+            libraryHandlers["library:merge"]!({ type: "library:merge", primaryId: "p", loserIds: ["l"] } as never, ctx)
+        )
+        await sync(b)
+        let bPatch: Item | undefined
+        await on(b, async () => {
+            await readHere("p", 70)
+            const row = (await db.manga.get("p"))!
+            bPatch = buildPatch(toSyncItem(row), (await db.syncShadow.get("p"))!, Date.now()) as unknown as Item
+        })
+        account.duringNextPush = async () => {
+            account.apply([bPatch!])
+        }
+        await sync(a)
+        const c = newDevice("C")
+        await sync(c)
+        expect(account.rows.get("p")?.["lastReadChapterNumber"]).toBe(70)
+        expect(c.manga.find(m => m.id === "p")?.lastReadChapterNumber).toBe(70)
+    }, 30_000)
+
+    // A clears its library before a sync or while a push of an edit is on the network; B edits titles before or
+    // after its pull of the removals. Owner ruling: a clear removes every title everywhere.
+    it.each(cases(["before A sync", "during A push"] as const))(
+        "a cleared library is removed from the account and the other device ($timing, seed $seed)",
+        async ({ timing: clearAt, seed }) => {
+            const random = rng(seed)
+            account.pageSize = 1 + Math.floor(random() * 3)
+            const [a, b] = await startWith(title("x"), title("y"), title("z"))
+
+            const steps = shuffle(["A syncs", "B rates x", "B syncs", "B reads z"], random)
+            for (const step of steps) {
+                if (step === "B rates x") await on(b, () => rateHere("x", 2))
+                else if (step === "B reads z") await on(b, () => readHere("z", 7))
+                else if (step === "B syncs") await sync(b)
+                else {
+                    await on(a, () => rateHere("y", 4))
+                    if (clearAt === "before A sync") await on(a, () => clearHere())
+                    else account.duringNextPush = () => clearHere()
+                    await sync(a)
+                }
+            }
+            await converge(a, b)
+
+            expect([...account.live().keys()]).toEqual([])
+            for (const device of [a, b]) {
+                expect(device.manga, device.name).toEqual([])
+                await settled(device)
+            }
+        }
+    )
+})

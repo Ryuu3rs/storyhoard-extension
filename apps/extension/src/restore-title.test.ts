@@ -1,9 +1,11 @@
 import "fake-indexeddb/auto"
 import { fakeBrowser } from "wxt/testing"
+import { storageReturnsCopies } from "./test-support/fake-storage"
 import { beforeEach, describe, expect, it, vi } from "vitest"
 import type { LibraryManga } from "./database"
 
 vi.stubGlobal("browser", fakeBrowser)
+storageReturnsCopies()
 
 const { db, createBackup, restoreTitleFromBackup } = await import("./database")
 const { applyRemoteItem } = await import("./handlers/account")

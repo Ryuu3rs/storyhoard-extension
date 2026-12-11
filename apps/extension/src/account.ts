@@ -1,6 +1,7 @@
 import { restartUsageWindow } from "./core/usage-window"
 import { isPublicCoverUrl } from "./core/cover-url"
 import { SITE_BASE } from "./core/config"
+import { isChapterLink } from "./chapter-link"
 import type { LibraryManga } from "./database"
 import { getProtected, removeProtected, setProtected } from "./protected-store"
 
@@ -44,6 +45,64 @@ export async function getAccountProfile(): Promise<AccountProfile> {
     return { ...defaultProfile, ...((await getProtected<Partial<AccountProfile>>("account")) ?? {}) }
 }
 
+// Every link, re-link (also of the same account) and unlink starts a new account generation. A sync run belongs
+// to the generation it started in. Once that has ended, a reply the run is still waiting for must not touch the
+// library, the shadows, the parked removals or the profile, so each of those writes takes the account lock and
+// checks the generation inside it. Network waits stay outside the lock.
+let generation = 0
+let generationRequests = new AbortController()
+let accountLock: Promise<unknown> = Promise.resolve()
+
+// A local write that must not interleave with a sync run's writes. Like a sync write, it must not wait on the
+// network or take this lock again.
+export function withAccountLock<T>(fn: () => Promise<T>): Promise<T> {
+    const next = accountLock.then(fn, fn)
+    accountLock = next.then(
+        () => {},
+        () => {}
+    )
+    return next
+}
+
+export class StaleAccountSyncError extends Error {
+    constructor() {
+        super("The account changed while this sync was running.")
+    }
+}
+
+export type AccountRun = { generation: number; signal: AbortSignal; profile: AccountProfile }
+
+export function startAccountRun(): Promise<AccountRun> {
+    return withAccountLock(async () => ({
+        generation,
+        signal: generationRequests.signal,
+        profile: await getAccountProfile()
+    }))
+}
+
+export function isCurrentAccountRun(run: Pick<AccountRun, "generation">): boolean {
+    return run.generation === generation
+}
+
+// Runs a local write for a sync run, or throws StaleAccountSyncError once the account changed. The write must
+// not wait on the network or take this lock again.
+export function commitForAccountRun<T>(run: Pick<AccountRun, "generation">, write: () => Promise<T>): Promise<T> {
+    return withAccountLock(async () => {
+        if (run.generation !== generation) throw new StaleAccountSyncError()
+        return write()
+    })
+}
+
+// Ends the current generation, cancels its requests, then applies the account change while no sync write runs.
+export function changeAccount<T>(change: () => Promise<T>): Promise<T> {
+    return withAccountLock(async () => {
+        generation++
+        generationRequests.abort()
+        generationRequests = new AbortController()
+        return change()
+    })
+}
+
 function usageOptOutApplies(profile: AccountProfile): boolean {
     return Boolean(profile.token && !profile.invalid && profile.analyticsOptOut === true)
 }
@@ -64,12 +123,14 @@ export async function updateAccountProfile(patch: Partial<AccountProfile>): Prom
 
 // Remembers which account the device was on, so removals made while unlinked reach that account on
 // a re-link and never another one.
-export async function clearAccountProfile(): Promise<AccountProfile> {
-    const before = await getAccountProfile()
-    if (before.userId) await browser.storage.local.set({ [LAST_ACCOUNT_KEY]: before.userId })
-    await removeProtected("account")
-    await endUsageOptOut(before, defaultProfile)
-    return { ...defaultProfile }
+export function clearAccountProfile(): Promise<AccountProfile> {
+    return changeAccount(async () => {
+        const before = await getAccountProfile()
+        if (before.userId) await browser.storage.local.set({ [LAST_ACCOUNT_KEY]: before.userId })
+        await removeProtected("account")
+        await endUsageOptOut(before, defaultProfile)
+        return { ...defaultProfile }
+    })
 }
 
 // A different account must not inherit this device's parked removals or refused rows.
@@ -104,18 +165,84 @@ function withTombstoneLock<T>(fn: () => Promise<T>): Promise<T> {
 // `replacedBy` names the row that took over when a title moved address: its old row must not be
 // deleted from the account until the server has taken the new one.
 export async function recordTombstone(mangaId: string, replacedBy?: string, at = Date.now()): Promise<void> {
+    await recordTombstones([mangaId], replacedBy, at)
+}
+
+type TakeBack = (mangaIds: readonly string[]) => Promise<void>
+
+// Answers a function that takes back the removals parked here for the given ids, as long as no later removal
+// replaced them, and puts back what was parked for them before.
+export async function recordTombstones(
+    mangaIds: readonly string[],
+    replacedBy?: string,
+    at = Date.now()
+): Promise<TakeBack> {
+    const nothing: TakeBack = async () => {}
+    if (mangaIds.length === 0) return nothing
     const profile = await getAccountProfile()
     if (!profile.token) {
         const stored = await browser.storage.local.get(LAST_ACCOUNT_KEY)
-        if (!stored[LAST_ACCOUNT_KEY]) return
+        if (!stored[LAST_ACCOUNT_KEY]) return nothing
     }
+    const before = new Map<string, { at: number | undefined; move: string | undefined }>()
     await withTombstoneLock(async () => {
         const list = await getTombstones()
-        list[mangaId] = at
         const moves = await getTombstoneMoves()
-        if (replacedBy) moves[mangaId] = replacedBy
-        else delete moves[mangaId]
+        for (const mangaId of mangaIds) {
+            if (!before.has(mangaId)) before.set(mangaId, { at: list[mangaId], move: moves[mangaId] })
+            list[mangaId] = at
+            if (replacedBy) moves[mangaId] = replacedBy
+            else delete moves[mangaId]
+        }
         await browser.storage.local.set({ [TOMBSTONES_KEY]: list, [TOMBSTONE_MOVES_KEY]: moves })
+    })
+    return ids =>
+        withTombstoneLock(async () => {
+            const list = await getTombstones()
+            const moves = await getTombstoneMoves()
+            let changed = false
+            for (const mangaId of ids) {
+                const previous = before.get(mangaId)
+                if (!previous || list[mangaId] !== at) continue
+                if (previous.at === undefined) delete list[mangaId]
+                else list[mangaId] = previous.at
+                if (previous.move === undefined) delete moves[mangaId]
+                else moves[mangaId] = previous.move
+                changed = true
+            }
+            if (changed) await browser.storage.local.set({ [TOMBSTONES_KEY]: list, [TOMBSTONE_MOVES_KEY]: moves })
+        })
+}
+
+// A title leaving the library here must leave the account too. Its removal is parked before the local delete,
+// and both run under the account lock, so a sync never applies a pulled row or settles the parked removals
+// between them. A removal that cannot be parked stops the delete, and a delete that fails takes its removals
+// back, so `remove` must be the delete alone, one transaction: a throw from it means nothing went. Work after
+// the delete belongs to the caller, after this returns. `remove` answers the ids it removed: a parked id it left
+// alone is taken back, and one it removed that was not parked is parked after it. Like a sync write, neither
+// callback may wait on the network.
+export function removeEverywhere<T>(
+    ids: () => Promise<readonly string[]>,
+    replacedBy: string | undefined,
+    remove: () => Promise<{ removed: readonly string[]; value: T }>
+): Promise<{ removed: readonly string[]; value: T }> {
+    return withAccountLock(async () => {
+        const parked = await ids()
+        const takeBack = await recordTombstones(parked, replacedBy)
+        let outcome: { removed: readonly string[]; value: T }
+        try {
+            outcome = await remove()
+        } catch (error) {
+            await takeBack(parked).catch(() => undefined)
+            throw error
+        }
+        const removed = new Set(outcome.removed)
+        await takeBack(parked.filter(id => !removed.has(id)))
+        await recordTombstones(
+            outcome.removed.filter(id => !parked.includes(id)),
+            replacedBy
+        )
+        return outcome
     })
 }
 
@@ -178,6 +305,8 @@ export type SyncItem = {
     latestResetAt?: number | null
     rating?: number | null
     lastReadChapterNumber?: number | null
+    // The read chapter's address. It belongs to lastReadChapterNumber and only travels with it.
+    lastReadChapterUrl?: string | null
     latestChapterNumber?: number | null
     lastReadAt?: number | null
     // User-owned library metadata + per-title reader overrides. Synced so a library carries
@@ -231,6 +360,8 @@ export function toSyncItem(m: LibraryManga): SyncItem {
         latestResetAt: m.latestResetAt ?? null,
         rating: m.rating ?? null,
         lastReadChapterNumber: m.lastReadChapterNumber ?? null,
+        lastReadChapterUrl:
+            m.lastReadChapterNumber !== undefined && isChapterLink(m.lastReadChapterUrl) ? m.lastReadChapterUrl : null,
         latestChapterNumber: m.latestChapterNumber ?? null,
         lastReadAt: m.lastReadAt ?? null,
         notes: m.notes ?? null,
@@ -327,22 +458,34 @@ export type PushResult = {
     preview?: boolean
 }
 
-export function apiPush(token: string, items: SyncItem[], preview = false): Promise<PushResult> {
+export function apiPush(token: string, items: SyncItem[], preview = false, signal?: AbortSignal): Promise<PushResult> {
     const q = preview ? "?preview=1" : ""
-    return request<PushResult>(token, `/api/sync/v2${q}`, { method: "POST", body: JSON.stringify({ items }) })
+    return request<PushResult>(token, `/api/sync/v2${q}`, {
+        method: "POST",
+        body: JSON.stringify({ items }),
+        ...(signal ? { signal } : {})
+    })
 }
 
 // One keyset page of a V2 pull. Loop on `hasMore`, passing `nextCursor` back in, until it is false;
 // persist the final cursor so the next sync resumes strictly after the last row seen.
 export type PullPage = { items: SyncItem[]; nextCursor: string | null; hasMore: boolean; serverTime: number }
 
-export function apiPull(token: string, cursor?: string): Promise<PullPage> {
+export function apiPull(token: string, cursor?: string, signal?: AbortSignal): Promise<PullPage> {
     const q = cursor ? `?cursor=${encodeURIComponent(cursor)}` : ""
-    return request<PullPage>(token, `/api/sync/v2${q}`)
+    return request<PullPage>(token, `/api/sync/v2${q}`, signal ? { signal } : {})
 }
 
 // Ties this device's anonymous community id (amr-api) to the account so the site can own the
 // community history. Only sent when community features are enabled here.
-export function apiLinkCommunity(token: string, communityUserId: string): Promise<{ ok: boolean }> {
-    return request(token, "/api/sync/link", { method: "POST", body: JSON.stringify({ communityUserId }) })
+export function apiLinkCommunity(
+    token: string,
+    communityUserId: string,
+    signal?: AbortSignal
+): Promise<{ ok: boolean }> {
+    return request(token, "/api/sync/link", {
+        method: "POST",
+        body: JSON.stringify({ communityUserId }),
+        ...(signal ? { signal } : {})
+    })
 }

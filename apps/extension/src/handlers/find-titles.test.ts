@@ -1,12 +1,14 @@
 import "fake-indexeddb/auto"
 import { sourceRegistry } from "@amr/sources"
 import { fakeBrowser } from "wxt/testing"
+import { storageReturnsCopies } from "../test-support/fake-storage"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import type { HandlerContext } from "../background/handler-types"
 import { fakeSiteAdapter } from "../fake-sites"
 import { runtimeRequestSchema, type RuntimeRequest } from "../runtime"
 
 vi.stubGlobal("browser", fakeBrowser)
+storageReturnsCopies()
 
 const libraryMock = vi.hoisted(() => ({ switch: vi.fn() }))
 const diagMock = vi.hoisted(() => ({ info: vi.fn(), warn: vi.fn(), error: vi.fn() }))
