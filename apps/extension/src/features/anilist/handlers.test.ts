@@ -78,7 +78,7 @@ function makeManga(o: Partial<LibraryManga> = {}): LibraryManga {
 }
 
 beforeEach(async () => {
-    await db.manga.clear()
+    await Promise.all([db.manga.clear(), db.chapters.clear()])
     getAniListConfigMock.mockReset()
     getAniListConfigMock.mockResolvedValue({ token: "t", autoSync: false, syncMembership: false })
     setAniListConfigMock.mockReset()
@@ -652,7 +652,6 @@ describe("runAniListSync bidirectional status sync", () => {
     })
 
     it("pull-COMPLETED moves the read chapter id with the raised read number", async () => {
-        await db.chapters.clear()
         await db.chapters.bulkPut([chapterRow(40), chapterRow(50)])
         const after = await completeFromAniList(
             {
@@ -672,7 +671,6 @@ describe("runAniListSync bidirectional status sync", () => {
     })
 
     it("pull-COMPLETED drops a read chapter id no stored chapter of the new number has", async () => {
-        await db.chapters.clear()
         await db.chapters.put(chapterRow(40))
         const after = await completeFromAniList(
             {
@@ -687,6 +685,32 @@ describe("runAniListSync bidirectional status sync", () => {
             id: after.lastReadChapterId ?? null,
             url: after.lastReadChapterUrl ?? null
         }).toEqual({ number: 50, id: null, url: null })
+    })
+
+    it("pull-COMPLETED leaves a read above AniList's total as it is, chapter id and link too", async () => {
+        await db.chapters.bulkPut([chapterRow(100), chapterRow(105)])
+        const after = await completeFromAniList(
+            {
+                lastReadChapterNumber: 105,
+                lastReadChapterId: "mc:chapter:105",
+                lastReadChapterUrl: "https://x.example.invalid/c/105",
+                latestChapterNumber: 102
+            },
+            100
+        )
+        expect({
+            number: after.lastReadChapterNumber,
+            id: after.lastReadChapterId,
+            url: after.lastReadChapterUrl,
+            latest: after.latestChapterNumber,
+            reset: after.progressResetAt ?? null
+        }).toEqual({
+            number: 105,
+            id: "mc:chapter:105",
+            url: "https://x.example.invalid/c/105",
+            latest: 102,
+            reset: null
+        })
     })
 
     it("pull-COMPLETED stamps the status clear, the row clock and the latest's time with one time", async () => {

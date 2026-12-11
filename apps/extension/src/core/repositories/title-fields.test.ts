@@ -1170,6 +1170,29 @@ describe("AniList completing a finished series (markCompletedFromAniList)", () =
         expect(pickRead((await db.manga.get(ID))!)).toEqual(pickRead(before))
     })
 
+    it("a read past both the local latest and the total is never lowered and keeps its whole group", async () => {
+        const before = full(ID, "src-a", { ...A_VALUES, lastReadChapterNumber: 105, latestChapterNumber: 102 }, "a")
+        await db.manga.put(before)
+        await db.chapters.bulkPut([chapter(ID, "src-a", 100), chapter(ID, "src-a", 102)])
+        await intents.markCompletedFromAniList(ID, 100, AT)
+        const after = (await db.manga.get(ID))!
+        expect(pickRead(after)).toEqual(pickRead(before))
+        expect(after.progressResetAt).toBe(before.progressResetAt)
+        expect(after.latestChapterNumber).toBe(102)
+    })
+
+    it("a read past the total on a title with no known latest is never lowered", async () => {
+        const before = without(
+            full(ID, "src-a", { ...A_VALUES, lastReadChapterNumber: 105 }, "a"),
+            "latestChapterNumber"
+        )
+        await db.manga.put(before as LibraryManga)
+        await intents.markCompletedFromAniList(ID, 100, AT)
+        const after = (await db.manga.get(ID))!
+        expect(pickRead(after)).toEqual(pickRead(before as LibraryManga))
+        expect(after.latestChapterNumber).toBe(100)
+    })
+
     it("a title that is gone writes nothing", async () => {
         await intents.markCompletedFromAniList(ID, 20, AT)
         expect(await db.manga.count()).toBe(0)

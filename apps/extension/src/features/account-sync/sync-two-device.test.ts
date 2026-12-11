@@ -36,6 +36,7 @@ const { libraryHandlers } = await import("../library/handlers")
 const { buildPatch } = await import("./sync-merge")
 const { resolveChapterUrl, findSource } = await import("../sources/sources")
 const { applyUpdateCheckResult } = await import("../../core/repositories/library")
+const titles = await import("../../core/repositories/titles")
 
 const ctx = { sender: {} as never }
 const TOKEN = "weeb_test_token_1234567890"
@@ -943,4 +944,41 @@ describe("two devices, shuffled orders", () => {
             }
         }
     )
+})
+
+describe("an AniList completion pulled on one device", () => {
+    // A has read past both its latest and AniList's total. Invariant 1: the completion never lowers that read, so
+    // nothing lower goes to the account, both devices keep 105 with its link, and A keeps the chapter id it had.
+    it.each(SEEDS)("a read past the total stays, with its chapter id here (seed %i)", async seed => {
+        const random = rng(seed)
+        account.pageSize = 1 + Math.floor(random() * 3)
+        const readId = "t:chapter:105"
+        const [a, b] = await startWith(
+            title("t", {
+                lastReadChapterNumber: 105,
+                lastReadChapterUrl: chapterUrl("t", 105),
+                lastReadChapterId: readId,
+                lastReadAt: Date.now(),
+                latestChapterNumber: 102
+            })
+        )
+
+        tick()
+        await on(a, () => titles.markCompletedFromAniList("t", 100, Date.now()))
+        for (const step of shuffle(["A", "B"], random)) await sync(step === "A" ? a : b)
+        await converge(a, b)
+
+        expect(account.rows.get("t")).toMatchObject({
+            lastReadChapterNumber: 105,
+            lastReadChapterUrl: chapterUrl("t", 105)
+        })
+        for (const device of [a, b]) {
+            expect(
+                device.manga.find(m => m.id === "t"),
+                device.name
+            ).toMatchObject({ lastReadChapterNumber: 105, lastReadChapterUrl: chapterUrl("t", 105) })
+            await settled(device)
+        }
+        expect(a.manga.find(m => m.id === "t")?.lastReadChapterId).toBe(readId)
+    })
 })

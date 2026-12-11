@@ -531,29 +531,28 @@ export async function dropRemovedFromAniList(mangaId: string, at = Date.now()): 
 }
 
 // AniList says the reader completed a finished series of `total` chapters. The title becomes completed and its
-// status clears, with the status's own stamp. The latest only rises to the total (a site is often ahead of AniList's
-// count), and the read rises to the total but never past that latest. A read that moves takes the id of the stored
-// chapter at its new number, or none, and leaves its old link, so Resume never opens a chapter other than the one
-// the number says. The latest's id and the read time stay as they are (see the pinned cases in
-// title-fields.test.ts).
+// status clears, with the status's own stamp. The latest and the read only ever rise, each to the total: a site is
+// often ahead of AniList's count, and a read already at or past the total keeps its whole group. A read that rises
+// takes the id of the stored chapter at its new number, or none, and leaves its old link, so Resume never opens a
+// chapter other than the one the number says. The latest's id and the read time stay as they are (see the pinned
+// cases in title-fields.test.ts).
 export async function markCompletedFromAniList(mangaId: string, total: number, at: number): Promise<void> {
     await trackTitles([mangaId], () =>
         db.transaction("rw", db.manga, db.chapters, async () => {
             const current = await db.manga.get(mangaId)
             if (!current) return
-            const latest = Math.max(current.latestChapterNumber ?? 0, total)
-            const read = Math.min(latest, Math.max(current.lastReadChapterNumber ?? 0, total))
             const patch: TitlePatch = {
                 status: "completed",
-                latestChapterNumber: latest,
+                latestChapterNumber: Math.max(current.latestChapterNumber ?? 0, total),
                 latestChapterAt: at,
                 ...setStatus(undefined, at),
                 updatedAt: at
             }
-            if (read !== current.lastReadChapterNumber) {
+            const read = current.lastReadChapterNumber
+            if (read === undefined || read < total) {
                 const stored = await db.chapters.where("mangaId").equals(mangaId).toArray()
-                patch.lastReadChapterNumber = read
-                patch.lastReadChapterId = stored.find(chapter => chapter.sortKey === read)?.id
+                patch.lastReadChapterNumber = total
+                patch.lastReadChapterId = stored.find(chapter => chapter.sortKey === total)?.id
                 patch.lastReadChapterUrl = undefined
             }
             await db.manga.update(mangaId, patch as Partial<LibraryManga>)
