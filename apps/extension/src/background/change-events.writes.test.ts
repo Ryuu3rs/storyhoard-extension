@@ -3,7 +3,8 @@ import type { ChapterRecord, MangaRecord, SourceLinkRecord } from "@amr/contract
 import { afterEach, beforeEach, describe, expect, it } from "vitest"
 import { changeBus, mergeChanges, type ChangeBatch, type ChangeEvent, type ChangeTable } from "../core/events"
 import { db } from "../core/db/database"
-import { rekeyManga, removeManga, updateManga } from "../core/repositories/library"
+import { rekeyManga, removeManga } from "../core/repositories/library"
+import { setCategories, setRating, setReadingStatus } from "../core/repositories/titles"
 import {
     putChapters,
     saveLinkedChapters,
@@ -201,22 +202,21 @@ const cases: Case[] = [
         touches: ["manga"],
         wakes: { [TITLE]: ["app"], [OTHER]: ["app"] },
         seed: () => seedTitle(),
-        write: () => updateManga(TITLE, { rating: 4, updatedAt: 99 } as Partial<LibraryManga>)
+        write: () => setRating(TITLE, 4)
     },
     {
         name: "library:status",
         touches: ["manga"],
         wakes: { [TITLE]: ["app"], [OTHER]: ["app"] },
         seed: () => seedTitle(),
-        write: () =>
-            updateManga(TITLE, { readingStatus: "paused", readingStatusUpdatedAt: 99 } as Partial<LibraryManga>)
+        write: () => setReadingStatus(TITLE, "paused")
     },
     {
         name: "library:categories",
         touches: ["manga"],
         wakes: { [TITLE]: ["app"], [OTHER]: ["app"] },
         seed: () => seedTitle(),
-        write: () => updateManga(TITLE, { categories: ["fav"], updatedAt: 99 } as Partial<LibraryManga>)
+        write: () => setCategories(TITLE, ["fav"])
     },
     {
         name: "library:remove",
@@ -306,7 +306,7 @@ const cases: Case[] = [
         name: "library:rate on a title that is gone (no-op write)",
         touches: [],
         wakes: { [TITLE]: [], [OTHER]: [] },
-        write: () => updateManga("src-a:manga:missing", { rating: 2 } as Partial<LibraryManga>)
+        write: () => setRating("src-a:manga:missing", 2)
     },
     {
         name: "site sessions: a check records a challenged site",

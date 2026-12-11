@@ -40,6 +40,16 @@ import {
 } from "../core/repositories/shadows"
 import { replaceArchProfileRecipe } from "../core/repositories/sources"
 import { saveProgress } from "../core/repositories/progress"
+import {
+    moveToManualSource,
+    setCategories,
+    setManualTracking,
+    setNsfw,
+    setOnHold,
+    setRating,
+    setReadingPrefs,
+    setReadingStatus
+} from "../core/repositories/titles"
 import { dropPlaceholderCover } from "../core/repositories/covers"
 import { recordObservedChapters } from "../features/on-page/observed-chapter-list"
 import { wakesLibrary } from "../ui/page-refresh"
@@ -162,20 +172,68 @@ const shadow = { clientId: TITLE } as never
 
 const singleTitleCases: TitleCase[] = [
     {
-        name: "library:rate (updateManga)",
+        name: "library:rate (setRating)",
         seed: () => seedTitle(),
-        write: () => updateManga(TITLE, { rating: 4, updatedAt: 99 }),
+        write: () => setRating(TITLE, 4),
         changes: true
     },
     {
-        name: "library:rate with the value already stored",
-        seed: () => seedTitle(TITLE, { rating: 4 }),
-        write: () => updateManga(TITLE, { rating: 4 }),
+        name: "library:manual (setManualTracking)",
+        seed: () => seedTitle(),
+        write: () => setManualTracking(TITLE, true),
+        changes: true
+    },
+    {
+        name: "library:hold (setOnHold)",
+        seed: () => seedTitle(TITLE, { onHold: true }),
+        write: () => setOnHold(TITLE, false),
+        changes: true
+    },
+    {
+        name: "library:nsfw (setNsfw)",
+        seed: () => seedTitle(),
+        write: () => setNsfw(TITLE, true),
+        changes: true
+    },
+    {
+        name: "library:categories (setCategories)",
+        seed: () => seedTitle(),
+        write: () => setCategories(TITLE, ["fav"]),
+        changes: true
+    },
+    {
+        name: "library:reading-prefs (setReadingPrefs)",
+        seed: () => seedTitle(),
+        write: () => setReadingPrefs(TITLE, { pageFit: "width", readerTheme: "dark" }),
+        changes: true
+    },
+    {
+        name: "library:reading-prefs naming nothing (setReadingPrefs)",
+        seed: () => seedTitle(),
+        write: () => setReadingPrefs(TITLE, {}),
         changes: false
     },
     {
-        name: "library:status on a title that is gone",
-        write: () => updateManga(GONE, { readingStatus: "paused" }),
+        name: "library:status (setReadingStatus)",
+        seed: () => seedTitle(),
+        write: () => setReadingStatus(TITLE, "paused"),
+        changes: true
+    },
+    {
+        name: "library:status on a title that is gone (setReadingStatus)",
+        write: () => setReadingStatus(GONE, "paused"),
+        changes: false
+    },
+    {
+        name: "library:dismiss (moveToManualSource)",
+        seed: () => seedTitle(TITLE, { sourceId: "broken.example.invalid" }),
+        write: () => moveToManualSource(TITLE),
+        changes: true
+    },
+    {
+        name: "library:dismiss on a title already tracked by hand (moveToManualSource)",
+        seed: () => seedTitle(TITLE, { sourceId: "manual", manualTracking: true }),
+        write: () => moveToManualSource(TITLE),
         changes: false
     },
     {

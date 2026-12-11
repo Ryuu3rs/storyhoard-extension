@@ -1,5 +1,5 @@
 import type { ChapterRecord, MangaRecord, SourceLinkRecord } from "@amr/contracts"
-import type { LibraryManga } from "../db/database"
+import { db, trackTitles, type LibraryManga } from "../db/database"
 import { isNewerStamp, joinNotes, latestRuleSide } from "../../features/account-sync/sync-merge"
 import {
     CAPTURE_KEEPS,
@@ -384,4 +384,64 @@ export function keepIdsWithTheirNumbers(
         if (id === undefined || number === local[numberField]) continue
         if (number === undefined || number === null || numberOf(id) !== number) patch[idField] = undefined
     }
+}
+
+// One title's own write: reports the fields it changed once it commits. A title that is gone writes and
+// reports nothing. Passing `undefined` for a field clears it.
+async function writeTitle(mangaId: string, patch: Partial<LibraryManga>): Promise<void> {
+    await trackTitles([mangaId], () => db.manga.update(mangaId, patch))
+}
+
+// The reader's own edits below stamp `updatedAt`, the row clock account sync compares against a pulled copy.
+const edited = (patch: Record<string, unknown>, at = Date.now()) =>
+    ({ ...patch, updatedAt: at }) as Partial<LibraryManga>
+
+// A rating of 0 or none clears it.
+export async function setRating(mangaId: string, rating: number | undefined): Promise<void> {
+    await writeTitle(mangaId, edited({ rating: rating === 0 ? undefined : rating }))
+}
+
+export async function setManualTracking(mangaId: string, manual: boolean): Promise<void> {
+    await writeTitle(mangaId, edited({ manualTracking: manual ? true : undefined }))
+}
+
+export async function setOnHold(mangaId: string, onHold: boolean): Promise<void> {
+    await writeTitle(mangaId, edited({ onHold: onHold ? true : undefined }))
+}
+
+export async function setNsfw(mangaId: string, nsfw: boolean): Promise<void> {
+    await writeTitle(mangaId, edited({ nsfw: nsfw ? true : undefined }))
+}
+
+// Trimmed, without blanks or repeats; none left clears them.
+export async function setCategories(mangaId: string, categories: readonly string[]): Promise<void> {
+    const kept = [...new Set(categories.map(c => c.trim()).filter(Boolean))]
+    await writeTitle(mangaId, edited({ categories: kept.length > 0 ? kept : undefined }))
+}
+
+export type ReadingPrefs = {
+    readingDirection?: LibraryManga["readingDirection"] | undefined
+    pageFit?: LibraryManga["pageFit"] | undefined
+    pageWidthPct?: number | undefined
+    noGapContinuous?: boolean | undefined
+    continuousScroll?: boolean | undefined
+    readerTheme?: LibraryManga["readerTheme"] | undefined
+}
+
+// Only the preferences named change; one named as undefined is cleared. Naming none writes nothing.
+export async function setReadingPrefs(mangaId: string, prefs: ReadingPrefs): Promise<void> {
+    if (Object.keys(prefs).length === 0) return
+    await writeTitle(mangaId, edited(prefs))
+}
+
+// The reader set or cleared the status: it goes with its own stamp (see setStatus), and the row clock moves
+// with it.
+export async function setReadingStatus(mangaId: string, status: LibraryManga["readingStatus"]): Promise<void> {
+    const now = Date.now()
+    await writeTitle(mangaId, edited(setStatus(status, now), now))
+}
+
+// A title whose source could not be named (a broken import) is kept as one tracked by hand.
+export async function moveToManualSource(mangaId: string): Promise<void> {
+    await writeTitle(mangaId, { sourceId: "manual", manualTracking: true } as Partial<LibraryManga>)
 }

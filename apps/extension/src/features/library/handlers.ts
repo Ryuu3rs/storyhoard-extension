@@ -61,7 +61,19 @@ import { isPlaceholderCoverUrl, placeholderBlobIds, placeholderCoverIds } from "
 import { isStillSample } from "../../core/sample-rows"
 import { WORK_SOURCE_ID, isWorkId, workRowId, workRowUrl } from "../../core/work-identity"
 import { isChapterLink } from "../../core/chapter-link"
-import { relinkTitle, setStatus } from "../../core/repositories/titles"
+import {
+    moveToManualSource,
+    relinkTitle,
+    setCategories,
+    setManualTracking,
+    setNsfw,
+    setOnHold,
+    setRating,
+    setReadingPrefs,
+    setReadingStatus,
+    setStatus,
+    type ReadingPrefs
+} from "../../core/repositories/titles"
 
 const COVER_BACKFILL_BATCH = 20
 
@@ -705,40 +717,24 @@ export const libraryHandlers: HandlerMap = {
     },
 
     "library:rate": async request => {
-        const rating = request.rating === 0 ? undefined : request.rating
-        // Stamp updatedAt so this edit is picked up by the account-sync push (it selects rows
-        // by updatedAt > lastPushAt); without it a rating set on one device never crosses.
-        await updateManga(request.mangaId, { rating, updatedAt: Date.now() } as Partial<LibraryManga>)
+        await setRating(request.mangaId, request.rating)
         return null
     },
 
     "library:manual": async request => {
-        await updateManga(request.mangaId, {
-            manualTracking: request.manual ? true : undefined,
-            updatedAt: Date.now()
-        } as Partial<LibraryManga>)
+        await setManualTracking(request.mangaId, request.manual)
         return null
     },
 
     "library:hold": async request => {
-        await updateManga(request.mangaId, {
-            onHold: request.onHold ? true : undefined,
-            updatedAt: Date.now()
-        } as Partial<LibraryManga>)
+        await setOnHold(request.mangaId, request.onHold)
         return null
     },
 
     // Manual reading-status override for the non-derivable states (paused/dropped/
     // planning). null clears it, restoring the derived reading/completed/unread status.
     "library:status": async request => {
-        // Stamp the change time so bidirectional AniList status sync can last-writer-wins
-        // against the remote entry's updatedAt, and so the account-sync push selects the row.
-        const now = Date.now()
-        await updateManga(request.mangaId, {
-            readingStatus: request.status ?? undefined,
-            readingStatusUpdatedAt: now,
-            updatedAt: now
-        } as Partial<LibraryManga>)
+        await setReadingStatus(request.mangaId, request.status ?? undefined)
         return null
     },
 
@@ -746,12 +742,7 @@ export const libraryHandlers: HandlerMap = {
         // Clear the hostname-style sourceId that flags this as a broken import
         // so it no longer appears in the reconcile panel.
         const target = await db.manga.get(request.mangaId)
-        if (target && target.sourceId.includes(".")) {
-            await updateManga(request.mangaId, {
-                sourceId: "manual",
-                manualTracking: true
-            } as Partial<LibraryManga>)
-        }
+        if (target && target.sourceId.includes(".")) await moveToManualSource(request.mangaId)
         return null
     },
 
@@ -1207,11 +1198,7 @@ export const libraryHandlers: HandlerMap = {
     },
 
     "library:categories": async request => {
-        const categories = [...new Set(request.categories.map(c => c.trim()).filter(Boolean))]
-        await updateManga(request.mangaId, {
-            categories: categories.length > 0 ? categories : undefined,
-            updatedAt: Date.now()
-        } as Partial<LibraryManga>)
+        await setCategories(request.mangaId, request.categories)
         return null
     },
 
@@ -1469,10 +1456,7 @@ export const libraryHandlers: HandlerMap = {
     },
 
     "library:nsfw": async request => {
-        await updateManga(request.mangaId, {
-            nsfw: request.nsfw ? true : undefined,
-            updatedAt: Date.now()
-        } as Partial<LibraryManga>)
+        await setNsfw(request.mangaId, request.nsfw)
         return null
     },
 
@@ -1682,23 +1666,14 @@ export const libraryHandlers: HandlerMap = {
             const manga = await db.manga.get(request.mangaId)
             if (!manga || !titleIsOnSenderSite(manga, ctx)) return null
         }
-        const patch: {
-            readingDirection?: LibraryManga["readingDirection"] | undefined
-            pageFit?: LibraryManga["pageFit"] | undefined
-            pageWidthPct?: number | undefined
-            noGapContinuous?: boolean | undefined
-            continuousScroll?: boolean | undefined
-            readerTheme?: LibraryManga["readerTheme"] | undefined
-        } = {}
+        const patch: ReadingPrefs = {}
         if (request.readingDirection !== undefined) patch.readingDirection = request.readingDirection ?? undefined
         if (request.pageFit !== undefined) patch.pageFit = request.pageFit ?? undefined
         if (request.pageWidthPct !== undefined) patch.pageWidthPct = request.pageWidthPct ?? undefined
         if (request.noGapContinuous !== undefined) patch.noGapContinuous = request.noGapContinuous ?? undefined
         if (request.continuousScroll !== undefined) patch.continuousScroll = request.continuousScroll ?? undefined
         if (request.readerTheme !== undefined) patch.readerTheme = request.readerTheme ?? undefined
-        if (Object.keys(patch).length > 0) {
-            await updateManga(request.mangaId, { ...patch, updatedAt: Date.now() } as Partial<LibraryManga>)
-        }
+        await setReadingPrefs(request.mangaId, patch)
         return null
     }
 }

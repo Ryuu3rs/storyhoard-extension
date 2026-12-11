@@ -39,7 +39,8 @@ const { toSyncItem } = await import("../../features/account-sync/account")
 const { buildPatch, latestRuleSide, mergePulled } = await import("../../features/account-sync/sync-merge")
 const { applyRemoteItem } = await import("../../features/account-sync/account-handlers")
 const { libraryHandlers } = await import("../../features/library/handlers")
-const { captureTitle, mergeRelinkedTitle, mergeTitleRows } = await import("./titles")
+const intents = await import("./titles")
+const { captureTitle, mergeRelinkedTitle, mergeTitleRows } = intents
 const { resolveChapterUrl, findSource, listChaptersForSource } = await import("../../features/sources/sources")
 
 type Row = Partial<LibraryManga>
@@ -303,6 +304,59 @@ it("assigns every title field to a group or a kind", () => {
     const grouped = new Set(FIELD_GROUPS.flatMap(g => g.fields))
     for (const [field, kind] of Object.entries(TITLE_FIELD_KIND)) {
         if (["read", "latest", "status", "display"].includes(kind)) expect(grouped).toContain(field)
+    }
+})
+
+// A single-title intent write: exactly the fields it names change, and a field group it touches changes whole.
+function intentProblems(result: Row | undefined, before: Row, changes: readonly TitleField[]): string[] {
+    if (!result) return ["row missing"]
+    const changed = (Object.keys(TITLE_FIELD_KIND) as TitleField[]).filter(f => !same(result[f], before[f]))
+    const problems = [
+        ...changed.filter(f => !changes.includes(f)).map(f => `${f} changed, but the write does not name it`),
+        ...changes.filter(f => !changed.includes(f)).map(f => `${f} named, but not written`)
+    ]
+    for (const group of FIELD_GROUPS) {
+        const touched = group.fields.filter(f => changed.includes(f))
+        if (touched.length > 0 && touched.length < group.fields.length) {
+            problems.push(`${group.name} group split: only ${touched.join(", ")} changed`)
+        }
+    }
+    return problems
+}
+
+type IntentCase = { name: string; write: (id: string) => Promise<unknown>; changes: readonly TitleField[] }
+
+const INTENT_CASES: IntentCase[] = [
+    { name: "setRating", write: id => intents.setRating(id, 2), changes: ["rating", "updatedAt"] },
+    {
+        name: "setManualTracking",
+        write: id => intents.setManualTracking(id, true),
+        changes: ["manualTracking", "updatedAt"]
+    },
+    { name: "setOnHold", write: id => intents.setOnHold(id, true), changes: ["onHold", "updatedAt"] },
+    { name: "setNsfw", write: id => intents.setNsfw(id, true), changes: ["nsfw", "updatedAt"] },
+    { name: "setCategories", write: id => intents.setCategories(id, ["cat-b"]), changes: ["categories", "updatedAt"] },
+    {
+        name: "setReadingPrefs",
+        write: id => intents.setReadingPrefs(id, { pageFit: "height", readerTheme: undefined }),
+        changes: ["pageFit", "readerTheme", "updatedAt"]
+    },
+    {
+        name: "setReadingStatus",
+        write: id => intents.setReadingStatus(id, "dropped"),
+        changes: ["readingStatus", "readingStatusUpdatedAt", "updatedAt"]
+    },
+    { name: "moveToManualSource", write: id => intents.moveToManualSource(id), changes: ["sourceId", "manualTracking"] }
+]
+
+describe("single-title intent writes (core/repositories/titles)", () => {
+    for (const { name, write, changes } of INTENT_CASES) {
+        it(`${name} changes only its own fields and keeps groups whole`, async () => {
+            const before = full("src-a:manga:t1", "src-a", A_VALUES, "a")
+            await db.manga.put(before)
+            await write(before.id)
+            expectNone(intentProblems(await db.manga.get(before.id), before, changes))
+        })
     }
 })
 

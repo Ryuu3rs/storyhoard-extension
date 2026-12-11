@@ -1,6 +1,6 @@
 import "fake-indexeddb/auto"
 import { fakeBrowser } from "wxt/testing"
-import { beforeEach, describe, expect, it, vi } from "vitest"
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import type { ChapterRecord, SourceLinkRecord } from "@amr/contracts"
 import type { LibraryManga } from "../db/database"
 
@@ -14,6 +14,7 @@ const { saveResolvedChapter } = await import("./chapters")
 const { applyLatest, captureTitle, keepIdsWithTheirNumbers, mergeRelinkedTitle, mergeTitleRows, recordRead } =
     await import("./titles")
 const { libraryMangaSchema } = await import("../validate")
+const intents = await import("./titles")
 
 const HOST = "https://reader.example.invalid"
 
@@ -664,5 +665,82 @@ describe("merges and reads that must not loop or go back", () => {
         const once = mergeTitleRows(a, b, { sameSource: true })
         expect(mergeTitleRows(once, a, { sameSource: true })).toEqual(once)
         expect(mergeTitleRows(once, b, { sameSource: true })).toEqual(once)
+    })
+})
+
+describe("the reader's own title edits", () => {
+    const AT = 9_000
+    const stored = async (extra: Partial<LibraryManga> = {}) => {
+        await db.manga.put(title("t", { updatedAt: 100, ...extra }))
+    }
+    const row = async () => (await db.manga.get("t"))!
+
+    beforeEach(() => {
+        vi.spyOn(Date, "now").mockReturnValue(AT)
+    })
+    afterEach(() => {
+        vi.restoreAllMocks()
+    })
+
+    it("setRating sets the rating with the row clock, and 0 clears it", async () => {
+        await stored()
+        await intents.setRating("t", 4)
+        expect(await row()).toMatchObject({ rating: 4, updatedAt: AT })
+        await intents.setRating("t", 0)
+        expect(await row()).not.toHaveProperty("rating")
+    })
+
+    it("setManualTracking, setOnHold and setNsfw store true or nothing, with the row clock", async () => {
+        await stored()
+        await intents.setManualTracking("t", true)
+        await intents.setOnHold("t", true)
+        await intents.setNsfw("t", true)
+        expect(await row()).toMatchObject({ manualTracking: true, onHold: true, nsfw: true, updatedAt: AT })
+        await intents.setManualTracking("t", false)
+        await intents.setOnHold("t", false)
+        await intents.setNsfw("t", false)
+        const cleared = await row()
+        for (const field of ["manualTracking", "onHold", "nsfw"]) expect(cleared).not.toHaveProperty(field)
+    })
+
+    it("setCategories trims, drops blanks and repeats, and clears when none are left", async () => {
+        await stored({ categories: ["old"] })
+        await intents.setCategories("t", [" fav ", "fav", "", "later"])
+        expect(await row()).toMatchObject({ categories: ["fav", "later"], updatedAt: AT })
+        await intents.setCategories("t", ["  "])
+        expect(await row()).not.toHaveProperty("categories")
+    })
+
+    it("setReadingPrefs changes only the preferences named, and naming none writes nothing", async () => {
+        await stored({ pageFit: "width", readerTheme: "dark" })
+        await intents.setReadingPrefs("t", {})
+        expect((await row()).updatedAt).toBe(100)
+        await intents.setReadingPrefs("t", { readingDirection: "rtl", pageFit: undefined })
+        const after = await row()
+        expect(after).toMatchObject({ readingDirection: "rtl", readerTheme: "dark", updatedAt: AT })
+        expect(after).not.toHaveProperty("pageFit")
+    })
+
+    it("setReadingStatus writes the status with its own stamp, and a clear keeps the stamp", async () => {
+        await stored({ readingStatus: "paused", readingStatusUpdatedAt: 50 })
+        await intents.setReadingStatus("t", "dropped")
+        expect(await row()).toMatchObject({ readingStatus: "dropped", readingStatusUpdatedAt: AT, updatedAt: AT })
+        vi.spyOn(Date, "now").mockReturnValue(AT + 1)
+        await intents.setReadingStatus("t", undefined)
+        const cleared = await row()
+        expect(cleared).not.toHaveProperty("readingStatus")
+        expect(cleared).toMatchObject({ readingStatusUpdatedAt: AT + 1, updatedAt: AT + 1 })
+    })
+
+    it("moveToManualSource keeps the title as tracked by hand without moving the row clock", async () => {
+        await stored({ sourceId: "broken.example.invalid" })
+        await intents.moveToManualSource("t")
+        expect(await row()).toMatchObject({ sourceId: "manual", manualTracking: true, updatedAt: 100 })
+    })
+
+    it("an edit to a title that is gone creates nothing", async () => {
+        await intents.setRating("t", 3)
+        await intents.setReadingStatus("t", "paused")
+        expect(await db.manga.count()).toBe(0)
     })
 })
