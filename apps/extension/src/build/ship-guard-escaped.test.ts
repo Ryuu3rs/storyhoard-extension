@@ -39,7 +39,7 @@ describe("ship guard host matching", () => {
     it("the panel source names no seed host in any form", () => {
         const forbidden = forbiddenPackageHosts(SOURCES_PKG, OFFICIAL_SOURCE_IDS)
         expect(forbidden.length).toBeGreaterThan(0)
-        const shipped = readFileSync(join(HERE, "../background/inject-chapter-prompt.ts"), "utf8")
+        const shipped = readFileSync(join(HERE, "../features/on-page/inject-chapter-prompt.ts"), "utf8")
         expect(hostsIn(shipped, forbidden)).toEqual([])
     })
 })

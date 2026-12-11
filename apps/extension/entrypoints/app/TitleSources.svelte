@@ -1,6 +1,6 @@
 <script lang="ts">
     import { sendRuntimeMessage } from "../../src/runtime"
-    import type { SourceCandidate, TitleSourceRow, TitleSources } from "../../src/title-sources"
+    import type { SourceCandidate, TitleSourceRow, TitleSources } from "../../src/features/titles/title-sources"
 
     // The "Sources" section of a title: the current (main) source and every other known version of the
     // same work. Each source is only ever named by its label. Making one main goes through the shared

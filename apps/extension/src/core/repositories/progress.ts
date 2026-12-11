@@ -1,0 +1,80 @@
+import type { ReadingProgress } from "@amr/contracts"
+import { trackTitles, trackKeys, type HistoryEvent, db } from "../db/database"
+import { afterCommit, type RecordChange } from "../events"
+import { recordRead } from "./titles"
+import { isChapterLink } from "../chapter-link"
+
+export async function saveProgress(progress: ReadingProgress): Promise<void> {
+    await trackTitles([progress.mangaId], () =>
+        trackKeys("progress", [progress.chapterId], () => afterCommit(record => saveProgressRows(progress, record)))
+    )
+}
+
+// History rows are only ever added here, under a key the store picks, so the add reports itself.
+async function addHistoryEvent(event: Omit<HistoryEvent, "id">, record: RecordChange): Promise<void> {
+    const id = await db.historyEvents.add(event)
+    record({
+        table: "historyEvents",
+        ids: [String(id)],
+        titleIds: [event.mangaId],
+        fields: ["id", ...Object.keys(event)]
+    })
+}
+
+async function saveProgressRows(progress: ReadingProgress, record: RecordChange): Promise<void> {
+    await db.transaction("rw", db.progress, db.manga, db.chapters, db.historyEvents, async () => {
+        // Don't write progress/history for a title that isn't in the library: the reader's
+        // autosave can fire just after the user removed the title, and db.manga.update on a
+        // missing key is a silent no-op, which would leave orphan progress + history rows
+        // (inflating stats) with no parent manga. Same anti-resurrection stance as
+        // saveReaderResolvedChapter.
+        const mangaRecord = await db.manga.get(progress.mangaId)
+        if (mangaRecord === undefined) return
+        const existing = await db.progress.get(progress.chapterId)
+        // completed is a one-way ratchet: once a chapter has been completed, a later
+        // report from an earlier page (paging back after finishing, or re-reading from
+        // page 1 in a fresh reader session, since the progress reporter is recreated
+        // per chapter-load) must not flip it back to false. pageIndex/updatedAt still
+        // track the newest report. Mirrors the same regression guard the import path
+        // applies to a stale imported completed:false (see importDatabase's progress
+        // merge). This also keeps the "completed" historyEvent unique per chapter -
+        // without the ratchet, regress-then-recomplete would insert a duplicate event.
+        const next = existing?.completed && !progress.completed ? { ...progress, completed: true } : progress
+        await db.progress.put(next)
+        const chapter = await db.chapters.get(progress.chapterId)
+        const reportedNumber = chapter && Number.isFinite(chapter.sortKey) ? chapter.sortKey : undefined
+        // The furthest-read position only moves forward, and reading clears a paused or dropped status
+        // (planning is a "not started" tag the derivation already ignores once a chapter is read).
+        await db.manga.update(progress.mangaId, {
+            ...recordRead(mangaRecord, {
+                chapterId: progress.chapterId,
+                number: reportedNumber,
+                url: isChapterLink(chapter?.url) ? chapter?.url : undefined,
+                at: progress.updatedAt
+            }),
+            updatedAt: progress.updatedAt
+        })
+        if (!existing) {
+            await addHistoryEvent(
+                {
+                    mangaId: progress.mangaId,
+                    chapterId: progress.chapterId,
+                    type: "started",
+                    occurredAt: progress.updatedAt
+                },
+                record
+            )
+        }
+        if (next.completed && !existing?.completed) {
+            await addHistoryEvent(
+                {
+                    mangaId: progress.mangaId,
+                    chapterId: progress.chapterId,
+                    type: "completed",
+                    occurredAt: progress.updatedAt
+                },
+                record
+            )
+        }
+    })
+}

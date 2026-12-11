@@ -1,8 +1,8 @@
 import { bench, describe } from "vitest"
-import { decodeMessage } from "../import/protobuf"
-import { parseMihonBackup } from "../import/mihon"
+import { decodeMessage } from "../features/imports/protobuf"
+import { parseMihonBackup } from "../features/imports/mihon"
 
-// Mihon backup import (import/protobuf.ts, import/mihon.ts): a synthetic backup in the real wire format, 1000
+// Mihon backup import (features/imports/protobuf.ts, features/imports/mihon.ts): a synthetic backup in the real wire format, 1000
 // titles with 50 chapters each. readVarint goes through BigInt for every varint, which audit fix #21 targets.
 
 const encoder = new TextEncoder()

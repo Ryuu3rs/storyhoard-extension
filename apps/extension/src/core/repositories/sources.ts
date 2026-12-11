@@ -1,0 +1,117 @@
+import {
+    db,
+    trackTitles,
+    type ArchProfileOrigin,
+    trackKeys,
+    type StoredArchProfile,
+    type WorkOverride
+} from "../db/database"
+
+// The next list each title of this source gets is its baseline, not new chapters. Runs inside the caller's
+// transaction over archProfiles and manga.
+async function holdBackFirstLists(sourceId: string): Promise<void> {
+    const ids = await db.manga.where("sourceId").equals(sourceId).primaryKeys()
+    await trackTitles(ids, () => db.manga.where("sourceId").equals(sourceId).modify({ listBaselinePending: true }))
+}
+
+// ARCH TRACK A (experimental): CRUD for user-imported source profiles.
+export async function putArchProfile(id: string, profile: unknown, origin: ArchProfileOrigin = "user"): Promise<void> {
+    await trackKeys("archProfiles", [id], () => db.archProfiles.put({ id, profile, importedAt: Date.now(), origin }))
+}
+
+// An imported or pulled row must never replace a local one with less: a seed (recognition-only) row
+// does not overwrite a source the user added, and a row without a chapter list does not overwrite one
+// that has a list. Without this a pull from a device that only has the seed would silently downgrade
+// a working added site to tracking-only.
+export function wouldDowngradeArchProfile(
+    current: StoredArchProfile | undefined,
+    incoming: StoredArchProfile
+): boolean {
+    if (!current) return false
+    if (current.origin === "user" && incoming.origin === "seed") return true
+    const hasList = (row: StoredArchProfile): boolean =>
+        row.derivedList != null ||
+        (typeof row.profile === "object" && row.profile !== null && (row.profile as { list?: unknown }).list != null)
+    return hasList(current) && !hasList(incoming)
+}
+
+// Give a seed row the chapter list derived for it, and hold back the first list of each of its titles from
+// counting as new chapters. The check that the row is still that seed shares the transaction with the write:
+// an import or restore that landed since the probe began is the user's and is never overwritten. Returns
+// whether the list was stored.
+export async function storeDerivedSeedList(
+    id: string,
+    derivedList: unknown,
+    isStillSeed: (row: StoredArchProfile) => boolean
+): Promise<boolean> {
+    return trackKeys("archProfiles", [id], () =>
+        db.transaction("rw", db.archProfiles, db.manga, async () => {
+            const row = await db.archProfiles.get(id)
+            if (!row || !isStillSeed(row)) return false
+            await db.archProfiles.put({ ...row, origin: "seed", derivedList })
+            await holdBackFirstLists(id)
+            return true
+        })
+    )
+}
+
+// Replace a user-added site's profile with the one a re-read of its list produced, holding back each title's
+// first list from counting as new chapters, in the same transaction as the check that the row is unchanged.
+export async function storeReprobedSiteProfile(
+    id: string,
+    profile: unknown,
+    isUnchanged: (row: StoredArchProfile) => boolean
+): Promise<boolean> {
+    return trackKeys("archProfiles", [id], () =>
+        db.transaction("rw", db.archProfiles, db.manga, async () => {
+            const row = await db.archProfiles.get(id)
+            if (!row || !isUnchanged(row)) return false
+            await db.archProfiles.put({ ...row, profile })
+            await holdBackFirstLists(id)
+            return true
+        })
+    )
+}
+
+// Rewrite a profile row's chapter-list recipe, holding back each title's first list from counting as new
+// chapters. `change` sees the row as it is inside the transaction and returns undefined to refuse, so a profile
+// imported or restored since the caller began is never overwritten.
+export async function replaceArchProfileRecipe(
+    id: string,
+    change: (row: StoredArchProfile) => StoredArchProfile | undefined
+): Promise<boolean> {
+    return trackKeys("archProfiles", [id], () =>
+        db.transaction("rw", db.archProfiles, db.manga, async () => {
+            const row = await db.archProfiles.get(id)
+            const next = row ? change(row) : undefined
+            if (!next || next.id !== id) return false
+            await db.archProfiles.put(next)
+            await holdBackFirstLists(id)
+            return true
+        })
+    )
+}
+
+export async function listArchProfiles(): Promise<unknown[]> {
+    return (await db.archProfiles.toArray()).map(row => row.profile)
+}
+
+export async function listArchProfileRows(): Promise<StoredArchProfile[]> {
+    return db.archProfiles.toArray()
+}
+
+export async function deleteArchProfile(id: string): Promise<void> {
+    await trackKeys("archProfiles", [id], () => db.archProfiles.delete(id))
+}
+
+export async function putWorkOverride(override: WorkOverride): Promise<void> {
+    await trackKeys("workOverrides", [override.id], () => db.workOverrides.put(override))
+}
+
+export async function listWorkOverrides(): Promise<WorkOverride[]> {
+    return db.workOverrides.toArray()
+}
+
+export async function deleteWorkOverride(id: string): Promise<void> {
+    await trackKeys("workOverrides", [id], () => db.workOverrides.delete(id))
+}

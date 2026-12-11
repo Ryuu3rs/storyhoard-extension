@@ -138,14 +138,11 @@ Two guards keep it out of store builds:
 `npm run bench` (`vitest bench` in `apps/extension/src/bench/`) times pure functions on deterministic data.
 It runs on demand only, not in `check` or `npm test`. The benches cover:
 
-- **Status chip counts.** The App.svelte `statusCounts` shape at 100 and 1000 titles, against one
-  `effectiveReadingStatus` per title.
+- **Status chip counts.** `countStatuses` from `features/library/status-filter.ts` at 100 and 1000 titles,
+  with fresh and kept per-row facts, against one `effectiveReadingStatus` per title.
 - **`nameKey` paths.** `indexLibrary`, `ownedEntry` and `matchNames`.
 - **Account sync merge.** `dirtyFields` and `mergePulled` over 1000 rows.
 - **Mihon backup import.** `decodeMessage` and `parseMihonBackup` on a synthetic 1000 x 50 backup.
-
-The status count bench keeps a copy of the App.svelte logic. Update it if that code changes or moves into a
-module.
 
 ### Not covered yet
 

@@ -2,20 +2,20 @@
     import { onMount, tick } from "svelte"
     import { markWhenQuiet } from "../../src/perf/harness"
     import { sendRuntimeMessage } from "../../src/runtime"
-    import { UPDATE_MODE_LABEL, type UpdateMode } from "../../src/update-mode"
-    import { allSitesPermission } from "../../src/permissions"
+    import { UPDATE_MODE_LABEL, type UpdateMode } from "../../src/features/sources/update-mode"
+    import { allSitesPermission } from "../../src/features/sources/permissions"
     import {
         FOLLOW_ALL_DISMISSED_KEY,
         FOLLOW_ALL_INTENT_KEY,
         shouldOfferFollowAll,
         type FollowAllIntent
-    } from "../../src/follow-all-offer"
-    import { SITE_GRANT_INTENT_KEY, type SiteGrantIntent } from "../../src/site-grant-intent"
-    import { getCachedCovers, type LibraryManga } from "../../src/database"
-    import { hasNewerChapters, neverRead } from "../../src/reading-status"
-    import { rowSubtitle } from "../../src/popup-row"
-    import { libraryCoverMode, proxiedCoverUrl } from "../../src/cover-crossorigin"
-    import { isCatalogAdd } from "../../src/find-source"
+    } from "../../src/features/on-page/follow-all-offer"
+    import { SITE_GRANT_INTENT_KEY, type SiteGrantIntent } from "../../src/features/sources/site-grant-intent"
+    import { savedCoversFor } from "../../src/core/views/covers"
+    import type { LibraryManga, LibraryOverview } from "../../src/ui/row-types"
+    import { hasNewerChapters } from "../../src/features/library/reading-status"
+    import { rowSubtitle } from "../../src/features/library/popup-row"
+    import { libraryCoverMode, proxiedCoverUrl } from "../../src/features/library/cover-crossorigin"
     import UsageNotice from "../app/UsageNotice.svelte"
 
     type PageState = {
@@ -96,7 +96,7 @@
     // A site just added that the app can look through for the rest of the library.
     let findOnSourceId = $state<string | null>(null)
     let busy = $state(false)
-    let library = $state<LibraryManga[]>([])
+    let overview = $state.raw<LibraryOverview>({ rows: [], unreadCount: 0, sourceIds: [] })
     let libraryLoaded = $state(false)
     let opening = $state<string | null>(null)
     // The cached cover blobs the app renders from (read straight out of IndexedDB), falling back to the
@@ -130,12 +130,12 @@
         // Page detection and the library overview load in parallel; neither blocks the other.
         void loadCurrentPage()
         void detectCurrentPage()
-        void sendRuntimeMessage<LibraryManga[]>({ type: "library:list" })
-            .then(list => {
-                library = list
-                void loadCovers(list)
+        void sendRuntimeMessage<LibraryOverview>({ type: "library:overview" })
+            .then(next => {
+                overview = next
+                void loadCovers(next.rows)
             })
-            .catch(() => (library = []))
+            .catch(() => undefined)
             .finally(() => {
                 libraryLoaded = true
                 if (import.meta.env.PERF_HARNESS) {
@@ -311,7 +311,7 @@
 
     async function loadCovers(list: LibraryManga[]): Promise<void> {
         try {
-            const covers = await getCachedCovers(list.filter(m => !m.displayCoverUrl).map(m => m.id))
+            const covers = await savedCoversFor(list)
             const next: Record<string, string> = {}
             for (const [id, record] of covers) next[id] = URL.createObjectURL(record.blob)
             coverSrcs = next
@@ -320,18 +320,8 @@
         }
     }
 
-    // Unread-first overview: titles with new chapters float to the top (the review's core ask),
-    // then everything else by most-recently-updated. Seed/demo rows and the "already read"
-    // synthetic catalog adds are dropped - they aren't things you open to read next.
-    const overview = $derived.by(() => {
-        const rows = library.filter(m => !(isCatalogAdd(m) && !neverRead(m)))
-        return [...rows].sort(
-            (a, b) =>
-                Number(hasNewerChapters(b)) - Number(hasNewerChapters(a)) ||
-                (b.latestChapterAt ?? b.updatedAt ?? 0) - (a.latestChapterAt ?? a.updatedAt ?? 0)
-        )
-    })
-    const unreadCount = $derived(overview.filter(hasNewerChapters).length)
+    // Unread-first overview, built and kept by the background (see libraryOverview).
+    const unreadCount = $derived(overview.unreadCount)
 
     // Count of unread chapters when both numbers are known, else null (show a plain "New" badge).
     function newCount(m: LibraryManga): number | null {
@@ -345,7 +335,7 @@
     // Titles in the library on some other site (or none yet). The page's own title, still filed under the
     // observe-only site until the add moved it, does not count.
     function hasOtherTitles(sourceId: string): boolean {
-        return library.some(m => m.sourceId !== sourceId && !m.sourceId.startsWith("detected:"))
+        return overview.sourceIds.some(id => id !== sourceId && !id.startsWith("detected:"))
     }
 
     function findMyTitles(sourceId: string) {
@@ -409,8 +399,8 @@
                   ? "Added to your library. This chapter is marked read."
                   : "Already in your library. This chapter is marked read."
             if (result.created) {
-                library = await sendRuntimeMessage<LibraryManga[]>({ type: "library:list" }).catch(() => library)
-                void loadCovers(library)
+                overview = await sendRuntimeMessage<LibraryOverview>({ type: "library:overview" }).catch(() => overview)
+                void loadCovers(overview.rows)
             }
         } catch (cause) {
             message = cause instanceof Error ? cause.message : "This title could not be added."
@@ -513,7 +503,7 @@
 
     {#if !libraryLoaded}
         <p class="muted pad">Loading your library…</p>
-    {:else if overview.length === 0}
+    {:else if overview.rows.length === 0}
         <div class="empty">
             <p>Your library is empty.</p>
             <p class="muted">Open a chapter on a supported source, or browse Discover in the library.</p>
@@ -521,7 +511,7 @@
         </div>
     {:else}
         <ul class="titles">
-            {#each overview as m (m.id)}
+            {#each overview.rows as m (m.id)}
                 {@const unread = hasNewerChapters(m)}
                 {@const count = newCount(m)}
                 <li>

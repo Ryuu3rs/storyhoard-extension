@@ -1,10 +1,10 @@
 import { bench, describe } from "vitest"
-import type { CatalogTitle } from "../catalog-search"
-import { indexLibrary, matchNames, ownedEntry } from "../search-view"
+import type { CatalogTitle } from "../features/discover/catalog-search"
+import { indexLibrary, matchNames, ownedEntry } from "../features/discover/search-view"
 import { benchLibrary, seededRandom } from "./library-data"
 
-// nameKey (search-view.ts) has no cache: every index build and every owned-title check normalizes each name
-// again. Audit fix #17 memoizes it. These measure the exported paths that call it.
+// The exported search-view paths that key every name through nameKey (core/name-key.ts), which keeps the keys
+// it has worked out. Each sample after the first reads them from that store.
 
 function catalogTitles(count: number, library: ReturnType<typeof benchLibrary>): CatalogTitle[] {
     const random = seededRandom(9)

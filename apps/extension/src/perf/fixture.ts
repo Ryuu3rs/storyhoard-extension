@@ -1,6 +1,13 @@
 import type { ChapterRecord, ReadingProgress, SourceLinkRecord } from "@amr/contracts"
 import { normalizeTitle } from "@amr/normalize"
-import { db, type HistoryEvent, type LibraryManga, type VersionRecord } from "../database"
+import {
+    db,
+    TITLE_STORES,
+    trackAllTitles,
+    type HistoryEvent,
+    type LibraryManga,
+    type VersionRecord
+} from "../core/db/database"
 import { updateSettings } from "../settings"
 
 // A deterministic library at reference scale for the perf harness, written through the real Dexie schema.
@@ -166,13 +173,15 @@ export async function seedFixture({ titles, seed = 1 }: FixtureOptions): Promise
         cachedAt: BASE_TIME
     }))
 
-    await putInBatches(manga, batch => db.manga.bulkPut(batch))
-    await putInBatches(sourceLinks, batch => db.sourceLinks.bulkPut(batch))
-    await putInBatches(chapters, batch => db.chapters.bulkPut(batch))
-    await putInBatches(progress, batch => db.progress.bulkPut(batch))
-    await putInBatches(historyEvents, batch => db.historyEvents.bulkAdd(batch))
-    await putInBatches(versions, batch => db.versions.bulkPut(batch))
-    await putInBatches(covers, batch => db.covers.bulkPut(batch))
+    await trackAllTitles(async () => {
+        await putInBatches(manga, batch => db.manga.bulkPut(batch))
+        await putInBatches(sourceLinks, batch => db.sourceLinks.bulkPut(batch))
+        await putInBatches(chapters, batch => db.chapters.bulkPut(batch))
+        await putInBatches(progress, batch => db.progress.bulkPut(batch))
+        await putInBatches(historyEvents, batch => db.historyEvents.bulkAdd(batch))
+        await putInBatches(versions, batch => db.versions.bulkPut(batch))
+        await putInBatches(covers, batch => db.covers.bulkPut(batch))
+    }, [...TITLE_STORES, "versions"])
     await updateSettings({ startPage: "library" })
     // A settled library: the app's cover backfill pass (once per 8 hours) has just run.
     await browser.storage.local.set({ lastCoverBackfillAt: Date.now() })
