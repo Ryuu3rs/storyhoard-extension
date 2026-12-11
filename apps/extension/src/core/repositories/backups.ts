@@ -808,8 +808,8 @@ export async function libraryChangeSignature(): Promise<string> {
             maxMetadataUpdatedAt = m.metadataUpdatedAt
         }
         // Fold a cheap rolling hash of the enrichable metadata so a metadata-only change
-        // (genres/covers/status/title/nsfw via updateManga, which deliberately does NOT
-        // bump updatedAt - the library:list sort keys off updatedAt) still flips the
+        // (genres/covers/status/title via setGenres, setCover, recordMetadataLookup or setSeriesDetails,
+        // which deliberately do NOT bump updatedAt - the library:list sort keys off updatedAt) still flips the
         // signature and earns a fresh auto restore-point.
         const meta = `${m.id} ${m.title} ${m.status ?? ""} ${m.coverUrl ?? ""} ${listText(m.genres)} ${listText(
             m.categories

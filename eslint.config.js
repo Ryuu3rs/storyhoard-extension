@@ -12,6 +12,19 @@ const wxtGlobals = {
 }
 
 const CORE_IMPORT_MESSAGE = "src/core must not import feature or background code; move the shared piece into src/core."
+// updateManga was a generic partial patch to a title. Every title write is now an intent function in
+// src/core/repositories/titles.ts that keeps its field groups whole (ECO_EXTENSION_ARCHITECTURE.md 5.4).
+const NO_GENERIC_TITLE_PATCH = [
+    "FunctionDeclaration[id.name='updateManga']",
+    "VariableDeclarator[id.name='updateManga']",
+    "ImportSpecifier[imported.name='updateManga']",
+    "ObjectPattern > Property[key.name='updateManga']",
+    "MemberExpression[property.name='updateManga']",
+    "CallExpression[callee.name='updateManga']"
+].map(selector => ({
+    selector,
+    message: "updateManga is gone: write a title through an intent function in src/core/repositories/titles.ts"
+}))
 const PAGE_IMPORT_MESSAGE =
     "Pages reach the database, background and handlers through runtime messages, not imports (ECO_EXTENSION_ARCHITECTURE.md 5.4)."
 
@@ -89,7 +102,8 @@ export default tseslint.config(
                     selector:
                         "LogicalExpression[operator='||'] > CallExpression.left[callee.object.name='Math'][callee.property.name='max']",
                     message: "Math.max(...) || undefined wipes a genuine chapter 0; use maxDefined"
-                }
+                },
+                ...NO_GENERIC_TITLE_PATCH
             ]
         }
     },
@@ -115,7 +129,8 @@ export default tseslint.config(
                         "CallExpression[callee.object.object.name='db'][callee.property.name=/^(put|bulkPut|add|bulkAdd|update|delete|bulkDelete|modify|clear)$/]",
                     message:
                         "Handlers must not write Dexie directly; move the write into a named function in src/core/repositories"
-                }
+                },
+                ...NO_GENERIC_TITLE_PATCH
             ]
         }
     },
