@@ -36,8 +36,13 @@
 <script lang="ts">
     import { sources } from "../../../src/ui/stores/sources.svelte"
     import type { LibraryManga } from "../../../src/ui/row-types"
-    import { proxiedCoverUrl } from "../../../src/cover-crossorigin"
-    import { effectiveReadingStatus, hasUpdates, neverRead, unreadChapterCount } from "../../../src/reading-status"
+    import { proxiedCoverUrl } from "../../../src/features/library/cover-crossorigin"
+    import {
+        effectiveReadingStatus,
+        hasUpdates,
+        neverRead,
+        unreadChapterCount
+    } from "../../../src/features/library/reading-status"
     import { sendRuntimeMessage } from "../../../src/runtime"
     import { isStillSample } from "../../../src/core/sample-rows"
     import { nav } from "../../../src/ui/stores/nav.svelte"

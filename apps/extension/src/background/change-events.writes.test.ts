@@ -2,23 +2,21 @@ import "fake-indexeddb/auto"
 import type { ChapterRecord, MangaRecord, SourceLinkRecord } from "@amr/contracts"
 import { afterEach, beforeEach, describe, expect, it } from "vitest"
 import { changeBus, mergeChanges, type ChangeBatch, type ChangeEvent, type ChangeTable } from "../core/events"
+import { db } from "../core/db/database"
+import { rekeyManga, removeManga, updateManga } from "../core/repositories/library"
 import {
-    db,
     putChapters,
-    rekeyManga,
-    removeManga,
     saveLinkedChapters,
-    saveProgress,
     saveReaderResolvedChapter,
-    saveResolvedChapter,
-    toggleBookmark,
-    updateManga
-} from "../database"
-import type { LibraryManga } from "../database"
-import { _resetProtectedStoreForTests, getProtected } from "../protected-store"
+    saveResolvedChapter
+} from "../core/repositories/chapters"
+import { saveProgress } from "../core/repositories/progress"
+import { toggleBookmark } from "../core/repositories/bookmarks"
+import type { LibraryManga } from "../core/db/database"
+import { _resetProtectedStoreForTests, getProtected } from "../core/protected-store"
 import { updateSettings } from "../settings"
-import { changedRows, wakesLibrary, wakesReaderChapters } from "../page-refresh"
-import { recordChallengedSites, setSiteSession } from "../site-session"
+import { changedRows, wakesLibrary, wakesReaderChapters } from "../ui/page-refresh"
+import { recordChallengedSites, setSiteSession } from "../features/sources/site-session"
 
 // Writes report what they change (ECO_EXTENSION_ARCHITECTURE.md section 8, M4). Each case runs the real
 // database write a message handler makes, derives the change events from what actually changed in the stores,

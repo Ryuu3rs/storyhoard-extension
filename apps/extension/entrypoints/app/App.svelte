@@ -3,33 +3,37 @@
     import type { ChangeBatch } from "../../src/core/events"
     import { AMR_KOFI_URL } from "../../src/support"
     import { isStillSample } from "../../src/core/sample-rows"
-    import { selfUpdateAllowed } from "../../src/self-update"
-    import { firefoxUpdateWaiting } from "../../src/firefox-store-update"
-    import { neverRead } from "../../src/reading-status"
+    import { selfUpdateAllowed } from "../../src/features/self-update/self-update"
+    import { firefoxUpdateWaiting } from "../../src/features/self-update/firefox-store-update"
+    import { neverRead } from "../../src/features/library/reading-status"
     import type { AppSettings } from "../../src/settings"
     import { account } from "../../src/ui/stores/account.svelte"
     import { onDestroy, onMount, tick, untrack } from "svelte"
     import { sendRuntimeMessage } from "../../src/runtime"
-    import { allSitesPermission, sourceOrigins } from "../../src/permissions"
+    import { allSitesPermission, sourceOrigins } from "../../src/features/sources/permissions"
     import {
         libraryAccessGap,
         libraryAccessMessage,
         type LibraryAccessGap,
         type SiteAccessState
-    } from "../../src/library-site-access"
-    import { getCachedCovers } from "../../src/database"
+    } from "../../src/features/sources/library-site-access"
+    import { getCachedCovers } from "../../src/core/repositories/covers"
     import {
         FIXIT_HIDDEN_KEY,
         countFixProblems,
         groupUpdateProblems,
         hasFixItWork,
         relinkCandidates
-    } from "../../src/fix-it-groups"
-    import { PROFILE_HEALTH_KEY, sanitizeProfileHealth, type ProfileHealth } from "../../src/profile-health"
-    import type { Suggestion } from "../../src/suggestions"
-    import { coverCrossOrigin, proxiedCoverUrl } from "../../src/cover-crossorigin"
-    import { repairMangahubChapterNumbers } from "../../src/handlers/updates-sources"
-    import { formatUpdateFailureLog } from "../../src/updates-failure-log"
+    } from "../../src/features/sources/fix-it-groups"
+    import {
+        PROFILE_HEALTH_KEY,
+        sanitizeProfileHealth,
+        type ProfileHealth
+    } from "../../src/features/sources/profile-health"
+    import type { Suggestion } from "../../src/features/discover/suggestions"
+    import { coverCrossOrigin, proxiedCoverUrl } from "../../src/features/library/cover-crossorigin"
+    import { repairMangahubChapterNumbers } from "../../src/features/updates/handlers"
+    import { formatUpdateFailureLog } from "../../src/features/updates/updates-failure-log"
     import {
         COMMUNITY_DATA_PERMISSION,
         communityConfigured,
@@ -38,16 +42,16 @@
         heldCommunityData,
         noteCommunityDataAdded,
         releaseCommunityData
-    } from "../../src/community"
+    } from "../../src/features/community/community"
     import {
         chooseUsageData,
         finishUsageNotice,
         firefoxDataGranted,
         USAGE_DATA_PERMISSION
-    } from "../../src/analytics-usage"
-    import { syncDataAllowed } from "../../src/sync-data-permission"
-    import { DATA_COLLECTED, CONSENT_SUMMARY, POLICY_URL } from "../../src/privacy-policy"
-    import { isValidUrl, openExternal } from "../../src/open-external"
+    } from "../../src/features/stats/analytics-usage"
+    import { syncDataAllowed } from "../../src/features/account-sync/sync-data-permission"
+    import { DATA_COLLECTED, CONSENT_SUMMARY, POLICY_URL } from "../../src/ui/privacy-policy"
+    import { isValidUrl, openExternal } from "../../src/ui/open-external"
     import ChangeSourceDialog from "./ChangeSourceDialog.svelte"
     import type ActivitySectionComponent from "./sections/ActivitySection.svelte"
     import type DataSectionComponent from "./sections/DataSection.svelte"
@@ -67,15 +71,15 @@
         primedSidebarCollapsed,
         saveSidebarCollapsed,
         toggleSidebar
-    } from "../../src/sidebar-pref"
+    } from "../../src/ui/sidebar-pref"
     import { nav, sections, type Section } from "../../src/ui/stores/nav.svelte"
     import { settingsStore } from "../../src/ui/stores/settings.svelte"
     import { sources } from "../../src/ui/stores/sources.svelte"
     import { libraryStore } from "../../src/ui/stores/library.svelte"
     import { libraryPage } from "../../src/ui/stores/library-page.svelte"
     import { suggestions as suggestionsStore } from "../../src/ui/stores/suggestions.svelte"
-    import type { SourceCandidate } from "../../src/title-sources"
-    import { isCatalogAdd } from "../../src/find-source"
+    import type { SourceCandidate } from "../../src/features/titles/title-sources"
+    import { isCatalogAdd } from "../../src/features/titles/find-source"
 
     let sidebarRemembered = $state(primedSidebarCollapsed())
     let windowWidth = $state(window.innerWidth)

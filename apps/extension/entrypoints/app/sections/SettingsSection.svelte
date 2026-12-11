@@ -68,10 +68,10 @@
 
 <script lang="ts">
     import { SITE_BASE } from "../../../src/core/config"
-    import { analyticsConfigured } from "../../../src/analytics-usage"
-    import { communityConfigured } from "../../../src/community"
-    import { openExternal } from "../../../src/open-external"
-    import { DATA_COLLECTED, POLICY_URL, PRIVACY_POLICY, USAGE_ANALYTICS_LINE } from "../../../src/privacy-policy"
+    import { analyticsConfigured } from "../../../src/features/stats/analytics-usage"
+    import { communityConfigured } from "../../../src/features/community/community"
+    import { openExternal } from "../../../src/ui/open-external"
+    import { DATA_COLLECTED, POLICY_URL, PRIVACY_POLICY, USAGE_ANALYTICS_LINE } from "../../../src/ui/privacy-policy"
     import { sendRuntimeMessage } from "../../../src/runtime"
     import type { AppSettings } from "../../../src/settings"
     import { account } from "../../../src/ui/stores/account.svelte"

@@ -1,6 +1,6 @@
 <script module lang="ts">
     import type { ImportConflict, ImportResolution } from "../../../src/ui/row-types"
-    import { IMPORT_FORMATS } from "../../../src/import"
+    import { IMPORT_FORMATS } from "../../../src/features/imports"
     let syncToken = $state("")
 
     let anilistToken = $state("")
@@ -130,11 +130,11 @@
     import { SITE_BASE } from "../../../src/core/config"
     import { LabSampleRow } from "../../../src/lab-ui"
     import { sendRuntimeMessage } from "../../../src/runtime"
-    import { syncOrigins } from "../../../src/permissions"
-    import { migrateLegacyImport } from "../../../src/legacy-import"
-    import { encryptBackup, decryptBackup } from "../../../src/backup-crypto"
-    import { dataSafety, whenText } from "../../../src/data-safety"
-    import { requestSyncData } from "../../../src/sync-data-permission"
+    import { syncOrigins } from "../../../src/features/sources/permissions"
+    import { migrateLegacyImport } from "../../../src/features/imports/legacy-import"
+    import { encryptBackup, decryptBackup } from "../../../src/features/data-sync/backup-crypto"
+    import { dataSafety, whenText } from "../../../src/features/data-sync/data-safety"
+    import { requestSyncData } from "../../../src/features/account-sync/sync-data-permission"
     import { copyText } from "../../../src/ui/copy-text"
     import { account, type AniListStatus, type SyncStatus } from "../../../src/ui/stores/account.svelte"
     import { nav } from "../../../src/ui/stores/nav.svelte"

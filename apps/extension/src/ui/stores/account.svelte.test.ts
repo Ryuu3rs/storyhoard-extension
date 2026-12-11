@@ -1,11 +1,11 @@
 import { fakeBrowser } from "wxt/testing"
 import { beforeEach, describe, expect, it, vi } from "vitest"
-import type { AccountProfile } from "../../account"
+import type { AccountProfile } from "../../features/account-sync/account"
 
 const sendRuntimeMessage = vi.hoisted(() => vi.fn())
 const requestSyncData = vi.hoisted(() => vi.fn())
 vi.mock("../../runtime", () => ({ sendRuntimeMessage }))
-vi.mock("../../sync-data-permission", () => ({ requestSyncData }))
+vi.mock("../../features/account-sync/sync-data-permission", () => ({ requestSyncData }))
 vi.stubGlobal("browser", fakeBrowser)
 
 async function freshStore() {

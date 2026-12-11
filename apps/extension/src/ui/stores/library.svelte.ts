@@ -1,6 +1,6 @@
 import type { ChangeBatch } from "../../core/events"
 import { subscribeChangesWhenVisible } from "../../core/events/pages"
-import { LIBRARY_TABLES, PAGE_DEBOUNCE_MS, changedRows, wakesLibrary } from "../../page-refresh"
+import { LIBRARY_TABLES, PAGE_DEBOUNCE_MS, changedRows, wakesLibrary } from "../page-refresh"
 import { sendRuntimeMessage } from "../../runtime"
 import type { LibraryManga } from "../row-types"
 

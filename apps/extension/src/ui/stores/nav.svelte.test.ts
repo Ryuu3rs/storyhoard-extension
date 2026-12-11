@@ -6,7 +6,7 @@ vi.stubGlobal("browser", fakeBrowser)
 
 async function freshNav() {
     vi.resetModules()
-    const startPage = await import("../../start-page")
+    const startPage = await import("../start-page")
     const store = await import("./nav.svelte")
     return { ...store, startPage }
 }

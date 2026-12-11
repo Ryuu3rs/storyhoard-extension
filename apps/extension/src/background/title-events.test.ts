@@ -3,47 +3,46 @@ import type { ChapterRecord, SourceLinkRecord } from "@amr/contracts"
 import { afterEach, beforeEach, describe, expect, it } from "vitest"
 import { changeBus, mergeChanges, type ChangeBatch, type ChangeEvent } from "../core/events"
 import { changedFields } from "../core/repositories/row-changes"
+import { db, healFutureUpdatedAt, type LibraryManga } from "../core/db/database"
 import {
-    addSyncedManga,
     applyCleanupGroup,
-    applySyncAnswer,
-    applySyncedManga,
     applyUpdateCheckResult,
-    clampIdSizedChapterNumbers,
     clearLibrary,
-    createBackup,
-    db,
-    dropPlaceholderCover,
-    dropRenumberedRows,
-    exportDatabase,
-    fixupDanglingChapterIds,
-    healFutureUpdatedAt,
-    importDatabase,
-    linkMangaToUrl,
     mergeImportedManga,
     mergeMangaRecords,
-    mergeSyncedManga,
     moveMangaToNewAddress,
-    patchSyncedManga,
     promoteDetectedManga,
     rekeyManga,
     removeManga,
     removeSyncedMangaUnlessNewer,
-    repairMangahubChapters,
-    replaceArchProfileRecipe,
-    restoreBackup,
-    saveLinkedChapters,
-    saveProgress,
-    saveReaderResolvedChapter,
-    saveResolvedChapter,
     seedDatabase,
     switchMangaSource,
-    trackExternalChapter,
-    updateManga,
-    type LibraryManga
-} from "../database"
-import { recordObservedChapters } from "../observed-chapter-list"
-import { wakesLibrary } from "../page-refresh"
+    updateManga
+} from "../core/repositories/library"
+import {
+    clampIdSizedChapterNumbers,
+    dropRenumberedRows,
+    fixupDanglingChapterIds,
+    linkMangaToUrl,
+    repairMangahubChapters,
+    saveLinkedChapters,
+    saveReaderResolvedChapter,
+    saveResolvedChapter,
+    trackExternalChapter
+} from "../core/repositories/chapters"
+import { createBackup, exportDatabase, importDatabase, restoreBackup } from "../core/repositories/backups"
+import {
+    addSyncedManga,
+    applySyncAnswer,
+    applySyncedManga,
+    mergeSyncedManga,
+    patchSyncedManga
+} from "../core/repositories/shadows"
+import { replaceArchProfileRecipe } from "../core/repositories/sources"
+import { saveProgress } from "../core/repositories/progress"
+import { dropPlaceholderCover } from "../core/repositories/covers"
+import { recordObservedChapters } from "../features/on-page/observed-chapter-list"
+import { wakesLibrary } from "../ui/page-refresh"
 
 // Title writes report what they change (ECO_EXTENSION_ARCHITECTURE.md section 8, M4). Each case runs a real
 // title write path and checks against the manga table as it was before and after:

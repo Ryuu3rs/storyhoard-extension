@@ -4,42 +4,41 @@ import { normalizeTitle } from "@amr/normalize"
 import type { SourceChapter } from "@amr/source-sdk"
 import Dexie from "dexie"
 import { beforeEach, describe, expect, it, onTestFinished, vi } from "vitest"
+import { guardMangaOnCreate, guardMangaOnUpdate, db } from "./core/db/database"
 import {
     addImportedManga,
     applyCleanupGroup,
     applyUpdateCheckResult,
-    cacheCover,
-    clampIdSizedChapterNumbers,
-    guardMangaOnCreate,
-    guardMangaOnUpdate,
-    createBackup,
-    db,
-    exportDatabase,
-    fixupDanglingChapterIds,
-    getAnalyticsSummary,
-    getCachedCovers,
-    importDatabase,
-    libraryChangeSignature,
-    listArchProfiles,
-    listBackups,
-    putArchProfile,
     mergeMangaRecords,
-    putChapters,
-    recordAnalyticsEvent,
     rekeyManga,
-    remapExternalChapterProgress,
     removeManga,
-    restoreBackup,
+    seedDatabase,
+    switchMangaSource
+} from "./core/repositories/library"
+import {
+    clampIdSizedChapterNumbers,
+    fixupDanglingChapterIds,
+    putChapters,
+    remapExternalChapterProgress,
     saveLinkedChapters,
-    saveProgress,
     saveReaderResolvedChapter,
     saveResolvedChapter,
-    seedDatabase,
-    switchMangaSource,
-    toggleBookmark,
     trackExternalChapter
-} from "./database"
-import type { LibraryManga, PageBookmark } from "./database"
+} from "./core/repositories/chapters"
+import {
+    createBackup,
+    exportDatabase,
+    importDatabase,
+    libraryChangeSignature,
+    listBackups,
+    restoreBackup
+} from "./core/repositories/backups"
+import { listArchProfiles, putArchProfile } from "./core/repositories/sources"
+import { saveProgress } from "./core/repositories/progress"
+import { cacheCover, getCachedCovers } from "./core/repositories/covers"
+import { toggleBookmark } from "./core/repositories/bookmarks"
+import { getAnalyticsSummary, recordAnalyticsEvent } from "./core/repositories/analytics"
+import type { LibraryManga, PageBookmark } from "./core/db/database"
 // Legacy libraries hold id-sized counts written before the guard existed; repair tests seed them with it off.
 function pauseIdGuard(): void {
     db.manga.hook("creating").unsubscribe(guardMangaOnCreate)
@@ -49,7 +48,7 @@ function resumeIdGuard(): void {
     db.manga.hook("creating", guardMangaOnCreate)
     db.manga.hook("updating", guardMangaOnUpdate)
 }
-import { exportEnvelopeSchema } from "./schema"
+import { exportEnvelopeSchema } from "./core/validate"
 import { sampleEntries } from "./lab/sample-library"
 
 const manga: MangaRecord = {

@@ -5,7 +5,7 @@ import {
     DEFAULT_UPDATE_INTERVAL_MINUTES,
     updateIntervalFromStored,
     type UpdateIntervalMinutes
-} from "./update-schedule"
+} from "./features/updates/update-schedule"
 
 export type ReadingDirection = "ltr" | "rtl" | "vertical"
 export type PageFit = "width" | "height" | "contain" | "original" | "actual"

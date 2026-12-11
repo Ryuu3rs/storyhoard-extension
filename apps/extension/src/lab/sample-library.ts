@@ -1,4 +1,4 @@
-import type { SampleEntry } from "../database"
+import type { SampleEntry } from "../core/repositories/library"
 
 // The "Load samples" library, for the local testing build only. Its button is src/lab/LabSampleRow.svelte,
 // which only the lab build's swap of src/lab-ui.ts exports, and its data:seed handler is registered only under

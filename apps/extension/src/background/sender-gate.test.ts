@@ -4,7 +4,7 @@ import type { HandlerContext } from "./handler-types"
 import type { RuntimeRequest } from "../runtime"
 import { assertSenderMayRequest, fromExtensionOrigin } from "./sender-gate"
 
-vi.mock("../source-resolver", () => ({
+vi.mock("../features/titles/source-resolver", () => ({
     resolveSource: vi.fn(async () => {
         throw new Error("offline")
     })
@@ -158,12 +158,12 @@ describe("a content script on an arbitrary site, through the whole dispatch", ()
 
     beforeEach(async () => {
         vi.clearAllMocks()
-        const { db } = await import("../database")
+        const { db } = await import("../core/db/database")
         await Promise.all([db.manga.clear(), db.analyticsEvents.clear(), db.sourceLinks.clear()])
     })
 
     it("cannot fire the weeb.ltd-only site:open, which adds a row, runs a search and opens a tab", async () => {
-        const { db } = await import("../database")
+        const { db } = await import("../core/db/database")
         const outcome = await outcomeOf(
             deliver(
                 { type: "site:open", anilistId: 30013, title: "A title", coverUrl: "https://x.example/c.png" },
@@ -178,7 +178,7 @@ describe("a content script on an arbitrary site, through the whole dispatch", ()
     })
 
     it("refuses an unbounded site:open title even from weeb.ltd, and cleans the one it keeps", async () => {
-        const { db } = await import("../database")
+        const { db } = await import("../core/db/database")
         const weeb = { url: "https://weeb.ltd/title/30013", tab: { id: 4, url: "https://weeb.ltd/title/30013" } }
         expect(
             await outcomeOf(deliver({ type: "site:open", anilistId: 30013, title: "A".repeat(100_000) }, weeb))
@@ -192,7 +192,7 @@ describe("a content script on an arbitrary site, through the whole dispatch", ()
     })
 
     it("cannot store unbounded analytics rows or forge an event only the extension records", async () => {
-        const { db } = await import("../database")
+        const { db } = await import("../core/db/database")
         const big = "x".repeat(1_000_000)
         for (let i = 0; i < 5; i++) {
             await deliver({ type: "analytics:record", event: "account_linked", detail: big }, evilSender).catch(
@@ -210,7 +210,7 @@ describe("a content script on an arbitrary site, through the whole dispatch", ()
     })
 
     it("cannot read another site's library row through library:get, and gets only the reading view of its own", async () => {
-        const { db } = await import("../database")
+        const { db } = await import("../core/db/database")
         const row = {
             title: "Private title",
             normalizedTitle: "private title",
@@ -246,7 +246,7 @@ describe("a content script on an arbitrary site, through the whole dispatch", ()
     })
 
     it("cannot change the reading view of another site's title", async () => {
-        const { db } = await import("../database")
+        const { db } = await import("../core/db/database")
         await db.manga.put({
             id: "mangadex:manga:private",
             title: "Private title",

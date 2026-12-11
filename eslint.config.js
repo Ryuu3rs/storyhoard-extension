@@ -95,14 +95,13 @@ export default tseslint.config(
     },
     {
         // Handlers must never write Dexie directly - every mutation goes through a
-        // named function in database.ts (multi-step writes get a db.transaction there,
+        // named function in src/core/repositories (multi-step writes get a db.transaction there,
         // single writes get a thin wrapper). This keeps every write in one place where
         // its transaction scope and MV3-restart atomicity can be reasoned about, and
         // stops the untransacted multi-step-write bug class from creeping back in.
         // (The Math.max guard is repeated here because a file's `no-restricted-syntax`
         // config does not merge across blocks - the later, more-specific block wins.)
-        files: ["apps/extension/src/handlers/**/*.ts"],
-        ignores: ["apps/extension/src/handlers/**/*.test.ts"],
+        files: ["apps/extension/src/features/**/*handlers.ts"],
         rules: {
             "no-restricted-syntax": [
                 "error",
@@ -115,7 +114,7 @@ export default tseslint.config(
                     selector:
                         "CallExpression[callee.object.object.name='db'][callee.property.name=/^(put|bulkPut|add|bulkAdd|update|delete|bulkDelete|modify|clear)$/]",
                     message:
-                        "Handlers must not write Dexie directly; move the write into a named function in database.ts"
+                        "Handlers must not write Dexie directly; move the write into a named function in src/core/repositories"
                 }
             ]
         }
@@ -139,13 +138,20 @@ export default tseslint.config(
         }
     },
     {
-        // The repositories wrap database.ts (the Dexie instance and row types) and sync-merge's stamp rules
-        // until M7 moves both into src/core; nothing else outside the core is open to them.
+        // The repositories still use sync-merge's stamp rules from the account-sync feature; nothing else
+        // outside the core is open to them.
         files: ["apps/extension/src/core/repositories/*.ts"],
         rules: {
             "no-restricted-imports": [
                 "error",
-                { patterns: [{ regex: "^\\.\\./\\.\\./(?!(database|sync-merge)$)", message: CORE_IMPORT_MESSAGE }] }
+                {
+                    patterns: [
+                        {
+                            regex: "^\\.\\./\\.\\./(?!features/account-sync/sync-merge$)",
+                            message: CORE_IMPORT_MESSAGE
+                        }
+                    ]
+                }
             ]
         }
     },
@@ -161,7 +167,12 @@ export default tseslint.config(
             "no-restricted-imports": [
                 "warn",
                 {
-                    patterns: [{ regex: "(^|/)src/(database|background|handlers)(/|$)", message: PAGE_IMPORT_MESSAGE }]
+                    patterns: [
+                        {
+                            regex: "(^|/)src/(background|core/db|core/repositories)(/|$)|(^|/)src/features/[^/]+/[^/]*handlers$",
+                            message: PAGE_IMPORT_MESSAGE
+                        }
+                    ]
                 }
             ]
         }

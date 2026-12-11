@@ -1,4 +1,4 @@
-import type { LibraryManga } from "../../database"
+import type { LibraryManga } from "../db/database"
 
 export type TitleField = keyof LibraryManga
 

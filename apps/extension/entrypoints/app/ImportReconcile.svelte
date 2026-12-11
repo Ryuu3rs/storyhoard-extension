@@ -2,8 +2,8 @@
     import type { LibraryManga } from "../../src/ui/row-types"
     import { sendRuntimeMessage } from "../../src/runtime"
     import { sources } from "../../src/ui/stores/sources.svelte"
-    import { runSettled } from "../../src/bulk"
-    import { openExternal } from "../../src/open-external"
+    import { runSettled } from "../../src/features/library/bulk"
+    import { openExternal } from "../../src/ui/open-external"
     import { untrack, onMount } from "svelte"
     import {
         cleanQuery,
@@ -20,7 +20,7 @@
         type LinkAttempt,
         type TitleLogEntry,
         type SweepMeta
-    } from "../../src/reconcile-match"
+    } from "../../src/features/titles/reconcile-match"
 
     type SearchResult = {
         title: string

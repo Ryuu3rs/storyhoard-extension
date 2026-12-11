@@ -2,15 +2,15 @@
     import { tick, type Snippet } from "svelte"
     import type { LibraryManga } from "../../../src/ui/row-types"
     import { sendRuntimeMessage } from "../../../src/runtime"
-    import { sourceOrigins } from "../../../src/permissions"
-    import { groupSearchResultsIntoWorks } from "../../../src/search-grouping"
+    import { sourceOrigins } from "../../../src/features/sources/permissions"
+    import { groupSearchResultsIntoWorks } from "../../../src/features/discover/search-grouping"
     import {
         catalogKey,
         type CatalogSearchResult,
         type CatalogMediaType,
         type CatalogTitle,
         type OfficialOffer
-    } from "../../../src/catalog-search"
+    } from "../../../src/features/discover/catalog-search"
     import {
         indexLibrary,
         matchNames,
@@ -19,14 +19,14 @@
         siteSearchHosts,
         siteSearchUrl,
         titleFacts
-    } from "../../../src/search-view"
+    } from "../../../src/features/discover/search-view"
     import {
         OFFICIAL_SITES_DEFAULT,
         getCachedOfficialSites,
         isOfficialUrl,
         type OfficialSite
-    } from "../../../src/official-sources"
-    import type { Suggestion } from "../../../src/suggestions"
+    } from "../../../src/features/sources/official-sources"
+    import type { Suggestion } from "../../../src/features/discover/suggestions"
     import {
         discoverItemAsTitle,
         isColdStartLibrary,
@@ -35,21 +35,26 @@
         type WeebDiscover,
         type WeebDiscoverItem,
         type WeebDiscoverRail
-    } from "../../../src/weeb-discover"
-    import { WEB_SEARCH_PERMISSION, runWebSearch, webSearchAvailable, webSearchText } from "../../../src/web-search"
-    import { coverCrossOrigin, proxiedCoverUrl } from "../../../src/cover-crossorigin"
-    import { openExternal } from "../../../src/open-external"
+    } from "../../../src/features/discover/weeb-discover"
+    import {
+        WEB_SEARCH_PERMISSION,
+        runWebSearch,
+        webSearchAvailable,
+        webSearchText
+    } from "../../../src/features/discover/web-search"
+    import { coverCrossOrigin, proxiedCoverUrl } from "../../../src/features/library/cover-crossorigin"
+    import { openExternal } from "../../../src/ui/open-external"
     import { account } from "../../../src/ui/stores/account.svelte"
     import { nav } from "../../../src/ui/stores/nav.svelte"
     import { settingsStore } from "../../../src/ui/stores/settings.svelte"
     import { sources } from "../../../src/ui/stores/sources.svelte"
     import { SUGGESTIONS_PAGE, suggestions as suggestionsStore } from "../../../src/ui/stores/suggestions.svelte"
     import { copyText } from "../../../src/ui/copy-text"
-    import { keepFocusIn } from "../../../src/focus-trap"
-    import { uniqueBy } from "../../../src/unique"
+    import { keepFocusIn } from "../../../src/ui/focus-trap"
+    import { uniqueBy } from "../../../src/ui/unique"
     import { normalizeTitle } from "@amr/normalize"
-    import { hasNoSite } from "../../../src/find-source"
-    import { normTitle } from "../../../src/reconcile-match"
+    import { hasNoSite } from "../../../src/features/titles/find-source"
+    import { normTitle } from "../../../src/features/titles/reconcile-match"
 
     // A search or a focus asked for from another page (a Library row, a suggestion card, the title drawer),
     // carried out once this section is showing.

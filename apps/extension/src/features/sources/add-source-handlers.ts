@@ -1,0 +1,810 @@
+// "Add site": let the user turn a reader page the extension does not recognise into a tracked
+// source with one click. Detect infers a source from the page; add-from-tab health-checks it and
+// registers it. Nothing is stored or registered unless the user grants the site's host access.
+
+import { matchesSourceDomain, type SourceAdapter, type SourceChapter } from "@amr/source-sdk"
+import { sourceRegistry } from "@amr/sources"
+import {
+    deriveChapterShape,
+    draftProfileFromChapterPage,
+    looksLikeChapterUrl,
+    looksLikeReaderPage,
+    parseProfile,
+    probeSource,
+    type CaptureSignals,
+    type ListSource,
+    type ProbeReport,
+    type SiteProfile
+} from "@amr/source-engine"
+import {
+    buildProbeContext,
+    buildTabProbeContext,
+    captureTabSignals,
+    deleteImportedProfile,
+    findHealableSource,
+    findOnVisitUserSite,
+    findUpgradeableSeed,
+    healCandidate,
+    isProfileSource,
+    lacksSiteAccess,
+    listImportedProfiles,
+    noteListReadResult,
+    profileHostOrigins,
+    registerProfile,
+    registerStoredArchProfiles,
+    revokeOriginsNotUsedByOthers,
+    saveDerivedSeedList,
+    saveHealedRecipe,
+    saveReprobedSite,
+    switchedOffSiteFor,
+    trackingOnlySourceIds,
+    updateModeOf,
+    withDerivedList,
+    type AddedSource,
+    type DerivedSeedList,
+    type HealTarget
+} from "./arch-sources"
+import { recordTombstone } from "../account-sync/account"
+import { clearAddAvailableBadge } from "../on-page/capture"
+import { injectPanelForTab } from "../on-page/panel-injection"
+import { userSourcesReady } from "../../background/user-sources-ready"
+import { detectedSourceIdFor } from "./detected-site"
+import { diag } from "../../core/log"
+import { db } from "../../core/db/database"
+import { promoteDetectedManga } from "../../core/repositories/library"
+import { chapterUrlWithoutPage } from "../../core/chapter-urls"
+import { deleteArchProfile, putArchProfile } from "../../core/repositories/sources"
+import { recordHealAttempt } from "./profile-health"
+import { approveSiteOrigins } from "./site-approvals"
+import { isAddableUrl, validateProfileScope } from "./source-scope"
+import { findSource, identifyUnder } from "./sources"
+import type { UpdateMode } from "./update-mode"
+import { fromContentScript, fromExtensionPage, type HandlerMap } from "../../background/handler-types"
+import type { SourceLabelInfo } from "../../core/source-labels"
+import { labelForSource, listSourceLabels, moveSource, setSourceName } from "./source-prefs"
+
+export type SourceDetectResult =
+    | { status: "none" }
+    // A site already in the library that is not being read (its host access is missing). The popup turns it
+    // back on with one grant of permissionOrigins instead of adding the page as a second copy of the site.
+    | { status: "off"; name: string; permissionOrigins: string[] }
+    // updateMode: set for a site the user added (undefined for a bundled source): how its new chapters
+    // are found. The tier an unadded site will land in is decided by the live check at add time.
+    | { status: "known"; name: string; updateMode?: UpdateMode }
+    | {
+          status: "found"
+          name: string
+          domain: string
+          origin: string
+          // False when the page was inspected and its own links do not support the inferred shape.
+          matchOk: boolean
+          // True when the site is already present as a recognition-only (tracking-only) stand-in
+          // that this add would replace with a working source.
+          upgrade: boolean
+          // The host patterns the add needs; the popup requests these from the user's click.
+          permissionOrigins: string[]
+      }
+
+export type SourceAddFailure =
+    | "permission"
+    | "unreadable"
+    | "not-reader"
+    | "unsupported"
+    | "unverified"
+    | "blocked"
+    | "tab"
+
+// tier: where the chapter list is read from ("fetch" a background request, "tab" a rendered background
+// tab, "on-visit" only the user's own tab). updateMode is the same fact in the words the popup uses.
+export type SourceAddResult =
+    | {
+          ok: true
+          id: string
+          name: string
+          domain: string
+          tier: ListSource
+          updateMode: UpdateMode
+          upgraded?: true
+          // Titles already tracked on this site as a detected site moved under the new source, so the page in
+          // front of the user is already recorded and needs no capture of its own.
+          carriedOver?: true
+      }
+    | { ok: false; reason: SourceAddFailure; message: string }
+
+export type SourceTurnOnResult =
+    | { ok: true; id: string; name: string; updateMode: UpdateMode; carriedOver?: true }
+    | { ok: false; reason: "permission" | "not-off" | "failed"; message: string }
+
+// The supported source this URL belongs to, by page match or, failing that, by host (a supported
+// site's non-chapter pages still belong to it).
+export function knownSourceFor(url: URL): { manifest: { id: string; name: string } } | undefined {
+    return findSource(url) ?? sourceRegistry.list().find(a => matchesSourceDomain(url.hostname, a.manifest.domains))
+}
+
+function parseUrl(raw: string): URL | undefined {
+    try {
+        return new URL(raw)
+    } catch {
+        return undefined
+    }
+}
+
+async function resolveTab(url: string, tabId: number | undefined): Promise<{ id: number } | undefined> {
+    try {
+        const tab =
+            tabId !== undefined
+                ? await browser.tabs.get(tabId)
+                : (await browser.tabs.query({ active: true, currentWindow: true }))[0]
+        // The page must still be the one the user was looking at when they clicked.
+        if (tab?.id === undefined || tab.url !== url) return undefined
+        return { id: tab.id }
+    } catch {
+        return undefined
+    }
+}
+
+async function hasAccess(origins: string[]): Promise<boolean> {
+    try {
+        return await browser.permissions.contains({ origins })
+    } catch {
+        return false
+    }
+}
+
+// "already" when the access is held, "granted" when the user just granted it, else "denied".
+async function ensureAccess(origins: string[]): Promise<"already" | "granted" | "denied"> {
+    if (await hasAccess(origins)) return "already"
+    try {
+        return (await browser.permissions.request({ origins })) ? "granted" : "denied"
+    } catch {
+        return "denied"
+    }
+}
+
+// The other address of the same site (with or without "www."): the popup requests both.
+function siblingPattern(url: URL): string {
+    const host = url.hostname.toLowerCase()
+    return `https://${host.startsWith("www.") ? host.slice(4) : `www.${host}`}/*`
+}
+
+function fail(reason: SourceAddFailure, message: string): SourceAddResult {
+    return { ok: false, reason, message }
+}
+
+// True when the captured page is still on the origin the user clicked from and is still addable and
+// unknown (or known only as the tracking-only stand-in being upgraded). The tab can navigate between
+// the click and the capture, and everything validated up to then was validated against the URL the
+// click carried, not against what was actually read.
+function stillOnValidatedOrigin(signalsUrl: string, validated: URL, upgradeId?: string): boolean {
+    const captured = parseUrl(signalsUrl)
+    if (!captured || captured.origin !== validated.origin) return false
+    const known = knownSourceFor(captured)
+    if (upgradeId !== undefined) return known?.manifest.id === upgradeId
+    return !known && isAddableUrl(captured)
+}
+
+// Draft from a chapter page, taking over the id and name of the tracking-only stand-in when one is
+// being upgraded so the library rows that point at it keep resolving.
+function draftFor(signals: CaptureSignals, upgrade: { id: string; name: string } | undefined) {
+    const draft = draftProfileFromChapterPage(signals)
+    if (!draft || !upgrade) return draft
+    return { ...draft, profile: { ...draft.profile, id: upgrade.id, name: upgrade.name } }
+}
+
+const BLOCKED_DETAIL = /status (?:401|403|429|5\d\d)|request failed|timed out|redirected|\btab\b|disallowed/i
+
+// A specific reason for a failed live check, so the user knows whether to retry, try another page,
+// or give up on the site.
+function describeProbeFailure(report: ProbeReport | undefined): SourceAddResult {
+    const failed = report?.stages.filter(stage => !stage.ok) ?? []
+    if (!report || failed.some(stage => BLOCKED_DETAIL.test(stage.detail))) {
+        return fail(
+            "blocked",
+            "This site blocks background reading (it may be behind a bot check), so it can't be added yet. Reload the page, let it finish loading, and try again."
+        )
+    }
+    if (failed.some(stage => stage.stage === "series")) {
+        return fail(
+            "unverified",
+            "Couldn't open this title's page to read its details, so the site can't be added yet."
+        )
+    }
+    return fail(
+        "unverified",
+        failed.length === 0
+            ? "Couldn't verify this site's chapter list, so it can't be added yet."
+            : "Found this title's page but no chapter list in it, so new chapters couldn't be detected and the site can't be added yet."
+    )
+}
+
+type TierDecision = { ok: true; tier: ListSource; report: ProbeReport } | { ok: false; report: ProbeReport | undefined }
+
+// Decide where this site's chapter list can be read from, by what the live check manages to read:
+//   * the plain background fetch lists chapters: "fetch"
+//   * the fetch comes back empty or refused but the page rendered in a background tab lists them
+//     (a JS/AJAX-built list, or a bot check that a real tab passes): "tab"
+//   * the title page opens but neither route finds a list: "on-visit". The site is still added, and its
+//     chapters are recorded from the user's own tab when they open it.
+// A site whose title page cannot be opened at all, by either route, is not added.
+export async function probeListTier(profile: SiteProfile, seriesUrl: string): Promise<TierDecision> {
+    const probeOptions = { seriesUrl }
+    const attempt = async (context: ReturnType<typeof buildProbeContext>) => {
+        try {
+            return { report: await probeSource(profile, context, probeOptions) }
+        } catch (error) {
+            return { report: undefined, error }
+        }
+    }
+    const viaFetch = await attempt(buildProbeContext(profile))
+    if (viaFetch.report?.ok) return { ok: true, tier: "fetch", report: viaFetch.report }
+    const viaTab = await attempt(buildTabProbeContext(profile, seriesUrl))
+    const summary = (tier: string) =>
+        diag.info("add-site", `chapter list route: ${tier}`, {
+            origin: profile.origin,
+            fetch: attemptSummary(viaFetch),
+            tab: attemptSummary(viaTab)
+        })
+    if (viaTab.report?.ok) {
+        summary("tab")
+        return { ok: true, tier: "tab", report: viaTab.report }
+    }
+    const openedTitle = [viaFetch.report, viaTab.report].find(report => {
+        const failed = report?.stages.filter(stage => !stage.ok) ?? []
+        return report && failed.length > 0 && failed.every(stage => stage.stage === "chapters")
+    })
+    if (openedTitle) {
+        summary("on-visit")
+        return { ok: true, tier: "on-visit", report: openedTitle }
+    }
+    summary("none")
+    return { ok: false, report: viaFetch.report ?? viaTab.report }
+}
+
+function attemptSummary(attempt: { report: ProbeReport | undefined; error?: unknown }): string {
+    if (!attempt.report) return attempt.error instanceof Error ? attempt.error.message : String(attempt.error)
+    return attempt.report.stages
+        .map(({ stage, ok, detail }) => `${stage} ${ok ? "ok" : "failed"}: ${detail}`)
+        .join("; ")
+}
+
+const SEED_LIST_MIN_CHAPTERS = 2
+
+// Is this list really this title's, read correctly? The live check only asks for "not empty", which a
+// pattern pinned to one chapter's address passes while never seeing a new chapter. Here the user's own page
+// is the reference: the list has to name more than the one chapter, every entry has to belong to this title
+// by the seed's own reading of its address, and the chapter on screen has to be listed under the number the
+// seed reads from that address.
+function seedListHoldsUp(
+    seed: SiteProfile,
+    source: SourceAdapter,
+    url: URL,
+    identity: { sourceMangaId: string },
+    chapters: readonly SourceChapter[] | undefined
+): boolean {
+    if (!chapters || chapters.length < SEED_LIST_MIN_CHAPTERS) return false
+    const pathOf = (raw: string): string | undefined => parseUrl(raw)?.pathname.replace(/\/+$/, "")
+    for (const chapter of chapters) {
+        const parsed = parseUrl(chapter.url)
+        const owner = parsed ? source.parseMangaUrl?.(parsed)?.sourceMangaId : undefined
+        if (owner !== undefined && owner !== identity.sourceMangaId) return false
+    }
+    const here = chapters.find(chapter => pathOf(chapter.url) === pathOf(url.href))
+    if (!here) return false
+    const rawNumber = seed.match.chapter ? new RegExp(seed.match.chapter).exec(url.pathname)?.[2] : undefined
+    const seedNumber = rawNumber === undefined ? Number.NaN : Number(rawNumber.replace(/[_-]/, "."))
+    return !Number.isFinite(seedNumber) || here.sortKey === seedNumber
+}
+
+// Only the list comes from a draft: everything else about the source stays its own.
+function draftedList(drafted: unknown): DerivedSeedList {
+    const { list, numberSource, numberingKind } = drafted as DerivedSeedList
+    return {
+        list,
+        ...(numberSource ? { numberSource } : {}),
+        ...(numberingKind ? { numberingKind } : {})
+    }
+}
+
+// Give a recognition-only seed a chapter list, worked out from the user's own chapter page by the same draft
+// and live check a new site gets. Only the list comes from the draft: the seed keeps its id, domains and
+// address patterns, so the titles already filed under it keep resolving under the same ids.
+export async function deriveSeedList(seed: SiteProfile, url: URL, signals: CaptureSignals): Promise<SourceAddResult> {
+    const source = sourceRegistry.get(seed.id)
+    const identity = source?.parseMangaUrl?.(url) ?? undefined
+    if (!source || !identity) {
+        return fail("unverified", "This page doesn't say which title it belongs to, so try a different chapter.")
+    }
+    const draft = draftProfileFromChapterPage(signals)
+    if (!draft || deriveChapterShape(url.pathname)?.slug !== identity.sourceMangaId) {
+        return fail("not-reader", "Couldn't work out this site's chapter list from this page.")
+    }
+    const derived = draftedList(draft.profile)
+    const candidate = withDerivedList(seed, derived)
+    if (!candidate) return fail("unsupported", "Couldn't work out this site's chapter list from this page.")
+
+    const tiered = await probeListTier(candidate, identity.mangaUrl)
+    if (!tiered.ok) return describeProbeFailure(tiered.report)
+    if (tiered.tier === "on-visit" || !seedListHoldsUp(seed, source, url, identity, tiered.report.chapters)) {
+        return fail(
+            "unverified",
+            "Found this title's page but no chapter list in it, so new chapters are still picked up when you open the site."
+        )
+    }
+    const saved = await saveDerivedSeedList(seed, tiered.tier === "tab" ? { ...derived, listSource: "tab" } : derived)
+    if (!saved) return fail("unsupported", "This site is already added.")
+    return {
+        ok: true,
+        id: seed.id,
+        name: seed.name,
+        domain: url.hostname,
+        tier: tiered.tier,
+        updateMode: "auto",
+        upgraded: true
+    }
+}
+
+// Read a user-added on-visit site's own list again, held to the same evidence a seed's derived list is: the
+// background fetch or a rendered tab has to list this title, including the chapter on screen.
+async function reprobeOnVisitSite(site: SiteProfile, url: URL): Promise<SourceAddResult> {
+    const source = sourceRegistry.get(site.id)
+    const identity = source?.parseMangaUrl?.(url) ?? undefined
+    if (!source || !identity) {
+        return fail("unverified", "This page doesn't say which title it belongs to, so try a different chapter.")
+    }
+    const { listSource: _onVisit, ...candidate } = site
+    const tiered = await probeListTier(candidate, identity.mangaUrl)
+    if (!tiered.ok) return describeProbeFailure(tiered.report)
+    if (tiered.tier === "on-visit" || !seedListHoldsUp(site, source, url, identity, tiered.report.chapters)) {
+        return fail(
+            "unverified",
+            "Found this title's page but no chapter list in it, so new chapters are still picked up when you open the site."
+        )
+    }
+    if (!(await saveReprobedSite(site, tiered.tier))) return fail("unsupported", "This site changed meanwhile.")
+    return {
+        ok: true,
+        id: site.id,
+        name: site.name,
+        domain: url.hostname,
+        tier: tiered.tier,
+        updateMode: "auto"
+    }
+}
+
+const SEED_DERIVE_RETRY_MS = 24 * 60 * 60 * 1000
+const SEED_DERIVE_STAMPS_KEY = "seedListDerivedAt"
+const derivingSeeds = new Set<string>()
+
+// The user's visit to a site they already track as recognition-only, or added as on-visit, is what gives it a
+// list back. This runs without a click, so it asks for nothing: no host access means nothing happens, and a
+// site whose list could not be worked out is left alone for a day rather than checked again on every chapter
+// page. Why it could not is kept for the fix-it page.
+export async function deriveSeedListOnVisit(tabId: number, rawUrl: string): Promise<void> {
+    const url = parseUrl(rawUrl)
+    if (!url) return
+    const seed = await findUpgradeableSeed(url)
+    const site = seed ? undefined : await findOnVisitUserSite(url)
+    const target = seed ?? site
+    if (!target) return healSourceOnVisit(tabId, url)
+    if (derivingSeeds.has(target.id) || !(await hasAccess([`${url.origin}/*`]))) return
+    derivingSeeds.add(target.id)
+    try {
+        const stored = await browser.storage.local.get(SEED_DERIVE_STAMPS_KEY)
+        const stamps = (stored[SEED_DERIVE_STAMPS_KEY] ?? {}) as Record<string, number>
+        if (Date.now() - (stamps[target.id] ?? 0) < SEED_DERIVE_RETRY_MS) return
+        const signals = await readerPageSignals(tabId, url)
+        if (!signals) return
+        await browser.storage.local.set({ [SEED_DERIVE_STAMPS_KEY]: { ...stamps, [target.id]: Date.now() } })
+        const result = seed ? await deriveSeedList(seed, url, signals) : await reprobeOnVisitSite(target, url)
+        await noteListReadResult(target.id, result.ok ? undefined : result.message).catch(() => undefined)
+        if (!result.ok) diag.info("add-site", `no chapter list derived for ${target.id}`, { reason: result.reason })
+    } finally {
+        derivingSeeds.delete(target.id)
+    }
+}
+
+// The tab's page, only while it is still the chapter page being asked about and looks like a reader.
+async function readerPageSignals(tabId: number, url: URL): Promise<CaptureSignals | undefined> {
+    const signals = await captureTabSignals(tabId)
+    const seen = signals ? parseUrl(signals.url) : undefined
+    if (!signals || seen?.origin !== url.origin || seen.pathname !== url.pathname) return undefined
+    return looksLikeReaderPage(signals) ? signals : undefined
+}
+
+const HEAL_RETRY_MS = 24 * 60 * 60 * 1000
+const HEAL_STAMPS_KEY = "profileHealAttemptAt"
+const healingSources = new Set<string>()
+
+// The highest chapter number the library holds for this title on this source, if any.
+async function storedLatestChapter(sourceId: string, sourceMangaId: string): Promise<number | undefined> {
+    const rows = await db.manga.where("sourceId").equals(sourceId).toArray()
+    const numbers = rows
+        .filter(row => row.sourceMangaId === sourceMangaId)
+        .map(row => row.latestChapterNumber)
+        .filter((n): n is number => typeof n === "number" && Number.isFinite(n))
+    return numbers.length > 0 ? Math.max(...numbers) : undefined
+}
+
+// Work out a degraded site's list again from the chapter page in front of the user, held to the evidence a
+// seed's first list is, plus one more check: the new list has to reach the latest chapter the library already
+// has for this title, because a list that stops short of it would hide every new chapter after it.
+async function healSource(target: HealTarget, url: URL, signals: CaptureSignals): Promise<SourceAddResult> {
+    const source = sourceRegistry.get(target.profile.id)
+    const identity = source?.parseMangaUrl?.(url) ?? undefined
+    if (!source || !identity) {
+        return fail("unverified", "This page doesn't say which title it belongs to, so try a different chapter.")
+    }
+    const draft = draftProfileFromChapterPage(signals)
+    if (!draft || deriveChapterShape(url.pathname)?.slug !== identity.sourceMangaId) {
+        return fail("not-reader", "Couldn't work out this site's chapter list from this page.")
+    }
+    const derived = draftedList(draft.profile)
+    const candidate = healCandidate(target, derived)
+    if (!candidate) return fail("unsupported", "Couldn't work out this site's chapter list from this page.")
+
+    const tiered = await probeListTier(candidate, identity.mangaUrl)
+    if (!tiered.ok) return describeProbeFailure(tiered.report)
+    const chapters = tiered.report.chapters
+    if (tiered.tier === "on-visit" || !seedListHoldsUp(candidate, source, url, identity, chapters)) {
+        return fail("unverified", "Found this title's page but no chapter list in it, so the earlier list is kept.")
+    }
+    const stored = await storedLatestChapter(target.profile.id, identity.sourceMangaId)
+    if (stored !== undefined) {
+        const listed = (chapters ?? []).map(chapter => chapter.sortKey).filter(n => Number.isFinite(n))
+        if (listed.length === 0 || Math.max(...listed) < stored) {
+            return fail(
+                "unverified",
+                "The list this page leads to ends below the latest chapter you already have, so the earlier list is kept."
+            )
+        }
+    }
+    if (!(await saveHealedRecipe(target, derived, tiered.tier))) {
+        return fail("unsupported", "This site changed meanwhile.")
+    }
+    return {
+        ok: true,
+        id: target.profile.id,
+        name: target.profile.name,
+        domain: url.hostname,
+        tier: tiered.tier,
+        updateMode: "auto"
+    }
+}
+
+// The user's visit to a site whose list the update checks found degraded or broken is what repairs it. Like the
+// seed upgrade it asks for nothing: no host access means nothing happens, a site is tried at most once a day,
+// and the outcome is kept with the site's health for the fix-it page. A healthy site is never re-drafted.
+export async function healSourceOnVisit(tabId: number, url: URL): Promise<void> {
+    const target = await findHealableSource(url)
+    const id = target?.profile.id
+    if (!target || !id || healingSources.has(id) || !(await hasAccess([`${url.origin}/*`]))) return
+    healingSources.add(id)
+    try {
+        const stored = await browser.storage.local.get(HEAL_STAMPS_KEY)
+        const stamps = (stored[HEAL_STAMPS_KEY] ?? {}) as Record<string, unknown>
+        const last = stamps[id]
+        const since = Date.now() - (typeof last === "number" && Number.isFinite(last) ? last : 0)
+        if (since >= 0 && since < HEAL_RETRY_MS) return
+        const signals = await readerPageSignals(tabId, url)
+        if (!signals) return
+        await browser.storage.local.set({ [HEAL_STAMPS_KEY]: { ...stamps, [id]: Date.now() } })
+        const result = await healSource(target, url, signals)
+        await recordHealAttempt(id, Date.now(), result.ok ? undefined : result.message).catch(() => undefined)
+        if (result.ok) diag.info("add-site", `chapter list repaired for ${id}`, { tier: result.tier })
+        else diag.info("add-site", `chapter list not repaired for ${id}`, { reason: result.reason })
+    } finally {
+        healingSources.delete(id)
+    }
+}
+
+// The switched-off library site this page belongs to, unless a source that is being read already claims it.
+async function offSiteFor(
+    url: URL,
+    known: ReturnType<typeof knownSourceFor>
+): Promise<{ id: string; patterns: string[] } | undefined> {
+    if (known && !(await lacksSiteAccess(known.manifest.id))) return undefined
+    return switchedOffSiteFor(url)
+}
+
+export async function detectSource(request: { url: string; tabId?: number | undefined }): Promise<SourceDetectResult> {
+    // A worker woken by this very message has not necessarily re-registered the added sites yet.
+    await userSourcesReady()
+    const url = parseUrl(request.url)
+    if (!url) return { status: "none" }
+    const known = knownSourceFor(url)
+    const upgrade = known ? await findUpgradeableSeed(url) : undefined
+    const off = upgrade ? undefined : await offSiteFor(url, known)
+    if (off) return { status: "off", name: await labelForSource(off.id), permissionOrigins: off.patterns }
+    const mode = known ? updateModeOf(known.manifest.id) : undefined
+    const knownResult: SourceDetectResult = known
+        ? {
+              status: "known",
+              name: await labelForSource(known.manifest.id),
+              ...(mode ? { updateMode: mode } : {})
+          }
+        : { status: "none" }
+    if (known && !upgrade) return knownResult
+    if (!upgrade && !isAddableUrl(url)) return { status: "none" }
+    if (!looksLikeChapterUrl(request.url)) return knownResult
+
+    // Inspect the page only when host access is already held; otherwise infer from the URL alone
+    // and let the user's click request access.
+    const pattern = `${url.origin}/*`
+    let signals: CaptureSignals = { url: request.url, links: [], images: [] }
+    const tab = await resolveTab(request.url, request.tabId)
+    if (tab && (await hasAccess([pattern]))) {
+        const captured = await captureTabSignals(tab.id)
+        if (captured && stillOnValidatedOrigin(captured.url, url, upgrade?.id)) signals = captured
+    }
+    const draft = draftFor(signals, upgrade)
+    if (!draft) return knownResult
+    const profile = draft.profile as { name: string; domains: string[]; origin: string; origins: string[] }
+    return {
+        status: "found",
+        name: profile.name,
+        domain: profile.domains[0] ?? url.hostname,
+        origin: profile.origin,
+        matchOk: draft.matchOk,
+        upgrade: upgrade !== undefined,
+        permissionOrigins: profile.origins
+    }
+}
+
+export async function addSourceFromTab(request: {
+    url: string
+    tabId?: number | undefined
+    grantedByCaller?: boolean | undefined
+}): Promise<SourceAddResult> {
+    await userSourcesReady()
+    const url = parseUrl(request.url)
+    if (!url) return fail("unsupported", "This page can't be added as a site.")
+    const known = knownSourceFor(url)
+    // A recognition-only seeded stand-in may be replaced by a working source; nothing else known may.
+    const upgrade = known ? await findUpgradeableSeed(url) : undefined
+    if (known && !upgrade) {
+        return fail(
+            "unsupported",
+            isProfileSource(known.manifest.id) ? "This site is already added." : "This site is already supported."
+        )
+    }
+    if (!upgrade && !isAddableUrl(url)) return fail("unsupported", "This page can't be added as a site.")
+    if (!upgrade && (await offSiteFor(url, known))) {
+        return fail(
+            "unsupported",
+            "This site is already in your library but turned off. Turn it on from the StoryHoard button instead."
+        )
+    }
+    const tab = await resolveTab(request.url, request.tabId)
+    if (!tab) return fail("tab", "Open the page you want to add and try again.")
+
+    // Reading the page and checking the site both need host access, so it is requested first,
+    // from the user's click. Without it nothing is captured, probed, stored or registered.
+    const pattern = `${url.origin}/*`
+    const access = await ensureAccess([pattern])
+    if (access === "denied") return fail("permission", "Permission is needed to read this site.")
+    // The add flow owns giving back whatever access this add obtained. The popup requests the access
+    // itself (its user gesture is needed for the prompt) and says so with grantedByCaller; revoking
+    // here, on every failed add, means a popup that was closed mid-add cannot leave a grant behind.
+    // Access that was already held before the add is never revoked.
+    const grantedNow: string[] = []
+    if (access === "granted") grantedNow.push(pattern)
+    if (request.grantedByCaller === true) grantedNow.push(pattern, siblingPattern(url))
+    const abort = async (result: SourceAddResult): Promise<SourceAddResult> => {
+        if (grantedNow.length > 0) await revokeOriginsNotUsedByOthers(grantedNow, upgrade?.id ?? "")
+        return result
+    }
+
+    const signals = await captureTabSignals(tab.id)
+    if (!signals) {
+        return abort(fail("unreadable", "Couldn't read this page. Reload it, let it finish loading, and try again."))
+    }
+    if (!stillOnValidatedOrigin(signals.url, url, upgrade?.id)) {
+        return abort(fail("tab", "The page changed while it was being read. Open it again and try again."))
+    }
+    if (upgrade) {
+        const derived = await deriveSeedList(upgrade, url, signals)
+        if (!derived.ok) return abort(derived)
+        await approveSiteOrigins([pattern]).catch(() => undefined)
+        await clearAddAvailableBadge(tab.id).catch(() => undefined)
+        await injectPanelForTab(tab.id, request.url).catch(() => false)
+        return derived
+    }
+    const draft = draftProfileFromChapterPage(signals)
+    if (!draft) {
+        return abort(
+            fail("not-reader", "This doesn't look like a chapter page. Open a chapter you are reading and try again.")
+        )
+    }
+    const parsed = parseProfile(draft.profile)
+    if (!parsed.ok) return abort(fail("unsupported", "This site can't be added."))
+    const draftProfile = parsed.profile
+    // The id is the host without "www.", so a second add of the same site from its other address
+    // (with or without www) lands on an id that is already taken and must not overwrite that source.
+    if (sourceRegistry.get(draftProfile.id)) {
+        return abort(
+            fail(
+                "unsupported",
+                isProfileSource(draftProfile.id)
+                    ? "This site is already added under its other address (with or without www). Open it from there."
+                    : "This site is already supported."
+            )
+        )
+    }
+    if (draftProfile.origin !== url.origin || !validateProfileScope(draftProfile)) {
+        return abort(fail("unsupported", "This site can't be added."))
+    }
+
+    const tiered = await probeListTier(draftProfile, draft.seriesUrl)
+    if (!tiered.ok) return abort(describeProbeFailure(tiered.report))
+    const { tier } = tiered
+
+    // The probe may swap in a mirror origin; whatever it settled on is held to the same scope.
+    let profile: SiteProfile = tier === "fetch" ? tiered.report.profile : { ...tiered.report.profile, listSource: tier }
+    if (!validateProfileScope(profile)) return abort(fail("unsupported", "This site can't be added."))
+    const needed = [...profile.origins, ...(profile.imageOrigins ?? [])]
+    if (!(await hasAccess(needed))) {
+        if ((await ensureAccess(needed)) === "denied") {
+            // The background has no user gesture to prompt from, so an origin the popup did not ask for (the
+            // site's www twin) cannot be asked for here. The page's own address is what the user granted, so
+            // the source covers that address alone: a profile claiming an origin it does not hold would not
+            // re-register on restart.
+            const ownAddress: SiteProfile = {
+                ...profile,
+                domains: [url.hostname],
+                origins: [`https://${url.hostname}/*`]
+            }
+            if (!validateProfileScope(ownAddress) || !(await hasAccess(ownAddress.origins))) {
+                return abort(fail("permission", "Permission is needed to read this site."))
+            }
+            profile = ownAddress
+        } else {
+            grantedNow.push(...needed)
+        }
+    }
+
+    // Persist first, then register: a row that cannot be saved must never leave a live source, a
+    // host grant or orphaned library rows behind. A registration that then fails removes the row it
+    // just wrote.
+    try {
+        await putArchProfile(profile.id, profile, "user")
+    } catch (error) {
+        console.error("[AMR] Saving the added site failed", error)
+        return abort(fail("unsupported", "Couldn't save this site. Try again."))
+    }
+    let registered = false
+    try {
+        registered = registerProfile(profile)
+    } catch (error) {
+        console.error("[AMR] Registering the added site failed", error)
+    }
+    if (!registered) {
+        await deleteArchProfile(profile.id).catch(() => undefined)
+        return abort(fail("unsupported", "This site is already supported."))
+    }
+    // The user added this site, so it stays theirs to read even when its access came from the
+    // "Detect on all sites" grant (see site-approvals.ts).
+    await approveSiteOrigins([...profile.origins, ...(profile.imageOrigins ?? [])]).catch(() => undefined)
+    await clearAddAvailableBadge(tab.id).catch(() => undefined)
+    const moved = await carryDetectedTitlesOver(url, profile.id)
+    // Only a move that brought the chapter on screen along records the visit; any other title moving over
+    // leaves the popup to capture the page.
+    const carriedOver = moved > 0 && (await movedChapterOnScreen(profile.id, request.url))
+    // The page is already open and finished loading, so no navigation event will bring the panel up. If
+    // the observe-only panel is showing, this one replaces it with the followed panel.
+    await injectPanelForTab(tab.id, request.url).catch(() => false)
+    return {
+        ok: true,
+        id: profile.id,
+        name: profile.name,
+        domain: profile.domains[0] ?? url.hostname,
+        tier,
+        updateMode: tier === "on-visit" ? ("on-visit" as const) : ("auto" as const),
+        ...(carriedOver ? { carriedOver: true as const } : {})
+    }
+}
+
+// Turn a switched-off library site back on from one of its pages. The popup has already asked for the access
+// from the user's click; this only checks it is held, records it as the user's choice (as the fix-it page's
+// Turn on does), registers the stored row under its own id so the titles filed under it carry on, and puts the
+// panel on the page, which finished loading before the site was on.
+export async function turnOnSiteFromTab(request: {
+    url: string
+    tabId?: number | undefined
+}): Promise<SourceTurnOnResult> {
+    await userSourcesReady()
+    const url = parseUrl(request.url)
+    const off = url ? await offSiteFor(url, knownSourceFor(url)) : undefined
+    if (!url || !off) return { ok: false, reason: "not-off", message: "This site is not turned off." }
+    if (!(await hasAccess(off.patterns))) {
+        return { ok: false, reason: "permission", message: "Permission is needed to read this site." }
+    }
+    await approveSiteOrigins(off.patterns)
+    await registerStoredArchProfiles({ onlyUnresolved: true })
+    if (!isProfileSource(off.id) || (await lacksSiteAccess(off.id))) {
+        return { ok: false, reason: "failed", message: "This site couldn't be turned on. Try again." }
+    }
+    const moved = await carryDetectedTitlesOver(url, off.id)
+    const carriedOver = moved > 0 && (await movedChapterOnScreen(off.id, request.url))
+    const tab = await resolveTab(request.url, request.tabId)
+    if (tab) {
+        await clearAddAvailableBadge(tab.id).catch(() => undefined)
+        await injectPanelForTab(tab.id, request.url).catch(() => false)
+    }
+    return {
+        ok: true,
+        id: off.id,
+        name: await labelForSource(off.id),
+        updateMode: updateModeOf(off.id) ?? "auto",
+        ...(carriedOver ? { carriedOver: true as const } : {})
+    }
+}
+
+// Titles the observe-only panel tracked on this site before it was followed move under the source it now has,
+// so following carries the reading history over instead of starting a second copy. Returns how many moved.
+// A linked account still holds each title under its detected id, so the old id goes out as a removal or the
+// next sync would bring it back as a second source for the same site.
+async function carryDetectedTitlesOver(url: URL, sourceId: string): Promise<number> {
+    const moves: Array<[string, string]> = []
+    const moved = await promoteDetectedManga(
+        detectedSourceIdFor(url.hostname),
+        sourceId,
+        identifyUnder(sourceId),
+        (from, to) => moves.push([from, to])
+    ).catch(error => {
+        console.warn("[AMR] Moving detected titles to the followed site failed", error)
+        return 0
+    })
+    for (const [from, to] of moves) await recordTombstone(from, to).catch(() => undefined)
+    return moved
+}
+
+async function movedChapterOnScreen(sourceId: string, pageUrl: string): Promise<boolean> {
+    const urls = [...new Set([pageUrl, chapterUrlWithoutPage(pageUrl)])]
+    const rows = await db.chapters.where("url").anyOf(urls).toArray()
+    return rows.some(row => row.sourceId === sourceId)
+}
+
+export const addSourceHandlers: HandlerMap = {
+    "source:detect": async request => detectSource(request),
+    // Only the extension's own pages may follow a site (the sender gate refuses it from a web page, which
+    // can draw over anything it shows): the toolbar popup names the tab it was opened over.
+    "source:add-from-tab": async (request, ctx) => {
+        if (fromContentScript(ctx)) throw new Error("Not allowed")
+        return addSourceFromTab(request)
+    },
+    "source:turn-on": async (request, ctx) => {
+        if (fromContentScript(ctx)) throw new Error("Not allowed")
+        return turnOnSiteFromTab(request)
+    },
+    "source:list": async (): Promise<AddedSource[]> => {
+        await userSourcesReady()
+        return listImportedProfiles()
+    },
+    // Profile sources that keep a title tracked but cannot list chapters, so the library and Updates
+    // pages can say new chapters are not auto-detected for them.
+    "source:tracking-only": async (): Promise<string[]> => {
+        await userSourcesReady()
+        return trackingOnlySourceIds()
+    },
+    "source:host-origins": async (): Promise<string[]> => {
+        await userSourcesReady()
+        return profileHostOrigins()
+    },
+    "source:remove": async request => ({ removed: await deleteImportedProfile(request.id) }),
+    "source:labels": async (): Promise<SourceLabelInfo[]> => {
+        await userSourcesReady()
+        return listSourceLabels()
+    },
+    "source:rename": async (request, ctx) => {
+        if (!fromExtensionPage(ctx)) throw new Error("Not allowed")
+        await userSourcesReady()
+        await setSourceName(request.id, request.name)
+        return listSourceLabels()
+    },
+    "source:move": async (request, ctx) => {
+        if (!fromExtensionPage(ctx)) throw new Error("Not allowed")
+        await userSourcesReady()
+        await moveSource(request.id, request.to)
+        return listSourceLabels()
+    }
+}

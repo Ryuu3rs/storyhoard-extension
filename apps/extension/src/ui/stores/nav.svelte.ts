@@ -1,4 +1,4 @@
-import { primedStartSection } from "../../start-page"
+import { primedStartSection } from "../start-page"
 
 export const sections = ["Discover", "Library", "Activity", "Stats", "Sources", "Data", "Settings"] as const
 export type Section = (typeof sections)[number]

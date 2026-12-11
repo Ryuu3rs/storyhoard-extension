@@ -2,7 +2,7 @@ import "fake-indexeddb/auto"
 import { fakeBrowser } from "wxt/testing"
 import { beforeEach, describe, expect, it, vi } from "vitest"
 import type { ChapterRecord, MangaRecord, SourceLinkRecord } from "@amr/contracts"
-import type { LibraryManga } from "../../database"
+import type { LibraryManga } from "../db/database"
 import {
     CAPTURE_KEEPS,
     FIELD_GROUPS,
@@ -16,27 +16,31 @@ import {
 // come out split (part from one side, part from another, or part dropped), and no field the reader owns
 // may be lost.
 
-vi.mock("../../sources", async importOriginal => ({
-    ...(await importOriginal<typeof import("../../sources")>()),
+vi.mock("../../features/sources/sources", async importOriginal => ({
+    ...(await importOriginal<typeof import("../../features/sources/sources")>()),
     resolveChapterUrl: vi.fn(),
     findSource: vi.fn(),
     listChaptersForSource: vi.fn()
 }))
-vi.mock("../../background/chapter-cache", () => ({ scheduleChapterListRefresh: vi.fn() }))
+vi.mock("../../features/updates/chapter-cache", () => ({ scheduleChapterListRefresh: vi.fn() }))
 
 vi.stubGlobal("browser", fakeBrowser)
 const fetchMock = vi.fn<typeof fetch>()
 vi.stubGlobal("fetch", fetchMock)
 
-const { _resetProtectedStoreForTests } = await import("../../protected-store")
-const database = await import("../../database")
+const { _resetProtectedStoreForTests } = await import("../protected-store")
+const database = await import("../db/database")
+const library = await import("./library")
+const chapters = await import("./chapters")
+const backups = await import("./backups")
 const { db } = database
-const { toSyncItem } = await import("../../account")
-const { buildPatch, latestRuleSide, mergePulled } = await import("../../sync-merge")
-const { applyRemoteItem } = await import("../../handlers/account")
-const { libraryHandlers } = await import("../../handlers/library")
+const progress = await import("./progress")
+const { toSyncItem } = await import("../../features/account-sync/account")
+const { buildPatch, latestRuleSide, mergePulled } = await import("../../features/account-sync/sync-merge")
+const { applyRemoteItem } = await import("../../features/account-sync/account-handlers")
+const { libraryHandlers } = await import("../../features/library/handlers")
 const { captureTitle, mergeRelinkedTitle, mergeTitleRows } = await import("./titles")
-const { resolveChapterUrl, findSource, listChaptersForSource } = await import("../../sources")
+const { resolveChapterUrl, findSource, listChaptersForSource } = await import("../../features/sources/sources")
 
 type Row = Partial<LibraryManga>
 const HOST = "https://reader.example.invalid"
@@ -309,7 +313,7 @@ describe("chapter capture (saveResolvedChapter)", () => {
         const before = full(ID, "demo", A_VALUES, "a")
         await db.manga.put(before)
         const visited = chapter(ID, "demo", 3)
-        await database.saveResolvedChapter({
+        await chapters.saveResolvedChapter({
             manga: capturedManga(ID),
             chapter: visited,
             sourceLink: sourceLink(ID, "demo")
@@ -326,7 +330,7 @@ describe("chapter capture (saveResolvedChapter)", () => {
         const before = full(ID, "demo", A_VALUES, "a")
         await db.manga.put(before)
         const visited = chapter(ID, "demo", 30)
-        await database.saveResolvedChapter({
+        await chapters.saveResolvedChapter({
             manga: capturedManga(ID),
             chapter: visited,
             sourceLink: sourceLink(ID, "demo")
@@ -350,7 +354,7 @@ describe("moving a title onto a copy already at its new id (rekeyManga merge)", 
             const old = full(OLD, "demo", moving, "old")
             const existing = full(NEW, "demo", there, "new")
             await db.manga.bulkPut([old, existing])
-            await database.rekeyManga(OLD, { ...old, id: NEW }, sourceLink(NEW, "demo"))
+            await library.rekeyManga(OLD, { ...old, id: NEW }, sourceLink(NEW, "demo"))
             expectNone(mergeProblems(await db.manga.get(NEW), [old, existing]))
         })
     }
@@ -359,7 +363,7 @@ describe("moving a title onto a copy already at its new id (rekeyManga merge)", 
         const old = sparse(full(OLD, "demo", A_VALUES, "old"))
         const existing = full(NEW, "demo", B_VALUES, "new")
         await db.manga.bulkPut([old, existing])
-        await database.rekeyManga(OLD, { ...old, id: NEW }, sourceLink(NEW, "demo"))
+        await library.rekeyManga(OLD, { ...old, id: NEW }, sourceLink(NEW, "demo"))
         expectNone(mergeProblems(await db.manga.get(NEW), [old, existing]))
     })
 
@@ -367,7 +371,7 @@ describe("moving a title onto a copy already at its new id (rekeyManga merge)", 
         const old = full(OLD, "demo", A_VALUES, "old")
         const existing = sparse(full(NEW, "demo", B_VALUES, "new"))
         await db.manga.bulkPut([old, existing])
-        await database.moveMangaToNewAddress(OLD, { ...old, id: NEW }, sourceLink(NEW, "demo"))
+        await library.moveMangaToNewAddress(OLD, { ...old, id: NEW }, sourceLink(NEW, "demo"))
         expectNone(mergeProblems(await db.manga.get(NEW), [old, existing]))
     })
 })
@@ -393,7 +397,7 @@ describe("merging duplicates (mergeMangaRecords)", () => {
             const primary = sparsePrimary ? sparse(primaryRow) : primaryRow
             const loser = sparseLoser ? sparse(loserRow) : loserRow
             await db.manga.bulkPut([primary, loser])
-            await database.mergeMangaRecords(pid, [lid])
+            await library.mergeMangaRecords(pid, [lid])
             expectNone(
                 mergeProblems(await db.manga.get(pid), [primary, loser], { sameSource: lid.startsWith("demo:") })
             )
@@ -411,10 +415,10 @@ describe("restoring a backup file over the library (importDatabase merge)", () =
     ] as const) {
         it(`keeps groups whole: ${label}`, async () => {
             await db.manga.put(imported)
-            const envelope = await database.exportDatabase()
+            const envelope = await backups.exportDatabase()
             await db.manga.clear()
             await db.manga.put(live)
-            await database.importDatabase(envelope)
+            await backups.importDatabase(envelope)
             const after = await db.manga.get(ID)
             // autoAddedAt and placedAt never leave this device, so the file's copy has neither.
             expectNone(mergeProblems(after, [live, without(imported, "autoAddedAt", "placedAt")]))
@@ -483,7 +487,7 @@ describe("reading a chapter (saveProgress)", () => {
         await db.manga.put(before)
         const read = chapter(ID, "demo", 12)
         await db.chapters.put(read)
-        await database.saveProgress({
+        await progress.saveProgress({
             mangaId: ID,
             chapterId: read.id,
             pageIndex: 0,
@@ -576,7 +580,7 @@ describe("following a detected site (promoteDetectedManga)", () => {
     it("a title moved under the followed site keeps every field", async () => {
         const before = full(FROM, DETECTED, A_VALUES, "a")
         await db.manga.put(before)
-        await database.promoteDetectedManga(DETECTED, FOLLOWED)
+        await library.promoteDetectedManga(DETECTED, FOLLOWED)
         const after = await db.manga.get(TO)
         expectNone(keepProblems(after, before, ["listBaselinePending"]))
         expectNone(groupProblems(after!, [before]))
@@ -586,7 +590,7 @@ describe("following a detected site (promoteDetectedManga)", () => {
         const detected = full(FROM, DETECTED, A_VALUES, "a")
         const followed = sparse(full(TO, FOLLOWED, B_VALUES, "b"))
         await db.manga.bulkPut([detected, followed])
-        await database.promoteDetectedManga(DETECTED, FOLLOWED)
+        await library.promoteDetectedManga(DETECTED, FOLLOWED)
         expectNone(mergeProblems(await db.manga.get(TO), [detected, followed]))
     })
 })
@@ -596,10 +600,10 @@ describe("undoing a source change (restoreTitleFromBackup)", () => {
 
     it("puts the source back and keeps the reader's fields as they are now", async () => {
         await db.manga.put(full(ID, "demo", B_VALUES, "backup"))
-        const backupId = await database.createBackup("auto")
+        const backupId = await backups.createBackup("auto")
         const now = full(ID, "demo", A_VALUES, "now")
         await db.manga.put(now)
-        await database.restoreTitleFromBackup(backupId, ID)
+        await backups.restoreTitleFromBackup(backupId, ID)
         const after = await db.manga.get(ID)
         const backup = full(ID, "demo", B_VALUES, "backup")
         expectNone(
@@ -624,7 +628,7 @@ describe("undoing a source change (restoreTitleFromBackup)", () => {
 describe("visiting a chapter of a tracked title (trackExternalChapter)", () => {
     const ID = `demo:manga:${SLUG}`
     const visit = (n: number) =>
-        database.trackExternalChapter({
+        chapters.trackExternalChapter({
             url: `${HOST}/series/${SLUG}/chapter-${n}`,
             sourceId: "demo",
             mangaInfo: { sourceMangaId: SLUG, mangaUrl: `${HOST}/series/${SLUG}` }
@@ -662,7 +666,7 @@ describe("importing titles into the library (mergeImportedManga)", () => {
         const before = sparse(full(ID, "demo", A_VALUES, "a"))
         await db.manga.put(before)
         const candidate = { ...full(ID, "demo", B_VALUES, "file"), lastReadChapterNumber: 30, lastReadAt: 3000 }
-        await database.mergeImportedManga([candidate], { mergeMatches: true, raiseProgress: true })
+        await library.mergeImportedManga([candidate], { mergeMatches: true, raiseProgress: true })
         const after = (await db.manga.get(ID))!
         expect(after).toMatchObject({ lastReadChapterNumber: 30, readingStatus: "dropped" })
         const raised: Row = { lastReadChapterNumber: 30, lastReadAt: 3000, latestChapterNumber: 30 }
@@ -679,7 +683,7 @@ describe("importing titles into the library (mergeImportedManga)", () => {
 
     it("a new title is written whole", async () => {
         const candidate = full(ID, "demo", B_VALUES, "file")
-        await database.addImportedManga([candidate])
+        await library.addImportedManga([candidate])
         const after = (await db.manga.get(ID))!
         expectNone(groupProblems(after, [candidate]))
     })
@@ -735,7 +739,7 @@ describe("an update check's new chapter list (applyUpdateCheckResult)", () => {
         it(`${label} keeps the latest group whole`, async () => {
             const before = full(ID, "demo", A_VALUES, "a")
             await db.manga.put(before)
-            await database.applyUpdateCheckResult({
+            await library.applyUpdateCheckResult({
                 mangaId: ID,
                 chapters: [latest],
                 latest,
@@ -782,13 +786,13 @@ describe("a status from an import (mergeImportedManga)", () => {
 
     it("a file status without a stamp keeps the stored clear stamp", async () => {
         await db.manga.put(plain(ID, { readingStatusUpdatedAt: 5000 }))
-        await database.mergeImportedManga([plain(ID, { readingStatus: "dropped" })], { mergeMatches: true })
+        await library.mergeImportedManga([plain(ID, { readingStatus: "dropped" })], { mergeMatches: true })
         expect((await db.manga.get(ID))!.readingStatusUpdatedAt).toBe(5000)
     })
 
     it("a file status older than the stored clear does not come back", async () => {
         await db.manga.put(plain(ID, { readingStatusUpdatedAt: 5000 }))
-        await database.mergeImportedManga([plain(ID, { readingStatus: "dropped", readingStatusUpdatedAt: 3000 })], {
+        await library.mergeImportedManga([plain(ID, { readingStatus: "dropped", readingStatusUpdatedAt: 3000 })], {
             mergeMatches: true
         })
         expect((await db.manga.get(ID))!.readingStatus).toBeUndefined()
@@ -796,7 +800,7 @@ describe("a status from an import (mergeImportedManga)", () => {
 
     it("a stamped file status comes with its stamp", async () => {
         await db.manga.put(plain(ID))
-        await database.mergeImportedManga([plain(ID, { readingStatus: "dropped", readingStatusUpdatedAt: 3000 })], {
+        await library.mergeImportedManga([plain(ID, { readingStatus: "dropped", readingStatusUpdatedAt: 3000 })], {
             mergeMatches: true
         })
         expect((await db.manga.get(ID))!).toMatchObject({ readingStatus: "dropped", readingStatusUpdatedAt: 3000 })
@@ -816,7 +820,7 @@ describe("a status from an import (mergeImportedManga)", () => {
         expect(await db.syncShadow.get(ID)).toBeDefined()
 
         // A reader app's list says "dropped"; its files carry no status stamp.
-        await database.mergeImportedManga([plain(ID, { readingStatus: "dropped", updatedAt: 2000 })], {
+        await library.mergeImportedManga([plain(ID, { readingStatus: "dropped", updatedAt: 2000 })], {
             mergeMatches: true
         })
         expect((await db.manga.get(ID))!.readingStatus).toBe("dropped")
@@ -877,7 +881,7 @@ describe("typing a chapter number by hand (library:numbers)", () => {
         const blanked = (await db.manga.get(ID))!
         const special = { ...chapter(ID, "demo", 0), id: `${ID}:chapter:special`, sortKey: Number.POSITIVE_INFINITY }
         await db.chapters.put(special)
-        await database.saveProgress({
+        await progress.saveProgress({
             mangaId: ID,
             chapterId: special.id,
             pageIndex: 0,
@@ -930,7 +934,7 @@ describe("typing a latest chapter number by hand (library:numbers)", () => {
 
     const checkAgain = async (listed: ChapterRecord[]) => {
         const typed = (await db.manga.get(ID))!
-        const { advanced } = await database.applyUpdateCheckResult({
+        const { advanced } = await library.applyUpdateCheckResult({
             mangaId: ID,
             chapters: listed,
             latest: listed[listed.length - 1],
@@ -1067,7 +1071,7 @@ describe("this device's chapter ids on a pull (applyRemoteItem)", () => {
                 updatedAt: 2000
             }
             const read = () =>
-                database.saveProgress({
+                progress.saveProgress({
                     mangaId: ID,
                     chapterId: twelve.id,
                     pageIndex: 0,
@@ -1208,7 +1212,7 @@ describe("one title twice in an import file (mergeImportedManga)", () => {
     it("folds the read and latest groups whole", async () => {
         const a = "demo:manga:a"
         const b = "demo:manga:b"
-        await database.mergeImportedManga([
+        await library.mergeImportedManga([
             plain(a, {
                 lastReadChapterNumber: 5,
                 lastReadChapterId: `${a}:chapter:5`,
@@ -1251,7 +1255,7 @@ describe("one title twice in an import file (mergeImportedManga)", () => {
             })
         )
         const candidate = plain(ID, { lastReadChapterNumber: 30, lastReadAt: 3000, updatedAt: 3000 })
-        await database.mergeImportedManga([candidate], { mergeMatches: true, raiseProgress: true })
+        await library.mergeImportedManga([candidate], { mergeMatches: true, raiseProgress: true })
         const after = (await db.manga.get(ID))!
         expect(after.lastReadChapterNumber).toBe(30)
         // What the account is sent for chapter 30.
@@ -1268,7 +1272,7 @@ describe("odd chapter numbers", () => {
     it("an update check with a NaN sort key keeps the stored number and stores no NaN", async () => {
         await db.manga.put(plain(ID, { latestChapterNumber: 20, latestChapterId: `${ID}:chapter:20` }))
         const latest = { ...chapter(ID, "demo", 0), id: `${ID}:chapter:nan`, sortKey: Number.NaN }
-        await database.applyUpdateCheckResult({
+        await library.applyUpdateCheckResult({
             mangaId: ID,
             chapters: [latest],
             latest,
@@ -1284,7 +1288,7 @@ describe("odd chapter numbers", () => {
     it("an update check raises a decimal latest (10 to 10.5) and stamps it new", async () => {
         await db.manga.put(plain(ID, { latestChapterNumber: 10, latestChapterId: `${ID}:chapter:10` }))
         const latest = chapter(ID, "demo", 10.5)
-        const { advanced } = await database.applyUpdateCheckResult({
+        const { advanced } = await library.applyUpdateCheckResult({
             mangaId: ID,
             chapters: [latest],
             latest,
@@ -1300,7 +1304,7 @@ describe("odd chapter numbers", () => {
     it("chapter 0 as the first latest is stored as 0", async () => {
         await db.manga.put(plain(ID))
         const latest = chapter(ID, "demo", 0)
-        await database.applyUpdateCheckResult({
+        await library.applyUpdateCheckResult({
             mangaId: ID,
             chapters: [latest],
             latest,
@@ -1313,7 +1317,7 @@ describe("odd chapter numbers", () => {
     it("a visited id-sized chapter number does not raise the latest", async () => {
         await db.manga.put(plain(ID, { latestChapterNumber: 20, latestChapterId: `${ID}:chapter:20` }))
         await db.sourceLinks.put(sourceLink(ID, "demo"))
-        await database.trackExternalChapter({
+        await chapters.trackExternalChapter({
             url: `${HOST}/series/${SLUG}/chapter-250000`,
             sourceId: "demo",
             mangaInfo: { sourceMangaId: SLUG, mangaUrl: `${HOST}/series/${SLUG}` }
@@ -1336,7 +1340,7 @@ describe("what the fixes send to the account", () => {
         const before = plain(ID, { readingStatus: "paused", readingStatusUpdatedAt: 1000 })
         await db.manga.put(before)
         await db.chapters.put(chapter(ID, "demo", 4))
-        await database.saveProgress({
+        await progress.saveProgress({
             mangaId: ID,
             chapterId: `${ID}:chapter:4`,
             pageIndex: 0,
@@ -1356,7 +1360,7 @@ describe("what the fixes send to the account", () => {
     it("an imported status without a stamp over a stamped clear is still sent, stamped at the push", async () => {
         const local = plain(ID, { readingStatusUpdatedAt: 900 })
         await db.manga.put(local)
-        await database.mergeImportedManga([plain(ID, { readingStatus: "dropped", updatedAt: 2000 })], {
+        await library.mergeImportedManga([plain(ID, { readingStatus: "dropped", updatedAt: 2000 })], {
             mergeMatches: true
         })
         const after = (await db.manga.get(ID))!
@@ -1384,7 +1388,7 @@ describe("what an update check announces (applyUpdateCheckResult)", () => {
             lastReadChapterId: `${ID}:chapter:50`
         })
     const check = (latestN: number, prev: LibraryManga, listed = upTo(latestN)) =>
-        database.applyUpdateCheckResult({
+        library.applyUpdateCheckResult({
             mangaId: ID,
             chapters: listed,
             latest: chapter(ID, "demo", latestN),
@@ -1437,7 +1441,7 @@ describe("what an update check announces (applyUpdateCheckResult)", () => {
     })
 
     it("a page-observed list announces its own advance, so the later check loses nothing", async () => {
-        const { recordObservedChapters } = await import("../../observed-chapter-list")
+        const { recordObservedChapters } = await import("../../features/on-page/observed-chapter-list")
         await db.manga.put(caughtUp())
         await db.chapters.bulkPut(upTo(50))
         expect((await recordObservedChapters({ mangaId: ID, chapters: upTo(51) })).advanced).toBe(true)
@@ -1506,7 +1510,7 @@ async function mainApplyUpdateCheckResult(input: {
         if (input.purgeStaleMangahub) {
             await input.purgeStaleMangahub(new Set(input.chapters.map(c => c.id)))
         }
-        if (input.profileListed) await database.foldVisitRows(current, stored, input.chapters)
+        if (input.profileListed) await chapters.foldVisitRows(current, stored, input.chapters)
         const latest = input.latest
         const previousNumber = input.profileListed ? current.latestChapterNumber : input.previousLatestChapterNumber
         const previousId = input.profileListed ? current.latestChapterId : input.previousLatestChapterId
@@ -1571,7 +1575,7 @@ describe("an update check writes and announces exactly what main's did (applyUpd
     type Outcome = { result: unknown; manga: unknown; chapters: unknown }
 
     async function run(
-        apply: typeof database.applyUpdateCheckResult,
+        apply: typeof library.applyUpdateCheckResult,
         stored: Row,
         listed: ChapterRecord[],
         rows: ChapterRecord[],
@@ -1611,7 +1615,7 @@ describe("an update check writes and announces exactly what main's did (applyUpd
                                 for (const snapshot of [stored, storedLatests[1]!]) {
                                     cases++
                                     const ours = await run(
-                                        database.applyUpdateCheckResult,
+                                        library.applyUpdateCheckResult,
                                         stored,
                                         listed,
                                         rows,
@@ -1660,7 +1664,7 @@ describe("an update check against the run's snapshot and earlier writes", () => 
         latest: ChapterRecord,
         profile = false
     ) =>
-        database.applyUpdateCheckResult({
+        library.applyUpdateCheckResult({
             mangaId: ID,
             chapters: listed,
             latest,
@@ -1669,7 +1673,7 @@ describe("an update check against the run's snapshot and earlier writes", () => 
             ...(profile ? { profileListed: true } : {})
         })
     const visit = (visited: ChapterRecord) =>
-        database.saveResolvedChapter({ manga: capturedManga(ID), chapter: visited, sourceLink: sourceLink(ID, "demo") })
+        chapters.saveResolvedChapter({ manga: capturedManga(ID), chapter: visited, sourceLink: sourceLink(ID, "demo") })
 
     // The three below behave the same on main (the update check oracle above runs main's code): each needs latest
     // high-water + latest clock (follow-up PR).
@@ -1678,7 +1682,7 @@ describe("an update check against the run's snapshot and earlier writes", () => 
     it.fails(
         "a chapter a page-observed list already announced is not announced again by a run that started before it",
         async () => {
-            const { recordObservedChapters } = await import("../../observed-chapter-list")
+            const { recordObservedChapters } = await import("../../features/on-page/observed-chapter-list")
             const snapshot = caughtUp()
             await db.manga.put(snapshot)
             await db.chapters.bulkPut(upTo(50))
@@ -1718,7 +1722,7 @@ describe("an update check against the run's snapshot and earlier writes", () => 
     })
 
     it("a profile-listed check reads the latest inside its transaction, so the observed path's announce is not repeated", async () => {
-        const { recordObservedChapters } = await import("../../observed-chapter-list")
+        const { recordObservedChapters } = await import("../../features/on-page/observed-chapter-list")
         const snapshot = caughtUp()
         await db.manga.put(snapshot)
         await db.chapters.bulkPut(upTo(50))
@@ -1767,7 +1771,7 @@ describe("the latest group in a merge follows sync's rule (applyLatestRule)", ()
             2000
         )
         expect(sync.kept).toContain("latestChapterNumber")
-        expect((await database.mergeMangaRecords(ID, [OTHER])).latestChapterNumber).toBe(40)
+        expect((await library.mergeMangaRecords(ID, [OTHER])).latestChapterNumber).toBe(40)
     })
 
     it("a capture since the reset merges the same way whether or not the copy has an older detection time", () => {
@@ -1994,7 +1998,7 @@ describe("a reset stamp stays with the position it lowered", () => {
             siteA("p", { latestChapterNumber: 50, latestChapterId: "a:50" }),
             siteB("o", { latestChapterNumber: 5, latestResetAt: 9_000 })
         ])
-        const merged = await database.mergeMangaRecords("p", ["o"])
+        const merged = await library.mergeMangaRecords("p", ["o"])
         // The account held the primary as it was; another device's update check has since raised it to 51.
         const shadow = toSyncItem(siteA("p", { latestChapterNumber: 50 }))
         const remote = { ...shadow, latestChapterNumber: 51, clientUpdatedAt: 20_000 }
@@ -2009,7 +2013,7 @@ describe("a reset stamp stays with the position it lowered", () => {
             siteA("p", { latestChapterNumber: 50, latestChapterId: "a:50" }),
             siteB("o", { latestChapterNumber: 5, latestResetAt: 9_000 })
         ])
-        const merged = await database.mergeMangaRecords("p", ["o"])
+        const merged = await library.mergeMangaRecords("p", ["o"])
         const accountNow = { ...toSyncItem(siteA("p", { latestChapterNumber: 51 })), clientUpdatedAt: 20_000 }
         const patch = buildPatch(toSyncItem(merged), accountNow, 30_000)
         expect([patch?.latestChapterNumber, patch?.latestResetAt]).toEqual([50, undefined])
