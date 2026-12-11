@@ -163,6 +163,7 @@ export const runtimeRequestSchema = z.discriminatedUnion("type", [
         sourceIds: z.array(z.string().min(1)).max(500).optional()
     }),
     z.object({ type: z.literal("updates:get") }),
+    z.object({ type: z.literal("updates:repair-chapter-numbers") }),
     z.object({ type: z.literal("site-session:list") }),
     z.object({ type: z.literal("site-session:set"), origin: z.url(), enabled: z.boolean() }),
     z.object({ type: z.literal("extension-update:check"), force: z.boolean().optional() }),
