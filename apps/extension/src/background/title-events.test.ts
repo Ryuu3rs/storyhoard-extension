@@ -44,10 +44,12 @@ import {
     dropPlaceholderChapter,
     dropRemovedFromAniList,
     moveToManualSource,
+    recordMetadataLookup,
     setAnilistId,
     setCategories,
     setChapterNumbers,
     setCover,
+    setGenres,
     setManualTracking,
     setNsfw,
     setOnHold,
@@ -269,6 +271,18 @@ const singleTitleCases: TitleCase[] = [
         name: "anilist:sync sees the title taken off the list (dropRemovedFromAniList)",
         seed: () => seedTitle(),
         write: () => dropRemovedFromAniList(TITLE, 99),
+        changes: true
+    },
+    {
+        name: "manga:genres (setGenres)",
+        seed: () => seedTitle(),
+        write: () => setGenres(TITLE, ["Action"]),
+        changes: true
+    },
+    {
+        name: "library:metadata:backfill (recordMetadataLookup)",
+        seed: () => seedTitle(),
+        write: () => recordMetadataLookup(TITLE, { status: "completed" }, 99),
         changes: true
     },
     {

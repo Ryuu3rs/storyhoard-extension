@@ -526,3 +526,20 @@ export async function setAnilistId(mangaId: string, anilistId: number): Promise<
 export async function dropRemovedFromAniList(mangaId: string, at = Date.now()): Promise<void> {
     await writeTitle(mangaId, setStatus("dropped", at))
 }
+
+export async function setGenres(mangaId: string, genres: string[]): Promise<void> {
+    await writeTitle(mangaId, { genres })
+}
+
+export type MetadataFound = {
+    status?: LibraryManga["status"] | undefined
+    genres?: string[] | undefined
+    anilistId?: number | undefined
+    coverUrl?: string | undefined
+}
+
+// The metadata pass looked the title up at `at`: the time is kept whether or not anything was found, so the
+// title waits out the retry window, and only what was found is written.
+export async function recordMetadataLookup(mangaId: string, found: MetadataFound, at: number): Promise<void> {
+    await writeTitle(mangaId, { ...found, metadataUpdatedAt: at })
+}

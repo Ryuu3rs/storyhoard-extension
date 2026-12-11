@@ -3,7 +3,8 @@ import { sourceRegistry } from "@amr/sources"
 import { isNumberedChapter, latestNumberedChapter, SourceChallengeError, SourceRequestError } from "@amr/source-sdk"
 import { normalizeTitle } from "@amr/normalize"
 import { db, type LibraryManga } from "../../core/db/database"
-import { applyUpdateCheckResult, updateManga } from "../../core/repositories/library"
+import { applyUpdateCheckResult } from "../../core/repositories/library"
+import { recordMetadataLookup, setCover, setGenres, type MetadataFound } from "../../core/repositories/titles"
 import {
     chaptersForUpdateCheck,
     clampIdSizedChapterNumbers,
@@ -1264,7 +1265,7 @@ export async function backfillMangaGenres(): Promise<void> {
                 try {
                     const genres = await resolveGenresFor(source)
                     if (genres.length > 0) {
-                        await updateManga(manga.id, { genres } as Partial<LibraryManga>)
+                        await setGenres(manga.id, genres)
                     }
                 } catch {
                     // Skip - source may not support genres or fetch failed transiently
@@ -1278,7 +1279,7 @@ export async function backfillMangaGenres(): Promise<void> {
                 try {
                     const coverUrl = await resolveCoverFor(source)
                     if (isPublicCoverUrl(coverUrl)) {
-                        await updateManga(manga.id, { coverUrl } as Partial<LibraryManga>)
+                        await setCover(manga.id, coverUrl)
                         try {
                             const blob = await fetchCoverBlob(proxiedCoverUrl(coverUrl))
                             if (blob) await cacheCover(manga.id, blob)
@@ -1302,7 +1303,8 @@ export async function backfillMangaGenres(): Promise<void> {
                 fresh &&
                 (fresh.status === "unknown" || fresh.status === "ongoing" || !fresh.genres?.length || !fresh.coverUrl)
             ) {
-                const patch: Partial<LibraryManga> = { metadataUpdatedAt: Date.now() }
+                const lookedUpAt = Date.now()
+                const found: MetadataFound = {}
                 try {
                     const meta = await resolveMetadata({
                         title: fresh.title,
@@ -1335,26 +1337,26 @@ export async function backfillMangaGenres(): Promise<void> {
                                 fresh.status === "unknown"
                                     ? !upgradesToFinished || titleMatchesMeta
                                     : fresh.status === "ongoing" && upgradesToFinished && titleMatchesMeta
-                            if (allowed) patch.status = meta.status
+                            if (allowed) found.status = meta.status
                         }
                         if ((!fresh.genres || fresh.genres.length === 0) && meta.genres?.length) {
-                            patch.genres = meta.genres
+                            found.genres = meta.genres
                         }
                         // Only bind anilistId from a title-consistent match, and never clobber
                         // an id we already have with a fresh fuzzy guess.
                         if (meta.anilistId && titleMatchesMeta && fresh.anilistId === undefined) {
-                            patch.anilistId = meta.anilistId
+                            found.anilistId = meta.anilistId
                         }
-                        if (!fresh.coverUrl && isPublicCoverUrl(meta.coverUrl)) patch.coverUrl = meta.coverUrl
+                        if (!fresh.coverUrl && isPublicCoverUrl(meta.coverUrl)) found.coverUrl = meta.coverUrl
                     }
                 } catch {
                     // Provider unavailable - keep the stamped metadataUpdatedAt so the
                     // title retries after the window instead of every run.
                 }
-                await updateManga(manga.id, patch)
-                if (patch.coverUrl) {
+                await recordMetadataLookup(manga.id, found, lookedUpAt)
+                if (found.coverUrl) {
                     try {
-                        const blob = await fetchCoverBlob(proxiedCoverUrl(patch.coverUrl))
+                        const blob = await fetchCoverBlob(proxiedCoverUrl(found.coverUrl))
                         if (blob) await cacheCover(manga.id, blob)
                     } catch {
                         // Non-fatal - the remote coverUrl still renders via hotlink
@@ -1619,7 +1621,7 @@ export const updatesSourcesHandlers: HandlerMap = {
             ...(manga.mangaUrl ? { mangaUrl: manga.mangaUrl } : {})
         })
         if (genres.length > 0) {
-            void updateManga(request.mangaId, { genres } as Partial<LibraryManga>)
+            void setGenres(request.mangaId, genres)
         }
         return genres
     }

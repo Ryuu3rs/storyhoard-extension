@@ -385,6 +385,22 @@ const INTENT_CASES: IntentCase[] = [
         name: "dropRemovedFromAniList",
         write: id => intents.dropRemovedFromAniList(id),
         changes: ["readingStatus", "readingStatusUpdatedAt"]
+    },
+    { name: "setGenres", write: id => intents.setGenres(id, ["Drama"]), changes: ["genres"] },
+    {
+        name: "recordMetadataLookup",
+        write: id =>
+            intents.recordMetadataLookup(
+                id,
+                {
+                    status: "completed",
+                    genres: ["Drama"],
+                    anilistId: 222,
+                    coverUrl: "https://covers.example.invalid/m.jpg"
+                },
+                5000
+            ),
+        changes: ["status", "genres", "anilistId", "coverUrl", "metadataUpdatedAt"]
     }
 ]
 

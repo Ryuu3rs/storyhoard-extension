@@ -847,3 +847,27 @@ describe("what AniList gives a title", () => {
         expect(await row()).toEqual(title("t", { readingStatus: "dropped", readingStatusUpdatedAt: 5000 }))
     })
 })
+
+describe("what the metadata pass gives a title", () => {
+    const row = async () => (await db.manga.get("t"))!
+
+    it("setGenres stores the genres alone", async () => {
+        await db.manga.put(title("t"))
+        await intents.setGenres("t", ["Action", "Drama"])
+        expect(await row()).toEqual(title("t", { genres: ["Action", "Drama"] }))
+    })
+
+    it("recordMetadataLookup stamps the lookup and writes only what was found", async () => {
+        await db.manga.put(title("t", { status: "unknown", anilistId: 7 }))
+        await intents.recordMetadataLookup("t", { status: "completed", genres: ["Drama"] }, 4000)
+        expect(await row()).toEqual(
+            title("t", { status: "completed", genres: ["Drama"], anilistId: 7, metadataUpdatedAt: 4000 })
+        )
+    })
+
+    it("a lookup that found nothing still stamps its time", async () => {
+        await db.manga.put(title("t"))
+        await intents.recordMetadataLookup("t", {}, 4000)
+        expect(await row()).toEqual(title("t", { metadataUpdatedAt: 4000 }))
+    })
+})
