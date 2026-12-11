@@ -77,7 +77,7 @@ import { assertSenderMayRequest, fromExtensionOrigin } from "../src/background/s
 import { closeLeftoverInternalTabs } from "../src/features/sources/tab-fetch"
 import { lockStorageToExtension } from "../src/background/storage-access"
 import { protectedStoreReady } from "../src/core/protected-store"
-import { installWorkerPerf, markGateOpen, perfMark, recordHandler } from "../src/perf/harness"
+import { installWorkerPerf, markGateOpen, perfMark, recordHandler } from "../src/dev/perf/harness"
 
 export default defineBackground(() => {
     if (import.meta.env.PERF_HARNESS) installWorkerPerf(db, browser)

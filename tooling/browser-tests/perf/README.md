@@ -90,7 +90,7 @@ The console prints the summary table.
 
 ### The fixture
 
-`apps/extension/src/perf/fixture.ts` is deterministic: the same seed always gives the same rows.
+`apps/extension/src/dev/perf/fixture.ts` is deterministic: the same seed always gives the same rows.
 At 1000 titles it holds:
 
 - 1000 titles, about 50k chapters
@@ -105,7 +105,7 @@ run reaches a real service.
 
 ### The instrumentation
 
-`apps/extension/src/perf/harness.ts` compiles in only with `wxt build --mode perf` (`import.meta.env.PERF_HARNESS`).
+`apps/extension/src/dev/perf/harness.ts` compiles in only with `wxt build --mode perf` (`import.meta.env.PERF_HARNESS`).
 It adds:
 
 - the marks
@@ -135,7 +135,7 @@ Two guards keep it out of store builds:
 
 ## CPU micro-benches
 
-`npm run bench` (`vitest bench` in `apps/extension/src/bench/`) times pure functions on deterministic data.
+`npm run bench` (`vitest bench` in `apps/extension/src/dev/perf/bench/`) times pure functions on deterministic data.
 It runs on demand only, not in `check` or `npm test`. The benches cover:
 
 - **Status chip counts.** `countStatuses` from `features/library/status-filter.ts` at 100 and 1000 titles,

@@ -41,7 +41,7 @@ export function perfOptions({ benches, extensionDir, extra = {} }) {
     }
 }
 
-// The fixture's ids, as apps/extension/src/perf/fixture.ts writes them.
+// The fixture's ids, as apps/extension/src/dev/perf/fixture.ts writes them.
 export const mangaId = index => `${HOSTS[index % HOSTS.length]}:perf-series-${String(index + 1).padStart(4, "0")}`
 
 export const sleep = ms => new Promise(resolve => setTimeout(resolve, ms))

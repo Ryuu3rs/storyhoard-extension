@@ -4,6 +4,6 @@
 declare const __BUILD_ID__: string
 
 interface ImportMetaEnv {
-    // True only in `wxt build --mode perf`, the perf harness build. See src/perf/harness.ts.
+    // True only in `wxt build --mode perf`, the perf harness build. See src/dev/perf/harness.ts.
     readonly PERF_HARNESS: boolean
 }

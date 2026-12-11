@@ -284,7 +284,7 @@ export default defineConfig({
             "src/lab/**",
             "entrypoints/reader/**",
             "entrypoints/perf/**",
-            "src/perf/fixture.ts",
+            "src/dev/perf/fixture.ts",
             "public/sample-covers/**",
             "public/rules/*-adult.json",
             "fixtures/**",
@@ -304,7 +304,7 @@ export default defineConfig({
             define: {
                 __BUILD_ID__: JSON.stringify(BUILD_ID),
                 ...(env.mode === "perf" ? { "process.env.NODE_ENV": JSON.stringify("production") } : {}),
-                // Perf harness instrumentation (src/perf/harness.ts) compiles in only with `--mode perf`.
+                // Perf harness instrumentation (src/dev/perf/harness.ts) compiles in only with `--mode perf`.
                 "import.meta.env.PERF_HARNESS": JSON.stringify(env.mode === "perf")
             },
             build: {

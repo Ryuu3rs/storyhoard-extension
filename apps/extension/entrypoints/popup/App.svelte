@@ -1,6 +1,6 @@
 <script lang="ts">
     import { onMount, tick } from "svelte"
-    import { markWhenQuiet } from "../../src/perf/harness"
+    import { markWhenQuiet } from "../../src/dev/perf/harness"
     import { sendRuntimeMessage } from "../../src/runtime"
     import { UPDATE_MODE_LABEL, type UpdateMode } from "../../src/features/sources/update-mode"
     import { allSitesPermission } from "../../src/features/sources/permissions"

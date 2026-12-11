@@ -1,7 +1,7 @@
 import { bench, describe } from "vitest"
-import { effectiveReadingStatus } from "../features/library/reading-status"
-import { countStatuses, rowStatusFacts, statusFacts } from "../features/library/status-filter"
-import { BENCH_NOW, benchLibrary } from "./library-data"
+import { effectiveReadingStatus } from "../../../features/library/reading-status"
+import { countStatuses, rowStatusFacts, statusFacts } from "../../../features/library/status-filter"
+import { BENCH_NOW, benchLibrary } from "../library-data"
 
 // The Library status chip counts as LibrarySection.svelte computes them: countStatuses over each row's facts.
 // "first pass" reads every title's facts afresh; "cached rows" is a recount after the facts are kept per row.

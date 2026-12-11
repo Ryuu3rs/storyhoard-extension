@@ -4,7 +4,7 @@ import { primeSidebarCollapsed } from "../../src/ui/sidebar-pref"
 import { primeStartSection } from "../../src/ui/start-page"
 import { loadDiscoverSection } from "./discover-section"
 import { loadLibrarySection } from "./library-section"
-import { installPagePerf } from "../../src/perf/harness"
+import { installPagePerf } from "../../src/dev/perf/harness"
 import "./style.css"
 
 if (import.meta.env.PERF_HARNESS) installPagePerf()

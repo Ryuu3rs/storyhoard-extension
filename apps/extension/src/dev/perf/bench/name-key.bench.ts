@@ -1,7 +1,7 @@
 import { bench, describe } from "vitest"
-import type { CatalogTitle } from "../features/discover/catalog-search"
-import { indexLibrary, matchNames, ownedEntry } from "../features/discover/search-view"
-import { benchLibrary, seededRandom } from "./library-data"
+import type { CatalogTitle } from "../../../features/discover/catalog-search"
+import { indexLibrary, matchNames, ownedEntry } from "../../../features/discover/search-view"
+import { benchLibrary, seededRandom } from "../library-data"
 
 // The exported search-view paths that key every name through nameKey (core/name-key.ts), which keeps the keys
 // it has worked out. Each sample after the first reads them from that store.

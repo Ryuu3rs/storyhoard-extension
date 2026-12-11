@@ -1,6 +1,6 @@
 import { bench, describe } from "vitest"
-import { dirtyFields, mergePulled, type SyncValues } from "../features/account-sync/sync-merge"
-import { benchLibrary, seededRandom } from "./library-data"
+import { dirtyFields, mergePulled, type SyncValues } from "../../../features/account-sync/sync-merge"
+import { benchLibrary, seededRandom } from "../library-data"
 
 // The account sync's per-row diff and pull merge over a whole library (sync-merge.ts). `same()` compares by
 // JSON.stringify, which audit item #50 targets.

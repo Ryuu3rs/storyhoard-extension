@@ -7,8 +7,8 @@ import {
     type HistoryEvent,
     type LibraryManga,
     type VersionRecord
-} from "../core/db/database"
-import { updateSettings } from "../settings"
+} from "../../core/db/database"
+import { updateSettings } from "../../settings"
 
 // A deterministic library at reference scale for the perf harness, written through the real Dexie schema.
 // At 1000 titles: about 50k chapters, 15.5k progress rows, 31k history events, 1000 versions and 1000

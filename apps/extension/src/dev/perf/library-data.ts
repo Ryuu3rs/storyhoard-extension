@@ -1,4 +1,4 @@
-import type { LibraryManga } from "../core/db/database"
+import type { LibraryManga } from "../../core/db/database"
 
 // A deterministic library for the CPU micro-benches: titles, alt names, read progress and statuses spread
 // the way a real library spreads them. Hosts are fake (example.invalid).
