@@ -336,11 +336,16 @@ type Device = {
     shadows: SyncShadow[]
     profile: unknown
     storage: Record<string, unknown>
+    test: number
 }
+
+let currentTest = 0
+const acting = new Set<Promise<unknown>>()
 
 function newDevice(name: string): Device {
     return {
         name,
+        test: currentTest,
         manga: [],
         shadows: [],
         profile: { token: TOKEN, userId: "u1", invalid: false, lastPushAt: 0, lastSyncAt: 0, autoSync: true },
@@ -369,11 +374,20 @@ async function save(device: Device) {
 }
 
 async function on<T>(device: Device, act: () => Promise<T>): Promise<T> {
-    await load(device)
+    if (device.test !== currentTest) throw new Error(`${device.name} belongs to a test that already ended`)
+    const step = (async () => {
+        await load(device)
+        try {
+            return await act()
+        } finally {
+            await save(device)
+        }
+    })()
+    acting.add(step)
     try {
-        return await act()
+        return await step
     } finally {
-        await save(device)
+        acting.delete(step)
     }
 }
 
@@ -485,6 +499,10 @@ const cases = <T extends string>(timings: readonly T[]) =>
 beforeEach(async () => {
     vi.useFakeTimers({ toFake: ["Date"] })
     vi.setSystemTime(1_800_000_000_000)
+    // fake-indexeddb keeps every transaction a database has run and scans them all for each new one, so a
+    // database shared across the file made every test slower than the last.
+    await db.delete()
+    await db.open()
     await _resetProtectedStoreForTests()
     fakeBrowser.reset()
     fetchMock.mockReset()
@@ -492,7 +510,12 @@ beforeEach(async () => {
     serve()
 })
 
-afterEach(() => {
+// A test that timed out keeps running. Its devices stop acting here, and what it was doing finishes before the
+// next test loads its own devices into the database.
+afterEach(async () => {
+    const running = [...acting]
+    currentTest++
+    await Promise.allSettled(running)
     vi.useRealTimers()
 })
 
@@ -943,4 +966,23 @@ describe("two devices, shuffled orders", () => {
             }
         }
     )
+})
+
+describe("the two-device harness", () => {
+    // A test that times out leaves its sync running. Under CI load one did, and every test after it found the
+    // account sync still busy and pulled nothing.
+    it.fails(
+        "times out while a push is on the network",
+        async () => {
+            const a = newDevice("A")
+            a.manga = [title("o")]
+            account.duringNextPush = () => new Promise(resolve => setTimeout(resolve, 300))
+            await sync(a)
+        },
+        50
+    )
+
+    it("starts the next test once the timed-out sync has finished", async () => {
+        await startWith(title("t"), title("x"))
+    })
 })
