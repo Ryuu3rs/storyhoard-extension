@@ -1,6 +1,8 @@
 import { defineConfig } from "vitest/config"
+import { svelteModules } from "./apps/extension/vitest.config"
 
 export default defineConfig({
+    plugins: [svelteModules()],
     test: {
         include: ["packages/*/src/**/*.test.ts", "apps/extension/src/**/*.test.ts"],
         exclude: ["**/node_modules/**", "**/archive/**", "**/tooling/**"],

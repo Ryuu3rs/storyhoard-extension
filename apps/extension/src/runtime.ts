@@ -1,12 +1,14 @@
 import { z } from "zod"
 import { validateUsername } from "@amr/normalize"
-import { isUpdateIntervalMinutes } from "./update-schedule"
-import { WORK_ID } from "./work-identity"
+import { isUpdateIntervalMinutes } from "./features/updates/update-schedule"
+import { WORK_ID } from "./core/work-identity"
 
 // One schema builder per request type. A worker wakes for every alarm and navigation, and building all
 // of them up front was work most wakes never use; each is built the first time its type arrives.
 const requestSchemas = {
     "library:list": () => z.object({ type: z.literal("library:list") }),
+    "library:rows": () => z.object({ type: z.literal("library:rows"), ids: z.array(z.string().min(1)).max(5000) }),
+    "library:overview": () => z.object({ type: z.literal("library:overview") }),
     "library:get": () => z.object({ type: z.literal("library:get"), mangaId: z.string().min(1) }),
     "library:remove": () => z.object({ type: z.literal("library:remove"), mangaId: z.string().min(1) }),
     "library:clear": () => z.object({ type: z.literal("library:clear") }),
@@ -186,6 +188,7 @@ const requestSchemas = {
             sourceIds: z.array(z.string().min(1)).max(500).optional()
         }),
     "updates:get": () => z.object({ type: z.literal("updates:get") }),
+    "updates:repair-chapter-numbers": () => z.object({ type: z.literal("updates:repair-chapter-numbers") }),
     "site-session:list": () => z.object({ type: z.literal("site-session:list") }),
     "site-session:set": () => z.object({ type: z.literal("site-session:set"), origin: z.url(), enabled: z.boolean() }),
     "extension-update:check": () =>
