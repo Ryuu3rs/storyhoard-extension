@@ -4,9 +4,8 @@ import { db, type LibraryManga } from "../../core/db/database"
 import { addImportedManga, mergeImportedManga, type ImportGroup } from "../../core/repositories/library"
 import { createBackup } from "../../core/repositories/backups"
 import { getImportFormat, type ImportedManga } from "./"
-import { buildAdoptRequest, entryNeedsSource } from "../titles/find-source"
+import { buildAdoptRequest, entryNeedsSource, resolveSource } from "../titles"
 import { sanitizePageText } from "../../core/page-text"
-import { resolveSource } from "../titles/source-resolver"
 import { switchSource } from "../library/handlers"
 
 // Upper bound on how many sourceless rows one auto-resolve pass will touch, so a huge

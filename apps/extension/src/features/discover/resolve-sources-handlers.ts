@@ -6,7 +6,7 @@ import { chaptersForLanguage, listChaptersBySource } from "../sources/sources"
 import { fetchOfficialOffer, searchCatalog } from "./catalog-search"
 import { createWeebDiscoverSource } from "./weeb-discover"
 import { aniListQuery, findOtherNames } from "../metadata/anilist"
-import { resolveSource, type ResolveSourceInput } from "../titles/source-resolver"
+import { resolveSource, type ResolveSourceInput } from "../titles"
 import type { HandlerMap } from "../../background/handler-types"
 
 const DISCOVER_CACHE_KEY = "weebDiscoverCache"

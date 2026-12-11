@@ -12,8 +12,14 @@ import { diag } from "../../core/log"
 import { OPAQUE_ID_MIN, parseChapterLabel } from "@amr/source-sdk"
 import { workKeyOf } from "../../core/work-identity"
 import { getRankedSourceOrder, labelForSource } from "../sources/source-prefs"
-import { rankWorkVersions, shouldShowBetterHint, withDerivedCanonical, type VersionCtx } from "../titles/work-ranking"
-import { recordMirrorVersions, versionIdFor } from "../titles/work-versions"
+import {
+    rankWorkVersions,
+    recordMirrorVersions,
+    shouldShowBetterHint,
+    versionIdFor,
+    withDerivedCanonical,
+    type VersionCtx
+} from "../titles"
 import { looksLikeReaderPage } from "@amr/source-engine"
 import {
     captureTabSignals,

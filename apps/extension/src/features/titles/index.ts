@@ -1,0 +1,5 @@
+export { buildAdoptRequest, entryNeedsSource, hasNoSite, isCatalogAdd } from "./find-source"
+export { matchReadChapterByUrl } from "./reconcile-match"
+export { resolveSource, type ResolveSourceInput } from "./source-resolver"
+export { rankWorkVersions, shouldShowBetterHint, withDerivedCanonical, type VersionCtx } from "./work-ranking"
+export { ensureOwnSourceVersions, recordMirrorVersions, versionIdFor } from "./work-versions"

@@ -1,7 +1,7 @@
 import { ViewSummary, invalidateAllViews } from "../../core/views/keyed-view"
 import { titleRows } from "../../core/views/title-rows"
 import { db, type LibraryManga } from "../../core/db/database"
-import { isCatalogAdd } from "../titles/find-source"
+import { isCatalogAdd } from "../titles"
 import { hasNewerChapters, neverRead } from "./reading-status"
 
 // The library as one full read, newest change first. A page asks for it when it opens or after a change that
