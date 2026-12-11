@@ -118,6 +118,7 @@
     } from "../../src/library-controls"
     import { countStatuses, statusFacts, statusMatches } from "../../src/status-filter"
     import { subscribeLiveWhenVisible } from "../../src/live"
+    import { subscribeChanges } from "../../src/core/events/pages"
     import { isValidUrl, openExternal } from "../../src/open-external"
     import ActivityHeatmap from "./ActivityHeatmap.svelte"
     import ImportReconcile from "./ImportReconcile.svelte"
@@ -1437,7 +1438,7 @@
     }
     onMount(() => {
         void loadSiteSessions()
-        return subscribeLiveWhenVisible(["siteSessions"], () => void loadSiteSessions())
+        return subscribeChanges(["siteSessions"], () => void loadSiteSessions())
     })
 
     // H34 link-handoff confirm. After the welcome flow hands a code over, the background stages the
