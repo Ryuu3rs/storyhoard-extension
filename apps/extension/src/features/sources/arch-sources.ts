@@ -42,7 +42,7 @@ import {
 } from "./sources"
 import { scheduleChapterListRefresh } from "../updates/chapter-cache"
 import { fetchChapterHtmlViaTab } from "./tab-fetch"
-import { diag } from "../../diag-log"
+import { diag } from "../../core/log"
 import { forgetProfileHealth, isDegradedHealth, readProfileHealth, type ProfileHealth } from "./profile-health"
 
 // The adapters this module registered from a profile (as opposed to bundled ones), by source id.

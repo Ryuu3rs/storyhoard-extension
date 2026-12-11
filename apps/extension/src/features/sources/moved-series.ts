@@ -3,7 +3,7 @@ import type { SourceLinkRecord } from "@amr/contracts"
 import { removeEverywhere } from "../account-sync/account"
 import { db, type LibraryManga } from "../../core/db/database"
 import { moveMangaToNewAddress } from "../../core/repositories/library"
-import { diag } from "../../diag-log"
+import { diag } from "../../core/log"
 import { findMovedSeriesFor, listMangaChapters } from "./sources"
 
 const CHAPTERS_TO_ASK = 3

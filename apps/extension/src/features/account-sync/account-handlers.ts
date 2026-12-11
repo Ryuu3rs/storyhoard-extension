@@ -49,7 +49,7 @@ import {
 import { accountAlarmName, configureAccountAlarm } from "../../background/alarms"
 import { userSourcesReady } from "../../background/user-sources-ready"
 import { isDetectedSourceId } from "../sources/detected-site"
-import { diag } from "../../diag-log"
+import { diag } from "../../core/log"
 import { fromExtensionPage, type HandlerMap } from "../../background/handler-types"
 import { communityAllowed, getCommunityProfile } from "../community/community"
 import { followedSourceForDetected, identifyUnder } from "../sources/sources"

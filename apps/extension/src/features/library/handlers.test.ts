@@ -48,7 +48,7 @@ vi.mock("../discover/catalog-search", async importOriginal => ({
     findWeebCover: vi.fn()
 }))
 
-vi.mock("../../diag-log", () => ({
+vi.mock("../../core/log", () => ({
     diag: { info: vi.fn(), warn: vi.fn(), error: vi.fn() }
 }))
 

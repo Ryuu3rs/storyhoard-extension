@@ -10,7 +10,7 @@ import { lacksSiteAccess, isProfileSource, isTabListSource, isTrackingOnlySource
 import { db, type LibraryManga } from "../../core/db/database"
 import { listAllVersions } from "../../core/repositories/versions"
 import { isDetectedSourceId } from "../sources/detected-site"
-import { diag } from "../../diag-log"
+import { diag } from "../../core/log"
 import { hasNoSite } from "./find-source"
 import { isStillSample } from "../../core/sample-rows"
 import { seriesNameFromTitle } from "../on-page/series-name"

@@ -20,7 +20,7 @@ vi.mock("../sources/sources", async () => {
     const actual = await vi.importActual<typeof import("../sources/sources")>("../sources/sources")
     return { ...actual, ...sourcesMock }
 })
-vi.mock("../../diag-log", () => ({ diag: { info: vi.fn(), warn: vi.fn(), error: vi.fn() } }))
+vi.mock("../../core/log", () => ({ diag: { info: vi.fn(), warn: vi.fn(), error: vi.fn() } }))
 vi.mock("../updates/chapter-cache", () => ({ scheduleChapterListRefresh: vi.fn() }))
 vi.mock("../../settings", () => ({ getSettings: vi.fn().mockResolvedValue({ language: "en" }) }))
 
