@@ -259,6 +259,38 @@ describe("app section loading", () => {
         expect(findSource).toMatch(/function startFromAsk\(\) \{[\s\S]*?scrollIntoView[\s\S]*?void findSource\(\)/)
     })
 
+    it("offers Find a site on a Discover title that is in the library with no site, above the drawer", () => {
+        expect(discoverSection).toMatch(
+            /function findSiteFor\(entry: LibraryManga\) \{\s*clearSearch\(\)\s*nav\.findSite\(entry\.id\)/
+        )
+        expect(discoverSection).toMatch(/onclick=\{\(\) => findSiteFor\(ownedNoSite\)\}>Find a site</)
+    })
+
+    it("puts Search the web, then Search your sites, straight under Where to read, above every other option", () => {
+        const at = (text: string) => {
+            const index = discoverSection.indexOf(text)
+            expect(index).toBeGreaterThan(-1)
+            return index
+        }
+        const heading = at('<h3 class="where-heading">Where to read</h3>')
+        const web = at("{@render webSearchRow(title)}")
+        const sites = at(">Search your sites ↗</button>")
+        const noSite = at("This title has no site of yours yet.")
+        const official = at('<div class="where-row where-official">')
+        expect([heading, web, sites, noSite, official]).toEqual(
+            [heading, web, sites, noSite, official].sort((a, b) => a - b)
+        )
+        expect(discoverSection.match(/\{@render webSearchRow\(title\)\}/g)).toHaveLength(1)
+    })
+
+    it("searches only the sites in the user's own library with Search your sites", () => {
+        expect(discoverSection).toMatch(
+            /ownSiteHosts\(\s*library\s*\.filter\(entry => !hasNoSite\(entry\) && !isStillSample\(entry\)\)/
+        )
+        expect(discoverSection).toMatch(/siteSearchText\(selectedTitle\.title, ownSites\)/)
+        expect(discoverSection).toMatch(/\{#if webSearchShown && ownSiteSearch\}/)
+    })
+
     it("still stops a running find on page close after the Sources section is left", () => {
         expect(sourcesSection).toMatch(
             /<script module lang="ts">[\s\S]*window\.addEventListener\("pagehide", \(\) => \{\s*if \(findPanel\?\.phase === "looking"\) cancelFindOn\(findPanel\.sourceId\)[\s\S]*<\/script>\s*<script lang="ts">/
