@@ -128,6 +128,7 @@ describe("the per-site session setting", () => {
     })
 
     it("tells open pages each time the choices change, since they live outside storage.local", async () => {
+        changeBus.flush()
         const batches: ChangeBatch[] = []
         const stop = changeBus.subscribe(batch => batches.push(batch))
         await recordChallengedSites([SITE])
@@ -141,6 +142,7 @@ describe("the per-site session setting", () => {
     })
 
     it("reports nothing for a turn-on the store refused", async () => {
+        changeBus.flush()
         const batches: ChangeBatch[] = []
         const stop = changeBus.subscribe(batch => batches.push(batch))
         expect(await setSiteSession(ORIGIN, true)).toBe(false)
