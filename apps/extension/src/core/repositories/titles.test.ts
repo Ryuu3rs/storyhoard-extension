@@ -875,6 +875,13 @@ describe("what AniList gives a title", () => {
         await intents.dropRemovedFromAniList("t", 5000)
         expect(await row()).toEqual(title("t", { readingStatus: "dropped", readingStatusUpdatedAt: 5000 }))
     })
+
+    it("dropRemovedFromAniList leaves a status set after its time as it is", async () => {
+        const stored = title("t", { readingStatus: "paused", readingStatusUpdatedAt: 5010 })
+        await db.manga.put(stored)
+        await intents.dropRemovedFromAniList("t", 5000)
+        expect(await row()).toEqual(stored)
+    })
 })
 
 describe("what the metadata pass gives a title", () => {

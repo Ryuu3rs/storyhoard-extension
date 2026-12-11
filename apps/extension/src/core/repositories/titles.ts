@@ -542,10 +542,16 @@ export async function setAnilistId(mangaId: string, anilistId: number): Promise<
     await writeTitle(mangaId, { anilistId })
 }
 
-// The reader took the title off their AniList list: it becomes dropped, with the status's own stamp. The row
-// clock stays as it was.
+// The reader took the title off their AniList list, as the pass saw at `at`: it becomes dropped, with the status's
+// own stamp, unless the status was set after `at`. The row clock stays as it was.
 export async function dropRemovedFromAniList(mangaId: string, at = Date.now()): Promise<void> {
-    await writeTitle(mangaId, setStatus("dropped", at))
+    await trackTitles([mangaId], () =>
+        db.transaction("rw", db.manga, async () => {
+            const current = await db.manga.get(mangaId)
+            if (!current || statusSetAfter(current, at)) return
+            await db.manga.update(mangaId, setStatus("dropped", at))
+        })
+    )
 }
 
 // AniList says the reader completed a finished series of `total` chapters, as its pass saw at `at`. The title

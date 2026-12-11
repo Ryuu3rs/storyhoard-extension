@@ -264,7 +264,7 @@ export async function runAniListSync(): Promise<AniListSyncResult> {
                 !neverRead(manga) &&
                 manga.readingStatus !== "dropped"
             ) {
-                await dropRemovedFromAniList(manga.id)
+                await dropRemovedFromAniList(manga.id, passStartedAt)
                 continue
             }
 

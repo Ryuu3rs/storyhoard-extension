@@ -820,6 +820,36 @@ describe("runAniListSync reconcile (removed on AniList)", () => {
         expect(after?.readingStatusUpdatedAt).toBeGreaterThanOrEqual(before)
     })
 
+    it("keeps a status set during the progress pass on a title removed on AniList", async () => {
+        const { runAniListSync } = await import("./handlers")
+        const { setReadingStatus } = await import("../../core/repositories/titles")
+        getAniListConfigMock.mockResolvedValue({ token: "t", autoSync: false, syncMembership: true })
+        vi.useFakeTimers({ toFake: ["Date"] })
+        vi.setSystemTime(1_700_000_000_000)
+        try {
+            // "a-kept" is pushed first; while its progress goes out the reader pauses "b-gone".
+            await db.manga.bulkPut([
+                makeManga({ id: "a-kept", anilistId: 501, lastReadChapterNumber: 3 }),
+                makeManga({ id: "b-gone", anilistId: 500, lastReadChapterNumber: 12 })
+            ])
+            getKnownMembershipMock.mockResolvedValue([500, 501])
+            getViewerMangaListMock.mockResolvedValue([{ anilistId: 501 }])
+            getViewerProgressMock.mockImplementation(async () => {
+                vi.setSystemTime(Date.now() + 1000)
+                await setReadingStatus("b-gone", "paused")
+                vi.setSystemTime(Date.now() + 1000)
+                return 3
+            })
+            await runAniListSync()
+        } finally {
+            vi.useRealTimers()
+        }
+        expect(await db.manga.get("b-gone")).toMatchObject({
+            readingStatus: "paused",
+            readingStatusUpdatedAt: 1_700_000_001_000
+        })
+    })
+
     it("first sync (empty known membership) drops nothing even when a read title is absent remotely", async () => {
         const { runAniListSync } = await import("./handlers")
         getAniListConfigMock.mockResolvedValue({ token: "t", autoSync: false, syncMembership: true })
