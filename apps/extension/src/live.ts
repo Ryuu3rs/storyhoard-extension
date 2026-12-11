@@ -43,6 +43,8 @@ let seq = 0
 let lastWriteAt = -Infinity
 let pendingScopes: Set<LiveScope> | null = null
 let pendingMangaIds: Set<string> | null = null
+// One queued publish that named no titles makes the whole pending write broad.
+let pendingBroad = false
 let pendingTimer: ReturnType<typeof setTimeout> | undefined
 
 function hasSessionStorage(): boolean {
@@ -85,6 +87,7 @@ export function publishLive(scopes: LiveScope[], mangaIds?: string[]): void {
     if (!pendingScopes) pendingScopes = new Set()
     if (!pendingMangaIds) pendingMangaIds = new Set()
     for (const scope of scopes) pendingScopes.add(scope)
+    if (!mangaIds || mangaIds.length === 0) pendingBroad = true
     for (const mangaId of mangaIds ?? []) pendingMangaIds.add(mangaId)
 
     if (pendingTimer === undefined) {
@@ -92,9 +95,11 @@ export function publishLive(scopes: LiveScope[], mangaIds?: string[]): void {
         const delay = Math.max(0, COALESCE_WINDOW_MS - elapsed)
         pendingTimer = setTimeout(() => {
             const scopesToWrite = pendingScopes ? [...pendingScopes] : []
-            const mangaIdsToWrite = pendingMangaIds && pendingMangaIds.size > 0 ? [...pendingMangaIds] : undefined
+            const mangaIdsToWrite =
+                !pendingBroad && pendingMangaIds && pendingMangaIds.size > 0 ? [...pendingMangaIds] : undefined
             pendingScopes = null
             pendingMangaIds = null
+            pendingBroad = false
             pendingTimer = undefined
             lastWriteAt = Date.now()
             void writeLiveEvent(scopesToWrite, mangaIdsToWrite)

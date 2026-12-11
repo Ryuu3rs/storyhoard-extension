@@ -75,6 +75,18 @@ describe("publishLive", () => {
         expect(new Set(trailing.mangaIds)).toEqual(new Set(["m1", "m2"]))
     })
 
+    it("keeps a coalesced write broad when any publish in the burst named no titles", async () => {
+        const { publishLive } = await import("./live")
+        publishLive(["library"])
+        publishLive(["chapters"])
+        publishLive(["chapters"], ["m2"])
+        await vi.advanceTimersByTimeAsync(50)
+
+        const trailing = sessionSet.mock.calls[1]?.[0]?.liveEvent
+        expect(new Set(trailing.scopes)).toEqual(new Set(["chapters"]))
+        expect(trailing.mangaIds).toBeUndefined()
+    })
+
     it("does not schedule a second trailing write for a burst already pending", async () => {
         const { publishLive } = await import("./live")
         publishLive(["library"])

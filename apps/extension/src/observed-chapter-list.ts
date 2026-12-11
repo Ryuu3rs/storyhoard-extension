@@ -17,6 +17,7 @@ import {
     type SourcePageMatch
 } from "@amr/source-sdk"
 import { MAX_GAP, db, dropRenumberedRows, foldVisitRows, isVisitRow } from "./database"
+import { trackTitleWrites } from "./core/repositories/title-changes"
 import { publishLive } from "./live"
 import { notifyNewChapters } from "./notifications"
 import { sanitizePageText } from "./page-text"
@@ -200,13 +201,15 @@ export async function recordObservedChapters(input: {
         const latest = latestNumberedChapter(chapters)
         const advanced = latest !== undefined && latest.sortKey > (manga.latestChapterNumber ?? -1)
         if (advanced) {
-            await db.manga.update(input.mangaId, {
-                latestChapterId: latest.id,
-                latestChapterNumber: latest.sortKey,
-                latestChapterAt: Date.now(),
-                sourceUrl: latest.url,
-                updatedAt: Date.now()
-            })
+            await trackTitleWrites(db.manga, [input.mangaId], () =>
+                db.manga.update(input.mangaId, {
+                    latestChapterId: latest.id,
+                    latestChapterNumber: latest.sortKey,
+                    latestChapterAt: Date.now(),
+                    sourceUrl: latest.url,
+                    updatedAt: Date.now()
+                })
+            )
             if (manga.latestChapterNumber !== undefined) announce = manga.title
         }
         result = { recorded: chapters.filter(chapter => !existing.has(chapter.id)).length, advanced }

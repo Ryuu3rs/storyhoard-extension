@@ -26,6 +26,7 @@ import { publishLive } from "../live"
 import type { HandlerMap } from "../background/handler-types"
 import { SyncDataPermissionError, syncDataAllowed } from "../sync-data-permission"
 import { setStatus } from "../core/repositories/titles"
+import { trackTitleWrites } from "../core/repositories/title-changes"
 
 let anilistSyncRunning = false
 let anilistSyncAborted = false
@@ -357,26 +358,30 @@ export async function runAniListSync(): Promise<AniListSyncResult> {
                                     nextLatest,
                                     Math.max(manga.lastReadChapterNumber ?? 0, total)
                                 )
-                                await db.table("manga").update(manga.id, {
-                                    status: "completed",
-                                    latestChapterNumber: nextLatest,
-                                    latestChapterAt: nowMs,
-                                    lastReadChapterNumber: nextLastRead,
-                                    readingStatus: undefined,
-                                    readingStatusUpdatedAt: nowMs,
-                                    updatedAt: nowMs
-                                })
+                                await trackTitleWrites(db.manga, [manga.id], () =>
+                                    db.table("manga").update(manga.id, {
+                                        status: "completed",
+                                        latestChapterNumber: nextLatest,
+                                        latestChapterAt: nowMs,
+                                        lastReadChapterNumber: nextLastRead,
+                                        readingStatus: undefined,
+                                        readingStatusUpdatedAt: nowMs,
+                                        updatedAt: nowMs
+                                    })
+                                )
                                 statusPulled++
                             }
                         } else {
                             // A cleared override (null) needs the untyped update path -
                             // exactOptionalPropertyTypes rejects readingStatus: undefined in a
                             // typed Partial<LibraryManga>.
-                            await db.table("manga").update(manga.id, {
-                                readingStatus: local.readingStatus ?? undefined,
-                                readingStatusUpdatedAt: nowMs,
-                                updatedAt: nowMs
-                            })
+                            await trackTitleWrites(db.manga, [manga.id], () =>
+                                db.table("manga").update(manga.id, {
+                                    readingStatus: local.readingStatus ?? undefined,
+                                    readingStatusUpdatedAt: nowMs,
+                                    updatedAt: nowMs
+                                })
+                            )
                             statusPulled++
                         }
                     }
