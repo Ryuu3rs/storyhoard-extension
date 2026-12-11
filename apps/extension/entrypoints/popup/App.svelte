@@ -10,7 +10,7 @@
         type FollowAllIntent
     } from "../../src/features/on-page/follow-all-offer"
     import { SITE_GRANT_INTENT_KEY, type SiteGrantIntent } from "../../src/features/sources/site-grant-intent"
-    import { getCachedCovers } from "../../src/core/repositories/covers"
+    import { savedCoversFor } from "../../src/core/views/covers"
     import type { LibraryManga, LibraryOverview } from "../../src/ui/row-types"
     import { hasNewerChapters } from "../../src/features/library/reading-status"
     import { rowSubtitle } from "../../src/features/library/popup-row"
@@ -305,7 +305,7 @@
 
     async function loadCovers(list: LibraryManga[]): Promise<void> {
         try {
-            const covers = await getCachedCovers(list.filter(m => !m.displayCoverUrl).map(m => m.id))
+            const covers = await savedCoversFor(list)
             const next: Record<string, string> = {}
             for (const [id, record] of covers) next[id] = URL.createObjectURL(record.blob)
             coverSrcs = next

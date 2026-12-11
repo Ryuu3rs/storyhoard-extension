@@ -17,7 +17,7 @@
         type LibraryAccessGap,
         type SiteAccessState
     } from "../../src/features/sources/library-site-access"
-    import { getCachedCovers } from "../../src/core/repositories/covers"
+    import { savedCoversFor } from "../../src/core/views/covers"
     import {
         FIXIT_HIDDEN_KEY,
         countFixProblems,
@@ -754,8 +754,7 @@
     // existing object URL is revoked and recreated from the fresh blob; ids whose
     // cachedAt is unchanged keep their existing URL untouched, same as before.
     async function loadCachedCovers() {
-        // A saved image is the source's, so it must not hide a cover the account has fixed.
-        const records = await getCachedCovers(libraryStore.rows.filter(m => !m.displayCoverUrl).map(m => m.id))
+        const records = await savedCoversFor(libraryStore.rows)
         const next: Record<string, string> = {}
         const nextCachedAt: Record<string, number> = {}
         // Revoke only after coverSrcs points at the replacement URLs, so no
