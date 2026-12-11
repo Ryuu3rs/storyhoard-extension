@@ -626,23 +626,32 @@ describe("applyRemoteItem", () => {
         await db.manga.put(manga({ id: "m1", title: "One", updatedAt: 100 }))
         const server = { clientId: "m1", title: "One", normalizedTitle: "one", clientUpdatedAt: 200 } as never
 
+        // The edit is stamped at 300 and the clock then moves to 400, so a merge that stamps the row with "now"
+        // instead of keeping the edit's stamp shows as 400.
         const orig = db.manga.get.bind(db.manga)
         let once = true
         let editedAt: number | undefined
+        vi.useFakeTimers({ toFake: ["Date"] })
+        vi.setSystemTime(300)
         vi.spyOn(db.manga, "get").mockImplementation((async (id: string) => {
             const row = await orig(id)
             if (once && id === "m1") {
                 once = false
                 await setReadingPrefs("m1", { pageFit: "width" })
                 editedAt = (await orig("m1"))!.updatedAt
+                vi.setSystemTime(400)
             }
             return row
         }) as never)
-        await applyRemoteItem(server)
-        vi.restoreAllMocks()
+        try {
+            await applyRemoteItem(server)
+        } finally {
+            vi.restoreAllMocks()
+            vi.useRealTimers()
+        }
 
-        expect(editedAt).toBeGreaterThan(200)
-        expect((await db.manga.get("m1"))?.updatedAt).toBe(editedAt)
+        expect(editedAt).toBe(300)
+        expect((await db.manga.get("m1"))?.updatedAt).toBe(300)
     })
 })
 
