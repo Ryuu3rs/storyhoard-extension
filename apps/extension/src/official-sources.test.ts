@@ -9,6 +9,7 @@ const {
     OFFICIAL_SITES_DEFAULT,
     isOfficialHost,
     isVerifiedOfficialHost,
+    isOfficialUrl,
     mergeOfficialSites,
     getCachedOfficialSites,
     refreshOfficialSites
@@ -32,6 +33,16 @@ describe("isOfficialHost / officialSiteForHost", () => {
         expect(isOfficialHost("notwebtoons.com", OFFICIAL_SITES_DEFAULT)).toBe(false)
         expect(isOfficialHost("webtoons.com.evil.io", OFFICIAL_SITES_DEFAULT)).toBe(false)
         expect(isOfficialHost("example.org", OFFICIAL_SITES_DEFAULT)).toBe(false)
+    })
+})
+
+describe("isOfficialUrl", () => {
+    it("labels a link on a verified baked site and nothing else", () => {
+        const [site] = OFFICIAL_SITES_DEFAULT
+        expect(isOfficialUrl(`https://www.${site!.domain}/title/1`)).toBe(true)
+        expect(isOfficialUrl("https://example.org/title/1")).toBe(false)
+        expect(isOfficialUrl(`https://${site!.domain}.evil.io/`)).toBe(false)
+        expect(isOfficialUrl("not a url")).toBe(false)
     })
 })
 

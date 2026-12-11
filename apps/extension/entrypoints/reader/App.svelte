@@ -3,7 +3,7 @@
     import type { ResolvedChapter } from "@amr/source-sdk"
     import { onDestroy, onMount } from "svelte"
     import { sendRuntimeMessage } from "../../src/runtime"
-    import { buildLabelMapFromInfos, labelFromMap, type SourceLabelInfo } from "../../src/source-labels"
+    import { sources } from "../../src/ui/stores/sources.svelte"
     import { AMR_KOFI_URL, AMR_SUPPORT_LABEL, supportPlatform } from "../../src/support"
     import { subscribeLive } from "../../src/live"
     import { createProgressReporter } from "../../src/throttle"
@@ -49,13 +49,8 @@
     let chromeHidden = $state(false)
     let mangaId = $state("")
     let showHelp = $state(false)
-    let sourceLabels = $state<Map<string, string>>(new Map())
-    function sourceName(sourceId: string): string {
-        return labelFromMap(sourceLabels, sourceId)
-    }
-    void sendRuntimeMessage<SourceLabelInfo[]>({ type: "source:labels" })
-        .then(infos => (sourceLabels = buildLabelMapFromInfos(infos)))
-        .catch(() => {})
+    const sourceName = sources.name
+    void sources.loadLabels()
     type SourceInfo = { id: string; name: string; homepage: string | null; supportUrl: string | null }
     let sourceInfo = $state<SourceInfo | null>(null)
     $effect(() => {

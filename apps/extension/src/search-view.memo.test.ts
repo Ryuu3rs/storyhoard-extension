@@ -142,10 +142,13 @@ describe("memoized name keys and the shared library index", () => {
         expect(ownedEntry(title, indexLibrary([{ title: title.title }]))).toEqual({ title: title.title })
     })
 
-    it("hands the app's one owned index to withoutOwned", () => {
-        const app = readFileSync(fileURLToPath(new URL("../entrypoints/app/App.svelte", import.meta.url)), "utf8")
-        expect(app.match(/indexLibrary\(/g)).toHaveLength(1)
-        expect(app).toContain("const ownedIndex = $derived(indexLibrary(library))")
-        expect(app).toContain("withoutOwned(weebDiscover.rails, ownedIndex)")
+    it("hands Discover's one owned index to withoutOwned", () => {
+        const read = (path: string) => readFileSync(fileURLToPath(new URL(path, import.meta.url)), "utf8")
+        const app = read("../entrypoints/app/App.svelte")
+        const discover = read("../entrypoints/app/sections/DiscoverSection.svelte")
+        expect(app).not.toContain("indexLibrary(")
+        expect(discover.match(/indexLibrary\(/g)).toHaveLength(1)
+        expect(discover).toContain("const ownedIndex = $derived(indexLibrary(library))")
+        expect(discover).toContain("withoutOwned(weebDiscover.rails, ownedIndex)")
     })
 })

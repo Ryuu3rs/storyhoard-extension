@@ -8,6 +8,7 @@ const read = (path: string) => readFileSync(fileURLToPath(new URL(path, import.m
 const app = read("../entrypoints/app/App.svelte")
 const popup = read("../entrypoints/popup/App.svelte")
 const activity = read("../entrypoints/app/sections/ActivitySection.svelte")
+const libraryStore = read("./ui/stores/library.svelte.ts")
 const sectionsDir = fileURLToPath(new URL("../entrypoints/app/sections/", import.meta.url))
 const sections = readdirSync(sectionsDir)
     .filter(name => name.endsWith(".svelte"))
@@ -45,7 +46,8 @@ function rowWrites(source: string): string[] {
 
 describe("library-sized app state is raw", () => {
     it("declares library, coverSrcs and history as $state.raw", () => {
-        expect(app).toContain("let library = $state.raw<LibraryManga[]>([])")
+        expect(libraryStore).toContain("rows = $state.raw<LibraryManga[]>([])")
+        expect(app).not.toMatch(/let library\b/)
         expect(app).toContain("let coverSrcs = $state.raw<Record<string, string>>({})")
         expect(activity).toContain("let history = $state.raw<HistoryEntry[]>([])")
         expect(popup).toContain("let library = $state.raw<LibraryManga[]>([])")
@@ -53,8 +55,11 @@ describe("library-sized app state is raw", () => {
 
     it("never writes into library, coverSrcs or history in place", () => {
         for (const source of [app, ...sections]) {
-            for (const name of ["library", "coverSrcs", "history"]) expect(inPlaceWrites(source, name)).toEqual([])
+            for (const name of ["library", "libraryStore\\.rows", "coverSrcs", "history"]) {
+                expect(inPlaceWrites(source, name)).toEqual([])
+            }
         }
+        expect(inPlaceWrites(libraryStore, "this\\.rows")).toEqual([])
         expect(inPlaceWrites(popup, "library")).toEqual([])
     })
 
@@ -65,6 +70,8 @@ describe("library-sized app state is raw", () => {
 
     it("flags the writes it is meant to catch", () => {
         expect(inPlaceWrites("library.push(m)", "library")).toHaveLength(1)
+        expect(inPlaceWrites("libraryStore.rows.push(m)", "libraryStore\\.rows")).toHaveLength(1)
+        expect(inPlaceWrites("libraryStore.rows = next", "libraryStore\\.rows")).toEqual([])
         expect(inPlaceWrites("library[0] = m", "library")).toHaveLength(1)
         expect(inPlaceWrites("coverSrcs[id] = url", "coverSrcs")).toHaveLength(1)
         expect(inPlaceWrites("delete coverSrcs[id]", "coverSrcs")).toHaveLength(1)
