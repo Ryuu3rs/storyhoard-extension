@@ -103,12 +103,11 @@ function snapshot(watch: Watch): Promise<Rows> {
     const index = table.schema.primKey.keyPath === "mangaId" ? ":id" : "mangaId"
     return Dexie.Promise.all([
         keys.length > 0 ? table.bulkGet([...keys]) : Dexie.Promise.resolve([]),
-        titles.length > 0
-            ? table
-                  .where(index)
-                  .anyOf([...titles])
-                  .toArray()
-            : Dexie.Promise.resolve([])
+        // One equals read per title is a single getAll; anyOf walks a cursor row by row, which a title with
+        // thousands of chapters pays for twice per write.
+        Dexie.Promise.all([...new Set(titles)].map(title => table.where(index).equals(title).toArray())).then(
+            (lists: Row[][]) => lists.flat()
+        )
     ]).then(([found, owned]: [(Row | undefined)[], Row[]]) => {
         const rows: Rows = new Map(keys.map((key, at) => [key, found[at]]))
         for (const [key, row] of byKey(owned)) rows.set(key, row)
