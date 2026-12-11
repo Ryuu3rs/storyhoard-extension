@@ -1,6 +1,6 @@
 import { whenText } from "../data-sync"
 import type { ProfileHeal, ProfileHealth } from "./profile-health"
-import type { RelinkReason } from "../updates/update-check-cause"
+import type { RelinkReason } from "../updates"
 
 // Sorts what an update check could not do by the action that fixes it, so the page shows one button per
 // group instead of one row per error.

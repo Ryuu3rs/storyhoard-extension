@@ -49,7 +49,7 @@ import {
     MANGAHUB_INTERNAL_ID_MIN,
     mineAndCacheEpisodesFromHtml,
     scheduleChapterListRefresh
-} from "../updates/chapter-cache"
+} from "../updates"
 import { fetchChapterHtmlViaTab } from "../sources/tab-fetch"
 import {
     captureChapter,
