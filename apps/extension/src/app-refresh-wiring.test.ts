@@ -17,9 +17,12 @@ describe("app change refresh wiring", () => {
     it("refreshes the library only while the tab is visible, plus once on every return to it", () => {
         const store = read("./ui/stores/library.svelte.ts")
         expect(store).toMatch(
-            /subscribeChangesWhenVisible\(\s*LIBRARY_TABLES,\s*batch => \{\s*if \(!batch \|\| wakesLibrary\(batch\)\) reload\(\)\s*\},\s*\{ debounceMs: PAGE_DEBOUNCE_MS, everyShow: true \}\s*\)/
+            /subscribeChangesWhenVisible\(\s*LIBRARY_TABLES,\s*batch => \{\s*if \(!batch\) onChange\(\)\s*else if \(wakesLibrary\(batch\)\) onChange\(batch\)\s*\},\s*\{ debounceMs: PAGE_DEBOUNCE_MS, everyShow: true \}\s*\)/
         )
-        expect(app).toContain("unsubscribeLibraryChanges = libraryStore.listen(() => void refresh())")
+        expect(app).toContain("unsubscribeLibraryChanges = libraryStore.listen(batch => void refresh(batch))")
+        expect(app).toMatch(
+            /async function refresh\(batch\?: ChangeBatch\) \{\s*const \[current, nextSettings\] = await Promise\.all\(\[\s*libraryStore\.update\(batch\),/
+        )
         expect(app).not.toMatch(/\bsubscribeChanges(WhenVisible)?\(/)
         expect(app).not.toMatch(/\bsubscribeLive(WhenVisible)?\(/)
         expect(app).not.toMatch(/addEventListener\("visibilitychange"/)
@@ -33,7 +36,7 @@ describe("app change refresh wiring", () => {
 
 describe("app section loading", () => {
     const body = (name: string) => {
-        const start = app.indexOf(`async function ${name}() {`)
+        const start = app.indexOf(`async function ${name}(`)
         expect(start).toBeGreaterThan(-1)
         return app.slice(start, app.indexOf("\n    }\n", start))
     }

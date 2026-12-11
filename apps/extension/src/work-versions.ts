@@ -2,7 +2,15 @@ import { sourceRegistry } from "@amr/sources"
 import { getCachedOfficialSites, isOfficialHost, type OfficialSite } from "./official-sources"
 import { hasNoSite } from "./find-source"
 import { workKeyOf } from "./work-identity"
-import { db, isHttpUrl, listAllVersions, putVersions, type LibraryManga, type VersionRecord } from "./database"
+import {
+    db,
+    isHttpUrl,
+    listAllVersions,
+    putVersions,
+    trackKeys,
+    type LibraryManga,
+    type VersionRecord
+} from "./database"
 
 // ARCH TRACK A: write-through helpers that populate the best-version pool. Own-source rows come from
 // the library (ensureOwnSourceVersions); cross-source rows come from an explicit mirror-check of a
@@ -108,7 +116,7 @@ export async function ensureOwnSourceVersions(rows: LibraryManga[]): Promise<voi
             if ((await db.versions.get(orphan.id))?.observedVia !== "own-source") continue
             const owners = await db.manga.where("sourceId").equals(orphan.sourceId).toArray()
             if (owners.some(m => versionIdFor(m.sourceId, m.sourceMangaId, m.id) === orphan.id)) continue
-            await db.versions.delete(orphan.id)
+            await trackKeys("versions", [orphan.id], () => db.versions.delete(orphan.id))
         }
     })
 }

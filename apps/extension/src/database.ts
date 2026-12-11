@@ -739,7 +739,10 @@ export type TrackedStore =
     | "sourceLinks"
     | "covers"
     | "workOverrides"
-export type TitleStore = Exclude<TrackedStore, "workOverrides">
+    | "sourcePrefs"
+    | "versions"
+    | "archProfiles"
+export type TitleStore = Exclude<TrackedStore, "workOverrides" | "sourcePrefs" | "versions" | "archProfiles">
 export const TITLE_STORES: readonly TitleStore[] = [
     "sourceLinks",
     "chapters",
@@ -799,7 +802,7 @@ async function holdBackFirstLists(sourceId: string): Promise<void> {
 
 // ARCH TRACK A (experimental): CRUD for user-imported source profiles.
 export async function putArchProfile(id: string, profile: unknown, origin: ArchProfileOrigin = "user"): Promise<void> {
-    await db.archProfiles.put({ id, profile, importedAt: Date.now(), origin })
+    await trackKeys("archProfiles", [id], () => db.archProfiles.put({ id, profile, importedAt: Date.now(), origin }))
 }
 
 // An imported or pulled row must never replace a local one with less: a seed (recognition-only) row
@@ -824,13 +827,15 @@ export async function storeDerivedSeedList(
     derivedList: unknown,
     isStillSeed: (row: StoredArchProfile) => boolean
 ): Promise<boolean> {
-    return db.transaction("rw", db.archProfiles, db.manga, async () => {
-        const row = await db.archProfiles.get(id)
-        if (!row || !isStillSeed(row)) return false
-        await db.archProfiles.put({ ...row, origin: "seed", derivedList })
-        await holdBackFirstLists(id)
-        return true
-    })
+    return trackKeys("archProfiles", [id], () =>
+        db.transaction("rw", db.archProfiles, db.manga, async () => {
+            const row = await db.archProfiles.get(id)
+            if (!row || !isStillSeed(row)) return false
+            await db.archProfiles.put({ ...row, origin: "seed", derivedList })
+            await holdBackFirstLists(id)
+            return true
+        })
+    )
 }
 
 // Replace a user-added site's profile with the one a re-read of its list produced, holding back each title's
@@ -840,13 +845,15 @@ export async function storeReprobedSiteProfile(
     profile: unknown,
     isUnchanged: (row: StoredArchProfile) => boolean
 ): Promise<boolean> {
-    return db.transaction("rw", db.archProfiles, db.manga, async () => {
-        const row = await db.archProfiles.get(id)
-        if (!row || !isUnchanged(row)) return false
-        await db.archProfiles.put({ ...row, profile })
-        await holdBackFirstLists(id)
-        return true
-    })
+    return trackKeys("archProfiles", [id], () =>
+        db.transaction("rw", db.archProfiles, db.manga, async () => {
+            const row = await db.archProfiles.get(id)
+            if (!row || !isUnchanged(row)) return false
+            await db.archProfiles.put({ ...row, profile })
+            await holdBackFirstLists(id)
+            return true
+        })
+    )
 }
 
 // Rewrite a profile row's chapter-list recipe, holding back each title's first list from counting as new
@@ -856,14 +863,16 @@ export async function replaceArchProfileRecipe(
     id: string,
     change: (row: StoredArchProfile) => StoredArchProfile | undefined
 ): Promise<boolean> {
-    return db.transaction("rw", db.archProfiles, db.manga, async () => {
-        const row = await db.archProfiles.get(id)
-        const next = row ? change(row) : undefined
-        if (!next || next.id !== id) return false
-        await db.archProfiles.put(next)
-        await holdBackFirstLists(id)
-        return true
-    })
+    return trackKeys("archProfiles", [id], () =>
+        db.transaction("rw", db.archProfiles, db.manga, async () => {
+            const row = await db.archProfiles.get(id)
+            const next = row ? change(row) : undefined
+            if (!next || next.id !== id) return false
+            await db.archProfiles.put(next)
+            await holdBackFirstLists(id)
+            return true
+        })
+    )
 }
 
 export async function listArchProfiles(): Promise<unknown[]> {
@@ -875,7 +884,7 @@ export async function listArchProfileRows(): Promise<StoredArchProfile[]> {
 }
 
 export async function deleteArchProfile(id: string): Promise<void> {
-    await db.archProfiles.delete(id)
+    await trackKeys("archProfiles", [id], () => db.archProfiles.delete(id))
 }
 
 // ARCH TRACK A: version-pool CRUD. latestChapterNumber is sanitized to finite-or-absent on write,
@@ -890,11 +899,16 @@ function sanitizeVersion(v: VersionRecord): VersionRecord {
 }
 
 export async function putVersion(version: VersionRecord): Promise<void> {
-    await db.versions.put(sanitizeVersion(version))
+    await trackKeys("versions", [version.id], () => db.versions.put(sanitizeVersion(version)))
 }
 
 export async function putVersions(versions: VersionRecord[]): Promise<void> {
-    if (versions.length > 0) await db.versions.bulkPut(versions.map(sanitizeVersion))
+    if (versions.length === 0) return
+    await trackKeys(
+        "versions",
+        versions.map(v => v.id),
+        () => db.versions.bulkPut(versions.map(sanitizeVersion))
+    )
 }
 
 export async function listVersionsByWork(workKey: string): Promise<VersionRecord[]> {
@@ -906,13 +920,13 @@ export async function listAllVersions(): Promise<VersionRecord[]> {
 }
 
 export async function deleteVersion(id: string): Promise<void> {
-    await db.versions.delete(id)
+    await trackKeys("versions", [id], () => db.versions.delete(id))
 }
 
 // Drop every version row for a source - used when a user-imported source/profile is removed so the
 // ranker stops surfacing a version that can no longer be opened.
 export async function deleteVersionsForSource(sourceId: string): Promise<void> {
-    await db.versions.where("sourceId").equals(sourceId).delete()
+    await trackStores(["versions"], () => db.versions.where("sourceId").equals(sourceId).delete())
 }
 
 export async function putWorkOverride(override: WorkOverride): Promise<void> {
@@ -1190,7 +1204,9 @@ async function deleteMangaRows(row: LibraryManga | undefined, mangaId: string): 
     // The title's own ranking row (see versionIdFor); a mirror row for the same work is left alone.
     const ownVersionId = row?.sourceMangaId ? `${row.sourceId}:${row.sourceMangaId}` : mangaId
     const ownVersion = await db.versions.get(ownVersionId)
-    if (ownVersion?.observedVia === "own-source") await db.versions.delete(ownVersionId)
+    if (ownVersion?.observedVia === "own-source") {
+        await trackKeys("versions", [ownVersionId], () => db.versions.delete(ownVersionId))
+    }
     await db.manga.delete(mangaId)
     await db.sourceLinks.delete(mangaId)
     await db.chapters.where("mangaId").equals(mangaId).delete()
@@ -1370,9 +1386,13 @@ export async function promoteDetectedManga(
 // The ranking rows go. The replacing site takes the earlier of the two places, and a name or ranking the user
 // gave the detected source when it has none of its own.
 async function retireEmptiedSource(fromSourceId: string, toSourceId: string): Promise<void> {
+    await trackKeys("sourcePrefs", [fromSourceId, toSourceId], () => retireEmptiedSourceRows(fromSourceId, toSourceId))
+}
+
+async function retireEmptiedSourceRows(fromSourceId: string, toSourceId: string): Promise<void> {
     await db.transaction("rw", [db.manga, db.versions, db.sourcePrefs], async () => {
         if ((await db.manga.where("sourceId").equals(fromSourceId).count()) > 0) return
-        await db.versions.where("sourceId").equals(fromSourceId).delete()
+        await trackStores(["versions"], () => db.versions.where("sourceId").equals(fromSourceId).delete())
         const left = await db.sourcePrefs.get(fromSourceId)
         if (!left) return
         const taker = await db.sourcePrefs.get(toSourceId)
@@ -1426,7 +1446,8 @@ async function promoteOne(
             const row = await db.manga.get(rowId)
             if (!row?.sourceMangaId) return undefined
             // The detected copy's ranking row (see versionIdFor); the moved title gets its own from the library.
-            await db.versions.delete(`${row.sourceId}:${row.sourceMangaId}`)
+            const detectedVersionId = `${row.sourceId}:${row.sourceMangaId}`
+            await trackKeys("versions", [detectedVersionId], () => db.versions.delete(detectedVersionId))
             let sourceMangaId = row.sourceMangaId
             let mangaUrl = row.mangaUrl
             if (identify) {
@@ -3946,7 +3967,10 @@ export async function importDatabase(
             ["progress", candidateProgress],
             ["historyEvents", historyToWrite],
             ["pageBookmarks", bookmarksToWrite],
-            ["workOverrides", data.workOverrides]
+            ["workOverrides", data.workOverrides],
+            ["archProfiles", data.archProfiles],
+            ["versions", data.versions],
+            ["sourcePrefs", data.sourcePrefs]
         ]),
         () =>
             db.transaction(
@@ -4199,11 +4223,16 @@ export async function restoreTitleFromBackup(backupId: number, mangaId: string):
                     leftId && leftId !== restoredId ? data.versions.find(v => v.id === leftId) : undefined
                 if (leftBefore && leftBefore.observedVia !== "own-source") {
                     const live = await db.versions.get(leftBefore.id)
-                    await db.versions.put({ ...(live ?? leftBefore), observedVia: leftBefore.observedVia })
+                    await trackKeys("versions", [leftBefore.id], () =>
+                        db.versions.put({ ...(live ?? leftBefore), observedVia: leftBefore.observedVia })
+                    )
                 }
                 const back = await db.versions.get(restoredId)
-                if (back && back.observedVia !== "own-source")
-                    await db.versions.put({ ...back, observedVia: "own-source" })
+                if (back && back.observedVia !== "own-source") {
+                    await trackKeys("versions", [restoredId], () =>
+                        db.versions.put({ ...back, observedVia: "own-source" })
+                    )
+                }
                 await db.chapters.where("mangaId").equals(mangaId).delete()
                 await db.chapters.bulkPut(chapters)
                 await db.sourceLinks.delete(mangaId)
@@ -4304,7 +4333,10 @@ export async function restoreBackup(id: number): Promise<{ manga: number; chapte
                 "pageBookmarks",
                 "workOverrides",
                 "downloads",
-                "covers"
+                "covers",
+                "archProfiles",
+                "versions",
+                "sourcePrefs"
             ])
     )
 }
@@ -4353,426 +4385,6 @@ export async function seedDatabase(seedEntries: readonly SampleEntry[]): Promise
             ["sourceLinks", "chapters"]
         )
     })
-}
-
-export async function getLocalStats() {
-    // Only completed reads count anywhere below, so history is read through its type index and only the
-    // chapters a completed progress row points at are fetched.
-    const [manga, progress, history, downloadedChapters] = await Promise.all([
-        db.manga.toArray(),
-        db.progress.toArray(),
-        db.historyEvents.where("type").equals("completed").toArray(),
-        db.downloads.count()
-    ])
-    const completedChapterIds = [...new Set(progress.filter(item => item.completed).map(item => item.chapterId))]
-    const chapters = await db.chapters.bulkGet(completedChapterIds)
-    const mangaCount = manga.length
-    // Count DISTINCT completed chapters, not raw progress rows: a leftover placeholder row
-    // or a duplicate library entry (both from the Asura slug-rotation class) otherwise
-    // inflates the total. Key by (mangaId, chapter number) when the number is known, else the
-    // chapter URL, so the same logical chapter counts once across ext-rows and re-slugs.
-    const chapterById = new Map(completedChapterIds.map((id, i) => [id, chapters[i]]))
-    const completedKeys = new Set<string>()
-    for (const item of progress) {
-        if (!item.completed) continue
-        const ch = chapterById.get(item.chapterId)
-        const key =
-            ch && Number.isFinite(ch.sortKey) ? `${item.mangaId}:${ch.sortKey}` : `url:${ch?.url ?? item.chapterId}`
-        completedKeys.add(key)
-    }
-    const completedChapters = completedKeys.size
-
-    const ratedCount = manga.filter(m => m.rating !== undefined).length
-    const categoriesCount = new Set(manga.flatMap(m => m.categories ?? [])).size
-    const sourcesUsed = new Set(manga.map(m => m.sourceId)).size
-    const manualCount = manga.filter(m => m.manualTracking === true).length
-    const completedSeries = manga.filter(
-        m =>
-            m.latestChapterNumber !== undefined &&
-            m.lastReadChapterNumber !== undefined &&
-            m.lastReadChapterNumber >= m.latestChapterNumber
-    ).length
-    // Count only COMPLETED reads toward reading-days and streaks, matching the activity
-    // calendar and pace metrics (which already filter to "completed"). A bare "started"
-    // event from merely opening a chapter must not manufacture a streak day the heatmap
-    // shows as empty.
-    const dayKeys = [
-        ...new Set(
-            history.filter(event => event.type === "completed").map(event => localDayKey(new Date(event.occurredAt)))
-        )
-    ].sort()
-    const readingDays = dayKeys.length
-
-    const dayMs = 86_400_000
-    const asDay = (key: string) => Date.parse(`${key}T00:00:00Z`)
-    let longestStreak = 0
-    let run = 0
-    let prev: number | null = null
-    for (const key of dayKeys) {
-        const t = asDay(key)
-        run = prev !== null && t - prev === dayMs ? run + 1 : 1
-        longestStreak = Math.max(longestStreak, run)
-        prev = t
-    }
-    // Current streak: consecutive days ending today or yesterday.
-    let currentStreak = 0
-    const todayKey = localDayKey(new Date())
-    let cursor = asDay(todayKey)
-    const daySet = new Set(dayKeys.map(asDay))
-    if (!daySet.has(cursor) && daySet.has(cursor - dayMs)) cursor -= dayMs
-    while (daySet.has(cursor)) {
-        currentStreak += 1
-        cursor -= dayMs
-    }
-    const weekAgo = Date.now() - 7 * dayMs
-    const chaptersThisWeek = history.filter(e => e.type === "completed" && e.occurredAt >= weekAgo).length
-    const chaptersToday = history.filter(
-        e => e.type === "completed" && localDayKey(new Date(e.occurredAt)) === todayKey
-    ).length
-
-    const ACHIEVEMENT_DEFS: Array<{
-        id: string
-        title: string
-        description: string
-        category: string
-        metric: number
-        target: number
-    }> = [
-        {
-            id: "first-chapter",
-            title: "First Chapter",
-            description: "Complete one chapter",
-            category: "Chapters",
-            metric: completedChapters,
-            target: 1
-        },
-        {
-            id: "chapters-10",
-            title: "Just Warming Up",
-            description: "Complete ten chapters",
-            category: "Chapters",
-            metric: completedChapters,
-            target: 10
-        },
-        {
-            id: "chapters-50",
-            title: "Bookworm",
-            description: "Complete 50 chapters",
-            category: "Chapters",
-            metric: completedChapters,
-            target: 50
-        },
-        {
-            id: "chapters-100",
-            title: "Page Turner",
-            description: "Complete 100 chapters",
-            category: "Chapters",
-            metric: completedChapters,
-            target: 100
-        },
-        {
-            id: "chapters-250",
-            title: "Voracious",
-            description: "Complete 250 chapters",
-            category: "Chapters",
-            metric: completedChapters,
-            target: 250
-        },
-        {
-            id: "chapters-500",
-            title: "Marathon",
-            description: "Complete 500 chapters",
-            category: "Chapters",
-            metric: completedChapters,
-            target: 500
-        },
-        {
-            id: "chapters-1000",
-            title: "Living Library",
-            description: "Complete 1000 chapters",
-            category: "Chapters",
-            metric: completedChapters,
-            target: 1000
-        },
-        {
-            id: "manga-1",
-            title: "First Title",
-            description: "Save your first manga",
-            category: "Library",
-            metric: mangaCount,
-            target: 1
-        },
-        {
-            id: "manga-5",
-            title: "Shelf Starter",
-            description: "Save five manga",
-            category: "Library",
-            metric: mangaCount,
-            target: 5
-        },
-        {
-            id: "manga-10",
-            title: "Collector",
-            description: "Save ten manga",
-            category: "Library",
-            metric: mangaCount,
-            target: 10
-        },
-        {
-            id: "manga-25",
-            title: "Curator",
-            description: "Save 25 manga",
-            category: "Library",
-            metric: mangaCount,
-            target: 25
-        },
-        {
-            id: "manga-50",
-            title: "Archivist",
-            description: "Save 50 manga",
-            category: "Library",
-            metric: mangaCount,
-            target: 50
-        },
-        {
-            id: "manga-100",
-            title: "Hoarder",
-            description: "Save 100 manga",
-            category: "Library",
-            metric: mangaCount,
-            target: 100
-        },
-        {
-            id: "streak-3",
-            title: "Consistent",
-            description: "Keep a three-day reading streak",
-            category: "Streaks",
-            metric: longestStreak,
-            target: 3
-        },
-        {
-            id: "streak-7",
-            title: "Dedicated",
-            description: "Reach a seven-day reading streak",
-            category: "Streaks",
-            metric: longestStreak,
-            target: 7
-        },
-        {
-            id: "streak-14",
-            title: "Committed",
-            description: "Reach a fourteen-day reading streak",
-            category: "Streaks",
-            metric: longestStreak,
-            target: 14
-        },
-        {
-            id: "streak-30",
-            title: "Unstoppable",
-            description: "Reach a thirty-day reading streak",
-            category: "Streaks",
-            metric: longestStreak,
-            target: 30
-        },
-        {
-            id: "streak-60",
-            title: "Relentless",
-            description: "Reach a sixty-day reading streak",
-            category: "Streaks",
-            metric: longestStreak,
-            target: 60
-        },
-        {
-            id: "streak-100",
-            title: "Centurion",
-            description: "Reach a hundred-day reading streak",
-            category: "Streaks",
-            metric: longestStreak,
-            target: 100
-        },
-        {
-            id: "active-days-7",
-            title: "Explorer",
-            description: "Read on seven different days",
-            category: "Activity",
-            metric: readingDays,
-            target: 7
-        },
-        {
-            id: "active-days-30",
-            title: "Regular",
-            description: "Read on 30 different days",
-            category: "Activity",
-            metric: readingDays,
-            target: 30
-        },
-        {
-            id: "active-days-100",
-            title: "Veteran",
-            description: "Read on 100 different days",
-            category: "Activity",
-            metric: readingDays,
-            target: 100
-        },
-        {
-            id: "weekly-reader",
-            title: "Weekly Reader",
-            description: "Complete ten chapters in a week",
-            category: "Pace",
-            metric: chaptersThisWeek,
-            target: 10
-        },
-        {
-            id: "binge-week",
-            title: "Binge Week",
-            description: "Complete 30 chapters in a week",
-            category: "Pace",
-            metric: chaptersThisWeek,
-            target: 30
-        },
-        {
-            id: "day-blitz",
-            title: "Day Blitz",
-            description: "Complete ten chapters in a single day",
-            category: "Pace",
-            metric: chaptersToday,
-            target: 10
-        },
-        {
-            id: "rate-5",
-            title: "Critic",
-            description: "Rate five titles",
-            category: "Curation",
-            metric: ratedCount,
-            target: 5
-        },
-        {
-            id: "rate-25",
-            title: "Reviewer",
-            description: "Rate 25 titles",
-            category: "Curation",
-            metric: ratedCount,
-            target: 25
-        },
-        {
-            id: "categories-3",
-            title: "Organizer",
-            description: "Create three categories",
-            category: "Curation",
-            metric: categoriesCount,
-            target: 3
-        },
-        {
-            id: "manual-1",
-            title: "Hands On",
-            description: "Mark a title for manual tracking",
-            category: "Curation",
-            metric: manualCount,
-            target: 1
-        },
-        {
-            id: "complete-series-1",
-            title: "The End",
-            description: "Catch up to the latest chapter of a series",
-            category: "Curation",
-            metric: completedSeries,
-            target: 1
-        },
-        {
-            id: "complete-series-5",
-            title: "Caught Up",
-            description: "Catch up on five full series",
-            category: "Curation",
-            metric: completedSeries,
-            target: 5
-        },
-        {
-            id: "offline-5",
-            title: "Going Offline",
-            description: "Download five chapters for offline reading",
-            category: "Offline",
-            metric: downloadedChapters,
-            target: 5
-        },
-        {
-            id: "offline-25",
-            title: "Stocked Up",
-            description: "Download 25 chapters for offline reading",
-            category: "Offline",
-            metric: downloadedChapters,
-            target: 25
-        },
-        {
-            id: "sources-3",
-            title: "Source Hopper",
-            description: "Read from three distinct sources",
-            category: "Sources",
-            metric: sourcesUsed,
-            target: 3
-        },
-        {
-            id: "sources-5",
-            title: "Source Connoisseur",
-            description: "Read from five distinct sources",
-            category: "Sources",
-            metric: sourcesUsed,
-            target: 5
-        }
-    ]
-
-    return {
-        mangaCount,
-        completedChapters,
-        readingDays,
-        currentStreak,
-        longestStreak,
-        chaptersThisWeek,
-        chaptersToday,
-        ratedCount,
-        categoriesCount,
-        downloadedChapters,
-        sourcesUsed,
-        completedSeries,
-        estimatedMinutes: completedChapters * 5,
-        minutesThisWeek: chaptersThisWeek * 5,
-        achievements: ACHIEVEMENT_DEFS.map(def => ({
-            id: def.id,
-            title: def.title,
-            description: def.description,
-            category: def.category,
-            target: def.target,
-            progress: Math.min(def.metric, def.target),
-            unlocked: def.metric >= def.target
-        }))
-    }
-}
-
-function localDayKey(d: Date): string {
-    const year = d.getFullYear()
-    const month = `${d.getMonth() + 1}`.padStart(2, "0")
-    const day = `${d.getDate()}`.padStart(2, "0")
-    return `${year}-${month}-${day}`
-}
-
-export async function getActivityCalendar(days = 120): Promise<Array<{ date: string; count: number }>> {
-    const events = await db.historyEvents.where("type").equals("completed").toArray()
-    const perDay = new Map<string, Set<string>>()
-    for (const event of events) {
-        const key = localDayKey(new Date(event.occurredAt))
-        const seen = perDay.get(key)
-        if (seen) seen.add(event.chapterId)
-        else perDay.set(key, new Set([event.chapterId]))
-    }
-    const result: Array<{ date: string; count: number }> = []
-    const cursor = new Date()
-    cursor.setHours(0, 0, 0, 0)
-    cursor.setDate(cursor.getDate() - (days - 1))
-    for (let i = 0; i < days; i += 1) {
-        const key = localDayKey(cursor)
-        result.push({ date: key, count: perDay.get(key)?.size ?? 0 })
-        cursor.setDate(cursor.getDate() + 1)
-    }
-    return result
 }
 
 // The flush and the Stats page read the whole window into memory, so the table is bounded by count as

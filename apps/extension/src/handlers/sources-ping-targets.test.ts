@@ -10,6 +10,7 @@ vi.stubGlobal("browser", fakeBrowser)
 const { db } = await import("../database")
 const { updatesSourcesHandlers } = await import("./updates-sources")
 const { beginUserSourcesInit } = await import("../background/user-sources-ready")
+const { invalidateAllViews } = await import("../core/views/keyed-view")
 
 const ctx: HandlerContext = { sender: {} as HandlerContext["sender"] }
 
@@ -53,6 +54,8 @@ beforeEach(async () => {
     await db.manga.clear()
     await db.versions.clear()
     await db.archProfiles.clear()
+    // Seeded and cleared directly, with no change events, so the views start from scratch.
+    invalidateAllViews()
 })
 
 afterEach(() => {

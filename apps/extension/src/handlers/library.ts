@@ -18,8 +18,6 @@ import {
     dropCachedCover,
     dropPlaceholderCover,
     forgetSyncShadows,
-    getActivityCalendar,
-    getLocalStats,
     humanizeSlug,
     isHttpUrl,
     linkMangaToUrl,
@@ -34,6 +32,7 @@ import {
     updateManga,
     type LibraryManga
 } from "../database"
+import { getActivityCalendar, getLocalStats } from "../stats"
 import {
     chaptersForLanguage,
     findSource,
@@ -48,6 +47,7 @@ import {
 import { getSettings } from "../settings"
 import { isBotBlocked } from "../background/capture"
 import { ensureOwnSourceVersions } from "../work-versions"
+import { libraryOverview, listTitles, titlesByIds, withDisplayValues } from "../library-views"
 import { scheduleChapterListRefresh } from "../background/chapter-cache"
 import { fetchCoverBlob } from "../background/covers"
 import { isPublicCoverUrl } from "../core/cover-url"
@@ -498,24 +498,21 @@ function titleIsOnSenderSite(manga: LibraryManga, ctx: Parameters<typeof content
 
 const QUICK_ADD_READ_CHAPTER = "quick-add:read"
 
-// What people see: the account's fixed title and cover where it has them, over what the source gave.
-function withDisplayValues(row: LibraryManga): LibraryManga {
-    return {
-        ...row,
-        title: row.displayTitle ?? row.title,
-        ...(row.displayCoverUrl ? { coverUrl: row.displayCoverUrl } : {})
-    }
-}
-
 export const libraryHandlers: HandlerMap = {
     "library:list": async () => {
-        const rows = await db.manga.orderBy("updatedAt").reverse().toArray()
+        const rows = await listTitles()
         // ARCH TRACK A: keep the best-version pool's own-source rows in step with the library.
         // Fire-and-forget so the list response is never blocked; the pool is a cache the ranker
         // reads later, and a first-call miss is a tolerated cold-start gap.
         void ensureOwnSourceVersions(rows).catch(() => {})
         return rows.map(withDisplayValues)
     },
+
+    // The titles a change named, read again by id so an open page can patch just those rows.
+    "library:rows": async request => (await titlesByIds(request.ids)).map(withDisplayValues),
+
+    // The toolbar popup's overview, kept by the background between opens instead of built from the full list.
+    "library:overview": () => libraryOverview(),
 
     // The on-page panel reads a title only to restore its reading view, so a content script gets just those
     // fields, and only for a title of the site it runs on: never the notes, history or another site's row.

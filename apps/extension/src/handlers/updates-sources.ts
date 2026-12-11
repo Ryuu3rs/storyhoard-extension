@@ -66,6 +66,9 @@ import {
 } from "../background/chapter-cache"
 import { delay, type HandlerMap } from "../background/handler-types"
 import { userSourcesReady } from "../background/user-sources-ready"
+import { KeyedView, ViewSummary, titleKeys } from "../core/views/keyed-view"
+import { onSiteApprovalsChanged } from "../site-approvals"
+import { titleRows } from "../library-views"
 import { UNLISTED_SOURCE_LABEL } from "../core/source-labels"
 import { listSourceLabels, listSourcePingTargets, onSourceDomain } from "../source-prefs"
 import { notifyNewChapters } from "../notifications"
@@ -285,6 +288,54 @@ function siteOffCheck(): (sourceId: string) => Promise<boolean> {
     }
 }
 
+type SiteOffRow = { mangaId: string; title: string; sourceId: string; reason: RelinkReason }
+
+// Every title's source link by title id, kept current by change events.
+const linkRows = new KeyedView<SourceLinkRecord>({
+    tables: ["sourceLinks"],
+    keysOf: event => titleKeys(event),
+    loadAll: async () => new Map((await db.sourceLinks.toArray()).map(link => [link.mangaId, link])),
+    load: async ids => {
+        const links = await db.sourceLinks.bulkGet([...ids])
+        return new Map(links.flatMap(link => (link ? [[link.mangaId, link] as const] : [])))
+    }
+})
+
+// The checkable titles whose site is off, in title id order. Worked out again only when a title or a link
+// changed (reading just those again), when site access is added or removed, or when the registry's adapters
+// change.
+const siteOffTitles = new ViewSummary([titleRows, linkRows], async (): Promise<SiteOffRow[]> => {
+    const [titles, links] = await Promise.all([titleRows.read(), linkRows.read()])
+    const siteIsOff = siteOffCheck()
+    const rows: SiteOffRow[] = []
+    for (const id of [...titles.keys()].sort()) {
+        const item = titles.get(id)!
+        if (!isCheckable(item)) continue
+        const link = links.get(id) ?? (await restoreSourceLink(id))
+        if (link && (await siteIsOff(link.sourceId))) {
+            rows.push({ mangaId: id, title: item.title, sourceId: link.sourceId, reason: "site-off" })
+        }
+    }
+    return rows
+})
+let siteOffRegistry: readonly unknown[] = []
+
+// Site access was added or removed, so any site's off answer may have changed.
+export function siteAccessChanged(): void {
+    siteOffTitles.invalidate()
+}
+// Whether a site counts as on also depends on the sites the user approved in this browser.
+onSiteApprovalsChanged(siteAccessChanged)
+
+async function siteOffRows(): Promise<SiteOffRow[]> {
+    const registry = sourceRegistry.list()
+    if (registry.length !== siteOffRegistry.length || registry.some((adapter, i) => adapter !== siteOffRegistry[i])) {
+        siteOffTitles.invalidate()
+        siteOffRegistry = registry
+    }
+    return siteOffTitles.read()
+}
+
 // The stored status with its site-off titles worked out from the library, without a request, so the app shows
 // which sites to turn back on the first time it opens after an update instead of after the next check.
 export async function statusWithSiteOffTitles(): Promise<MergeableStatus | null> {
@@ -292,16 +343,7 @@ export async function statusWithSiteOffTitles(): Promise<MergeableStatus | null>
     const read = async () =>
         (await browser.storage.local.get("updateStatus"))["updateStatus"] as MergeableStatus | undefined
     if (updateCheckRunning) return (await read()) ?? null
-    const siteIsOff = siteOffCheck()
-    const manga = (await db.manga.toArray()).filter(isCheckable)
-    const links = new Map((await db.sourceLinks.toArray()).map(link => [link.mangaId, link]))
-    const rows: Array<{ mangaId: string; title: string; sourceId: string; reason: RelinkReason }> = []
-    for (const item of manga) {
-        const link = links.get(item.id) ?? (await restoreSourceLink(item.id))
-        if (link && (await siteIsOff(link.sourceId))) {
-            rows.push({ mangaId: item.id, title: item.title, sourceId: link.sourceId, reason: "site-off" })
-        }
-    }
+    const rows = await siteOffRows()
     const previous = await read()
     if (updateCheckRunning || (!previous && rows.length === 0)) return previous ?? null
     const merged = mergeSiteOffTitles(previous, rows)

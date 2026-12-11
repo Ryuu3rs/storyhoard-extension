@@ -6,11 +6,13 @@ import type { HandlerContext } from "./background/handler-types"
 
 vi.stubGlobal("browser", fakeBrowser)
 
-const { db, exportDatabase, importDatabase, putArchProfile } = await import("./database")
+const { db, exportDatabase, importDatabase, putArchProfile, removeManga, trackTitles, updateManga } =
+    await import("./database")
 const { getRankedSourceOrder, listSourceLabels, listSourcePingTargets, moveSource, setSourceName, labelForSource } =
     await import("./source-prefs")
 const { addSourceHandlers } = await import("./handlers/add-source")
 const { beginUserSourcesInit } = await import("./background/user-sources-ready")
+const { invalidateAllViews } = await import("./core/views/keyed-view")
 import type { LibraryManga } from "./database"
 
 const adapter = (id: string, name: string, domains: string[]) =>
@@ -48,6 +50,8 @@ beforeEach(async () => {
     await db.manga.clear()
     await db.versions.clear()
     await db.archProfiles.clear()
+    // The stores are seeded and cleared directly, with no change events, so the views start from scratch.
+    invalidateAllViews()
 })
 
 describe("listSourceLabels", () => {
@@ -162,13 +166,14 @@ describe("listSourceLabels", () => {
     it("hides a source nothing refers to any more but keeps its place if it returns", async () => {
         await db.manga.bulkPut([row("t1", "zeta"), row("t1b", "zeta"), row("t2", "alpha")])
         await listSourceLabels()
-        await db.manga.bulkDelete(["t1", "t1b"])
+        await removeManga("t1")
+        await removeManga("t1b")
         vi.spyOn(sourceRegistry, "list").mockReturnValue(REGISTRY.filter(a => a.manifest.id !== "zeta"))
         const gone = await listSourceLabels()
         expect(gone.some(i => i.id === "zeta")).toBe(false)
         expect(gone.find(i => i.id === "alpha")?.label).toBe("Source 1")
         vi.spyOn(sourceRegistry, "list").mockReturnValue(REGISTRY)
-        await db.manga.put(row("t1", "zeta"))
+        await trackTitles(["t1"], () => db.manga.put(row("t1", "zeta")))
         expect((await listSourceLabels()).find(i => i.id === "zeta")?.label).toBe("Source 1")
     })
 })
@@ -323,7 +328,60 @@ describe("listSourceLabels work", () => {
         expect(second).toBe(first)
         expect(mangaToArray).toHaveBeenCalledTimes(1)
         await listSourceLabels()
-        expect(mangaToArray).toHaveBeenCalledTimes(2)
+        expect(mangaToArray).toHaveBeenCalledTimes(1)
+    })
+
+    it("reads again only the title a change names, never the whole library", async () => {
+        await db.manga.bulkPut([row("t1", "zeta"), row("t2", "alpha"), row("t3", "alpha")])
+        expect((await listSourceLabels()).filter(i => i.used).map(i => i.id)).toEqual(["alpha", "zeta"])
+        await updateManga("t1", { sourceUrl: "https://www.zeta.example/t1" })
+        await updateManga("t3", { sourceId: "zeta" })
+        const scans = [
+            vi.spyOn(db.manga, "toArray"),
+            vi.spyOn(db.versions, "toArray"),
+            vi.spyOn(db.archProfiles, "toArray")
+        ]
+        const titleReads = vi.spyOn(db.manga, "bulkGet")
+        for (const spy of [...scans, titleReads]) spy.mockClear()
+
+        const infos = await listSourceLabels()
+        expect(infos.filter(i => i.used).map(i => i.id)).toEqual(["alpha", "zeta"])
+        expect(infos.find(i => i.id === "zeta")?.host).toBe("zeta.example")
+        for (const scan of scans) expect(scan).not.toHaveBeenCalled()
+        expect(titleReads.mock.calls.map(([ids]) => [...ids].sort())).toEqual([["t1", "t3"]])
+    })
+
+    it("reads nothing again for a write that changes nothing", async () => {
+        await db.manga.bulkPut([row("t1", "zeta"), row("t2", "alpha")])
+        const first = await listSourceLabels()
+        await updateManga("t1", { sourceId: "zeta" })
+        const reads = [
+            vi.spyOn(db.manga, "toArray"),
+            vi.spyOn(db.manga, "bulkGet"),
+            vi.spyOn(db.versions, "toArray"),
+            vi.spyOn(db.versions, "bulkGet"),
+            vi.spyOn(db.archProfiles, "toArray"),
+            vi.spyOn(db.archProfiles, "bulkGet")
+        ]
+        for (const read of reads) read.mockClear()
+
+        expect(await listSourceLabels()).toEqual(first)
+        for (const read of reads) expect(read).not.toHaveBeenCalled()
+    })
+
+    it("builds again when an added site or a ranking row changes, from that row alone", async () => {
+        await db.manga.bulkPut([row("t1", "zeta")])
+        expect((await listSourceLabels()).some(i => i.id === "mine")).toBe(false)
+        const profileScan = vi.spyOn(db.archProfiles, "toArray")
+        profileScan.mockClear()
+
+        await putArchProfile("mine", { id: "mine", name: "Mine", domains: ["mine.example"] })
+
+        expect((await listSourceLabels()).find(i => i.id === "mine")).toMatchObject({
+            used: true,
+            host: "mine.example"
+        })
+        expect(profileScan).not.toHaveBeenCalled()
     })
 
     it("takes the write lock only when a source needs a new stored place", async () => {

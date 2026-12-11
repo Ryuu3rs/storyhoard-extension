@@ -9,6 +9,7 @@ vi.stubGlobal("browser", fakeBrowser)
 const { db } = await import("../database")
 const { updatesSourcesHandlers } = await import("./updates-sources")
 const { beginUserSourcesInit } = await import("../background/user-sources-ready")
+const { invalidateAllViews } = await import("../core/views/keyed-view")
 
 const ctx: HandlerContext = { sender: {} as HandlerContext["sender"] }
 
@@ -21,6 +22,8 @@ beforeEach(async () => {
     fakeBrowser.reset()
     await db.sourcePrefs.clear()
     await db.manga.clear()
+    // Seeded and cleared directly, with no change events, so the views start from scratch.
+    invalidateAllViews()
 })
 
 describe("sources:list", () => {

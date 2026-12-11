@@ -10,7 +10,7 @@
 import { recordTombstone } from "../account"
 import { resyncStoredArchProfiles, rowOrigin } from "../arch-sources"
 import { LAB_BUILD } from "../build-flavor"
-import { createBackup, db, trackTitles, type LibraryManga } from "../database"
+import { createBackup, db, trackKeys, trackTitles, type LibraryManga } from "../database"
 import { SAMPLE_ID_PREFIX, hasSampleCover, isStillSample } from "../core/sample-rows"
 import { workKeyOf } from "../work-identity"
 
@@ -156,7 +156,7 @@ async function cleanSampleRows(): Promise<SampleCleanupResult> {
                 if (await sourceStillUsed(sourceId)) continue
                 const row = await db.archProfiles.get(sourceId)
                 if (!row || rowOrigin(row) !== "seed") continue
-                await db.archProfiles.delete(sourceId)
+                await trackKeys("archProfiles", [sourceId], () => db.archProfiles.delete(sourceId))
                 result.profilesRemoved.push(sourceId)
             }
         }

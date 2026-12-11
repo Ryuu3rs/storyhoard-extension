@@ -2,7 +2,7 @@ import { readFileSync, readdirSync, statSync } from "node:fs"
 import { join, relative } from "node:path"
 import { describe, expect, it } from "vitest"
 
-// Every write to a store a library page shows reports a change event (see title-events.side-by-side.test.ts for
+// Every write to a store a library page or a core view reads reports a change event (see title-events.side-by-side.test.ts for
 // what each one reports). This scans the source so a new write cannot skip it: each write must sit inside the
 // call of a tracker that names its store, or in a private helper whose every call in its file does. A title
 // write is named by trackTitles / trackAllTitles themselves; any other store by its name as a string in the call
@@ -18,7 +18,10 @@ const STORES = [
     "pageBookmarks",
     "downloads",
     "covers",
-    "workOverrides"
+    "workOverrides",
+    "sourcePrefs",
+    "versions",
+    "archProfiles"
 ]
 
 function writePattern(store: string): RegExp {
@@ -35,6 +38,16 @@ const TRACKER = /\b(trackTitles|trackAllTitles|trackKeys|trackStores|afterCommit
 const TITLE_TRACKER = /\b(trackTitles|trackAllTitles)\s*$/
 // Names every store a title tracker can watch besides the titles themselves.
 const ALL_TITLE_STORES = /\bTITLE_STORES\b/
+// The stores TITLE_STORES lists.
+const TITLE_STORE_NAMES = new Set([
+    "sourceLinks",
+    "chapters",
+    "progress",
+    "historyEvents",
+    "downloads",
+    "pageBookmarks",
+    "covers"
+])
 // Schema upgrades run while the database opens, before any page or listener exists.
 const UNTRACKED = new Set(["database.ts:AmrDatabase"])
 
@@ -81,7 +94,7 @@ function namesStore(raw: string, code: string, open: number, store: string): boo
     const before = code.slice(Math.max(0, open - 40), open)
     if (store === "manga") return TITLE_TRACKER.test(before) || /\bafterCommit\s*$/.test(before)
     const call = raw.slice(open, closingParen(code, open) + 1)
-    if (TITLE_TRACKER.test(before) && ALL_TITLE_STORES.test(call) && store !== "workOverrides") return true
+    if (TITLE_TRACKER.test(before) && ALL_TITLE_STORES.test(call) && TITLE_STORE_NAMES.has(store)) return true
     return call.includes(`"${store}"`)
 }
 

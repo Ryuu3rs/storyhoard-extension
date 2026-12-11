@@ -1,5 +1,6 @@
 <script lang="ts">
     import type { LibraryManga } from "../../src/ui/row-types"
+    import type { ChangeBatch } from "../../src/core/events"
     import { AMR_KOFI_URL } from "../../src/support"
     import { isStillSample } from "../../src/core/sample-rows"
     import { selfUpdateAllowed } from "../../src/self-update"
@@ -619,11 +620,10 @@
 
     onMount(async () => {
         void sources.loadAdded()
-        void sources.loadLabels()
         // A hidden tab keeps the changes it hears and refreshes once when shown. A dashboard tab that is already
         // open and regains focus (e.g. the reader's "back to dashboard" refocuses it rather than opening a fresh
         // one) also re-reads once, with a cheap indexed query and without re-triggering the cover backfill.
-        unsubscribeLibraryChanges = libraryStore.listen(() => void refresh())
+        unsubscribeLibraryChanges = libraryStore.listen(batch => void refresh(batch))
         // Probe the companion site once. A no-cors HEAD resolves (opaquely) when the site
         // answers and rejects when it's unreachable, gating the Community links either way.
         void fetch(WEEB_SITE_URL, { method: "HEAD", mode: "no-cors", credentials: "omit" })
@@ -631,6 +631,8 @@
             .catch(() => {})
         void loadAnnouncements()
         await load()
+        // After the full list, which starts the background's views afresh, so the labels match the rows.
+        void sources.loadLabels()
         // Deep-link from the weeb.ltd site ("Open in StoryHoard"): the bridge opens
         // /app.html?open=<library-id> after adding + resolving the title, so land the
         // user on that title's page. Cleared from the URL so a reload doesn't reopen it.
@@ -943,16 +945,15 @@
     // refocus-triggered refresh() racing a live-event-triggered one could
     // otherwise let the slower response's stale library data land last and
     // clobber the newer one.
-    async function refresh() {
-        const ticket = libraryStore.ticket()
-        const [nextLibrary, nextSettings] = await Promise.all([
-            libraryStore.list(),
+    // With a change batch, only the rows it names are read again (none when it touched no title).
+    async function refresh(batch?: ChangeBatch) {
+        const [current, nextSettings] = await Promise.all([
+            libraryStore.update(batch),
             sendRuntimeMessage<AppSettings>({ type: "settings:get" })
         ])
         // A newer refresh() call started while this one was in flight - let it win.
-        if (!libraryStore.isCurrent(ticket)) return
+        if (!current) return
 
-        libraryStore.set(nextLibrary)
         settingsStore.set(nextSettings)
         updateIntervalSelection = nextSettings.updateIntervalMinutes
         noGapSelection = nextSettings.noGapContinuous

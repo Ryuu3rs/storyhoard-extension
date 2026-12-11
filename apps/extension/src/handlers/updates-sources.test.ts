@@ -7,6 +7,7 @@ import { db, guardMangaOnCreate, guardMangaOnUpdate, switchMangaSource } from ".
 import type { LibraryManga } from "../database"
 import { _resetProtectedStoreForTests, getProtected } from "../protected-store"
 import { recordChanges } from "../test-support/change-recorder"
+import { invalidateAllViews } from "../core/views/keyed-view"
 // Legacy libraries hold id-sized counts written before the guard existed; repair tests seed them with it off.
 function pauseIdGuard(): void {
     db.manga.hook("creating").unsubscribe(guardMangaOnCreate)
@@ -31,6 +32,7 @@ const {
     profileIds,
     tabListIds,
     noAccessIds,
+    accessHold,
     listChaptersViaRenderedTabMock,
     rollBackHealedRecipeMock
 } = vi.hoisted(() => ({
@@ -45,6 +47,8 @@ const {
     profileIds: new Set<string>(),
     tabListIds: new Set<string>(),
     noAccessIds: new Set<string>(),
+    // When set, each site-access answer is taken at the call and given only once the hold ends.
+    accessHold: { hold: undefined as Promise<void> | undefined, started: undefined as (() => void) | undefined },
     listChaptersViaRenderedTabMock: vi.fn(),
     rollBackHealedRecipeMock: vi.fn()
 }))
@@ -53,7 +57,12 @@ vi.mock("../arch-sources", () => ({
     isTrackingOnlySource: (id: string) => trackingOnlyIds.has(id),
     isProfileSource: (id: string) => profileIds.has(id),
     isTabListSource: (id: string) => tabListIds.has(id),
-    lacksSiteAccess: async (id: string) => noAccessIds.has(id),
+    lacksSiteAccess: async (id: string) => {
+        const answer = noAccessIds.has(id)
+        accessHold.started?.()
+        if (accessHold.hold) await accessHold.hold
+        return answer
+    },
     rollBackHealedRecipe: rollBackHealedRecipeMock
 }))
 
@@ -145,6 +154,8 @@ afterAll(() => unregisterFakeSites())
 
 beforeEach(async () => {
     await Promise.all([db.manga.clear(), db.sourceLinks.clear(), db.chapters.clear()])
+    // The stores are seeded and cleared directly, with no change events, so the views start from scratch.
+    invalidateAllViews()
     storageLocal = createStorageLocalStub()
     // @ts-expect-error -- test-only global shim; WXT injects the real `browser`
     // global at build time, but vitest runs modules directly with no polyfill.
@@ -165,6 +176,8 @@ beforeEach(async () => {
     profileIds.clear()
     tabListIds.clear()
     noAccessIds.clear()
+    accessHold.hold = undefined
+    accessHold.started = undefined
     listChaptersViaRenderedTabMock.mockReset()
     rollBackHealedRecipeMock.mockReset()
 })
@@ -3805,6 +3818,147 @@ describe("statusWithSiteOffTitles", () => {
 
         expect(bulkGet).not.toHaveBeenCalled()
         expect(toArray).toHaveBeenCalledTimes(1)
+    })
+
+    describe("as a view kept current by change events", () => {
+        const offIds = async () => {
+            const { statusWithSiteOffTitles } = await import("./updates-sources")
+            return ((await statusWithSiteOffTitles()) as Status | null)?.relinkTitles?.map(row => row.mangaId).sort()
+        }
+        const fullReads = () => [vi.spyOn(db.manga, "toArray"), vi.spyOn(db.sourceLinks, "toArray")]
+
+        it("reads only the title a change names, never the whole library again", async () => {
+            const { updateManga } = await import("../database")
+            await seedLibrary()
+            expect(await offIds()).toEqual(["m-gone", "m-off", "m-off-2"])
+
+            await updateManga("m-off-2", { onHold: true })
+            const scans = fullReads()
+            const titleReads = vi.spyOn(db.manga, "bulkGet")
+
+            expect(await offIds()).toEqual(["m-gone", "m-off"])
+            for (const scan of scans) expect(scan).not.toHaveBeenCalled()
+            expect(titleReads.mock.calls).toEqual([[["m-off-2"]]])
+        })
+
+        it("reports nothing and works nothing out again for a write that changes nothing", async () => {
+            const { updateManga } = await import("../database")
+            await seedLibrary()
+            await offIds()
+            changes.clear()
+
+            await updateManga("m-off", { title: "Off Site Title" })
+
+            expect(changes.events()).toEqual([])
+            const scans = fullReads()
+            const titleReads = vi.spyOn(db.manga, "bulkGet")
+            const linkReads = vi.spyOn(db.sourceLinks, "bulkGet")
+            expect(await offIds()).toEqual(["m-gone", "m-off", "m-off-2"])
+            for (const spy of [...scans, titleReads, linkReads]) expect(spy).not.toHaveBeenCalled()
+        })
+
+        it("works the titles out again when site access is added or removed", async () => {
+            const { siteAccessChanged } = await import("./updates-sources")
+            await seedLibrary()
+            expect(await offIds()).toEqual(["m-gone", "m-off", "m-off-2"])
+
+            noAccessIds.delete("mangadex")
+            expect(await offIds()).toEqual(["m-gone", "m-off", "m-off-2"])
+            siteAccessChanged()
+
+            expect(await offIds()).toEqual(["m-gone"])
+        })
+
+        it("works the titles out again when the registry's adapters change", async () => {
+            await seedLibrary()
+            expect(await offIds()).toEqual(["m-gone", "m-off", "m-off-2"])
+
+            const unregister = registerFakeSites("gone-site")
+            try {
+                expect(await offIds()).toEqual(["m-off", "m-off-2"])
+            } finally {
+                unregister()
+            }
+            expect(await offIds()).toEqual(["m-gone", "m-off", "m-off-2"])
+        })
+
+        it("keeps a site's titles on the list after its access is taken back mid-build", async () => {
+            const { siteAccessChanged } = await import("./updates-sources")
+            const { updateManga } = await import("../database")
+            await db.manga.bulkPut([makeManga({ id: "m1" }), makeManga({ id: "m2", sourceId: "kagane" })])
+            await db.sourceLinks.bulkPut([makeLink("m1"), makeLink("m2", "kagane")])
+            expect(await offIds()).toBeUndefined()
+
+            // A title change makes the next read build the list again.
+            await updateManga("m2", { title: "m2 renamed" })
+            let release!: () => void
+            accessHold.hold = new Promise<void>(resolve => (release = resolve))
+            let building!: () => void
+            const started = new Promise<void>(resolve => (building = resolve))
+            accessHold.started = () => building()
+
+            const inFlight = offIds()
+            await started
+            // Both sites' access is taken back while the build waits on its first answer; no re-registration
+            // follows a removal, so only the permission event says so.
+            noAccessIds.add("mangadex")
+            noAccessIds.add("kagane")
+            siteAccessChanged()
+            accessHold.started = undefined
+            accessHold.hold = undefined
+            release()
+            // m1's site was answered before the removal, m2's after it.
+            expect(await inFlight).toEqual(["m2"])
+
+            expect(await offIds()).toEqual(["m1", "m2"])
+        })
+
+        it("works the titles out again when the sites the user approved change", async () => {
+            const { approveSiteOrigins, forgetSiteOrigins } = await import("../site-approvals")
+            await seedLibrary()
+            expect(await offIds()).toEqual(["m-gone", "m-off", "m-off-2"])
+
+            noAccessIds.delete("mangadex")
+            await approveSiteOrigins(["https://mangadex.example/*"])
+            expect(await offIds()).toEqual(["m-gone"])
+
+            noAccessIds.add("mangadex")
+            await forgetSiteOrigins(["https://mangadex.example/*"])
+            expect(await offIds()).toEqual(["m-gone", "m-off", "m-off-2"])
+        })
+
+        it("drops a removed title from the site-off list, the stats and the source labels' counts", async () => {
+            const { removeManga } = await import("../database")
+            const { getLocalStats } = await import("../stats")
+            const { listSourceLabels } = await import("../source-prefs")
+            const { beginUserSourcesInit } = await import("../background/user-sources-ready")
+            beginUserSourcesInit(async () => undefined)
+            await db.manga.bulkPut([makeManga({ id: "keep", sourceId: "kagane" }), makeManga({ id: "gone" })])
+            await db.sourceLinks.bulkPut([makeLink("keep", "kagane"), makeLink("gone")])
+            noAccessIds.add("mangadex")
+            expect((await getLocalStats()).mangaCount).toBe(2)
+            expect(await offIds()).toEqual(["gone"])
+            expect((await listSourceLabels()).find(info => info.id === "mangadex")?.used).toBe(true)
+
+            await removeManga("gone")
+
+            expect((await getLocalStats()).mangaCount).toBe(1)
+            expect(await offIds()).toEqual([])
+            expect((await listSourceLabels()).find(info => info.id === "mangadex")?.used).not.toBe(true)
+        })
+
+        it("starts again from the stores when a page reads the full list", async () => {
+            const { listTitles } = await import("../library-views")
+            await seedLibrary()
+            expect(await offIds()).toEqual(["m-gone", "m-off", "m-off-2"])
+
+            // Written straight to the store, with no event, as a test fixture or a schema upgrade would.
+            await db.manga.delete("m-off-2")
+            expect(await offIds()).toEqual(["m-gone", "m-off", "m-off-2"])
+            await listTitles()
+
+            expect(await offIds()).toEqual(["m-gone", "m-off"])
+        })
     })
 })
 

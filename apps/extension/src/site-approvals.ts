@@ -19,20 +19,33 @@ async function approvedOrigins(): Promise<Set<string>> {
     }
 }
 
+const approvalListeners = new Set<() => void>()
+
+// Calls `listener` each time the approved sites change, so what was worked out from them is worked out again.
+export function onSiteApprovalsChanged(listener: () => void): () => void {
+    approvalListeners.add(listener)
+    return () => approvalListeners.delete(listener)
+}
+
+async function storeApproved(approved: Set<string>): Promise<void> {
+    await setProtected("approvedSiteOrigins", [...approved])
+    for (const listener of approvalListeners) listener()
+}
+
 // Called only from flows the user started: adding or following a site.
 export async function approveSiteOrigins(origins: readonly string[]): Promise<void> {
     if (origins.length === 0) return
     const approved = await approvedOrigins()
     const before = approved.size
     for (const origin of origins) approved.add(origin)
-    if (approved.size !== before) await setProtected("approvedSiteOrigins", [...approved])
+    if (approved.size !== before) await storeApproved(approved)
 }
 
 export async function forgetSiteOrigins(origins: readonly string[]): Promise<void> {
     const approved = await approvedOrigins()
     let changed = false
     for (const origin of origins) changed = approved.delete(origin) || changed
-    if (changed) await setProtected("approvedSiteOrigins", [...approved])
+    if (changed) await storeApproved(approved)
 }
 
 // A grant whose host is a wildcard ("https://*/*", "https://*.com/*") covers sites the user never named.

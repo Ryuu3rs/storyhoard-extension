@@ -61,8 +61,8 @@ describe("library store", () => {
     it("listens for row changes only while the tab is visible, and on every return to it", async () => {
         const { libraryStore } = await freshStore()
         const { LIBRARY_TABLES, PAGE_DEBOUNCE_MS } = await import("../../page-refresh")
-        const reload = vi.fn()
-        libraryStore.listen(reload)
+        const onChange = vi.fn()
+        libraryStore.listen(onChange)
         expect(subscribeChangesWhenVisible).toHaveBeenCalledWith(LIBRARY_TABLES, expect.any(Function), {
             debounceMs: PAGE_DEBOUNCE_MS,
             everyShow: true
@@ -70,10 +70,160 @@ describe("library store", () => {
         const listener = subscribeChangesWhenVisible.mock.calls[0]![1] as (batch: unknown) => void
 
         listener([{ table: "manga", ids: ["a"], fields: ["listBaselinePending"] }])
-        expect(reload).not.toHaveBeenCalled()
-        listener([{ table: "manga", ids: ["a"], fields: ["title"] }])
-        expect(reload).toHaveBeenCalledTimes(1)
+        expect(onChange).not.toHaveBeenCalled()
+        const batch = [{ table: "manga", ids: ["a"], fields: ["title"] }]
+        listener(batch)
+        expect(onChange).toHaveBeenLastCalledWith(batch)
         listener(undefined)
-        expect(reload).toHaveBeenCalledTimes(2)
+        expect(onChange).toHaveBeenCalledTimes(2)
+        expect(onChange).toHaveBeenLastCalledWith()
+    })
+})
+
+describe("library store updates from change batches", () => {
+    const at = (id: string, updatedAt: number, title = id) => ({ id, title, updatedAt }) as LibraryManga
+    const ids = (rows: readonly LibraryManga[]) => rows.map(row => row.id)
+
+    it("patches only the rows a title event names, in list order, without a full read", async () => {
+        const { libraryStore } = await freshStore()
+        libraryStore.set([at("c", 30), at("b", 20), at("a", 10)])
+        sendRuntimeMessage.mockResolvedValueOnce([at("a", 40, "A again")])
+
+        expect(await libraryStore.update([{ table: "manga", ids: ["a"], fields: ["title", "updatedAt"] }])).toBe(true)
+
+        expect(sendRuntimeMessage).toHaveBeenCalledTimes(1)
+        expect(sendRuntimeMessage).toHaveBeenCalledWith({ type: "library:rows", ids: ["a"] })
+        expect(ids(libraryStore.rows)).toEqual(["a", "c", "b"])
+        expect(libraryStore.rows[0]!.title).toBe("A again")
+    })
+
+    it("adds a new title and drops a removed one", async () => {
+        const { libraryStore } = await freshStore()
+        libraryStore.set([at("b", 20), at("a", 10)])
+        sendRuntimeMessage.mockResolvedValueOnce([at("n", 15)])
+
+        await libraryStore.update([{ table: "manga", ids: ["n", "a"] }])
+
+        expect(ids(libraryStore.rows)).toEqual(["b", "n"])
+    })
+
+    it("orders a tie as the list does, the larger id first", async () => {
+        const { libraryStore } = await freshStore()
+        libraryStore.set([at("b", 20), at("a", 10)])
+        sendRuntimeMessage.mockResolvedValueOnce([at("a", 20)])
+
+        await libraryStore.update([{ table: "manga", ids: ["a"] }])
+
+        expect(ids(libraryStore.rows)).toEqual(["b", "a"])
+    })
+
+    it("asks for nothing when the batch changed no title row", async () => {
+        const { libraryStore } = await freshStore()
+        libraryStore.set([at("a", 10)])
+        const before = libraryStore.rows
+
+        expect(await libraryStore.update([{ table: "progress", ids: ["p"], titleIds: ["a"] }])).toBe(true)
+
+        expect(sendRuntimeMessage).not.toHaveBeenCalled()
+        expect(libraryStore.rows).toBe(before)
+    })
+
+    it("reads every row for a broad change or no batch", async () => {
+        const { libraryStore } = await freshStore()
+        sendRuntimeMessage.mockResolvedValue([at("x", 1)])
+
+        await libraryStore.update([{ table: "manga" }])
+        await libraryStore.update()
+
+        expect(sendRuntimeMessage.mock.calls).toEqual([[{ type: "library:list" }], [{ type: "library:list" }]])
+        expect(ids(libraryStore.rows)).toEqual(["x"])
+    })
+
+    it("reads every row when a full read is already on its way", async () => {
+        const { libraryStore } = await freshStore()
+        let answerFirst!: (rows: LibraryManga[]) => void
+        sendRuntimeMessage
+            .mockImplementationOnce(() => new Promise(resolve => (answerFirst = resolve)))
+            .mockResolvedValueOnce([at("a", 2)])
+        const first = libraryStore.update()
+
+        expect(await libraryStore.update([{ table: "manga", ids: ["a"] }])).toBe(true)
+        answerFirst([at("a", 1)])
+
+        expect(await first).toBe(false)
+        expect(sendRuntimeMessage.mock.calls.map(call => (call[0] as { type: string }).type)).toEqual([
+            "library:list",
+            "library:list"
+        ])
+        expect(libraryStore.rows[0]!.updatedAt).toBe(2)
+    })
+
+    it("drops a patch a later full read already covers", async () => {
+        const { libraryStore } = await freshStore()
+        libraryStore.set([at("a", 1)])
+        let answerPatch!: (rows: LibraryManga[]) => void
+        sendRuntimeMessage
+            .mockImplementationOnce(() => new Promise(resolve => (answerPatch = resolve)))
+            .mockResolvedValueOnce([at("a", 3)])
+        const patch = libraryStore.update([{ table: "manga", ids: ["a"] }])
+
+        await libraryStore.update()
+        answerPatch([at("a", 2)])
+        await patch
+
+        expect(libraryStore.rows[0]!.updatedAt).toBe(3)
+    })
+
+    it("keeps the newest answer for a title when two patches cross", async () => {
+        const { libraryStore } = await freshStore()
+        libraryStore.set([at("a", 1)])
+        let answerOld!: (rows: LibraryManga[]) => void
+        sendRuntimeMessage
+            .mockImplementationOnce(() => new Promise(resolve => (answerOld = resolve)))
+            .mockResolvedValueOnce([at("a", 3)])
+        const older = libraryStore.update([{ table: "manga", ids: ["a"] }])
+
+        await libraryStore.update([{ table: "manga", ids: ["a"] }])
+        answerOld([at("a", 2)])
+        await older
+
+        expect(libraryStore.rows[0]!.updatedAt).toBe(3)
+    })
+    it("drops the old row and shows the new one when a batch names both ids of a rekeyed title", async () => {
+        const { libraryStore } = await freshStore()
+        libraryStore.set([at("old", 5), at("other", 1)])
+        sendRuntimeMessage.mockImplementation(async (request: { type: string; ids?: string[] }) => {
+            if (request.type !== "library:rows") throw new Error(`unexpected ${request.type}`)
+            return request.ids!.includes("new") ? [at("new", 6)] : []
+        })
+
+        await libraryStore.update([{ table: "manga", ids: ["old", "new"] }])
+
+        expect(libraryStore.rows.map(row => row.id)).toEqual(["new", "other"])
+    })
+
+    it("reads the whole list for more than 200 titles", async () => {
+        const { libraryStore } = await freshStore()
+        sendRuntimeMessage.mockResolvedValue([at("a", 1)])
+
+        await libraryStore.update([{ table: "manga", ids: Array.from({ length: 201 }, (_, i) => `t${i}`) }])
+
+        expect(sendRuntimeMessage).toHaveBeenCalledWith({ type: "library:list" })
+        expect(sendRuntimeMessage).not.toHaveBeenCalledWith(expect.objectContaining({ type: "library:rows" }))
+    })
+
+    it("never lands a patch over a full read that started after it", async () => {
+        const { libraryStore } = await freshStore()
+        libraryStore.set([at("a", 2, "a0")])
+        let answerRows!: (rows: LibraryManga[]) => void
+        sendRuntimeMessage.mockImplementation((request: { type: string }) => {
+            if (request.type === "library:rows") return new Promise(resolve => (answerRows = resolve))
+            return Promise.resolve([at("a", 3, "a2")])
+        })
+        const patch = libraryStore.update([{ table: "manga", ids: ["a"] }])
+        await libraryStore.reload()
+        answerRows([at("a", 2, "a1")])
+        await patch
+        expect(libraryStore.rows.map(row => row.title)).toEqual(["a2"])
     })
 })

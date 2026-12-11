@@ -1,7 +1,7 @@
 import "fake-indexeddb/auto"
 import { afterEach, beforeEach, describe, expect, it } from "vitest"
 import { changeBus, type ChangeBatch } from "../events"
-import { db, trackAllTitles, trackTitles, type LibraryManga } from "../../database"
+import { db, trackAllTitles, trackTitles, updateManga, type LibraryManga } from "../../database"
 import { changeEventFor, changedFields } from "./row-changes"
 
 const A = "src-a:manga:a"
@@ -154,5 +154,20 @@ describe("trackAllTitles", () => {
     it("reports nothing for a bulk write that changed nothing", async () => {
         await trackAllTitles(() => db.manga.bulkPut([title(A), title(B)]))
         expect(emitted()).toEqual([])
+    })
+})
+
+describe("a tracked write inside a transaction that aborts", () => {
+    it("reports nothing", async () => {
+        await expect(
+            db.transaction("rw", db.manga, db.sourceLinks, async () => {
+                await trackTitles([A], () => db.manga.update(A, { title: "renamed" }))
+                await updateManga(A, { notes: "x" } as Partial<LibraryManga>)
+                throw new Error("abort")
+            })
+        ).rejects.toThrow("abort")
+        await new Promise(resolve => setTimeout(resolve, 30))
+        expect(emitted()).toEqual([])
+        expect((await db.manga.get(A))?.title).toBe(A)
     })
 })
