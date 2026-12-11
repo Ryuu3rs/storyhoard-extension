@@ -3,7 +3,7 @@ import type { SyncValues } from "../../features/account-sync/sync-merge"
 import { keepIdsWithTheirNumbers } from "./titles"
 import type { SourceLinkRecord } from "@amr/contracts"
 
-// Account-sync writes (handlers/account.ts). A pulled server copy is applied only after the
+// Account-sync writes (features/account-sync/account-handlers.ts). A pulled server copy is applied only after the
 // caller has checked it is newer than the local row, so these are plain writes with no merge.
 export async function applySyncedManga(mangaId: string, patch: Partial<LibraryManga>): Promise<void> {
     await trackTitles([mangaId], () => db.manga.update(mangaId, patch))

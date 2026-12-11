@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest"
 import { mergeSourceStatus, mergeTitleStatus, type MergeableStatus } from "./update-status-merge"
 
 // A status written by an older build has no failedTitleIds / relinkTitleIds. Its rows are capped
-// at 200 (ERROR_ROWS_CAP / RELINK_TITLES_CAP in handlers/updates-sources.ts) while its counts are not.
+// at 200 (ERROR_ROWS_CAP / RELINK_TITLES_CAP in features/updates/handlers.ts) while its counts are not.
 describe("a legacy stored status without title id lists", () => {
     const rows = (n: number, sourceId: string) =>
         Array.from({ length: n }, (_, i) => ({ mangaId: `${sourceId}:m${i}`, title: `T${i}`, sourceId }))

@@ -463,7 +463,7 @@ async function runCoverBackfill(mangaId?: string): Promise<CoverBackfillResult> 
     return { updated, remaining, total: targets.length }
 }
 
-// Only one apply run at a time - mirrors updates-sources.ts's updateCheckRunning /
+// Only one apply run at a time - mirrors features/updates/handlers.ts's updateCheckRunning /
 // genreBackfillRunning module-scope guard pattern. This mutates and deletes real
 // library rows, so two overlapping applies racing on the same groups is worth
 // blocking outright rather than trying to make them safely interleave.
@@ -687,7 +687,7 @@ export const libraryHandlers: HandlerMap = {
 
     "library:clear": async () => {
         // Safety-net snapshot before the fully destructive wipe - matches the
-        // data:import / sync:pull pattern (see handlers/data-sync-settings.ts) so a
+        // data:import / sync:pull pattern (see features/data-sync/data-sync-settings-handlers.ts) so a
         // library clear is undoable via data:backup:restore like any other
         // destructive path.
         await createBackup("pre-clear")

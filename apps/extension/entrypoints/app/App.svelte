@@ -17,7 +17,7 @@
         type LibraryAccessGap,
         type SiteAccessState
     } from "../../src/features/sources/library-site-access"
-    import { getCachedCovers } from "../../src/core/repositories/covers"
+    import { savedCoversFor } from "../../src/core/views/covers"
     import {
         FIXIT_HIDDEN_KEY,
         countFixProblems,
@@ -32,7 +32,6 @@
     } from "../../src/features/sources/profile-health"
     import type { Suggestion } from "../../src/features/discover/suggestions"
     import { coverCrossOrigin, proxiedCoverUrl } from "../../src/features/library/cover-crossorigin"
-    import { repairMangahubChapterNumbers } from "../../src/features/updates/handlers"
     import { formatUpdateFailureLog } from "../../src/features/updates/updates-failure-log"
     import {
         COMMUNITY_DATA_PERMISSION,
@@ -467,7 +466,7 @@
         sourceId?: string
         startedAt: number
     } | null>(null)
-    // Must match STALE_PROGRESS_TIMEOUT_MS in src/handlers/updates-sources.ts - a
+    // Must match STALE_PROGRESS_TIMEOUT_MS in src/features/updates/handlers.ts - a
     // running=true progress record older than this is treated as a crashed check
     // rather than a real one still in flight.
     const UPDATE_PROGRESS_STALE_MS = 15 * 60 * 1000
@@ -661,11 +660,11 @@
         hasPermission = await sendRuntimeMessage<boolean>({ type: "source:permission:check" })
         if (hasPermission) {
             void maybeBackfillCovers()
-            // Invisible, one-time maintenance: fixes already-poisoned MangaHub badges
-            // (see repairMangahubChapterNumbers) within a normal app session - no UI,
-            // no progress bar. The function itself guards against re-running via a
-            // persisted storage flag, so this call is safe on every mount.
-            void repairMangahubChapterNumbers()
+            // Invisible, one-time maintenance: the background heals badges poisoned by
+            // internal chapter ids within a normal app session - no UI, no progress bar.
+            // The sweep guards against re-running via a persisted storage flag, so this
+            // call is safe on every mount.
+            void sendRuntimeMessage({ type: "updates:repair-chapter-numbers" }).catch(() => undefined)
         }
         try {
             const stored = await browser.storage.local.get("onboardingDismissed")
@@ -687,7 +686,7 @@
                 // service worker died mid-loop) would otherwise disable "Check all"
                 // forever if automatic interval checks are off - mirrors the same
                 // STALE_PROGRESS_TIMEOUT_MS threshold the updates:check handler uses to
-                // self-heal server-side (src/handlers/updates-sources.ts).
+                // self-heal server-side (src/features/updates/handlers.ts).
                 const isStale = stored.running && Date.now() - stored.startedAt > UPDATE_PROGRESS_STALE_MS
                 checkingUpdates = stored.running && !isStale
             }
@@ -754,8 +753,7 @@
     // existing object URL is revoked and recreated from the fresh blob; ids whose
     // cachedAt is unchanged keep their existing URL untouched, same as before.
     async function loadCachedCovers() {
-        // A saved image is the source's, so it must not hide a cover the account has fixed.
-        const records = await getCachedCovers(libraryStore.rows.filter(m => !m.displayCoverUrl).map(m => m.id))
+        const records = await savedCoversFor(libraryStore.rows)
         const next: Record<string, string> = {}
         const nextCachedAt: Record<string, number> = {}
         // Revoke only after coverSrcs points at the replacement URLs, so no

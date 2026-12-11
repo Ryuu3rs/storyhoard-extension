@@ -1127,9 +1127,10 @@ describe("placedAt from mergeMangaRecords", () => {
     })
 
     // Ruling: a merge onto an id another device removed keeps the merged title, as a relink does. The merge stamp
-    // makes the title a real re-add when the push meets the removal (handlers/account.ts pushRows, reason
-    // "deleted"), and the merge moves the row clock with it, so the re-add is newer than the removal on the account
-    // (lib/sync/merge-rules.ts mergeFullRow) instead of being refused and taking the merged title away everywhere.
+    // makes the title a real re-add when the push meets the removal (features/account-sync/account-handlers.ts
+    // pushRows, reason "deleted"), and the merge moves the row clock with it, so the re-add is newer than the removal
+    // on the account (lib/sync/merge-rules.ts mergeFullRow) instead of being refused and taking the merged title
+    // away everywhere.
     it("library:merge onto an id another device removed, met at push: the re-added title is kept", async () => {
         const p = manga({ id: "demo:manga:mp", title: "Same" })
         const l = manga({ id: "demo:manga:ml", title: "Same", lastReadChapterNumber: 7, rating: 4 })

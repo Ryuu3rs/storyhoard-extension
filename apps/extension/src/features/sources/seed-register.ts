@@ -10,7 +10,7 @@
 // SAFETY CONTRACT (each point has a test in migration-seed-safety.test.ts):
 //   * Additive only. Writes touch `archProfiles` rows and one storage.local flag - never db.manga,
 //     db.sourceLinks, chapters, progress or any other store. No new Dexie version or store, and it
-//     deliberately does NOT run inside a Dexie `.upgrade()` callback: database.ts documents that
+//     deliberately does NOT run inside a Dexie `.upgrade()` callback: core/db/database.ts documents that
 //     Firefox auto-commits a versionchange transaction when non-IDB async work drains the
 //     microtask queue, which would abort the upgrade. This is plain runtime code on an open db.
 //   * The user's own captured/imported profile always wins: an id that already has an archProfiles

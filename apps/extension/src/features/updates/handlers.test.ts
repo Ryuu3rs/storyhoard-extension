@@ -1444,6 +1444,49 @@ describe("repairMangahubChapterNumbers one-shot poisoned-library sweep", () => {
         // abort the rest of the (empty, in this case) loop.
         expect(storageLocal.store.get("chapterIdRepairDone5")).toBe(true)
     })
+
+    it("runs the same sweep when a page asks through the updates:repair-chapter-numbers message", async () => {
+        const { updatesSourcesHandlers } = await import("./handlers")
+        const handler = updatesSourcesHandlers["updates:repair-chapter-numbers"]
+        expect(handler).toBeDefined()
+
+        const poisoned = makeManga({
+            id: "demo:manga:night-walker",
+            sourceId: "demo",
+            sourceMangaId: "night-walker",
+            mangaUrl: "https://reader.example.invalid/series/night-walker",
+            latestChapterNumber: 2650711
+        })
+        await db.manga.put(poisoned)
+        await db.chapters.bulkPut([
+            {
+                id: "demo:chapter:night-walker:105",
+                mangaId: poisoned.id,
+                sourceId: "demo",
+                title: "Chapter 105",
+                url: "https://reader.example.invalid/night-walker/105",
+                sortKey: 105
+            },
+            {
+                id: "demo:chapter:night-walker:2650711",
+                mangaId: poisoned.id,
+                sourceId: "demo",
+                title: "External chapter",
+                url: "https://reader.example.invalid/night-walker/2650711",
+                sortKey: 2650711
+            }
+        ])
+
+        await expect(
+            handler!({ type: "updates:repair-chapter-numbers" }, { sender: { url: "chrome-extension://ext/app.html" } })
+        ).resolves.toBeUndefined()
+
+        expect(storageLocal.store.get("chapterIdRepairDone5")).toBe(true)
+        expect((await db.manga.get(poisoned.id))?.latestChapterNumber).toBe(105)
+        expect(await db.chapters.get("demo:chapter:night-walker:2650711")).toBeUndefined()
+        // Only the one site whose chapter list can hold internal ids is fetched again; this title heals locally.
+        expect(listChaptersForSourceMock).not.toHaveBeenCalled()
+    })
 })
 
 // Same unnumbered-chapter guard as checkUpdates (Infinity leak class, site 4) - this

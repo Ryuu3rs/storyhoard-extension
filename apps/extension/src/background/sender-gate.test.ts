@@ -97,7 +97,8 @@ describe("assertSenderMayRequest", () => {
             "handoff:confirm",
             "import:reader",
             "source:add-from-tab",
-            "source:turn-on"
+            "source:turn-on",
+            "updates:repair-chapter-numbers"
         ]) {
             expect(check({ type }, readerTab), type).toThrow(/not allowed/)
             expect(check({ type }, weebTab), type).toThrow(/not allowed/)

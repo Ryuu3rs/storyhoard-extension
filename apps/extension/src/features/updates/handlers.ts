@@ -1516,6 +1516,8 @@ export const updatesSourcesHandlers: HandlerMap = {
         return { started: true }
     },
     "updates:get": async () => await statusWithSiteOffTitles(),
+    // The app asks on every load once sites are allowed; the sweep's own flag keeps it to one run.
+    "updates:repair-chapter-numbers": async () => await repairMangahubChapterNumbers(),
     "updates:new-chapters": async request => {
         return await newChaptersFor(request.mangaId)
     },

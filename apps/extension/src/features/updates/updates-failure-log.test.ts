@@ -191,7 +191,7 @@ describe("formatUpdateFailureLog", () => {
         expect(log).not.toContain("evil.example")
     })
 
-    // BUGHUNT (numeric/label): the producer (handlers/updates-sources.ts) caps relinkTitles at
+    // BUGHUNT (numeric/label): the producer (features/updates/handlers.ts) caps relinkTitles at
     // RELINK_TITLES_CAP = 200, but needsRelink counts EVERY title. When more than the cap need a
     // relink the formatter reports relinkTitles.length as the total and drops needsRelink entirely,
     // so a library with 350 relink candidates shows "needs relink (200 titles)" and the true total

@@ -55,7 +55,7 @@ export const dataSyncSettingsHandlers: HandlerMap = {
     ...(LAB_BUILD ? { "data:seed": () => seedDatabase(sampleEntries(Date.now())) } : {}),
     // Response: BackupSummary[] = { id, createdAt, reason }[] - small and safe to
     // render directly in a list; call data:backup:restore with the chosen `id` to
-    // apply it. See database.ts's BackupSummary/listBackups for the full contract.
+    // apply it. See listBackups in core/repositories/backups.ts for the full contract.
     "data:backup:list": async () => {
         return await listBackups()
     },

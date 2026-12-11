@@ -112,10 +112,10 @@ export function startsWithUrlPrefix(url: string, prefix: string): boolean {
     return boundary === undefined || boundary === "/"
 }
 
-// Exported for handlers/library.ts's cleanup tool, which uses this to derive a
+// Exported for features/library/handlers.ts's cleanup tool, which uses this to derive a
 // readable placeholder title for a canonical manga record when the resolution
 // ladder only has a bare sourceMangaId slug (no scraped title) - see
-// resolveGroupFor in handlers/library.ts.
+// resolveGroupFor in features/library/handlers.ts.
 // Webtoons keys a title by its title_no, which reads as "Title No:5656"; the series slug in the path names it.
 export function placeholderSlug(u: URL, slug: string | null | undefined): string {
     if (WEBTOONS_HOSTNAMES.has(u.hostname)) {

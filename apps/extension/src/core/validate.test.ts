@@ -104,12 +104,12 @@ describe("exportEnvelopeSchema", () => {
         }
     })
 
-    // Regression for Bug 1: library:switch (handlers/library.ts) writes
+    // Regression for Bug 1: library:switch (features/library/handlers.ts) writes
     // chapterNumberingUnreliable onto the manga record when switching to MangaHub from
     // a source with existing read progress. Before this field was added to
     // libraryMangaSchema (which is .strict()), safeParse rejected the whole manga
     // record with "Unrecognized key", and the referential-integrity dropOrphans logic
-    // in database.ts then also dropped all of that manga's chapters/sourceLinks/
+    // in core/repositories/backups.ts then also dropped all of that manga's chapters/sourceLinks/
     // progress/historyEvents/pageBookmarks on the next import/sync-pull/restore.
     it("round-trips chapterNumberingUnreliable (previously missing from the strict schema, causing RECORD_INVALID data loss)", () => {
         const env = validEnvelope()
