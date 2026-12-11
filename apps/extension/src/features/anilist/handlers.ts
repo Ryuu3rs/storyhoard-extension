@@ -2,7 +2,7 @@ import { normalizeTitle } from "@amr/normalize"
 import { db, type LibraryManga } from "../../core/db/database"
 import { addImportedManga } from "../../core/repositories/library"
 import { getSettings } from "../../settings"
-import { neverRead, hasKnownLatest, hasNewerChapters, seriesFinished } from "../library/reading-status"
+import { hasKnownLatest, hasNewerChapters, neverRead, seriesFinished } from "../library"
 import {
     getAniListConfig,
     setAniListConfig,

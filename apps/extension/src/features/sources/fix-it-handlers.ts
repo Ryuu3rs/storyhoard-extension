@@ -18,7 +18,7 @@ import { isStillSample } from "../../core/sample-rows"
 import { approveSiteOrigins, holdsChosenAccess } from "./site-approvals"
 import { getSourceById } from "./sources"
 import type { SiteAccessState } from "./library-site-access"
-import { switchSource } from "../library/handlers"
+import { switchSource } from "../library"
 
 // The handlers behind the update-check fix-it page. Each one acts on a whole group the page shows, so
 // the user fixes a problem with one click instead of opening titles one at a time.

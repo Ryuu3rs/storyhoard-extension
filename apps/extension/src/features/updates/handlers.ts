@@ -22,9 +22,8 @@ import {
     resolveGenresFor,
     searchManga
 } from "../sources/sources"
-import { fetchCoverBlob } from "../library/covers"
+import { fetchCoverBlob, proxiedCoverUrl } from "../library"
 import { isPublicCoverUrl } from "../../core/cover-url"
-import { proxiedCoverUrl } from "../library/cover-crossorigin"
 import { resolveMetadata } from "../metadata"
 import { diag } from "../../core/log"
 import { getSettings } from "../../settings"

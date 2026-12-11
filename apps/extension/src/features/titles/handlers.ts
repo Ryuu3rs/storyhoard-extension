@@ -17,7 +17,7 @@ import {
 } from "./title-sources"
 import { keptSourceVersion, recordMirrorVersions } from "./work-versions"
 import { workKeyOf } from "../../core/work-identity"
-import { switchSource } from "../library/handlers"
+import { switchSource } from "../library"
 import type { HandlerMap } from "../../background/handler-types"
 
 async function alreadyOnSite(manga: LibraryManga, sourceId: string): Promise<boolean> {

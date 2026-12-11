@@ -6,7 +6,7 @@ import { createBackup } from "../../core/repositories/backups"
 import { getImportFormat, type ImportedManga } from "./"
 import { buildAdoptRequest, entryNeedsSource, resolveSource } from "../titles"
 import { sanitizePageText } from "../../core/page-text"
-import { switchSource } from "../library/handlers"
+import { switchSource } from "../library"
 
 // Upper bound on how many sourceless rows one auto-resolve pass will touch, so a huge
 // imported library can't fire hundreds of live source searches in a single run. The
