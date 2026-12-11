@@ -32,6 +32,7 @@ import { cacheCover, dropCachedCover, dropPlaceholderCover } from "../../core/re
 import { getActivityCalendar, getLocalStats } from "../stats"
 import {
     chaptersForLanguage,
+    fetchChapterHtmlViaTab,
     findSource,
     listChaptersBySource,
     listChaptersForSource,
@@ -40,7 +41,7 @@ import {
     resolveCoverFor,
     resolveMangaUrl,
     tabOriginsForSource
-} from "../sources/sources"
+} from "../sources"
 import { getSettings } from "../../settings"
 import { isBotBlocked } from "../on-page"
 import { ensureOwnSourceVersions, matchReadChapterByUrl } from "../titles"
@@ -50,7 +51,6 @@ import { isPublicCoverUrl } from "../../core/cover-url"
 import { proxiedCoverUrl } from "./cover-crossorigin"
 import { resolveMetadata } from "../metadata"
 import { diag } from "../../core/log"
-import { fetchChapterHtmlViaTab } from "../sources/tab-fetch"
 import { matchReadChapterId } from "../../core/chapter-number"
 import { removeFromAniList } from "../anilist"
 import { contentScriptPage, fromContentScript, type HandlerMap } from "../../background/handler-types"

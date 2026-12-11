@@ -4,7 +4,8 @@ import { beforeEach, describe, expect, it, vi } from "vitest"
 
 vi.stubGlobal("browser", fakeBrowser)
 
-vi.mock("@amr/sources", () => ({
+vi.mock("@amr/sources", async importOriginal => ({
+    ...(await importOriginal<typeof import("@amr/sources")>()),
     sourceRegistry: {
         get: vi.fn((id: string) => (id === "webtoons" ? { manifest: { languages: ["en"] } } : undefined))
     }

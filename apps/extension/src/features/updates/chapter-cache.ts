@@ -9,8 +9,13 @@ import {
 import { db, trackKeys, trackTitles, type LibraryManga } from "../../core/db/database"
 import { chaptersForUpdateCheck } from "../../core/repositories/chapters"
 import { getSettings } from "../../settings"
-import { findSource, listChaptersBySource, listChaptersFromSourceHtml, tabOriginsForSource } from "../sources/sources"
-import { fetchChapterHtmlViaTab } from "../sources/tab-fetch"
+import {
+    fetchChapterHtmlViaTab,
+    findSource,
+    listChaptersBySource,
+    listChaptersFromSourceHtml,
+    tabOriginsForSource
+} from "../sources"
 
 // Manga IDs currently having their chapter list refreshed, mapped to the in-flight
 // refresh promise - dedupes concurrent calls for the same manga (e.g. capturing

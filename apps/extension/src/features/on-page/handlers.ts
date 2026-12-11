@@ -11,7 +11,30 @@ import { chapterNumberInPath } from "../../core/chapter-number"
 import { diag } from "../../core/log"
 import { OPAQUE_ID_MIN, parseChapterLabel } from "@amr/source-sdk"
 import { workKeyOf } from "../../core/work-identity"
-import { getRankedSourceOrder, labelForSource } from "../sources/source-prefs"
+import {
+    adoptFormerSeriesEntries,
+    captureTabSignals,
+    chapterListForUrl,
+    chaptersForLanguage,
+    DETECTED_SOURCE_PREFIX,
+    detectedPageFor,
+    fetchChapterHtmlViaTab,
+    findSource,
+    getCachedOfficialSites,
+    getRankedSourceOrder,
+    getSourceById,
+    isOfficialHost,
+    isProfileSource,
+    isTextNumberedSource,
+    isVerifiedOfficialHost,
+    labelForSource,
+    listChaptersBySource,
+    registrableDomain,
+    renderedSelectorsOf,
+    resolveChapterFromHtml,
+    resolveChapterUrl,
+    tabOriginsForSource
+} from "../sources"
 import {
     rankWorkVersions,
     recordMirrorVersions,
@@ -21,27 +44,8 @@ import {
     type VersionCtx
 } from "../titles"
 import { looksLikeReaderPage } from "@amr/source-engine"
-import {
-    captureTabSignals,
-    chapterListForUrl,
-    isProfileSource,
-    isTextNumberedSource,
-    renderedSelectorsOf
-} from "../sources/arch-sources"
 import { chaptersFromObservedList, observedTargetOf, recordObservedChapters } from "./observed-chapter-list"
-import { getCachedOfficialSites, isOfficialHost, isVerifiedOfficialHost } from "../sources/official-sources"
-import {
-    chaptersForLanguage,
-    findSource,
-    getSourceById,
-    listChaptersBySource,
-    resolveChapterFromHtml,
-    resolveChapterUrl,
-    tabOriginsForSource
-} from "../sources/sources"
 import { getSettings } from "../../settings"
-import { DETECTED_SOURCE_PREFIX, detectedPageFor } from "../sources/detected-site"
-import { registrableDomain } from "../sources/source-scope"
 import { sanitizePageText } from "../../core/page-text"
 import { holdPromotion } from "../../core/promotion-lock"
 import {
@@ -50,7 +54,6 @@ import {
     mineAndCacheEpisodesFromHtml,
     scheduleChapterListRefresh
 } from "../updates"
-import { fetchChapterHtmlViaTab } from "../sources/tab-fetch"
 import {
     captureChapter,
     isBotBlocked,
@@ -59,7 +62,6 @@ import {
     nameTitleFromPage,
     refreshExternalMangaMetadata
 } from "./capture"
-import { adoptFormerSeriesEntries } from "../sources/moved-series"
 import {
     contentScriptPage,
     fromContentScript,

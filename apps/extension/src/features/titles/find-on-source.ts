@@ -6,15 +6,21 @@
 
 import { stripSlugHash } from "@amr/source-engine"
 import { SourceChallengeError, SourceError, SourceRequestError } from "@amr/source-sdk"
-import { lacksSiteAccess, isProfileSource, isTabListSource, isTrackingOnlySource } from "../sources/arch-sources"
+import {
+    findSeriesOnSource,
+    getSourceById,
+    isDetectedSourceId,
+    isProfileSource,
+    isTabListSource,
+    isTrackingOnlySource,
+    lacksSiteAccess
+} from "../sources"
 import { db, type LibraryManga } from "../../core/db/database"
 import { listAllVersions } from "../../core/repositories/versions"
-import { isDetectedSourceId } from "../sources/detected-site"
 import { diag } from "../../core/log"
 import { hasNoSite } from "./find-source"
 import { isStillSample } from "../../core/sample-rows"
 import { seriesNameFromTitle } from "../on-page"
-import { findSeriesOnSource, getSourceById } from "../sources/sources"
 import { titleKey, workKeyOf } from "../../core/work-identity"
 
 export type FoundTitle = {

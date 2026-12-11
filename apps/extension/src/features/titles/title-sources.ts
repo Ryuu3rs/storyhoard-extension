@@ -2,19 +2,19 @@ import { SourceError } from "@amr/source-sdk"
 import { db, isHttpUrl, trackKeys, type LibraryManga } from "../../core/db/database"
 import { deleteVersion, listVersionsByWork } from "../../core/repositories/versions"
 import { listWorkOverrides } from "../../core/repositories/sources"
-import { isDetectedSourceId } from "../sources/detected-site"
-import { hasNoSite } from "./find-source"
-import { getCachedOfficialSites } from "../sources/official-sources"
-import { matchReadChapterId } from "../../core/chapter-number"
-import { isStillSample } from "../../core/sample-rows"
-import { listSourceLabels } from "../sources/source-prefs"
 import {
     findSource,
+    getCachedOfficialSites,
     getSourceById,
+    isDetectedSourceId,
     listChaptersForSource,
+    listSourceLabels,
     resolveChapterUrl,
     resolveMangaUrl
-} from "../sources/sources"
+} from "../sources"
+import { hasNoSite } from "./find-source"
+import { matchReadChapterId } from "../../core/chapter-number"
+import { isStillSample } from "../../core/sample-rows"
 import { ownSourceVersion, recordMirrorVersions, versionIdFor } from "./work-versions"
 import { workKeyOf } from "../../core/work-identity"
 

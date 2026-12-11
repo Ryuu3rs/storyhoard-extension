@@ -9,7 +9,7 @@ import {
 } from "../../core/repositories/bookmarks"
 import { getLogs } from "../../core/repositories/logs"
 import { getAnalyticsSummary, recordAnalyticsEvent } from "../../core/repositories/analytics"
-import { resolveChapterUrl } from "../sources/sources"
+import { resolveChapterUrl } from "../sources"
 import { getAniListConfig } from "../anilist"
 import { getSyncConfig } from "./sync"
 import { getCommunityProfile } from "../community"

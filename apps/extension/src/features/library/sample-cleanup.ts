@@ -8,7 +8,7 @@
 // runs after each of those too. Store builds only.
 
 import { recordTombstone } from "../account-sync"
-import { resyncStoredArchProfiles, rowOrigin } from "../sources/arch-sources"
+import { resyncStoredArchProfiles, rowOrigin } from "../sources"
 import { LAB_BUILD } from "../../build-flavor"
 import { db, trackKeys, trackTitles, type LibraryManga } from "../../core/db/database"
 import { createBackup } from "../../core/repositories/backups"

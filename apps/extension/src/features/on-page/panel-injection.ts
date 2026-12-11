@@ -1,10 +1,14 @@
-import { isProfileSource, renderedSelectorsOf } from "../sources/arch-sources"
+import {
+    detectedPageFor,
+    findSource,
+    getCachedOfficialSites,
+    isOfficialHost,
+    isProfileSource,
+    renderedSelectorsOf
+} from "../sources"
 import { LAB_BUILD } from "../../build-flavor"
-import { detectedPageFor } from "../sources/detected-site"
-import { findSource } from "../sources/sources"
 import { getSettings } from "../../settings"
 import { AMR_KOFI_URL, AMR_SUPPORT_LABEL } from "../../support"
-import { getCachedOfficialSites, isOfficialHost } from "../sources/official-sources"
 import { injectChapterPrompt, type ChapterPromptSupport } from "./inject-chapter-prompt"
 import type { PanelMode } from "./panel-state"
 import { popupGuardMain } from "./popup-guard"

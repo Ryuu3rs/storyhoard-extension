@@ -15,19 +15,35 @@ import { cacheCover } from "../../core/repositories/covers"
 import {
     chaptersForLanguage,
     checkSourcePermission,
+    followMovedSeries,
     getMangaChapters,
+    inSlowLane,
+    isDetectedSourceId,
+    isProfileSource,
+    isSeriesGone,
+    isTabListSource,
+    isTrackingOnlySource,
+    lacksSiteAccess,
     listChaptersForSource,
     listMangaChapters,
+    listSourceLabels,
+    listSourcePingTargets,
+    onSiteApprovalsChanged,
+    onSourceDomain,
+    readProfileHealth,
+    recordChallengedSites,
+    recordProfileRuns,
     resolveCoverFor,
     resolveGenresFor,
-    searchManga
-} from "../sources/sources"
+    rollBackHealedRecipe,
+    searchManga,
+    type ProfileRunObservation
+} from "../sources"
 import { fetchCoverBlob, proxiedCoverUrl } from "../library"
 import { isPublicCoverUrl } from "../../core/cover-url"
 import { resolveMetadata } from "../metadata"
 import { diag } from "../../core/log"
 import { getSettings } from "../../settings"
-import { recordChallengedSites } from "../sources/site-session"
 import { updateCheckCause, type RelinkReason } from "./update-check-cause"
 import { mergeSiteOffTitles, mergeSourceStatus, mergeTitleStatus, type MergeableStatus } from "./update-status-merge"
 import {
@@ -56,25 +72,13 @@ import {
     GITHUB_RELEASES_URL,
     scheduleUpdateContinuation
 } from "../../background/alarms"
-import {
-    isProfileSource,
-    isTabListSource,
-    isTrackingOnlySource,
-    lacksSiteAccess,
-    rollBackHealedRecipe
-} from "../sources/arch-sources"
-import { inSlowLane, readProfileHealth, recordProfileRuns, type ProfileRunObservation } from "../sources/profile-health"
-import { isDetectedSourceId } from "../sources/detected-site"
 import { isBotBlocked } from "../on-page"
-import { followMovedSeries, isSeriesGone } from "../sources/moved-series"
 import { MANGAHUB_INTERNAL_ID_MIN, listChaptersViaRenderedTab, purgeStaleMangahubChapterRows } from "./chapter-cache"
 import { delay, type HandlerMap } from "../../background/handler-types"
 import { userSourcesReady } from "../../background/user-sources-ready"
 import { KeyedView, ViewSummary, titleKeys } from "../../core/views/keyed-view"
-import { onSiteApprovalsChanged } from "../sources/site-approvals"
 import { titleRows } from "../../core/views/title-rows"
 import { UNLISTED_SOURCE_LABEL } from "../../core/source-labels"
-import { listSourceLabels, listSourcePingTargets, onSourceDomain } from "../sources/source-prefs"
 import { notifyNewChapters } from "./notifications"
 
 // Failed titles kept in the stored status, enough for the fix-it page to list each one.

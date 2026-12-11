@@ -5,8 +5,7 @@ import { listVersionsByWork, putVersions } from "../../core/repositories/version
 import { cancelFind, findAvailability, findTitlesOnSource } from "./find-on-source"
 import { diag } from "../../core/log"
 import { buildAdoptRequest, hasNoSite } from "./find-source"
-import { getCachedOfficialSites } from "../sources/official-sources"
-import { getSourceById } from "../sources/sources"
+import { getCachedOfficialSites, getSourceById } from "../sources"
 import {
     linkAnotherSite,
     listTitleSources,
