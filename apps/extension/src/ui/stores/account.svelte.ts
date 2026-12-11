@@ -1,0 +1,195 @@
+import type { AccountProfile } from "../../features/account-sync/account"
+import { sendRuntimeMessage } from "../../runtime"
+import { requestSyncData } from "../../features/account-sync/sync-data-permission"
+
+export type SyncStatus = {
+    hasToken: boolean
+    gistId?: string
+    autoSync: boolean
+    lastPushedAt?: number
+    lastPulledAt?: number
+}
+
+export type AniListStatus = {
+    hasToken: boolean
+    autoSync: boolean
+    syncMembership: boolean
+    statusPush?: boolean
+    statusPull?: boolean
+    lastSyncAt?: number
+    viewerName?: string
+}
+
+// The weeb.ltd account link, the GitHub Gist backup and AniList status, and the Scales wallet. The page loads them
+// at start because the sidebar, the wallet chip and the Firefox sync banner show them everywhere.
+class AccountStore {
+    profile = $state<AccountProfile | undefined>()
+    // The device token pasted on the account page, not the stored one.
+    linkToken = $state("")
+    busy = $state(false)
+    message = $state("")
+    nudgeDismissed = $state(false)
+    syncStatus = $state<SyncStatus | undefined>()
+    gistIdInput = $state("")
+    gistBusy = $state(false)
+    gistMessage = $state("")
+    anilistStatus = $state<AniListStatus | undefined>()
+    // On Firefox, account sync, the GitHub backup and AniList list sync send nothing until Firefox's
+    // browsingActivity data permission is granted. Every click that turns one on asks for it first.
+    syncDataGranted = $state(!import.meta.env.FIREFOX)
+    walletBalance = $state(0)
+
+    readonly linked = $derived(Boolean(this.profile?.token))
+    readonly syncInUse = $derived(
+        this.linked || Boolean(this.syncStatus?.hasToken) || Boolean(this.anilistStatus?.hasToken)
+    )
+    readonly showSyncDataPrompt = $derived(Boolean(import.meta.env.FIREFOX) && this.syncInUse && !this.syncDataGranted)
+    // The Settings sign-in nudge is shown until the user links an account or dismisses it.
+    readonly showNudge = $derived(!this.linked && !this.nudgeDismissed)
+
+    async loadAccount(): Promise<void> {
+        try {
+            this.profile = await sendRuntimeMessage<AccountProfile>({ type: "account:status" })
+        } catch {
+            // account link optional
+        }
+        try {
+            const stored = await browser.storage.local.get("accountNudgeDismissed")
+            this.nudgeDismissed = stored["accountNudgeDismissed"] === true
+        } catch {
+            // default to showing the nudge
+        }
+    }
+
+    // keepGistId: leave the Gist ID field alone (a background refresh while the user may be typing in it).
+    async loadSync(keepGistId = false): Promise<void> {
+        try {
+            const status = await sendRuntimeMessage<SyncStatus>({ type: "sync:status" })
+            this.syncStatus = status
+            if (!keepGistId) this.gistIdInput = status.gistId ?? ""
+        } catch {
+            // sync optional
+        }
+    }
+
+    async pushGist(): Promise<void> {
+        this.syncDataGranted = await requestSyncData()
+        this.gistBusy = true
+        this.gistMessage = ""
+        try {
+            const res = await sendRuntimeMessage<{ gistId: string }>({ type: "sync:push" })
+            this.gistMessage = `Pushed to gist ${res.gistId}.`
+            await this.loadSync()
+        } catch (cause) {
+            this.gistMessage = cause instanceof Error ? cause.message : "Push failed."
+        } finally {
+            this.gistBusy = false
+        }
+    }
+
+    // afterPull reloads what the pull changed (the library and its snapshots) while the gist still reads as busy.
+    async pullGist(afterPull: () => Promise<void>): Promise<void> {
+        this.gistBusy = true
+        this.gistMessage = ""
+        try {
+            const res = await sendRuntimeMessage<{ manga: number; chapters: number }>({ type: "sync:pull" })
+            this.gistMessage = `Pulled ${res.manga} manga and ${res.chapters} chapters.`
+            await afterPull()
+            await this.loadSync()
+        } catch (cause) {
+            this.gistMessage = cause instanceof Error ? cause.message : "Pull failed."
+        } finally {
+            this.gistBusy = false
+        }
+    }
+
+    async loadAniList(): Promise<void> {
+        try {
+            this.anilistStatus = await sendRuntimeMessage<AniListStatus>({ type: "anilist:status" })
+        } catch {
+            // AniList sync optional
+        }
+    }
+
+    // Scales = weeb.ltd reward coins: the live balance when an account is linked, and a plain 0 otherwise.
+    async refreshWallet(): Promise<void> {
+        if (!this.linked) {
+            this.walletBalance = 0
+            return
+        }
+        try {
+            const res = await sendRuntimeMessage<{ linked: boolean; balance: number }>({ type: "account:wallet" })
+            this.walletBalance = res.balance ?? 0
+        } catch {
+            this.walletBalance = 0
+        }
+    }
+
+    // Dismissal persists so it never nags on every visit; the sidebar Sign-in button stays.
+    dismissNudge(): void {
+        this.nudgeDismissed = true
+        void browser.storage.local.set({ accountNudgeDismissed: true })
+    }
+
+    async allowSyncData(): Promise<void> {
+        this.syncDataGranted = await requestSyncData()
+        if (!this.syncDataGranted) return
+        if (this.linked) {
+            this.profile = await sendRuntimeMessage<AccountProfile>({ type: "account:sync" }).catch(() => this.profile)
+        }
+    }
+
+    async link(): Promise<void> {
+        const token = this.linkToken.trim()
+        if (!token) return
+        this.syncDataGranted = await requestSyncData()
+        this.busy = true
+        this.message = ""
+        try {
+            const profile = await sendRuntimeMessage<AccountProfile>({ type: "account:link", token })
+            this.profile = profile
+            this.linkToken = ""
+            this.message =
+                profile.syncProblem === "permission"
+                    ? `Linked as ${profile.name ?? "your account"}. Sync waits until Firefox allows it.`
+                    : `Linked as ${profile.name ?? "your account"}. First sync done.`
+        } catch (cause) {
+            this.message = cause instanceof Error ? cause.message : "Link failed."
+        } finally {
+            this.busy = false
+        }
+    }
+
+    async unlink(): Promise<void> {
+        if (!confirm("Unlink this device from your weeb.ltd account? Your local library stays as it is.")) return
+        this.profile = await sendRuntimeMessage<AccountProfile>({ type: "account:unlink" })
+        this.message = "Unlinked."
+    }
+
+    // afterSync reloads what the sync changed (the library) while the account still reads as busy.
+    async syncNow(afterSync: () => Promise<void>): Promise<void> {
+        this.syncDataGranted = await requestSyncData()
+        this.busy = true
+        this.message = ""
+        try {
+            const profile = await sendRuntimeMessage<AccountProfile>({ type: "account:sync" })
+            this.profile = profile
+            this.message = profile.invalid
+                ? "This link token was revoked on the site. Create a new one to re-link."
+                : profile.syncProblem === "permission"
+                  ? "Firefox has not allowed StoryHoard to send your reading history, so nothing was synced."
+                  : profile.syncProblem === "suspended"
+                    ? "Your weeb.ltd account is suspended, so sync is paused. Your library here is safe."
+                    : profile.syncProblem === "failed"
+                      ? "Sync failed. It will try again on its own."
+                      : `Synced ${profile.itemCount ?? 0} titles.`
+            await afterSync()
+        } catch (cause) {
+            this.message = cause instanceof Error ? cause.message : "Sync failed."
+        } finally {
+            this.busy = false
+        }
+    }
+}
+
+export const account = new AccountStore()

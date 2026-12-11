@@ -1,0 +1,615 @@
+import type { ChapterRecord, MangaRecord, SourceLinkRecord } from "@amr/contracts"
+import { db, trackTitles, type LibraryManga } from "../db/database"
+import { isNewerStamp, joinNotes, latestRuleSide } from "../../features/account-sync/sync-merge"
+import {
+    CAPTURE_KEEPS,
+    DISPLAY_OVERRIDES,
+    LATEST_GROUP,
+    READ_GROUP,
+    STATUS_GROUP,
+    USER_FIELDS,
+    type FieldGroup,
+    type TitleField
+} from "./title-fields"
+
+type Fields = Record<string, unknown>
+
+const laterOf = (a: number | undefined, b: number | undefined): number | undefined =>
+    a === undefined ? b : b === undefined ? a : Math.max(a, b)
+
+// Writes every field of the group from `from`, removing the ones it does not hold, so no field of the
+// group is left behind from the row it is written over.
+function setGroup(row: Fields, fields: readonly TitleField[], from: Partial<LibraryManga>): void {
+    for (const field of fields) {
+        const value = from[field]
+        if (value === undefined) delete row[field]
+        else row[field] = value
+    }
+}
+
+function setValue(row: Fields, field: TitleField, value: unknown): void {
+    if (value === undefined) delete row[field]
+    else row[field] = value
+}
+
+type Dated = { addedAt?: number; updatedAt?: number }
+
+const isTime = (value: unknown): value is number => typeof value === "number" && Number.isFinite(value)
+
+// When a title was first added, from the stored rows of it: the earliest add time, where a row stored without one
+// counts from its own clock (it existed by then). Only when no row knows either does `otherwise` (a capture's
+// time) or now count, so the result is never NaN and never later than a stored row proves.
+function firstAdded(rows: Dated[], otherwise?: number): number {
+    const times = rows.map(row => (isTime(row.addedAt) ? row.addedAt : row.updatedAt)).filter(isTime)
+    if (times.length > 0) return Math.min(...times)
+    return isTime(otherwise) ? otherwise : Date.now()
+}
+
+export type CaptureInput = {
+    manga: MangaRecord
+    chapter: ChapterRecord
+    sourceLink: SourceLinkRecord
+}
+
+// A chapter page of a title was visited. What the site says about the series is taken; every field the
+// reader owns, the read position, the status with its stamp, the reset stamps, the account's display
+// overrides and the row's own bookkeeping stay as stored. The newest chapter only rises within one source:
+// revisiting an earlier chapter never lowers it.
+export function captureTitle(existing: LibraryManga | undefined, input: CaptureInput): LibraryManga {
+    const { manga, chapter, sourceLink } = input
+    const numbered = Number.isFinite(chapter.sortKey)
+    const row: Fields = {
+        ...existing,
+        ...manga,
+        sourceId: chapter.sourceId,
+        sourceUrl: chapter.url,
+        ...(sourceLink.sourceMangaId ? { sourceMangaId: sourceLink.sourceMangaId } : {}),
+        mangaUrl: sourceLink.url
+    }
+    if (!existing) {
+        row["latestChapterId"] = chapter.id
+        if (numbered) row["latestChapterNumber"] = chapter.sortKey
+        return row as LibraryManga
+    }
+
+    for (const field of CAPTURE_KEEPS) setValue(row, field, existing[field])
+    // rating is part of what a site may give; the stored one stays when the site gives none.
+    if (manga.rating) row["rating"] = manga.rating
+    row["addedAt"] = firstAdded([existing], manga.addedAt)
+
+    const stored = existing.latestChapterNumber
+    const rises =
+        existing.sourceId !== chapter.sourceId || stored === undefined || (numbered && chapter.sortKey >= stored)
+    if (rises) {
+        setGroup(row, ["latestChapterId", "latestChapterNumber"], {
+            latestChapterId: chapter.id,
+            ...(numbered ? { latestChapterNumber: chapter.sortKey } : {})
+        })
+    }
+
+    // A chapter page can leak a "<Series> Chapter N" title past the adapter: a clean stored name stays,
+    // and a chapter-shaped stored name is replaced by a clean one.
+    if (existing.title && looksLikeChapterTitle(manga.title) && !looksLikeChapterTitle(existing.title)) {
+        row["title"] = existing.title
+    }
+    // A chapter page that only knows the series id offers that id as the title.
+    if (existing.title && manga.title === sourceLink.sourceMangaId) {
+        row["title"] = existing.title
+        row["normalizedTitle"] = existing.normalizedTitle
+    }
+    // A chapter page rarely knows the series' cover or status, and not knowing is not news.
+    if (existing.coverUrl && !manga.coverUrl) row["coverUrl"] = existing.coverUrl
+    if (existing.status && existing.status !== "unknown" && manga.status === "unknown") row["status"] = existing.status
+    return row as LibraryManga
+}
+
+// A title that is really just a chapter label ("<Series> Chapter 129", "Ch. 5", "Episode 12")
+// leaked from a chapter page - used to stop such a string overwriting a real series name.
+export function looksLikeChapterTitle(title: string | undefined): boolean {
+    return typeof title === "string" && /\b(?:chapter|chap|ch|episode|ep)\.?\s*\d+(?:[.-]\d+)?\s*$/i.test(title)
+}
+
+type PositionGroup = typeof READ_GROUP | typeof LATEST_GROUP
+
+const holdsPosition = (group: PositionGroup, row: Partial<LibraryManga>): boolean =>
+    group.fields.some(field => field !== group.clock && row[field] !== undefined)
+
+// A read from before the other copy's later progress reset: the reset lowered it on purpose, so it does not come
+// back. A read with no time counts as older, as in sync.
+function readUndoneByReset(side: LibraryManga, resetter: LibraryManga): boolean {
+    const resetAt = resetter.progressResetAt
+    if (resetAt === undefined || resetAt <= (side.progressResetAt ?? 0)) return false
+    return (side.lastReadAt ?? 0) <= resetAt
+}
+
+// Which copy's chapter position (number, id and link together) a merge keeps. A read from before the other copy's
+// later reset is left out whole. Within one source the further read wins; the latest follows sync's own rule (a
+// newer reset wins outright, otherwise the higher number), so a merge and a pull never disagree. The primary wins
+// a tie, filling what it lacks from the other copy, which holds the same chapter. Across sources the numbers do
+// not compare, so the primary's position stays and the other's only fills a title that has none. The clock keeps
+// the later time of the two, unless a reset decided the latest: then it comes whole from the winner.
+function mergePosition(
+    row: Fields,
+    group: PositionGroup,
+    primary: LibraryManga,
+    other: LibraryManga,
+    sameSource: boolean
+): LibraryManga {
+    if (group.name === "read") {
+        if (readUndoneByReset(other, primary)) return takeWhole(row, group, primary)
+        if (readUndoneByReset(primary, other)) return takeWhole(row, group, other)
+    }
+    const key = group.fields[0]
+    const mine = primary[key] as number | undefined
+    const theirs = other[key] as number | undefined
+    const members = group.fields.filter(field => field !== group.clock)
+    let winner: LibraryManga = primary
+    if (sameSource && group.name === "latest") {
+        const side = latestRuleSide(primary, other)
+        if (side === "remote" || (side === undefined && !holdsPosition(group, primary))) winner = other
+        const resetDecided =
+            isNewerStamp(primary.latestResetAt, other.latestResetAt) ||
+            isNewerStamp(other.latestResetAt, primary.latestResetAt)
+        if (resetDecided) return takeWhole(row, group, winner)
+    } else if (sameSource && theirs !== undefined && (mine === undefined || theirs > mine)) winner = other
+    else if (!holdsPosition(group, primary)) winner = other
+    setGroup(row, members, winner)
+    if (sameSource && winner === primary && mine !== undefined && mine === theirs) {
+        for (const field of members) if (row[field] === undefined) setValue(row, field, other[field])
+    }
+    setValue(row, group.clock, laterOf(primary[group.clock], other[group.clock]))
+    return winner
+}
+
+function takeWhole(row: Fields, group: PositionGroup, winner: LibraryManga): LibraryManga {
+    setGroup(row, group.fields, winner)
+    return winner
+}
+
+const RESET_OF = { read: "progressResetAt", latest: "latestResetAt" } as const
+
+// A group's reset stamp says when its own position was lowered, so it stays with that position. Within one source
+// the later stamp counts (it is the winner's under sync's rule); across sources it comes from the copy whose
+// position is kept, never from a site whose numbers were left behind.
+function mergeReset(
+    row: Fields,
+    group: PositionGroup,
+    primary: LibraryManga,
+    other: LibraryManga,
+    winner: LibraryManga,
+    sameSource: boolean
+): void {
+    const stamp = RESET_OF[group.name]
+    setValue(row, stamp, sameSource ? laterOf(primary[stamp], other[stamp]) : winner[stamp])
+}
+
+// The status comes whole from the copy that changed it last, as in sync: a later clear beats an older status.
+// Only when a copy has no stamp (a status from before stamps existed) does the one held win, the primary's first.
+function mergeStatus(row: Fields, primary: LibraryManga, other: LibraryManga): void {
+    const mine = primary.readingStatusUpdatedAt
+    const theirs = other.readingStatusUpdatedAt
+    if (mine !== undefined && theirs !== undefined) {
+        const winner = theirs > mine || (theirs === mine && primary.readingStatus === undefined) ? other : primary
+        return setGroup(row, STATUS_GROUP.fields, winner)
+    }
+    if (primary.readingStatus !== undefined) return setGroup(row, STATUS_GROUP.fields, primary)
+    if (other.readingStatus !== undefined) return setGroup(row, STATUS_GROUP.fields, other)
+    setValue(row, "readingStatusUpdatedAt", laterOf(mine, theirs))
+}
+
+const holdsGroup = (group: FieldGroup, row: Partial<LibraryManga>) => group.fields.some(f => row[f] !== undefined)
+
+// Two copies of one title become one. The primary keeps its identity and source; each field group comes
+// whole from the copy whose key value wins (the further chapter within one source, the status with its own
+// stamp, the display overrides as a pair), the reset stamps keep the later one, and a field the reader owns
+// that the primary lacks is filled from the other copy. Notes are joined and categories united, so neither
+// copy's text or tags are lost.
+export function mergeTitleRows(
+    primary: LibraryManga,
+    other: LibraryManga,
+    { sameSource }: { sameSource: boolean }
+): LibraryManga {
+    const row: Fields = { ...primary }
+    for (const field of USER_FIELDS) if (row[field] === undefined) setValue(row, field, other[field])
+
+    for (const group of [READ_GROUP, LATEST_GROUP]) {
+        const winner = mergePosition(row, group, primary, other, sameSource)
+        mergeReset(row, group, primary, other, winner, sameSource)
+    }
+    mergeStatus(row, primary, other)
+    setGroup(row, DISPLAY_OVERRIDES.fields, holdsGroup(DISPLAY_OVERRIDES, primary) ? primary : other)
+
+    const categories = [...new Set([...(primary.categories ?? []), ...(other.categories ?? [])])]
+    setValue(row, "categories", categories.length > 0 ? categories : undefined)
+    // Both copies' notes are kept rather than one silently dropped.
+    setValue(
+        row,
+        "notes",
+        primary.notes && other.notes ? joinNotes(primary.notes, other.notes) : (primary.notes ?? other.notes)
+    )
+    row["addedAt"] = firstAdded([primary, other])
+    return row as LibraryManga
+}
+
+// A status set or cleared, always with the time it changed: the stamp is the status's own clock in account
+// sync and in AniList status sync, so a change without one would lose to an older status elsewhere.
+export function setStatus(status: LibraryManga["readingStatus"], at: number): Partial<LibraryManga> {
+    return { readingStatus: status, readingStatusUpdatedAt: at } as Partial<LibraryManga>
+}
+
+export type ReadChapter = { chapterId: string; number: number | undefined; url: string | undefined; at: number }
+
+// A chapter was read. The read position only moves forward: an earlier chapter leaves it as it is; otherwise
+// number, link, id and time move together. Any read, an earlier chapter too, clears a paused or dropped status,
+// stamped with the time of the read, unless the status was set after the read (a late progress report), so the
+// status clock never goes back.
+export function recordRead(current: LibraryManga, read: ReadChapter): Partial<LibraryManga> {
+    const stored = current.lastReadChapterNumber
+    const advances = stored === undefined || (read.number !== undefined && read.number >= stored)
+    const clears =
+        (current.readingStatus === "paused" || current.readingStatus === "dropped") &&
+        read.at >= (current.readingStatusUpdatedAt ?? 0)
+    return {
+        ...(advances
+            ? {
+                  lastReadChapterId: read.chapterId,
+                  ...(read.number !== undefined
+                      ? { lastReadChapterNumber: read.number, lastReadChapterUrl: read.url }
+                      : {}),
+                  lastReadAt: read.at
+              }
+            : {}),
+        ...(clears ? setStatus(undefined, read.at) : {})
+    } as Partial<LibraryManga>
+}
+
+export type LatestChapter = { chapterId: string | undefined; number: number | undefined }
+
+// The newest chapter a source lists, written whole: id and number together, and the detection time only
+// when it is a new chapter. A latest below the number it replaces (`stored`) is a lowering on purpose, so it
+// carries a reset stamp that lets sync lower it too. A latest with no number (a list with nothing numbered)
+// moves the id and keeps the last known count, so the title keeps its unread count.
+export function applyLatest(
+    stored: number | undefined,
+    latest: LatestChapter,
+    at: number,
+    { isNew }: { isNew: boolean }
+): Partial<LibraryManga> {
+    const lowers = stored !== undefined && latest.number !== undefined && latest.number < stored
+    return {
+        latestChapterId: latest.chapterId,
+        ...(latest.number !== undefined ? { latestChapterNumber: latest.number } : {}),
+        ...(lowers ? { latestResetAt: at } : {}),
+        ...(isNew ? { latestChapterAt: at } : {})
+    } as Partial<LibraryManga>
+}
+
+export type RelinkSite = {
+    manga: MangaRecord
+    sourceId: string
+    sourceMangaId?: string
+    chapterUrl: string
+    mangaUrl: string
+}
+
+// The fields a relink to another site carries over: everything the reader owns or set, the read position
+// (its chapter link and id belong to the old site, whose chapters the relink deletes, and stay behind) with its
+// reset stamp, the status with its stamp and the account's display overrides. The latest chapter with its reset
+// stamp and the row's own bookkeeping belong to the old site.
+const RELINK_KEEPS: readonly TitleField[] = [
+    ...USER_FIELDS,
+    ...READ_GROUP.fields.filter(field => field !== "lastReadChapterUrl" && field !== "lastReadChapterId"),
+    ...STATUS_GROUP.fields,
+    "progressResetAt",
+    ...DISPLAY_OVERRIDES.fields
+]
+
+// The title moved to another site: the new site's series fields, under the id the new site gives it.
+export function relinkTitle(existing: LibraryManga, site: RelinkSite, at: number): LibraryManga {
+    const cover = existing.coverUrl ?? site.manga.coverUrl
+    const row: Fields = {
+        ...site.manga,
+        sourceId: site.sourceId,
+        ...(site.sourceMangaId ? { sourceMangaId: site.sourceMangaId } : {}),
+        sourceUrl: site.chapterUrl,
+        mangaUrl: site.mangaUrl,
+        title: existing.title || site.manga.title,
+        addedAt: existing.addedAt,
+        updatedAt: at
+    }
+    setValue(row, "coverUrl", cover)
+    for (const field of RELINK_KEEPS) setValue(row, field, existing[field])
+    return row as LibraryManga
+}
+
+// A later copy of a title in one import file read further than the row about to be written: its read position
+// comes whole (number, link and id) with the later read time, and the latest rises to at least that chapter,
+// taking the chapter's id with it.
+export function foldFurtherRead(pending: LibraryManga, copy: LibraryManga): void {
+    const row = pending as Fields
+    const at = laterOf(pending.lastReadAt, copy.lastReadAt)
+    setGroup(row, READ_GROUP.fields, copy)
+    setValue(row, "lastReadAt", at)
+    const read = copy.lastReadChapterNumber
+    if (read !== undefined && (pending.latestChapterNumber === undefined || pending.latestChapterNumber < read)) {
+        setGroup(row, ["latestChapterNumber", "latestChapterId"], {
+            latestChapterNumber: read,
+            ...(copy.lastReadChapterId !== undefined ? { latestChapterId: copy.lastReadChapterId } : {})
+        })
+    }
+}
+
+// Which of two copies' read positions is the reader's last: a copy's read from before the other's later reset
+// stays out; otherwise the later read wins, the further one on a tie, and the copy at the new id on a full tie.
+function lastRead(atNewId: LibraryManga, moving: LibraryManga): LibraryManga {
+    if (!holdsPosition(READ_GROUP, moving) || readUndoneByReset(moving, atNewId)) return atNewId
+    if (!holdsPosition(READ_GROUP, atNewId) || readUndoneByReset(atNewId, moving)) return moving
+    const mine = atNewId.lastReadAt ?? -Infinity
+    const theirs = moving.lastReadAt ?? -Infinity
+    if (mine !== theirs) return theirs > mine ? moving : atNewId
+    return (moving.lastReadChapterNumber ?? -Infinity) > (atNewId.lastReadChapterNumber ?? -Infinity) ? moving : atNewId
+}
+
+// A title relinked to another site lands on a copy already at its new id. The read position is the one read last,
+// whole with its own time (the moving copy's chapter link and id stayed behind with the old site). The latest
+// chapter is in the new site's numbering, with chapter rows that stay, so the copy there owns it; everything else
+// merges as usual.
+export function mergeRelinkedTitle(moving: LibraryManga, atNewId: LibraryManga): LibraryManga {
+    const row: Fields = { ...mergeTitleRows(moving, atNewId, { sameSource: false }) }
+    const read = takeWhole(row, READ_GROUP, lastRead(atNewId, moving))
+    mergeReset(row, READ_GROUP, atNewId, moving, read, false)
+    const latest = mergePosition(row, LATEST_GROUP, atNewId, moving, false)
+    mergeReset(row, LATEST_GROUP, atNewId, moving, latest, false)
+    return row as LibraryManga
+}
+
+// A pull or a server answer changed a chapter number without the id this device keeps beside it (ids never
+// sync). The stored id stays only if its chapter is stored and has the new number; otherwise it goes, so no id
+// points at a chapter other than the one the number says. A cleared number takes the id with it. `numberOf`
+// gives a stored chapter's number.
+const POSITION_IDS = [
+    ["lastReadChapterNumber", "lastReadChapterId"],
+    ["latestChapterNumber", "latestChapterId"]
+] as const
+
+export function keepIdsWithTheirNumbers(
+    local: LibraryManga,
+    patch: Record<string, unknown>,
+    numberOf: (chapterId: string) => number | undefined
+): void {
+    for (const [numberField, idField] of POSITION_IDS) {
+        if (!(numberField in patch) || idField in patch) continue
+        const id = local[idField]
+        const number = patch[numberField]
+        if (id === undefined || number === local[numberField]) continue
+        if (number === undefined || number === null || numberOf(id) !== number) patch[idField] = undefined
+    }
+}
+
+// A field given as undefined is cleared.
+type TitlePatch = { [K in keyof LibraryManga]?: LibraryManga[K] | undefined }
+
+// One title's own write: reports the fields it changed once it commits. A title that is gone writes and
+// reports nothing.
+async function writeTitle(mangaId: string, patch: TitlePatch): Promise<void> {
+    await trackTitles([mangaId], () => db.manga.update(mangaId, patch as Partial<LibraryManga>))
+}
+
+// The reader's own edits below stamp `updatedAt`, the row clock account sync compares against a pulled copy.
+const edited = (patch: TitlePatch, at = Date.now()): TitlePatch => ({ ...patch, updatedAt: at })
+
+// A rating of 0 or none clears it.
+export async function setRating(mangaId: string, rating: number | undefined): Promise<void> {
+    await writeTitle(mangaId, edited({ rating: rating === 0 ? undefined : rating }))
+}
+
+export async function setManualTracking(mangaId: string, manual: boolean): Promise<void> {
+    await writeTitle(mangaId, edited({ manualTracking: manual ? true : undefined }))
+}
+
+export async function setOnHold(mangaId: string, onHold: boolean): Promise<void> {
+    await writeTitle(mangaId, edited({ onHold: onHold ? true : undefined }))
+}
+
+export async function setNsfw(mangaId: string, nsfw: boolean): Promise<void> {
+    await writeTitle(mangaId, edited({ nsfw: nsfw ? true : undefined }))
+}
+
+// Trimmed, without blanks or repeats; none left clears them.
+export async function setCategories(mangaId: string, categories: readonly string[]): Promise<void> {
+    const kept = [...new Set(categories.map(c => c.trim()).filter(Boolean))]
+    await writeTitle(mangaId, edited({ categories: kept.length > 0 ? kept : undefined }))
+}
+
+export type ReadingPrefs = {
+    readingDirection?: LibraryManga["readingDirection"] | undefined
+    pageFit?: LibraryManga["pageFit"] | undefined
+    pageWidthPct?: number | undefined
+    noGapContinuous?: boolean | undefined
+    continuousScroll?: boolean | undefined
+    readerTheme?: LibraryManga["readerTheme"] | undefined
+}
+
+// Only the preferences named change; one named as undefined is cleared. Naming none writes nothing.
+export async function setReadingPrefs(mangaId: string, prefs: ReadingPrefs): Promise<void> {
+    if (Object.keys(prefs).length === 0) return
+    await writeTitle(mangaId, edited(prefs))
+}
+
+// A status stamped after `at` was set later than a write made at `at`, so that write leaves it as it is.
+const statusSetAfter = (row: LibraryManga, at: number): boolean => (row.readingStatusUpdatedAt ?? -Infinity) > at
+
+// The status was set or cleared: it goes with its own stamp (see setStatus), and the row clock moves with it. The
+// reader's own change is stamped now. One decided earlier, at `at` (AniList status sync, from the library as it was
+// when its pass began), leaves a status stamped after `at` as it is and never moves the row clock back.
+export async function setReadingStatus(
+    mangaId: string,
+    status: LibraryManga["readingStatus"],
+    at?: number
+): Promise<void> {
+    if (at === undefined) {
+        const now = Date.now()
+        await writeTitle(mangaId, edited(setStatus(status, now), now))
+        return
+    }
+    await trackTitles([mangaId], () =>
+        db.transaction("rw", db.manga, async () => {
+            const current = await db.manga.get(mangaId)
+            if (!current || statusSetAfter(current, at)) return
+            await db.manga.update(
+                mangaId,
+                edited(setStatus(status, at), laterOf(current.updatedAt, at)) as Partial<LibraryManga>
+            )
+        })
+    )
+}
+
+// A title whose source could not be named (a broken import) is kept as one tracked by hand.
+export async function moveToManualSource(mangaId: string): Promise<void> {
+    await writeTitle(mangaId, { sourceId: "manual", manualTracking: true })
+}
+
+export type TypedNumbers = {
+    latestChapterNumber?: number | null | undefined
+    lastReadChapterNumber?: number | null | undefined
+    lastReadChapterId?: string | null | undefined
+}
+
+// Chapter numbers typed by hand: undefined leaves one as it is, null blanks it. Lowering one on purpose is a
+// reset, and sync would refuse it without the stamp.
+export async function setChapterNumbers(mangaId: string, typed: TypedNumbers): Promise<void> {
+    const patch: Record<string, number | string | undefined> = {}
+    const before = await db.manga.get(mangaId)
+    const now = Date.now()
+    const lowers = (next: number | null, current: number | undefined) =>
+        current !== undefined && (next === null || next < current)
+    if (typed.latestChapterNumber !== undefined) {
+        patch["latestChapterNumber"] = typed.latestChapterNumber ?? undefined
+        if (lowers(typed.latestChapterNumber, before?.latestChapterNumber)) patch["latestResetAt"] = now
+    }
+    if (typed.lastReadChapterNumber !== undefined) {
+        patch["lastReadChapterNumber"] = typed.lastReadChapterNumber ?? undefined
+        if (lowers(typed.lastReadChapterNumber, before?.lastReadChapterNumber)) patch["progressResetAt"] = now
+    }
+    if (typed.lastReadChapterId !== undefined) {
+        patch["lastReadChapterId"] = typed.lastReadChapterId ?? undefined
+    } else if (typed.lastReadChapterNumber !== undefined) {
+        // A number typed by hand moves the read chapter with it: left on the old row, opening the title
+        // would keep resuming at the chapter the user just moved past.
+        const wanted = typed.lastReadChapterNumber
+        const match =
+            wanted === null
+                ? undefined
+                : (await db.chapters.where("mangaId").equals(mangaId).toArray()).find(
+                      chapter => chapter.sortKey === wanted
+                  )
+        patch["lastReadChapterId"] = match?.id
+    }
+    // Advancing the read position (e.g. bulk "Mark caught up") behaves like reading: the read time moves, so
+    // the inactivity auto-pause clock resets, and a paused or dropped status clears, as saveProgress does.
+    const advancingRead =
+        (typeof typed.lastReadChapterId === "string" && typed.lastReadChapterId.length > 0) ||
+        typeof typed.lastReadChapterNumber === "number"
+    if (advancingRead) {
+        patch["lastReadAt"] = now
+        if (before?.readingStatus === "paused" || before?.readingStatus === "dropped") {
+            Object.assign(patch, setStatus(undefined, now))
+        }
+    } else if (typed.lastReadChapterNumber === null) {
+        // Blanking means not started, so the read position's time goes too.
+        patch["lastReadAt"] = undefined
+    }
+    if (Object.keys(patch).length > 0) {
+        patch["updatedAt"] = now
+        await writeTitle(mangaId, patch as TitlePatch)
+    }
+}
+
+// The series' cover address. The cached image is the covers repository's.
+export async function setCover(mangaId: string, coverUrl: string): Promise<void> {
+    await writeTitle(mangaId, { coverUrl })
+}
+
+// A title added while its chapter list could not be read was saved through a placeholder chapter: the latest
+// keeps no id of it (it never had a number), and the title points at its series page.
+export async function dropPlaceholderChapter(mangaId: string, seriesUrl: string): Promise<void> {
+    await writeTitle(mangaId, { latestChapterId: undefined, sourceUrl: seriesUrl })
+}
+
+// The title's AniList entry, found by a lookup. Only the id: this is not the metadata pass, whose
+// `metadataUpdatedAt` would hold the title out of that pass.
+export async function setAnilistId(mangaId: string, anilistId: number): Promise<void> {
+    await writeTitle(mangaId, { anilistId })
+}
+
+// The reader took the title off their AniList list, as the pass saw at `at`: it becomes dropped, with the status's
+// own stamp, unless the status was set after `at`. The row clock stays as it was.
+export async function dropRemovedFromAniList(mangaId: string, at = Date.now()): Promise<void> {
+    await trackTitles([mangaId], () =>
+        db.transaction("rw", db.manga, async () => {
+            const current = await db.manga.get(mangaId)
+            if (!current || statusSetAfter(current, at)) return
+            await db.manga.update(mangaId, setStatus("dropped", at))
+        })
+    )
+}
+
+// AniList says the reader completed a finished series of `total` chapters, as its pass saw at `at`. The title
+// becomes completed and its status clears with the status's own stamp, unless the status was set after `at`; the row
+// clock never moves back. The latest and the read only ever rise, each to the total: a site is often ahead of
+// AniList's count. A read already at or past the total, or lowered on purpose after `at`, keeps its whole group. A
+// read that rises takes the id of the stored chapter at its new number, or none, and leaves its old link, so Resume
+// never opens a chapter other than the one the number says. The latest's id and the read time stay as they are (see
+// the pinned cases in title-fields.test.ts).
+export async function markCompletedFromAniList(mangaId: string, total: number, at: number): Promise<void> {
+    await trackTitles([mangaId], () =>
+        db.transaction("rw", db.manga, db.chapters, async () => {
+            const current = await db.manga.get(mangaId)
+            if (!current) return
+            const patch: TitlePatch = {
+                status: "completed",
+                latestChapterNumber: Math.max(current.latestChapterNumber ?? 0, total),
+                latestChapterAt: at,
+                ...(statusSetAfter(current, at) ? {} : setStatus(undefined, at)),
+                updatedAt: laterOf(current.updatedAt, at)
+            }
+            const read = current.lastReadChapterNumber
+            const resetAfter = (current.progressResetAt ?? -Infinity) > at
+            if (!resetAfter && (read === undefined || read < total)) {
+                const stored = await db.chapters.where("mangaId").equals(mangaId).toArray()
+                patch.lastReadChapterNumber = total
+                patch.lastReadChapterId = stored.find(chapter => chapter.sortKey === total)?.id
+                patch.lastReadChapterUrl = undefined
+            }
+            await db.manga.update(mangaId, patch as Partial<LibraryManga>)
+        })
+    )
+}
+
+export async function setGenres(mangaId: string, genres: string[]): Promise<void> {
+    await writeTitle(mangaId, { genres })
+}
+
+export type MetadataFound = {
+    status?: LibraryManga["status"] | undefined
+    genres?: string[] | undefined
+    anilistId?: number | undefined
+    coverUrl?: string | undefined
+}
+
+// The metadata pass looked the title up at `at`: the time is kept whether or not anything was found, so the
+// title waits out the retry window, and only what was found is written.
+export async function recordMetadataLookup(mangaId: string, found: MetadataFound, at: number): Promise<void> {
+    await writeTitle(mangaId, { ...found, metadataUpdatedAt: at })
+}
+
+// A title's name and the key it is matched by, always written together.
+export type TitleName = { title: string; normalizedTitle: string }
+
+export type SeriesDetails = { name?: TitleName; coverUrl?: string }
+
+// What a series page or a reader page says about a title the extension named from its address: the name
+// replaces the placeholder, and the cover is the series'. Only what is given is written.
+export async function setSeriesDetails(mangaId: string, { name, coverUrl }: SeriesDetails): Promise<void> {
+    await writeTitle(mangaId, { ...name, ...(coverUrl !== undefined ? { coverUrl } : {}) })
+}
