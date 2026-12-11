@@ -5,12 +5,13 @@ import { describe, expect, it } from "vitest"
 // App.svelte is not mounted under vitest, so these pin the refresh wiring at source level.
 const app = readFileSync(fileURLToPath(new URL("../entrypoints/app/App.svelte", import.meta.url)), "utf8")
 
-describe("app live refresh wiring", () => {
+describe("app change refresh wiring", () => {
     it("refreshes the library only while the tab is visible, plus once on every return to it", () => {
         expect(app).toMatch(
-            /subscribeLiveWhenVisible\(\["library", "chapters", "progress", "all"\], \(\) => void refresh\(\), \{\s*everyShow: true\s*\}\)/
+            /subscribeChangesWhenVisible\(\s*LIBRARY_TABLES,\s*batch => \{\s*if \(!batch \|\| wakesLibrary\(batch\)\) void refresh\(\)\s*\},\s*\{ debounceMs: PAGE_DEBOUNCE_MS, everyShow: true \}\s*\)/
         )
-        expect(app).not.toMatch(/\bsubscribeLive\(/)
+        expect(app).not.toMatch(/\bsubscribeChanges\(/)
+        expect(app).not.toMatch(/\bsubscribeLive(WhenVisible)?\(/)
         expect(app).not.toMatch(/addEventListener\("visibilitychange"/)
     })
 

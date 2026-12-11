@@ -1,5 +1,5 @@
 import { normalizeTitle } from "@amr/normalize"
-import { addImportedManga, db, updateManga, type LibraryManga } from "../database"
+import { addImportedManga, db, trackTitles, updateManga, type LibraryManga } from "../database"
 import { getSettings } from "../settings"
 import { neverRead, hasKnownLatest, hasNewerChapters, seriesFinished } from "../reading-status"
 import {
@@ -22,11 +22,9 @@ import {
 } from "../anilist"
 import { resolveMetadata } from "../metadata"
 import { configureAniListAlarm } from "../background/alarms"
-import { publishLive } from "../live"
 import type { HandlerMap } from "../background/handler-types"
 import { SyncDataPermissionError, syncDataAllowed } from "../sync-data-permission"
 import { setStatus } from "../core/repositories/titles"
-import { trackTitleWrites } from "../core/repositories/title-changes"
 
 let anilistSyncRunning = false
 let anilistSyncAborted = false
@@ -358,7 +356,7 @@ export async function runAniListSync(): Promise<AniListSyncResult> {
                                     nextLatest,
                                     Math.max(manga.lastReadChapterNumber ?? 0, total)
                                 )
-                                await trackTitleWrites(db.manga, [manga.id], () =>
+                                await trackTitles([manga.id], () =>
                                     db.table("manga").update(manga.id, {
                                         status: "completed",
                                         latestChapterNumber: nextLatest,
@@ -375,7 +373,7 @@ export async function runAniListSync(): Promise<AniListSyncResult> {
                             // A cleared override (null) needs the untyped update path -
                             // exactOptionalPropertyTypes rejects readingStatus: undefined in a
                             // typed Partial<LibraryManga>.
-                            await trackTitleWrites(db.manga, [manga.id], () =>
+                            await trackTitles([manga.id], () =>
                                 db.table("manga").update(manga.id, {
                                     readingStatus: local.readingStatus ?? undefined,
                                     readingStatusUpdatedAt: nowMs,
@@ -390,7 +388,6 @@ export async function runAniListSync(): Promise<AniListSyncResult> {
                 }
                 await new Promise<void>(r => setTimeout(r, 1300))
             }
-            if (statusPulled > 0) publishLive(["library"], [])
         }
 
         // Persist the membership known as of this completed sync: the current remote list
@@ -453,16 +450,13 @@ export const anilistHandlers: HandlerMap = {
         if (!config.token) throw new Error("Connect your AniList account first")
         if (!(await syncDataAllowed())) throw new SyncDataPermissionError()
         // Fire-and-forget: the full push can run for minutes across a large library,
-        // longer than an MV3 message channel survives. The worker keeps running it;
-        // the UI refreshes lastSyncAt via anilist:status on the library live event.
-        void runAniListSync()
-            .then(() => publishLive(["library"]))
-            .catch(error => console.warn("[AMR] AniList sync failed", error))
+        // longer than an MV3 message channel survives. The worker keeps running it; each title it
+        // changes reports itself, and the Data page reloads lastSyncAt through anilist:status.
+        void runAniListSync().catch(error => console.warn("[AMR] AniList sync failed", error))
         return { started: true }
     },
     "anilist:import": async () => {
-        // Awaits the full import and returns counts; the dispatcher publishes the
-        // ["library"] live event from MUTATION_SCOPES once this resolves.
+        // Awaits the full import and returns counts; each title it adds reports itself.
         return await runAniListImport()
     }
 }

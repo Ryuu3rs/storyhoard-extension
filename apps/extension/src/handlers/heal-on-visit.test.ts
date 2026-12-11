@@ -64,7 +64,6 @@ vi.mock("../migration/seed-profiles", async importOriginal => ({
     isCommittedSeedProfile: (profile: unknown) => JSON.stringify(profile) === JSON.stringify(seedProfile())
 }))
 vi.mock("../settings", () => ({ getSettings: async () => ({ language: "en" }) }))
-vi.mock("../live", () => ({ publishLive: vi.fn() }))
 const notifyNewChaptersMock = vi.fn()
 vi.mock("../notifications", () => ({ notifyNewChapters: (...args: unknown[]) => notifyNewChaptersMock(...args) }))
 const fetchChapterHtmlViaTabMock = vi.fn()

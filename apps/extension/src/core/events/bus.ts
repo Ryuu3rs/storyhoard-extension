@@ -99,5 +99,5 @@ export function createChangeBus(windowMs = CHANGE_WINDOW_MS): ChangeBus {
     }
 }
 
-// The background's bus. Repository writes emit here; the live bridge and page forwarding listen.
+// The background's bus. Repository writes emit here; page forwarding and background listeners hear them.
 export const changeBus = createChangeBus()

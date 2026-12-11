@@ -19,8 +19,6 @@ import { changeBus, type ChangeBatch } from "./core/events"
 
 beforeEach(() => _resetProtectedStoreForTests())
 
-const publishLive = vi.hoisted(() => vi.fn())
-vi.mock("./live", () => ({ publishLive }))
 vi.mock("./background/chapter-cache", () => ({ scheduleChapterListRefresh: vi.fn() }))
 vi.mock("./settings", () => ({ getSettings: async () => ({ language: "en" }) }))
 
@@ -85,7 +83,6 @@ beforeEach(async () => {
     await db.archProfiles.clear()
     await db.manga.clear()
     fetchMock.mockClear()
-    publishLive.mockClear()
     vi.stubGlobal("fetch", fetchMock)
     vi.stubGlobal("browser", {
         ...fakeBrowser,
@@ -138,7 +135,6 @@ describe("the per-site session setting", () => {
         changeBus.flush()
         stop()
         expect(batches).toEqual([[{ table: "siteSessions" }], [{ table: "siteSessions" }]])
-        expect(publishLive).not.toHaveBeenCalled()
     })
 
     it("reports nothing for a turn-on the store refused", async () => {

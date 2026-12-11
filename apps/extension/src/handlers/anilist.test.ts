@@ -63,7 +63,6 @@ vi.mock("../anilist", async () => {
 vi.mock("../metadata", () => ({ resolveMetadata: resolveMetadataMock }))
 vi.mock("../settings", () => ({ getSettings: getSettingsMock }))
 vi.mock("../background/alarms", () => ({ configureAniListAlarm: configureAniListAlarmMock }))
-vi.mock("../live", () => ({ publishLive: vi.fn() }))
 
 function makeManga(o: Partial<LibraryManga> = {}): LibraryManga {
     const base: MangaRecord = {

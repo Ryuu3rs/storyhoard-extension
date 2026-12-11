@@ -20,7 +20,6 @@ vi.mock("../background/chapter-cache", async importOriginal => ({
 vi.mock("../settings", () => ({
     getSettings: async () => ({ language: "en", autoAdd: true, markReadOnVisit: true })
 }))
-vi.mock("../live", () => ({ publishLive: vi.fn() }))
 const notifyNewChaptersMock = vi.fn()
 vi.mock("../notifications", () => ({ notifyNewChapters: (...args: unknown[]) => notifyNewChaptersMock(...args) }))
 const fetchChapterHtmlViaTabMock = vi.fn()

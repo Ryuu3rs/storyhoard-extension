@@ -1,6 +1,6 @@
 // Coalesces reader page-progress reports into a trailing 1s window so a
 // 100-page webtoon chapter doesn't fire a runtime message (and a DB write +
-// live-bus event) on every single image `onload`. Continuous-mode images can
+// change report) on every single image `onload`. Continuous-mode images can
 // load out of order (lazy loading), so this tracks the MAX pageIndex seen
 // since the last flush - never "the last call's pageIndex" - and a
 // sticky-OR'd completed flag so a lower-index call inside the same pending

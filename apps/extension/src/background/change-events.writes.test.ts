@@ -16,15 +16,12 @@ import {
 import type { LibraryManga } from "../database"
 import { _resetProtectedStoreForTests, getProtected } from "../protected-store"
 import { updateSettings } from "../settings"
+import { wakesLibrary, wakesReaderChapters } from "../page-refresh"
 import { recordChallengedSites, setSiteSession } from "../site-session"
-import { liveFromBatch } from "./live-bridge"
-import { MUTATION_SCOPES } from "./mutation-scopes"
 
-// Old and new side by side (ECO_EXTENSION_ARCHITECTURE.md section 8, M4). Each case runs the real
-// database write a message handler or hand publish makes, derives the change events from what actually
-// changed in the stores, maps them through the live bridge, and compares that with what the old system
-// publishes for the same write: the MUTATION_SCOPES entry plus the request's mangaId, or the hand publish.
-// Pages that moved to forwarded change events (core/events/pages.ts) count as woken by the events.
+// Writes report what they change (ECO_EXTENSION_ARCHITECTURE.md section 8, M4). Each case runs the real
+// database write a message handler makes, derives the change events from what actually changed in the stores,
+// and checks the events the write emitted name the same stores and titles, and wake the pages that read them.
 
 const TITLE = "src-a:manga:t1"
 const OTHER = "src-a:manga:t2"
@@ -113,51 +110,32 @@ function diffEvents(before: Snapshot, after: Snapshot): ChangeEvent[] {
     return events
 }
 
-// Scopes are plain strings so a retired scope ("siteSessions") can still describe the old publish.
-type Publish = { scopes: string[]; mangaIds?: string[] } | null
-
-async function runWrite(write: () => Promise<unknown>): Promise<{ events: ChangeEvent[]; publish: Publish }> {
+async function runWrite(write: () => Promise<unknown>): Promise<{ real: ChangeEvent[]; emitted: ChangeEvent[] }> {
+    changeBus.flush()
+    const batches: ChangeBatch[] = []
+    const stop = changeBus.subscribe(batch => batches.push(batch))
     const before = await snapshot()
-    await write()
-    const events = mergeChanges(diffEvents(before, await snapshot()))
-    return { events, publish: liveFromBatch(events) }
-}
-
-// A reader page only needs waking when its own title's chapters changed.
-function readerNeedsWake(events: ChangeEvent[], readerTitle: string): boolean {
-    return events.some(event => event.table === "chapters" && (!event.titleIds || event.titleIds.includes(readerTitle)))
-}
-
-function oldFromTable(type: keyof typeof MUTATION_SCOPES, mangaId?: string): Publish {
-    const scopes = MUTATION_SCOPES[type]
-    if (!scopes) throw new Error(`${type} has no mutation scopes`)
-    return { scopes: [...scopes], ...(mangaId ? { mangaIds: [mangaId] } : {}) }
-}
-
-// Pages listening for forwarded change events, and the stores they listen for.
-const CHANGE_SUBSCRIBERS: { page: string; tables: ChangeTable[] }[] = [
-    { page: "app:siteSessions", tables: ["siteSessions"] }
-]
-
-// The pages that subscribe today (entrypoints/app/App.svelte and entrypoints/reader/App.svelte), woken by
-// a live publish and, for the new system, by the forwarded change events.
-function woken(publish: Publish, readerTitle: string, events: ChangeEvent[] = []): string[] {
-    const out = new Set<string>()
-    if (publish) {
-        const has = (scope: string) => publish.scopes.includes(scope) || publish.scopes.includes("all")
-        if (["library", "chapters", "progress"].some(has)) out.add("app")
-        if (has("siteSessions")) out.add("app:siteSessions")
-        if (has("chapters") && (!publish.mangaIds || publish.mangaIds.includes(readerTitle))) out.add("reader")
+    try {
+        await write()
+        changeBus.flush()
+    } finally {
+        stop()
     }
-    for (const { page, tables } of CHANGE_SUBSCRIBERS) {
-        if (events.some(event => tables.includes(event.table))) out.add(page)
-    }
-    return [...out]
+    return { real: mergeChanges(diffEvents(before, await snapshot())), emitted: mergeChanges(batches.flat()) }
 }
 
-function sorted(publish: Publish) {
-    return publish ? { scopes: [...publish.scopes].sort(), mangaIds: publish.mangaIds?.slice().sort() } : null
+type Page = "app" | "app:siteSessions" | "reader"
+
+// The pages listening for forwarded change events (entrypoints/app/App.svelte, entrypoints/reader/App.svelte).
+function woken(events: ChangeEvent[], readerTitle: string): Page[] {
+    const out: Page[] = []
+    if (wakesLibrary(events)) out.push("app")
+    if (events.some(event => event.table === "siteSessions")) out.push("app:siteSessions")
+    if (wakesReaderChapters(events, readerTitle)) out.push("reader")
+    return out
 }
+
+const sortedSet = (values: readonly string[] | undefined) => (values ? [...new Set(values)].sort() : undefined)
 
 async function seedTitle(id = TITLE) {
     await saveResolvedChapter({
@@ -202,53 +180,49 @@ type Case = {
     write: () => Promise<unknown>
     // The stores the write really changes, so a silent harness cannot pass a case.
     touches: ChangeTable[]
-    old: () => Publish
-    // Set only where the new system deliberately differs; the reason says why that is safe.
-    newDiffers?: { publish: Publish; reason: string }
+    // The pages woken for a reader open on TITLE and one open on OTHER.
+    wakes: { [TITLE]: Page[]; [OTHER]: Page[] }
 }
 
 const cases: Case[] = [
     {
         name: "library:add (title with its chapter list)",
         touches: ["manga", "chapters", "sourceLinks"],
+        wakes: { [TITLE]: ["app", "reader"], [OTHER]: ["app"] },
         write: () =>
             saveResolvedChapter({
                 manga,
                 chapter: chapterRow(2),
                 sourceLink,
                 chapters: [chapterRow(1), chapterRow(2)]
-            }),
-        old: () => oldFromTable("library:add"),
-        newDiffers: {
-            publish: { scopes: ["library", "chapters"], mangaIds: [TITLE] },
-            reason: "same scopes; the new event also knows which title changed"
-        }
+            })
     },
     {
         name: "library:rate",
         touches: ["manga"],
+        wakes: { [TITLE]: ["app"], [OTHER]: ["app"] },
         seed: () => seedTitle(),
-        write: () => updateManga(TITLE, { rating: 4, updatedAt: 99 } as Partial<LibraryManga>),
-        old: () => oldFromTable("library:rate", TITLE)
+        write: () => updateManga(TITLE, { rating: 4, updatedAt: 99 } as Partial<LibraryManga>)
     },
     {
         name: "library:status",
         touches: ["manga"],
+        wakes: { [TITLE]: ["app"], [OTHER]: ["app"] },
         seed: () => seedTitle(),
         write: () =>
-            updateManga(TITLE, { readingStatus: "paused", readingStatusUpdatedAt: 99 } as Partial<LibraryManga>),
-        old: () => oldFromTable("library:status", TITLE)
+            updateManga(TITLE, { readingStatus: "paused", readingStatusUpdatedAt: 99 } as Partial<LibraryManga>)
     },
     {
         name: "library:categories",
         touches: ["manga"],
+        wakes: { [TITLE]: ["app"], [OTHER]: ["app"] },
         seed: () => seedTitle(),
-        write: () => updateManga(TITLE, { categories: ["fav"], updatedAt: 99 } as Partial<LibraryManga>),
-        old: () => oldFromTable("library:categories", TITLE)
+        write: () => updateManga(TITLE, { categories: ["fav"], updatedAt: 99 } as Partial<LibraryManga>)
     },
     {
         name: "library:remove",
         touches: ["manga", "chapters", "progress", "sourceLinks", "historyEvents"],
+        wakes: { [TITLE]: ["app", "reader"], [OTHER]: ["app"] },
         seed: async () => {
             await seedTitle()
             await seedTitle(OTHER)
@@ -261,28 +235,24 @@ const cases: Case[] = [
                 updatedAt: 50
             })
         },
-        write: () => removeManga(TITLE),
-        old: () => oldFromTable("library:remove", TITLE),
-        newDiffers: {
-            publish: { scopes: ["library", "chapters", "progress"], mangaIds: [TITLE] },
-            reason: "removal also deletes the title's chapters and progress; the old publish named only library"
-        }
+        write: () => removeManga(TITLE)
     },
     {
         name: "reader:resolve (chapter plus cover backfill)",
         touches: ["manga", "chapters"],
+        wakes: { [TITLE]: ["app", "reader"], [OTHER]: ["app"] },
         seed: () => seedTitle(),
         write: () =>
             saveReaderResolvedChapter({
                 chapter: chapterRow(3),
                 mangaId: TITLE,
                 coverUrl: "https://source-a.test/cover.jpg"
-            }),
-        old: () => oldFromTable("reader:resolve", TITLE)
+            })
     },
     {
         name: "reader:progress",
         touches: ["manga", "progress", "historyEvents"],
+        wakes: { [TITLE]: ["app"], [OTHER]: ["app"] },
         seed: () => seedTitle(),
         write: () =>
             saveProgress({
@@ -292,16 +262,12 @@ const cases: Case[] = [
                 pageCount: 10,
                 completed: true,
                 updatedAt: 60
-            }),
-        old: () => oldFromTable("reader:progress", TITLE),
-        newDiffers: {
-            publish: { scopes: ["progress", "library"], mangaIds: [TITLE] },
-            reason: "saving progress also moves the title's last-read fields; the app refreshes on either scope"
-        }
+            })
     },
     {
         name: "bookmark:toggle",
         touches: ["pageBookmarks"],
+        wakes: { [TITLE]: ["app"], [OTHER]: ["app"] },
         seed: () => seedTitle(),
         write: () =>
             toggleBookmark({
@@ -311,101 +277,71 @@ const cases: Case[] = [
                 mangaTitle: "First Title",
                 chapterTitle: "Chapter 1",
                 chapterUrl: chapterRow(1).url
-            }),
-        old: () => oldFromTable("bookmark:toggle", TITLE)
+            })
     },
     {
-        name: "chapter:adjacent stale-cache refresh (hand publish)",
+        name: "chapter:adjacent stale-cache refresh",
         touches: ["chapters"],
+        wakes: { [TITLE]: ["app", "reader"], [OTHER]: ["app"] },
         seed: () => seedTitle(),
-        write: () => putChapters([chapterRow(1), chapterRow(2), chapterRow(3)]),
-        old: () => ({ scopes: ["chapters"], mangaIds: [TITLE] })
+        write: () => putChapters([chapterRow(1), chapterRow(2), chapterRow(3)])
     },
     {
-        name: "library:link-url chapter fetch (hand publish)",
+        name: "library:link-url chapter fetch",
         touches: ["manga", "chapters"],
+        wakes: { [TITLE]: ["app", "reader"], [OTHER]: ["app"] },
         seed: () => seedTitle(),
         write: () =>
             saveLinkedChapters(TITLE, [chapterRow(4)], {
                 latestChapterId: chapterRow(4).id,
                 latestChapterNumber: 4
-            } as Partial<LibraryManga>),
-        old: () => ({ scopes: ["chapters", "library"], mangaIds: [TITLE] })
+            } as Partial<LibraryManga>)
     },
     {
         name: "settings:update",
         touches: ["settings"],
-        write: () => updateSettings({ language: "fr" } as never),
-        old: () => (MUTATION_SCOPES["settings:update"] ? oldFromTable("settings:update") : null)
+        wakes: { [TITLE]: [], [OTHER]: [] },
+        write: () => updateSettings({ language: "fr" } as never)
     },
     {
         name: "library:rate on a title that is gone (no-op write)",
         touches: [],
-        write: () => updateManga("src-a:manga:missing", { rating: 2 } as Partial<LibraryManga>),
-        old: () => oldFromTable("library:rate", "src-a:manga:missing"),
-        newDiffers: { publish: null, reason: "nothing changed, so nothing is sent" }
+        wakes: { [TITLE]: [], [OTHER]: [] },
+        write: () => updateManga("src-a:manga:missing", { rating: 2 } as Partial<LibraryManga>)
     },
     {
-        name: "site sessions: a check records a challenged site (retired hand publish)",
+        name: "site sessions: a check records a challenged site",
         touches: ["siteSessions"],
-        write: () => recordChallengedSites([SITE]),
-        old: () => ({ scopes: ["siteSessions"] }),
-        newDiffers: { publish: null, reason: "the app hears it as a forwarded change event, not a live publish" }
+        wakes: { [TITLE]: ["app:siteSessions"], [OTHER]: ["app:siteSessions"] },
+        write: () => recordChallengedSites([SITE])
     },
     {
-        name: "site-session:set turns a session on (retired hand publish)",
+        name: "site-session:set turns a session on",
         touches: ["siteSessions"],
+        wakes: { [TITLE]: ["app:siteSessions"], [OTHER]: ["app:siteSessions"] },
         seed: () => recordChallengedSites([SITE]),
-        write: () => setSiteSession(SITE.origin, true),
-        old: () => ({ scopes: ["siteSessions"] }),
-        newDiffers: { publish: null, reason: "the app hears it as a forwarded change event, not a live publish" }
+        write: () => setSiteSession(SITE.origin, true)
     }
 ]
 
-describe("change events beside the old live publishes", () => {
+describe("writes report what they change", () => {
     for (const testCase of cases) {
         it(testCase.name, async () => {
             await testCase.seed?.()
-            const { events, publish: fresh } = await runWrite(testCase.write)
-            const old = testCase.old()
-            expect(events.map(event => event.table).sort()).toEqual([...testCase.touches].sort())
-
-            expect(sorted(fresh)).toEqual(sorted(testCase.newDiffers ? testCase.newDiffers.publish : old))
-
-            // No page the old publish woke is missed, unless nothing it reads changed.
-            if (events.length > 0) {
-                for (const reader of [TITLE, OTHER]) {
-                    const missed = woken(old, reader)
-                        .filter(page => page !== "reader" || readerNeedsWake(events, reader))
-                        .filter(page => !woken(fresh, reader, events).includes(page))
-                    expect(missed, `pages missed for a reader on ${reader}`).toEqual([])
+            const { real, emitted } = await runWrite(testCase.write)
+            expect(real.map(event => event.table).sort(), "stores the write changed").toEqual(
+                [...testCase.touches].sort()
+            )
+            expect(emitted.map(event => event.table).sort(), "stores reported").toEqual([...testCase.touches].sort())
+            for (const event of emitted) {
+                const actual = real.find(other => other.table === event.table)!
+                if (event.titleIds) {
+                    expect(sortedSet(event.titleIds), `${event.table} titles`).toEqual(sortedSet(actual.titleIds))
                 }
             }
-        })
-    }
-})
-
-// The writers moved to change events must report exactly the stores the diff sees them change.
-describe("moved writers report what they change", () => {
-    const moved: { name: string; seed?: () => Promise<unknown>; write: () => Promise<unknown> }[] = [
-        { name: "settings:update", write: () => updateSettings({ autoAdd: false }) },
-        { name: "site session record", write: () => recordChallengedSites([SITE]) },
-        {
-            name: "site-session:set",
-            seed: () => recordChallengedSites([SITE]),
-            write: () => setSiteSession(SITE.origin, true)
-        }
-    ]
-    for (const writer of moved) {
-        it(writer.name, async () => {
-            await writer.seed?.()
-            changeBus.flush()
-            const batches: ChangeBatch[] = []
-            const stop = changeBus.subscribe(batch => batches.push(batch))
-            const { events } = await runWrite(writer.write)
-            changeBus.flush()
-            stop()
-            expect(batches.flat().map(event => event.table)).toEqual(events.map(event => event.table))
+            for (const reader of [TITLE, OTHER] as const) {
+                expect(woken(emitted, reader), `pages woken for a reader on ${reader}`).toEqual(testCase.wakes[reader])
+            }
         })
     }
 })

@@ -56,7 +56,6 @@ vi.mock("../sources", () => ({
     tabOriginsForSource: () => undefined
 }))
 vi.mock("../settings", () => ({ getSettings: async () => settings }))
-vi.mock("../live", () => ({ publishLive: vi.fn() }))
 vi.stubGlobal("browser", {
     runtime: { getURL: () => "chrome-extension://ext/" },
     action: { setBadgeBackgroundColor: vi.fn(), setBadgeText: vi.fn() }

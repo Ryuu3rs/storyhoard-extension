@@ -59,7 +59,6 @@ import { matchReadChapterId } from "../core/chapter-number"
 import { matchReadChapterByUrl } from "../reconcile-match"
 import { removeFromAniList } from "./anilist"
 import { contentScriptPage, fromContentScript, type HandlerMap } from "../background/handler-types"
-import { publishLive } from "../live"
 import { isPlaceholderCoverUrl, placeholderBlobIds, placeholderCoverIds } from "../placeholder-covers"
 import { isStillSample } from "../core/sample-rows"
 import { WORK_SOURCE_ID, isWorkId, workRowId, workRowUrl } from "../work-identity"
@@ -1335,7 +1334,6 @@ export const libraryHandlers: HandlerMap = {
                           } as Partial<LibraryManga>)
                         : undefined
                 )
-                publishLive(["chapters", "library"], [request.mangaId])
             } catch {
                 // best-effort; update alarm will retry
             }
@@ -1654,10 +1652,7 @@ export const libraryHandlers: HandlerMap = {
                     undefined,
                     language ? [language] : undefined
                 )
-                if (chapters.length > 0) {
-                    await putChapters(chapters)
-                    publishLive(["chapters"], [request.mangaId])
-                }
+                if (chapters.length > 0) await putChapters(chapters)
                 const fresh = pickAdjacent(chapters.length > 0 ? chapters : cached)
                 return toResponse(fresh.next, fresh.prev)
             } catch {
@@ -1674,10 +1669,7 @@ export const libraryHandlers: HandlerMap = {
                 manga.sourceMangaId ?? "",
                 manga.mangaUrl ?? manga.sourceUrl
             )
-            if (chapters.length > 0) {
-                await putChapters(chapters)
-                publishLive(["chapters"], [request.mangaId])
-            }
+            if (chapters.length > 0) await putChapters(chapters)
             const { next, prev } = pickAdjacent(chapters)
             return toResponse(next, prev)
         } catch {

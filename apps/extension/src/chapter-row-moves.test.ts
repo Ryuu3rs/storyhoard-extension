@@ -1,7 +1,6 @@
 import "fake-indexeddb/auto"
 import { beforeEach, describe, expect, it, onTestFinished, vi } from "vitest"
 
-vi.mock("./live", () => ({ publishLive: vi.fn() }))
 vi.mock("./notifications", () => ({ notifyNewChapters: vi.fn() }))
 
 const { db, clampIdSizedChapterNumbers, guardMangaOnCreate, guardMangaOnUpdate } = await import("./database")

@@ -53,7 +53,6 @@ const testSeed = vi.hoisted(() => ({
 testSeed.profile = seedProfile
 
 vi.mock("../settings", () => ({ getSettings: async () => ({ language: "en" }) }))
-vi.mock("../live", () => ({ publishLive: vi.fn() }))
 const notifyNewChaptersMock = vi.fn()
 vi.mock("../notifications", () => ({ notifyNewChapters: (...args: unknown[]) => notifyNewChaptersMock(...args) }))
 const fetchChapterHtmlViaTabMock = vi.fn()

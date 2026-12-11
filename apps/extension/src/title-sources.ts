@@ -1,5 +1,13 @@
 import { SourceError } from "@amr/source-sdk"
-import { db, deleteVersion, isHttpUrl, listVersionsByWork, listWorkOverrides, type LibraryManga } from "./database"
+import {
+    db,
+    deleteVersion,
+    isHttpUrl,
+    listVersionsByWork,
+    listWorkOverrides,
+    trackKeys,
+    type LibraryManga
+} from "./database"
 import { isDetectedSourceId } from "./detected-site"
 import { hasNoSite } from "./find-source"
 import { getCachedOfficialSites } from "./official-sources"
@@ -146,17 +154,20 @@ export async function setPreferredSource(mangaId: string, sourceId: string | nul
         const stale = (await listWorkOverrides()).filter(
             o => o.preferredSourceId && (o.members.includes(workKey) || o.members.includes(manga.id))
         )
-        await db.workOverrides.bulkDelete([...new Set([id, ...stale.map(o => o.id)])])
+        const ids = [...new Set([id, ...stale.map(o => o.id)])]
+        await trackKeys("workOverrides", ids, () => db.workOverrides.bulkDelete(ids))
     } else {
         const known = (await listTitleSources(mangaId)).rows.some(row => row.sourceId === sourceId)
         if (!known) throw new SourceError("not-found", "That source is not one of this title's sources")
-        await db.workOverrides.put({
-            id,
-            type: "merge",
-            members: [workKey],
-            preferredSourceId: sourceId,
-            updatedAt: Date.now()
-        })
+        await trackKeys("workOverrides", [id], () =>
+            db.workOverrides.put({
+                id,
+                type: "merge",
+                members: [workKey],
+                preferredSourceId: sourceId,
+                updatedAt: Date.now()
+            })
+        )
     }
     return listTitleSources(mangaId)
 }

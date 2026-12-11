@@ -1,8 +1,8 @@
 import "fake-indexeddb/auto"
 import type { ChapterRecord, SourceLinkRecord } from "@amr/contracts"
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
+import { afterEach, beforeEach, describe, expect, it } from "vitest"
 import { changeBus, mergeChanges, type ChangeBatch, type ChangeEvent } from "../core/events"
-import { changedTitleFields } from "../core/repositories/title-changes"
+import { changedFields } from "../core/repositories/row-changes"
 import {
     addSyncedManga,
     applyCleanupGroup,
@@ -42,20 +42,13 @@ import {
     updateManga,
     type LibraryManga
 } from "../database"
-import { publishLive } from "../live"
 import { recordObservedChapters } from "../observed-chapter-list"
-import { liveFromBatch } from "./live-bridge"
-import { MUTATION_SCOPES } from "./mutation-scopes"
+import { wakesLibrary } from "../page-refresh"
 
-// Old and new side by side for title writes (ECO_EXTENSION_ARCHITECTURE.md section 8, M4). Each case runs a real
-// title write path and checks three things against the manga table as it was before and after:
+// Title writes report what they change (ECO_EXTENSION_ARCHITECTURE.md section 8, M4). Each case runs a real
+// title write path and checks against the manga table as it was before and after:
 // - the change events the write emitted name exactly the rows and fields that changed, and nothing when nothing did;
-// - the old system (the dispatcher's MUTATION_SCOPES entry, or the hand publish beside the write) still fires;
-// - both name the same titles: every title the old publish named is in the event, and the event names more only
-//   where the case says why.
-
-// Hand publishes beside a write are recorded, not sent: there is no storage to send them to here.
-vi.mock("../live", () => ({ publishLive: vi.fn() }))
+// - a change wakes the library page, unless the case says why the changed fields are not shown anywhere.
 
 const TITLE = "src-a:manga:t1"
 const OTHER = "src-a:manga:t2"
@@ -92,26 +85,14 @@ function linkRow(mangaId = TITLE): SourceLinkRecord {
     return { mangaId, sourceId: "src-a", url: `https://source-a.test/title/${mangaId}`, addedAt: 1, updatedAt: 1 }
 }
 
-// Scopes are plain strings so the old publish can be written as the code sends it.
-type Publish = { scopes: string[]; mangaIds?: string[] } | null
-
-function fromTable(type: keyof typeof MUTATION_SCOPES, mangaId?: string): Publish {
-    const scopes = MUTATION_SCOPES[type]
-    if (!scopes) throw new Error(`${type} has no mutation scopes`)
-    return { scopes: [...scopes], ...(mangaId ? { mangaIds: [mangaId] } : {}) }
-}
-
 type TitleCase = {
     name: string
     seed?: () => Promise<unknown>
     write: () => Promise<unknown>
-    // What the old system sends for this write; null only with oldMisses saying where it sends nothing.
-    old: Publish
-    oldMisses?: string
     // False for a write that must change no title row, so a silent harness cannot pass a case.
     changes: boolean
-    // Titles the event names beyond the old publish's, and why that is right.
-    alsoNames?: { ids: string[]; reason: string }
+    // Set when the change must not wake the library page, with the reason.
+    hidden?: string
 }
 
 type Snapshot = Map<string, LibraryManga>
@@ -124,7 +105,7 @@ function diff(before: Snapshot, after: Snapshot): { ids: string[]; fields: strin
     const ids: string[] = []
     const fields = new Set<string>()
     for (const id of new Set([...before.keys(), ...after.keys()])) {
-        const changed = changedTitleFields(before.get(id), after.get(id))
+        const changed = changedFields(before.get(id), after.get(id))
         if (changed.length === 0) continue
         ids.push(id)
         for (const field of changed) fields.add(field)
@@ -161,18 +142,11 @@ async function runTitleCase(testCase: TitleCase): Promise<void> {
     expect(sortedSet(event.ids), "event ids").toEqual(sortedSet(real.ids))
     expect(sortedSet(event.fields), "event fields").toEqual(sortedSet(real.fields))
 
-    if (testCase.old === null) expect(testCase.oldMisses, "why the old system sends nothing").toBeTruthy()
-    const live = liveFromBatch(emitted)
-    expect(live?.scopes).toContain("library")
-    if (testCase.old?.mangaIds) {
-        const expected = sortedSet([...testCase.old.mangaIds, ...(testCase.alsoNames?.ids ?? [])])
-        expect(sortedSet(event.ids), "the same titles as the old publish").toEqual(expected)
-    }
+    expect(wakesLibrary(emitted), "whether the library page wakes").toBe(!testCase.hidden)
 }
 
 beforeEach(async () => {
     await Promise.all(db.tables.map(table => table.clear()))
-    vi.mocked(publishLive).mockClear()
 })
 
 afterEach(() => {
@@ -192,20 +166,17 @@ const singleTitleCases: TitleCase[] = [
         name: "library:rate (updateManga)",
         seed: () => seedTitle(),
         write: () => updateManga(TITLE, { rating: 4, updatedAt: 99 }),
-        old: fromTable("library:rate", TITLE),
         changes: true
     },
     {
         name: "library:rate with the value already stored",
         seed: () => seedTitle(TITLE, { rating: 4 }),
         write: () => updateManga(TITLE, { rating: 4 }),
-        old: fromTable("library:rate", TITLE),
         changes: false
     },
     {
         name: "library:status on a title that is gone",
         write: () => updateManga(GONE, { readingStatus: "paused" }),
-        old: fromTable("library:status", GONE),
         changes: false
     },
     {
@@ -217,7 +188,6 @@ const singleTitleCases: TitleCase[] = [
                 sourceLink: linkRow(),
                 chapters: [chapterRow(1), chapterRow(2)]
             }),
-        old: fromTable("library:add"),
         changes: true
     },
     {
@@ -230,7 +200,6 @@ const singleTitleCases: TitleCase[] = [
                 sourceLink: linkRow(),
                 chapters: [chapterRow(3)]
             }),
-        old: fromTable("library:add"),
         changes: true
     },
     {
@@ -242,7 +211,6 @@ const singleTitleCases: TitleCase[] = [
                 mangaId: TITLE,
                 coverUrl: "https://source-a.test/cover.jpg"
             }),
-        old: fromTable("reader:resolve", TITLE),
         changes: true
     },
     {
@@ -254,70 +222,60 @@ const singleTitleCases: TitleCase[] = [
                 mangaId: TITLE,
                 coverUrl: "https://source-a.test/cover.jpg"
             }),
-        old: fromTable("reader:resolve", TITLE),
         changes: false
     },
     {
         name: "library:covers:backfill drops a placeholder (dropPlaceholderCover)",
         seed: () => seedTitle(TITLE, { coverUrl: "https://source-a.test/placeholder.png" }),
         write: () => dropPlaceholderCover(TITLE),
-        old: fromTable("library:covers:backfill"),
         changes: true
     },
     {
         name: "library:cleanup:apply repairs a dangling chapter id (fixupDanglingChapterIds)",
         seed: () => seedTitle(TITLE, { lastReadChapterId: "src-a:chapter:deleted", lastReadChapterNumber: 2 }),
         write: () => fixupDanglingChapterIds(TITLE, [chapterRow(1), chapterRow(2)], []),
-        old: fromTable("library:cleanup:apply"),
         changes: true
     },
     {
         name: "account:sync applies a pulled copy (applySyncedManga)",
         seed: () => seedTitle(),
         write: () => applySyncedManga(TITLE, { rating: 5, updatedAt: 50 }),
-        old: fromTable("account:sync"),
         changes: true
     },
     {
         name: "account:sync clears a field (patchSyncedManga)",
         seed: () => seedTitle(TITLE, { notes: "old" }),
         write: () => patchSyncedManga(TITLE, { notes: undefined }),
-        old: fromTable("account:sync"),
         changes: true
     },
     {
         name: "account:sync merges a pulled row (mergeSyncedManga)",
         seed: () => seedTitle(),
         write: () => mergeSyncedManga(TITLE, shadow, () => ({ categories: ["fav"] })),
-        old: fromTable("account:sync"),
         changes: true
     },
     {
         name: "account:sync merge with nothing to take",
         seed: () => seedTitle(),
         write: () => mergeSyncedManga(TITLE, shadow, () => ({})),
-        old: fromTable("account:sync"),
         changes: false
     },
     {
         name: "account:sync push answer (applySyncAnswer)",
         seed: () => seedTitle(),
         write: () => applySyncAnswer(TITLE, () => ({ shadow, patch: { displayTitle: "Server Title" } })),
-        old: fromTable("account:sync"),
         changes: true
     },
     {
         name: "account:sync adds a pulled title (addSyncedManga)",
         seed: () => seedTitle(OTHER),
         write: () => addSyncedManga(titleRow()),
-        old: fromTable("account:sync"),
         changes: true
     },
     {
         name: "account:sync pulled title already here",
         seed: () => seedTitle(),
         write: () => addSyncedManga(titleRow(TITLE, { rating: 1 })),
-        old: fromTable("account:sync"),
         changes: false
     }
 ]
@@ -334,47 +292,36 @@ const identityCases: TitleCase[] = [
             await seedTitle(OTHER)
         },
         write: () => removeManga(TITLE),
-        old: fromTable("library:remove", TITLE),
         changes: true
     },
     {
         name: "library:remove on a title that is gone",
         write: () => removeManga(GONE),
-        old: fromTable("library:remove", GONE),
         changes: false
     },
     {
         name: "account:sync pulled delete (removeSyncedMangaUnlessNewer)",
         seed: () => seedTitle(TITLE, { updatedAt: 10 }),
         write: () => removeSyncedMangaUnlessNewer(TITLE, 20),
-        old: fromTable("account:sync"),
         changes: true
     },
     {
         name: "account:sync pulled delete older than the edit here",
         seed: () => seedTitle(TITLE, { updatedAt: 30 }),
         write: () => removeSyncedMangaUnlessNewer(TITLE, 20),
-        old: fromTable("account:sync"),
         changes: false
     },
     {
         name: "library:relink moves a title to a new id (rekeyManga)",
         seed: () => seedTitle(),
         write: () => rekeyManga(TITLE, titleRow(NEW_ID), linkRow(NEW_ID), { relinked: true }),
-        old: fromTable("library:relink", TITLE),
-        changes: true,
-        alsoNames: {
-            ids: [NEW_ID],
-            reason: "the title now lives at the new id; the old publish named only the old one"
-        }
+        changes: true
     },
     {
         name: "update check follows a moved series (moveMangaToNewAddress)",
         seed: () => seedTitle(),
         write: () => moveMangaToNewAddress(TITLE, titleRow(NEW_ID), linkRow(NEW_ID)),
-        old: { scopes: ["chapters", "library"], mangaIds: [TITLE] },
-        changes: true,
-        alsoNames: { ids: [NEW_ID], reason: "the title now lives at the new id; the update loop names the old one" }
+        changes: true
     },
     {
         name: "library:merge folds a duplicate into the primary (mergeMangaRecords)",
@@ -383,7 +330,6 @@ const identityCases: TitleCase[] = [
             await seedTitle(OTHER, { lastReadChapterNumber: 2, lastReadAt: 5 })
         },
         write: () => mergeMangaRecords(TITLE, [OTHER]),
-        old: fromTable("library:merge"),
         changes: true
     },
     {
@@ -393,7 +339,6 @@ const identityCases: TitleCase[] = [
             await seedTitle(OTHER)
         },
         write: () => applyCleanupGroup(TITLE, [OTHER], [chapterRow(1), chapterRow(2)]),
-        old: fromTable("library:cleanup:apply"),
         changes: true
     },
     {
@@ -407,7 +352,6 @@ const identityCases: TitleCase[] = [
                 })
             ),
         write: () => promoteDetectedManga(DETECTED, FOLLOWED),
-        old: fromTable("source:turn-on"),
         changes: true
     },
     {
@@ -421,21 +365,16 @@ const identityCases: TitleCase[] = [
                 })
             ),
         write: () => promoteDetectedManga(DETECTED, FOLLOWED),
-        old: null,
-        oldMisses: "source:add-from-tab is listed as read-only and sends no publish, though following moves titles",
         changes: true
     }
 ]
 
 const ID_SIZED = 50_000_000
-const hand = (scopes: string[], mangaId?: string): Publish => ({ scopes, ...(mangaId ? { mangaIds: [mangaId] } : {}) })
-
 const readingCases: TitleCase[] = [
     {
         name: "library:link-url (linkMangaToUrl)",
         seed: () => seedTitle(),
         write: () => linkMangaToUrl(TITLE, { mangaUrl: "https://source-a.test/title/moved", updatedAt: 9 }, linkRow()),
-        old: fromTable("library:link-url", TITLE),
         changes: true
     },
     {
@@ -443,7 +382,6 @@ const readingCases: TitleCase[] = [
         seed: () => seedTitle(),
         write: () =>
             saveLinkedChapters(TITLE, [chapterRow(4)], { latestChapterId: chapterRow(4).id, latestChapterNumber: 4 }),
-        old: hand(["chapters", "library"], TITLE),
         changes: true
     },
     {
@@ -458,7 +396,6 @@ const readingCases: TitleCase[] = [
                 numberingUnreliable: false,
                 sourceLink: { ...linkRow(), sourceId: "src-b" }
             }),
-        old: fromTable("library:switch", TITLE),
         changes: true
     },
     {
@@ -472,7 +409,6 @@ const readingCases: TitleCase[] = [
                 previousLatestChapterId: chapterRow(2).id,
                 previousLatestChapterNumber: 2
             }),
-        old: hand(["chapters", "library"], TITLE),
         changes: true
     },
     {
@@ -486,8 +422,6 @@ const readingCases: TitleCase[] = [
                 previousLatestChapterId: chapterRow(2).id,
                 previousLatestChapterNumber: 2
             }),
-        old: null,
-        oldMisses: "nothing changed",
         changes: false
     },
     {
@@ -501,8 +435,6 @@ const readingCases: TitleCase[] = [
                 previousLatestChapterId: "src-a:chapter:old-slug:2",
                 previousLatestChapterNumber: 2
             }),
-        old: null,
-        oldMisses: "the update loop publishes only on an advance, though a re-slug rewrites the latest fields",
         changes: true
     },
     {
@@ -515,7 +447,6 @@ const readingCases: TitleCase[] = [
                 latest: chapterRow(3),
                 purgeStaleMangahub: async () => {}
             }),
-        old: hand(["chapters", "library"], TITLE),
         changes: true
     },
     {
@@ -525,14 +456,12 @@ const readingCases: TitleCase[] = [
             await db.chapters.put({ ...chapterRow(2), id: "src-a:chapter:id-sized", sortKey: ID_SIZED })
         },
         write: () => clampIdSizedChapterNumbers(TITLE),
-        old: hand(["chapters", "library"], TITLE),
         changes: true
     },
     {
         name: "local id-sized number heal with nothing to heal",
         seed: () => seedTitle(),
         write: () => clampIdSizedChapterNumbers(TITLE),
-        old: hand(["chapters", "library"], TITLE),
         changes: false
     },
     {
@@ -557,7 +486,6 @@ const readingCases: TitleCase[] = [
                     [{ ...chapterRow(9), id: "src-a:chapter:9-listed" }]
                 )
             ),
-        old: hand(["chapters", "library"], TITLE),
         changes: true
     },
     {
@@ -565,9 +493,7 @@ const readingCases: TitleCase[] = [
         seed: () => seedTitle(),
         write: async () => {
             await recordObservedChapters({ mangaId: TITLE, chapters: [chapterRow(1), chapterRow(2), chapterRow(3)] })
-            expect(publishLive).toHaveBeenCalledWith(["chapters", "library"], [TITLE])
         },
-        old: hand(["chapters", "library"], TITLE),
         changes: true
     },
     {
@@ -582,7 +508,6 @@ const readingCases: TitleCase[] = [
                 completed: true,
                 updatedAt: 60
             }),
-        old: fromTable("reader:progress", TITLE),
         changes: true
     },
     {
@@ -596,7 +521,6 @@ const readingCases: TitleCase[] = [
                 completed: false,
                 updatedAt: 60
             }),
-        old: fromTable("reader:progress", GONE),
         changes: false
     },
     {
@@ -607,7 +531,6 @@ const readingCases: TitleCase[] = [
                 sourceId: "src-a",
                 mangaInfo: { sourceMangaId: "fresh-title", mangaUrl: "https://source-a.test/series/fresh-title" }
             }),
-        old: hand(["library", "chapters", "progress"], "src-a:manga:fresh-title"),
         changes: true
     },
     {
@@ -624,7 +547,6 @@ const readingCases: TitleCase[] = [
                 sourceId: "src-a",
                 mangaInfo: { sourceMangaId: "fresh-title", mangaUrl: "https://source-a.test/series/fresh-title" }
             }),
-        old: hand(["library", "chapters", "progress"], "src-a:manga:fresh-title"),
         changes: true
     },
     {
@@ -638,13 +560,11 @@ const readingCases: TitleCase[] = [
                 ],
                 { mergeMatches: true }
             ),
-        old: fromTable("import:reader"),
         changes: true
     },
     {
         name: "import preview writes nothing (mergeImportedManga dry run)",
         write: () => mergeImportedManga([titleRow("src-a:manga:imported")], { dryRun: true }),
-        old: fromTable("import:reader"),
         changes: false
     }
 ]
@@ -659,13 +579,11 @@ const bulkCases: TitleCase[] = [
             await seedTitle(OTHER)
         },
         write: () => clearLibrary(),
-        old: fromTable("library:clear"),
         changes: true
     },
     {
         name: "library:clear on an empty library",
         write: () => clearLibrary(),
-        old: fromTable("library:clear"),
         changes: false
     },
     {
@@ -675,7 +593,6 @@ const bulkCases: TitleCase[] = [
             await seedTitle(OTHER, { updatedAt: 5 })
         },
         write: () => healFutureUpdatedAt(1_000),
-        old: fromTable("account:sync"),
         changes: true
     },
     {
@@ -687,7 +604,6 @@ const bulkCases: TitleCase[] = [
             await updateManga(TITLE, { rating: undefined })
         },
         write: () => importDatabase(envelope),
-        old: fromTable("data:import"),
         changes: true
     },
     {
@@ -701,7 +617,6 @@ const bulkCases: TitleCase[] = [
             const [backup] = await db.backups.toArray()
             return restoreBackup(backup!.id!)
         },
-        old: fromTable("data:backup:restore"),
         changes: true
     },
     {
@@ -716,7 +631,6 @@ const bulkCases: TitleCase[] = [
                     sortKey: 1
                 }
             ]),
-        old: fromTable("data:seed"),
         changes: true
     },
     {
@@ -726,13 +640,12 @@ const bulkCases: TitleCase[] = [
             await db.archProfiles.put({ id: "src-a", importedAt: 1, profile: {}, origin: "user" } as never)
         },
         write: () => replaceArchProfileRecipe("src-a", row => ({ ...row, profile: { changed: true } })),
-        old: null,
-        oldMisses: "site profile writes publish nothing; a title's listBaselinePending is not shown on any page",
+        hidden: "a title's listBaselinePending is not shown on any page",
         changes: true
     }
 ]
 
-describe("title writes: change events beside the old publishes", () => {
+describe("title writes report what they change", () => {
     describe("single-title writes", () => {
         for (const testCase of singleTitleCases) it(testCase.name, () => runTitleCase(testCase))
     })

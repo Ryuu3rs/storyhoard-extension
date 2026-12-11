@@ -1,18 +1,11 @@
 import "fake-indexeddb/auto"
-import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest"
-import { bridgeChangesToLive } from "../background/live-bridge"
-import { changeBus, type ChangeBatch } from "../core/events"
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
+import { changeBus, forwardChangesToPages, type ChangeBatch, type ChangesMessage } from "../core/events"
 import { db, setMangaNote, type LibraryManga } from "../database"
-import { publishLive } from "../live"
 import { libraryHandlers } from "./library"
 
-// The pilot writer for core/events: library:note reports its own change, and the live bridge turns
-// it into the publish the dispatcher used to send from MUTATION_SCOPES (["library"] plus the mangaId).
-
-vi.mock("../live", async importOriginal => {
-    const actual = await importOriginal<typeof import("../live")>()
-    return { ...actual, publishLive: vi.fn(actual.publishLive) }
-})
+// The pilot writer for core/events: library:note reports its own change, which reaches open pages as a
+// forwarded batch naming the title.
 
 const TITLE = "src-a:manga:t1"
 
@@ -28,20 +21,10 @@ const row: LibraryManga = {
     sourceUrl: "https://source-a.test/title/t1/1"
 }
 
-const sessionSet = vi.fn(async () => {})
-
-beforeAll(() => {
-    // Kept for the whole file: the live bus may still flush a coalesced write after a test ends.
-    // @ts-expect-error -- test-only global shim for the WXT `browser` global
-    globalThis.browser = { storage: { session: { set: sessionSet }, local: { set: vi.fn() } } }
-    bridgeChangesToLive()
-})
-
 beforeEach(async () => {
     await db.manga.clear()
     await db.manga.put(row)
-    vi.mocked(publishLive).mockClear()
-    sessionSet.mockClear()
+    changeBus.flush()
 })
 
 afterEach(() => {
@@ -63,7 +46,6 @@ describe("library:note through change events", () => {
         } as never)
 
         expect((await db.manga.get(TITLE))?.notes).toBe("keep reading")
-        expect(publishLive).not.toHaveBeenCalled()
 
         changeBus.flush()
         stop()
@@ -71,34 +53,37 @@ describe("library:note through change events", () => {
         expect(batches).toEqual([[{ table: "manga", ids: [TITLE], fields: ["notes", "updatedAt"] }]])
     })
 
-    it("reaches the live bus with the scopes and id the dispatcher used to publish", async () => {
+    it("reaches open pages as one forwarded batch naming the title", async () => {
+        const send = vi.fn(async (_message: ChangesMessage) => undefined)
+        const stop = forwardChangesToPages(changeBus, send)
+
         await libraryHandlers["library:note"]!({ type: "library:note", mangaId: TITLE, note: "hello" }, {
             sender: {}
         } as never)
         changeBus.flush()
+        stop()
 
-        expect(publishLive).toHaveBeenCalledTimes(1)
-        expect(publishLive).toHaveBeenCalledWith(["library"], [TITLE])
-        await vi.waitFor(() => expect(sessionSet).toHaveBeenCalled())
-        const written = (
-            sessionSet.mock.calls[0] as unknown as [Record<string, { scopes: string[]; mangaIds: string[] }>]
-        )[0]
-        expect(written["liveEvent"]).toMatchObject({ scopes: ["library"], mangaIds: [TITLE] })
+        expect(send).toHaveBeenCalledTimes(1)
+        expect(send).toHaveBeenCalledWith({
+            type: "core:changes",
+            batch: [{ table: "manga", ids: [TITLE], fields: ["notes", "updatedAt"] }]
+        })
     })
 
     it("clears a blank note and still reports the change", async () => {
         await setMangaNote(TITLE, "old")
         changeBus.flush()
-        vi.mocked(publishLive).mockClear()
+        const { batches, stop } = captureBatches()
 
         await libraryHandlers["library:note"]!({ type: "library:note", mangaId: TITLE, note: "   " }, {
             sender: {}
         } as never)
         changeBus.flush()
+        stop()
 
         const stored = await db.manga.get(TITLE)
         expect(stored && "notes" in stored).toBe(false)
-        expect(publishLive).toHaveBeenCalledWith(["library"], [TITLE])
+        expect(batches.flat().map(event => event.ids)).toEqual([[TITLE]])
     })
 
     it("stamps updatedAt so the account-sync push selects the row", async () => {
@@ -114,7 +99,6 @@ describe("library:note through change events", () => {
         stop()
 
         expect(batches).toEqual([])
-        expect(publishLive).not.toHaveBeenCalled()
         expect(await db.manga.get("src-a:manga:missing")).toBeUndefined()
     })
 
@@ -131,18 +115,19 @@ describe("library:note through change events", () => {
         stop()
 
         expect(batches).toEqual([])
-        expect(publishLive).not.toHaveBeenCalled()
         expect((await db.manga.get(TITLE))?.notes).toBeUndefined()
     })
 
-    it("coalesces two quick edits into one publish with the title id kept", async () => {
+    it("coalesces two quick edits into one batch with both title ids kept", async () => {
         await db.manga.put({ ...row, id: "src-a:manga:t2" })
+        const { batches, stop } = captureBatches()
 
         await setMangaNote(TITLE, "a")
         await setMangaNote("src-a:manga:t2", "b")
         changeBus.flush()
+        stop()
 
-        expect(publishLive).toHaveBeenCalledTimes(1)
-        expect(publishLive).toHaveBeenCalledWith(["library"], [TITLE, "src-a:manga:t2"])
+        expect(batches).toHaveLength(1)
+        expect(batches[0]).toEqual([{ table: "manga", ids: [TITLE, "src-a:manga:t2"], fields: ["notes", "updatedAt"] }])
     })
 })

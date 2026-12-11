@@ -60,7 +60,6 @@ import {
     refreshExternalMangaMetadata
 } from "../background/capture"
 import { adoptFormerSeriesEntries } from "../background/moved-series"
-import { publishLive } from "../live"
 import {
     contentScriptPage,
     fromContentScript,
@@ -356,8 +355,7 @@ export const readerHandlers: HandlerMap = {
         }
         // Persist chapter so saveProgress can look up its sortKey for
         // lastReadChapterNumber, plus backfill coverUrl into the library entry if
-        // missing - one transaction. The live publish is driven by MUTATION_SCOPES
-        // (["chapters", "library"]) so the library scope also covers the backfill.
+        // missing - one transaction. Both writes report their own changes.
         await saveReaderResolvedChapter({
             chapter: resolved.chapter,
             mangaId: resolved.manga.manga.id,
@@ -484,7 +482,6 @@ export const readerHandlers: HandlerMap = {
             // back to whatever's cached rather than showing a broken nav with 1-2 items.
             if (chapters.length <= 2) return await fromCache()
             await putChapters(chapters)
-            publishLive(["chapters"], [request.mangaId])
             return chaptersForLanguage(dropMangahubInternalIds(chapters), language)
                 .map(c => ({ url: c.url, sortKey: c.sortKey, title: c.title }))
                 .sort((a, b) => a.sortKey - b.sortKey)
@@ -609,9 +606,6 @@ export const readerHandlers: HandlerMap = {
                     patch.normalizedTitle = resolvedManga.manga.title.toLocaleLowerCase("en").replace(/\s+/g, " ")
                 }
                 if (resolvedManga.manga.coverUrl) patch.coverUrl = resolvedManga.manga.coverUrl
-                // The dispatcher publishes ["library", "chapters"] for chapter:track once this
-                // handler resolves (see MUTATION_SCOPES), so this in-band update needs no
-                // separate publish - the refresh below is the fire-and-forget branch that does.
                 if (Object.keys(patch).length > 0) await updateManga(tracked.mangaId, patch)
             } else if (mangaInfo) {
                 void refreshExternalMangaMetadata(source.manifest.id, mangaInfo, tracked.mangaId)
@@ -691,7 +685,6 @@ export const readerHandlers: HandlerMap = {
             })
             if (named.title) tracked.title = named.title
         }
-        if (tracked.tracked) publishLive(["library", "chapters"], [tracked.mangaId])
         return { supported: true as const, retry: false, ...tracked }
     },
 
