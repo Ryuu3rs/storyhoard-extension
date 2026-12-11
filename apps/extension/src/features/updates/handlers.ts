@@ -65,7 +65,7 @@ import {
 } from "../sources/arch-sources"
 import { inSlowLane, readProfileHealth, recordProfileRuns, type ProfileRunObservation } from "../sources/profile-health"
 import { isDetectedSourceId } from "../sources/detected-site"
-import { isBotBlocked } from "../on-page/capture"
+import { isBotBlocked } from "../on-page"
 import { followMovedSeries, isSeriesGone } from "../sources/moved-series"
 import { MANGAHUB_INTERNAL_ID_MIN, listChaptersViaRenderedTab, purgeStaleMangahubChapterRows } from "./chapter-cache"
 import { delay, type HandlerMap } from "../../background/handler-types"

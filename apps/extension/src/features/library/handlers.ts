@@ -42,7 +42,7 @@ import {
     tabOriginsForSource
 } from "../sources/sources"
 import { getSettings } from "../../settings"
-import { isBotBlocked } from "../on-page/capture"
+import { isBotBlocked } from "../on-page"
 import { ensureOwnSourceVersions, matchReadChapterByUrl } from "../titles"
 import { libraryOverview, listTitles, titlesByIds, withDisplayValues } from "./library-views"
 import { scheduleChapterListRefresh } from "../updates/chapter-cache"

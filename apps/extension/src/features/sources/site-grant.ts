@@ -1,6 +1,6 @@
 import { addSourceFromTab, turnOnSiteFromTab } from "./add-source-handlers"
 import { SITE_GRANT_INTENT_KEY, liveSiteGrantIntent } from "./site-grant-intent"
-import { captureChapter } from "../on-page/capture"
+import { captureChapter } from "../on-page"
 
 // Grant events can arrive more than once for one prompt; runs are queued so a later one finds the intent spent.
 let queue: Promise<unknown> = Promise.resolve()

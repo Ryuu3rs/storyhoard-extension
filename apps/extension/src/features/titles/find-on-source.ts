@@ -13,7 +13,7 @@ import { isDetectedSourceId } from "../sources/detected-site"
 import { diag } from "../../core/log"
 import { hasNoSite } from "./find-source"
 import { isStillSample } from "../../core/sample-rows"
-import { seriesNameFromTitle } from "../on-page/series-name"
+import { seriesNameFromTitle } from "../on-page"
 import { findSeriesOnSource, getSourceById } from "../sources/sources"
 import { titleKey, workKeyOf } from "../../core/work-identity"
 

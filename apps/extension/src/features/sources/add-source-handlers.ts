@@ -45,8 +45,7 @@ import {
     type HealTarget
 } from "./arch-sources"
 import { recordTombstone } from "../account-sync"
-import { clearAddAvailableBadge } from "../on-page/capture"
-import { injectPanelForTab } from "../on-page/panel-injection"
+import { clearAddAvailableBadge, injectPanelForTab } from "../on-page"
 import { userSourcesReady } from "../../background/user-sources-ready"
 import { detectedSourceIdFor } from "./detected-site"
 import { diag } from "../../core/log"

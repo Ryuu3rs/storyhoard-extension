@@ -1,7 +1,7 @@
 import { stripSlugHash } from "@amr/source-engine"
 import { browser } from "wxt/browser"
 import type { HandlerMap } from "../../background/handler-types"
-import { isSlugLikeTitle, refreshExternalMangaMetadata } from "../on-page/capture"
+import { isSlugLikeTitle, refreshExternalMangaMetadata } from "../on-page"
 import {
     isProfileSource,
     lacksSiteAccess,

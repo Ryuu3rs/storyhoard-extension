@@ -20,6 +20,8 @@ vi.mock("../on-page/capture", async importOriginal => ({
 }))
 vi.mock("../library/handlers", () => ({ switchSource: vi.fn(async () => ({})) }))
 
+// Loaded first so the on-page index binds to the mocked capture module, not the original the mock is built from.
+const { fixItHandlers } = await import("./fix-it-handlers")
 const { db } = await import("../../core/db/database")
 const { exportDatabase, importDatabase } = await import("../../core/repositories/backups")
 const { resolveSource } = await import("../titles/source-resolver")
@@ -28,7 +30,6 @@ const { refreshExternalMangaMetadata } = await import("../on-page/capture")
 const { approveSiteOrigins } = await import("./site-approvals")
 const { validateProfileScope } = await import("./source-scope")
 const { parseProfile } = await import("@amr/source-engine")
-const { fixItHandlers } = await import("./fix-it-handlers")
 
 const ctx = {} as never
 const base = { normalizedTitle: "x", authors: [], status: "unknown" as const, addedAt: 1, updatedAt: 1 }
