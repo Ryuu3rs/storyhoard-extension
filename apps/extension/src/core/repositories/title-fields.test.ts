@@ -388,6 +388,15 @@ const INTENT_CASES: IntentCase[] = [
     },
     { name: "setGenres", write: id => intents.setGenres(id, ["Drama"]), changes: ["genres"] },
     {
+        name: "setSeriesDetails",
+        write: id =>
+            intents.setSeriesDetails(id, {
+                name: { title: "Night Walker Returns", normalizedTitle: "night walker returns" },
+                coverUrl: "https://covers.example.invalid/s.jpg"
+            }),
+        changes: ["title", "normalizedTitle", "coverUrl"]
+    },
+    {
         name: "recordMetadataLookup",
         write: id =>
             intents.recordMetadataLookup(

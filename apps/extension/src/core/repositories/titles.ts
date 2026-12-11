@@ -543,3 +543,14 @@ export type MetadataFound = {
 export async function recordMetadataLookup(mangaId: string, found: MetadataFound, at: number): Promise<void> {
     await writeTitle(mangaId, { ...found, metadataUpdatedAt: at })
 }
+
+// A title's name and the key it is matched by, always written together.
+export type TitleName = { title: string; normalizedTitle: string }
+
+export type SeriesDetails = { name?: TitleName; coverUrl?: string }
+
+// What a series page or a reader page says about a title the extension named from its address: the name
+// replaces the placeholder, and the cover is the series'. Only what is given is written.
+export async function setSeriesDetails(mangaId: string, { name, coverUrl }: SeriesDetails): Promise<void> {
+    await writeTitle(mangaId, { ...name, ...(coverUrl !== undefined ? { coverUrl } : {}) })
+}

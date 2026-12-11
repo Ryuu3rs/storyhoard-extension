@@ -55,7 +55,8 @@ import {
     setOnHold,
     setRating,
     setReadingPrefs,
-    setReadingStatus
+    setReadingStatus,
+    setSeriesDetails
 } from "../core/repositories/titles"
 import { dropPlaceholderCover } from "../core/repositories/covers"
 import { recordObservedChapters } from "../features/on-page/observed-chapter-list"
@@ -283,6 +284,16 @@ const singleTitleCases: TitleCase[] = [
         name: "library:metadata:backfill (recordMetadataLookup)",
         seed: () => seedTitle(),
         write: () => recordMetadataLookup(TITLE, { status: "completed" }, 99),
+        changes: true
+    },
+    {
+        name: "chapter:track names a new title from its series page (setSeriesDetails)",
+        seed: () => seedTitle(),
+        write: () =>
+            setSeriesDetails(TITLE, {
+                name: { title: "Real Name", normalizedTitle: "real name" },
+                coverUrl: "https://covers.example.invalid/r.jpg"
+            }),
         changes: true
     },
     {

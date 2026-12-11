@@ -822,6 +822,14 @@ describe("series fields the extension fills in", () => {
         expect(await row()).toEqual(title("t", { coverUrl: "https://covers.example.invalid/new.jpg" }))
     })
 
+    it("setSeriesDetails writes the name with its match key, and the cover, only as given", async () => {
+        await db.manga.put(title("t", { title: "night-walker", normalizedTitle: "night-walker" }))
+        await intents.setSeriesDetails("t", { name: { title: "Night Walker", normalizedTitle: "night walker" } })
+        expect(await row()).toEqual(title("t"))
+        await intents.setSeriesDetails("t", { coverUrl: "https://covers.example.invalid/n.jpg" })
+        expect(await row()).toEqual(title("t", { coverUrl: "https://covers.example.invalid/n.jpg" }))
+    })
+
     it("dropPlaceholderChapter forgets the placeholder's id and points the title at its series page", async () => {
         await db.manga.put(title("t", { latestChapterId: "t:pending", sourceUrl: `${HOST}/series/night-walker/x` }))
         await intents.dropPlaceholderChapter("t", `${HOST}/series/night-walker`)
