@@ -1,7 +1,7 @@
 import "fake-indexeddb/auto"
 import type { MangaRecord } from "@amr/contracts"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
-import { db, type LibraryManga } from "../../database"
+import { db, type LibraryManga } from "../../core/db/database"
 
 const {
     getAniListConfigMock,

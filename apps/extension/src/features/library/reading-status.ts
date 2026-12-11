@@ -1,4 +1,4 @@
-import type { LibraryManga } from "../../database"
+import type { LibraryManga } from "../../core/db/database"
 
 export type LibraryStatus = "unread" | "reading" | "completed"
 

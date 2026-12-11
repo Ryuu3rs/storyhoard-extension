@@ -1,7 +1,7 @@
 import "fake-indexeddb/auto"
 import type { SourceAdapter, SourceChallengeError, SourceChapter } from "@amr/source-sdk"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
-import type { LibraryManga } from "../../database"
+import type { LibraryManga } from "../../core/db/database"
 
 const fetchChapterHtmlViaTabMock = vi.fn()
 vi.mock("../sources/tab-fetch", () => ({

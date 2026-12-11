@@ -1,7 +1,7 @@
 import "fake-indexeddb/auto"
 import { beforeEach, describe, expect, it } from "vitest"
 import { MAX_CHAPTER_LINK, isChapterLink } from "./core/chapter-link"
-import { db, type LibraryManga } from "./database"
+import { db, type LibraryManga } from "./core/db/database"
 import { exportDatabase, importDatabase } from "./core/repositories/backups"
 import { saveProgress } from "./core/repositories/progress"
 

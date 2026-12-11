@@ -1,6 +1,6 @@
 import "fake-indexeddb/auto"
 import { describe, it, expect, beforeEach } from "vitest"
-import { db } from "./database"
+import { db } from "./core/db/database"
 import { recordLog, getLogs, LOG_MAX } from "./core/repositories/logs"
 
 beforeEach(async () => {

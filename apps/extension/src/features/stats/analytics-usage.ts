@@ -7,7 +7,7 @@
 // ECO_ANALYTICS_INGEST_CONTRACT.md (contract C9). Network + pure helpers only; the background
 // reads local events and drives the flush, exactly as community sync is orchestrated elsewhere.
 
-import type { AnalyticsEvent } from "../../database"
+import type { AnalyticsEvent } from "../../core/db/database"
 import type { AppSettings } from "../../settings"
 import { getCommunityProfile, noteUsageDataChoice, usageDataHeldForCommunityOnly } from "../community/community"
 import { restartUsageWindow, type UsageWatermarks } from "../../core/usage-window"

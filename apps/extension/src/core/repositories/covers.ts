@@ -1,4 +1,4 @@
-import { trackKeys, db, trackTitles, type CoverCacheRecord } from "../../database"
+import { trackKeys, db, trackTitles, type CoverCacheRecord } from "../db/database"
 
 export async function cacheCover(mangaId: string, blob: Blob): Promise<void> {
     // Guard against orphaning a covers row for a manga removed between the (often

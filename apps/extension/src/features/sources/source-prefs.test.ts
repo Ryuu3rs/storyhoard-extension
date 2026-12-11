@@ -6,7 +6,7 @@ import type { HandlerContext } from "../../background/handler-types"
 
 vi.stubGlobal("browser", fakeBrowser)
 
-const { db, trackTitles } = await import("../../database")
+const { db, trackTitles } = await import("../../core/db/database")
 const { removeManga, updateManga } = await import("../../core/repositories/library")
 const { exportDatabase, importDatabase } = await import("../../core/repositories/backups")
 const { putArchProfile } = await import("../../core/repositories/sources")
@@ -15,7 +15,7 @@ const { getRankedSourceOrder, listSourceLabels, listSourcePingTargets, moveSourc
 const { addSourceHandlers } = await import("./add-source-handlers")
 const { beginUserSourcesInit } = await import("../../background/user-sources-ready")
 const { invalidateAllViews } = await import("../../core/views/keyed-view")
-import type { LibraryManga } from "../../database"
+import type { LibraryManga } from "../../core/db/database"
 
 const adapter = (id: string, name: string, domains: string[]) =>
     ({ manifest: { id, name, domains } }) as unknown as ReturnType<typeof sourceRegistry.list>[number]

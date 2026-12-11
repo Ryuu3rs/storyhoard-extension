@@ -18,7 +18,7 @@ import {
     type ListSource,
     type SiteProfile
 } from "@amr/source-engine"
-import { db, type ArchProfileOrigin, type StoredArchProfile } from "../../database"
+import { db, type ArchProfileOrigin, type StoredArchProfile } from "../../core/db/database"
 import {
     deleteArchProfile,
     listArchProfileRows,

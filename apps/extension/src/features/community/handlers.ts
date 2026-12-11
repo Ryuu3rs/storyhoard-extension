@@ -1,4 +1,4 @@
-import { db } from "../../database"
+import { db } from "../../core/db/database"
 import {
     apiClaim,
     apiRegister,

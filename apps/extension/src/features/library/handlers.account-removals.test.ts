@@ -3,7 +3,7 @@ import { fakeBrowser } from "wxt/testing"
 import { storageReturnsCopies } from "../../test-support/fake-storage"
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest"
 import type { ChapterRecord, MangaRecord } from "@amr/contracts"
-import type { LibraryManga } from "../../database"
+import type { LibraryManga } from "../../core/db/database"
 import type { SyncItem } from "../account-sync/account"
 
 vi.mock("../sources/sources", async importOriginal => ({
@@ -27,7 +27,7 @@ const fetchMock = vi.fn<typeof fetch>()
 vi.stubGlobal("fetch", fetchMock)
 
 const { _resetProtectedStoreForTests, setProtected } = await import("../../core/protected-store")
-const { db } = await import("../../database")
+const { db } = await import("../../core/db/database")
 const { getTombstones, getTombstoneMoves, toSyncItem } = await import("../account-sync/account")
 const { runAccountSync } = await import("../account-sync/account-handlers")
 const { libraryHandlers } = await import("./handlers")

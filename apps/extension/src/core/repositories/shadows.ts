@@ -1,4 +1,4 @@
-import { type LibraryManga, trackTitles, db } from "../../database"
+import { type LibraryManga, trackTitles, db } from "../db/database"
 import type { SyncValues } from "../../features/account-sync/sync-merge"
 import { keepIdsWithTheirNumbers } from "./titles"
 import type { SourceLinkRecord } from "@amr/contracts"

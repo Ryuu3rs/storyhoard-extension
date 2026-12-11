@@ -6,7 +6,7 @@ import {
     type SourceChapter,
     type SourceManga
 } from "@amr/source-sdk"
-import { db, trackTitles, type LibraryManga } from "../../database"
+import { db, trackTitles, type LibraryManga } from "../../core/db/database"
 import { removeManga, updateManga } from "../../core/repositories/library"
 import {
     findSameSourceTitle,

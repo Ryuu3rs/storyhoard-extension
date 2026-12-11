@@ -3,7 +3,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest"
 
 vi.mock("../updates/notifications", () => ({ notifyNewChapters: vi.fn() }))
 
-const { db } = await import("../../database")
+const { db } = await import("../../core/db/database")
 const { trackExternalChapter } = await import("../../core/repositories/chapters")
 const { chaptersFromObservedList, recordObservedChapters } = await import("./observed-chapter-list")
 const { chapterNumberInPath } = await import("../../core/chapter-number")

@@ -4,11 +4,11 @@ import { SourceRequestError } from "@amr/source-sdk"
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest"
 import { fakeBrowser } from "wxt/testing"
 import { storageReturnsCopies } from "../../test-support/fake-storage"
-import { db } from "../../database"
+import { db } from "../../core/db/database"
 import { updateManga } from "../../core/repositories/library"
 import { listBackups } from "../../core/repositories/backups"
 import { cacheCover } from "../../core/repositories/covers"
-import type { LibraryManga } from "../../database"
+import type { LibraryManga } from "../../core/db/database"
 import { statusOf } from "./reading-status"
 
 // Removing, merging or relinking a title parks its removal for the account, which reads the account profile.

@@ -1,8 +1,8 @@
 import "fake-indexeddb/auto"
 import { beforeEach, describe, expect, it } from "vitest"
-import { db } from "./database"
+import { db } from "./core/db/database"
 import { promoteDetectedManga } from "./core/repositories/library"
-import type { LibraryManga } from "./database"
+import type { LibraryManga } from "./core/db/database"
 
 // Repro: a site that was followed, then removed (so passive "detected" tracking took over),
 // then followed again. On the re-follow, promoteDetectedManga merges the detected copy into the

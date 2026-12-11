@@ -11,7 +11,7 @@ vi.stubEnv("VITE_ANALYTICS_API_URL", "https://analytics.example.test")
 const fetchMock = vi.fn(async (_url: string, _init?: RequestInit) => new Response("{}", { status: 200 }))
 vi.stubGlobal("fetch", fetchMock)
 
-const { db } = await import("../../database")
+const { db } = await import("../../core/db/database")
 const { recordAnalyticsEvent } = await import("../../core/repositories/analytics")
 const { updateSettings } = await import("../../settings")
 const { clearAccountProfile, updateAccountProfile } = await import("../account-sync/account")

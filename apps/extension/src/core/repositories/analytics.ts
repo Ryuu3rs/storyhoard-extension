@@ -1,4 +1,4 @@
-import { type AnalyticsEvent, db } from "../../database"
+import { type AnalyticsEvent, db } from "../db/database"
 
 // The flush and the Stats page read the whole window into memory, so the table is bounded by count as
 // well as by age.

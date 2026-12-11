@@ -1,7 +1,7 @@
 import "fake-indexeddb/auto"
 import { beforeEach, describe, expect, it, vi } from "vitest"
 import { createAdapterFromProfile, parseProfile } from "@amr/source-engine"
-import type { LibraryManga } from "../../database"
+import type { LibraryManga } from "../../core/db/database"
 
 // A site whose chapter address is a bare id ("/chapters/<id>"): only the chapter page names the series,
 // by linking back to it. The host is made up.
@@ -61,7 +61,7 @@ vi.stubGlobal("browser", {
     action: { setBadgeBackgroundColor: vi.fn(), setBadgeText: vi.fn() }
 })
 
-const { db } = await import("../../database")
+const { db } = await import("../../core/db/database")
 const { readerHandlers } = await import("./handlers")
 const { captureChapter } = await import("./capture")
 vi.spyOn(await import("../updates/chapter-cache"), "scheduleChapterListRefresh").mockImplementation(() => {})

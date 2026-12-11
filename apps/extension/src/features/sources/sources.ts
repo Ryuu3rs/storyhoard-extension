@@ -9,7 +9,7 @@ import {
     type SourceSearchResult
 } from "@amr/source-sdk"
 import { sourceRegistry } from "@amr/sources"
-import type { LibraryManga } from "../../database"
+import type { LibraryManga } from "../../core/db/database"
 import type { PromotedIdentity } from "../../core/repositories/library"
 import { DETECTED_SOURCE_PREFIX, isDetectedSourceId } from "./detected-site"
 import { diag } from "../../diag-log"

@@ -3,7 +3,7 @@ import { draftProfileFromChapterPage, parseProfile, type SiteProfile } from "@am
 import { sourceRegistry } from "@amr/sources"
 import { beforeEach, describe, expect, it, vi } from "vitest"
 import type { HandlerContext } from "../../background/handler-types"
-import type { LibraryManga } from "../../database"
+import type { LibraryManga } from "../../core/db/database"
 import { recordChanges } from "../../test-support/change-recorder"
 
 const changes = recordChanges()
@@ -29,7 +29,7 @@ vi.stubGlobal("browser", {
     }
 })
 
-const { db } = await import("../../database")
+const { db } = await import("../../core/db/database")
 const { readerHandlers } = await import("./handlers")
 const { registerProfile, chapterListForUrl } = await import("../sources/arch-sources")
 const { MAX_OBSERVED_ITEMS } = await import("./observed-chapter-list")

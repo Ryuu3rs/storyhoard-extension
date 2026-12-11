@@ -41,7 +41,7 @@ vi.stubGlobal("browser", {
 const fetchSpy = vi.fn(() => Promise.reject(new Error("a detected page must never cause a network request")))
 vi.stubGlobal("fetch", fetchSpy)
 
-const { db } = await import("../../database")
+const { db } = await import("../../core/db/database")
 const { readerHandlers } = await import("./handlers")
 const { chapterListForUrl } = await import("../sources/arch-sources")
 const { handlers } = await import("../../background/dispatch")

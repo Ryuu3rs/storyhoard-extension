@@ -1,5 +1,5 @@
 import type { ReadingProgress } from "@amr/contracts"
-import { trackTitles, trackKeys, type HistoryEvent, db } from "../../database"
+import { trackTitles, trackKeys, type HistoryEvent, db } from "../db/database"
 import { afterCommit, type RecordChange } from "../events"
 import { recordRead } from "./titles"
 import { isChapterLink } from "../chapter-link"

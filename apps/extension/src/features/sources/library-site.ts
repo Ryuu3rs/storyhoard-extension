@@ -6,7 +6,7 @@
 
 import { draftProfileFromChapterPage, parseProfile, type SiteProfile } from "@amr/source-engine"
 import { isProfileSource, narrowedSeedProfile } from "./arch-sources"
-import { db, type LibraryManga } from "../../database"
+import { db, type LibraryManga } from "../../core/db/database"
 import { putArchProfile } from "../../core/repositories/sources"
 import { OFFICIAL_SITES_DEFAULT, isOfficialHost } from "./official-sources"
 import { isStillSample } from "../../core/sample-rows"

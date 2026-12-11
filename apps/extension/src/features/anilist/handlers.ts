@@ -1,5 +1,5 @@
 import { normalizeTitle } from "@amr/normalize"
-import { db, trackTitles, type LibraryManga } from "../../database"
+import { db, trackTitles, type LibraryManga } from "../../core/db/database"
 import { addImportedManga, updateManga } from "../../core/repositories/library"
 import { getSettings } from "../../settings"
 import { neverRead, hasKnownLatest, hasNewerChapters, seriesFinished } from "../library/reading-status"

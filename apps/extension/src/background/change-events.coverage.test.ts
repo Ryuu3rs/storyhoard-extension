@@ -49,7 +49,7 @@ const TITLE_STORE_NAMES = new Set([
     "covers"
 ])
 // Schema upgrades run while the database opens, before any page or listener exists.
-const UNTRACKED = new Set(["database.ts:AmrDatabase"])
+const UNTRACKED = new Set(["core/db/database.ts:AmrDatabase"])
 
 function sourceFiles(dir: string): string[] {
     return readdirSync(dir).flatMap(name => {
@@ -173,7 +173,7 @@ describe("writes report change events", () => {
     })
 
     it("finds the writes it checks", () => {
-        const writers = ["database.ts", "core/repositories/progress.ts", "core/repositories/library.ts"]
+        const writers = ["core/db/database.ts", "core/repositories/progress.ts", "core/repositories/library.ts"]
             .flatMap(file => chunks(readFileSync(join(SRC, file), "utf8")))
             .filter(chunk => WRITE.test(chunk.body))
         expect(writers.map(chunk => chunk.name)).toEqual(

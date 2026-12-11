@@ -1,7 +1,7 @@
 import "fake-indexeddb/auto"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { changeBus, forwardChangesToPages, type ChangeBatch, type ChangesMessage } from "../../core/events"
-import { db, type LibraryManga } from "../../database"
+import { db, type LibraryManga } from "../../core/db/database"
 import { setMangaNote } from "../../core/repositories/library"
 import { libraryHandlers } from "./handlers"
 

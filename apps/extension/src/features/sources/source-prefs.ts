@@ -9,7 +9,7 @@ import {
     type LibraryManga,
     type StoredArchProfile,
     type VersionRecord
-} from "../../database"
+} from "../../core/db/database"
 import { listArchProfileRows } from "../../core/repositories/sources"
 import { KeyedView, ViewSummary, rowKeys } from "../../core/views/keyed-view"
 import { titleRows } from "../library/library-views"

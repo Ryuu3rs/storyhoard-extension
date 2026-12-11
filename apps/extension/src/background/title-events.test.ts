@@ -3,7 +3,7 @@ import type { ChapterRecord, SourceLinkRecord } from "@amr/contracts"
 import { afterEach, beforeEach, describe, expect, it } from "vitest"
 import { changeBus, mergeChanges, type ChangeBatch, type ChangeEvent } from "../core/events"
 import { changedFields } from "../core/repositories/row-changes"
-import { db, healFutureUpdatedAt, type LibraryManga } from "../database"
+import { db, healFutureUpdatedAt, type LibraryManga } from "../core/db/database"
 import {
     applyCleanupGroup,
     applyUpdateCheckResult,

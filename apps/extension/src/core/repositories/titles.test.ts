@@ -2,11 +2,11 @@ import "fake-indexeddb/auto"
 import { fakeBrowser } from "wxt/testing"
 import { beforeEach, describe, expect, it, vi } from "vitest"
 import type { ChapterRecord, SourceLinkRecord } from "@amr/contracts"
-import type { LibraryManga } from "../../database"
+import type { LibraryManga } from "../db/database"
 
 vi.stubGlobal("browser", fakeBrowser)
 
-const database = await import("../../database")
+const database = await import("../db/database")
 const backups = await import("./backups")
 const { db } = database
 const { rekeyManga, mergeMangaRecords } = await import("./library")

@@ -24,10 +24,10 @@ vi.mock("../../diag-log", () => ({ diag: { info: vi.fn(), warn: vi.fn(), error: 
 vi.mock("../updates/chapter-cache", () => ({ scheduleChapterListRefresh: vi.fn() }))
 vi.mock("../../settings", () => ({ getSettings: vi.fn().mockResolvedValue({ language: "en" }) }))
 
-const { db } = await import("../../database")
+const { db } = await import("../../core/db/database")
 const { removeManga } = await import("../../core/repositories/library")
 const { listBackups } = await import("../../core/repositories/backups")
-import type { LibraryManga, VersionRecord } from "../../database"
+import type { LibraryManga, VersionRecord } from "../../core/db/database"
 const { listTitleSources, setPreferredSource, removeTitleVersion, linkAnotherSite, previewChange, isUnresolvedTitle } =
     await import("./title-sources")
 const { titleSourcesHandlers } = await import("./handlers")

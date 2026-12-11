@@ -1,7 +1,7 @@
 import "fake-indexeddb/auto"
 import { sourceRegistry } from "@amr/sources"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
-import { db, type LibraryManga } from "../../database"
+import { db, type LibraryManga } from "../../core/db/database"
 import { putArchProfile } from "../../core/repositories/sources"
 
 const scheduleChapterListRefreshMock = vi.fn()

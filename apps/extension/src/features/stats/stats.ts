@@ -1,6 +1,6 @@
 import type { ChapterRecord } from "@amr/contracts"
 import { KeyedView, ViewSummary, titleKeys } from "../../core/views/keyed-view"
-import { db, type HistoryEvent } from "../../database"
+import { db, type HistoryEvent } from "../../core/db/database"
 import { titleRows } from "../library/library-views"
 
 // A title's completed chapters, each keyed so the same logical chapter counts once: by (title, chapter number)

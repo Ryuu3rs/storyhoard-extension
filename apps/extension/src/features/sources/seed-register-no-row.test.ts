@@ -1,6 +1,6 @@
 import "fake-indexeddb/auto"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
-import { db } from "../../database"
+import { db } from "../../core/db/database"
 
 // seed-register first shipped in 0.30.0. A user who jumps straight from an older release to the store build
 // (a sideloaded copy updated by hand, or a Firefox install that missed the updates in between) never had seed

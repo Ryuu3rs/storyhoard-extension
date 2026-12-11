@@ -16,7 +16,7 @@ vi.mock("./community", async () => {
     }
 })
 
-const { db } = await import("../../database")
+const { db } = await import("../../core/db/database")
 const community = await import("./community")
 const { communityHandlers, runCommunitySync } = await import("./handlers")
 

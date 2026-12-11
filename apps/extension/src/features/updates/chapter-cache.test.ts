@@ -2,7 +2,7 @@ import "fake-indexeddb/auto"
 import type { ChapterRecord } from "@amr/contracts"
 import { SourceChallengeError } from "@amr/source-sdk"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
-import { db, type LibraryManga } from "../../database"
+import { db, type LibraryManga } from "../../core/db/database"
 import { recordChanges } from "../../test-support/change-recorder"
 
 const fetchChapterHtmlViaTabMock = vi.fn()

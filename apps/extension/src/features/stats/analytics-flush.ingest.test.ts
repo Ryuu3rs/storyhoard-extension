@@ -19,7 +19,7 @@ const fetchMock = vi.fn(async (_url: string, init?: RequestInit) => {
 })
 vi.stubGlobal("fetch", fetchMock)
 
-const { db } = await import("../../database")
+const { db } = await import("../../core/db/database")
 const { recordAnalyticsEvent } = await import("../../core/repositories/analytics")
 const { ALLOWED_USAGE_EVENTS, MAX_EVENTS_PER_REQUEST, markUsageNoticeShown, usageRequests } =
     await import("./analytics-usage")

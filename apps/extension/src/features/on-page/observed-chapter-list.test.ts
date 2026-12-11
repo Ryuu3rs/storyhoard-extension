@@ -3,7 +3,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest"
 
 vi.mock("../updates/notifications", () => ({ notifyNewChapters: vi.fn() }))
 
-const { db } = await import("../../database")
+const { db } = await import("../../core/db/database")
 const { recordObservedChapters } = await import("./observed-chapter-list")
 
 const ID = "detected:reader.example:manga:long-series"

@@ -4,7 +4,7 @@ import { normalizeTitle } from "@amr/normalize"
 import type { SourceChapter } from "@amr/source-sdk"
 import Dexie from "dexie"
 import { beforeEach, describe, expect, it, onTestFinished, vi } from "vitest"
-import { guardMangaOnCreate, guardMangaOnUpdate, db } from "./database"
+import { guardMangaOnCreate, guardMangaOnUpdate, db } from "./core/db/database"
 import {
     addImportedManga,
     applyCleanupGroup,
@@ -38,7 +38,7 @@ import { saveProgress } from "./core/repositories/progress"
 import { cacheCover, getCachedCovers } from "./core/repositories/covers"
 import { toggleBookmark } from "./core/repositories/bookmarks"
 import { getAnalyticsSummary, recordAnalyticsEvent } from "./core/repositories/analytics"
-import type { LibraryManga, PageBookmark } from "./database"
+import type { LibraryManga, PageBookmark } from "./core/db/database"
 // Legacy libraries hold id-sized counts written before the guard existed; repair tests seed them with it off.
 function pauseIdGuard(): void {
     db.manga.hook("creating").unsubscribe(guardMangaOnCreate)

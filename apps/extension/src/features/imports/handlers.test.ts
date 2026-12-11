@@ -4,7 +4,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest"
 
 vi.stubGlobal("browser", fakeBrowser)
 
-const { db } = await import("../../database")
+const { db } = await import("../../core/db/database")
 const { importHandlers } = await import("./handlers")
 
 const ctx = { sender: {} as never }

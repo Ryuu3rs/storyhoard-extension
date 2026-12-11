@@ -1,4 +1,4 @@
-import { trackStores, db } from "../../database"
+import { trackStores, db } from "../db/database"
 
 export async function clearHistory(): Promise<void> {
     await trackStores(["historyEvents", "progress"], () =>

@@ -2,7 +2,7 @@ import "fake-indexeddb/auto"
 import { fakeBrowser } from "wxt/testing"
 import { beforeEach, describe, expect, it, vi } from "vitest"
 import type { ChapterRecord, MangaRecord, SourceLinkRecord } from "@amr/contracts"
-import type { LibraryManga } from "../../database"
+import type { LibraryManga } from "../db/database"
 import {
     CAPTURE_KEEPS,
     FIELD_GROUPS,
@@ -29,7 +29,7 @@ const fetchMock = vi.fn<typeof fetch>()
 vi.stubGlobal("fetch", fetchMock)
 
 const { _resetProtectedStoreForTests } = await import("../protected-store")
-const database = await import("../../database")
+const database = await import("../db/database")
 const library = await import("./library")
 const chapters = await import("./chapters")
 const backups = await import("./backups")

@@ -2,7 +2,7 @@ import "fake-indexeddb/auto"
 import { SourceRequestError, type SourceManga } from "@amr/source-sdk"
 import type { SourceLinkRecord } from "@amr/contracts"
 import { beforeEach, describe, expect, it, vi } from "vitest"
-import { db, type LibraryManga } from "../../database"
+import { db, type LibraryManga } from "../../core/db/database"
 
 const mocks = vi.hoisted(() => ({
     findMovedSeriesFor: vi.fn(),

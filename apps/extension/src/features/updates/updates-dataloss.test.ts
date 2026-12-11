@@ -1,9 +1,9 @@
 import "fake-indexeddb/auto"
 import type { ChapterRecord, MangaRecord, SourceLinkRecord } from "@amr/contracts"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
-import { db } from "../../database"
+import { db } from "../../core/db/database"
 import { applyUpdateCheckResult } from "../../core/repositories/library"
-import type { LibraryManga } from "../../database"
+import type { LibraryManga } from "../../core/db/database"
 import { recordChanges } from "../../test-support/change-recorder"
 
 // Regression "tripwire" for a reported data-loss symptom: updating 0.17->0.19 and

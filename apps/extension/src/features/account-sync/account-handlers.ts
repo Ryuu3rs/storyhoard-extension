@@ -1,5 +1,5 @@
 import { normalizeTitle } from "@amr/normalize"
-import { clampTimestamp, db, healFutureUpdatedAt, isHttpUrl, type LibraryManga } from "../../database"
+import { clampTimestamp, db, healFutureUpdatedAt, isHttpUrl, type LibraryManga } from "../../core/db/database"
 import { promoteDetectedManga, removeSyncedMangaUnlessNewer } from "../../core/repositories/library"
 import { createBackup, sanitizeMangaRow } from "../../core/repositories/backups"
 import {

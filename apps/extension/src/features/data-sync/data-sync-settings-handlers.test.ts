@@ -1,8 +1,8 @@
 import "fake-indexeddb/auto"
 import { beforeEach, describe, expect, it, vi } from "vitest"
 import type { HandlerContext } from "../../background/handler-types"
-import { db } from "../../database"
-import type { LibraryManga } from "../../database"
+import { db } from "../../core/db/database"
+import type { LibraryManga } from "../../core/db/database"
 import { _resetProtectedStoreForTests, getProtected, setProtected } from "../../core/protected-store"
 
 beforeEach(() => _resetProtectedStoreForTests())
@@ -449,7 +449,7 @@ describe("Load samples", () => {
         vi.doMock("../../build-flavor", () => ({ LAB_BUILD: true }))
         try {
             const { dataSyncSettingsHandlers } = await import("./data-sync-settings-handlers")
-            const { db: labDb } = await import("../../database")
+            const { db: labDb } = await import("../../core/db/database")
             await dataSyncSettingsHandlers["data:seed"]!({ type: "data:seed" }, {} as HandlerContext)
             expect(await labDb.manga.where("id").startsWith("seed-").count()).toBeGreaterThan(0)
         } finally {

@@ -1,7 +1,7 @@
 import { normalizeTitle } from "@amr/normalize"
 import { describe, it, expect } from "vitest"
 import { ownsAnyName, scoreSuggestions, diversifyOrder, type CommunityRec, type Suggestion } from "./suggestions"
-import type { LibraryManga } from "../../database"
+import type { LibraryManga } from "../../core/db/database"
 import type { RecCandidate } from "../metadata/recommendations"
 
 function lib(partial: Partial<LibraryManga> & { title: string }): LibraryManga {

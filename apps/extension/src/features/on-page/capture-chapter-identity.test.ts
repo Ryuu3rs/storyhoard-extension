@@ -1,7 +1,7 @@
 import "fake-indexeddb/auto"
 import { beforeEach, describe, expect, it, vi } from "vitest"
 import { SourceChallengeError } from "@amr/source-sdk"
-import { db, type LibraryManga } from "../../database"
+import { db, type LibraryManga } from "../../core/db/database"
 
 const mocks = vi.hoisted(() => ({
     findSource: vi.fn(),

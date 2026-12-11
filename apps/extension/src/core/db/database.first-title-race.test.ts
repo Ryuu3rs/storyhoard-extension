@@ -5,8 +5,8 @@ import { beforeEach, describe, expect, it, vi } from "vitest"
 vi.stubGlobal("browser", fakeBrowser)
 
 const { db } = await import("./database")
-const { trackExternalChapter } = await import("./core/repositories/chapters")
-const { recordFirstTitleAdded, _resetFirstTitleGuardForTests } = await import("./core/repositories/analytics")
+const { trackExternalChapter } = await import("../repositories/chapters")
+const { recordFirstTitleAdded, _resetFirstTitleGuardForTests } = await import("../repositories/analytics")
 
 beforeEach(async () => {
     await Promise.all([

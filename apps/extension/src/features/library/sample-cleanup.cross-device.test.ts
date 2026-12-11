@@ -12,7 +12,7 @@ vi.stubGlobal(
     })
 )
 
-const { db } = await import("../../database")
+const { db } = await import("../../core/db/database")
 const { seedDatabase } = await import("../../core/repositories/library")
 const { sampleEntries } = await import("../../lab/sample-library")
 const { getTombstones, toSyncItem, updateAccountProfile } = await import("../account-sync/account")

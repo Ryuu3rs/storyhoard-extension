@@ -6,7 +6,7 @@ import {
     trackTitles,
     TITLE_STORES,
     trackStores
-} from "../../database"
+} from "../db/database"
 import type { SourceLinkRecord, ChapterRecord } from "@amr/contracts"
 import { mergeRelinkedTitle, mergeTitleRows, foldFurtherRead, applyLatest } from "./titles"
 import { holdPromotion } from "../promotion-lock"

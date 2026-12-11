@@ -3,7 +3,7 @@ import { sourceRegistry } from "@amr/sources"
 import type { CaptureSignals } from "@amr/source-engine"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import type { HandlerContext } from "../../background/handler-types"
-import { db } from "../../database"
+import { db } from "../../core/db/database"
 import { putArchProfile } from "../../core/repositories/sources"
 
 // A user upgrading from a release that bundled their sites has a stored row for each of them, but the store

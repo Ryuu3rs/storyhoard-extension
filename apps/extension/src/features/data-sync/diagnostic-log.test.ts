@@ -1,6 +1,6 @@
 import { describe, it, expect } from "vitest"
 import { formatDiagnosticLog } from "./diagnostic-log"
-import type { LogEntry } from "../../database"
+import type { LogEntry } from "../../core/db/database"
 
 const entry = (o: Partial<LogEntry>): LogEntry => ({
     ts: 1_700_000_000_000,

@@ -4,7 +4,7 @@ import type { CaptureSignals, SiteProfile } from "@amr/source-engine"
 import { beforeEach, describe, expect, it, vi } from "vitest"
 import { fakeBrowser } from "wxt/testing"
 import type { HandlerContext } from "../../background/handler-types"
-import { db } from "../../database"
+import { db } from "../../core/db/database"
 import { _resetProtectedStoreForTests, setProtected } from "../../core/protected-store"
 import { storageReturnsCopies } from "../../test-support/fake-storage"
 

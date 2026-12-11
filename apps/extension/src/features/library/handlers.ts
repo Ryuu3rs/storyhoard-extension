@@ -7,7 +7,7 @@ import { SITE_BASE } from "../../core/config"
 import { findWeebCover } from "../discover/catalog-search"
 import { sanitizePageText, sanitizeTextList } from "../../core/page-text"
 import { backfillMangaGenres } from "../updates/handlers"
-import { db, isHttpUrl, type LibraryManga } from "../../database"
+import { db, isHttpUrl, type LibraryManga } from "../../core/db/database"
 import {
     addImportedManga,
     applyCleanupGroup,

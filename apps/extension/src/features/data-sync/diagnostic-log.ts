@@ -4,7 +4,7 @@
 // sanitizer) so an injected newline can't forge a log line. Secrets are redacted before
 // the log ever leaves the device - both known values (passed in) and by token pattern.
 
-import type { LogEntry } from "../../database"
+import type { LogEntry } from "../../core/db/database"
 import { flatten } from "../updates/updates-failure-log"
 
 // Backstop patterns for tokens that might appear in a captured message even if the exact

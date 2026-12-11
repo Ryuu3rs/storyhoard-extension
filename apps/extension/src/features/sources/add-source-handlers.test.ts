@@ -3,7 +3,7 @@ import { sourceRegistry } from "@amr/sources"
 import type { CaptureSignals, SiteProfile } from "@amr/source-engine"
 import { beforeEach, describe, expect, it, vi } from "vitest"
 import type { HandlerContext } from "../../background/handler-types"
-import { db } from "../../database"
+import { db } from "../../core/db/database"
 
 const captureTabSignalsMock = vi.fn()
 vi.mock("./arch-sources", async importOriginal => ({

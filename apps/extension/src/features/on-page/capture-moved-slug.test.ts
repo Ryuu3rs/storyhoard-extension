@@ -1,7 +1,7 @@
 import "fake-indexeddb/auto"
 import { beforeEach, describe, expect, it, vi } from "vitest"
 import { createAdapterFromProfile, parseProfile } from "@amr/source-engine"
-import { db, type LibraryManga } from "../../database"
+import { db, type LibraryManga } from "../../core/db/database"
 
 const SOURCE_ID = "comics-example"
 const ORIGIN = "https://comics.example"

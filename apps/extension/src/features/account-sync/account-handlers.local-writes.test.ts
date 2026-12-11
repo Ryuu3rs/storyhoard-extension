@@ -2,7 +2,7 @@ import "fake-indexeddb/auto"
 import { fakeBrowser } from "wxt/testing"
 import { storageReturnsCopies } from "../../test-support/fake-storage"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
-import type { LibraryManga } from "../../database"
+import type { LibraryManga } from "../../core/db/database"
 import type { AccountProfile, SyncItem } from "./account"
 
 // Lets a test run code between updateAccountProfile's read and its write of the profile.
@@ -27,7 +27,7 @@ const fetchMock = vi.fn<typeof fetch>()
 vi.stubGlobal("fetch", fetchMock)
 
 const { _resetProtectedStoreForTests, setProtected } = await import("../../core/protected-store")
-const { db } = await import("../../database")
+const { db } = await import("../../core/db/database")
 const { getAccountProfile } = await import("./account")
 const { runAccountSync, applyRemoteItem, resetSyncBaseline } = await import("./account-handlers")
 

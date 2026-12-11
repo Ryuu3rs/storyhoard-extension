@@ -10,7 +10,7 @@
 import { recordTombstone } from "../account-sync/account"
 import { resyncStoredArchProfiles, rowOrigin } from "../sources/arch-sources"
 import { LAB_BUILD } from "../../build-flavor"
-import { db, trackKeys, trackTitles, type LibraryManga } from "../../database"
+import { db, trackKeys, trackTitles, type LibraryManga } from "../../core/db/database"
 import { createBackup } from "../../core/repositories/backups"
 import { SAMPLE_ID_PREFIX, hasSampleCover, isStillSample } from "../../core/sample-rows"
 import { workKeyOf } from "../../core/work-identity"

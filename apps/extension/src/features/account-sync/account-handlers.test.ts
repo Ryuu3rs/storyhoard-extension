@@ -2,7 +2,7 @@ import "fake-indexeddb/auto"
 import { fakeBrowser } from "wxt/testing"
 import { storageReturnsCopies } from "../../test-support/fake-storage"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
-import type { LibraryManga } from "../../database"
+import type { LibraryManga } from "../../core/db/database"
 import type { AccountProfile } from "./account"
 import { _resetProtectedStoreForTests, setProtected } from "../../core/protected-store"
 
@@ -14,7 +14,7 @@ storageReturnsCopies()
 const fetchMock = vi.fn<typeof fetch>()
 vi.stubGlobal("fetch", fetchMock)
 
-const { db } = await import("../../database")
+const { db } = await import("../../core/db/database")
 const { getAccountProfile, getTombstones, recordTombstone, clearTombstones, toSyncItem } = await import("./account")
 const { accountHandlers, runAccountSync, applyRemoteItem } = await import("./account-handlers")
 const { updateManga } = await import("../../core/repositories/library")
@@ -1386,7 +1386,7 @@ describe("hostile or malformed account payloads", () => {
             manga({ id: "placed", title: "Placed", updatedAt: 10, placedAt: FAR_FUTURE }),
             manga({ id: "fine", title: "Fine", updatedAt: 10, placedAt: 5 })
         ])
-        const { healFutureUpdatedAt } = await import("../../database")
+        const { healFutureUpdatedAt } = await import("../../core/db/database")
         await healFutureUpdatedAt(Date.now())
 
         expect((await db.manga.get("placed"))!.placedAt).toBeLessThanOrEqual(Date.now())

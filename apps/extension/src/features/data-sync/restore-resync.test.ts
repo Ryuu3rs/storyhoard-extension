@@ -3,10 +3,10 @@ import { parseProfile } from "@amr/source-engine"
 import { sourceRegistry } from "@amr/sources"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import type { HandlerContext } from "../../background/handler-types"
-import { db } from "../../database"
+import { db } from "../../core/db/database"
 import { createBackup, exportDatabase, importDatabase } from "../../core/repositories/backups"
 import { putArchProfile } from "../../core/repositories/sources"
-import type { LibraryManga } from "../../database"
+import type { LibraryManga } from "../../core/db/database"
 
 vi.mock("../updates/chapter-cache", () => ({ scheduleChapterListRefresh: vi.fn() }))
 vi.mock("../../settings", () => ({ getSettings: async () => ({ language: "en" }) }))

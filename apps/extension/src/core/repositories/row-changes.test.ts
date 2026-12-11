@@ -2,7 +2,7 @@ import "fake-indexeddb/auto"
 import type { ChapterRecord } from "@amr/contracts"
 import { afterEach, beforeEach, describe, expect, it } from "vitest"
 import { changeBus, type ChangeBatch } from "../events"
-import { db, type LibraryManga } from "../../database"
+import { db, type LibraryManga } from "../db/database"
 import { trackRowWrites } from "./row-changes"
 
 const A = "src-a:manga:a"

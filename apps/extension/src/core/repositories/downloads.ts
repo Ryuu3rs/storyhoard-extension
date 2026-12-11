@@ -1,4 +1,4 @@
-import { type ChapterDownload, trackKeys, db } from "../../database"
+import { type ChapterDownload, trackKeys, db } from "../db/database"
 
 export async function saveDownload(d: ChapterDownload): Promise<void> {
     await trackKeys("downloads", [d.chapterId], () => db.downloads.put(d))

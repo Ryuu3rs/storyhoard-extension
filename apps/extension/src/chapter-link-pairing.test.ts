@@ -3,7 +3,7 @@ import { fakeBrowser } from "wxt/testing"
 import { storageReturnsCopies } from "./test-support/fake-storage"
 import { beforeEach, describe, expect, it, vi } from "vitest"
 import type { ChapterRecord, SourceLinkRecord } from "@amr/contracts"
-import type { LibraryManga } from "./database"
+import type { LibraryManga } from "./core/db/database"
 import { _resetProtectedStoreForTests } from "./core/protected-store"
 
 // The read chapter's link always belongs to the read number, through every path that merges, moves or
@@ -14,7 +14,7 @@ storageReturnsCopies()
 const fetchMock = vi.fn<typeof fetch>()
 vi.stubGlobal("fetch", fetchMock)
 
-const { db } = await import("./database")
+const { db } = await import("./core/db/database")
 const { rekeyManga, mergeMangaRecords } = await import("./core/repositories/library")
 const { saveResolvedChapter } = await import("./core/repositories/chapters")
 const { saveProgress } = await import("./core/repositories/progress")

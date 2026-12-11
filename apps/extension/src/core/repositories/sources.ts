@@ -5,7 +5,7 @@ import {
     trackKeys,
     type StoredArchProfile,
     type WorkOverride
-} from "../../database"
+} from "../db/database"
 
 // The next list each title of this source gets is its baseline, not new chapters. Runs inside the caller's
 // transaction over archProfiles and manga.

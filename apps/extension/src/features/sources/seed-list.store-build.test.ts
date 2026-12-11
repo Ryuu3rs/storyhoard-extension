@@ -2,7 +2,7 @@ import "fake-indexeddb/auto"
 import { sourceRegistry } from "@amr/sources"
 import { parseProfile, type CaptureSignals, type SiteProfile } from "@amr/source-engine"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
-import { db } from "../../database"
+import { db } from "../../core/db/database"
 import { putArchProfile } from "../../core/repositories/sources"
 
 // The store build bundles no seed profiles, so the seed rows an older build wrote are the only record of

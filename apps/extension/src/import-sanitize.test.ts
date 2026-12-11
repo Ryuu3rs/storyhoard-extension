@@ -1,9 +1,9 @@
 import "fake-indexeddb/auto"
 import { beforeEach, describe, expect, it } from "vitest"
-import { db } from "./database"
+import { db } from "./core/db/database"
 import { addImportedManga } from "./core/repositories/library"
 import { createBackup, exportDatabase, importDatabase, restoreBackup } from "./core/repositories/backups"
-import type { LibraryManga } from "./database"
+import type { LibraryManga } from "./core/db/database"
 
 function row(over: Partial<LibraryManga> & { id: string; title: string }): LibraryManga {
     return {

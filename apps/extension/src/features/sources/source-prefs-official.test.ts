@@ -2,11 +2,11 @@ import "fake-indexeddb/auto"
 import { sourceRegistry } from "@amr/sources"
 import { fakeBrowser } from "wxt/testing"
 import { beforeEach, describe, expect, it, vi } from "vitest"
-import type { LibraryManga } from "../../database"
+import type { LibraryManga } from "../../core/db/database"
 
 vi.stubGlobal("browser", fakeBrowser)
 
-const { db } = await import("../../database")
+const { db } = await import("../../core/db/database")
 const { listSourceLabels } = await import("./source-prefs")
 const { siteSearchHosts } = await import("../discover/search-view")
 const { OFFICIAL_SITES_DEFAULT, isOfficialHost } = await import("./official-sources")

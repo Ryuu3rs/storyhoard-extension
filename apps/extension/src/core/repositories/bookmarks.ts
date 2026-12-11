@@ -1,4 +1,4 @@
-import { type PageBookmark, trackKeys, db } from "../../database"
+import { type PageBookmark, trackKeys, db } from "../db/database"
 
 export async function toggleBookmark(data: Omit<PageBookmark, "id" | "addedAt">): Promise<boolean> {
     const id = `${data.chapterId}:${data.pageIndex}`

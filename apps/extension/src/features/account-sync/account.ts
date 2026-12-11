@@ -2,7 +2,7 @@ import { restartUsageWindow } from "../../core/usage-window"
 import { isPublicCoverUrl } from "../../core/cover-url"
 import { SITE_BASE } from "../../core/config"
 import { isChapterLink } from "../../core/chapter-link"
-import type { LibraryManga } from "../../database"
+import type { LibraryManga } from "../../core/db/database"
 import { getProtected, removeProtected, setProtected } from "../../core/protected-store"
 
 const TOMBSTONES_KEY = "accountTombstones"

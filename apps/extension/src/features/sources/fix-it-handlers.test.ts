@@ -20,7 +20,7 @@ vi.mock("../on-page/capture", async importOriginal => ({
 }))
 vi.mock("../library/handlers", () => ({ libraryHandlers: { "library:switch": vi.fn(async () => ({})) } }))
 
-const { db } = await import("../../database")
+const { db } = await import("../../core/db/database")
 const { exportDatabase, importDatabase } = await import("../../core/repositories/backups")
 const { resolveSource } = await import("../titles/source-resolver")
 const { libraryHandlers } = await import("../library/handlers")

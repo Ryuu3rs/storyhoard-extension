@@ -2,7 +2,7 @@ import "fake-indexeddb/auto"
 import { sourceRegistry } from "@amr/sources"
 import { parseProfile, type CaptureSignals, type SiteProfile } from "@amr/source-engine"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
-import { db, type StoredArchProfile } from "../../database"
+import { db, type StoredArchProfile } from "../../core/db/database"
 
 // D2: an added site whose list stopped working repairs itself from the user's next chapter page, behind the
 // same evidence gates the add-site flow uses plus one more: the repaired list must reach the latest chapter

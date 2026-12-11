@@ -11,7 +11,7 @@ import {
     type UsagePlatform
 } from "./analytics-usage"
 import { advanceUsageWatermark, getUsageWatermarks, setUsageWatermark } from "../../core/usage-window"
-import { db } from "../../database"
+import { db } from "../../core/db/database"
 import { getSettings } from "../../settings"
 
 const platform: UsagePlatform = import.meta.env.BROWSER === "firefox" ? "firefox" : "chrome"

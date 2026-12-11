@@ -6,7 +6,7 @@ import type { HandlerContext } from "../../background/handler-types"
 
 vi.stubGlobal("browser", fakeBrowser)
 
-const { db } = await import("../../database")
+const { db } = await import("../../core/db/database")
 const { updatesSourcesHandlers } = await import("./handlers")
 const { beginUserSourcesInit } = await import("../../background/user-sources-ready")
 const { invalidateAllViews } = await import("../../core/views/keyed-view")

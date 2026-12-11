@@ -2,7 +2,7 @@ import type { ChapterRecord, SourceLinkRecord } from "@amr/contracts"
 import { sourceRegistry } from "@amr/sources"
 import { UNNUMBERED_SORT_KEY } from "@amr/source-sdk"
 import { LAB_BUILD } from "../../build-flavor"
-import type { HistoryEvent, LibraryManga, PageBookmark } from "../../database"
+import type { HistoryEvent, LibraryManga, PageBookmark } from "../../core/db/database"
 
 type LegacyManga = {
     m?: string

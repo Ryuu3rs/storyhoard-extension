@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest"
-import type { LibraryManga } from "../../database"
+import type { LibraryManga } from "../../core/db/database"
 import {
     neverRead,
     hasNewerChapters,

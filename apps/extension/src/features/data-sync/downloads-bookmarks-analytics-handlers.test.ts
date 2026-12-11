@@ -2,7 +2,7 @@ import "fake-indexeddb/auto"
 import type { ChapterRecord, MangaRecord } from "@amr/contracts"
 import type { ResolvedChapter } from "@amr/source-sdk"
 import { beforeEach, describe, expect, it, vi } from "vitest"
-import { db } from "../../database"
+import { db } from "../../core/db/database"
 import type { HandlerContext } from "../../background/handler-types"
 import { _resetProtectedStoreForTests, setProtected } from "../../core/protected-store"
 

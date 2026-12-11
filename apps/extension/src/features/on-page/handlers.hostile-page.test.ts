@@ -24,7 +24,7 @@ vi.stubGlobal(
     vi.fn(() => Promise.reject(new Error("no network in this test")))
 )
 
-const { db } = await import("../../database")
+const { db } = await import("../../core/db/database")
 const { handlers } = await import("../../background/dispatch")
 const { assertSenderMayRequest } = await import("../../background/sender-gate")
 const { MAX_AUTO_ADDED_PER_SITE_PER_HOUR } = await import("./handlers")

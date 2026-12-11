@@ -3,7 +3,7 @@ import type { ChapterRecord, SourceLinkRecord } from "@amr/contracts"
 import { sourceRegistry } from "@amr/sources"
 import { fakeBrowser } from "wxt/testing"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
-import type { LibraryManga } from "../../database"
+import type { LibraryManga } from "../../core/db/database"
 
 // P4b safety gate for the one-time bundled-source migration seed. Each test pins one clause of the
 // "additive-only, reversible, guarded" contract on a realistic library, against fake-indexeddb:
@@ -14,7 +14,7 @@ import type { LibraryManga } from "../../database"
 
 vi.stubGlobal("browser", fakeBrowser)
 
-const { db } = await import("../../database")
+const { db } = await import("../../core/db/database")
 const { getSourceById } = await import("./sources")
 const { MIGRATED_SOURCES_FLAG, registerSeededSources, rollbackSourceMigrationSeed, runSourceMigrationSeed } =
     await import("./seed-register")

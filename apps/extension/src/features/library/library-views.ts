@@ -1,5 +1,5 @@
 import { KeyedView, ViewSummary, invalidateAllViews, titleKeys } from "../../core/views/keyed-view"
-import { db, type LibraryManga } from "../../database"
+import { db, type LibraryManga } from "../../core/db/database"
 import { isCatalogAdd } from "../titles/find-source"
 import { hasNewerChapters, neverRead } from "./reading-status"
 

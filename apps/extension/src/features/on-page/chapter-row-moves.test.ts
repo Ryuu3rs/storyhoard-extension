@@ -3,7 +3,7 @@ import { beforeEach, describe, expect, it, onTestFinished, vi } from "vitest"
 
 vi.mock("../updates/notifications", () => ({ notifyNewChapters: vi.fn() }))
 
-const { db, guardMangaOnCreate, guardMangaOnUpdate } = await import("../../database")
+const { db, guardMangaOnCreate, guardMangaOnUpdate } = await import("../../core/db/database")
 const { clampIdSizedChapterNumbers } = await import("../../core/repositories/chapters")
 const { recordObservedChapters } = await import("./observed-chapter-list")
 

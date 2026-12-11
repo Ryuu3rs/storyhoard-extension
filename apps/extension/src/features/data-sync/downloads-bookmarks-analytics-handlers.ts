@@ -1,5 +1,5 @@
 import { SourceError } from "@amr/source-sdk"
-import { db } from "../../database"
+import { db } from "../../core/db/database"
 import { getDownload, listDownloads, removeDownload, saveDownload } from "../../core/repositories/downloads"
 import {
     bookmarkedPagesForChapter,

@@ -3,7 +3,7 @@ import { sourceRegistry } from "@amr/sources"
 import type { CaptureSignals } from "@amr/source-engine"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import type { HandlerContext } from "../../background/handler-types"
-import { db } from "../../database"
+import { db } from "../../core/db/database"
 
 // G1 with the real engine: a title seen on a site with no adapter, the user follows the site, and the real
 // update check reads its chapters. Only the network, the tab capture and the panel injection are stubbed.

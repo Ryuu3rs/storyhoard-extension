@@ -3,7 +3,7 @@ import { fakeBrowser } from "wxt/testing"
 import { storageReturnsCopies } from "../../test-support/fake-storage"
 import { beforeEach, describe, expect, it, vi } from "vitest"
 import { OPAQUE_ID_MIN } from "@amr/source-sdk"
-import type { LibraryManga } from "../../database"
+import type { LibraryManga } from "../../core/db/database"
 import type { SyncShadow } from "../../core/repositories/shadows"
 import { _resetProtectedStoreForTests, setProtected } from "../../core/protected-store"
 
@@ -15,7 +15,7 @@ storageReturnsCopies()
 const fetchMock = vi.fn<typeof fetch>()
 vi.stubGlobal("fetch", fetchMock)
 
-const { db } = await import("../../database")
+const { db } = await import("../../core/db/database")
 const { saveProgress } = await import("../../core/repositories/progress")
 const { toSyncItem, startAccountRun, isCurrentAccountRun, commitForAccountRun, changeAccount, StaleAccountSyncError } =
     await import("./account")

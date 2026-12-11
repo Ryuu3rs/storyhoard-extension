@@ -3,7 +3,7 @@ import { parseProfile, type SiteProfile } from "@amr/source-engine"
 import { OFFICIAL_SOURCE_IDS, sourceRegistry } from "@amr/sources"
 import seedJson from "@amr/sources/migration-seed.json"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
-import { db } from "../../database"
+import { db } from "../../core/db/database"
 import { putArchProfile } from "../../core/repositories/sources"
 
 // 0.30.0 to 0.32.2 wrote one archProfiles row with origin "seed" for each non-official source in the user's

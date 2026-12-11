@@ -1,4 +1,4 @@
-import { type VersionRecord, trackKeys, db, trackStores } from "../../database"
+import { type VersionRecord, trackKeys, db, trackStores } from "../db/database"
 
 // ARCH TRACK A: version-pool CRUD. latestChapterNumber is sanitized to finite-or-absent on write,
 // so a non-finite value can never poison a comparison or a JSON round-trip (same discipline the

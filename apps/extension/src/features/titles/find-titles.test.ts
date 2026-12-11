@@ -17,8 +17,8 @@ vi.mock("../../diag-log", () => ({ diag: diagMock }))
 vi.mock("../updates/chapter-cache", () => ({ scheduleChapterListRefresh: vi.fn() }))
 vi.mock("../../settings", () => ({ getSettings: vi.fn().mockResolvedValue({ language: "en" }) }))
 
-const { db } = await import("../../database")
-import type { LibraryManga } from "../../database"
+const { db } = await import("../../core/db/database")
+import type { LibraryManga } from "../../core/db/database"
 const { titleSourcesHandlers } = await import("./handlers")
 
 const SITE = "newsite"

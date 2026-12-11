@@ -1,5 +1,5 @@
 import { normalizeTitle } from "@amr/normalize"
-import type { LibraryManga } from "../../database"
+import type { LibraryManga } from "../../core/db/database"
 import type { RecCandidate } from "../metadata/recommendations"
 
 // A ranked suggestion surfaced in the Suggestions tab. Pure output of scoreSuggestions:

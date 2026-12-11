@@ -2,7 +2,7 @@ import "fake-indexeddb/auto"
 import type { ChapterRecord, MangaRecord, SourceLinkRecord } from "@amr/contracts"
 import { afterEach, beforeEach, describe, expect, it } from "vitest"
 import { changeBus, mergeChanges, type ChangeBatch, type ChangeEvent, type ChangeTable } from "../core/events"
-import { db } from "../database"
+import { db } from "../core/db/database"
 import { rekeyManga, removeManga, updateManga } from "../core/repositories/library"
 import {
     putChapters,
@@ -12,7 +12,7 @@ import {
 } from "../core/repositories/chapters"
 import { saveProgress } from "../core/repositories/progress"
 import { toggleBookmark } from "../core/repositories/bookmarks"
-import type { LibraryManga } from "../database"
+import type { LibraryManga } from "../core/db/database"
 import { _resetProtectedStoreForTests, getProtected } from "../core/protected-store"
 import { updateSettings } from "../settings"
 import { changedRows, wakesLibrary, wakesReaderChapters } from "../ui/page-refresh"

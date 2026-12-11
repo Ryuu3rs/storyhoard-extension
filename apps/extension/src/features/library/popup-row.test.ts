@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs"
 import { fileURLToPath } from "node:url"
 import { describe, expect, it } from "vitest"
-import type { LibraryManga } from "../../database"
+import type { LibraryManga } from "../../core/db/database"
 import { rowSubtitle, timeAgo } from "./popup-row"
 
 const NOW = Date.UTC(2026, 10, 24, 12)

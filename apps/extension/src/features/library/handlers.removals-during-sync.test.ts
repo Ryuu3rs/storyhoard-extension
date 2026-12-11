@@ -1,7 +1,7 @@
 import "fake-indexeddb/auto"
 import { fakeBrowser } from "wxt/testing"
 import { beforeEach, describe, expect, it, vi } from "vitest"
-import type { LibraryManga } from "../../database"
+import type { LibraryManga } from "../../core/db/database"
 import type { SyncItem } from "../account-sync/account"
 import { storageReturnsCopies } from "../../test-support/fake-storage"
 
@@ -11,7 +11,7 @@ const fetchMock = vi.fn<typeof fetch>()
 vi.stubGlobal("fetch", fetchMock)
 
 const { _resetProtectedStoreForTests, getProtected, setProtected } = await import("../../core/protected-store")
-const { db } = await import("../../database")
+const { db } = await import("../../core/db/database")
 const { getTombstones, recordTombstone, toSyncItem } = await import("../account-sync/account")
 const { runAccountSync, resetSyncBaseline } = await import("../account-sync/account-handlers")
 const { libraryHandlers } = await import("./handlers")

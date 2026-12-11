@@ -1,7 +1,7 @@
 import "fake-indexeddb/auto"
 import { readFileSync } from "node:fs"
 import { beforeEach, describe, expect, it, vi } from "vitest"
-import { db } from "../../database"
+import { db } from "../../core/db/database"
 import { ANALYTICS_MAX, recordAnalyticsEvent } from "../../core/repositories/analytics"
 import type { HandlerContext } from "../../background/handler-types"
 import { assertSenderMayRequest } from "../../background/sender-gate"

@@ -1,5 +1,5 @@
 import { SourceError } from "@amr/source-sdk"
-import { db, isHttpUrl, trackKeys, type LibraryManga } from "../../database"
+import { db, isHttpUrl, trackKeys, type LibraryManga } from "../../core/db/database"
 import { deleteVersion, listVersionsByWork } from "../../core/repositories/versions"
 import { listWorkOverrides } from "../../core/repositories/sources"
 import { isDetectedSourceId } from "../sources/detected-site"

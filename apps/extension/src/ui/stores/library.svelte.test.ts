@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from "vitest"
-import type { LibraryManga } from "../../database"
+import type { LibraryManga } from "../../core/db/database"
 
 const sendRuntimeMessage = vi.hoisted(() => vi.fn())
 const subscribeChangesWhenVisible = vi.hoisted(() => vi.fn((..._args: unknown[]) => () => {}))

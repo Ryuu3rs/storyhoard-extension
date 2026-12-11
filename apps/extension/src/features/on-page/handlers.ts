@@ -1,5 +1,5 @@
 import type { ReadingProgress } from "@amr/contracts"
-import { db, isHttpUrl } from "../../database"
+import { db, isHttpUrl } from "../../core/db/database"
 import { updateManga } from "../../core/repositories/library"
 import { putChapters, saveReaderResolvedChapter, trackExternalChapter } from "../../core/repositories/chapters"
 import { humanizeSlug, isVisitRow } from "../../core/chapter-urls"

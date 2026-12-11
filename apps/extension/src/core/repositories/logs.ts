@@ -1,4 +1,4 @@
-import { type LogEntry, db } from "../../database"
+import { type LogEntry, db } from "../db/database"
 
 // Bounded diagnostic-log ring buffer. Appends then count-trims to the newest LOG_MAX
 // entries (by insertion id) - same append-then-prune shape as recordAnalyticsEvent but

@@ -10,7 +10,7 @@ vi.mock("../sources/sources", async () => {
     return { ...actual, ...sourcesMock }
 })
 
-const { db } = await import("../../database")
+const { db } = await import("../../core/db/database")
 const { listUnresolvedTitles } = await import("./title-sources")
 const { isKeptSample } = await import("../../core/sample-rows")
 

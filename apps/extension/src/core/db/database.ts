@@ -1,11 +1,11 @@
 import type { ChapterRecord, MangaRecord, ReadingProgress, SourceLinkRecord } from "@amr/contracts"
 import { OPAQUE_ID_MIN } from "@amr/source-sdk"
 import Dexie, { type EntityTable, type Table } from "dexie"
-import { isChapterLink } from "./core/chapter-link"
-import type { SourcePref } from "./core/source-labels"
-import { trackRowWrites } from "./core/repositories/row-changes"
-import type { SyncShadow } from "./core/repositories/shadows"
-import { exportDatabase } from "./core/repositories/backups"
+import { isChapterLink } from "../chapter-link"
+import type { SourcePref } from "../source-labels"
+import { trackRowWrites } from "../repositories/row-changes"
+import type { SyncShadow } from "../repositories/shadows"
+import { exportDatabase } from "../repositories/backups"
 
 export interface CoverCacheRecord {
     mangaId: string

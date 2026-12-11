@@ -1,7 +1,7 @@
 import "fake-indexeddb/auto"
 import type { ChapterRecord } from "@amr/contracts"
 import { beforeEach, describe, expect, it, vi } from "vitest"
-import type { LibraryManga } from "../../database"
+import type { LibraryManga } from "../../core/db/database"
 
 const findSourceMock = vi.fn()
 vi.mock("../sources/sources", () => ({
@@ -20,7 +20,7 @@ vi.stubGlobal("browser", {
     action: { setBadgeBackgroundColor: vi.fn(), setBadgeText: vi.fn() }
 })
 
-const { db } = await import("../../database")
+const { db } = await import("../../core/db/database")
 const { readerHandlers } = await import("./handlers")
 vi.spyOn(await import("../updates/chapter-cache"), "scheduleChapterListRefresh").mockImplementation(() => {})
 

@@ -3,7 +3,7 @@ import type { ChapterRecord } from "@amr/contracts"
 import { SourceRequestError } from "@amr/source-sdk"
 import { beforeEach, describe, expect, it, vi } from "vitest"
 import type { HandlerContext } from "../../background/handler-types"
-import type { LibraryManga } from "../../database"
+import type { LibraryManga } from "../../core/db/database"
 
 const resolveChapterUrlMock = vi.fn()
 const resolveChapterFromHtmlMock = vi.fn()
@@ -41,7 +41,7 @@ getSettingsMock.mockResolvedValue({ language: "en" })
 const { recordChanges } = await import("../../test-support/change-recorder")
 const changes = recordChanges()
 
-const { db } = await import("../../database")
+const { db } = await import("../../core/db/database")
 const { readerHandlers } = await import("./handlers")
 const { captureChapter } = await import("./capture")
 

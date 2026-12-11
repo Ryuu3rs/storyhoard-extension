@@ -3,11 +3,11 @@ import { sourceRegistry } from "@amr/sources"
 import { fakeBrowser } from "wxt/testing"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import type { HandlerContext } from "../../background/handler-types"
-import type { LibraryManga } from "../../database"
+import type { LibraryManga } from "../../core/db/database"
 
 vi.stubGlobal("browser", fakeBrowser)
 
-const { db } = await import("../../database")
+const { db } = await import("../../core/db/database")
 const { updatesSourcesHandlers } = await import("./handlers")
 const { beginUserSourcesInit } = await import("../../background/user-sources-ready")
 const { invalidateAllViews } = await import("../../core/views/keyed-view")

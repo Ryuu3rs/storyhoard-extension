@@ -1,5 +1,5 @@
 import { normalizeTitle } from "@amr/normalize"
-import { db, type LibraryManga } from "../../database"
+import { db, type LibraryManga } from "../../core/db/database"
 import { anilistProvider } from "../metadata/anilist"
 import type { RecCandidate } from "../metadata/recommendations"
 import { ownsAnyName, scoreSuggestions, diversifyOrder, type CommunityRec, type Suggestion } from "./suggestions"

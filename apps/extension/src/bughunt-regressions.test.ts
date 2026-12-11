@@ -1,7 +1,7 @@
 import "fake-indexeddb/auto"
 import type { ChapterRecord, MangaRecord, ReadingProgress } from "@amr/contracts"
 import { beforeEach, describe, expect, it } from "vitest"
-import { db, type LibraryManga } from "./database"
+import { db, type LibraryManga } from "./core/db/database"
 import { applyUpdateCheckResult, mergeMangaRecords } from "./core/repositories/library"
 import { fixupDanglingChapterIds } from "./core/repositories/chapters"
 import { exportDatabase, importDatabase } from "./core/repositories/backups"

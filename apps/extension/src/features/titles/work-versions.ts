@@ -2,7 +2,7 @@ import { sourceRegistry } from "@amr/sources"
 import { getCachedOfficialSites, isOfficialHost, type OfficialSite } from "../sources/official-sources"
 import { hasNoSite } from "./find-source"
 import { workKeyOf } from "../../core/work-identity"
-import { db, isHttpUrl, trackKeys, type LibraryManga, type VersionRecord } from "../../database"
+import { db, isHttpUrl, trackKeys, type LibraryManga, type VersionRecord } from "../../core/db/database"
 import { listAllVersions, putVersions } from "../../core/repositories/versions"
 
 // ARCH TRACK A: write-through helpers that populate the best-version pool. Own-source rows come from

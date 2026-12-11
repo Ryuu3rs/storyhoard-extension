@@ -39,7 +39,7 @@ vi.mock("../../core/repositories/chapters", () => ({
 
 vi.mock("../../core/repositories/library", () => ({ updateManga: mocks.updateManga, removeManga: vi.fn() }))
 
-vi.mock("../../database", () => ({
+vi.mock("../../core/db/database", () => ({
     db: { manga: { get: mocks.mangaGet } }
 }))
 vi.mock("../sources/sources", () => ({

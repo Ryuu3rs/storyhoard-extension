@@ -15,7 +15,7 @@ vi.stubGlobal("fetch", fetchMock)
 const granted = new Set<string>()
 const categories = (p: unknown) => (p as { data_collection: string[] }).data_collection
 
-const { db } = await import("../../database")
+const { db } = await import("../../core/db/database")
 const { recordAnalyticsEvent } = await import("../../core/repositories/analytics")
 const community = await import("../community/community")
 const { updateSettings } = await import("../../settings")

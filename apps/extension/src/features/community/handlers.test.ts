@@ -1,7 +1,7 @@
 import "fake-indexeddb/auto"
 import { fakeBrowser } from "wxt/testing"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
-import type { LibraryManga } from "../../database"
+import type { LibraryManga } from "../../core/db/database"
 import { _resetProtectedStoreForTests } from "../../core/protected-store"
 
 beforeEach(() => _resetProtectedStoreForTests())
@@ -22,7 +22,7 @@ vi.mock("./community", async () => {
     }
 })
 
-const { db } = await import("../../database")
+const { db } = await import("../../core/db/database")
 const community = await import("./community")
 const { CONSENT_VERSION, getCommunityProfile, updateCommunityProfile } = community
 const apiRegister = vi.mocked(community.apiRegister)

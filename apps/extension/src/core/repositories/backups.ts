@@ -16,7 +16,7 @@ import {
     type BackupSummary,
     trackKeys,
     trackAllTitles
-} from "../../database"
+} from "../db/database"
 import {
     type SourceLinkRecord,
     type ChapterRecord,

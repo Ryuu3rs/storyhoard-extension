@@ -1,6 +1,6 @@
 import { sourceRegistry } from "@amr/sources"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
-import type { LibraryManga } from "../../database"
+import type { LibraryManga } from "../../core/db/database"
 
 const settings = vi.hoisted(() => ({ getSettings: vi.fn() }))
 vi.mock("../../settings", () => settings)
