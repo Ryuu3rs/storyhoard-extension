@@ -882,6 +882,28 @@ describe("what AniList gives a title", () => {
         expect(await row()).toEqual(title("t", { readingStatus: "dropped", readingStatusUpdatedAt: 5000 }))
     })
 
+    it("dropRemovedFromAniList on a title that is gone creates nothing", async () => {
+        await intents.dropRemovedFromAniList("t", 5000)
+        expect(await db.manga.count()).toBe(0)
+    })
+
+    it.each([
+        ["no reset", undefined, 50],
+        ["a reset at 0", 0, 50],
+        ["a reset at the completion's time", 5000, 50],
+        ["a reset one ms after it", 5001, 10]
+    ] as const)("markCompletedFromAniList raises the read over %s as expected", async (_name, resetAt, read) => {
+        await db.manga.put(
+            title("t", {
+                lastReadChapterNumber: 10,
+                latestChapterNumber: 12,
+                ...(resetAt !== undefined ? { progressResetAt: resetAt } : {})
+            })
+        )
+        await intents.markCompletedFromAniList("t", 50, 5000)
+        expect((await row()).lastReadChapterNumber).toBe(read)
+    })
+
     it("dropRemovedFromAniList leaves a status set after its time as it is", async () => {
         const stored = title("t", { readingStatus: "paused", readingStatusUpdatedAt: 5010 })
         await db.manga.put(stored)

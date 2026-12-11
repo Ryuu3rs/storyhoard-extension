@@ -775,6 +775,58 @@ describe("runAniListSync bidirectional status sync", () => {
         })
     })
 
+    // WEEB-78: a reset made during a pass is kept by that pass (its stamp is after the pass's time), but the next
+    // pass reads the title as a derived "reading", pulls AniList's COMPLETED again and compares the reset with its own,
+    // later start, so the read is raised back to the total. Suggested fix: compare progressResetAt with the AniList
+    // entry's updatedAt instead of the pass's time.
+    it.fails("WEEB-78 a reset made during a pass survives that pass, and the next one", async () => {
+        const { runAniListSync } = await import("./handlers")
+        const { setChapterNumbers } = await import("../../core/repositories/titles")
+        getAniListConfigMock.mockResolvedValue({
+            token: "t",
+            autoSync: false,
+            syncMembership: false,
+            statusPush: true,
+            statusPull: true
+        })
+        vi.useFakeTimers({ toFake: ["Date"] })
+        vi.setSystemTime(1_800_000_000_000)
+        try {
+            await db.manga.add(
+                makeManga({
+                    id: "rp",
+                    anilistId: 96,
+                    status: "completed",
+                    lastReadChapterNumber: 45,
+                    lastReadAt: 1_790_000_000_000,
+                    latestChapterNumber: 50
+                })
+            )
+            getViewerListEntryMock.mockResolvedValue({
+                progress: 50,
+                status: "COMPLETED",
+                updatedAt: 1_800_000_000 - 10,
+                totalChapters: 50,
+                seriesFinished: true
+            })
+            getViewerProgressMock
+                .mockImplementationOnce(async () => {
+                    vi.setSystemTime(Date.now() + 1000)
+                    await setChapterNumbers("rp", { lastReadChapterNumber: 10 })
+                    vi.setSystemTime(Date.now() + 1000)
+                    return 50
+                })
+                .mockResolvedValue(50)
+            await runAniListSync()
+            expect((await db.manga.get("rp"))?.lastReadChapterNumber, "after the pass the reset was made in").toBe(10)
+            vi.setSystemTime(Date.now() + 1000)
+            await runAniListSync()
+            expect((await db.manga.get("rp"))?.lastReadChapterNumber, "after the next pass").toBe(10)
+        } finally {
+            vi.useRealTimers()
+        }
+    })
+
     it("pull-COMPLETED stamps the status clear, the row clock and the latest's time with one time", async () => {
         const after = await completeFromAniList(
             { lastReadChapterNumber: 40, readingStatus: "paused", readingStatusUpdatedAt: 1, updatedAt: 1 },

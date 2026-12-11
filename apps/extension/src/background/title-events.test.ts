@@ -298,6 +298,11 @@ const singleTitleCases: TitleCase[] = [
         changes: false
     },
     {
+        name: "anilist:sync finds a title removed that is gone here (dropRemovedFromAniList)",
+        write: () => dropRemovedFromAniList(GONE, 99),
+        changes: false
+    },
+    {
         name: "anilist:sync completes a title whose status here is newer (markCompletedFromAniList)",
         seed: () =>
             seedTitle(TITLE, {
