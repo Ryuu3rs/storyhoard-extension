@@ -241,6 +241,24 @@ describe("app section loading", () => {
         expect(titleDrawer).toMatch(/onDestroy\(\(\) => \{\s*noteDraftForId = null\s*noteDraft = ""/)
     })
 
+    // "Find a site" once only scrolled to the sources section. On a title with no site that section is already
+    // the top of the drawer, so the click did nothing at all.
+    it("starts the find-a-site flow from the drawer's Find a site and Fix source buttons", () => {
+        const findSource = read("../entrypoints/app/FindSource.svelte")
+        expect(titleDrawer).not.toContain("scrollIntoView")
+        expect(titleDrawer).toMatch(
+            /onclick=\{\(\) => detailManga && nav\.findSite\(detailManga\.id\)\}\s*>Find a site</
+        )
+        expect(titleDrawer).toMatch(
+            /onclick=\{\(\) => detailManga && nav\.findSite\(detailManga\.id\)\}\s*>Fix source</
+        )
+        expect(titleDrawer).toMatch(/onDestroy\(\(\) => \{[^}]*nav\.dropFindSite\(\)/)
+        expect(findSource).toMatch(
+            /\$effect\(\(\) => \{\s*if \(nav\.findSiteFor !== manga\.id\) return\s*untrack\(\(\) => \{\s*if \(nav\.takeFindSite\(manga\.id\)\) startFromAsk\(\)/
+        )
+        expect(findSource).toMatch(/function startFromAsk\(\) \{[\s\S]*?scrollIntoView[\s\S]*?void findSource\(\)/)
+    })
+
     it("still stops a running find on page close after the Sources section is left", () => {
         expect(sourcesSection).toMatch(
             /<script module lang="ts">[\s\S]*window\.addEventListener\("pagehide", \(\) => \{\s*if \(findPanel\?\.phase === "looking"\) cancelFindOn\(findPanel\.sourceId\)[\s\S]*<\/script>\s*<script lang="ts">/
