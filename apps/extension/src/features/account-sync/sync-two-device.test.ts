@@ -1016,4 +1016,67 @@ describe("an AniList completion pulled on one device", () => {
             await settled(device)
         }
     })
+
+    // A progress reset made after the pass's time, on A or on B and synced to A, lowered the read on purpose.
+    // Invariant 1: the completion decided before it does not raise the read back, here or on the account.
+    it.each(cases(["on A", "on B"] as const))(
+        "a reset made after the pass's time survives the completion ($timing, seed $seed)",
+        async ({ timing: resetOn, seed }) => {
+            const random = rng(seed)
+            account.pageSize = 1 + Math.floor(random() * 3)
+            const [a, b] = await startWith(
+                title("t", {
+                    lastReadChapterNumber: 45,
+                    lastReadChapterUrl: chapterUrl("t", 45),
+                    lastReadAt: Date.now()
+                })
+            )
+
+            tick()
+            const passStarted = Date.now()
+            tick()
+            if (resetOn === "on A") await on(a, () => titles.setChapterNumbers("t", { lastReadChapterNumber: 10 }))
+            else {
+                await on(b, () => titles.setChapterNumbers("t", { lastReadChapterNumber: 10 }))
+                await sync(b)
+                await sync(a)
+            }
+            tick()
+            await on(a, () => titles.markCompletedFromAniList("t", 50, passStarted))
+            for (const step of shuffle(["A", "B"], random)) await sync(step === "A" ? a : b)
+            await converge(a, b)
+
+            expect(account.rows.get("t")).toMatchObject({ lastReadChapterNumber: 10 })
+            for (const device of [a, b]) {
+                expect(
+                    device.manga.find(m => m.id === "t"),
+                    device.name
+                ).toMatchObject({ lastReadChapterNumber: 10 })
+                await settled(device)
+            }
+        }
+    )
+
+    // A read the completion raises reaches the account and B without a link (no chapter of the total is stored
+    // on A), and nothing is left to send.
+    it.each(SEEDS)("a raised read reaches the other device (seed %i)", async seed => {
+        const random = rng(seed)
+        account.pageSize = 1 + Math.floor(random() * 3)
+        const [a, b] = await startWith(
+            title("t", { lastReadChapterNumber: 40, lastReadChapterUrl: chapterUrl("t", 40), lastReadAt: Date.now() })
+        )
+
+        tick()
+        await on(a, () => titles.markCompletedFromAniList("t", 50, Date.now() - 500_000))
+        for (const step of shuffle(["A", "B"], random)) await sync(step === "A" ? a : b)
+        await converge(a, b)
+
+        expect(account.rows.get("t")).toMatchObject({ lastReadChapterNumber: 50, lastReadChapterUrl: null })
+        for (const device of [a, b]) {
+            const row = device.manga.find(m => m.id === "t")
+            expect(row, device.name).toMatchObject({ lastReadChapterNumber: 50 })
+            expect(row?.lastReadChapterUrl ?? null, device.name).toBeNull()
+            await settled(device)
+        }
+    })
 })

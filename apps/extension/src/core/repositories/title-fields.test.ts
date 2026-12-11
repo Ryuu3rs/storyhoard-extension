@@ -1221,6 +1221,29 @@ describe("AniList completing a finished series (markCompletedFromAniList)", () =
         })
     })
 
+    it("a read lowered on purpose after the completion's time keeps its whole group", async () => {
+        const before = full(
+            ID,
+            "src-a",
+            {
+                ...A_VALUES,
+                lastReadChapterNumber: 10,
+                lastReadAt: AT + 10,
+                progressResetAt: AT + 10,
+                latestChapterNumber: 50,
+                updatedAt: AT + 10
+            },
+            "a"
+        )
+        await db.manga.put(before)
+        await db.chapters.put(chapter(ID, "src-a", 50))
+        await intents.markCompletedFromAniList(ID, 50, AT)
+        const after = (await db.manga.get(ID))!
+        expect(pickRead(after)).toEqual(pickRead(before))
+        expect(after.progressResetAt).toBe(AT + 10)
+        expect(after.status).toBe("completed")
+    })
+
     it("a title that is gone writes nothing", async () => {
         await intents.markCompletedFromAniList(ID, 20, AT)
         expect(await db.manga.count()).toBe(0)

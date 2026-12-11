@@ -549,12 +549,12 @@ export async function dropRemovedFromAniList(mangaId: string, at = Date.now()): 
 }
 
 // AniList says the reader completed a finished series of `total` chapters, as its pass saw at `at`. The title
-// becomes completed and its status clears with the status's own stamp, unless the status was set after `at`; the
-// row clock never moves back. The latest and the read only ever rise, each to the total: a site is
-// often ahead of AniList's count, and a read already at or past the total keeps its whole group. A read that rises
-// takes the id of the stored chapter at its new number, or none, and leaves its old link, so Resume never opens a
-// chapter other than the one the number says. The latest's id and the read time stay as they are (see the pinned
-// cases in title-fields.test.ts).
+// becomes completed and its status clears with the status's own stamp, unless the status was set after `at`; the row
+// clock never moves back. The latest and the read only ever rise, each to the total: a site is often ahead of
+// AniList's count. A read already at or past the total, or lowered on purpose after `at`, keeps its whole group. A
+// read that rises takes the id of the stored chapter at its new number, or none, and leaves its old link, so Resume
+// never opens a chapter other than the one the number says. The latest's id and the read time stay as they are (see
+// the pinned cases in title-fields.test.ts).
 export async function markCompletedFromAniList(mangaId: string, total: number, at: number): Promise<void> {
     await trackTitles([mangaId], () =>
         db.transaction("rw", db.manga, db.chapters, async () => {
@@ -568,7 +568,8 @@ export async function markCompletedFromAniList(mangaId: string, total: number, a
                 updatedAt: laterOf(current.updatedAt, at)
             }
             const read = current.lastReadChapterNumber
-            if (read === undefined || read < total) {
+            const resetAfter = (current.progressResetAt ?? -Infinity) > at
+            if (!resetAfter && (read === undefined || read < total)) {
                 const stored = await db.chapters.where("mangaId").equals(mangaId).toArray()
                 patch.lastReadChapterNumber = total
                 patch.lastReadChapterId = stored.find(chapter => chapter.sortKey === total)?.id
