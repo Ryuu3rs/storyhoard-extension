@@ -92,7 +92,7 @@ export type AppSettings = {
     readerTheme: "auto" | "light" | "dark"
 }
 
-const settingsKey = "settings"
+export const settingsKey = "settings"
 
 export const defaultSettings: AppSettings = {
     autoAdd: true,
@@ -133,7 +133,11 @@ export const defaultSettings: AppSettings = {
 
 export async function getSettings(): Promise<AppSettings> {
     const stored = await browser.storage.local.get(settingsKey)
-    const { updateIntervalHours: _legacy, ...saved } = (stored[settingsKey] ?? {}) as Partial<AppSettings> & {
+    return settingsFromStored(stored[settingsKey])
+}
+
+export function settingsFromStored(stored: unknown): AppSettings {
+    const { updateIntervalHours: _legacy, ...saved } = (stored ?? {}) as Partial<AppSettings> & {
         updateIntervalHours?: unknown
     }
     return {

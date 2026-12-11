@@ -1,4 +1,4 @@
-import { readFileSync } from "node:fs"
+import { readdirSync, readFileSync } from "node:fs"
 import { fileURLToPath } from "node:url"
 import { fakeBrowser } from "wxt/testing"
 import { beforeEach, describe, expect, it, vi } from "vitest"
@@ -9,6 +9,7 @@ const {
     OFFICIAL_SITES_DEFAULT,
     isOfficialHost,
     isVerifiedOfficialHost,
+    isOfficialUrl,
     mergeOfficialSites,
     getCachedOfficialSites,
     refreshOfficialSites
@@ -32,6 +33,16 @@ describe("isOfficialHost / officialSiteForHost", () => {
         expect(isOfficialHost("notwebtoons.com", OFFICIAL_SITES_DEFAULT)).toBe(false)
         expect(isOfficialHost("webtoons.com.evil.io", OFFICIAL_SITES_DEFAULT)).toBe(false)
         expect(isOfficialHost("example.org", OFFICIAL_SITES_DEFAULT)).toBe(false)
+    })
+})
+
+describe("isOfficialUrl", () => {
+    it("labels a link on a verified baked site and nothing else", () => {
+        const [site] = OFFICIAL_SITES_DEFAULT
+        expect(isOfficialUrl(`https://www.${site!.domain}/title/1`)).toBe(true)
+        expect(isOfficialUrl("https://example.org/title/1")).toBe(false)
+        expect(isOfficialUrl(`https://${site!.domain}.evil.io/`)).toBe(false)
+        expect(isOfficialUrl("not a url")).toBe(false)
     })
 })
 
@@ -77,6 +88,9 @@ describe("official sites stay unnamed", () => {
     const NAMES = /MangaDex|WEBTOON|MANGA Plus|Tapas|Comikey|INKR/
     const FILES = [
         "../entrypoints/app/App.svelte",
+        ...readdirSync(fileURLToPath(new URL("../entrypoints/app/sections/", import.meta.url)))
+            .filter(name => name.endsWith(".svelte"))
+            .map(name => `../entrypoints/app/sections/${name}`),
         "./background/inject-chapter-prompt.ts",
         "./official-sources.ts",
         "../../../README.md"
