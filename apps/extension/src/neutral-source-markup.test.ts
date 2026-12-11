@@ -1,9 +1,12 @@
-import { readFileSync } from "node:fs"
+import { readdirSync, readFileSync } from "node:fs"
 import { resolve } from "node:path"
 import { describe, expect, it } from "vitest"
 
 const FILES = [
     "../entrypoints/app/App.svelte",
+    ...readdirSync(resolve(__dirname, "../entrypoints/app/sections"))
+        .filter(name => name.endsWith(".svelte"))
+        .map(name => `../entrypoints/app/sections/${name}`),
     "../entrypoints/app/FindSource.svelte",
     "../entrypoints/app/TitleSources.svelte",
     "../entrypoints/app/ChangeSourceDialog.svelte",

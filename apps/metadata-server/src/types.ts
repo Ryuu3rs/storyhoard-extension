@@ -1,4 +1,4 @@
-// MetadataResult must stay in lockstep with apps/extension/src/metadata/provider.ts.
+// MetadataResult must stay in lockstep with apps/extension/src/features/metadata/provider.ts.
 // This service is a metadata catalog only: title, status, cover, genres, tags, format.
 // It never stores or serves chapters or page content.
 export type MangaStatus = "unknown" | "ongoing" | "completed" | "hiatus" | "cancelled"
