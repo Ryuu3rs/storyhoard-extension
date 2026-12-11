@@ -50,7 +50,7 @@ import { sanitizePageText } from "../../core/page-text"
 import { holdPromotion } from "../../core/promotion-lock"
 import {
     ensureChapterListRefreshed,
-    MANGAHUB_INTERNAL_ID_MIN,
+    ID_SIZED_CHAPTER_MIN,
     mineAndCacheEpisodesFromHtml,
     scheduleChapterListRefresh
 } from "../updates"
@@ -89,7 +89,7 @@ function urlFromOtherSite(ctx: HandlerContext, url: string): boolean {
 // "next" past the true latest chapter (the "Next always available on MangaHub" bug).
 function dropMangahubInternalIds<T extends { sourceId: string; sortKey: number }>(chapters: T[]): T[] {
     return chapters.filter(
-        c => !(c.sourceId === "mangahub" && Number.isFinite(c.sortKey) && c.sortKey >= MANGAHUB_INTERNAL_ID_MIN)
+        c => !(c.sourceId === "mangahub" && Number.isFinite(c.sortKey) && c.sortKey >= ID_SIZED_CHAPTER_MIN)
     )
 }
 

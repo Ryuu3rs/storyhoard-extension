@@ -73,7 +73,7 @@ import {
     scheduleUpdateContinuation
 } from "../../background/alarms"
 import { isBotBlocked } from "../on-page"
-import { MANGAHUB_INTERNAL_ID_MIN, listChaptersViaRenderedTab, purgeStaleMangahubChapterRows } from "./chapter-cache"
+import { ID_SIZED_CHAPTER_MIN, listChaptersViaRenderedTab, purgeStaleMangahubChapterRows } from "./chapter-cache"
 import { delay, type HandlerMap } from "../../background/handler-types"
 import { userSourcesReady } from "../../background/user-sources-ready"
 import { KeyedView, ViewSummary, titleKeys } from "../../core/views/keyed-view"
@@ -416,8 +416,8 @@ async function runUpdateCheck(sourceIds: string[] | undefined, scheduled: boolea
             // for the one-time sweep, which only runs when the library page opens.
             const poisoned = all.filter(
                 item =>
-                    (item.latestChapterNumber ?? 0) >= MANGAHUB_INTERNAL_ID_MIN ||
-                    (item.lastReadChapterNumber ?? 0) >= MANGAHUB_INTERNAL_ID_MIN
+                    (item.latestChapterNumber ?? 0) >= ID_SIZED_CHAPTER_MIN ||
+                    (item.lastReadChapterNumber ?? 0) >= ID_SIZED_CHAPTER_MIN
             )
             if (poisoned.length > 0) {
                 for (const item of poisoned) await clampIdSizedChapterNumbers(item.id).catch(() => false)
@@ -1050,8 +1050,8 @@ export async function repairMangahubChapterNumbers(): Promise<void> {
         poisoned = await db.manga
             .filter(
                 m =>
-                    (m.latestChapterNumber ?? 0) >= MANGAHUB_INTERNAL_ID_MIN ||
-                    (m.lastReadChapterNumber ?? 0) >= MANGAHUB_INTERNAL_ID_MIN
+                    (m.latestChapterNumber ?? 0) >= ID_SIZED_CHAPTER_MIN ||
+                    (m.lastReadChapterNumber ?? 0) >= ID_SIZED_CHAPTER_MIN
             )
             .toArray()
     } catch (error) {

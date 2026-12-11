@@ -355,7 +355,7 @@ export async function chaptersForUpdateCheck(
 // id at or above this floor, not the real chapter number. The adapter derives the true
 // number from the page's visible span (see INTERNAL_ID_MIN in the mangahub adapter, now in the site lab);
 // trackExternalChapter and the repair sweep use this to reject an internal-id-sized number.
-const MANGAHUB_INTERNAL_ID_MIN = 100_000
+const ID_SIZED_CHAPTER_MIN = 100_000
 
 export async function repairMangahubChapters(input: {
     mangaId: string
@@ -390,7 +390,7 @@ export async function repairMangahubChapters(input: {
                 // the position re-derives from the next real read. Uses the untyped table so `undefined`
                 // clears the field (the typed db.manga.update rejects undefined under
                 // exactOptionalPropertyTypes) - same idiom as the coverUrl clear in the v-migration above.
-                if ((existing.lastReadChapterNumber ?? 0) >= MANGAHUB_INTERNAL_ID_MIN) {
+                if ((existing.lastReadChapterNumber ?? 0) >= ID_SIZED_CHAPTER_MIN) {
                     await db.table("manga").update(input.mangaId, {
                         lastReadChapterNumber: undefined,
                         lastReadChapterId: undefined,
@@ -420,11 +420,11 @@ async function clampIdSizedRows(mangaId: string): Promise<boolean> {
         const existing = await db.manga.get(mangaId)
         if (existing === undefined) return false
         const rows = await db.chapters.where("mangaId").equals(mangaId).toArray()
-        const isIdSized = (c: ChapterRecord) => Number.isFinite(c.sortKey) && c.sortKey >= MANGAHUB_INTERNAL_ID_MIN
+        const isIdSized = (c: ChapterRecord) => Number.isFinite(c.sortKey) && c.sortKey >= ID_SIZED_CHAPTER_MIN
         const poisoned = rows.filter(isIdSized)
         const real = rows.filter(c => Number.isFinite(c.sortKey) && !isIdSized(c))
-        const latestPoisoned = (existing.latestChapterNumber ?? 0) >= MANGAHUB_INTERNAL_ID_MIN
-        const lastReadPoisoned = (existing.lastReadChapterNumber ?? 0) >= MANGAHUB_INTERNAL_ID_MIN
+        const latestPoisoned = (existing.latestChapterNumber ?? 0) >= ID_SIZED_CHAPTER_MIN
+        const lastReadPoisoned = (existing.lastReadChapterNumber ?? 0) >= ID_SIZED_CHAPTER_MIN
         if (poisoned.length === 0 && !latestPoisoned && !lastReadPoisoned) return false
         const realByUrl = new Map(real.map(c => [c.url, c]))
         const moves = new Map<string, string>()
@@ -722,10 +722,10 @@ export async function trackExternalChapter(input: {
             // internal-id-sized number so the row stays unnumbered until the update-check fills
             // the real one.
             const urlNumber =
-                parsedNumber !== undefined && parsedNumber >= MANGAHUB_INTERNAL_ID_MIN ? undefined : parsedNumber
+                parsedNumber !== undefined && parsedNumber >= ID_SIZED_CHAPTER_MIN ? undefined : parsedNumber
             const given = input.number
             let number =
-                given !== undefined && Number.isFinite(given) && given >= 0 && given < MANGAHUB_INTERNAL_ID_MIN
+                given !== undefined && Number.isFinite(given) && given >= 0 && given < ID_SIZED_CHAPTER_MIN
                     ? given
                     : urlNumber
 

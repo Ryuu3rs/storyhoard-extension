@@ -110,12 +110,12 @@ vi.mock("../../background/handler-types", async importOriginal => {
     }
 })
 
-const MANGAHUB_INTERNAL_ID_MIN = 100_000
+const ID_SIZED_CHAPTER_MIN = 100_000
 
 vi.mock("./chapter-cache", () => ({
     purgeStaleMangahubChapterRows: purgeStaleMangahubChapterRowsMock,
     listChaptersViaRenderedTab: listChaptersViaRenderedTabMock,
-    MANGAHUB_INTERNAL_ID_MIN
+    ID_SIZED_CHAPTER_MIN
 }))
 
 // Minimal in-memory stand-in for browser.storage.local - a plain Map-backed

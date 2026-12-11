@@ -34,7 +34,7 @@ const {
     ensureChapterListRefreshed,
     scheduleChapterListRefresh,
     purgeStaleMangahubChapterRows,
-    MANGAHUB_INTERNAL_ID_MIN,
+    ID_SIZED_CHAPTER_MIN,
     _resetRefreshCooldownForTests,
     _awaitRefreshesForTests
 } = await import("./chapter-cache")
@@ -592,7 +592,7 @@ describe("listChaptersWithTabFallback standard (SW-fetch) path", () => {
 })
 
 describe("purgeStaleMangahubChapterRows", () => {
-    it("deletes only junk (sortKey >= MANGAHUB_INTERNAL_ID_MIN) MangaHub rows absent from the fresh id set", async () => {
+    it("deletes only junk (sortKey >= ID_SIZED_CHAPTER_MIN) MangaHub rows absent from the fresh id set", async () => {
         const MANGAHUB_MANGA_ID = "mangahub:manga:some-series"
         await db.chapters.bulkPut([
             {
@@ -617,7 +617,7 @@ describe("purgeStaleMangahubChapterRows", () => {
                 sourceId: "mangahub",
                 title: "Chapter 2650003",
                 url: "https://mangahub.io/chapter/some-series/chapter-2650003",
-                sortKey: MANGAHUB_INTERNAL_ID_MIN + 3
+                sortKey: ID_SIZED_CHAPTER_MIN + 3
             },
             {
                 id: "mangahub:chapter:some-series:2650004",
@@ -625,7 +625,7 @@ describe("purgeStaleMangahubChapterRows", () => {
                 sourceId: "mangahub",
                 title: "Chapter 2650004",
                 url: "https://mangahub.io/chapter/some-series/chapter-2650004",
-                sortKey: MANGAHUB_INTERNAL_ID_MIN + 4
+                sortKey: ID_SIZED_CHAPTER_MIN + 4
             },
             // A different source's row on the same manga id, with a similarly-large
             // sortKey - must never be touched by a MangaHub-scoped purge.
@@ -635,7 +635,7 @@ describe("purgeStaleMangahubChapterRows", () => {
                 sourceId: "webtoons",
                 title: "Episode 2650005",
                 url: "https://www.webtoons.com/ep-2650005",
-                sortKey: MANGAHUB_INTERNAL_ID_MIN + 5
+                sortKey: ID_SIZED_CHAPTER_MIN + 5
             }
         ])
 

@@ -1,5 +1,5 @@
 export {
-    MANGAHUB_INTERNAL_ID_MIN,
+    ID_SIZED_CHAPTER_MIN,
     ensureChapterListRefreshed,
     mineAndCacheEpisodesFromHtml,
     scheduleChapterListRefresh
