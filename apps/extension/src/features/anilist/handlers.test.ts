@@ -713,6 +713,68 @@ describe("runAniListSync bidirectional status sync", () => {
         })
     })
 
+    // The pass reads the library first, then pushes progress title by title (about 1.3 s each) before it reconciles
+    // statuses. A status the reader sets in between is newer than every decision the pass made from what it read.
+    const pullWithStatusSetDuringProgressPass = async (
+        row: Partial<LibraryManga> & { id: string },
+        entry: Record<string, unknown>,
+        status: "paused" | "dropped"
+    ) => {
+        const { runAniListSync } = await import("./handlers")
+        const { setReadingStatus } = await import("../../core/repositories/titles")
+        getAniListConfigMock.mockResolvedValue({
+            token: "t",
+            autoSync: false,
+            syncMembership: false,
+            statusPush: false,
+            statusPull: true
+        })
+        vi.useFakeTimers({ toFake: ["Date"] })
+        vi.setSystemTime(1_700_000_000_000)
+        try {
+            await db.manga.add(makeManga(row))
+            getViewerProgressMock.mockImplementation(async () => {
+                vi.setSystemTime(Date.now() + 1000)
+                await setReadingStatus(row.id, status)
+                vi.setSystemTime(Date.now() + 1000)
+                return row.lastReadChapterNumber
+            })
+            getViewerListEntryMock.mockResolvedValue(entry)
+            await runAniListSync()
+            return (await db.manga.get(row.id))!
+        } finally {
+            vi.useRealTimers()
+        }
+    }
+
+    it("pull-COMPLETED keeps a pause set during the progress pass, and still completes the title", async () => {
+        const after = await pullWithStatusSetDuringProgressPass(
+            { id: "mcp", anilistId: 94, lastReadChapterNumber: 40, lastReadAt: 1 },
+            { progress: 40, status: "COMPLETED", updatedAt: 5, totalChapters: 50, seriesFinished: true },
+            "paused"
+        )
+        expect(after).toMatchObject({
+            status: "completed",
+            lastReadChapterNumber: 50,
+            readingStatus: "paused",
+            readingStatusUpdatedAt: 1_700_000_001_000,
+            updatedAt: 1_700_000_001_000
+        })
+    })
+
+    it("a pulled status keeps a status set during the progress pass", async () => {
+        const after = await pullWithStatusSetDuringProgressPass(
+            { id: "mpp", anilistId: 95, lastReadChapterNumber: 5, readingStatusUpdatedAt: 1 },
+            { progress: 5, status: "PAUSED", updatedAt: 9999 },
+            "dropped"
+        )
+        expect(after).toMatchObject({
+            readingStatus: "dropped",
+            readingStatusUpdatedAt: 1_700_000_001_000,
+            updatedAt: 1_700_000_001_000
+        })
+    })
+
     it("pull-COMPLETED stamps the status clear, the row clock and the latest's time with one time", async () => {
         const after = await completeFromAniList(
             { lastReadChapterNumber: 40, readingStatus: "paused", readingStatusUpdatedAt: 1, updatedAt: 1 },

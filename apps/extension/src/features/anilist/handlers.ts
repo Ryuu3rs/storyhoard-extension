@@ -184,6 +184,9 @@ export async function runAniListSync(): Promise<AniListSyncResult> {
         // don't resolve every library title here to keep the request budget bounded. With
         // status sync on, any title carrying an AniList id is in scope so its status can be
         // reconciled even if it has no read progress (e.g. a dropped-before-reading title).
+        // Every local write decided from this snapshot is stamped with the time it was taken, so a
+        // change the reader makes while the pass runs is newer and is kept.
+        const passStartedAt = Date.now()
         const mangas = await db.manga
             .filter(
                 m =>
@@ -351,11 +354,11 @@ export async function runAniListSync(): Promise<AniListSyncResult> {
                             // a real total is known - never stamp publication-finished from the
                             // user's list status alone (S7, same rule as import).
                             if (entry?.totalChapters !== undefined && entry.seriesFinished) {
-                                await markCompletedFromAniList(manga.id, entry.totalChapters, nowMs)
+                                await markCompletedFromAniList(manga.id, entry.totalChapters, passStartedAt)
                                 statusPulled++
                             }
                         } else {
-                            await setReadingStatus(manga.id, local.readingStatus ?? undefined, nowMs)
+                            await setReadingStatus(manga.id, local.readingStatus ?? undefined, passStartedAt)
                             statusPulled++
                         }
                     }
