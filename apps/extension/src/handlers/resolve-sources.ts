@@ -1,4 +1,4 @@
-import { SITE_BASE } from "../account"
+import { SITE_BASE } from "../core/config"
 import { usageStatsAllowed } from "../background/analytics-flush"
 import { summarizeChapters } from "../chapter-summary"
 import { getSettings } from "../settings"

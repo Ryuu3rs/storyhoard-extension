@@ -1,5 +1,5 @@
 import { sendRuntimeMessage } from "../../runtime"
-import { labelFromMap, type SourceLabelInfo } from "../../source-labels"
+import { labelFromMap, type SourceLabelInfo } from "../../core/source-labels"
 
 export type SourceListEntry = {
     id: string

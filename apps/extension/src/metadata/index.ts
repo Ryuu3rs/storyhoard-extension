@@ -1,4 +1,4 @@
-import { isPublicCoverUrl } from "../background/covers"
+import { isPublicCoverUrl } from "../core/cover-url"
 import { anilistProvider } from "./anilist"
 import { vpsProvider } from "./vps"
 import type { MangaStatus, MetadataProvider, MetadataQuery, MetadataResult } from "./provider"

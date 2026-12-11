@@ -63,7 +63,6 @@ vi.mock("../anilist", async () => {
 vi.mock("../metadata", () => ({ resolveMetadata: resolveMetadataMock }))
 vi.mock("../settings", () => ({ getSettings: getSettingsMock }))
 vi.mock("../background/alarms", () => ({ configureAniListAlarm: configureAniListAlarmMock }))
-vi.mock("../live", () => ({ publishLive: vi.fn() }))
 
 function makeManga(o: Partial<LibraryManga> = {}): LibraryManga {
     const base: MangaRecord = {
@@ -645,9 +644,13 @@ describe("runAniListSync reconcile (removed on AniList)", () => {
         getViewerProgressMock.mockResolvedValue(12)
         getViewerMangaListMock.mockResolvedValue([{ anilistId: 999 }])
 
+        const before = Date.now()
         await runAniListSync()
 
-        expect((await db.manga.get("gone"))?.readingStatus).toBe("dropped")
+        const after = await db.manga.get("gone")
+        expect(after?.readingStatus).toBe("dropped")
+        // Stamped, or account sync and status sync would let an older status elsewhere win it back.
+        expect(after?.readingStatusUpdatedAt).toBeGreaterThanOrEqual(before)
     })
 
     it("first sync (empty known membership) drops nothing even when a read title is absent remotely", async () => {

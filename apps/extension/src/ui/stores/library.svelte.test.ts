@@ -2,9 +2,9 @@ import { beforeEach, describe, expect, it, vi } from "vitest"
 import type { LibraryManga } from "../../database"
 
 const sendRuntimeMessage = vi.hoisted(() => vi.fn())
-const subscribeLiveWhenVisible = vi.hoisted(() => vi.fn(() => () => {}))
+const subscribeChangesWhenVisible = vi.hoisted(() => vi.fn((..._args: unknown[]) => () => {}))
 vi.mock("../../runtime", () => ({ sendRuntimeMessage }))
-vi.mock("../../live", () => ({ subscribeLiveWhenVisible }))
+vi.mock("../../core/events/pages", () => ({ subscribeChangesWhenVisible }))
 
 async function freshStore() {
     vi.resetModules()
@@ -15,7 +15,7 @@ const row = (id: string) => ({ id, title: id }) as LibraryManga
 
 beforeEach(() => {
     sendRuntimeMessage.mockReset()
-    subscribeLiveWhenVisible.mockClear()
+    subscribeChangesWhenVisible.mockClear()
 })
 
 describe("library store", () => {
@@ -59,10 +59,21 @@ describe("library store", () => {
     })
 
     it("listens for row changes only while the tab is visible, and on every return to it", async () => {
-        const { libraryStore, LIBRARY_SCOPES } = await freshStore()
+        const { libraryStore } = await freshStore()
+        const { LIBRARY_TABLES, PAGE_DEBOUNCE_MS } = await import("../../page-refresh")
         const reload = vi.fn()
         libraryStore.listen(reload)
-        expect(subscribeLiveWhenVisible).toHaveBeenCalledWith(LIBRARY_SCOPES, reload, { everyShow: true })
-        expect(LIBRARY_SCOPES).toEqual(["library", "chapters", "progress", "all"])
+        expect(subscribeChangesWhenVisible).toHaveBeenCalledWith(LIBRARY_TABLES, expect.any(Function), {
+            debounceMs: PAGE_DEBOUNCE_MS,
+            everyShow: true
+        })
+        const listener = subscribeChangesWhenVisible.mock.calls[0]![1] as (batch: unknown) => void
+
+        listener([{ table: "manga", ids: ["a"], fields: ["listBaselinePending"] }])
+        expect(reload).not.toHaveBeenCalled()
+        listener([{ table: "manga", ids: ["a"], fields: ["title"] }])
+        expect(reload).toHaveBeenCalledTimes(1)
+        listener(undefined)
+        expect(reload).toHaveBeenCalledTimes(2)
     })
 })

@@ -6,6 +6,7 @@ import { registerFakeSites } from "../fake-sites"
 import { db, guardMangaOnCreate, guardMangaOnUpdate, switchMangaSource } from "../database"
 import type { LibraryManga } from "../database"
 import { _resetProtectedStoreForTests, getProtected } from "../protected-store"
+import { recordChanges } from "../test-support/change-recorder"
 // Legacy libraries hold id-sized counts written before the guard existed; repair tests seed them with it off.
 function pauseIdGuard(): void {
     db.manga.hook("creating").unsubscribe(guardMangaOnCreate)
@@ -25,7 +26,6 @@ const {
     resolveGenresForMock,
     resolveCoverForMock,
     resolveMetadataMock,
-    publishLiveMock,
     purgeStaleMangahubChapterRowsMock,
     trackingOnlyIds,
     profileIds,
@@ -40,7 +40,6 @@ const {
     resolveGenresForMock: vi.fn(),
     resolveCoverForMock: vi.fn(),
     resolveMetadataMock: vi.fn(),
-    publishLiveMock: vi.fn(),
     purgeStaleMangahubChapterRowsMock: vi.fn(),
     trackingOnlyIds: new Set<string>(),
     profileIds: new Set<string>(),
@@ -85,9 +84,7 @@ vi.mock("../background/covers", async importOriginal => ({
     fetchCoverBlob: vi.fn(async () => undefined)
 }))
 
-vi.mock("../live", () => ({
-    publishLive: publishLiveMock
-}))
+const changes = recordChanges()
 
 const fakeClock = vi.hoisted(() => ({ active: false, now: 0 }))
 
@@ -162,7 +159,7 @@ beforeEach(async () => {
     resolveCoverForMock.mockReset()
     resolveMetadataMock.mockReset()
     resolveMetadataMock.mockResolvedValue(null)
-    publishLiveMock.mockReset()
+    changes.clear()
     purgeStaleMangahubChapterRowsMock.mockReset()
     trackingOnlyIds.clear()
     profileIds.clear()
@@ -765,79 +762,32 @@ describe("checkUpdates storage writes", () => {
     })
 })
 
-describe("checkUpdates live-bus publishing", () => {
-    describe("batching", () => {
-        beforeEach(() => {
-            fakeClock.active = true
-            fakeClock.now = Date.parse("2026-01-01T12:00:00Z")
-            vi.spyOn(Date, "now").mockImplementation(() => fakeClock.now)
-        })
-        afterEach(() => {
-            fakeClock.active = false
-        })
-
-        const seedAdvancing = async (count: number) => {
-            const ids = Array.from({ length: count }, (_, i) => `adv-${i}`)
-            for (const id of ids) {
-                await db.manga.put(makeManga({ id, latestChapterId: `${id}:1`, latestChapterNumber: 1 }))
-                await db.sourceLinks.put(makeLink(id))
-            }
-            listMangaChaptersMock.mockImplementation(async (item: LibraryManga) => [
-                {
-                    id: `${item.id}:1`,
-                    mangaId: item.id,
-                    sourceId: "mangadex",
-                    title: "1",
-                    url: "https://x/1",
-                    sortKey: 1
-                },
-                {
-                    id: `${item.id}:2`,
-                    mangaId: item.id,
-                    sourceId: "mangadex",
-                    title: "2",
-                    url: "https://x/2",
-                    sortKey: 2
-                }
-            ])
-            return ids
+describe("checkUpdates change reports", () => {
+    it("reports the chapters of every title a run advanced", async () => {
+        const { checkUpdates } = await import("./updates-sources")
+        const ids = Array.from({ length: 5 }, (_, i) => `adv-${i}`)
+        for (const id of ids) {
+            await db.manga.put(makeManga({ id, latestChapterId: `${id}:1`, latestChapterNumber: 1 }))
+            await db.sourceLinks.put(makeLink(id))
         }
+        listMangaChaptersMock.mockImplementation(async (item: LibraryManga) =>
+            [1, 2].map(n => ({
+                id: `${item.id}:${n}`,
+                mangaId: item.id,
+                sourceId: "mangadex",
+                title: `${n}`,
+                url: `https://x/${n}`,
+                sortKey: n
+            }))
+        )
 
-        it("publishes the first advanced title at once and the rest of a quick run once at its end", async () => {
-            const { checkUpdates } = await import("./updates-sources")
-            const ids = await seedAdvancing(5)
+        await checkUpdates()
 
-            await checkUpdates()
-
-            expect(publishLiveMock).toHaveBeenCalledTimes(2)
-            expect(publishLiveMock).toHaveBeenNthCalledWith(1, ["chapters", "library"], [ids[0]])
-            expect(publishLiveMock).toHaveBeenNthCalledWith(2, ["chapters", "library"], ids.slice(1))
-        })
-
-        it("publishes at most every 15 s during a long run, and every advanced title exactly once", async () => {
-            const { checkUpdates } = await import("./updates-sources")
-            const ids = await seedAdvancing(12)
-            const inner = listMangaChaptersMock.getMockImplementation()!
-            listMangaChaptersMock.mockImplementation(async (...args: unknown[]) => {
-                fakeClock.now += 4_000
-                return inner(...args)
-            })
-            const publishedAt: number[] = []
-            publishLiveMock.mockImplementation(() => publishedAt.push(fakeClock.now))
-
-            await checkUpdates()
-
-            const published = publishLiveMock.mock.calls.flatMap(call => call[1] as string[])
-            expect(published.sort()).toEqual([...ids].sort())
-            expect(publishLiveMock.mock.calls.length).toBeGreaterThan(2)
-            expect(publishLiveMock.mock.calls.length).toBeLessThan(ids.length)
-            for (let i = 1; i < publishedAt.length - 1; i++) {
-                expect(publishedAt[i]! - publishedAt[i - 1]!).toBeGreaterThanOrEqual(15_000)
-            }
-        })
+        expect(changes.of("chapters")?.titleIds?.slice().sort()).toEqual([...ids].sort())
+        expect(changes.of("manga")?.ids?.slice().sort()).toEqual([...ids].sort())
     })
 
-    it("publishes chapters+library for a title whose latest chapter changed", async () => {
+    it("reports the chapters and the title whose latest chapter changed", async () => {
         const { checkUpdates } = await import("./updates-sources")
 
         const manga = makeManga({ id: "m-1", latestChapterId: "old-chapter" })
@@ -865,10 +815,11 @@ describe("checkUpdates live-bus publishing", () => {
 
         await checkUpdates()
 
-        expect(publishLiveMock).toHaveBeenCalledWith(["chapters", "library"], [manga.id])
+        expect(changes.of("chapters")?.titleIds).toEqual([manga.id])
+        expect(changes.of("manga")?.ids).toEqual([manga.id])
     })
 
-    it("does not publish for a title whose latest chapter did not change", async () => {
+    it("reports nothing for a title whose stored chapters and latest chapter did not change", async () => {
         const { checkUpdates } = await import("./updates-sources")
 
         const manga = makeManga({ id: "m-1", latestChapterId: "only-chapter" })
@@ -884,11 +835,13 @@ describe("checkUpdates live-bus publishing", () => {
                 sortKey: 1
             }
         ]
+        await db.chapters.bulkPut(chapters)
         listMangaChaptersMock.mockResolvedValue(chapters)
 
+        changes.clear()
         await checkUpdates()
 
-        expect(publishLiveMock).not.toHaveBeenCalled()
+        expect(changes.events()).toEqual([])
     })
 })
 
@@ -916,12 +869,13 @@ describe("checkUpdates latestChapterNumber advance gate", () => {
         const updatedManga = await db.manga.get(manga.id)
         expect(updatedManga?.latestChapterId).toBe("mangadex:ch20")
         expect(updatedManga?.latestChapterNumber).toBe(20)
-        expect(publishLiveMock).not.toHaveBeenCalled()
+        // Not counted as an update, but the re-pointed title still changed, so it is reported.
+        expect(changes.of("manga")?.ids).toEqual([manga.id])
         const status = storageLocal.store.get("updateStatus") as { updated: number }
         expect(status.updated).toBe(0)
     })
 
-    it("counts and publishes when the id changed and the number advanced", async () => {
+    it("counts and reports when the id changed and the number advanced", async () => {
         const { checkUpdates } = await import("./updates-sources")
 
         const manga = makeManga({ id: "m-1", latestChapterId: "old", latestChapterNumber: 20 })
@@ -943,7 +897,39 @@ describe("checkUpdates latestChapterNumber advance gate", () => {
 
         const status = storageLocal.store.get("updateStatus") as { updated: number }
         expect(status.updated).toBe(1)
-        expect(publishLiveMock).toHaveBeenCalledWith(["chapters", "library"], [manga.id])
+        expect(changes.of("chapters")?.titleIds).toEqual([manga.id])
+    })
+
+    // WEEB-76, main's own behaviour: after a list once showed a mis-numbered chapter 1000 and took it down, the update
+    // check's stored per-title high-water keeps 1000 as the previous number for a week, so the real chapters after it
+    // are written but not counted as new.
+    it.fails("counts the chapters after the first one past a bogus chapter the list took down", async () => {
+        const { checkUpdates } = await import("./updates-sources")
+        const id = "mangadex:manga:hw"
+        const at = (n: number): ChapterRecord => ({
+            id: `${id}:chapter:${n}`,
+            mangaId: id,
+            sourceId: "mangadex",
+            title: `Chapter ${n}`,
+            url: `https://mangadex.org/chapter/hw-${n}`,
+            sortKey: n
+        })
+        const upTo = (n: number) => Array.from({ length: n }, (_, i) => at(i + 1))
+        await db.manga.put(makeManga({ id, latestChapterId: at(50).id, latestChapterNumber: 50 }))
+        await db.sourceLinks.put(makeLink(id))
+        await db.chapters.bulkPut(upTo(50))
+        const updatedAfter = async (listed: ChapterRecord[]) => {
+            listMangaChaptersMock.mockResolvedValue(listed)
+            await checkUpdates()
+            return {
+                updated: (storageLocal.store.get("updateStatus") as { updated: number }).updated,
+                latest: (await db.manga.get(id))?.latestChapterNumber
+            }
+        }
+        expect(await updatedAfter([...upTo(50), at(1000)])).toEqual({ updated: 1, latest: 1000 })
+        expect((await updatedAfter(upTo(50))).latest).toBe(50)
+        expect((await updatedAfter(upTo(51))).latest).toBe(51)
+        expect(await updatedAfter(upTo(52))).toEqual({ updated: 1, latest: 52 })
     })
 
     it("keeps counting an id change whose latest has a non-finite sortKey", async () => {
@@ -1019,7 +1005,9 @@ describe("checkUpdates preferred-language gate", () => {
         const updated = await db.manga.get(manga.id)
         expect(updated?.latestChapterId).toBe("en-20")
         expect(updated?.latestChapterNumber).toBe(20)
-        expect(publishLiveMock).not.toHaveBeenCalled()
+        // The title did not change; only its stored chapter list did.
+        expect(changes.of("manga")).toBeUndefined()
+        expect(changes.of("chapters")?.titleIds).toEqual([manga.id])
         const status = storageLocal.store.get("updateStatus") as { updated: number }
         expect(status.updated).toBe(0)
         // The French chapter is still persisted so switching the preferred language to "fr"
@@ -1434,9 +1422,9 @@ describe("repairMangahubChapterNumbers one-shot poisoned-library sweep", () => {
 
         expect(await db.chapters.count()).toBe(0)
         expect(purgeStaleMangahubChapterRowsMock).not.toHaveBeenCalled()
-        // The local clamp healed + published while the manga still existed (before the
+        // The local clamp healed + reported while the manga still existed (before the
         // concurrent delete); the network repair below correctly writes nothing to the gone row.
-        expect(publishLiveMock).toHaveBeenCalledTimes(1)
+        expect(changes.of("manga")?.ids).toEqual([poisoned.id])
         expect(await db.manga.get(poisoned.id)).toBeUndefined()
         // The sweep still completes and sets the flag - a race on one title doesn't
         // abort the rest of the (empty, in this case) loop.
@@ -1542,8 +1530,8 @@ describe("repairMangahubChapterNumbers initial-query failure (Fix 8)", () => {
     })
 })
 
-describe("backfillMangaGenres live-bus publishing", () => {
-    it("publishes library once after the whole backfill loop, not per title", async () => {
+describe("backfillMangaGenres change reports", () => {
+    it("reports each title whose genres it filled", async () => {
         const { backfillMangaGenres } = await import("./updates-sources")
 
         const mangaA = makeManga({ id: "m-a", mangaUrl: "https://mangadex.org/title/a" })
@@ -1553,16 +1541,15 @@ describe("backfillMangaGenres live-bus publishing", () => {
 
         await backfillMangaGenres()
 
-        expect(publishLiveMock).toHaveBeenCalledTimes(1)
-        expect(publishLiveMock).toHaveBeenCalledWith(["library"])
+        expect(changes.of("manga")?.ids?.slice().sort()).toEqual(["m-a", "m-b"])
     })
 
-    it("does not publish when nothing needed backfilling", async () => {
+    it("reports nothing when nothing needed backfilling", async () => {
         const { backfillMangaGenres } = await import("./updates-sources")
 
         await backfillMangaGenres()
 
-        expect(publishLiveMock).not.toHaveBeenCalled()
+        expect(changes.events()).toEqual([])
     })
 
     it("fills an unknown publication status from the metadata provider", async () => {
@@ -2136,6 +2123,7 @@ describe("checkUpdates source change during a check", () => {
         })
 
         // The old site answers late, with one chapter it gained in the meantime.
+        changes.clear()
         answerOldFetch([...oldChapters, chapter("mangadex", 6, "mangadex.org")])
         await run
 
@@ -2150,7 +2138,7 @@ describe("checkUpdates source change during a check", () => {
         expect(title?.sourceId).toBe("kagane")
         const status = storageLocal.store.get("updateStatus") as { updated: number }
         expect(status.updated, "the old site's chapter 6 was counted as a new chapter").toBe(0)
-        expect(publishLiveMock).not.toHaveBeenCalled()
+        expect(changes.events(), "the late answer from the old site changed something").toEqual([])
     })
 })
 
@@ -3091,7 +3079,7 @@ describe("checkUpdates transient short list", () => {
             updated: number
         }
         expect(status.updated).toBe(0)
-        expect(publishLiveMock).not.toHaveBeenCalled()
+        expect(changes.of("manga")?.fields ?? []).not.toContain("latestChapterAt")
         const stored = await db.manga.get(manga.id)
         expect(stored?.latestChapterNumber).toBe(10)
         expect(stored?.latestChapterAt).toBeUndefined()

@@ -2,7 +2,8 @@ import type { ChapterRecord, MangaRecord, SourceLinkRecord } from "@amr/contract
 import { SourceError, UNNUMBERED_SORT_KEY, latestNumberedChapter } from "@amr/source-sdk"
 import { sourceRegistry } from "@amr/sources"
 import { normalizeTitle } from "@amr/normalize"
-import { SITE_BASE, removeEverywhere } from "../account"
+import { removeEverywhere } from "../account"
+import { SITE_BASE } from "../core/config"
 import { findWeebCover } from "../catalog-search"
 import { sanitizePageText, sanitizeTextList } from "../page-text"
 import { backfillMangaGenres } from "./updates-sources"
@@ -29,6 +30,7 @@ import {
     saveLinkedChapters,
     saveResolvedChapter,
     switchMangaSource,
+    setMangaNote,
     updateManga,
     type LibraryManga
 } from "../database"
@@ -47,19 +49,21 @@ import { getSettings } from "../settings"
 import { isBotBlocked } from "../background/capture"
 import { ensureOwnSourceVersions } from "../work-versions"
 import { scheduleChapterListRefresh } from "../background/chapter-cache"
-import { fetchCoverBlob, isPublicCoverUrl } from "../background/covers"
+import { fetchCoverBlob } from "../background/covers"
+import { isPublicCoverUrl } from "../core/cover-url"
 import { proxiedCoverUrl } from "../cover-crossorigin"
 import { resolveMetadata } from "../metadata"
 import { diag } from "../diag-log"
 import { fetchChapterHtmlViaTab } from "../background/tab-fetch"
-import { matchReadChapterId, matchReadChapterByUrl } from "../reconcile-match"
+import { matchReadChapterId } from "../core/chapter-number"
+import { matchReadChapterByUrl } from "../reconcile-match"
 import { removeFromAniList } from "./anilist"
 import { contentScriptPage, fromContentScript, type HandlerMap } from "../background/handler-types"
-import { publishLive } from "../live"
 import { isPlaceholderCoverUrl, placeholderBlobIds, placeholderCoverIds } from "../placeholder-covers"
-import { isStillSample } from "../sample-rows"
+import { isStillSample } from "../core/sample-rows"
 import { WORK_SOURCE_ID, isWorkId, workRowId, workRowUrl } from "../work-identity"
 import { isChapterLink } from "../chapter-link"
+import { relinkTitle, setStatus } from "../core/repositories/titles"
 
 const COVER_BACKFILL_BATCH = 20
 
@@ -1194,7 +1198,7 @@ export const libraryHandlers: HandlerMap = {
         if (advancingRead) {
             patch["lastReadAt"] = now
             if (before?.readingStatus === "paused" || before?.readingStatus === "dropped") {
-                patch["readingStatus"] = undefined
+                Object.assign(patch, setStatus(undefined, now))
             }
         } else if (request.lastReadChapterNumber === null) {
             // Blanking means not started, so the read position's time goes too.
@@ -1222,51 +1226,18 @@ export const libraryHandlers: HandlerMap = {
         if (!existing) throw new SourceError("not-found", "That title is not in your library")
         const newId = resolved.manga.manga.id
         const now = Date.now()
-        const relinkCover = existing.coverUrl ?? resolved.manga.manga.coverUrl
-        const next: LibraryManga = {
-            // Start from resolved manga (correct source fields)
-            ...resolved.manga.manga,
-            id: newId,
-            sourceId: resolved.manga.sourceId,
-            ...(resolved.manga.sourceMangaId ? { sourceMangaId: resolved.manga.sourceMangaId } : {}),
-            sourceUrl: resolved.chapter.url,
-            mangaUrl: resolved.manga.url,
-            // Preserve user data from the existing record
-            title: existing.title || resolved.manga.manga.title,
-            ...(relinkCover ? { coverUrl: relinkCover } : {}),
-            addedAt: existing.addedAt,
-            ...(existing.lastReadChapterId ? { lastReadChapterId: existing.lastReadChapterId } : {}),
-            ...(existing.lastReadChapterNumber !== undefined
-                ? { lastReadChapterNumber: existing.lastReadChapterNumber }
-                : {}),
-            ...(existing.lastReadAt !== undefined ? { lastReadAt: existing.lastReadAt } : {}),
-            ...(existing.rating !== undefined ? { rating: existing.rating } : {}),
-            ...(existing.categories !== undefined ? { categories: existing.categories } : {}),
-            ...(existing.notes !== undefined ? { notes: existing.notes } : {}),
-            ...(existing.nsfw !== undefined ? { nsfw: existing.nsfw } : {}),
-            ...(existing.manualTracking !== undefined ? { manualTracking: existing.manualTracking } : {}),
-            ...(existing.onHold !== undefined ? { onHold: existing.onHold } : {}),
-            ...(existing.readingDirection !== undefined ? { readingDirection: existing.readingDirection } : {}),
-            ...(existing.pageFit !== undefined ? { pageFit: existing.pageFit } : {}),
-            ...(existing.noGapContinuous !== undefined ? { noGapContinuous: existing.noGapContinuous } : {}),
-            ...(existing.continuousScroll !== undefined ? { continuousScroll: existing.continuousScroll } : {}),
-            ...(existing.readerTheme !== undefined ? { readerTheme: existing.readerTheme } : {}),
-            // pageWidthPct is a per-series reader override like pageFit/noGapContinuous above and must
-            // survive relink too; anilistId/genres/metadataUpdatedAt keep AniList linkage + Discover
-            // seeding (the resolved source record can't carry them, same as saveResolvedChapter);
-            // readingStatus(+UpdatedAt) and workId are user/server state that must not reset.
-            ...(existing.pageWidthPct !== undefined ? { pageWidthPct: existing.pageWidthPct } : {}),
-            ...(existing.anilistId !== undefined ? { anilistId: existing.anilistId } : {}),
-            ...(existing.genres !== undefined ? { genres: existing.genres } : {}),
-            ...(existing.metadataUpdatedAt !== undefined ? { metadataUpdatedAt: existing.metadataUpdatedAt } : {}),
-            ...(existing.readingStatus !== undefined ? { readingStatus: existing.readingStatus } : {}),
-            ...(existing.readingStatusUpdatedAt !== undefined
-                ? { readingStatusUpdatedAt: existing.readingStatusUpdatedAt }
-                : {}),
-            ...(existing.workId !== undefined ? { workId: existing.workId } : {}),
-            ...(newId !== request.mangaId ? { placedAt: now } : {}),
-            updatedAt: now
-        }
+        const relinked = relinkTitle(
+            existing,
+            {
+                manga: { ...resolved.manga.manga, id: newId },
+                sourceId: resolved.manga.sourceId,
+                ...(resolved.manga.sourceMangaId ? { sourceMangaId: resolved.manga.sourceMangaId } : {}),
+                chapterUrl: resolved.chapter.url,
+                mangaUrl: resolved.manga.url
+            },
+            now
+        )
+        const next: LibraryManga = { ...relinked, ...(newId !== request.mangaId ? { placedAt: now } : {}) }
         const newSourceLink: SourceLinkRecord = {
             mangaId: newId,
             sourceId: resolved.manga.sourceId,
@@ -1363,7 +1334,6 @@ export const libraryHandlers: HandlerMap = {
                           } as Partial<LibraryManga>)
                         : undefined
                 )
-                publishLive(["chapters", "library"], [request.mangaId])
             } catch {
                 // best-effort; update alarm will retry
             }
@@ -1682,10 +1652,7 @@ export const libraryHandlers: HandlerMap = {
                     undefined,
                     language ? [language] : undefined
                 )
-                if (chapters.length > 0) {
-                    await putChapters(chapters)
-                    publishLive(["chapters"], [request.mangaId])
-                }
+                if (chapters.length > 0) await putChapters(chapters)
                 const fresh = pickAdjacent(chapters.length > 0 ? chapters : cached)
                 return toResponse(fresh.next, fresh.prev)
             } catch {
@@ -1702,10 +1669,7 @@ export const libraryHandlers: HandlerMap = {
                 manga.sourceMangaId ?? "",
                 manga.mangaUrl ?? manga.sourceUrl
             )
-            if (chapters.length > 0) {
-                await putChapters(chapters)
-                publishLive(["chapters"], [request.mangaId])
-            }
+            if (chapters.length > 0) await putChapters(chapters)
             const { next, prev } = pickAdjacent(chapters)
             return toResponse(next, prev)
         } catch {
@@ -1714,10 +1678,7 @@ export const libraryHandlers: HandlerMap = {
     },
 
     "library:note": async request => {
-        await updateManga(request.mangaId, {
-            notes: request.note.trim() || undefined,
-            updatedAt: Date.now()
-        } as Partial<LibraryManga>)
+        await setMangaNote(request.mangaId, request.note.trim() || undefined)
         return null
     },
 

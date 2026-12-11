@@ -10,8 +10,8 @@
 import { recordTombstone } from "../account"
 import { resyncStoredArchProfiles, rowOrigin } from "../arch-sources"
 import { LAB_BUILD } from "../build-flavor"
-import { createBackup, db, type LibraryManga } from "../database"
-import { SAMPLE_ID_PREFIX, hasSampleCover, isStillSample } from "../sample-rows"
+import { createBackup, db, trackTitles, type LibraryManga } from "../database"
+import { SAMPLE_ID_PREFIX, hasSampleCover, isStillSample } from "../core/sample-rows"
 import { workKeyOf } from "../work-identity"
 
 export const SAMPLE_CLEANUP_FLAG = "sampleCleanupV1"
@@ -133,16 +133,24 @@ async function cleanSampleRows(): Promise<SampleCleanupResult> {
                     const link = await db.sourceLinks.get(manga.id)
                     sampleSources.add(manga.sourceId)
                     if (link) sampleSources.add(link.sourceId)
-                    await db.chapters.where("mangaId").equals(manga.id).delete()
-                    await db.sourceLinks.delete(manga.id)
-                    await db.covers.delete(manga.id)
-                    await db.manga.delete(manga.id)
+                    await trackTitles(
+                        [manga.id],
+                        async () => {
+                            await db.chapters.where("mangaId").equals(manga.id).delete()
+                            await db.sourceLinks.delete(manga.id)
+                            await db.covers.delete(manga.id)
+                            await db.manga.delete(manga.id)
+                        },
+                        ["chapters", "sourceLinks", "covers"]
+                    )
                     result.removed.push(manga.id)
                     removedAt.set(manga.id, manga.updatedAt)
                     continue
                 }
                 result.kept.push(manga.id)
-                if (hasSampleCover(manga)) await db.manga.update(manga.id, { coverUrl: undefined })
+                if (hasSampleCover(manga)) {
+                    await trackTitles([manga.id], () => db.manga.update(manga.id, { coverUrl: undefined }))
+                }
             }
             for (const sourceId of sampleSources) {
                 if (await sourceStillUsed(sourceId)) continue

@@ -127,7 +127,7 @@
     import { tick, untrack } from "svelte"
     import type { LibraryManga } from "../../../src/database"
     import type { AppSettings } from "../../../src/settings"
-    import { SITE_BASE } from "../../../src/account"
+    import { SITE_BASE } from "../../../src/core/config"
     import { LabSampleRow } from "../../../src/lab-ui"
     import { sendRuntimeMessage } from "../../../src/runtime"
     import { syncOrigins } from "../../../src/permissions"

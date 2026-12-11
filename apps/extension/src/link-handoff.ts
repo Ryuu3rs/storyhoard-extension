@@ -13,7 +13,8 @@
 // - the whole path is inert unless settings.linkHandoff is on, so declaring externally_connectable
 //   grants a web page nothing until the feature is turned on.
 
-import { SITE_BASE, apiRedeemHandoff } from "./account"
+import { apiRedeemHandoff } from "./account"
+import { SITE_BASE } from "./core/config"
 import { recordAnalyticsEvent } from "./database"
 import { linkAccountWithToken } from "./handlers/account"
 import { getProtected, removeProtected, setProtected } from "./protected-store"

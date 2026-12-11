@@ -83,13 +83,16 @@ export function buildPatch(current: SyncItem, shadow: SyncValues, now: number): 
     return patch as unknown as SyncItem
 }
 
-const isNewerStamp = (mine: number | null | undefined, theirs: number | null | undefined): boolean =>
+export const isNewerStamp = (mine: number | null | undefined, theirs: number | null | undefined): boolean =>
     typeof mine === "number" && mine > (theirs ?? 0)
 
-// Notes from two copies of a title, written apart. Text the first already holds is not repeated: an older
-// copy often carries what the other took from it before.
+// Notes from two copies of a title, written apart. Text one already holds is not repeated: a copy often carries
+// what the other took from it before.
 export function joinNotes(first: string, second: string): string {
-    return `\n\n${first}\n\n`.includes(`\n\n${second}\n\n`) ? first : `${first}\n\n${second}`
+    const holds = (note: string, part: string) => `\n\n${note}\n\n`.includes(`\n\n${part}\n\n`)
+    if (holds(first, second)) return first
+    if (holds(second, first)) return second
+    return `${first}\n\n${second}`
 }
 
 // Fields a reader sets by hand on a title.
@@ -261,6 +264,20 @@ function applyChapterLinkRule(
         if (theirTime > myTime) take(changes, kept, field, theirs)
         else if (myTime > theirTime) keep(changes, kept, field)
     }
+}
+
+// Which side's newest known chapter wins by the rule below: "remote", "local", or undefined when they agree.
+// Merges of two copies of a title use it too, so a merge and a pull never disagree.
+type LatestValues = { latestChapterNumber?: number | null | undefined; latestResetAt?: number | null | undefined }
+
+export function latestRuleSide(local: LatestValues, remote: LatestValues): "local" | "remote" | undefined {
+    const changes: Record<string, unknown> = {}
+    const kept: MergedField[] = []
+    const values = (side: LatestValues) =>
+        ({ latestChapterNumber: side.latestChapterNumber, latestResetAt: side.latestResetAt }) as SyncValues
+    applyLatestRule(values(local), values(remote), changes, kept)
+    if ("latestChapterNumber" in changes) return "remote"
+    return kept.includes("latestChapterNumber") ? "local" : undefined
 }
 
 // Same shape for the newest known chapter, with its own reset stamp for repairs and update checks.

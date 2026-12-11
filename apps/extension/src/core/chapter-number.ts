@@ -45,3 +45,24 @@ export function chapterNumberInPath(address: string): number | undefined {
     }
     return undefined
 }
+
+// After a source switch the old lastReadChapterId points at a now-deleted chapter
+// row from the previous mirror. Re-point it at the equivalent chapter in the new
+// mirror by the source-independent read NUMBER: the chapter with the greatest
+// finite sortKey at or below the read position. That's an exact match when the new
+// mirror has that chapter, and the furthest definitely-read chapter when its
+// numbering is coarser (e.g. read 101.5, mirror only has 101) - so it never
+// over-claims progress. Returns undefined when there's no read number or nothing
+// qualifies, leaving the caller to skip the remap rather than dangle the old id.
+export function matchReadChapterId(
+    chapters: ReadonlyArray<{ id: string; sortKey: number }>,
+    readNumber: number | null | undefined
+): string | undefined {
+    if (readNumber == null) return undefined
+    let best: { id: string; sortKey: number } | undefined
+    for (const chapter of chapters) {
+        if (!Number.isFinite(chapter.sortKey) || chapter.sortKey > readNumber) continue
+        if (!best || chapter.sortKey > best.sortKey) best = chapter
+    }
+    return best?.id
+}

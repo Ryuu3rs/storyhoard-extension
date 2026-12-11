@@ -3,6 +3,7 @@ import type { ChapterRecord, MangaRecord, SourceLinkRecord } from "@amr/contract
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { applyUpdateCheckResult, db } from "../database"
 import type { LibraryManga } from "../database"
+import { recordChanges } from "../test-support/change-recorder"
 
 // Regression "tripwire" for a reported data-loss symptom: updating 0.17->0.19 and
 // running an update check appeared to reset a MangaDex title's read progress.
@@ -19,7 +20,6 @@ const {
     resolveGenresForMock,
     resolveCoverForMock,
     resolveMetadataMock,
-    publishLiveMock,
     purgeStaleMangahubChapterRowsMock,
     notifyNewChaptersMock
 } = vi.hoisted(() => ({
@@ -28,7 +28,6 @@ const {
     resolveGenresForMock: vi.fn(),
     resolveCoverForMock: vi.fn(),
     resolveMetadataMock: vi.fn(),
-    publishLiveMock: vi.fn(),
     purgeStaleMangahubChapterRowsMock: vi.fn(),
     notifyNewChaptersMock: vi.fn()
 }))
@@ -59,9 +58,7 @@ vi.mock("../background/covers", async importOriginal => ({
     fetchCoverBlob: vi.fn(async () => undefined)
 }))
 
-vi.mock("../live", () => ({
-    publishLive: publishLiveMock
-}))
+const changes = recordChanges()
 
 vi.mock("../notifications", () => ({
     notifyNewChapters: notifyNewChaptersMock
@@ -114,7 +111,7 @@ beforeEach(async () => {
     resolveCoverForMock.mockReset()
     resolveMetadataMock.mockReset()
     resolveMetadataMock.mockResolvedValue(null)
-    publishLiveMock.mockReset()
+    changes.clear()
     purgeStaleMangahubChapterRowsMock.mockReset()
     notifyNewChaptersMock.mockReset()
     notifyNewChaptersMock.mockResolvedValue(undefined)

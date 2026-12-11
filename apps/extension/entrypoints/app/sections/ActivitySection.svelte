@@ -39,7 +39,7 @@
     import { proxiedCoverUrl } from "../../../src/cover-crossorigin"
     import { effectiveReadingStatus, hasUpdates, neverRead, unreadChapterCount } from "../../../src/reading-status"
     import { sendRuntimeMessage } from "../../../src/runtime"
-    import { isStillSample } from "../../../src/sample-rows"
+    import { isStillSample } from "../../../src/core/sample-rows"
     import { nav } from "../../../src/ui/stores/nav.svelte"
 
     let {

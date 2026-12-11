@@ -3,15 +3,11 @@ import type { ChapterRecord } from "@amr/contracts"
 import { SourceChallengeError } from "@amr/source-sdk"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { db, type LibraryManga } from "../database"
+import { recordChanges } from "../test-support/change-recorder"
 
 const fetchChapterHtmlViaTabMock = vi.fn()
 vi.mock("./tab-fetch", () => ({
     fetchChapterHtmlViaTab: (...args: unknown[]) => fetchChapterHtmlViaTabMock(...args)
-}))
-
-const publishLiveMock = vi.fn()
-vi.mock("../live", () => ({
-    publishLive: (...args: unknown[]) => publishLiveMock(...args)
 }))
 
 const settingsLanguage = vi.hoisted(() => ({ value: "en" as string | undefined }))
@@ -68,9 +64,11 @@ function link(titleNo: string, epNo: number): string {
     return `href="/en/fantasy/slug/ep-${epNo}/viewer?title_no=${titleNo}&episode_no=${epNo}"`
 }
 
+const changes = recordChanges()
+
 beforeEach(async () => {
     await Promise.all([db.manga.clear(), db.chapters.clear()])
-    publishLiveMock.mockReset()
+    changes.clear()
     listChaptersBySourceMock.mockReset()
     listChaptersFromSourceHtmlMock.mockReset()
     fetchChapterHtmlViaTabMock.mockReset()
@@ -98,10 +96,10 @@ describe("mineAndCacheEpisodesFromHtml", () => {
         expect(chapters).toHaveLength(3)
         expect(chapters.every(c => c.id.startsWith(`${SOURCE_ID}:chapter:${SOURCE_MANGA_ID}:`))).toBe(true)
         expect(chapters.map(c => c.sortKey).sort((a, b) => a - b)).toEqual([1, 2, 3])
-        expect(publishLiveMock).toHaveBeenCalledWith(["chapters"], [MANGA_ID])
+        expect(changes.of("chapters")?.titleIds).toEqual([MANGA_ID])
     })
 
-    it("does not publish a live event when a re-mine changes nothing (reader loop guard)", async () => {
+    it("reports no change when a re-mine changes nothing (reader loop guard)", async () => {
         await db.manga.put(manga)
         const html = `
             <div>
@@ -112,15 +110,15 @@ describe("mineAndCacheEpisodesFromHtml", () => {
         `
 
         await mineAndCacheEpisodesFromHtml(MANGA_ID, SOURCE_ID, SOURCE_MANGA_ID, HOSTNAME, html)
-        expect(publishLiveMock).toHaveBeenCalledTimes(1)
+        expect(changes.of("chapters")).toBeDefined()
 
-        // Second identical mine is a pure no-op upsert. A live event here would make the
-        // reader's loadSiblings subscriber re-crawl and re-publish forever - the endless
+        // Second identical mine is a pure no-op upsert. A change report here would make the
+        // reader's loadSiblings subscriber re-crawl and report again forever - the endless
         // background-tab reopen the Webtoons reader hit on Next.
-        publishLiveMock.mockClear()
+        changes.clear()
         const storedAgain = await mineAndCacheEpisodesFromHtml(MANGA_ID, SOURCE_ID, SOURCE_MANGA_ID, HOSTNAME, html)
         expect(storedAgain).toHaveLength(3)
-        expect(publishLiveMock).not.toHaveBeenCalled()
+        expect(changes.events()).toEqual([])
     })
 
     it("self-heals by deleting stale chapter rows embedding a different sourceMangaId", async () => {
@@ -166,7 +164,7 @@ describe("mineAndCacheEpisodesFromHtml", () => {
         expect(stored).toEqual([])
         const chapters = await db.chapters.where("mangaId").equals(MANGA_ID).toArray()
         expect(chapters).toHaveLength(0)
-        expect(publishLiveMock).not.toHaveBeenCalled()
+        expect(changes.events()).toEqual([])
     })
 
     it("advances manga.latestChapterNumber/latestChapterId when a mined episode outranks the stored one", async () => {
@@ -287,7 +285,7 @@ describe("listChaptersWithTabFallback pagination (Webtoons-style JS-rendered lis
 })
 
 describe("listChaptersWithTabFallback standard (SW-fetch) path", () => {
-    it("publishes chapters for the manga after a successful bulkPut", async () => {
+    it("reports the title's chapters after a successful bulkPut", async () => {
         await db.manga.put(manga)
         const chapters: ChapterRecord[] = [1, 2, 3].map(n => ({
             id: `${SOURCE_ID}:chapter:${SOURCE_MANGA_ID}:${n}`,
@@ -302,17 +300,17 @@ describe("listChaptersWithTabFallback standard (SW-fetch) path", () => {
         const source = fakeSource(() => null)
         await listChaptersWithTabFallback(source, SOURCE_MANGA_ID, MANGA_URL, MANGA_ID)
 
-        expect(publishLiveMock).toHaveBeenCalledWith(["chapters"], [MANGA_ID])
+        expect(changes.of("chapters")?.titleIds).toEqual([MANGA_ID])
     })
 
-    it("does not publish when the source returns no chapters", async () => {
+    it("reports nothing when the source returns no chapters", async () => {
         await db.manga.put(manga)
         listChaptersBySourceMock.mockResolvedValue([])
 
         const source = fakeSource(() => null)
         await listChaptersWithTabFallback(source, SOURCE_MANGA_ID, MANGA_URL, MANGA_ID)
 
-        expect(publishLiveMock).not.toHaveBeenCalled()
+        expect(changes.events()).toEqual([])
     })
 
     it("tab-renders the manga page and re-parses when the SW list is empty and chapterListViaMangaPageTab is set (Comix)", async () => {
@@ -723,7 +721,7 @@ describe("ensureChapterListRefreshed", () => {
         expect(fetchChapterHtmlViaTabMock).toHaveBeenCalledTimes(1)
 
         // A second call moments later - as the reader's ["chapters"] subscriber would
-        // drive on every live event - must NOT reopen the tab crawl.
+        // drive on every chapter change - must NOT reopen the tab crawl.
         await ensureChapterListRefreshed(source, SOURCE_MANGA_ID, MANGA_URL, MANGA_ID)
         expect(fetchChapterHtmlViaTabMock).toHaveBeenCalledTimes(1)
 

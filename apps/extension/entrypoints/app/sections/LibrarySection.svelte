@@ -1,6 +1,6 @@
 <script module lang="ts">
     import type { LibraryManga } from "../../../src/database"
-    import { isStillSample as isSeedData } from "../../../src/sample-rows"
+    import { isStillSample as isSeedData } from "../../../src/core/sample-rows"
     import {
         neverRead,
         hasNewerChapters,

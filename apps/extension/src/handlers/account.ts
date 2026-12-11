@@ -20,8 +20,8 @@ import {
     type SyncShadow
 } from "../database"
 import { libraryMangaSchema } from "../schema"
+import { isPublicCoverUrl } from "../core/cover-url"
 import { isChapterLink } from "../chapter-link"
-import { isPublicCoverUrl } from "../background/covers"
 import {
     AccountAuthError,
     AccountSuspendedError,
@@ -58,7 +58,6 @@ import { isDetectedSourceId } from "../detected-site"
 import { diag } from "../diag-log"
 import { fromExtensionPage, type HandlerMap } from "../background/handler-types"
 import { communityAllowed, getCommunityProfile } from "../community"
-import { publishLive } from "../live"
 import { followedSourceForDetected, identifyUnder } from "../sources"
 import { syncDataAllowed } from "../sync-data-permission"
 import { buildPatch, MERGED_FIELDS, mergePulled, same, type SyncValues } from "../sync-merge"
@@ -381,7 +380,7 @@ export async function applyRemoteItem(raw: SyncItem): Promise<boolean> {
     // Removed and added again here before a sync: the account's copy is of the old title, which the re-add
     // replaces, so it must not be merged into the new one.
     const parkedRemoval = (await getTombstones())[item.clientId]
-    if (parkedRemoval !== undefined && present.addedAt > parkedRemoval) return false
+    if (parkedRemoval !== undefined && placedHereAt(present) > parkedRemoval) return false
     const shadow = await db.syncShadow.get(item.clientId)
     // Saved as the new shadow once merged; its address fields are set below.
     const saved = { ...values } as SyncShadow
@@ -504,13 +503,20 @@ export function resetSyncBaseline(): Promise<void> {
     })
 }
 
+// When the title was last put under its id here: added, or moved or merged onto it by the user. A merge keeps the
+// earlier add time of its copies, so only its placement says the title is there again since a removal.
+function placedHereAt(manga: LibraryManga): number {
+    return Math.max(manga.addedAt, manga.placedAt ?? 0)
+}
+
 // A title removed and added again starts over everywhere: a device that never saw the removal still holds
-// the old progress and status, so the re-add carries a reset at the moment it was added. Reading done after
-// that, here or on another device, still counts.
+// the old progress and status, so the re-add carries a reset at the moment it was placed here again. Reading
+// done after that, here or on another device, still counts.
 async function stampFreshStart(manga: LibraryManga): Promise<LibraryManga> {
+    const placed = placedHereAt(manga)
     const stamps = {
-        progressResetAt: Math.max(manga.progressResetAt ?? 0, manga.addedAt),
-        readingStatusUpdatedAt: Math.max(manga.readingStatusUpdatedAt ?? 0, manga.addedAt)
+        progressResetAt: Math.max(manga.progressResetAt ?? 0, placed),
+        readingStatusUpdatedAt: Math.max(manga.readingStatusUpdatedAt ?? 0, placed)
     }
     await patchSyncedManga(manga.id, stamps)
     return { ...manga, ...stamps }
@@ -603,7 +609,6 @@ async function syncOnce(run: AccountRun, token: string): Promise<AccountProfile>
         // its own, also while sync waits for Firefox's permission.
         await refreshAccountStatus(run, token)
         if (!(await syncDataAllowed())) return await commit(() => updateAccountProfile({ syncProblem: "permission" }))
-        let libraryChanged = false
         if (await healFutureUpdatedAt(Date.now())) diag.warn("account-sync", "reset future timestamps on local rows")
 
         // A device on the old rules, or one whose library was restored, has no usable copy of what the
@@ -629,7 +634,7 @@ async function syncOnce(run: AccountRun, token: string): Promise<AccountProfile>
                 const page = await apiPull(token, cursor, signal)
                 const items: unknown[] = Array.isArray(page?.items) ? page.items : []
                 for (const item of items) {
-                    libraryChanged = (await commit(() => applyRemoteItem(item as SyncItem))) || libraryChanged
+                    await commit(() => applyRemoteItem(item as SyncItem))
                 }
                 const next = typeof page?.nextCursor === "string" && page.nextCursor ? page.nextCursor : undefined
                 const advanced = next !== undefined && next !== cursor
@@ -647,7 +652,7 @@ async function syncOnce(run: AccountRun, token: string): Promise<AccountProfile>
             throw error
         }
         pendingPromotions = undefined
-        libraryChanged = (await commit(() => promoteQueued(queued))) || libraryChanged
+        await commit(() => promoteQueued(queued))
         // The pulled rows are already merged and their shadows saved, so a push failing below doesn't send
         // this run back over them.
         const pulledTo = cursor
@@ -687,8 +692,7 @@ async function syncOnce(run: AccountRun, token: string): Promise<AccountProfile>
                 for (const held of result.adjusted ?? []) {
                     if (!sent.has(held.clientId) || held.server?.clientId !== held.clientId) continue
                     const row = sent.get(held.clientId)!
-                    libraryChanged =
-                        (await applyServerFields(held.server, held.fields, sentFrom(row))) || libraryChanged
+                    await applyServerFields(held.server, held.fields, sentFrom(row))
                 }
                 for (const r of result.rejected) {
                     const row = sent.get(r.clientId)
@@ -698,7 +702,7 @@ async function syncOnce(run: AccountRun, token: string): Promise<AccountProfile>
                         if (!local) continue
                         // Only a title placed here after the removal is a real re-add: added, or moved onto this
                         // id by the user. A row that a background write merely touched goes with the removal.
-                        if (Math.max(local.addedAt, local.placedAt ?? 0) > r.server.clientUpdatedAt) {
+                        if (placedHereAt(local) > r.server.clientUpdatedAt) {
                             refused.add(r.clientId)
                             reAdds.push({ ...toSyncItem(await stampFreshStart(local)), deleted: false })
                         } else {
@@ -707,14 +711,13 @@ async function syncOnce(run: AccountRun, token: string): Promise<AccountProfile>
                             // The delete wins here on addedAt, so an older edit still goes; only an edit made
                             // after this decision, during the backup, keeps the title.
                             const decidedAt = Math.max(r.server.clientUpdatedAt ?? Date.now(), local.updatedAt)
-                            const removed = await removeSyncedMangaUnlessNewer(r.clientId, decidedAt)
-                            libraryChanged = removed || libraryChanged
+                            await removeSyncedMangaUnlessNewer(r.clientId, decidedAt)
                         }
                     } else if (r.reason === "held") {
                         const fields = MERGED_FIELDS.filter(field => field in row)
-                        libraryChanged = (await applyServerFields(r.server, fields, sentFrom(row))) || libraryChanged
+                        await applyServerFields(r.server, fields, sentFrom(row))
                     } else {
-                        libraryChanged = (await applyRemoteItem(r.server)) || libraryChanged
+                        await applyRemoteItem(r.server)
                     }
                 }
             })
@@ -729,7 +732,7 @@ async function syncOnce(run: AccountRun, token: string): Promise<AccountProfile>
         // old one, so the removal goes first and the title then goes as an explicit re-add, which starts fresh
         // instead of taking back the old progress.
         const parked = await getTombstones()
-        const reAddedHere = library.filter(m => parked[m.id] !== undefined && m.addedAt > parked[m.id]!)
+        const reAddedHere = library.filter(m => parked[m.id] !== undefined && placedHereAt(m) > parked[m.id]!)
         const freshReAdds = new Set<string>()
         await pushBatches(
             reAddedHere.map(m => ({
@@ -817,7 +820,7 @@ async function syncOnce(run: AccountRun, token: string): Promise<AccountProfile>
             for (const r of result.rejected) {
                 await settle(r.clientId)
                 if (r.server?.clientId === r.clientId) {
-                    libraryChanged = (await applyRemoteItem(r.server)) || libraryChanged
+                    await applyRemoteItem(r.server)
                 }
             }
             if (Object.keys(settled).length > 0) await clearTombstones(settled)
@@ -837,7 +840,6 @@ async function syncOnce(run: AccountRun, token: string): Promise<AccountProfile>
                 ...(linked?.ok ? { communityLinkedId: community.userId } : {})
             })
         )
-        if (libraryChanged) publishLive(["library", "chapters"])
         return profile
     } catch (error) {
         // Only this run's own link can be revoked or failed by it; a link, re-link or unlink since then is

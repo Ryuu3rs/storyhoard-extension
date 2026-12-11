@@ -50,7 +50,8 @@ import {
 } from "../src/background/alarms"
 import { refreshOfficialSites } from "../src/official-sources"
 import { flushUsageAnalytics } from "../src/background/analytics-flush"
-import { dropStaleAnalyticsInstallId, restartUsageWindow, restartUsageWindowOnUpdate } from "../src/analytics-usage"
+import { dropStaleAnalyticsInstallId, restartUsageWindowOnUpdate } from "../src/analytics-usage"
+import { restartUsageWindow } from "../src/core/usage-window"
 import { initUserSources } from "../src/arch-sources"
 import { loadSiteSessions } from "../src/site-session"
 import {
@@ -68,14 +69,14 @@ import { runAniListSync, abortAniListSync } from "../src/handlers/anilist"
 import { autoPush, runAutoBackup } from "../src/handlers/data-sync-settings"
 import { getSettings } from "../src/settings"
 import { handlers } from "../src/background/dispatch"
-import { MUTATION_SCOPES } from "../src/background/mutation-scopes"
-import { publishLive } from "../src/live"
+import { changeBus, forwardChangesToPages } from "../src/core/events"
 import { assertSenderMayRequest, fromExtensionOrigin } from "../src/background/sender-gate"
 import { closeLeftoverInternalTabs } from "../src/background/tab-fetch"
 import { lockStorageToExtension } from "../src/background/storage-access"
 import { protectedStoreReady } from "../src/protected-store"
 
 export default defineBackground(() => {
+    forwardChangesToPages(changeBus)
     void lockStorageToExtension()
     void protectedStoreReady().catch(error => console.error("[AMR] Could not open the protected store", error))
     // The in-memory registry is rebuilt on every worker start (including an idle wake), so profile
@@ -344,13 +345,6 @@ export default defineBackground(() => {
                 const handler = handlers[request.type]
                 const ctx: HandlerContext = { sender }
                 const data = await (handler as (r: RuntimeRequest, c: HandlerContext) => Promise<unknown>)(request, ctx)
-                const scopes = MUTATION_SCOPES[request.type]
-                if (scopes) {
-                    publishLive(
-                        scopes,
-                        "mangaId" in request && typeof request.mangaId === "string" ? [request.mangaId] : undefined
-                    )
-                }
                 return success(data)
             } catch (error) {
                 return failure(error)

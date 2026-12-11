@@ -16,8 +16,7 @@ import {
     type SourceAdapter,
     type SourcePageMatch
 } from "@amr/source-sdk"
-import { MAX_GAP, db, dropRenumberedRows, foldVisitRows, isVisitRow } from "./database"
-import { publishLive } from "./live"
+import { MAX_GAP, db, dropRenumberedRows, foldVisitRows, isVisitRow, trackTitles } from "./database"
 import { notifyNewChapters } from "./notifications"
 import { sanitizePageText } from "./page-text"
 
@@ -172,46 +171,52 @@ export async function recordObservedChapters(input: {
     if (input.chapters.length === 0) return { recorded: 0, advanced: false }
     let result = { recorded: 0, advanced: false }
     let announce: string | undefined
-    await db.transaction("rw", [db.chapters, db.manga, db.progress, db.historyEvents], async () => {
-        const manga = await db.manga.get(input.mangaId)
-        // The title may have been removed while the page was being read; never orphan chapter rows.
-        if (!manga) return
-        await dropRenumberedRows(
-            manga,
-            await db.chapters.where("mangaId").equals(input.mangaId).toArray(),
-            input.chapters
-        )
-        const stored = await db.chapters.where("mangaId").equals(input.mangaId).toArray()
-        const existing = new Set(stored.map(chapter => chapter.id))
-        // One address is one chapter across reports too: a page that relabels the same link cannot add a
-        // second row for it.
-        const listedAt = new Map(stored.filter(c => !isVisitRow(c.id)).map(chapter => [chapter.url, chapter.id]))
-        const known = stored.map(chapter => chapter.sortKey).filter(n => Number.isFinite(n))
-        if (manga.latestChapterNumber !== undefined && Number.isFinite(manga.latestChapterNumber)) {
-            known.push(manga.latestChapterNumber)
-        }
-        const chapters = plausibleChapters(
-            input.chapters.filter(chapter => (listedAt.get(chapter.url) ?? chapter.id) === chapter.id),
-            known
-        )
-        if (chapters.length === 0) return
-        await db.chapters.bulkPut(chapters)
-        await foldVisitRows(manga, stored, chapters)
-        const latest = latestNumberedChapter(chapters)
-        const advanced = latest !== undefined && latest.sortKey > (manga.latestChapterNumber ?? -1)
-        if (advanced) {
-            await db.manga.update(input.mangaId, {
-                latestChapterId: latest.id,
-                latestChapterNumber: latest.sortKey,
-                latestChapterAt: Date.now(),
-                sourceUrl: latest.url,
-                updatedAt: Date.now()
-            })
-            if (manga.latestChapterNumber !== undefined) announce = manga.title
-        }
-        result = { recorded: chapters.filter(chapter => !existing.has(chapter.id)).length, advanced }
-    })
-    if (result.recorded > 0 || result.advanced) publishLive(["chapters", "library"], [input.mangaId])
+    await trackTitles(
+        [input.mangaId],
+        () =>
+            db.transaction("rw", [db.chapters, db.manga, db.progress, db.historyEvents], async () => {
+                const manga = await db.manga.get(input.mangaId)
+                // The title may have been removed while the page was being read; never orphan chapter rows.
+                if (!manga) return
+                await dropRenumberedRows(
+                    manga,
+                    await db.chapters.where("mangaId").equals(input.mangaId).toArray(),
+                    input.chapters
+                )
+                const stored = await db.chapters.where("mangaId").equals(input.mangaId).toArray()
+                const existing = new Set(stored.map(chapter => chapter.id))
+                // One address is one chapter across reports too: a page that relabels the same link cannot add a
+                // second row for it.
+                const listedAt = new Map(
+                    stored.filter(c => !isVisitRow(c.id)).map(chapter => [chapter.url, chapter.id])
+                )
+                const known = stored.map(chapter => chapter.sortKey).filter(n => Number.isFinite(n))
+                if (manga.latestChapterNumber !== undefined && Number.isFinite(manga.latestChapterNumber)) {
+                    known.push(manga.latestChapterNumber)
+                }
+                const chapters = plausibleChapters(
+                    input.chapters.filter(chapter => (listedAt.get(chapter.url) ?? chapter.id) === chapter.id),
+                    known
+                )
+                if (chapters.length === 0) return
+                await db.chapters.bulkPut(chapters)
+                await foldVisitRows(manga, stored, chapters)
+                const latest = latestNumberedChapter(chapters)
+                const advanced = latest !== undefined && latest.sortKey > (manga.latestChapterNumber ?? -1)
+                if (advanced) {
+                    await db.manga.update(input.mangaId, {
+                        latestChapterId: latest.id,
+                        latestChapterNumber: latest.sortKey,
+                        latestChapterAt: Date.now(),
+                        sourceUrl: latest.url,
+                        updatedAt: Date.now()
+                    })
+                    if (manga.latestChapterNumber !== undefined) announce = manga.title
+                }
+                result = { recorded: chapters.filter(chapter => !existing.has(chapter.id)).length, advanced }
+            }),
+        ["chapters"]
+    )
     if (announce !== undefined) void notifyNewChapters([announce])
     return result
 }

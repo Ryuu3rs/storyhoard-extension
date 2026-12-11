@@ -1,9 +1,7 @@
+import { subscribeChangesWhenVisible } from "../../core/events/pages"
 import type { LibraryManga } from "../../database"
-import { subscribeLiveWhenVisible, type LiveScope } from "../../live"
+import { LIBRARY_TABLES, PAGE_DEBOUNCE_MS, wakesLibrary } from "../../page-refresh"
 import { sendRuntimeMessage } from "../../runtime"
-
-// Change events that can touch a library row.
-export const LIBRARY_SCOPES: LiveScope[] = ["library", "chapters", "progress", "all"]
 
 class LibraryStore {
     // Rows are replaced whole, never edited in place, so a raw array is enough and much cheaper to track.
@@ -38,11 +36,17 @@ class LibraryStore {
         if (this.isCurrent(ticket)) this.set(next)
     }
 
-    // Change events from any page, only while this tab is visible, plus once on every return to it.
-    // Every event is a full reload for now. Patching just the rows an event names by id (and keeping the full
-    // reload for bulk and "all" events) belongs here when that lands.
+    // Change events for anything the library shows, only while this tab is visible, plus once on every return
+    // to it. Every event is a full reload for now. Patching just the rows an event names by id (and keeping the
+    // full reload for bulk events) belongs here when that lands.
     listen(reload: () => void): () => void {
-        return subscribeLiveWhenVisible(LIBRARY_SCOPES, reload, { everyShow: true })
+        return subscribeChangesWhenVisible(
+            LIBRARY_TABLES,
+            batch => {
+                if (!batch || wakesLibrary(batch)) reload()
+            },
+            { debounceMs: PAGE_DEBOUNCE_MS, everyShow: true }
+        )
     }
 }
 

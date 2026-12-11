@@ -19,8 +19,8 @@ const { db, recordAnalyticsEvent } = await import("./database")
 const community = await import("./community")
 const { updateSettings } = await import("./settings")
 const { flushUsageAnalytics } = await import("./background/analytics-flush")
-const { chooseUsageData, markUsageNoticeShown, finishUsageNotice, restartUsageWindow } =
-    await import("./analytics-usage")
+const { chooseUsageData, markUsageNoticeShown, finishUsageNotice } = await import("./analytics-usage")
+const { restartUsageWindow } = await import("./core/usage-window")
 
 const sentEvents = () =>
     fetchMock.mock.calls.flatMap(([, init]) => (JSON.parse(String(init?.body)) as { events: unknown[] }).events)

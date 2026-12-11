@@ -1,18 +1,16 @@
 import { getAccountProfile } from "../account"
 import {
-    advanceUsageWatermark,
     analyticsConfigured,
     apiSendUsage,
     buildUsageBatch,
     getUsageNoticeState,
-    getUsageWatermarks,
-    setUsageWatermark,
     firefoxDataGranted,
     usageAnalyticsEnabled,
     usageRequests,
     usageWatermarkFor,
     type UsagePlatform
 } from "../analytics-usage"
+import { advanceUsageWatermark, getUsageWatermarks, setUsageWatermark } from "../core/usage-window"
 import { db } from "../database"
 import { getSettings } from "../settings"
 

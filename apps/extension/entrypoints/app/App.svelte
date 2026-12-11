@@ -1,7 +1,7 @@
 <script lang="ts">
     import type { LibraryManga } from "../../src/database"
     import { AMR_KOFI_URL } from "../../src/support"
-    import { isStillSample } from "../../src/sample-rows"
+    import { isStillSample } from "../../src/core/sample-rows"
     import { selfUpdateAllowed } from "../../src/self-update"
     import { firefoxUpdateWaiting } from "../../src/firefox-store-update"
     import { neverRead } from "../../src/reading-status"
@@ -615,15 +615,15 @@
         return isStillSample(manga)
     }
 
-    let unsubscribeLive: (() => void) | undefined
+    let unsubscribeLibraryChanges: (() => void) | undefined
 
     onMount(async () => {
         void sources.loadAdded()
         void sources.loadLabels()
-        // A hidden tab skips live refreshes. When a dashboard tab that's already open regains focus (e.g. the
-        // reader's "back to dashboard" refocuses it rather than opening a fresh one), it picks up the reading
-        // session's changes with one cheap indexed re-query, without re-triggering the cover backfill cascade.
-        unsubscribeLive = libraryStore.listen(() => void refresh())
+        // A hidden tab keeps the changes it hears and refreshes once when shown. A dashboard tab that is already
+        // open and regains focus (e.g. the reader's "back to dashboard" refocuses it rather than opening a fresh
+        // one) also re-reads once, with a cheap indexed query and without re-triggering the cover backfill.
+        unsubscribeLibraryChanges = libraryStore.listen(() => void refresh())
         // Probe the companion site once. A no-cors HEAD resolves (opaquely) when the site
         // answers and rejects when it's unreachable, gating the Community links either way.
         void fetch(WEEB_SITE_URL, { method: "HEAD", mode: "no-cors", credentials: "omit" })
@@ -725,7 +725,7 @@
     })
 
     onDestroy(() => {
-        unsubscribeLive?.()
+        unsubscribeLibraryChanges?.()
         componentAlive = false
         if (updateLogCopyTimer) clearTimeout(updateLogCopyTimer)
         libraryPage.disarmBulkRemove()
@@ -878,8 +878,8 @@
     // (a full library-list + every cached cover re-read from IndexedDB) would flood
     // the dashboard with ~1 full reload per link, competing with the sweep's own
     // network traffic. Trailing-debounce collapses a burst of onLinked() calls into
-    // one load() 1s after the last one. The live-update-bus refresh() subscription
-    // (subscribeLive, see onMount) already covers incremental freshness in the
+    // one load() 1s after the last one. The change-event refresh() subscription
+    // (libraryStore.listen, see onMount) already covers incremental freshness in the
     // meantime, so this doesn't lose reactivity between the last link and the
     // debounced load().
     let scheduledLoadTimer: ReturnType<typeof setTimeout> | undefined

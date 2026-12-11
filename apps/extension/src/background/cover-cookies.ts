@@ -6,7 +6,7 @@
 // requests: an image a website loads is never changed. Session rules are cleared when the browser closes, so
 // this runs on every worker start.
 
-import { SITE_BASE } from "../account"
+import { SITE_BASE } from "../core/config"
 import { CATALOG_COVER_HOSTS, CATALOG_COVER_PATH } from "../cover-crossorigin"
 import { extensionInitiatorHost } from "./client-identity"
 

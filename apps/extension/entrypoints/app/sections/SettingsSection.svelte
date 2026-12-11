@@ -67,7 +67,7 @@
 </script>
 
 <script lang="ts">
-    import { SITE_BASE } from "../../../src/account"
+    import { SITE_BASE } from "../../../src/core/config"
     import { analyticsConfigured } from "../../../src/analytics-usage"
     import { communityConfigured } from "../../../src/community"
     import { openExternal } from "../../../src/open-external"

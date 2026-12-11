@@ -7,7 +7,6 @@ const fetchChapterHtmlViaTabMock = vi.fn()
 vi.mock("./tab-fetch", () => ({
     fetchChapterHtmlViaTab: (...args: unknown[]) => fetchChapterHtmlViaTabMock(...args)
 }))
-vi.mock("../live", () => ({ publishLive: vi.fn() }))
 
 const listChaptersFromSourceHtmlMock = vi.fn()
 const tabOriginsMock = vi.fn<(sourceId: string) => string[] | undefined>(() => undefined)

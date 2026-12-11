@@ -3,7 +3,7 @@
     import type { LibraryManga } from "../../../src/database"
     import { effectiveReadingStatus } from "../../../src/reading-status"
     import { sendRuntimeMessage } from "../../../src/runtime"
-    import { isStillSample as isSeedData } from "../../../src/sample-rows"
+    import { isStillSample as isSeedData } from "../../../src/core/sample-rows"
     import { proxiedCoverUrl } from "../../../src/cover-crossorigin"
     import { isOfficialUrl } from "../../../src/official-sources"
     import { openExternal } from "../../../src/open-external"

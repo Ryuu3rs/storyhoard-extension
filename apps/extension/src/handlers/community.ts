@@ -20,7 +20,7 @@ import {
     type CommunityEvent,
     type CommunityProfile
 } from "../community"
-import { restartUsageWindow } from "../analytics-usage"
+import { restartUsageWindow } from "../core/usage-window"
 import { configureCommunityAlarm, communityAlarmName } from "../background/alarms"
 import type { HandlerMap } from "../background/handler-types"
 import { userSourcesReady } from "../background/user-sources-ready"

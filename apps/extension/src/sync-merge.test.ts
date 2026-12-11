@@ -60,6 +60,15 @@ describe("joinNotes", () => {
     it("does not repeat a note already held, but keeps one that only appears inside a longer note", () => {
         expect(joinNotes("a\n\nb", "b")).toBe("a\n\nb")
         expect(joinNotes("good book", "ok")).toBe("good book\n\nok")
+        expect(joinNotes("Good art", "Good art\n\nSlow middle arc")).toBe("Good art\n\nSlow middle arc")
+    })
+
+    it("is stable when joined again, in both directions", () => {
+        const joined = joinNotes("A", "B")
+        expect(joinNotes(joined, "B")).toBe(joined)
+        expect(joinNotes("A", joined)).toBe(joined)
+        expect(joinNotes(joined, "A")).toBe(joined)
+        expect(joinNotes("B", joined)).toBe(joined)
     })
 })
 

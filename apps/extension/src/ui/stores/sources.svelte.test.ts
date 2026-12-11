@@ -3,7 +3,7 @@ import { join } from "node:path"
 import { fileURLToPath } from "node:url"
 import { flushSync } from "svelte"
 import { beforeEach, describe, expect, it, vi } from "vitest"
-import { UNLISTED_SOURCE_LABEL, type SourceLabelInfo } from "../../source-labels"
+import { UNLISTED_SOURCE_LABEL, type SourceLabelInfo } from "../../core/source-labels"
 
 const sendRuntimeMessage = vi.hoisted(() => vi.fn())
 vi.mock("../../runtime", () => ({ sendRuntimeMessage }))

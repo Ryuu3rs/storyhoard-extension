@@ -94,12 +94,12 @@
     import { onMount, untrack, type ComponentProps } from "svelte"
     import type { LibraryManga } from "../../../src/database"
     import type { AppSettings } from "../../../src/settings"
-    import { MAX_SOURCE_NAME_LENGTH, type SourceLabelInfo } from "../../../src/source-labels"
+    import { MAX_SOURCE_NAME_LENGTH, type SourceLabelInfo } from "../../../src/core/source-labels"
     import type { ProfileHealth } from "../../../src/profile-health"
     import type { FixTitle } from "../../../src/fix-it-groups"
-    import { subscribeLiveWhenVisible } from "../../../src/live"
+    import { subscribeChangesWhenVisible } from "../../../src/core/events/pages"
     import { openExternal } from "../../../src/open-external"
-    import { isStillSample as isSeedData } from "../../../src/sample-rows"
+    import { isStillSample as isSeedData } from "../../../src/core/sample-rows"
     import { nav } from "../../../src/ui/stores/nav.svelte"
     import { settingsStore } from "../../../src/ui/stores/settings.svelte"
     import { sources, type AddedSource } from "../../../src/ui/stores/sources.svelte"
@@ -169,7 +169,7 @@
     })
     onMount(() => {
         void loadSiteSessions()
-        return subscribeLiveWhenVisible(["siteSessions"], () => void loadSiteSessions())
+        return subscribeChangesWhenVisible(["siteSessions"], () => void loadSiteSessions())
     })
     $effect(() => {
         if (!pingedOnce && (sources.list.length > 0 || sources.ordered.length > 0)) untrack(() => void pingSources())

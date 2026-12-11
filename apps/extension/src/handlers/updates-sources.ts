@@ -23,7 +23,8 @@ import {
     resolveGenresFor,
     searchManga
 } from "../sources"
-import { fetchCoverBlob, isPublicCoverUrl } from "../background/covers"
+import { fetchCoverBlob } from "../background/covers"
+import { isPublicCoverUrl } from "../core/cover-url"
 import { proxiedCoverUrl } from "../cover-crossorigin"
 import { resolveMetadata } from "../metadata"
 import { diag } from "../diag-log"
@@ -65,9 +66,8 @@ import {
 } from "../background/chapter-cache"
 import { delay, type HandlerMap } from "../background/handler-types"
 import { userSourcesReady } from "../background/user-sources-ready"
-import { UNLISTED_SOURCE_LABEL } from "../source-labels"
+import { UNLISTED_SOURCE_LABEL } from "../core/source-labels"
 import { listSourceLabels, listSourcePingTargets, onSourceDomain } from "../source-prefs"
-import { publishLive } from "../live"
 import { notifyNewChapters } from "../notifications"
 import { selfUpdateAllowed } from "../self-update"
 
@@ -75,8 +75,6 @@ import { selfUpdateAllowed } from "../self-update"
 const ERROR_ROWS_CAP = 200
 // Titles to relink kept in the stored status. A whole retired site behind a library must not make it unbounded.
 const RELINK_TITLES_CAP = 200
-// Titles that gained a chapter reach open pages in batches, at most this often, plus once when the run ends.
-const ADVANCED_PUBLISH_EVERY_MS = 15_000
 
 let updateCheckRunning = false
 let updateCheckAborted = false
@@ -344,15 +342,6 @@ async function runUpdateCheck(sourceIds: string[] | undefined, scheduled: boolea
     const scheduledLinks = new Map<string, SourceLinkRecord>()
     const localIds = new Set<string>()
     const siteIsOff = siteOffCheck()
-    const advancedIds = new Set<string>()
-    let advancedPublishedAt = -Infinity
-    const publishAdvanced = (force: boolean) => {
-        if (advancedIds.size === 0) return
-        if (!force && Date.now() - advancedPublishedAt < ADVANCED_PUBLISH_EVERY_MS) return
-        publishLive(["chapters", "library"], [...advancedIds])
-        advancedIds.clear()
-        advancedPublishedAt = Date.now()
-    }
     // What this run actually looked at, so a scheduled run only replaces those titles' part of the status.
     const checkedIds = new Set<string>()
     const reachedSources = new Set<string>()
@@ -377,10 +366,6 @@ async function runUpdateCheck(sourceIds: string[] | undefined, scheduled: boolea
             )
             if (poisoned.length > 0) {
                 for (const item of poisoned) await clampIdSizedChapterNumbers(item.id).catch(() => false)
-                publishLive(
-                    ["chapters", "library"],
-                    poisoned.map(item => item.id)
-                )
                 all = await db.manga.toArray()
             }
             const scope = sourceIds ? new Set(sourceIds) : undefined
@@ -740,7 +725,7 @@ async function runUpdateCheck(sourceIds: string[] | undefined, scheduled: boolea
                     // replaced by the source's real latest row, and a merge-inflated
                     // latestChapterNumber drops back to the source's true count - see
                     // mergeMangaRecords's cross-source policy). But only COUNT it as an
-                    // update and publish a live event when the chapter number actually
+                    // update when the chapter number actually
                     // advanced: an id change with a same-or-lower number is a re-slug or
                     // a post-merge correction, not a new chapter, and reporting it
                     // inflated the "N updated" status and pushed phantom entries onto
@@ -779,8 +764,6 @@ async function runUpdateCheck(sourceIds: string[] | undefined, scheduled: boolea
                     if (advanced) {
                         updated += 1
                         updatedTitles.push(item.title)
-                        advancedIds.add(item.id)
-                        publishAdvanced(false)
                         diag.info("update-check", `new chapter: ${item.title}`, {
                             sourceId: item.sourceId,
                             prev: item.latestChapterNumber ?? null,
@@ -839,7 +822,6 @@ async function runUpdateCheck(sourceIds: string[] | undefined, scheduled: boolea
                     // rate-limit when the library has many titles from the same source.
                     if (stampChecked && !updateCheckAborted) lastChecked[item.id] = Date.now()
                     if (host) queue?.markRequested(host, Date.now())
-                    publishAdvanced(false)
                     if (++sinceFlush >= SCHEDULE_FLUSH_EVERY) {
                         sinceFlush = 0
                         await writeSchedule(lastChecked, hostBackoff).catch(() => {})
@@ -972,7 +954,6 @@ async function runUpdateCheck(sourceIds: string[] | undefined, scheduled: boolea
             .catch(() => {})
         return
     } finally {
-        publishAdvanced(true)
         updateCheckRunning = false
         updateCheckAborted = false
     }
@@ -1030,9 +1011,7 @@ export async function repairMangahubChapterNumbers(): Promise<void> {
                 // badge from the remaining real chapters, so a Cloudflare-blocked fetch still
                 // fixes the Updates number instead of leaving the poison and burning the flag.
                 // The network fetch below then restores the true upstream latest when it works.
-                if (await clampIdSizedChapterNumbers(manga.id)) {
-                    publishLive(["chapters", "library"], [manga.id])
-                }
+                await clampIdSizedChapterNumbers(manga.id)
 
                 if (manga.sourceId !== "mangahub") continue
                 const link = await db.sourceLinks.get(manga.id)
@@ -1056,14 +1035,13 @@ export async function repairMangahubChapterNumbers(): Promise<void> {
                 // Guard against writing back to a manga a concurrent remove/merge
                 // deleted while the chapter-list fetch above was in flight - the
                 // existence check is the first statement inside the transaction so
-                // both the writes AND the publishLive call below are gated on it.
-                const stillExists = await repairMangahubChapters({
+                // the writes are gated on it.
+                await repairMangahubChapters({
                     mangaId: manga.id,
                     chapters,
                     latest,
                     purgeStaleMangahub: (ids: Set<string>) => purgeStaleMangahubChapterRows(manga.id, ids)
                 })
-                if (stillExists) publishLive(["chapters", "library"], [manga.id])
             } catch (error) {
                 console.warn("[AMR] MangaHub chapter repair failed for one title", { mangaId: manga.id, error })
             }
@@ -1341,7 +1319,6 @@ export async function backfillMangaGenres(): Promise<void> {
             // Respect the source rate limit (3 req/s) between requests.
             await new Promise<void>(r => setTimeout(r, 350))
         }
-        publishLive(["library"])
     } finally {
         genreBackfillRunning = false
         genreBackfillAborted = false

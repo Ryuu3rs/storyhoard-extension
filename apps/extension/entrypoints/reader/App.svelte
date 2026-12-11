@@ -5,7 +5,8 @@
     import { sendRuntimeMessage } from "../../src/runtime"
     import { sources } from "../../src/ui/stores/sources.svelte"
     import { AMR_KOFI_URL, AMR_SUPPORT_LABEL, supportPlatform } from "../../src/support"
-    import { subscribeLive } from "../../src/live"
+    import { subscribeChanges } from "../../src/core/events/pages"
+    import { PAGE_DEBOUNCE_MS, wakesReaderChapters } from "../../src/page-refresh"
     import { createProgressReporter } from "../../src/throttle"
     import { spreadView } from "../../src/reader-spread"
 
@@ -879,12 +880,12 @@
         }
     }
 
-    let unsubscribeLive: (() => void) | undefined
+    let unsubscribeChanges: (() => void) | undefined
     let settingsListener: Parameters<typeof browser.storage.onChanged.addListener>[0] | undefined
 
     // Coalesces reader:progress runtime messages into a trailing 1s window so
     // rapid page onload events (e.g. scrolling a 100-page webtoon chapter)
-    // don't spam a DB write + live-bus event per page. Recreated per chapter
+    // don't spam a DB write + change report per page. Recreated per chapter
     // load so a reporter never straddles two chapters' mangaId/chapterId.
     let progressReporter: ReturnType<typeof createProgressReporter> | undefined
 
@@ -907,12 +908,15 @@
         // capturing a new chapter of this same manga) can complete while this
         // reader tab is already open - re-fetch siblings so next/prev picks it up
         // without needing a manual reload.
-        unsubscribeLive = subscribeLive(["chapters"], ev => {
-            if (chapter && (!ev.mangaIds || ev.mangaIds.includes(mangaId))) void loadSiblings(chapter)
-        })
+        unsubscribeChanges = subscribeChanges(
+            ["chapters"],
+            batch => {
+                if (chapter && wakesReaderChapters(batch, mangaId)) void loadSiblings(chapter)
+            },
+            { debounceMs: PAGE_DEBOUNCE_MS }
+        )
         // Settings live under a single storage.local "settings" key - watch it
-        // directly instead of going through the live bus (see live.ts's module
-        // comment on settings:update). Only the fields with no per-series override
+        // directly, with the new value in hand. Only the fields with no per-series override
         // path are safe to apply blindly; mode/direction/pageFit can be overridden
         // per-title and are left alone here to avoid clobbering an active override.
         settingsListener = (changes, area) => {
@@ -959,7 +963,7 @@
     onDestroy(() => {
         revokeOfflinePages()
         if (noGapSavedTimer) clearTimeout(noGapSavedTimer)
-        unsubscribeLive?.()
+        unsubscribeChanges?.()
         if (settingsListener) browser.storage.onChanged.removeListener(settingsListener)
     })
 
@@ -973,7 +977,7 @@
         const view = spreadView(pageIndex, effectiveSpread, effectiveOffset, chapter.pages.length)
         const completed = view.indices.includes(chapter.pages.length - 1)
         progressReporter?.report(pageIndex, completed)
-        // "Chapter finished" must reach the DB/live-bus immediately, not wait
+        // "Chapter finished" must reach the DB and open pages immediately, not wait
         // out the trailing coalescing window.
         if (completed) progressReporter?.flush()
     }

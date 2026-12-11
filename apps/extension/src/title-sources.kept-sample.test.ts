@@ -12,7 +12,7 @@ vi.mock("./sources", async () => {
 
 const { db } = await import("./database")
 const { listUnresolvedTitles } = await import("./title-sources")
-const { isKeptSample } = await import("./sample-rows")
+const { isKeptSample } = await import("./core/sample-rows")
 
 beforeEach(async () => {
     fakeBrowser.reset()

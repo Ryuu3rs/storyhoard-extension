@@ -1,12 +1,11 @@
 import "fake-indexeddb/auto"
 import { beforeEach, describe, expect, it, vi } from "vitest"
 
-vi.mock("./live", () => ({ publishLive: vi.fn() }))
 vi.mock("./notifications", () => ({ notifyNewChapters: vi.fn() }))
 
 const { db, trackExternalChapter } = await import("./database")
 const { chaptersFromObservedList, recordObservedChapters } = await import("./observed-chapter-list")
-const { chapterNumberInPath } = await import("./chapter-number-in-address")
+const { chapterNumberInPath } = await import("./core/chapter-number")
 
 const ORIGIN = "https://reader.example"
 const MANGA_ID = "s:manga:demo"

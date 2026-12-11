@@ -2,9 +2,9 @@ import "fake-indexeddb/auto"
 import Dexie from "dexie"
 import { beforeEach, describe, expect, it, vi } from "vitest"
 import type { HandlerContext } from "../background/handler-types"
+import { recordChanges } from "../test-support/change-recorder"
 
-const publishLiveMock = vi.fn()
-vi.mock("../live", () => ({ publishLive: (...args: unknown[]) => publishLiveMock(...args) }))
+const changes = recordChanges()
 const notifyMock = vi.hoisted(() => vi.fn())
 vi.mock("../notifications", () => ({ notifyNewChapters: notifyMock }))
 
@@ -113,7 +113,7 @@ describe("work:track-detected", () => {
             lastReadChapterNumber: 4
         })
         expect(await db.chapters.where("mangaId").equals(MANGA_ID).count()).toBe(1)
-        expect(publishLiveMock).toHaveBeenCalledWith(["library", "chapters"], [MANGA_ID])
+        expect(changes.of("chapters")?.titleIds).toEqual([MANGA_ID])
     })
 
     it("never reaches the network and never schedules a background list refresh", async () => {

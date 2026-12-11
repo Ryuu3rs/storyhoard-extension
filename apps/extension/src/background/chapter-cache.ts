@@ -6,11 +6,10 @@ import {
     type SourceAdapter,
     type SourceChapter
 } from "@amr/source-sdk"
-import { chaptersForUpdateCheck, db, type LibraryManga } from "../database"
+import { chaptersForUpdateCheck, db, trackKeys, trackTitles, type LibraryManga } from "../database"
 import { getSettings } from "../settings"
 import { findSource, listChaptersBySource, listChaptersFromSourceHtml, tabOriginsForSource } from "../sources"
 import { fetchChapterHtmlViaTab } from "./tab-fetch"
-import { publishLive } from "../live"
 
 // Manga IDs currently having their chapter list refreshed, mapped to the in-flight
 // refresh promise - dedupes concurrent calls for the same manga (e.g. capturing
@@ -148,7 +147,8 @@ export async function purgeStaleMangahubChapterRows(mangaId: string, freshChapte
         .equals(mangaId)
         .filter(c => c.sourceId === "mangahub" && c.sortKey >= MANGAHUB_INTERNAL_ID_MIN && !freshChapterIds.has(c.id))
         .toArray()
-    if (stale.length > 0) await db.chapters.bulkDelete(stale.map(c => c.id))
+    const staleIds = stale.map(c => c.id)
+    if (staleIds.length > 0) await trackKeys("chapters", staleIds, () => db.chapters.bulkDelete(staleIds))
 }
 
 // Test-only: clear cooldown state so tests aren't order-dependent on module-scope
@@ -171,7 +171,7 @@ export async function _awaitRefreshesForTests(): Promise<void> {
 // calls for the same manga, joins an in-flight one, and (like
 // scheduleChapterListRefresh) skips starting a fresh crawl if one already ran within
 // REFRESH_COOLDOWN_MS. The cooldown gate matters because reader:chapters calls this on
-// a cache miss, and the reader re-runs that on every ["chapters"] live event: without
+// a cache miss, and the reader re-runs that on every change to its title's chapters: without
 // the gate, a Webtoons title whose crawl mined nothing cacheable would reopen the
 // up-to-20-tab tab-crawl on every event (mark-as-read, open-in-reader, a background
 // update check). The first-ever open still crawls (no prior timestamp); only repeats
@@ -289,43 +289,39 @@ export async function mineAndCacheEpisodesFromHtml(
     // SW can be killed between any two awaits, so the write + stale-row cleanup +
     // latest-chapter update must land together - otherwise a mid-sequence restart
     // leaves stale cross-series chapter rows undeleted and/or manga.latestChapterNumber/
-    // latestChapterId stuck pointing at a stale episode.
-    let changed = false
-    await db.transaction("rw", db.chapters, db.manga, async () => {
-        const validIdPrefix = `${sourceId}:chapter:${sourceMangaId}:`
-        const existingIds = new Set((await db.chapters.where("mangaId").equals(mangaId).primaryKeys()) as string[])
-        await db.chapters.bulkPut(dbChapters)
-        const addedNew = dbChapters.some(c => !existingIds.has(c.id))
+    // latestChapterId stuck pointing at a stale episode. A no-op re-mine of an already-cached list
+    // changes no row and so reports nothing: the reader reloads its siblings on its title's chapter
+    // changes, and a report on every re-mine fed a tab-crawl -> report -> loadSiblings loop that
+    // reopened a background source tab endlessly (Webtoons' tab-list path).
+    await trackTitles(
+        [mangaId],
+        () =>
+            db.transaction("rw", db.chapters, db.manga, async () => {
+                const validIdPrefix = `${sourceId}:chapter:${sourceMangaId}:`
+                await db.chapters.bulkPut(dbChapters)
 
-        // Self-heal: delete any chapter rows under this mangaId left over from before the
-        // title_no filter above existed - those were mined from "Recommended for you"
-        // links and have an id embedding a DIFFERENT sourceMangaId, so this prefix check
-        // reliably identifies them without re-parsing every stored URL.
-        const stale = await db.chapters
-            .where("mangaId")
-            .equals(mangaId)
-            .filter(c => !c.id.startsWith(validIdPrefix))
-            .toArray()
-        if (stale.length > 0) await db.chapters.bulkDelete(stale.map(c => c.id))
+                // Self-heal: delete any chapter rows under this mangaId left over from before the
+                // title_no filter above existed - those were mined from "Recommended for you"
+                // links and have an id embedding a DIFFERENT sourceMangaId, so this prefix check
+                // reliably identifies them without re-parsing every stored URL.
+                const stale = await db.chapters
+                    .where("mangaId")
+                    .equals(mangaId)
+                    .filter(c => !c.id.startsWith(validIdPrefix))
+                    .toArray()
+                if (stale.length > 0) await db.chapters.bulkDelete(stale.map(c => c.id))
 
-        const maxEpNo = Math.max(...epLinks.map(e => e.epNo))
-        const existing = await db.manga.get(mangaId)
-        let latestChanged = false
-        if (existing && maxEpNo > (existing.latestChapterNumber ?? -1)) {
-            await db.manga.update(mangaId, {
-                latestChapterNumber: maxEpNo,
-                latestChapterId: `${sourceId}:chapter:${sourceMangaId}:${maxEpNo}`
-            })
-            latestChanged = true
-        }
-        changed = addedNew || stale.length > 0 || latestChanged
-    })
-    // Only announce a real change. A no-op re-mine of an already-cached list must not
-    // emit a live event: the reader re-runs loadSiblings on every ["chapters"] event,
-    // and an unconditional publish here fed a tab-crawl -> publish -> loadSiblings loop
-    // that reopened a background source tab endlessly (Webtoons' tab-list path).
-    if (changed) publishLive(["chapters"], [mangaId])
-
+                const maxEpNo = Math.max(...epLinks.map(e => e.epNo))
+                const existing = await db.manga.get(mangaId)
+                if (existing && maxEpNo > (existing.latestChapterNumber ?? -1)) {
+                    await db.manga.update(mangaId, {
+                        latestChapterNumber: maxEpNo,
+                        latestChapterId: `${sourceId}:chapter:${sourceMangaId}:${maxEpNo}`
+                    })
+                }
+            }),
+        ["chapters"]
+    )
     return epLinks.map(({ epNo }) => epNo)
 }
 
@@ -407,41 +403,33 @@ export async function listChaptersWithTabFallback(
     const counted = await chaptersForUpdateCheck(mangaId, chapters, (await getSettings()).language)
     // Same bulkPut + stale-purge + latest-count write sequence as checkUpdates in
     // updates-sources.ts - wrapped in one transaction there for the same SW-restart
-    // reason, so this sibling call site needs it too.
-    let changed = false
-    await db.transaction("rw", db.chapters, db.manga, async () => {
-        const existingIds = new Set((await db.chapters.where("mangaId").equals(mangaId).primaryKeys()) as string[])
-        await db.chapters.bulkPut(chapters)
-        let addedNew = chapters.some(c => !existingIds.has(c.id))
-        if (source!.manifest.id === "mangahub") {
-            const before = existingIds.size
-            await purgeStaleMangahubChapterRows(mangaId, new Set(chapters.map(c => c.id)))
-            if (!addedNew) {
-                const after = await db.chapters.where("mangaId").equals(mangaId).count()
-                addedNew = after !== before
-            }
-        }
-        // latestNumberedChapter filters to a finite sortKey before comparing - a plain
-        // Math.max over every fetched sortKey let a single unnumbered chapter
-        // (sortKey: UNNUMBERED_SORT_KEY / Infinity) beat any real chapter number and
-        // get persisted as latestChapterNumber, which IndexedDB keeps but backup
-        // export turns into null and import validation then rejects outright. When
-        // nothing fetched is numbered, skip the write entirely rather than falling
-        // back to an unnumbered chapter.
-        const latestChapter = latestNumberedChapter(counted)
-        const existing = await db.manga.get(mangaId)
-        let latestChanged = false
-        if (existing && latestChapter && latestChapter.sortKey > (existing.latestChapterNumber ?? -1)) {
-            await db.manga.update(mangaId, {
-                latestChapterNumber: latestChapter.sortKey,
-                latestChapterId: latestChapter.id
-            })
-            latestChanged = true
-        }
-        changed = addedNew || latestChanged
-    })
-    // See mineAndCacheEpisodesFromHtml: a no-op re-fetch must not emit a live event,
-    // or the reader's loadSiblings subscriber re-drives this crawl in a loop.
-    if (changed) publishLive(["chapters"], [mangaId])
+    // reason, so this sibling call site needs it too. Like mineAndCacheEpisodesFromHtml, a no-op
+    // re-fetch reports nothing, so the reader's sibling reload cannot re-drive this crawl.
+    await trackTitles(
+        [mangaId],
+        () =>
+            db.transaction("rw", db.chapters, db.manga, async () => {
+                await db.chapters.bulkPut(chapters)
+                if (source!.manifest.id === "mangahub") {
+                    await purgeStaleMangahubChapterRows(mangaId, new Set(chapters.map(c => c.id)))
+                }
+                // latestNumberedChapter filters to a finite sortKey before comparing - a plain
+                // Math.max over every fetched sortKey let a single unnumbered chapter
+                // (sortKey: UNNUMBERED_SORT_KEY / Infinity) beat any real chapter number and
+                // get persisted as latestChapterNumber, which IndexedDB keeps but backup
+                // export turns into null and import validation then rejects outright. When
+                // nothing fetched is numbered, skip the write entirely rather than falling
+                // back to an unnumbered chapter.
+                const latestChapter = latestNumberedChapter(counted)
+                const existing = await db.manga.get(mangaId)
+                if (existing && latestChapter && latestChapter.sortKey > (existing.latestChapterNumber ?? -1)) {
+                    await db.manga.update(mangaId, {
+                        latestChapterNumber: latestChapter.sortKey,
+                        latestChapterId: latestChapter.id
+                    })
+                }
+            }),
+        ["chapters"]
+    )
     return chapters.length
 }

@@ -13,18 +13,20 @@ const discoverSection = read("../entrypoints/app/sections/DiscoverSection.svelte
 const titleDrawer = read("../entrypoints/app/sections/TitleDrawer.svelte")
 const librarySection = read("../entrypoints/app/sections/LibrarySection.svelte")
 
-describe("app live refresh wiring", () => {
+describe("app change refresh wiring", () => {
     it("refreshes the library only while the tab is visible, plus once on every return to it", () => {
         const store = read("./ui/stores/library.svelte.ts")
-        expect(store).toContain('LIBRARY_SCOPES: LiveScope[] = ["library", "chapters", "progress", "all"]')
-        expect(store).toMatch(/subscribeLiveWhenVisible\(LIBRARY_SCOPES, reload, \{ everyShow: true \}\)/)
-        expect(app).toContain("unsubscribeLive = libraryStore.listen(() => void refresh())")
-        expect(app).not.toMatch(/\bsubscribeLive\(/)
+        expect(store).toMatch(
+            /subscribeChangesWhenVisible\(\s*LIBRARY_TABLES,\s*batch => \{\s*if \(!batch \|\| wakesLibrary\(batch\)\) reload\(\)\s*\},\s*\{ debounceMs: PAGE_DEBOUNCE_MS, everyShow: true \}\s*\)/
+        )
+        expect(app).toContain("unsubscribeLibraryChanges = libraryStore.listen(() => void refresh())")
+        expect(app).not.toMatch(/\bsubscribeChanges(WhenVisible)?\(/)
+        expect(app).not.toMatch(/\bsubscribeLive(WhenVisible)?\(/)
         expect(app).not.toMatch(/addEventListener\("visibilitychange"/)
     })
 
     it("reloads site sessions only while the tab is visible, from the open Sources section", () => {
-        expect(sourcesSection).toContain('subscribeLiveWhenVisible(["siteSessions"], () => void loadSiteSessions())')
+        expect(sourcesSection).toContain('subscribeChangesWhenVisible(["siteSessions"], () => void loadSiteSessions())')
         expect(app).not.toContain("site-session:list")
     })
 })
