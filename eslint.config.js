@@ -18,8 +18,15 @@ const NO_GENERIC_TITLE_PATCH = [
     "FunctionDeclaration[id.name='updateManga']",
     "VariableDeclarator[id.name='updateManga']",
     "ImportSpecifier[imported.name='updateManga']",
-    "ObjectPattern > Property[key.name='updateManga']",
+    "ImportSpecifier[imported.value='updateManga']",
+    "ExportSpecifier[exported.name='updateManga']",
+    "ExportSpecifier[exported.value='updateManga']",
+    "Property[key.name='updateManga']",
+    "Property[key.value='updateManga']",
+    "MethodDefinition[key.name='updateManga']",
     "MemberExpression[property.name='updateManga']",
+    "MemberExpression[computed=true][property.value='updateManga']",
+    "MemberExpression[computed=true][property.quasis.0.value.cooked='updateManga']",
     "CallExpression[callee.name='updateManga']"
 ].map(selector => ({
     selector,
@@ -140,6 +147,14 @@ export default tseslint.config(
                 },
                 ...NO_GENERIC_TITLE_PATCH
             ]
+        }
+    },
+    {
+        // Pages and their components have no other no-restricted-syntax block, so the updateManga guard is
+        // given to them here (src/**/*.svelte.ts is already under the src block above).
+        files: ["apps/extension/entrypoints/**/*.{ts,mts,js,mjs,svelte}", "apps/extension/src/**/*.svelte"],
+        rules: {
+            "no-restricted-syntax": ["error", ...NO_GENERIC_TITLE_PATCH]
         }
     },
     {
