@@ -1,7 +1,7 @@
 <script lang="ts">
-    import type { LibraryManga } from "../../src/database"
+    import type { LibraryManga } from "../../src/ui/row-types"
     import { sendRuntimeMessage } from "../../src/runtime"
-    import { buildLabelMapFromInfos, labelFromMap, type SourceLabelInfo } from "../../src/core/source-labels"
+    import { sources } from "../../src/ui/stores/sources.svelte"
     import { runSettled } from "../../src/bulk"
     import { openExternal } from "../../src/open-external"
     import { untrack, onMount } from "svelte"
@@ -156,41 +156,21 @@
     // an empty chapter list from a background-context Cloudflare 403, and always
     // fails library:switch as a result) is the retry loop below trying the next
     // ranked candidate rather than giving up after one linkSource() call.
-    let pagesCapableSourceIds: Set<string> = new Set()
+    const pagesCapableSourceIds = $derived(
+        new Set(sources.list.filter(s => s.capabilities.includes("pages")).map(s => s.id))
+    )
     let sourcesListPromise: Promise<void> | null = null
 
     function ensureSourcesList(): Promise<void> {
-        if (!sourcesListPromise) {
-            sourcesListPromise = sendRuntimeMessage<Array<{ id: string; capabilities: string[] }>>({
-                type: "sources:list"
-            })
-                .then(list => {
-                    pagesCapableSourceIds = new Set(list.filter(s => s.capabilities.includes("pages")).map(s => s.id))
-                })
-                .catch(() => {
-                    pagesCapableSourceIds = new Set()
-                })
-        }
+        sourcesListPromise ??= sources.loadList()
         return sourcesListPromise
     }
 
-    let sourceLabels = $state<Map<string, string>>(new Map())
-    function sourceName(sourceId: string): string {
-        return labelFromMap(sourceLabels, sourceId)
-    }
-    async function loadSourceLabels() {
-        try {
-            sourceLabels = buildLabelMapFromInfos(
-                await sendRuntimeMessage<SourceLabelInfo[]>({ type: "source:labels" })
-            )
-        } catch {
-            // labels are cosmetic
-        }
-    }
+    const sourceName = sources.name
 
     onMount(() => {
         void ensureSourcesList()
-        void loadSourceLabels()
+        void sources.loadLabels()
     })
 
     // sendRuntimeMessage() rejects with whatever message the background dispatcher
