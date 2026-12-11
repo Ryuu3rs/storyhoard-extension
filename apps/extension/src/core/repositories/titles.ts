@@ -436,14 +436,32 @@ export async function setReadingPrefs(mangaId: string, prefs: ReadingPrefs): Pro
     await writeTitle(mangaId, edited(prefs))
 }
 
-// The status was set or cleared, by the reader or by AniList status sync at `at`: it goes with its own stamp
-// (see setStatus), and the row clock moves with it.
+// A status stamped after `at` was set later than a write made at `at`, so that write leaves it as it is.
+const statusSetAfter = (row: LibraryManga, at: number): boolean => (row.readingStatusUpdatedAt ?? -Infinity) > at
+
+// The status was set or cleared: it goes with its own stamp (see setStatus), and the row clock moves with it. The
+// reader's own change is stamped now. One decided earlier, at `at` (AniList status sync, from the library as it was
+// when its pass began), leaves a status stamped after `at` as it is and never moves the row clock back.
 export async function setReadingStatus(
     mangaId: string,
     status: LibraryManga["readingStatus"],
-    at = Date.now()
+    at?: number
 ): Promise<void> {
-    await writeTitle(mangaId, edited(setStatus(status, at), at))
+    if (at === undefined) {
+        const now = Date.now()
+        await writeTitle(mangaId, edited(setStatus(status, now), now))
+        return
+    }
+    await trackTitles([mangaId], () =>
+        db.transaction("rw", db.manga, async () => {
+            const current = await db.manga.get(mangaId)
+            if (!current || statusSetAfter(current, at)) return
+            await db.manga.update(
+                mangaId,
+                edited(setStatus(status, at), laterOf(current.updatedAt, at)) as Partial<LibraryManga>
+            )
+        })
+    )
 }
 
 // A title whose source could not be named (a broken import) is kept as one tracked by hand.
@@ -530,8 +548,9 @@ export async function dropRemovedFromAniList(mangaId: string, at = Date.now()): 
     await writeTitle(mangaId, setStatus("dropped", at))
 }
 
-// AniList says the reader completed a finished series of `total` chapters. The title becomes completed and its
-// status clears, with the status's own stamp. The latest and the read only ever rise, each to the total: a site is
+// AniList says the reader completed a finished series of `total` chapters, as its pass saw at `at`. The title
+// becomes completed and its status clears with the status's own stamp, unless the status was set after `at`; the
+// row clock never moves back. The latest and the read only ever rise, each to the total: a site is
 // often ahead of AniList's count, and a read already at or past the total keeps its whole group. A read that rises
 // takes the id of the stored chapter at its new number, or none, and leaves its old link, so Resume never opens a
 // chapter other than the one the number says. The latest's id and the read time stay as they are (see the pinned
@@ -545,8 +564,8 @@ export async function markCompletedFromAniList(mangaId: string, total: number, a
                 status: "completed",
                 latestChapterNumber: Math.max(current.latestChapterNumber ?? 0, total),
                 latestChapterAt: at,
-                ...setStatus(undefined, at),
-                updatedAt: at
+                ...(statusSetAfter(current, at) ? {} : setStatus(undefined, at)),
+                updatedAt: laterOf(current.updatedAt, at)
             }
             const read = current.lastReadChapterNumber
             if (read === undefined || read < total) {

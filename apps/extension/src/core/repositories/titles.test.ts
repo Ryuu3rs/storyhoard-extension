@@ -732,6 +732,27 @@ describe("the reader's own title edits", () => {
         expect(cleared).toMatchObject({ readingStatusUpdatedAt: AT + 1, updatedAt: AT + 1 })
     })
 
+    it("setReadingStatus at a given time leaves a status stamped after it as it is", async () => {
+        await stored({ readingStatus: "paused", readingStatusUpdatedAt: AT + 10, updatedAt: AT + 10 })
+        await intents.setReadingStatus("t", "dropped", AT)
+        expect(await row()).toMatchObject({
+            readingStatus: "paused",
+            readingStatusUpdatedAt: AT + 10,
+            updatedAt: AT + 10
+        })
+    })
+
+    it("setReadingStatus at a given time never moves the row clock back", async () => {
+        await stored({ readingStatus: "paused", readingStatusUpdatedAt: 50, updatedAt: AT + 10 })
+        await intents.setReadingStatus("t", "dropped", AT)
+        expect(await row()).toMatchObject({ readingStatus: "dropped", readingStatusUpdatedAt: AT, updatedAt: AT + 10 })
+    })
+
+    it("setReadingStatus at a given time on a title that is gone creates nothing", async () => {
+        await intents.setReadingStatus("t", "paused", AT)
+        expect(await db.manga.count()).toBe(0)
+    })
+
     it("moveToManualSource keeps the title as tracked by hand without moving the row clock", async () => {
         await stored({ sourceId: "broken.example.invalid" })
         await intents.moveToManualSource("t")

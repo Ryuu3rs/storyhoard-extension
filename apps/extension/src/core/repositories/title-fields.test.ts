@@ -1193,6 +1193,34 @@ describe("AniList completing a finished series (markCompletedFromAniList)", () =
         expect(after.latestChapterNumber).toBe(100)
     })
 
+    it("a status stamped after the completion's time stays, and the row clock never goes back", async () => {
+        const before = full(
+            ID,
+            "src-a",
+            { ...A_VALUES, readingStatus: "paused", readingStatusUpdatedAt: AT + 10, updatedAt: AT + 10 },
+            "a"
+        )
+        await db.manga.put(before)
+        await intents.markCompletedFromAniList(ID, 30, AT)
+        expect(await db.manga.get(ID)).toMatchObject({
+            status: "completed",
+            lastReadChapterNumber: 30,
+            readingStatus: "paused",
+            readingStatusUpdatedAt: AT + 10,
+            updatedAt: AT + 10
+        })
+    })
+
+    it("a status stamped at the completion's time is cleared", async () => {
+        await db.manga.put(full(ID, "src-a", { ...A_VALUES, readingStatusUpdatedAt: AT }, "a"))
+        await intents.markCompletedFromAniList(ID, 30, AT)
+        const after = (await db.manga.get(ID))!
+        expect({ status: after.readingStatus ?? null, stamp: after.readingStatusUpdatedAt }).toEqual({
+            status: null,
+            stamp: AT
+        })
+    })
+
     it("a title that is gone writes nothing", async () => {
         await intents.markCompletedFromAniList(ID, 20, AT)
         expect(await db.manga.count()).toBe(0)

@@ -981,4 +981,39 @@ describe("an AniList completion pulled on one device", () => {
         }
         expect(a.manga.find(m => m.id === "t")?.lastReadChapterId).toBe(readId)
     })
+
+    // The AniList pass decides from the library as it was when it started, and stamps with that time. A pause set
+    // on A after that time is the newer status. Invariant 1: the completion does not clear it, here or on the
+    // account, and the row clock never goes back.
+    it.each(SEEDS)("a status set after the pass's time survives the completion (seed %i)", async seed => {
+        const random = rng(seed)
+        account.pageSize = 1 + Math.floor(random() * 3)
+        const [a, b] = await startWith(
+            title("t", { lastReadChapterNumber: 9, lastReadChapterUrl: chapterUrl("t", 9), lastReadAt: Date.now() })
+        )
+
+        tick()
+        const passStarted = Date.now()
+        tick()
+        await on(a, () => titles.setReadingStatus("t", "paused"))
+        const pausedAt = Date.now()
+        tick()
+        await on(a, () => titles.markCompletedFromAniList("t", 20, passStarted))
+        for (const step of shuffle(["A", "B"], random)) await sync(step === "A" ? a : b)
+        await converge(a, b)
+
+        expect(account.rows.get("t")).toMatchObject({ readingStatus: "paused", readingStatusUpdatedAt: pausedAt })
+        for (const device of [a, b]) {
+            expect(
+                device.manga.find(m => m.id === "t"),
+                device.name
+            ).toMatchObject({
+                status: "completed",
+                lastReadChapterNumber: 20,
+                readingStatus: "paused",
+                readingStatusUpdatedAt: pausedAt
+            })
+            await settled(device)
+        }
+    })
 })
