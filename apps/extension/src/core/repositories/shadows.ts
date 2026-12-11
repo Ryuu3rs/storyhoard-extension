@@ -3,12 +3,6 @@ import type { SyncValues } from "../../features/account-sync/sync-merge"
 import { keepIdsWithTheirNumbers } from "./titles"
 import type { SourceLinkRecord } from "@amr/contracts"
 
-// Account-sync writes (features/account-sync/account-handlers.ts). A pulled server copy is applied only after the
-// caller has checked it is newer than the local row, so these are plain writes with no merge.
-export async function applySyncedManga(mangaId: string, patch: Partial<LibraryManga>): Promise<void> {
-    await trackTitles([mangaId], () => db.manga.update(mangaId, patch))
-}
-
 // What the account last showed for one row. Sync treats a field that differs from it as a local edit.
 // `accountSourceId` is the source the account's copy names, kept apart from the address fields, which hold this
 // device's own address when the two differ. A chapter count belongs to its source, so it travels only between
@@ -31,7 +25,8 @@ export async function clearSyncShadows(): Promise<void> {
     await db.syncShadow.clear()
 }
 
-// Untyped table, so `undefined` clears a field. Same idiom as the repair sweeps.
+// Account sync's own stamps on a row (a fresh start's reset stamps), written as given with no merge. Untyped
+// table, so `undefined` clears a field. Lint keeps it to account sync and the core.
 export async function patchSyncedManga(mangaId: string, patch: Record<string, unknown>): Promise<void> {
     await trackTitles([mangaId], () => db.table("manga").update(mangaId, patch))
 }

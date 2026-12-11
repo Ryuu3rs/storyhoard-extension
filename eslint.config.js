@@ -199,5 +199,27 @@ export default tseslint.config(
                 }
             ]
         }
+    },
+    {
+        // patchSyncedManga writes a title as given, with no field groups kept whole: only account sync's own
+        // stamps go through it. The typescript-eslint rule is used so it stacks with the core
+        // no-restricted-imports blocks above instead of replacing them.
+        files: ["apps/extension/src/**/*.{ts,svelte}", "apps/extension/entrypoints/**/*.{ts,svelte}"],
+        ignores: ["apps/extension/src/core/**", "apps/extension/src/features/account-sync/**", "**/*.test.ts"],
+        rules: {
+            "@typescript-eslint/no-restricted-imports": [
+                "error",
+                {
+                    patterns: [
+                        {
+                            regex: "(^|/)core/repositories/shadows$",
+                            importNames: ["patchSyncedManga"],
+                            message:
+                                "patchSyncedManga is account sync's own write; write a title through an intent function in src/core/repositories/titles.ts"
+                        }
+                    ]
+                }
+            ]
+        }
     }
 )

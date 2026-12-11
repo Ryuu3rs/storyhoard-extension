@@ -30,13 +30,7 @@ import {
     trackExternalChapter
 } from "../core/repositories/chapters"
 import { createBackup, exportDatabase, importDatabase, restoreBackup } from "../core/repositories/backups"
-import {
-    addSyncedManga,
-    applySyncAnswer,
-    applySyncedManga,
-    mergeSyncedManga,
-    patchSyncedManga
-} from "../core/repositories/shadows"
+import { addSyncedManga, applySyncAnswer, mergeSyncedManga, patchSyncedManga } from "../core/repositories/shadows"
 import { replaceArchProfileRecipe } from "../core/repositories/sources"
 import { saveProgress } from "../core/repositories/progress"
 import {
@@ -383,9 +377,9 @@ const singleTitleCases: TitleCase[] = [
         changes: true
     },
     {
-        name: "account:sync applies a pulled copy (applySyncedManga)",
+        name: "account:sync applies a pulled copy (mergeSyncedManga)",
         seed: () => seedTitle(),
-        write: () => applySyncedManga(TITLE, { rating: 5, updatedAt: 50 }),
+        write: () => mergeSyncedManga(TITLE, shadow, () => ({ rating: 5, updatedAt: 50 })),
         changes: true
     },
     {
