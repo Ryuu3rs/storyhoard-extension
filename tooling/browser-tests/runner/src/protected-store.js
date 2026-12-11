@@ -1,5 +1,5 @@
 // The extension keeps its tokens and user-only stores in its own IndexedDB database, not storage.local
-// (src/protected-store.ts). Tests seed them here. Self-contained: it runs inside the extension's worker
+// (src/core/protected-store.ts). Tests seed them here. Self-contained: it runs inside the extension's worker
 // or page, passed as a function to Playwright or as source text to WebDriver.
 export async function getProtected(key) {
     const db = await new Promise((resolve, reject) => {

@@ -19,7 +19,7 @@
 // iframe embedded on the page has its own window and cannot dispatch events into ours,
 // so a same-window CustomEvent can only come from weeb.ltd's own page code.
 
-import { createOpenGate } from "../src/bridge-open-gate"
+import { createOpenGate } from "../src/features/account-sync/bridge-open-gate"
 
 export default defineContentScript({
     matches: [

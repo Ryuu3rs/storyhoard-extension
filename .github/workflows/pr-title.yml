@@ -4,8 +4,10 @@ name: PR Title
 # PR title must follow Conventional Commits. This is the soft gate for the
 # convention until commit-level linting is enforced.
 
+# pull_request, not pull_request_target: GitHub blocks pull_request_target on public repositories by
+# default, and this job only reads the title, so it needs no base-branch secrets.
 on:
-    pull_request_target:
+    pull_request:
         types:
             - opened
             - edited

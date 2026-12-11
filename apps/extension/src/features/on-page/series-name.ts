@@ -1,0 +1,229 @@
+// The series name a chapter page shows for itself, read from its own og:title, document title or heading.
+// Those name the chapter and the site as well ("Lantern Keeper Chapter 3 - Reader Demo"), so the chapter
+// label and the site's name are taken off. A name is only kept when it shares a word with the series slug
+// in the address, which is what stops a site-wide title ("Read comics online") or a challenge page ("Just a
+// moment...") being taken for the series.
+
+import { stripSlugHash } from "@amr/source-engine"
+import { sanitizePageText } from "../../core/page-text"
+
+export type PageNameSignals = {
+    ogTitle?: string | undefined
+    docTitle?: string | undefined
+    heading?: string | undefined
+    siteName?: string | undefined
+}
+
+const MAX_SERIES_NAME_LENGTH = 120
+
+// The long dashes, middle dot, bullet and guillemet a page title may use between its parts, by code point.
+const DASHES = String.fromCharCode(0x2013, 0x2014)
+const MARKS = String.fromCharCode(0x00b7, 0x2022, 0x00bb)
+const TRAILING_PUNCTUATION = new RegExp(String.raw`[\s,:;([/${DASHES}-]+$`)
+
+// A separator between the parts of a page title: a dash, colon, bar or one of the marks above with spaces
+// on both sides, or a bare bar. "Re:Monster" and "Spider-Man" are not split.
+const SEPARATOR = new RegExp(String.raw`\s+[-:|${DASHES}${MARKS}]{1,2}\s+|\s*\|\s*`)
+
+// Where a chapter label starts: "Chapter 12", "Ch. 3", "Episode 4", "Ep 5", "Vol. 2", "#12", "第12话", "제12화".
+const CHAPTER_LABEL =
+    /(?:^|[\s([,])(?:chapters?|chap|ch|episodes?|eps?|vol(?:ume)?|issue|part)\.?\s*#?\s*\d|(?:^|\s)#\d|[第제]\s*\d/i
+
+// Words too common to show a page title names this series.
+const WEAK_WORDS = new Set([
+    "the",
+    "and",
+    "for",
+    "with",
+    "from",
+    "read",
+    "online",
+    "free",
+    "chapter",
+    "episode",
+    "manga",
+    "manhwa",
+    "manhua",
+    "comic",
+    "comics",
+    "webtoon"
+])
+
+// A whole CJK chapter label: "第01話", "第12话", "第3章", "第100集", "제12화", with ASCII or full-width digits.
+// Season and volume labels ("第2季", "第3卷") are not chapter labels.
+const CJK_CHAPTER_LABEL = /[第제]\s*[0-9０-９]+(?:[.．][0-9０-９]+)?\s*[话話章回集화]/
+const CJK_LETTER = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}]/u
+const CJK_ONLY = /^[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}\p{N}\p{P}\sー～]+$/u
+
+// Romanized spellings a slug may use for a CJK name. Each word of the slug has to split whole into syllables
+// of the system that fits the name's script, so an English slug ("lantern-keeper") is not read as one.
+const PINYIN =
+    /^(?:(?:zh|ch|sh|[bpmfdtnlgkhjqxrzcsyw])?(?:iang|iong|uang|ang|eng|ing|ong|iao|ian|uai|uan|ai|ei|ui|ao|ou|iu|ie|ve|ue|er|an|en|in|un|ia|ua|uo|a|o|e|i|u|v))+$/
+const ROMAJI = /^(?:(?:[kstpc](?=[kstpc]))?(?:ky|gy|sh|sy|ch|ts|ny|hy|my|ry|by|py|dy|j|[kgsztdnhbpmyrwfv])?[aeiou]|n)+$/
+const HANGUL_ROMANIZED =
+    /^(?:(?:kk|tt|pp|ss|jj|ch|[gkndrlmbpsjth])?(?:yae|wae|yeo|ae|ya|eo|ye|wa|oe|yo|wo|we|wi|yu|eu|ui|a|e|o|u|i)(?:ng|[kntlmp])?)+$/
+const HAN = /\p{Script=Han}/u
+const KANA = /[\p{Script=Hiragana}\p{Script=Katakana}]/u
+const HANGUL = /\p{Script=Hangul}/u
+
+// Words a site puts next to any series name ("manga", "read online", "free"), in Chinese, Japanese and Korean.
+// A name made only of these is not a series name, and a name ending in them has them taken off.
+const CJK_GENERIC_WORDS = [
+    "在线阅读",
+    "在線閱讀",
+    "在线观看",
+    "在線觀看",
+    "免费阅读",
+    "免費閱讀",
+    "最新章节",
+    "最新章節",
+    "全集",
+    "在线",
+    "在線",
+    "免费",
+    "免費",
+    "阅读",
+    "閱讀",
+    "漫画",
+    "漫畫",
+    "连载",
+    "連載",
+    "韩漫",
+    "韓漫",
+    "日漫",
+    "条漫",
+    "條漫",
+    "マンガ",
+    "まんが",
+    "無料",
+    "オンライン",
+    "読む",
+    "만화",
+    "웹툰",
+    "무료",
+    "온라인",
+    "보기",
+    "읽기"
+]
+const CJK_GENERIC_TAIL = new RegExp(`(?:[\\s\\p{P}ー～]*(?:${CJK_GENERIC_WORDS.join("|")}))+[\\s\\p{P}ー～]*$`, "u")
+
+function decodeSlug(slug: string): string {
+    try {
+        return decodeURIComponent(slug)
+    } catch {
+        return slug
+    }
+}
+
+const wordsOf = (value: string): string[] =>
+    value
+        .toLocaleLowerCase("en")
+        .split(/[^\p{L}\p{N}]+/u)
+        .filter(Boolean)
+
+const keyOf = (value: string): string => wordsOf(value).join("")
+
+function withoutChapter(part: string): string {
+    const at = [part.search(CHAPTER_LABEL), part.search(CJK_CHAPTER_LABEL)].filter(i => i >= 0)
+    return (at.length === 0 ? part : part.slice(0, Math.min(...at)))
+        .replace(TRAILING_PUNCTUATION, "")
+        .replace(/^read\s+/i, "")
+        .replace(/\s+(?:online(?:\s+free)?|for\s+free)$/i, "")
+        .trim()
+}
+
+// The keys a part naming the site itself has: og:site_name, and the host with and without its suffix.
+function siteKeys(host: string, siteName: string | undefined): Set<string> {
+    const bare = host.toLowerCase().replace(/^www\./, "")
+    const keys = new Set([keyOf(bare), keyOf(bare.replace(/\.[^.]+$/, ""))])
+    if (siteName) keys.add(keyOf(siteName))
+    keys.delete("")
+    return keys
+}
+
+function romanizes(words: string[], name: string): boolean {
+    const systems = HANGUL.test(name)
+        ? [HANGUL_ROMANIZED]
+        : KANA.test(name)
+          ? [ROMAJI]
+          : HAN.test(name)
+            ? [PINYIN, ROMAJI]
+            : []
+    return systems.some(system => words.every(word => system.test(word)))
+}
+
+// A romanized slug cannot share a word with a name written in CJK, so a CJK name is taken instead when the
+// slug spells such a name and the name is the text right in front of a whole CJK chapter label, in its own
+// part ("<name>/第01話") or as the part before one ("<name> - 第01話 - <site>"). A site-wide title or a
+// challenge page carries no chapter label. Generic words ("漫画", "在线阅读") are taken off its end.
+function cjkNameBeforeLabel(name: string, part: string, next: string | undefined, slug: string[]): string | undefined {
+    if (!CJK_ONLY.test(name)) return undefined
+    if (part.search(CJK_CHAPTER_LABEL) <= 0 && next?.trim().search(CJK_CHAPTER_LABEL) !== 0) return undefined
+    const bare = name.replace(CJK_GENERIC_TAIL, "").trim()
+    if (!CJK_LETTER.test(bare) || !romanizes(slug, bare)) return undefined
+    return bare
+}
+
+function slugWords(slug: string): string[] {
+    return wordsOf(stripSlugHash(decodeSlug(slug))).filter(
+        word => word.length >= 3 && /\p{L}/u.test(word) && !WEAK_WORDS.has(word)
+    )
+}
+
+type NameContext = { slug: string; host: string; siteName?: string | undefined }
+
+// The series name in one page title, or undefined when no part of it names this series. A part sharing a
+// word with the slug wins; the CJK name in front of a chapter label is only taken when no part does.
+function nameFromTitle(raw: string | undefined, context: NameContext, cjk: boolean): string | undefined {
+    const text = sanitizePageText(raw ?? "", 400)
+    if (!text) return undefined
+    const site = siteKeys(context.host, context.siteName)
+    const wanted = slugWords(context.slug)
+    const parts = text.split(SEPARATOR)
+    for (const [index, part] of parts.entries()) {
+        let name = withoutChapter(part)
+        const key = keyOf(name)
+        if (!key || site.has(key)) continue
+        if (cjk) {
+            const bare = cjkNameBeforeLabel(name, part, parts[index + 1], wanted)
+            if (!bare || site.has(keyOf(bare))) continue
+            name = bare
+        } else {
+            const words = new Set(wordsOf(name))
+            if (wanted.length > 0 && !wanted.some(word => words.has(word))) continue
+        }
+        const clean = sanitizePageText(name, MAX_SERIES_NAME_LENGTH)
+        if (clean) return clean
+    }
+    return undefined
+}
+
+function romanizedSlug(slug: string): boolean {
+    const words = slugWords(slug)
+    return words.length > 0 && words.every(word => /^[a-z]+$/.test(word))
+}
+
+export function seriesNameFromTitle(raw: string | undefined, context: NameContext): string | undefined {
+    return (
+        nameFromTitle(raw, context, false) ??
+        (romanizedSlug(context.slug) ? nameFromTitle(raw, context, true) : undefined)
+    )
+}
+
+// The series name the page shows: og:title first, then the document title, then the main heading. A title
+// sharing a word with the slug is preferred over a CJK name read from any of them.
+export function seriesNameFromPage(
+    signals: PageNameSignals,
+    context: { slug: string; host: string }
+): string | undefined {
+    const titles = [signals.ogTitle, signals.docTitle, signals.heading]
+    const named = { ...context, siteName: signals.siteName }
+    for (const cjk of [false, true]) {
+        if (cjk && !romanizedSlug(context.slug)) break
+        for (const raw of titles) {
+            const name = nameFromTitle(raw, named, cjk)
+            if (name) return name
+        }
+    }
+    return undefined
+}

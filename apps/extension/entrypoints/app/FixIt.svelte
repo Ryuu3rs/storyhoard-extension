@@ -1,7 +1,7 @@
 <script lang="ts">
     import { browser } from "wxt/browser"
     import { sendRuntimeMessage } from "../../src/runtime"
-    import type { ProfileHealth } from "../../src/profile-health"
+    import type { ProfileHealth } from "../../src/features/sources/profile-health"
     import {
         FIXIT_HIDDEN_KEY,
         brokenHealLine,
@@ -13,7 +13,7 @@
         hasFixItWork,
         type FixTitle,
         type UpdateStatusLike
-    } from "../../src/fix-it-groups"
+    } from "../../src/features/sources/fix-it-groups"
 
     // What the last update check could not do, sorted by the action that fixes it. Each group has one
     // button that acts on the whole group, and every title opens its own details in place.

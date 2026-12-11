@@ -11,22 +11,23 @@
 import "@amr/contracts"
 import { sourceRegistry } from "@amr/sources"
 import { runtimeRequestSchema, type RuntimeRequest } from "../src/runtime"
-import { searchMangaStreaming } from "../src/sources"
+import { searchMangaStreaming } from "../src/features/sources/sources"
 import { success, failure, type HandlerContext } from "../src/background/handler-types"
-import { clearAddedBadge, ADD_BADGE_ALARM_NAME, repairSiteWideStubs } from "../src/background/capture"
-import { handleTabUpdated, forgetTab } from "../src/background/tab-updated"
-import { onPermissionsAdded } from "../src/background/follow-all"
-import { onSiteGrantAdded } from "../src/background/site-grant"
+import { clearAddedBadge, ADD_BADGE_ALARM_NAME, repairSiteWideStubs } from "../src/features/on-page/capture"
+import { handleTabUpdated, forgetTab } from "../src/features/on-page/tab-updated"
+import { onPermissionsAdded } from "../src/features/on-page/follow-all"
+import { onSiteGrantAdded } from "../src/features/sources/site-grant"
 import { applyClientIdentityRule } from "../src/background/client-identity"
 import { applyImageRefererRule } from "../src/background/image-referer"
 import { applyCoverCookieRules } from "../src/background/cover-cookies"
 import { beginUserSourcesInit, userSourcesReady } from "../src/background/user-sources-ready"
-import { NEW_CHAPTERS_NOTIFICATION_ID } from "../src/notifications"
-import { createBackup, recordAnalyticsEvent } from "../src/database"
-import { openWelcomeOnInstall } from "../src/link-handoff"
-import { registerSeededSources, runSourceMigrationSeed } from "../src/migration/seed-register"
-import { removeUntouchedSamples } from "../src/migration/sample-cleanup"
-import { noteInstallDataChoice } from "../src/community"
+import { NEW_CHAPTERS_NOTIFICATION_ID } from "../src/features/updates/notifications"
+import { createBackup } from "../src/core/repositories/backups"
+import { recordAnalyticsEvent } from "../src/core/repositories/analytics"
+import { openWelcomeOnInstall } from "../src/features/account-sync/link-handoff"
+import { registerSeededSources, runSourceMigrationSeed } from "../src/features/sources/seed-register"
+import { removeUntouchedSamples } from "../src/features/library/sample-cleanup"
+import { noteInstallDataChoice } from "../src/features/community/community"
 import {
     updateAlarmName,
     updateContinueAlarmName,
@@ -48,11 +49,12 @@ import {
     configureAnalyticsAlarm,
     configureOfficialSitesAlarm
 } from "../src/background/alarms"
-import { refreshOfficialSites } from "../src/official-sources"
-import { flushUsageAnalytics } from "../src/background/analytics-flush"
-import { dropStaleAnalyticsInstallId, restartUsageWindow, restartUsageWindowOnUpdate } from "../src/analytics-usage"
-import { initUserSources } from "../src/arch-sources"
-import { loadSiteSessions } from "../src/site-session"
+import { refreshOfficialSites } from "../src/features/sources/official-sources"
+import { flushUsageAnalytics } from "../src/features/stats/analytics-flush"
+import { dropStaleAnalyticsInstallId, restartUsageWindowOnUpdate } from "../src/features/stats/analytics-usage"
+import { restartUsageWindow } from "../src/core/usage-window"
+import { initUserSources } from "../src/features/sources/arch-sources"
+import { loadSiteSessions } from "../src/features/sources/site-session"
 import {
     checkScheduledUpdates,
     checkExtensionUpdate,
@@ -60,22 +62,23 @@ import {
     clearStaleUpdateProgress,
     abortLongRunningTasks,
     markUpdatePending,
-    clearUpdatePending
-} from "../src/handlers/updates-sources"
-import { runCommunitySync } from "../src/handlers/community"
-import { runAccountSync } from "../src/handlers/account"
-import { runAniListSync, abortAniListSync } from "../src/handlers/anilist"
-import { autoPush, runAutoBackup } from "../src/handlers/data-sync-settings"
+    clearUpdatePending,
+    siteAccessChanged
+} from "../src/features/updates/handlers"
+import { runCommunitySync } from "../src/features/community/handlers"
+import { runAccountSync } from "../src/features/account-sync/account-handlers"
+import { runAniListSync, abortAniListSync } from "../src/features/anilist/handlers"
+import { autoPush, runAutoBackup } from "../src/features/data-sync/data-sync-settings-handlers"
 import { getSettings } from "../src/settings"
 import { handlers } from "../src/background/dispatch"
-import { MUTATION_SCOPES } from "../src/background/mutation-scopes"
-import { publishLive } from "../src/live"
+import { changeBus, forwardChangesToPages } from "../src/core/events"
 import { assertSenderMayRequest, fromExtensionOrigin } from "../src/background/sender-gate"
-import { closeLeftoverInternalTabs } from "../src/background/tab-fetch"
+import { closeLeftoverInternalTabs } from "../src/features/sources/tab-fetch"
 import { lockStorageToExtension } from "../src/background/storage-access"
-import { protectedStoreReady } from "../src/protected-store"
+import { protectedStoreReady } from "../src/core/protected-store"
 
 export default defineBackground(() => {
+    forwardChangesToPages(changeBus)
     void lockStorageToExtension()
     void protectedStoreReady().catch(error => console.error("[AMR] Could not open the protected store", error))
     // The in-memory registry is rebuilt on every worker start (including an idle wake), so profile
@@ -119,7 +122,7 @@ export default defineBackground(() => {
     })
 
     // One-time, additive seed of generic-engine profiles for the sources in THIS library (see
-    // src/migration/seed-register.ts). A failure must never break install/update housekeeping.
+    // src/features/sources/seed-register.ts). A failure must never break install/update housekeeping.
     const migrationSeed = (): Promise<void> =>
         runSourceMigrationSeed().then(
             () => undefined,
@@ -186,6 +189,9 @@ export default defineBackground(() => {
     })
     browser.permissions.onAdded.addListener(onPermissionsAdded)
     browser.permissions.onAdded.addListener(onSiteGrantAdded)
+    // The site-off titles are kept until the library or site access changes.
+    browser.permissions.onAdded.addListener(siteAccessChanged)
+    browser.permissions.onRemoved.addListener(siteAccessChanged)
 
     // Re-arm alarms on browser startup in case they were cleared (profile wipe,
     // browser crash, edge-case alarm storage corruption). onInstalled only fires
@@ -344,13 +350,6 @@ export default defineBackground(() => {
                 const handler = handlers[request.type]
                 const ctx: HandlerContext = { sender }
                 const data = await (handler as (r: RuntimeRequest, c: HandlerContext) => Promise<unknown>)(request, ctx)
-                const scopes = MUTATION_SCOPES[request.type]
-                if (scopes) {
-                    publishLive(
-                        scopes,
-                        "mangaId" in request && typeof request.mangaId === "string" ? [request.mangaId] : undefined
-                    )
-                }
                 return success(data)
             } catch (error) {
                 return failure(error)
