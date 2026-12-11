@@ -1,6 +1,6 @@
 import { normalizeTitle } from "@amr/normalize"
 import type { LibraryManga } from "../../core/db/database"
-import type { RecCandidate } from "../metadata/recommendations"
+import type { RecCandidate } from "../metadata"
 
 // A ranked suggestion surfaced in the Suggestions tab. Pure output of scoreSuggestions:
 // no covers are fetched here, the candidate's own coverUrl is carried through.
