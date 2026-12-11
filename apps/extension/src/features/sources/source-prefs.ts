@@ -12,7 +12,7 @@ import {
 } from "../../core/db/database"
 import { listArchProfileRows } from "../../core/repositories/sources"
 import { KeyedView, ViewSummary, rowKeys } from "../../core/views/keyed-view"
-import { titleRows } from "../library/library-views"
+import { titleRows } from "../../core/views/title-rows"
 import { getCachedOfficialSites, isOfficialHost } from "./official-sources"
 import {
     appendNewSources,
