@@ -29,7 +29,7 @@ import { createBackup } from "../../core/repositories/backups"
 import { forgetSyncShadows } from "../../core/repositories/shadows"
 import { clearHistory } from "../../core/repositories/history"
 import { cacheCover, dropCachedCover, dropPlaceholderCover } from "../../core/repositories/covers"
-import { getActivityCalendar, getLocalStats } from "../stats/stats"
+import { getActivityCalendar, getLocalStats } from "../stats"
 import {
     chaptersForLanguage,
     findSource,
