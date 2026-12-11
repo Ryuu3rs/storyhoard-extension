@@ -2,7 +2,7 @@ import "fake-indexeddb/auto"
 import { beforeEach, describe, expect, it, onTestFinished, vi } from "vitest"
 import { invalidateAllViews } from "../../core/views/keyed-view"
 import { db, trackTitles, type LibraryManga } from "../../core/db/database"
-import { removeManga, updateManga } from "../../core/repositories/library"
+import { removeManga } from "../../core/repositories/library"
 import { isCatalogAdd } from "../titles/find-source"
 import { libraryOverview, listTitles, withDisplayValues } from "./library-views"
 import { getLocalStats } from "../stats/stats"
@@ -103,7 +103,7 @@ describe("libraryOverview", () => {
         await db.manga.bulkPut(LIBRARY)
         await libraryOverview()
 
-        await updateManga("a", { latestChapterNumber: 6, updatedAt: 11 })
+        await trackTitles(["a"], () => db.manga.update("a", { latestChapterNumber: 6, updatedAt: 11 }))
         await removeManga("c")
         await trackTitles(["g"], () => db.manga.put(title("g", { updatedAt: 20 })))
 

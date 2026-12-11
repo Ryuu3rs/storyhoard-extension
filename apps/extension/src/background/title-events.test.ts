@@ -16,8 +16,7 @@ import {
     removeManga,
     removeSyncedMangaUnlessNewer,
     seedDatabase,
-    switchMangaSource,
-    updateManga
+    switchMangaSource
 } from "../core/repositories/library"
 import {
     clampIdSizedChapterNumbers,
@@ -730,7 +729,7 @@ const bulkCases: TitleCase[] = [
             await seedTitle(TITLE, { rating: 2 })
             await seedTitle(OTHER)
             envelope = await exportDatabase()
-            await updateManga(TITLE, { rating: undefined })
+            await db.manga.update(TITLE, { rating: undefined })
         },
         write: () => importDatabase(envelope),
         changes: true
@@ -740,7 +739,7 @@ const bulkCases: TitleCase[] = [
         seed: async () => {
             await seedTitle()
             await createBackup("pre-import")
-            await updateManga(TITLE, { rating: 3 })
+            await db.manga.update(TITLE, { rating: 3 })
         },
         write: async () => {
             const [backup] = await db.backups.toArray()

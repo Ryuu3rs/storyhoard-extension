@@ -17,7 +17,8 @@ vi.stubGlobal("fetch", fetchMock)
 const { db } = await import("../../core/db/database")
 const { getAccountProfile, getTombstones, recordTombstone, clearTombstones, toSyncItem } = await import("./account")
 const { accountHandlers, runAccountSync, applyRemoteItem } = await import("./account-handlers")
-const { updateManga } = await import("../../core/repositories/library")
+const { setRating, setReadingPrefs } = await import("../../core/repositories/titles")
+const { trackTitles } = await import("../../core/db/database")
 const { importDatabase, libraryChangeSignature } = await import("../../core/repositories/backups")
 const { saveProgress } = await import("../../core/repositories/progress")
 const { libraryHandlers } = await import("../library/handlers")
@@ -622,24 +623,26 @@ describe("applyRemoteItem", () => {
     })
 
     it("does not regress updatedAt when a user edit lands during applyRemoteItem (TOCTOU)", async () => {
-        const { updateManga } = await import("../../core/repositories/library")
         await db.manga.put(manga({ id: "m1", title: "One", updatedAt: 100 }))
         const server = { clientId: "m1", title: "One", normalizedTitle: "one", clientUpdatedAt: 200 } as never
 
         const orig = db.manga.get.bind(db.manga)
         let once = true
+        let editedAt: number | undefined
         vi.spyOn(db.manga, "get").mockImplementation((async (id: string) => {
             const row = await orig(id)
             if (once && id === "m1") {
                 once = false
-                await updateManga("m1", { pageFit: "width", updatedAt: 300 } as never)
+                await setReadingPrefs("m1", { pageFit: "width" })
+                editedAt = (await orig("m1"))!.updatedAt
             }
             return row
         }) as never)
         await applyRemoteItem(server)
         vi.restoreAllMocks()
 
-        expect((await db.manga.get("m1"))?.updatedAt).toBe(300)
+        expect(editedAt).toBeGreaterThan(200)
+        expect((await db.manga.get("m1"))?.updatedAt).toBe(editedAt)
     })
 })
 
@@ -1326,7 +1329,7 @@ describe("hostile or malformed account payloads", () => {
         await runAccountSync()
         expect(pushedIds()).not.toContain("mine")
 
-        await updateManga("mine", { rating: 5, updatedAt: Date.now() } as Partial<LibraryManga>)
+        await setRating("mine", 5)
         fetchMock.mockClear()
         await runAccountSync()
         expect(pushedIds()).toContain("mine")
@@ -1348,7 +1351,7 @@ describe("hostile or malformed account payloads", () => {
         })
         await runAccountSync()
 
-        await updateManga("mine", { rating: 4, updatedAt: Date.now() } as Partial<LibraryManga>)
+        await setRating("mine", 4)
         fetchMock.mockClear()
         await runAccountSync()
         expect(pushedIds()).toContain("mine")
@@ -2276,7 +2279,9 @@ describe("devices on different sources", () => {
         expect(posted().some(i => i["clientId"] === "d1")).toBe(false)
 
         // This device's own update check finds a new chapter on its source: still not the account's to take.
-        await updateManga("d1", { latestChapterNumber: 125, updatedAt: Date.now() } as Partial<LibraryManga>)
+        await trackTitles(["d1"], () =>
+            db.manga.update("d1", { latestChapterNumber: 125, updatedAt: Date.now() } as Partial<LibraryManga>)
+        )
         fetchMock.mockClear()
         await runAccountSync()
         expect(posted().some(i => i["clientId"] === "d1" && "latestChapterNumber" in i)).toBe(false)

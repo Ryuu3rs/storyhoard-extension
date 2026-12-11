@@ -2,7 +2,7 @@ import "fake-indexeddb/auto"
 import { afterEach, beforeEach, describe, expect, it } from "vitest"
 import { changeBus, type ChangeBatch } from "../events"
 import { db, trackAllTitles, trackTitles, type LibraryManga } from "../db/database"
-import { updateManga } from "./library"
+import { setRating } from "./titles"
 import { changeEventFor, changedFields } from "./row-changes"
 
 const A = "src-a:manga:a"
@@ -163,7 +163,7 @@ describe("a tracked write inside a transaction that aborts", () => {
         await expect(
             db.transaction("rw", db.manga, db.sourceLinks, async () => {
                 await trackTitles([A], () => db.manga.update(A, { title: "renamed" }))
-                await updateManga(A, { notes: "x" } as Partial<LibraryManga>)
+                await setRating(A, 3)
                 throw new Error("abort")
             })
         ).rejects.toThrow("abort")

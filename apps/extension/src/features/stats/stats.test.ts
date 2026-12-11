@@ -1,8 +1,7 @@
 import "fake-indexeddb/auto"
 import { beforeEach, describe, expect, it, onTestFinished, vi } from "vitest"
 import { invalidateAllViews } from "../../core/views/keyed-view"
-import { db, type LibraryManga } from "../../core/db/database"
-import { updateManga } from "../../core/repositories/library"
+import { db, trackTitles, type LibraryManga } from "../../core/db/database"
 import { saveProgress } from "../../core/repositories/progress"
 import { getActivityCalendar, getLocalStats } from "./stats"
 import { recordChanges } from "../../test-support/change-recorder"
@@ -211,7 +210,7 @@ describe("getLocalStats as views kept current by change events", () => {
     it("reports nothing and reads nothing again for a write that changes nothing", async () => {
         await seed()
         const before = await getLocalStats()
-        await updateManga("m1", { rating: 4 })
+        await trackTitles(["m1"], () => db.manga.update("m1", { rating: 4 }))
         expect(changes.events()).toEqual([])
         const reads = [...scans(), vi.spyOn(db.manga, "bulkGet"), vi.spyOn(db.progress, "where")]
 

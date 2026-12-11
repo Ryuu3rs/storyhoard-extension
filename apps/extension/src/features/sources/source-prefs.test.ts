@@ -7,7 +7,7 @@ import type { HandlerContext } from "../../background/handler-types"
 vi.stubGlobal("browser", fakeBrowser)
 
 const { db, trackTitles } = await import("../../core/db/database")
-const { removeManga, updateManga } = await import("../../core/repositories/library")
+const { removeManga } = await import("../../core/repositories/library")
 const { exportDatabase, importDatabase } = await import("../../core/repositories/backups")
 const { putArchProfile } = await import("../../core/repositories/sources")
 const { getRankedSourceOrder, listSourceLabels, listSourcePingTargets, moveSource, setSourceName, labelForSource } =
@@ -336,8 +336,8 @@ describe("listSourceLabels work", () => {
     it("reads again only the title a change names, never the whole library", async () => {
         await db.manga.bulkPut([row("t1", "zeta"), row("t2", "alpha"), row("t3", "alpha")])
         expect((await listSourceLabels()).filter(i => i.used).map(i => i.id)).toEqual(["alpha", "zeta"])
-        await updateManga("t1", { sourceUrl: "https://www.zeta.example/t1" })
-        await updateManga("t3", { sourceId: "zeta" })
+        await trackTitles(["t1"], () => db.manga.update("t1", { sourceUrl: "https://www.zeta.example/t1" }))
+        await trackTitles(["t3"], () => db.manga.update("t3", { sourceId: "zeta" }))
         const scans = [
             vi.spyOn(db.manga, "toArray"),
             vi.spyOn(db.versions, "toArray"),
@@ -356,7 +356,7 @@ describe("listSourceLabels work", () => {
     it("reads nothing again for a write that changes nothing", async () => {
         await db.manga.bulkPut([row("t1", "zeta"), row("t2", "alpha")])
         const first = await listSourceLabels()
-        await updateManga("t1", { sourceId: "zeta" })
+        await trackTitles(["t1"], () => db.manga.update("t1", { sourceId: "zeta" }))
         const reads = [
             vi.spyOn(db.manga, "toArray"),
             vi.spyOn(db.manga, "bulkGet"),

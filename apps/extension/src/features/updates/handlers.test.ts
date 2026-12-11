@@ -3,7 +3,7 @@ import type { ChapterRecord, MangaRecord, SourceLinkRecord } from "@amr/contract
 import { SourceChallengeError, SourceError, SourceRequestError } from "@amr/source-sdk"
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest"
 import { registerFakeSites } from "../../fake-sites"
-import { db, guardMangaOnCreate, guardMangaOnUpdate } from "../../core/db/database"
+import { db, guardMangaOnCreate, guardMangaOnUpdate, trackTitles } from "../../core/db/database"
 import { switchMangaSource } from "../../core/repositories/library"
 import type { LibraryManga } from "../../core/db/database"
 import { _resetProtectedStoreForTests, getProtected } from "../../core/protected-store"
@@ -3872,11 +3872,10 @@ describe("statusWithSiteOffTitles", () => {
         const fullReads = () => [vi.spyOn(db.manga, "toArray"), vi.spyOn(db.sourceLinks, "toArray")]
 
         it("reads only the title a change names, never the whole library again", async () => {
-            const { updateManga } = await import("../../core/repositories/library")
             await seedLibrary()
             expect(await offIds()).toEqual(["m-gone", "m-off", "m-off-2"])
 
-            await updateManga("m-off-2", { onHold: true })
+            await trackTitles(["m-off-2"], () => db.manga.update("m-off-2", { onHold: true }))
             const scans = fullReads()
             const titleReads = vi.spyOn(db.manga, "bulkGet")
 
@@ -3886,12 +3885,11 @@ describe("statusWithSiteOffTitles", () => {
         })
 
         it("reports nothing and works nothing out again for a write that changes nothing", async () => {
-            const { updateManga } = await import("../../core/repositories/library")
             await seedLibrary()
             await offIds()
             changes.clear()
 
-            await updateManga("m-off", { title: "Off Site Title" })
+            await trackTitles(["m-off"], () => db.manga.update("m-off", { title: "Off Site Title" }))
 
             expect(changes.events()).toEqual([])
             const scans = fullReads()
@@ -3928,13 +3926,12 @@ describe("statusWithSiteOffTitles", () => {
 
         it("keeps a site's titles on the list after its access is taken back mid-build", async () => {
             const { siteAccessChanged } = await import("./handlers")
-            const { updateManga } = await import("../../core/repositories/library")
             await db.manga.bulkPut([makeManga({ id: "m1" }), makeManga({ id: "m2", sourceId: "kagane" })])
             await db.sourceLinks.bulkPut([makeLink("m1"), makeLink("m2", "kagane")])
             expect(await offIds()).toBeUndefined()
 
             // A title change makes the next read build the list again.
-            await updateManga("m2", { title: "m2 renamed" })
+            await trackTitles(["m2"], () => db.manga.update("m2", { title: "m2 renamed" }))
             let release!: () => void
             accessHold.hold = new Promise<void>(resolve => (release = resolve))
             let building!: () => void
