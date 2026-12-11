@@ -10,7 +10,7 @@ import {
 import { getLogs } from "../../core/repositories/logs"
 import { getAnalyticsSummary, recordAnalyticsEvent } from "../../core/repositories/analytics"
 import { resolveChapterUrl } from "../sources/sources"
-import { getAniListConfig } from "../anilist/anilist"
+import { getAniListConfig } from "../anilist"
 import { getSyncConfig } from "./sync"
 import { getCommunityProfile } from "../community"
 import { getAccountProfile } from "../account-sync/account"
