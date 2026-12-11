@@ -6,12 +6,12 @@ import { beforeEach, describe, expect, it, vi } from "vitest"
 vi.stubGlobal("browser", fakeBrowser)
 
 const { _resetProtectedStoreForTests, getProtected, PROTECTED_KEYS, protectedStoreReady, setProtected } =
-    await import("./core/protected-store")
-const { getAccountProfile, updateAccountProfile } = await import("./features/account-sync/account")
-const { getAniListConfig, setAniListConfig } = await import("./features/anilist/anilist")
-const { getSyncConfig, setSyncConfig } = await import("./features/data-sync/sync")
-const { getCommunityProfile, updateCommunityProfile } = await import("./features/community/community")
-const { approveSiteOrigins, holdsChosenAccess } = await import("./features/sources/site-approvals")
+    await import("./protected-store")
+const { getAccountProfile, updateAccountProfile } = await import("../features/account-sync/account")
+const { getAniListConfig, setAniListConfig } = await import("../features/anilist/anilist")
+const { getSyncConfig, setSyncConfig } = await import("../features/data-sync/sync")
+const { getCommunityProfile, updateCommunityProfile } = await import("../features/community/community")
+const { approveSiteOrigins, holdsChosenAccess } = await import("../features/sources/site-approvals")
 
 beforeEach(async () => {
     fakeBrowser.reset()
@@ -108,7 +108,7 @@ describe("the secrets stay out of storage.local, where content scripts can reach
 // A new worker or page: same database, fresh modules that have not checked storage.local yet.
 async function freshWorker() {
     vi.resetModules()
-    return { ...(await import("./features/account-sync/account")), ...(await import("./features/data-sync/sync")) }
+    return { ...(await import("../features/account-sync/account")), ...(await import("../features/data-sync/sync")) }
 }
 
 async function withRawStore(change: (kv: Table<{ key: string; value: unknown }, string>) => Promise<unknown>) {

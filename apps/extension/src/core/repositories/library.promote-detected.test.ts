@@ -1,8 +1,8 @@
 import "fake-indexeddb/auto"
 import { beforeEach, describe, expect, it, vi } from "vitest"
-import { db } from "./core/db/database"
-import { promoteDetectedManga } from "./core/repositories/library"
-import type { LibraryManga } from "./core/db/database"
+import { db } from "../db/database"
+import { promoteDetectedManga } from "./library"
+import type { LibraryManga } from "../db/database"
 
 const DETECTED = "detected:reader.example"
 const FOLLOWED = "reader.example"

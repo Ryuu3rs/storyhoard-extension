@@ -1,7 +1,7 @@
 import "fake-indexeddb/auto"
 import { describe, it, expect, beforeEach } from "vitest"
-import { db } from "./core/db/database"
-import { recordLog, getLogs, LOG_MAX } from "./core/repositories/logs"
+import { db } from "../db/database"
+import { recordLog, getLogs, LOG_MAX } from "./logs"
 
 beforeEach(async () => {
     await db.logs.clear()
