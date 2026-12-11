@@ -2,21 +2,23 @@ import { readFileSync } from "node:fs"
 import { fileURLToPath } from "node:url"
 import { describe, expect, it } from "vitest"
 
-// App.svelte is not mounted under vitest, so these pin the import/restore wiring at source level.
-const app = readFileSync(fileURLToPath(new URL("../entrypoints/app/App.svelte", import.meta.url)), "utf8")
+// The app page is not mounted under vitest, so these pin the import/restore wiring at source level.
+const read = (path: string) => readFileSync(fileURLToPath(new URL(path, import.meta.url)), "utf8")
+const app = read("../entrypoints/app/App.svelte")
+const dataSection = read("../entrypoints/app/sections/DataSection.svelte")
 
-function fnBody(name: string): string {
-    const start = app.indexOf(`function ${name}(`)
+function fnBody(name: string, source = app): string {
+    const start = source.indexOf(`function ${name}(`)
     expect(start).toBeGreaterThan(-1)
-    const next = app.indexOf("\n    async function ", start + 1)
-    const nextSync = app.indexOf("\n    function ", start + 1)
+    const next = source.indexOf("\n    async function ", start + 1)
+    const nextSync = source.indexOf("\n    function ", start + 1)
     const end = Math.min(...[next, nextSync].filter(i => i > -1))
-    return app.slice(start, end)
+    return source.slice(start, end)
 }
 
 describe("App import and restore wiring", () => {
     it("defaults import conflicts to merge, matching the backend", () => {
-        const body = fnBody("processImport")
+        const body = fnBody("processImport", dataSection)
         expect(body).toContain('"merge" as ImportResolution')
         expect(body).not.toContain('"overwrite" as ImportResolution')
     })
@@ -28,8 +30,8 @@ describe("App import and restore wiring", () => {
     })
 
     it("reports skipped records after an import and a restore", () => {
-        expect(fnBody("applyImport")).toMatch(/skipped/)
-        expect(fnBody("applyImport")).toMatch(/result\.skipped/)
-        expect(fnBody("restoreBackupById")).toMatch(/skipped/)
+        expect(fnBody("applyImport", dataSection)).toMatch(/skipped/)
+        expect(fnBody("applyImport", dataSection)).toMatch(/result\.skipped/)
+        expect(fnBody("restoreBackupById", dataSection)).toMatch(/skipped/)
     })
 })

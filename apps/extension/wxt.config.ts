@@ -22,7 +22,7 @@ import {
     METADATA_COVER_ORIGINS,
     sourceOriginsFor,
     type SiteSet
-} from "./src/permissions"
+} from "./src/features/sources/permissions"
 
 // Build marker shown in the UI next to the (release-please-owned) version, so a local dev build
 // is identifiable while testing without hand-bumping the version. Short commit + a "+" when the

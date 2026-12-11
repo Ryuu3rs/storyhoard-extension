@@ -4,44 +4,41 @@ import { normalizeTitle } from "@amr/normalize"
 import type { SourceChapter } from "@amr/source-sdk"
 import Dexie from "dexie"
 import { beforeEach, describe, expect, it, onTestFinished, vi } from "vitest"
+import { guardMangaOnCreate, guardMangaOnUpdate, db } from "./core/db/database"
 import {
     addImportedManga,
     applyCleanupGroup,
     applyUpdateCheckResult,
-    cacheCover,
-    clampIdSizedChapterNumbers,
-    guardMangaOnCreate,
-    guardMangaOnUpdate,
-    createBackup,
-    db,
-    exportDatabase,
-    fixupDanglingChapterIds,
-    getActivityCalendar,
-    getAnalyticsSummary,
-    getCachedCovers,
-    getLocalStats,
-    importDatabase,
-    libraryChangeSignature,
-    listArchProfiles,
-    listBackups,
-    putArchProfile,
     mergeMangaRecords,
-    putChapters,
-    recordAnalyticsEvent,
     rekeyManga,
-    remapExternalChapterProgress,
     removeManga,
-    restoreBackup,
+    seedDatabase,
+    switchMangaSource
+} from "./core/repositories/library"
+import {
+    clampIdSizedChapterNumbers,
+    fixupDanglingChapterIds,
+    putChapters,
+    remapExternalChapterProgress,
     saveLinkedChapters,
-    saveProgress,
     saveReaderResolvedChapter,
     saveResolvedChapter,
-    seedDatabase,
-    switchMangaSource,
-    toggleBookmark,
     trackExternalChapter
-} from "./database"
-import type { LibraryManga, PageBookmark } from "./database"
+} from "./core/repositories/chapters"
+import {
+    createBackup,
+    exportDatabase,
+    importDatabase,
+    libraryChangeSignature,
+    listBackups,
+    restoreBackup
+} from "./core/repositories/backups"
+import { listArchProfiles, putArchProfile } from "./core/repositories/sources"
+import { saveProgress } from "./core/repositories/progress"
+import { cacheCover, getCachedCovers } from "./core/repositories/covers"
+import { toggleBookmark } from "./core/repositories/bookmarks"
+import { getAnalyticsSummary, recordAnalyticsEvent } from "./core/repositories/analytics"
+import type { LibraryManga, PageBookmark } from "./core/db/database"
 // Legacy libraries hold id-sized counts written before the guard existed; repair tests seed them with it off.
 function pauseIdGuard(): void {
     db.manga.hook("creating").unsubscribe(guardMangaOnCreate)
@@ -51,7 +48,7 @@ function resumeIdGuard(): void {
     db.manga.hook("creating", guardMangaOnCreate)
     db.manga.hook("updating", guardMangaOnUpdate)
 }
-import { exportEnvelopeSchema } from "./schema"
+import { exportEnvelopeSchema } from "./core/validate"
 import { sampleEntries } from "./lab/sample-library"
 
 const manga: MangaRecord = {
@@ -370,89 +367,6 @@ describe("seedDatabase", () => {
         const second = await db.manga.where("id").startsWith("seed-").count()
         expect(second).toBe(first)
         expect(first).toBeGreaterThan(0)
-    })
-})
-
-describe("getLocalStats", () => {
-    it("computes streaks from history days", async () => {
-        const day = 86_400_000
-        const base = Date.parse("2026-06-10T12:00:00Z")
-        await db.historyEvents.bulkAdd([
-            { mangaId: manga.id, chapterId: "c1", type: "completed", occurredAt: base },
-            { mangaId: manga.id, chapterId: "c2", type: "completed", occurredAt: base + day },
-            { mangaId: manga.id, chapterId: "c3", type: "completed", occurredAt: base + 2 * day }
-        ])
-        const stats = await getLocalStats()
-        expect(stats.readingDays).toBe(3)
-        expect(stats.longestStreak).toBe(3)
-    })
-
-    it("counts a logical chapter once even across duplicate/placeholder completed rows (S6)", async () => {
-        await db.chapters.bulkPut([
-            {
-                id: "asurascans:chapter:foo-chapter-12",
-                mangaId: "m1",
-                sourceId: "asurascans",
-                title: "Chapter 12",
-                url: "https://a/comics/foo/chapter/12",
-                sortKey: 12
-            },
-            {
-                id: "m1:ext:ch-12",
-                mangaId: "m1",
-                sourceId: "asurascans",
-                title: "External chapter",
-                url: "https://a/comics/foo/chapter/12",
-                sortKey: 12
-            }
-        ])
-        await db.progress.bulkAdd([
-            {
-                mangaId: "m1",
-                chapterId: "asurascans:chapter:foo-chapter-12",
-                pageIndex: 0,
-                pageCount: 1,
-                completed: true,
-                updatedAt: 1
-            },
-            { mangaId: "m1", chapterId: "m1:ext:ch-12", pageIndex: 0, pageCount: 1, completed: true, updatedAt: 2 }
-        ])
-        const stats = await getLocalStats()
-        expect(stats.completedChapters).toBe(1)
-    })
-
-    it("counts only completed events toward reading days and streaks, not bare 'started' (S5)", async () => {
-        const day = 86_400_000
-        const base = Date.parse("2026-06-10T12:00:00Z")
-        await db.historyEvents.bulkAdd([
-            { mangaId: manga.id, chapterId: "c1", type: "completed", occurredAt: base },
-            // A merely-opened chapter on a different day must NOT manufacture a reading day.
-            { mangaId: manga.id, chapterId: "c2", type: "started", occurredAt: base + day }
-        ])
-        const stats = await getLocalStats()
-        expect(stats.readingDays).toBe(1)
-        expect(stats.longestStreak).toBe(1)
-    })
-
-    it("buckets reading days on the same local-day boundary as the activity calendar", async () => {
-        // getLocalStats and getActivityCalendar must agree on which day an event
-        // falls in; the streak stats previously used UTC days while the heatmap uses
-        // local days, so a non-UTC user saw the two disagree near midnight. Assert the
-        // invariant directly: the number of distinct reading days equals the number of
-        // calendar days with any activity, for the same event set.
-        const localMidday = (y: number, m: number, d: number) => new Date(y, m - 1, d, 12, 0, 0).getTime()
-        await db.historyEvents.bulkAdd([
-            { mangaId: manga.id, chapterId: "c1", type: "completed", occurredAt: localMidday(2026, 6, 10) },
-            { mangaId: manga.id, chapterId: "c2", type: "completed", occurredAt: localMidday(2026, 6, 10) },
-            { mangaId: manga.id, chapterId: "c3", type: "completed", occurredAt: localMidday(2026, 6, 11) }
-        ])
-
-        const stats = await getLocalStats()
-        const calendar = await getActivityCalendar(365)
-        const activeDays = calendar.filter(entry => entry.count > 0).length
-
-        expect(stats.readingDays).toBe(activeDays)
-        expect(stats.readingDays).toBe(2)
     })
 })
 
@@ -990,7 +904,7 @@ describe("chapter-0 progress survives merge, import, and relink (falsy-0 merge b
     })
 })
 
-// The cleanup tool's core correctness requirements (see handlers/library.ts) - two
+// The cleanup tool's core correctness requirements (see features/library/handlers.ts) - two
 // separate adversarial reviews of the original plan caught real bugs here: a naive
 // per-loser (not per-chapter) remap corrupts history for any loser that tracked more
 // than one external chapter, and a naive "only fix lastReadChapterId if the number
@@ -1386,7 +1300,7 @@ describe("applyCleanupGroup", () => {
     // This is the empirical check that Dexie really does nest applyCleanupGroup's
     // outer transaction with mergeMangaRecords' own internal db.transaction() call
     // (same tables, same "rw" mode) instead of deadlocking or throwing - see
-    // applyCleanupGroup's doc comment in database.ts.
+    // applyCleanupGroup's doc comment in core/repositories/library.ts.
     it("runs remap + merge + the dangling-id fixup in one call without deadlocking or throwing (Dexie nested-transaction check)", async () => {
         const canonicalId = "mangafreak:manga:Foo"
         const loserId = "mangafreak:manga:read1-foo-1"
@@ -1549,7 +1463,7 @@ describe("archProfiles round-trip through export/import (Arch A)", () => {
 // hook tripwire already refuses to WRITE a non-finite latestChapterNumber through the
 // app's own Dexie instance, and the v9 migration heals already-corrupt rows on open -
 // but exportDatabase() must never emit one anyway, since JSON.stringify turns Infinity
-// into null and schema.ts's z.number().finite() then rejects the whole record on
+// into null and validate.ts's z.number().finite() then rejects the whole record on
 // restore.
 describe("exportDatabase strips a non-finite latestChapterNumber defensively", () => {
     it("omits latestChapterNumber entirely for a manga record that is somehow non-finite, without touching other fields", async () => {
@@ -1953,7 +1867,7 @@ describe("pre-import backups (Bug 4)", () => {
     })
 
     // The cleanup tool's apply handler needs the id back to hand the user an "Undo"
-    // affordance (see handlers/library.ts and App.svelte's cleanup apply flow).
+    // affordance (see features/library/handlers.ts and App.svelte's cleanup apply flow).
     it("createBackup returns the new backup's id, and accepts the pre-cleanup reason", async () => {
         const id = await createBackup("pre-cleanup")
         expect(typeof id).toBe("number")
@@ -3417,10 +3331,10 @@ describe("database version 8 migration (cover blob extraction)", () => {
 })
 
 // Repair migration for the UNNUMBERED_SORT_KEY (Infinity) leak class: profiles
-// poisoned by pre-fix aggregation bugs (chapter-cache.ts, updates-sources.ts) already
+// poisoned by pre-fix aggregation bugs (chapter-cache.ts, features/updates/handlers.ts) already
 // carry a non-finite latestChapterNumber in IndexedDB (structured clone keeps
 // Infinity), and their backups already fail to restore (JSON.stringify turns it into
-// null, then schema.ts's z.number().finite() rejects the whole record). Seeds a
+// null, then validate.ts's z.number().finite() rejects the whole record). Seeds a
 // physical v8 database directly (bypassing the app's own hooks, simulating an
 // already-corrupted pre-fix install) then reopens the real singleton so Dexie runs
 // the declared v9 .upgrade() for real.

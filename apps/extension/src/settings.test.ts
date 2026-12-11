@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest"
+import { changeBus, type ChangeBatch } from "./core/events"
 import { runtimeRequestSchema } from "./runtime"
 import { defaultSettings, getSettings, updateSettings } from "./settings"
 
@@ -99,5 +100,62 @@ describe("updateIntervalMinutes", () => {
                     .success
             ).toBe(false)
         }
+    })
+})
+
+describe("settings writes", () => {
+    function capture() {
+        changeBus.flush()
+        const batches: ChangeBatch[] = []
+        const stop = changeBus.subscribe(batch => batches.push(batch))
+        return {
+            batches,
+            done() {
+                changeBus.flush()
+                stop()
+            }
+        }
+    }
+
+    it("reports the fields that changed once the write is stored", async () => {
+        stubStorage()
+        const seen = capture()
+        await updateSettings({ autoAdd: false, theme: defaultSettings.theme })
+        seen.done()
+        expect(seen.batches).toEqual([[{ table: "settings", fields: ["autoAdd"] }]])
+    })
+
+    it("reports nothing when the patch changes nothing", async () => {
+        stubStorage()
+        const seen = capture()
+        await updateSettings({ autoAdd: defaultSettings.autoAdd })
+        seen.done()
+        expect(seen.batches).toEqual([])
+    })
+
+    it("runs two writes one after the other, so neither patch is lost", async () => {
+        stubStorage()
+        const seen = capture()
+        await Promise.all([updateSettings({ autoAdd: false }), updateSettings({ markReadOnVisit: false })])
+        seen.done()
+        const stored = await getSettings()
+        expect(stored.autoAdd).toBe(false)
+        expect(stored.markReadOnVisit).toBe(false)
+        expect(seen.batches).toEqual([[{ table: "settings", fields: ["autoAdd", "markReadOnVisit"] }]])
+    })
+
+    it("keeps the next write running after one fails", async () => {
+        stubStorage()
+        const failing = vi.fn().mockRejectedValueOnce(new Error("quota"))
+        const local = (globalThis as unknown as { browser: { storage: { local: { set: unknown } } } }).browser.storage
+            .local
+        const realSet = local.set as (items: Record<string, unknown>) => Promise<void>
+        local.set = async (items: Record<string, unknown>) => {
+            await failing()
+            return realSet(items)
+        }
+        await expect(updateSettings({ autoAdd: false })).rejects.toThrow("quota")
+        await updateSettings({ markReadOnVisit: false })
+        expect((await getSettings()).markReadOnVisit).toBe(false)
     })
 })

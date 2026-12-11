@@ -1,0 +1,63 @@
+export { addSourceFromTab, deriveSeedListOnVisit, knownSourceFor } from "./add-source-handlers"
+export {
+    captureTabSignals,
+    chapterListForUrl,
+    findUpgradeableSeed,
+    isProfileSource,
+    isTabListSource,
+    isTextNumberedSource,
+    isTrackingOnlySource,
+    lacksSiteAccess,
+    renderedSelectorsOf,
+    resyncStoredArchProfiles,
+    rollBackHealedRecipe,
+    rowOrigin
+} from "./arch-sources"
+export { DETECTED_SOURCE_PREFIX, detectedPageFor, isDetectedSourceId } from "./detected-site"
+export { isHostnameTitle } from "./fix-it-groups"
+export { adoptFormerSeriesEntries, followMovedSeries, isSeriesGone } from "./moved-series"
+export {
+    OFFICIAL_SITES_DEFAULT,
+    getCachedOfficialSites,
+    isOfficialHost,
+    isVerifiedOfficialHost,
+    type OfficialSite
+} from "./official-sources"
+export { ALL_SITES_ORIGIN, allSitesPermission } from "./permissions"
+export { inSlowLane, readProfileHealth, recordProfileRuns, type ProfileRunObservation } from "./profile-health"
+export { runSourceMigrationSeed } from "./seed-register"
+export { onSiteApprovalsChanged } from "./site-approvals"
+export { recordChallengedSites } from "./site-session"
+export {
+    getRankedSourceOrder,
+    labelForSource,
+    listSourceLabels,
+    listSourcePingTargets,
+    onSourceDomain
+} from "./source-prefs"
+export { isAddableUrl, registrableDomain } from "./source-scope"
+export {
+    chaptersForLanguage,
+    checkSourcePermission,
+    findSeriesOnSource,
+    findSource,
+    followedSourceForDetected,
+    getMangaChapters,
+    getPagesCapableSourceIds,
+    getSourceById,
+    identifyUnder,
+    listChaptersBySource,
+    listChaptersForSource,
+    listChaptersFromSourceHtml,
+    listMangaChapters,
+    resolveChapterFromHtml,
+    resolveChapterUrl,
+    resolveCoverFor,
+    resolveGenresFor,
+    resolveMangaMetadata,
+    resolveMangaUrl,
+    searchManga,
+    tabOriginsForSource,
+    type MangaSearchResult
+} from "./sources"
+export { fetchChapterHtmlViaTab, isInternalTab, isInternalUrl } from "./tab-fetch"
