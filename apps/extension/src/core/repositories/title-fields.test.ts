@@ -1244,6 +1244,59 @@ describe("AniList completing a finished series (markCompletedFromAniList)", () =
         expect(after.status).toBe("completed")
     })
 
+    it("a read exactly at the total keeps its whole group, its time too", async () => {
+        const before = full(ID, "src-a", { ...A_VALUES, lastReadChapterNumber: 50, lastReadAt: AT - 1 }, "a")
+        await db.manga.put(before)
+        await db.chapters.put(chapter(ID, "src-a", 50))
+        await intents.markCompletedFromAniList(ID, 50, AT)
+        expect(pickRead((await db.manga.get(ID))!)).toEqual(pickRead(before))
+    })
+
+    it("a fractional read just below the total rises to the total", async () => {
+        await db.manga.put(
+            full(ID, "src-a", { ...A_VALUES, lastReadChapterNumber: 49.5, latestChapterNumber: 49.5 }, "a")
+        )
+        await intents.markCompletedFromAniList(ID, 50, AT)
+        expect(await db.manga.get(ID)).toMatchObject({ lastReadChapterNumber: 50, latestChapterNumber: 50 })
+    })
+
+    it("a completion over a newer status still raises the read, with the read time and the status as they were", async () => {
+        const before = full(
+            ID,
+            "src-a",
+            {
+                ...A_VALUES,
+                lastReadChapterNumber: 5,
+                lastReadAt: AT - 5,
+                readingStatus: "paused",
+                readingStatusUpdatedAt: AT + 10,
+                updatedAt: AT + 10
+            },
+            "a"
+        )
+        await db.manga.put(before)
+        await intents.markCompletedFromAniList(ID, 20, AT)
+        const after = await db.manga.get(ID)
+        expect(after).toMatchObject({
+            lastReadChapterNumber: 20,
+            lastReadAt: AT - 5,
+            readingStatus: "paused",
+            readingStatusUpdatedAt: AT + 10,
+            updatedAt: AT + 10
+        })
+        expectNone(
+            named(
+                intentProblems(after, before, [
+                    "status",
+                    "latestChapterAt",
+                    "lastReadChapterNumber",
+                    "lastReadChapterUrl",
+                    "lastReadChapterId"
+                ])
+            )
+        )
+    })
+
     it("a title that is gone writes nothing", async () => {
         await intents.markCompletedFromAniList(ID, 20, AT)
         expect(await db.manga.count()).toBe(0)

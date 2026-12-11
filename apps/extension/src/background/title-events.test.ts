@@ -286,6 +286,30 @@ const singleTitleCases: TitleCase[] = [
         changes: true
     },
     {
+        name: "anilist:sync pulls a status older than the one here (setReadingStatus)",
+        seed: () => seedTitle(TITLE, { readingStatus: "paused", readingStatusUpdatedAt: 200, updatedAt: 200 }),
+        write: () => setReadingStatus(TITLE, "dropped", 99),
+        changes: false
+    },
+    {
+        name: "anilist:sync finds the title removed after a newer status here (dropRemovedFromAniList)",
+        seed: () => seedTitle(TITLE, { readingStatus: "paused", readingStatusUpdatedAt: 200 }),
+        write: () => dropRemovedFromAniList(TITLE, 99),
+        changes: false
+    },
+    {
+        name: "anilist:sync completes a title whose status here is newer (markCompletedFromAniList)",
+        seed: () =>
+            seedTitle(TITLE, {
+                lastReadChapterNumber: 2,
+                readingStatus: "paused",
+                readingStatusUpdatedAt: 200,
+                updatedAt: 200
+            }),
+        write: () => markCompletedFromAniList(TITLE, 10, 99),
+        changes: true
+    },
+    {
         name: "manga:genres (setGenres)",
         seed: () => seedTitle(),
         write: () => setGenres(TITLE, ["Action"]),

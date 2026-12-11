@@ -748,6 +748,12 @@ describe("the reader's own title edits", () => {
         expect(await row()).toMatchObject({ readingStatus: "dropped", readingStatusUpdatedAt: AT, updatedAt: AT + 10 })
     })
 
+    it("setReadingStatus at a given time over a status with no stamp replaces it and keeps the row clock", async () => {
+        await stored({ readingStatus: "paused", updatedAt: AT + 10 })
+        await intents.setReadingStatus("t", "dropped", AT)
+        expect(await row()).toMatchObject({ readingStatus: "dropped", readingStatusUpdatedAt: AT, updatedAt: AT + 10 })
+    })
+
     it("setReadingStatus at a given time on a title that is gone creates nothing", async () => {
         await intents.setReadingStatus("t", "paused", AT)
         expect(await db.manga.count()).toBe(0)
