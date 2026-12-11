@@ -1113,6 +1113,96 @@ describe("typing a latest chapter number by hand (library:numbers)", () => {
     })
 })
 
+describe("AniList completing a finished series (markCompletedFromAniList)", () => {
+    const ID = "src-a:manga:t1"
+    const AT = 5000
+    const splits = (problems: string[]) => problems.filter(p => p.includes("group split"))
+    const named = (problems: string[]) => problems.filter(p => !p.includes("group split"))
+
+    it("changes only its own fields, the read group whole but for its time", async () => {
+        const before = full(ID, "src-a", A_VALUES, "a")
+        await db.manga.put(before)
+        await intents.markCompletedFromAniList(ID, 30, AT)
+        const after = await db.manga.get(ID)
+        const problems = intentProblems(after, before, [
+            "status",
+            "latestChapterNumber",
+            "latestChapterAt",
+            "lastReadChapterNumber",
+            "lastReadChapterUrl",
+            "lastReadChapterId",
+            "readingStatus",
+            "readingStatusUpdatedAt",
+            "updatedAt"
+        ])
+        expectNone(named(problems))
+        expect(splits(problems)).toEqual([
+            "read group split: lastReadChapterNumber, lastReadChapterUrl, lastReadChapterId changed, lastReadAt kept",
+            "latest group split: latestChapterNumber, latestChapterAt changed, latestChapterId kept"
+        ])
+        expect(after).toMatchObject({
+            status: "completed",
+            latestChapterNumber: 30,
+            latestChapterAt: AT,
+            lastReadChapterNumber: 30,
+            readingStatusUpdatedAt: AT,
+            updatedAt: AT
+        })
+        expect(after?.readingStatus).toBeUndefined()
+    })
+
+    it("a read that moves takes the id of the stored chapter at its new number", async () => {
+        await db.manga.put(full(ID, "src-a", A_VALUES, "a"))
+        await db.chapters.bulkPut([chapter(ID, "src-a", 9), chapter(ID, "src-a", 20)])
+        await intents.markCompletedFromAniList(ID, 20, AT)
+        const after = (await db.manga.get(ID))!
+        expect({
+            number: after.lastReadChapterNumber,
+            id: after.lastReadChapterId,
+            url: after.lastReadChapterUrl ?? null
+        }).toEqual({ number: 20, id: `${ID}:chapter:20`, url: null })
+    })
+
+    it("a read already at the total keeps its whole group", async () => {
+        const before = full(ID, "src-a", { ...A_VALUES, lastReadChapterNumber: 20 }, "a")
+        await db.manga.put(before)
+        await intents.markCompletedFromAniList(ID, 20, AT)
+        expect(pickRead((await db.manga.get(ID))!)).toEqual(pickRead(before))
+    })
+
+    it("a title that is gone writes nothing", async () => {
+        await intents.markCompletedFromAniList(ID, 20, AT)
+        expect(await db.manga.count()).toBe(0)
+    })
+
+    // The latest's id is a mark of the listed latest the update check compares against: pairing a raised number
+    // with a chapter id, or dropping the old one, lets the next check lower the latest back with a reset stamp
+    // that syncs. Same open question as a typed latest. WEEB-76/77 style, needs owner call.
+    it.fails("a raised latest drops the id of the lower chapter it replaced", async () => {
+        await db.manga.put(full(ID, "src-a", A_VALUES, "a"))
+        await intents.markCompletedFromAniList(ID, 30, AT)
+        expect((await db.manga.get(ID))!.latestChapterId).toBeUndefined()
+    })
+
+    // The read time moves with a read the reader made; whether AniList completing the series counts as one
+    // (it re-sorts recent reads and resets the inactivity clock on every device) is not settled.
+    // WEEB-76/77 style, needs owner call.
+    it.fails("a read raised by the completion moves the read time with it", async () => {
+        await db.manga.put(full(ID, "src-a", A_VALUES, "a"))
+        await intents.markCompletedFromAniList(ID, 30, AT)
+        expect((await db.manga.get(ID))!.lastReadAt).toBe(AT)
+    })
+
+    // The completion has always stamped the latest's detection time, which shows as "updated" and sorts the
+    // title as recently updated even when no chapter was added. WEEB-76/77 style, needs owner call.
+    it.fails("a completion that leaves the latest as it is leaves its detection time too", async () => {
+        const before = full(ID, "src-a", A_VALUES, "a")
+        await db.manga.put(before)
+        await intents.markCompletedFromAniList(ID, 15, AT)
+        expect((await db.manga.get(ID))!.latestChapterAt).toBe(before.latestChapterAt)
+    })
+})
+
 describe("this device's chapter ids on a pull (applyRemoteItem)", () => {
     const ID = `demo:manga:${SLUG}`
 

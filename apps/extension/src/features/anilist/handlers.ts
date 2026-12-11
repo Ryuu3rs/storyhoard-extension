@@ -1,5 +1,5 @@
 import { normalizeTitle } from "@amr/normalize"
-import { db, trackTitles, type LibraryManga } from "../../core/db/database"
+import { db, type LibraryManga } from "../../core/db/database"
 import { addImportedManga } from "../../core/repositories/library"
 import { getSettings } from "../../settings"
 import { neverRead, hasKnownLatest, hasNewerChapters, seriesFinished } from "../library/reading-status"
@@ -25,7 +25,12 @@ import { resolveMetadata } from "../metadata"
 import { configureAniListAlarm } from "../../background/alarms"
 import type { HandlerMap } from "../../background/handler-types"
 import { SyncDataPermissionError, syncDataAllowed } from "../account-sync/sync-data-permission"
-import { dropRemovedFromAniList, setAnilistId } from "../../core/repositories/titles"
+import {
+    dropRemovedFromAniList,
+    markCompletedFromAniList,
+    setAnilistId,
+    setReadingStatus
+} from "../../core/repositories/titles"
 
 let anilistSyncRunning = false
 let anilistSyncAborted = false
@@ -346,41 +351,11 @@ export async function runAniListSync(): Promise<AniListSyncResult> {
                             // a real total is known - never stamp publication-finished from the
                             // user's list status alone (S7, same rule as import).
                             if (entry?.totalChapters !== undefined && entry.seriesFinished) {
-                                // Never LOWER the local latest to AniList's total: a
-                                // scanlation mirror is frequently ahead of AniList's chapter
-                                // count, and overwriting would hide real chapters from the
-                                // reader/badge. Never RAISE lastRead past what actually
-                                // exists locally either (no phantom "read" chapters).
-                                const total = entry.totalChapters
-                                const nextLatest = Math.max(manga.latestChapterNumber ?? 0, total)
-                                const nextLastRead = Math.min(
-                                    nextLatest,
-                                    Math.max(manga.lastReadChapterNumber ?? 0, total)
-                                )
-                                await trackTitles([manga.id], () =>
-                                    db.table("manga").update(manga.id, {
-                                        status: "completed",
-                                        latestChapterNumber: nextLatest,
-                                        latestChapterAt: nowMs,
-                                        lastReadChapterNumber: nextLastRead,
-                                        readingStatus: undefined,
-                                        readingStatusUpdatedAt: nowMs,
-                                        updatedAt: nowMs
-                                    })
-                                )
+                                await markCompletedFromAniList(manga.id, entry.totalChapters, nowMs)
                                 statusPulled++
                             }
                         } else {
-                            // A cleared override (null) needs the untyped update path -
-                            // exactOptionalPropertyTypes rejects readingStatus: undefined in a
-                            // typed Partial<LibraryManga>.
-                            await trackTitles([manga.id], () =>
-                                db.table("manga").update(manga.id, {
-                                    readingStatus: local.readingStatus ?? undefined,
-                                    readingStatusUpdatedAt: nowMs,
-                                    updatedAt: nowMs
-                                })
-                            )
+                            await setReadingStatus(manga.id, local.readingStatus ?? undefined, nowMs)
                             statusPulled++
                         }
                     }

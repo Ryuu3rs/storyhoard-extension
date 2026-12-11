@@ -42,6 +42,7 @@ import { saveProgress } from "../core/repositories/progress"
 import {
     dropPlaceholderChapter,
     dropRemovedFromAniList,
+    markCompletedFromAniList,
     moveToManualSource,
     recordMetadataLookup,
     setAnilistId,
@@ -271,6 +272,23 @@ const singleTitleCases: TitleCase[] = [
         name: "anilist:sync sees the title taken off the list (dropRemovedFromAniList)",
         seed: () => seedTitle(),
         write: () => dropRemovedFromAniList(TITLE, 99),
+        changes: true
+    },
+    {
+        name: "anilist:sync pulls a completed series (markCompletedFromAniList)",
+        seed: () => seedTitle(TITLE, { lastReadChapterNumber: 2, readingStatus: "paused", readingStatusUpdatedAt: 5 }),
+        write: () => markCompletedFromAniList(TITLE, 10, 99),
+        changes: true
+    },
+    {
+        name: "anilist:sync pulls a completed series for a title that is gone (markCompletedFromAniList)",
+        write: () => markCompletedFromAniList(GONE, 10, 99),
+        changes: false
+    },
+    {
+        name: "anilist:sync pulls a status at the sync's time (setReadingStatus)",
+        seed: () => seedTitle(),
+        write: () => setReadingStatus(TITLE, "paused", 99),
         changes: true
     },
     {

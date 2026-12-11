@@ -130,6 +130,14 @@ export default tseslint.config(
                     message:
                         "Handlers must not write Dexie directly; move the write into a named function in src/core/repositories"
                 },
+                {
+                    // db.table("manga").update(...), and a write to a collection of a table
+                    // (db.table("manga").where(...).modify(...), db.manga.where(...).delete()).
+                    selector:
+                        "CallExpression[callee.property.name=/^(put|bulkPut|add|bulkAdd|update|delete|bulkDelete|modify|clear)$/] > MemberExpression.callee :matches(CallExpression[callee.object.name='db'][callee.property.name='table'], CallExpression > MemberExpression.callee[object.object.name='db'])",
+                    message:
+                        "Handlers must not write Dexie directly; move the write into a named function in src/core/repositories"
+                },
                 ...NO_GENERIC_TITLE_PATCH
             ]
         }

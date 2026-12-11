@@ -436,11 +436,14 @@ export async function setReadingPrefs(mangaId: string, prefs: ReadingPrefs): Pro
     await writeTitle(mangaId, edited(prefs))
 }
 
-// The reader set or cleared the status: it goes with its own stamp (see setStatus), and the row clock moves
-// with it.
-export async function setReadingStatus(mangaId: string, status: LibraryManga["readingStatus"]): Promise<void> {
-    const now = Date.now()
-    await writeTitle(mangaId, edited(setStatus(status, now), now))
+// The status was set or cleared, by the reader or by AniList status sync at `at`: it goes with its own stamp
+// (see setStatus), and the row clock moves with it.
+export async function setReadingStatus(
+    mangaId: string,
+    status: LibraryManga["readingStatus"],
+    at = Date.now()
+): Promise<void> {
+    await writeTitle(mangaId, edited(setStatus(status, at), at))
 }
 
 // A title whose source could not be named (a broken import) is kept as one tracked by hand.
@@ -525,6 +528,37 @@ export async function setAnilistId(mangaId: string, anilistId: number): Promise<
 // clock stays as it was.
 export async function dropRemovedFromAniList(mangaId: string, at = Date.now()): Promise<void> {
     await writeTitle(mangaId, setStatus("dropped", at))
+}
+
+// AniList says the reader completed a finished series of `total` chapters. The title becomes completed and its
+// status clears, with the status's own stamp. The latest only rises to the total (a site is often ahead of AniList's
+// count), and the read rises to the total but never past that latest. A read that moves takes the id of the stored
+// chapter at its new number, or none, and leaves its old link, so Resume never opens a chapter other than the one
+// the number says. The latest's id and the read time stay as they are (see the pinned cases in
+// title-fields.test.ts).
+export async function markCompletedFromAniList(mangaId: string, total: number, at: number): Promise<void> {
+    await trackTitles([mangaId], () =>
+        db.transaction("rw", db.manga, db.chapters, async () => {
+            const current = await db.manga.get(mangaId)
+            if (!current) return
+            const latest = Math.max(current.latestChapterNumber ?? 0, total)
+            const read = Math.min(latest, Math.max(current.lastReadChapterNumber ?? 0, total))
+            const patch: TitlePatch = {
+                status: "completed",
+                latestChapterNumber: latest,
+                latestChapterAt: at,
+                ...setStatus(undefined, at),
+                updatedAt: at
+            }
+            if (read !== current.lastReadChapterNumber) {
+                const stored = await db.chapters.where("mangaId").equals(mangaId).toArray()
+                patch.lastReadChapterNumber = read
+                patch.lastReadChapterId = stored.find(chapter => chapter.sortKey === read)?.id
+                patch.lastReadChapterUrl = undefined
+            }
+            await db.manga.update(mangaId, patch as Partial<LibraryManga>)
+        })
+    )
 }
 
 export async function setGenres(mangaId: string, genres: string[]): Promise<void> {

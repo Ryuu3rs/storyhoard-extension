@@ -620,6 +620,87 @@ describe("runAniListSync bidirectional status sync", () => {
         expect(u?.lastReadChapterNumber).toBe(145) // raised to the total, capped at the real local latest
     })
 
+    const completeFromAniList = async (row: Partial<LibraryManga>, total: number) => {
+        const { runAniListSync } = await import("./handlers")
+        getAniListConfigMock.mockResolvedValue({
+            token: "t",
+            autoSync: false,
+            syncMembership: false,
+            statusPush: false,
+            statusPull: true
+        })
+        await db.manga.add(makeManga({ id: "mc", anilistId: 93, status: "ongoing", ...row }))
+        getViewerProgressMock.mockResolvedValue(row.lastReadChapterNumber)
+        getViewerListEntryMock.mockResolvedValue({
+            progress: row.lastReadChapterNumber,
+            status: "COMPLETED",
+            updatedAt: 5,
+            totalChapters: total,
+            seriesFinished: true
+        })
+        await runAniListSync()
+        return (await db.manga.get("mc"))!
+    }
+
+    const chapterRow = (n: number) => ({
+        id: `mc:chapter:${n}`,
+        mangaId: "mc",
+        sourceId: "mangadex",
+        title: `Chapter ${n}`,
+        url: `https://x.example.invalid/c/${n}`,
+        sortKey: n
+    })
+
+    it("pull-COMPLETED moves the read chapter id with the raised read number", async () => {
+        await db.chapters.clear()
+        await db.chapters.bulkPut([chapterRow(40), chapterRow(50)])
+        const after = await completeFromAniList(
+            {
+                lastReadChapterNumber: 40,
+                lastReadChapterId: "mc:chapter:40",
+                lastReadChapterUrl: "https://x.example.invalid/c/40",
+                latestChapterNumber: 50,
+                latestChapterId: "mc:chapter:50"
+            },
+            50
+        )
+        expect({
+            number: after.lastReadChapterNumber,
+            id: after.lastReadChapterId,
+            url: after.lastReadChapterUrl ?? null
+        }).toEqual({ number: 50, id: "mc:chapter:50", url: null })
+    })
+
+    it("pull-COMPLETED drops a read chapter id no stored chapter of the new number has", async () => {
+        await db.chapters.clear()
+        await db.chapters.put(chapterRow(40))
+        const after = await completeFromAniList(
+            {
+                lastReadChapterNumber: 40,
+                lastReadChapterId: "mc:chapter:40",
+                lastReadChapterUrl: "https://x.example.invalid/c/40"
+            },
+            50
+        )
+        expect({
+            number: after.lastReadChapterNumber,
+            id: after.lastReadChapterId ?? null,
+            url: after.lastReadChapterUrl ?? null
+        }).toEqual({ number: 50, id: null, url: null })
+    })
+
+    it("pull-COMPLETED stamps the status clear, the row clock and the latest's time with one time", async () => {
+        const after = await completeFromAniList(
+            { lastReadChapterNumber: 40, readingStatus: "paused", readingStatusUpdatedAt: 1, updatedAt: 1 },
+            50
+        )
+        expect(after.status).toBe("completed")
+        expect(after.readingStatus).toBeUndefined()
+        expect(after.readingStatusUpdatedAt).toBeGreaterThan(1)
+        expect(after.updatedAt).toBe(after.readingStatusUpdatedAt)
+        expect(after.latestChapterAt).toBe(after.readingStatusUpdatedAt)
+    })
+
     it("does not run the status pass when both directions are off (default)", async () => {
         const { runAniListSync } = await import("./handlers")
         await db.manga.add(makeManga({ id: "m4", anilistId: 88, lastReadChapterNumber: 2, readingStatus: "dropped" }))
