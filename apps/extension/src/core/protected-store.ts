@@ -76,7 +76,9 @@ export async function removeProtected(key: ProtectedKey): Promise<void> {
     await store.kv.delete(key)
 }
 
+// A new database rather than a cleared one: fake-indexeddb slows down with every transaction a database has run.
 export async function _resetProtectedStoreForTests(): Promise<void> {
     ready = undefined
-    await store.kv.clear()
+    await store.delete()
+    await store.open()
 }
