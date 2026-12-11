@@ -44,7 +44,7 @@ import {
     type DerivedSeedList,
     type HealTarget
 } from "./arch-sources"
-import { recordTombstone } from "../account-sync/account"
+import { recordTombstone } from "../account-sync"
 import { clearAddAvailableBadge } from "../on-page/capture"
 import { injectPanelForTab } from "../on-page/panel-injection"
 import { userSourcesReady } from "../../background/user-sources-ready"

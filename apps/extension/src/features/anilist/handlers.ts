@@ -24,7 +24,7 @@ import {
 import { resolveMetadata } from "../metadata"
 import { configureAniListAlarm } from "../../background/alarms"
 import type { HandlerMap } from "../../background/handler-types"
-import { SyncDataPermissionError, syncDataAllowed } from "../account-sync/sync-data-permission"
+import { syncDataAllowed, SyncDataPermissionError } from "../account-sync"
 import {
     dropRemovedFromAniList,
     markCompletedFromAniList,

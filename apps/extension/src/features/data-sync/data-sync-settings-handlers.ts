@@ -17,7 +17,7 @@ import { removeReturnedSamples } from "../library/sample-cleanup"
 import { runSourceMigrationSeed } from "../sources/seed-register"
 import type { HandlerMap } from "../../background/handler-types"
 import { userSourcesReady } from "../../background/user-sources-ready"
-import { resetSyncBaseline } from "../account-sync/account-handlers"
+import { resetSyncBaseline } from "../account-sync"
 import { LAB_BUILD } from "../../build-flavor"
 import { sampleEntries } from "../../lab/sample-library"
 
