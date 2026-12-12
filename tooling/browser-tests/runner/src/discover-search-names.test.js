@@ -265,7 +265,7 @@ for (const { name, android, width } of [
     { name: "desktop", android: false, width: 1280 },
     { name: "phone", android: true, width: 375 }
 ])
-    test(`a title page says not found only for the source asked, and where to look next (${name})`, async () => {
+    test(`a title page says no match only for the source asked, and where to look next (${name})`, async () => {
         const { context, page, asked, box } = await openApp({ android, width })
         try {
             await box.fill(TITLE)
@@ -274,10 +274,10 @@ for (const { name, android, width } of [
             await page.screenshot({ path: path.join(SHOTS, `discover-title-page-${name}.png`) })
             await expect(box).toHaveAttribute("placeholder", "Search for a title…")
             await expect(dialog.locator("[data-site-search-note]")).toHaveText(
-                "Not found on the one source StoryHoard searched. StoryHoard can't search your own sites itself. " +
+                "No match in StoryHoard's own search. To check your own sites, " +
                     (android
-                        ? "Copy the name above and paste it into your browser's search bar, or open a site below."
-                        : "Use “Search your sites” above, or open a site below.")
+                        ? "copy the name above into your browser's search bar or pick one below."
+                        : "use “Search your sites” above or pick one below.")
             )
             await expect(dialog.getByRole("button", { name: "Search your sites ↗" })).toHaveCount(android ? 0 : 1)
             await expect(dialog.getByRole("button", { name: "Copy name" })).toHaveCount(android ? 1 : 0)

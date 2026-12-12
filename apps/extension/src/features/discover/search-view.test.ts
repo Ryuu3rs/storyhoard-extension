@@ -176,21 +176,18 @@ describe("a site's search hit filed under another spelling", () => {
 describe("what the title page says under its site results", () => {
     const none = { asked: 1, found: false, unsearchedSites: false, look: "web-search" } as const
 
-    it("says not found only for the sources that were asked", () => {
-        expect(siteSearchNote(none)).toBe("Not found on the one source StoryHoard searched.")
-        expect(siteSearchNote({ ...none, asked: 3 })).toBe("Not found on the 3 sources StoryHoard searched.")
+    it("says no match only for the sources that were asked", () => {
+        expect(siteSearchNote(none)).toBe("No match in StoryHoard's own search.")
         expect(siteSearchNote({ ...none, asked: 0 })).toBe("No source was searched.")
         expect(siteSearchNote({ ...none, found: true })).toBe("")
     })
 
     it("says the user's own sites were not searched and points to what is on the page", () => {
         const own = { ...none, asked: 0, unsearchedSites: true }
-        expect(siteSearchNote(own)).toBe(
-            "StoryHoard can't search your own sites itself. Use “Search your sites” above, or open a site below."
-        )
-        expect(siteSearchNote({ ...own, look: "copy-name" })).toContain("Copy the name above")
+        expect(siteSearchNote(own)).toBe("To check your own sites, use “Search your sites” above or pick one below.")
+        expect(siteSearchNote({ ...own, look: "copy-name" })).toContain("copy the name above")
         expect(siteSearchNote({ ...own, look: "copy-name" })).not.toContain("Search your sites")
-        expect(siteSearchNote({ ...own, asked: 1, found: true })).not.toContain("Not found")
+        expect(siteSearchNote({ ...own, asked: 1, found: true })).not.toContain("No match")
     })
 
     it("knows which hosts a searched source covers", () => {

@@ -184,14 +184,14 @@ export function hostOnDomains(host: string, domains: readonly string[]): boolean
 }
 
 const UNSEARCHED_POINTER = {
-    "web-search": "Use “Search your sites” above, or open a site below.",
-    "site-links": "Open a site below to search there.",
-    "copy-name": "Copy the name above and paste it into your browser's search bar, or open a site below.",
-    "title-page": "A title's page has links to search them."
+    "web-search": "To check your own sites, use “Search your sites” above or pick one below.",
+    "site-links": "To check your own sites, pick one below.",
+    "copy-name": "To check your own sites, copy the name above into your browser's search bar or pick one below.",
+    "title-page": "To check your own sites, open a title's page."
 } as const
 
-// What to say under the site results. "Not found" covers only the sources that were asked, and the user's own
-// sites, which the app has no way to search, get a pointer to what can search them.
+// What to say under the site results. "No match" covers only the sources the app asked, and the user's own sites,
+// which the app has no way to search, get a pointer to what can search them.
 export function siteSearchNote(search: {
     asked: number
     found: boolean
@@ -199,13 +199,9 @@ export function siteSearchNote(search: {
     look: keyof typeof UNSEARCHED_POINTER
 }): string {
     const parts: string[] = []
-    if (!search.found && search.asked > 0) {
-        parts.push(
-            `Not found on the ${search.asked === 1 ? "one source" : `${search.asked} sources`} StoryHoard searched.`
-        )
-    }
+    if (!search.found && search.asked > 0) parts.push("No match in StoryHoard's own search.")
     if (search.unsearchedSites) {
-        parts.push("StoryHoard can't search your own sites itself.", UNSEARCHED_POINTER[search.look])
+        parts.push(UNSEARCHED_POINTER[search.look])
     } else if (!search.found && search.asked === 0) {
         parts.push("No source was searched.")
     }
