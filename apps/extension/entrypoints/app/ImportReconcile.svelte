@@ -4,6 +4,7 @@
     import { sources } from "../../src/ui/stores/sources.svelte"
     import { runSettled } from "../../src/features/library/bulk"
     import { openExternal } from "../../src/ui/open-external"
+    import { stillNeedsLiveSource } from "../../src/features/titles/source-issues"
     import { untrack, onMount } from "svelte"
     import {
         cleanQuery,
@@ -189,12 +190,24 @@
         return raw
     }
 
+    // Asked right before a title is removed, dismissed, searched for or linked without the user picking the source. One that
+    // got a source since the list was drawn only leaves the list. The library scan lists titles that have one.
+    async function stillListed(manga: LibraryManga): Promise<boolean> {
+        if (isLibraryScan) return true
+        const still = await stillNeedsLiveSource(manga.id, ids =>
+            sendRuntimeMessage<LibraryManga[]>({ type: "library:rows", ids })
+        )
+        if (!still) onLinked(manga.id)
+        return still
+    }
+
     async function dismissManual(manga: LibraryManga) {
         const card = cardOf(manga.id)
         card.searching = true
         card.error = false
         card.message = ""
         try {
+            if (!(await stillListed(manga))) return
             await sendRuntimeMessage({ type: "library:dismiss", mangaId: manga.id })
             onLinked(manga.id)
         } catch (cause) {
@@ -211,6 +224,7 @@
         card.error = false
         card.message = ""
         try {
+            if (!(await stillListed(manga))) return
             await sendRuntimeMessage({ type: "library:remove", mangaId: manga.id })
             onLinked(manga.id)
         } catch (cause) {
@@ -238,7 +252,7 @@
         removeAllError = false
         try {
             const { succeeded, failed } = await runSettled(targets, async manga => {
-                await sendRuntimeMessage({ type: "library:remove", mangaId: manga.id })
+                if (await stillListed(manga)) await sendRuntimeMessage({ type: "library:remove", mangaId: manga.id })
             })
             for (const manga of succeeded) onLinked(manga.id)
             if (failed.length > 0) {
@@ -284,6 +298,7 @@
         delete entry.closeMatchCount
         delete entry.displayedResultCount
         try {
+            if (!(await stillListed(manga))) return
             const cleanedQuery = cleanQuery(manga.title)
             entry.cleanedQuery = cleanedQuery
             entry.officialMarkerStripped = cleanedQuery !== manga.title
@@ -408,6 +423,7 @@
         }
 
         for (const candidate of ordered) {
+            if (!(await stillListed(manga).catch(() => false))) return false
             if (await linkSource(manga, candidate, "auto")) {
                 autoLinkedSummary = [...autoLinkedSummary, { title: manga.title, sourceId: candidate.sourceId }]
                 return true

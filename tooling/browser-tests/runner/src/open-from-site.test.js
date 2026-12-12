@@ -28,6 +28,23 @@ const row = (id, title, extra) => ({
     ...extra
 })
 
+// Writes rows behind the pages' backs, as a background write another page has not heard of yet.
+const putRows = (page, rows) =>
+    page.evaluate(async rows => {
+        await new Promise((resolve, reject) => {
+            const open = indexedDB.open("all-mangas-reader")
+            open.onerror = () => reject(open.error)
+            open.onsuccess = () => {
+                const tx = open.result.transaction("manga", "readwrite")
+                for (const manga of rows) tx.objectStore("manga").put(manga)
+                tx.oncomplete = () => {
+                    open.result.close()
+                    resolve()
+                }
+            }
+        })
+    }, rows)
+
 async function launch(library = []) {
     const context = await chromium.launchPersistentContext("", {
         channel: "chromium",
@@ -60,21 +77,8 @@ async function launch(library = []) {
     const appUrl = `chrome-extension://${new URL(worker.url()).host}/app.html`
     const app = await context.newPage()
     await app.goto(appUrl, { waitUntil: "domcontentloaded" })
-    await app.evaluate(async rows => {
-        await chrome.runtime.sendMessage({ type: "library:list" })
-        await new Promise((resolve, reject) => {
-            const open = indexedDB.open("all-mangas-reader")
-            open.onerror = () => reject(open.error)
-            open.onsuccess = () => {
-                const tx = open.result.transaction("manga", "readwrite")
-                for (const manga of rows) tx.objectStore("manga").put(manga)
-                tx.oncomplete = () => {
-                    open.result.close()
-                    resolve()
-                }
-            }
-        })
-    }, library)
+    await app.evaluate(() => chrome.runtime.sendMessage({ type: "library:list" }))
+    await putRows(app, library)
     return { context, app, appUrl, held, release }
 }
 
@@ -138,6 +142,54 @@ test("a title with no row lands on a search for its name, or says it is not here
         await page.goto(`${appUrl}?open=older-site%3Amanga%3Agone`)
         await expect(page.getByText("That title isn't in your library.")).toBeVisible()
         await expect(page).toHaveURL(appUrl)
+    } finally {
+        release()
+        await context.close()
+    }
+})
+
+test("a link is answered and cleared from the address when the library cannot be loaded", async () => {
+    const { context, appUrl, release } = await launch()
+    try {
+        const page = await context.newPage()
+        await page.addInitScript(() => {
+            const send = chrome.runtime.sendMessage.bind(chrome.runtime)
+            chrome.runtime.sendMessage = (message, ...rest) =>
+                message?.type === "library:list"
+                    ? Promise.resolve({ ok: false, error: { code: "REQUEST_FAILED", message: "no library" } })
+                    : send(message, ...rest)
+        })
+        await page.goto(`${appUrl}?open=older-site%3Amanga%3Agone`)
+        await expect(page.getByText("Your library could not be loaded")).toBeVisible()
+        await expect(page).toHaveURL(appUrl)
+    } finally {
+        release()
+        await context.close()
+    }
+})
+
+test("a title whose source was found meanwhile is not removed from the list of titles without one", async () => {
+    const opened = (n, title) =>
+        row(`anilist:manga:${n}`, title, {
+            anilistId: n,
+            sourceId: "anilist.co",
+            sourceUrl: `https://anilist.co/manga/${n}`,
+            mangaUrl: undefined,
+            manualTracking: true
+        })
+    const [found, removed] = [opened(1, "Found Meanwhile"), opened(2, "Still Without One")]
+    const { context, app, appUrl, release } = await launch([found, removed])
+    try {
+        await app.goto(appUrl)
+        await app.getByRole("button", { name: "Data", exact: true }).first().click()
+        const removeAll = app.getByRole("button", { name: "Remove all 2" })
+        await expect(removeAll).toBeVisible()
+
+        await putRows(app, [row(found.id, found.title)])
+        app.on("dialog", dialog => void dialog.accept())
+        await removeAll.click()
+        await expect(app.getByRole("button", { name: /^Remove all/ })).toHaveCount(0)
+        expect(await libraryOf(app)).toMatchObject([{ id: found.id, sourceId: "older-site" }])
     } finally {
         release()
         await context.close()
