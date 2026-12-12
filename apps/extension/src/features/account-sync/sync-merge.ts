@@ -1,3 +1,4 @@
+import { isDefaultStatus } from "../../core/repositories/title-fields"
 import type { SyncItem } from "./account"
 
 // Three-way sync: `shadow` is the row as the server last showed it. A field that differs from the shadow
@@ -69,10 +70,12 @@ export function buildPatch(current: SyncItem, shadow: SyncValues, now: number): 
         if (typeof current.lastReadAt === "number") patch["lastReadAt"] = current.lastReadAt
     }
     // A status change must carry a stamp newer than the account's, or the account keeps its own. Reading a
-    // title clears a paused or dropped status without stamping it, so such a change is stamped now.
+    // title clears a paused or dropped status without stamping it, so such a change is stamped now. A default
+    // status says it has no stamp (0): without one the account would take the patch's own clock for it.
     if (fields.includes("readingStatus")) {
         const stamp = current.readingStatusUpdatedAt
-        patch["readingStatusUpdatedAt"] = isNewerStamp(stamp, shadow.readingStatusUpdatedAt) ? stamp : now
+        const changedAt = isNewerStamp(stamp, shadow.readingStatusUpdatedAt) ? stamp : now
+        patch["readingStatusUpdatedAt"] = isDefaultStatus(current) ? 0 : changedAt
     }
     if (fields.includes("lastReadChapterNumber") && isNewerStamp(current.progressResetAt, shadow.progressResetAt)) {
         patch["progressResetAt"] = current.progressResetAt
@@ -137,6 +140,10 @@ export function laterCopyValues(
             if (myStamp !== theirStamp) {
                 out[field] = theirStamp > myStamp ? theirs : (mine ?? undefined)
                 if (theirStamp > myStamp) out["readingStatusUpdatedAt"] = theirStamp
+                continue
+            }
+            if (isDefaultStatus(here) || (isDefaultStatus(copy) && blank(mine) !== null)) {
+                out[field] = isDefaultStatus(copy) ? mine : theirs
                 continue
             }
         }
@@ -301,7 +308,8 @@ function applyLatestRule(
     }
 }
 
-// Reading status has its own clock, so the newest change wins whichever way the row clocks fall.
+// Reading status has its own clock, so the newest change wins whichever way the row clocks fall. Between two
+// without one, a default status yields to the other's, whichever row is newer.
 function applyStatusRule(
     local: SyncValues,
     remote: SyncValues,
@@ -310,10 +318,11 @@ function applyStatusRule(
 ): void {
     const mine = local.readingStatusUpdatedAt ?? 0
     const theirs = remote.readingStatusUpdatedAt ?? 0
-    if (mine === theirs) return
-    if (theirs > mine) {
-        if (!same(local.readingStatus, remote.readingStatus)) take(changes, kept, "readingStatus", remote.readingStatus)
-    } else if (!same(local.readingStatus, remote.readingStatus)) {
+    if (same(local.readingStatus, remote.readingStatus)) return
+    const bothSet = blank(local.readingStatus) !== null && blank(remote.readingStatus) !== null
+    if (theirs > mine || (bothSet && mine === theirs && isDefaultStatus(local))) {
+        take(changes, kept, "readingStatus", remote.readingStatus)
+    } else if (mine > theirs || (bothSet && isDefaultStatus(remote))) {
         keep(changes, kept, "readingStatus")
     }
 }

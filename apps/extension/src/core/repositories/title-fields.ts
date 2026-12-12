@@ -29,6 +29,13 @@ export const STATUS_GROUP = {
     fields: ["readingStatus", "readingStatusUpdatedAt"]
 } as const satisfies FieldGroup
 
+type StatusValues = { readingStatus?: string | null | undefined; readingStatusUpdatedAt?: number | null | undefined }
+
+// A "planning" with no stamp is what opening or importing a title gives it, not a status the reader set: every
+// choice is stamped. It loses to any status, or clear, the reader did set.
+export const isDefaultStatus = (row: StatusValues): boolean =>
+    row.readingStatus === "planning" && !row.readingStatusUpdatedAt
+
 // What the account shows after the server's own title and cover fixes.
 export const DISPLAY_OVERRIDES = {
     name: "display",
