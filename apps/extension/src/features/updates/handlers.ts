@@ -251,7 +251,9 @@ async function noteChapterHighWater(
 
 const LAST_CHECKED_KEY = "updateLastChecked"
 const HOST_BACKOFF_KEY = "updateHostBackoff"
-// Mid-run saves of the per-title check times. The run also saves them when it ends, aborts or throws.
+// Mid-run saves of the per-title check times, after this many titles or this long, whichever comes first, so
+// a worker killed mid-run loses little. The run also saves them when it ends, aborts or throws.
+const SCHEDULE_FLUSH_EVERY = 20
 const SCHEDULE_FLUSH_EVERY_MS = 60_000
 
 async function readSchedule(): Promise<{ lastChecked: LastChecked; backoff: HostBackoff }> {
@@ -626,6 +628,7 @@ async function runUpdateCheck(sourceIds: string[] | undefined, scheduled: boolea
               )
             : undefined
         const manualOrder = [...manga]
+        let sinceFlush = 0
         let scheduleFlushedAt = Date.now()
         for (;;) {
             let listed: LibraryManga
@@ -704,9 +707,11 @@ async function runUpdateCheck(sourceIds: string[] | undefined, scheduled: boolea
                 await writeProgress(item.title)
                 const host = queuedHost ?? hostOf(link.url)
                 let stampChecked = true
+                let newlyBlocked = false
                 const noteBlocked = () => {
                     stampChecked = false
                     if (!host) return
+                    newlyBlocked ||= !isBackedOff(hostBackoff, host, Date.now())
                     recordHostBlock(hostBackoff, host, Date.now())
                     total -= queue?.skipHost(host) ?? 0
                 }
@@ -878,7 +883,15 @@ async function runUpdateCheck(sourceIds: string[] | undefined, scheduled: boolea
                     // back to back. A scheduled run is already paced per host by the queue.
                     if (stampChecked && !updateCheckAborted) lastChecked[item.id] = Date.now()
                     if (host) queue?.markRequested(host, Date.now())
-                    if (Date.now() - scheduleFlushedAt >= SCHEDULE_FLUSH_EVERY_MS) {
+                    sinceFlush += 1
+                    const sinceFlushMs = Date.now() - scheduleFlushedAt
+                    if (
+                        newlyBlocked ||
+                        sinceFlush >= SCHEDULE_FLUSH_EVERY ||
+                        sinceFlushMs >= SCHEDULE_FLUSH_EVERY_MS ||
+                        sinceFlushMs < 0
+                    ) {
+                        sinceFlush = 0
                         scheduleFlushedAt = Date.now()
                         await writeSchedule(lastChecked, hostBackoff).catch(() => {})
                     }

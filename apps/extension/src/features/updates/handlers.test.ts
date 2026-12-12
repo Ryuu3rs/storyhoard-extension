@@ -808,9 +808,9 @@ describe("checkUpdates check-time saves", () => {
     }
     const stored = () => storageLocal.store.get("updateLastChecked") as Record<string, number> | undefined
 
-    it("saves once at the end of a run shorter than a minute, with every title in it", async () => {
+    it("saves once at the end of a short run, with every title in it", async () => {
         const { checkUpdates } = await import("./handlers")
-        const ids = await seed(30)
+        const ids = await seed(15)
         listMangaChaptersMock.mockImplementation(async () => {
             fakeClock.now += 1_000
             return []
@@ -822,7 +822,7 @@ describe("checkUpdates check-time saves", () => {
         expect(Object.keys(stored() ?? {}).sort()).toEqual(ids)
     })
 
-    it("saves at most once a minute during a long run and loses nothing at its end", async () => {
+    it("saves once a minute during a run of slow titles and loses nothing at its end", async () => {
         const { checkUpdates } = await import("./handlers")
         const ids = await seed(30)
         listMangaChaptersMock.mockImplementation(async () => {
@@ -841,6 +841,57 @@ describe("checkUpdates check-time saves", () => {
         }
         expect(writes.at(-1)!.ids).toEqual(ids)
         for (const id of ids) expect(stored()?.[id]).toBeGreaterThan(0)
+    })
+
+    it("loses at most the last 20 titles when the worker dies within a minute", async () => {
+        const { checkUpdates } = await import("./handlers")
+        const ids = await seed(30)
+        let calls = 0
+        // What the last save held while a title is being asked is what is left if the worker dies there.
+        let left: string[] = []
+        listMangaChaptersMock.mockImplementation(async () => {
+            if (++calls === 26) left = writes.at(-1)?.ids ?? []
+            fakeClock.now += 200
+            return []
+        })
+
+        await checkUpdates()
+
+        expect(left).toEqual(ids.slice(0, 20))
+    })
+
+    it("keeps saving once a minute after the clock moves back during the run", async () => {
+        const { checkUpdates } = await import("./handlers")
+        const ids = await seed(10)
+        let calls = 0
+        let left: string[] = []
+        listMangaChaptersMock.mockImplementation(async () => {
+            calls += 1
+            if (calls === 1) fakeClock.now -= 60 * 60_000
+            if (calls === 10) left = writes.at(-1)?.ids ?? []
+            fakeClock.now += 30_000
+            return []
+        })
+
+        await checkUpdates()
+
+        expect(left.length).toBeGreaterThanOrEqual(7)
+        expect(Object.keys(stored() ?? {}).sort()).toEqual(ids)
+    })
+
+    it("saves a site's first refusal at once, and not again for every title it refuses after that", async () => {
+        const { checkUpdates } = await import("./handlers")
+        await seed(15)
+        const backoffAtRequest: unknown[] = []
+        listMangaChaptersMock.mockImplementation(async () => {
+            backoffAtRequest.push(storageLocal.store.get("updateHostBackoff"))
+            throw new SourceRequestError("Request failed with status 429", 429)
+        })
+
+        await checkUpdates()
+
+        expect(Object.keys((backoffAtRequest[1] as object | undefined) ?? {})).toHaveLength(1)
+        expect(writes).toHaveLength(2)
     })
 
     it("saves every title checked before an abort", async () => {
@@ -3349,6 +3400,24 @@ describe("scheduled update check", () => {
         fakeClock.waits = []
         await run(checkUpdates)
         expect(fakeClock.waits.filter(ms => ms === 400)).toHaveLength(2)
+    })
+
+    it("has a refused host's backoff stored before the next title is asked", async () => {
+        const { checkScheduledUpdates } = await import("./handlers")
+        setInterval(60)
+        await seed("a-refused", "a.test")
+        await seed("b-next", "b.test")
+        let backoffAtNext: unknown
+        listMangaChaptersMock.mockImplementation(async (item: LibraryManga) => {
+            if (item.id === "a-refused") throw new SourceRequestError("Request failed with status 429", 429)
+            backoffAtNext = structuredClone(backoffMap())
+            return []
+        })
+
+        await run(checkScheduledUpdates)
+
+        expect(listMangaChaptersMock).toHaveBeenCalledTimes(2)
+        expect(backoffAtNext).toHaveProperty(["a.test"])
     })
 
     it("does nothing, and leaves the status alone, when nothing is due", async () => {
