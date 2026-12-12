@@ -50,7 +50,7 @@ import {
     configureOfficialSitesAlarm
 } from "../src/background/alarms"
 import { refreshOfficialSites } from "../src/features/sources/official-sources"
-import { runAnalyticsAlarm } from "../src/features/stats/analytics-flush"
+import { pruneAnalyticsIfOverdue, runAnalyticsAlarm } from "../src/features/stats/analytics-flush"
 import { dropStaleAnalyticsInstallId, restartUsageWindowOnUpdate } from "../src/features/stats/analytics-usage"
 import { restartUsageWindow } from "../src/core/usage-window"
 import { initUserSources } from "../src/features/sources/arch-sources"
@@ -97,6 +97,7 @@ export default defineBackground(() => {
     )
     // A worker killed mid-fetch never closed its hidden fetch tabs; this worker closes them.
     void closeLeftoverInternalTabs()
+    void pruneAnalyticsIfOverdue().catch(error => console.warn("[AMR] Analytics prune check failed", error))
     void userSourcesReady()
         .then(repairSiteWideStubs)
         .catch(error => console.warn("[AMR] Site-wide placeholder repair failed", error))

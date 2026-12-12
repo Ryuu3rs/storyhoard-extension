@@ -35,7 +35,7 @@ async function trimAnalyticsEvents(): Promise<void> {
     roomLeft = ANALYTICS_MAX - rows
 }
 
-// Runs on the 6 h analytics alarm rather than on every event.
+// Runs on the 6 h analytics alarm, or at worker start when that is overdue, rather than on every event.
 export async function pruneAnalyticsEvents(now = Date.now()): Promise<void> {
     await db.analyticsEvents
         .where("ts")
