@@ -12,12 +12,14 @@
         type OfficialOffer
     } from "../../../src/features/discover/catalog-search"
     import {
+        hostOnDomains,
         indexLibrary,
         matchNames,
         ownSiteHosts,
         ownedEntry,
         resultIsTitle,
         siteSearchHosts,
+        siteSearchNote,
         siteSearchUrl,
         titleFacts
     } from "../../../src/features/discover/search-view"
@@ -82,6 +84,7 @@
         url: string
         coverUrl?: string
         latestChapter?: string
+        altTitles?: string[]
     }
     let searchResults = $state<SearchResult[]>([])
     let searchLoading = $state(false)
@@ -174,6 +177,7 @@
             titleNameQueue = []
             const query = browseQuery.trim()
             if (query && siteResultsFor !== query) siteSearch(query)
+            else tryNextOtherName()
         }
         restoreFocus(opener)
     }
@@ -201,8 +205,6 @@
         selectedTitleOffer = null
         webSearchMessage = ""
         showAllSiteResults = false
-        // A leftover search for a suggestion's other names must not take over this title's page.
-        suggestionSearchQueue = []
         titleNameQueue = title.altTitles.filter(name => /[a-z]/i.test(name)).slice(0, 3)
         siteSearch(title.title)
         const id = title.workId ?? title.anilistId
@@ -219,7 +221,7 @@
     const selectedTitleSiteResults = $derived(
         selectedTitle
             ? searchResults
-                  .filter(result => resultIsTitle(result.title, selectedTitleNames))
+                  .filter(result => resultIsTitle(result.title, selectedTitleNames, result.altTitles))
                   .sort((a, b) => Number(isOfficialUrl(b.url)) - Number(isOfficialUrl(a.url)))
             : []
     )
@@ -285,26 +287,37 @@
     const SEARCH_DEBOUNCE_MS = 450
     const SEARCH_MIN_LENGTH = 3
 
-    // The same series under its other names (Demon Slayer, Kimetsu no Yaiba). Sites index one or the
-    // other, so a search that finds nothing tries them in turn, and one that finds something offers them.
+    // The same series under its other names (Demon Slayer, Kimetsu no Yaiba). Sites index one or the other, so
+    // when the site search finds nothing it is repeated under these, in turn. The box and the weeb.ltd titles
+    // stay on what was searched for: only a click on a name changes them.
     let otherNames = $state<string[]>([])
     let otherNamesFor = ""
-    async function offerOtherNames(term: string) {
-        if (otherNamesFor === term) return
+    let nextOtherName = 0
+    // The other name the site results on show came from, or null when they are for the searched name.
+    let resultsUnderName = $state<string | null>(null)
+    async function offerOtherNames() {
+        const term = catalogFor
+        if (!term || otherNamesFor === term || browseQuery.trim() !== term) return
         otherNamesFor = term
         const names = await sendRuntimeMessage<string[]>({ type: "search:other-names", term }).catch(
             () => [] as string[]
         )
-        if (browseQuery.trim() !== term) return
+        if (otherNamesFor !== term) return
         otherNames = [...new Set(names)]
-        // Searching again under another name restarts the popover, so never while the user is on a title.
-        if (selectedTitle) return
-        if (searchResults.length === 0 && !searchLoading && suggestionSearchQueue.length === 0 && names.length > 0) {
-            suggestionSearchQueue = names.slice(1)
-            searchOtherName(names[0]!)
-        }
+        tryNextOtherName()
     }
+    function tryNextOtherName() {
+        if (selectedTitle || searchLoading || searchResults.length > 0) return
+        if (browseQuery.trim() !== otherNamesFor) return
+        const name = otherNames[nextOtherName]
+        if (name === undefined) return
+        nextOtherName += 1
+        siteSearch(name, true)
+    }
+    // The name searched before takes the clicked one's place, so it is one click away again.
     function searchOtherName(name: string) {
+        const before = otherNamesFor
+        otherNames = otherNames.map(other => (other === name ? before : other))
         otherNamesFor = name
         browseQuery = name
         doSearch()
@@ -317,10 +330,9 @@
             clearTimeout(searchDebounceHandle)
             searchDebounceHandle = null
         }
-        // A new term has its own names. A click on one of these names keeps the list up.
-        if (!otherNames.includes(query)) {
+        if (otherNamesFor !== query) {
             otherNames = []
-            if (otherNamesFor !== query) otherNamesFor = ""
+            otherNamesFor = ""
         }
         selectedTitle = null
         selectedTitleOffer = null
@@ -333,12 +345,14 @@
     }
 
     // Searches every site the extension can search, streaming results in as each one answers.
-    function siteSearch(query: string) {
+    function siteSearch(query: string, underOtherName = false) {
         if (searchPort) {
             searchPort.disconnect()
             searchPort = null
         }
         siteResultsFor = query
+        resultsUnderName = underOtherName ? query : null
+        if (!underOtherName) nextOtherName = 0
         searchLoading = true
         searchResults = []
         hasSearched = true
@@ -354,6 +368,8 @@
 
         port.onMessage.addListener(
             (msg: { type: string; total?: number; results?: SearchResult[]; sourceId?: string }) => {
+                // An answer already on its way when a newer search took over.
+                if (searchPort !== port) return
                 if (msg.type === "start") {
                     searchTotal = msg.total ?? 0
                 } else if (msg.type === "partial" && msg.results) {
@@ -369,25 +385,21 @@
                 } else if (msg.type === "done") {
                     searchLoading = false
                     port.disconnect()
-                    if (searchPort === port) searchPort = null
+                    searchPort = null
                     if (selectedTitle && selectedTitleSiteResults.length === 0 && titleNameQueue.length > 0) {
                         siteSearch(titleNameQueue.shift()!)
                         return
                     }
-                    void offerOtherNames(query)
-                    // Suggestion search found nothing under this title - try the next variant
-                    // (english/romaji/synonym) so a romaji-only Korean/Chinese title still resolves.
-                    if (!selectedTitle && searchResults.length === 0 && suggestionSearchQueue.length > 0) {
-                        const next = suggestionSearchQueue.shift()
-                        if (next) searchOtherName(next)
-                    }
+                    void offerOtherNames()
+                    tryNextOtherName()
                 }
             }
         )
 
         port.onDisconnect.addListener(() => {
+            if (searchPort !== port) return
             searchLoading = false
-            if (searchPort === port) searchPort = null
+            searchPort = null
         })
 
         port.postMessage({ type: "manga:search", query })
@@ -407,6 +419,7 @@
         browseQuery = ""
         otherNames = []
         otherNamesFor = ""
+        resultsUnderName = null
         catalogFor = ""
         catalogResults = []
         catalogLoading = false
@@ -421,7 +434,6 @@
         searchResults = []
         searchLoading = false
         hasSearched = false
-        suggestionSearchQueue = []
         searchTotal = 0
         searchSettled = 0
         selectedManga = null
@@ -448,9 +460,6 @@
     // field closes the popover straight away rather than leaving stale results behind.
     function scheduleAutoSearch() {
         if (searchDebounceHandle) clearTimeout(searchDebounceHandle)
-        // The user is typing their own query - drop any suggestion fallback chain so we don't
-        // hijack their search by retrying a suggestion's alternate titles.
-        suggestionSearchQueue = []
         if (browseQuery.trim().length === 0) {
             clearSearch()
             return
@@ -625,18 +634,17 @@
     }
     // Send the user to the global search prefilled with a suggestion's title so they can
     // add it from whichever mirror carries it.
-    // Remaining fallback titles for the active suggestion search. A suggestion's AniList title
-    // (often romaji for a Korean/Chinese series) frequently doesn't match how scanlation sites
-    // index it, so we try english/romaji/synonyms in turn until a search returns results.
-    let suggestionSearchQueue: string[] = []
+    // A suggestion's AniList title (often romaji for a Korean/Chinese series) frequently doesn't match how
+    // sites index it, so the names it came with are its other names from the start.
     function findSuggestion(title: string, searchTitles?: string[]) {
         const list = (searchTitles && searchTitles.length > 0 ? searchTitles : [title])
             .map(t => t.trim())
             .filter(Boolean)
         const uniq = [...new Set(list)]
         nav.section = "Discover"
-        suggestionSearchQueue = uniq.slice(1)
         browseQuery = uniq[0] ?? title
+        otherNames = uniq.slice(1)
+        otherNamesFor = otherNames.length > 0 ? browseQuery.trim() : ""
         doSearch()
     }
     // Flip the "mix it up" ordering and re-render from the (cheap, cached) handler so the
@@ -788,6 +796,12 @@
             officialSites
         )
     })
+    const searchedDomains = $derived(
+        sources.list
+            .filter(s => s.canSearch && !(settings?.searchDisabledSourceIds ?? []).includes(s.id))
+            .flatMap(s => s.domains)
+    )
+    const hasUnsearchedSites = $derived(readingHosts.some(host => !hostOnDomains(host, searchedDomains)))
     // "Search your sites": only the sites in the user's own library, never a built-in list.
     const ownSites = $derived(
         ownSiteHosts(
@@ -801,7 +815,7 @@
     const ownedNoSite = $derived(
         selectedTitleLibraryEntry && hasNoSite(selectedTitleLibraryEntry) ? selectedTitleLibraryEntry : undefined
     )
-    // The title is on none of the user's sites: in the library with no site, or not found on their sites.
+    // No site for this title is known: in the library with no site, or not in it and no search found one.
     const titleHasNoSite = $derived(
         selectedTitleLibraryEntry ? ownedNoSite !== undefined : !searchLoading && selectedTitleSiteResults.length === 0
     )
@@ -1011,6 +1025,16 @@
         </div>
     {/if}
 {/snippet}
+{#snippet otherNameLinks()}
+    {#if otherNames.length > 0}
+        <p class="search-other-names">
+            <span class="muted">Also known as:</span>
+            {#each otherNames as name (name)}
+                <button type="button" class="link-btn" onclick={() => searchOtherName(name)}>{name}</button>
+            {/each}
+        </p>
+    {/if}
+{/snippet}
 {#if !hasPermission && !onboardingDismissed}
     <div class="onboarding">
         <h2>Welcome to StoryHoard</h2>
@@ -1018,7 +1042,7 @@
         <ol class="onboarding-steps">
             <li>Grant access to the manga sites you use.</li>
             <li>Open a chapter and click “Read in StoryHoard”, or paste a chapter URL below.</li>
-            <li>Search across every source, or set up Gist sync under Data.</li>
+            <li>Look up a title in the search box, or set up Gist sync under Data.</li>
         </ol>
         <div class="onboarding-actions">
             <button type="button" onclick={() => void onboardGrant()}>Grant source access</button>
@@ -1036,8 +1060,8 @@
     <input
         bind:value={browseQuery}
         oninput={scheduleAutoSearch}
-        placeholder="Search every source for a title…"
-        aria-label="Search all sources" />
+        placeholder="Search for a title…"
+        aria-label="Search for a title" />
     <button type="submit" disabled={searchLoading || !browseQuery.trim()}>
         {searchLoading ? "Searching…" : "Search"}
     </button>
@@ -1158,8 +1182,9 @@
                         {#if titleHasNoSite}
                             <div class="where-nosite">
                                 <p class="where-empty">
-                                    This title has no site of yours yet.{#if webSearchShown}
-                                        You can search the web for it with your browser's default search engine.{/if}
+                                    This title has no site of yours yet.{webSearchShown
+                                        ? " You can search the web for it with your browser's default search engine."
+                                        : ""}
                                 </p>
                                 {#if ownedNoSite}
                                     <button
@@ -1203,7 +1228,7 @@
                     {/if}
 
                     <p class="where-label">
-                        On your sites
+                        On sites StoryHoard can search
                         {#if searchLoading}<span class="where-progress">checking {searchSettled}/{searchTotal}…</span
                             >{/if}
                         {#if !searchLoading && selectedTitleSiteResults.length > 0}
@@ -1241,11 +1266,16 @@
                                 aria-label="Read {title.title} on {sourceName(result.sourceId)}"
                                 onclick={() => void openResult(result)}>Read ↗</button>
                         </div>
-                    {:else}
-                        {#if !searchLoading}
-                            <p class="where-empty">Not found on your sites under this name.</p>
-                        {/if}
                     {/each}
+                    {#if !searchLoading}
+                        {@const note = siteSearchNote({
+                            asked: searchSettled,
+                            found: selectedTitleSiteResults.length > 0,
+                            unsearchedSites: hasUnsearchedSites,
+                            look: !webSearchShown ? "copy-name" : ownSiteSearch ? "web-search" : "site-links"
+                        })}
+                        {#if note}<p class="where-empty" data-site-search-note>{note}</p>{/if}
+                    {/if}
 
                     {#if readingHosts.length > 0}
                         <p class="where-label">Search a site yourself</p>
@@ -1313,7 +1343,7 @@
                         </div>
                     {:else if catalogUnavailable}
                         <p class="where-empty">
-                            Title search is unavailable right now. Try again in a moment, or see what your sites have
+                            Title search is unavailable right now. Try again in a moment, or see the other results
                             below.
                             <button
                                 type="button"
@@ -1325,20 +1355,22 @@
                         {@render webSearchRow({ title: browseQuery.trim(), mediaType: null })}
                         {#if webSearchMessage}<p class="where-empty">{webSearchMessage}</p>{/if}
                     {/if}
+                    {@render otherNameLinks()}
                     <button type="button" class="search-all-sites" onclick={() => (showAllSiteResults = true)}>
-                        Not here? See every result from your sites
+                        Not here? See every result from the sites StoryHoard can search{resultsUnderName &&
+                        searchResults.length > 0
+                            ? `, under “${resultsUnderName}”`
+                            : ""}
                         <span class="search-all-count"
                             >{searchLoading ? `${searchResults.length}…` : searchResults.length}</span>
                     </button>
                 </div>
             {:else}
                 <button type="button" class="search-back" onclick={() => (showAllSiteResults = false)}>← Titles</button>
-                {#if otherNames.length > 0}
-                    <p class="search-other-names">
-                        <span class="muted">Also known as:</span>
-                        {#each otherNames as name (name)}
-                            <button type="button" class="link-btn" onclick={() => searchOtherName(name)}>{name}</button>
-                        {/each}
+                {@render otherNameLinks()}
+                {#if resultsUnderName && searchResults.length > 0}
+                    <p class="muted" data-results-under-name>
+                        Nothing came up under “{browseQuery.trim()}”. These results are for its other name “{resultsUnderName}”.
                     </p>
                 {/if}
                 {#if searchLoading && searchResults.length === 0}
@@ -1503,7 +1535,14 @@
                         {/each}
                     {/if}
                 {:else if browseQuery.trim() && !searchLoading}
-                    <p class="muted">No results across any source.</p>
+                    <p class="muted">
+                        {siteSearchNote({
+                            asked: searchSettled,
+                            found: false,
+                            unsearchedSites: hasUnsearchedSites,
+                            look: "title-page"
+                        })}
+                    </p>
                 {/if}
             {/if}
         </div>
@@ -1663,7 +1702,7 @@
                         Browse sources
                     </button>
                 </div>
-                <p class="muted disc-empty-hint">Or use the search box above to find any title across every source.</p>
+                <p class="muted disc-empty-hint">Or look up any title in the search box above.</p>
             </div>
         {/if}
     {:else}
