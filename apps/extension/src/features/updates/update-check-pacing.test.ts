@@ -1,0 +1,213 @@
+import "fake-indexeddb/auto"
+import { SourceRequestError } from "@amr/source-sdk"
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest"
+import { registerFakeSites } from "../../fake-sites"
+import { db, type LibraryManga } from "../../core/db/database"
+import { _resetProtectedStoreForTests } from "../../core/protected-store"
+import { invalidateAllViews } from "../../core/views/keyed-view"
+
+const m = vi.hoisted(() => ({ list: vi.fn(), moved: vi.fn(), now: 0, waits: [] as number[] }))
+vi.mock("../sources/arch-sources", () => ({
+    isTrackingOnlySource: () => false,
+    isProfileSource: () => false,
+    isTabListSource: () => false,
+    lacksSiteAccess: async () => false,
+    rollBackHealedRecipe: vi.fn()
+}))
+vi.mock("../metadata", () => ({ resolveMetadata: vi.fn(async () => null) }))
+vi.mock("../sources/sources", () => ({
+    listMangaChapters: m.list,
+    findMovedSeriesFor: m.moved,
+    listChaptersForSource: vi.fn(),
+    checkSourcePermission: vi.fn(),
+    getMangaChapters: vi.fn(),
+    resolveGenresFor: vi.fn(),
+    resolveCoverFor: vi.fn(),
+    searchManga: vi.fn(),
+    chaptersForLanguage: <T>(c: T[]) => c
+}))
+vi.mock("../../background/handler-types", async importOriginal => ({
+    ...(await importOriginal<typeof import("../../background/handler-types")>()),
+    delay: (ms: number) => {
+        m.waits.push(ms)
+        m.now += ms
+        return Promise.resolve()
+    }
+}))
+vi.mock("./chapter-cache", () => ({
+    purgeStaleMangahubChapterRows: vi.fn(),
+    listChaptersViaRenderedTab: vi.fn(),
+    ID_SIZED_CHAPTER_MIN: 100_000
+}))
+
+vi.stubGlobal("fetch", async () => {
+    throw new Error("offline")
+})
+
+const SOURCES = ["s-one", "s-two", "s-three"]
+let off = () => {}
+beforeAll(() => void (off = registerFakeSites(...SOURCES)))
+afterAll(() => off())
+
+let store: Map<string, unknown>
+let saves: { at: number; map: Record<string, number> }[]
+const START = Date.parse("2026-01-01T12:00:00Z")
+
+beforeEach(async () => {
+    await _resetProtectedStoreForTests()
+    await Promise.all([db.manga.clear(), db.sourceLinks.clear(), db.chapters.clear()])
+    invalidateAllViews()
+    store = new Map()
+    saves = []
+    // @ts-expect-error test shim
+    globalThis.browser = {
+        storage: {
+            local: {
+                get: async (key: string | string[]) =>
+                    Object.fromEntries(
+                        [key]
+                            .flat()
+                            .filter(k => store.has(k))
+                            .map(k => [k, structuredClone(store.get(k))])
+                    ),
+                set: async (items: Record<string, unknown>) => {
+                    for (const [k, v] of Object.entries(items)) store.set(k, structuredClone(v))
+                    const map = items["updateLastChecked"]
+                    if (map) saves.push({ at: m.now, map: structuredClone(map) as Record<string, number> })
+                },
+                remove: async () => {}
+            }
+        },
+        alarms: { create: async () => {} },
+        runtime: { getManifest: () => ({ version: "1.0.0" }) }
+    }
+    m.now = START
+    m.waits = []
+    vi.spyOn(Date, "now").mockImplementation(() => m.now)
+    vi.spyOn(console, "warn").mockImplementation(() => {})
+    vi.spyOn(console, "debug").mockImplementation(() => {})
+    m.list.mockReset()
+    m.moved.mockReset()
+    m.moved.mockResolvedValue(null)
+})
+afterEach(() => vi.restoreAllMocks())
+
+function rng(seed: number) {
+    let t = seed >>> 0
+    return () => {
+        t = (t + 0x6d2b79f5) >>> 0
+        let r = Math.imul(t ^ (t >>> 15), 1 | t)
+        r = (r + Math.imul(r ^ (r >>> 7), 61 | r)) ^ r
+        return ((r ^ (r >>> 14)) >>> 0) / 4294967296
+    }
+}
+
+async function seed(id: string, sourceId: string, host: string) {
+    await db.manga.put({
+        id,
+        title: id,
+        normalizedTitle: id,
+        authors: [],
+        status: "ongoing",
+        addedAt: 1,
+        updatedAt: 1,
+        sourceId,
+        sourceUrl: `https://${host}/${id}/1`
+    } as LibraryManga)
+    await db.sourceLinks.put({
+        mangaId: id,
+        sourceId,
+        sourceMangaId: id,
+        url: `https://${host}/title/${id}`,
+        addedAt: 1,
+        updatedAt: 1
+    })
+}
+const every = (minutes: number) => store.set("settings", { updateIntervalMinutes: minutes, autoPauseDays: 0 })
+describe("scheduled-run pacing over shuffled libraries", () => {
+    for (const s of Array.from({ length: 10 }, (_, i) => i + 1)) {
+        it(`keeps 400 ms per source and 2 s per host, asks each title once, saves in time (seed ${s})`, async () => {
+            const random = rng(s)
+            const n = 20 + Math.floor(random() * 50)
+            const hosts = ["", "www.", "m."]
+            for (let i = 0; i < n; i++) {
+                const source = SOURCES[Math.floor(random() * 3)]!
+                await seed(`t${i}`, source, `${hosts[Math.floor(random() * 3)]}${source}.test`)
+            }
+            every(1440)
+            const asked: { id: string; source: string; host: string; from: number; to: number }[] = []
+            let refused: string | undefined
+            m.list.mockImplementation(async (item: LibraryManga, link: { url: string }) => {
+                const from = m.now
+                // What a kill right here would leave: at most 20 titles, or a minute and one title, behind.
+                const last = saves.at(-1)
+                const unsaved = asked.filter(a => a.source !== refused && !last?.map[a.id])
+                expect(unsaved.length).toBeLessThanOrEqual(20)
+                m.now += Math.floor(random() * 9_000)
+                asked.push({ id: item.id, source: item.sourceId, host: new URL(link.url).host, from, to: m.now })
+                const roll = random()
+                if (roll < 0.1) throw new SourceRequestError("Request failed with status 500", 500)
+                if (roll < 0.13 && !refused) {
+                    refused = item.sourceId
+                    throw new SourceRequestError("Request failed with status 403", 403)
+                }
+                return []
+            })
+
+            await (await import("./handlers")).checkScheduledUpdates()
+
+            expect(new Set(asked.map(a => a.id)).size).toBe(asked.length)
+            if (!refused) expect(asked).toHaveLength(n)
+            for (const key of ["source", "host"] as const) {
+                const ended = new Map<string, number>()
+                for (const a of asked) {
+                    const before = ended.get(a[key])
+                    if (before !== undefined)
+                        expect(a.from - before).toBeGreaterThanOrEqual(key === "host" ? 2000 : 400)
+                    ended.set(a[key], a.to)
+                }
+            }
+            for (const a of asked) if (a.source !== refused) expect(saves.at(-1)!.map[a.id]).toBe(a.to)
+            expect(Math.max(0, ...m.waits)).toBeLessThanOrEqual(2000)
+        })
+    }
+})
+
+describe("a check started right after another one ended", () => {
+    const asked: { from: number; to: number }[] = []
+    beforeEach(() => {
+        asked.length = 0
+        m.list.mockImplementation(async () => {
+            const from = m.now
+            m.now += 1_000
+            asked.push({ from, to: m.now })
+            return []
+        })
+    })
+
+    it("still leaves 400 ms to the source the scheduled run asked last", async () => {
+        const { checkScheduledUpdates, checkUpdates } = await import("./handlers")
+        every(60)
+        await seed("only", "s-one", "s-one.test")
+
+        await checkScheduledUpdates()
+        expect(m.now).toBe(asked[0]!.to)
+        await checkUpdates()
+
+        expect(asked).toHaveLength(2)
+        expect(asked[1]!.from - asked[0]!.to).toBeGreaterThanOrEqual(400)
+    })
+
+    it("waits no longer than that when the clock moved back an hour in between", async () => {
+        const { checkScheduledUpdates, checkUpdates } = await import("./handlers")
+        every(60)
+        await seed("only", "s-one", "s-one.test")
+
+        await checkScheduledUpdates()
+        m.now -= 3_600_000
+        const movedTo = m.now
+        await checkUpdates()
+
+        expect(asked[1]!.from - movedTo).toBe(400)
+    })
+})

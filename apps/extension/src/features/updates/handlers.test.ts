@@ -3388,11 +3388,11 @@ describe("scheduled update check", () => {
 
     it("adds no fixed pause between titles of different sources in a scheduled run", async () => {
         const { checkScheduledUpdates, checkUpdates } = await import("./handlers")
-        const unregister = registerFakeSites("other-source")
+        const unregister = registerFakeSites("pace-one", "pace-two")
         try {
             setInterval(5)
-            await seed("one", "a.test")
-            await seed("two", "b.test", {}, "other-source")
+            await seed("one", "a.test", {}, "pace-one")
+            await seed("two", "b.test", {}, "pace-two")
 
             fakeClock.waits = []
             await run(checkScheduledUpdates)
@@ -3400,6 +3400,7 @@ describe("scheduled update check", () => {
             expect(fakeClock.waits).toEqual([])
 
             fakeClock.waits = []
+            fakeClock.now += 1_000
             await run(checkUpdates)
             expect(fakeClock.waits.filter(ms => ms === 400)).toHaveLength(2)
         } finally {

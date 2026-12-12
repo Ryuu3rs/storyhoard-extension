@@ -256,6 +256,8 @@ const HOST_BACKOFF_KEY = "updateHostBackoff"
 const SCHEDULE_FLUSH_EVERY = 20
 const SCHEDULE_FLUSH_EVERY_MS = 60_000
 const TITLE_PAUSE_MS = 400
+// When each source was last asked, kept between runs so one started right after another still leaves the pause.
+const sourceAskedAt = new Map<string, number>()
 
 async function readSchedule(): Promise<{ lastChecked: LastChecked; backoff: HostBackoff }> {
     const stored = await browser.storage.local.get([LAST_CHECKED_KEY, HOST_BACKOFF_KEY])
@@ -629,8 +631,6 @@ async function runUpdateCheck(sourceIds: string[] | undefined, scheduled: boolea
               )
             : undefined
         const manualOrder = [...manga]
-        // The queue spaces requests per host, and one source's titles can be saved under several hosts.
-        const sourceAskedAt = new Map<string, number>()
         let sinceFlush = 0
         let scheduleFlushedAt = Date.now()
         for (;;) {
@@ -706,8 +706,10 @@ async function runUpdateCheck(sourceIds: string[] | undefined, scheduled: boolea
                 done += 1
                 continue
             }
+            // The queue spaces requests per host, and one source's titles can be saved under several hosts. A
+            // stamp ahead of the clock means the clock moved back, and costs one full pause at most.
             const sinceSourceMs = Date.now() - (sourceAskedAt.get(link.sourceId) ?? -Infinity)
-            if (queue && sinceSourceMs < TITLE_PAUSE_MS) {
+            if (sinceSourceMs < TITLE_PAUSE_MS) {
                 await delay(TITLE_PAUSE_MS - Math.max(0, sinceSourceMs))
                 if (updateCheckAborted) break
             }
