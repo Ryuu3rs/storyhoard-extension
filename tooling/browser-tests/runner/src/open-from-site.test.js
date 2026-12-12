@@ -1,6 +1,7 @@
 import { expect, test } from "@playwright/test"
 import { chromium } from "playwright"
 import { chromiumExtension } from "../../src/paths.js"
+import { extensionDb } from "./extension-db.js"
 
 // "Open in StoryHoard" on weeb.ltd: the title's own page opens in the app at once, while the source search is
 // still waiting on the network. A title already in the library opens under the id it has there, and one that
@@ -29,21 +30,7 @@ const row = (id, title, extra) => ({
 })
 
 // Writes rows behind the pages' backs, as a background write another page has not heard of yet.
-const putRows = (page, rows) =>
-    page.evaluate(async rows => {
-        await new Promise((resolve, reject) => {
-            const open = indexedDB.open("all-mangas-reader")
-            open.onerror = () => reject(open.error)
-            open.onsuccess = () => {
-                const tx = open.result.transaction("manga", "readwrite")
-                for (const manga of rows) tx.objectStore("manga").put(manga)
-                tx.oncomplete = () => {
-                    open.result.close()
-                    resolve()
-                }
-            }
-        })
-    }, rows)
+const putRows = (page, rows) => page.evaluate(extensionDb, { put: { manga: rows } })
 
 async function launch(library = []) {
     const context = await chromium.launchPersistentContext("", {
@@ -135,7 +122,7 @@ test("a title with no row lands on a search for its name, or says it is not here
     const { context, appUrl, release } = await launch([row("older-site:manga:86", "86")])
     try {
         const page = await openFromSite(context, "86")
-        await expect(page.getByPlaceholder("Search every source for a title…")).toHaveValue("86")
+        await expect(page.getByPlaceholder("Search for a title…")).toHaveValue("86")
         await expect(page).toHaveURL(appUrl)
         expect(await libraryOf(page)).toHaveLength(1)
 
