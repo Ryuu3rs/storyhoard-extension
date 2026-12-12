@@ -96,8 +96,11 @@ export const wrapFetch = (requestUrl: string, init: Parameters<typeof fetch>[1])
 // request-count budget is deliberately NOT shared (see request.ts's `cache` option
 // comment).
 const sourceResponseCaches = new Map<string, Map<string, { body: string; expiresAt: number }>>()
-// Each body can be megabytes, and an update run walks many pages of one source within the TTL.
-const SOURCE_RESPONSE_CACHE_MAX = 8
+const REQUESTS_PER_OPERATION = 20
+// Each body can be megabytes, and an update run walks many pages of one source within the TTL, so the cache is
+// bounded. It still holds everything two operations can fetch: a list previewed and then confirmed is not
+// fetched again, even when another was read in between.
+const SOURCE_RESPONSE_CACHE_MAX = 2 * REQUESTS_PER_OPERATION
 
 function getSourceResponseCache(sourceId: string): Map<string, { body: string; expiresAt: number }> {
     let cache = sourceResponseCaches.get(sourceId)
@@ -165,7 +168,7 @@ function createSourceContext(
         // request client's origin allowlist (see createOriginAllowlist in
         // request.ts), so nothing needs to be stripped or filtered out here.
         ...requestScopeFor(sourceId),
-        maxRequests: 20,
+        maxRequests: REQUESTS_PER_OPERATION,
         maxResponseBytes: 10 * 1024 * 1024,
         timeoutMs: overrides?.timeoutMs ?? 15_000,
         cacheTtlMs: 60_000,
