@@ -599,6 +599,7 @@ export async function runAccountSync(): Promise<AccountProfile> {
             if (isCurrentAccountRun(run)) return result
         }
     } finally {
+        beingReAdded.clear()
         running = false
     }
 }

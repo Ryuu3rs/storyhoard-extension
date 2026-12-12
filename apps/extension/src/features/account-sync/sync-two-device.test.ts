@@ -2196,6 +2196,26 @@ describe("a title added on a device that has not pulled it yet", () => {
         await quiet(a, b)
     })
 
+    it("a re-add whose sync failed does not make a later restore beat what B set since", async () => {
+        const [a, b] = await startWith(title("t", { rating: 2 }))
+        let restore = async () => {}
+        await on(a, async () => void (restore = await backupHere()))
+        await on(a, () => removeHere("t"))
+        tick()
+        await on(a, async () => void (await db.manga.put(title("t", { rating: 1 }))))
+        await offline("push", () => failedSync(a))
+        tick()
+        account.apply([
+            { clientId: "t", patch: true, rating: 5, notes: "from B", clientUpdatedAt: Date.now() } as unknown as Item
+        ])
+        tick()
+        await on(a, restore)
+        await converge(a, b)
+        expect(everywhere("rating", "t", a, b)).toEqual([5, 5, 5])
+        expect(everywhere("notes", "t", a, b)).toEqual(["from B", "from B", "from B"])
+        await quiet(a, b)
+    })
+
     // One sync with every kind of push in it: a removal before a re-add, edits, a first push, a re-add of a title
     // removed elsewhere and a parked removal.
     async function busy(): Promise<[Device, Device, () => Promise<void>]> {
