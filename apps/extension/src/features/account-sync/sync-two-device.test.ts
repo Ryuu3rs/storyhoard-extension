@@ -464,6 +464,32 @@ async function removeHere(id: string) {
     await vi.waitFor(async () => expect((await getTombstones())[id]).toBeDefined())
 }
 
+// Moves the title onto the series `other:manga:n`.
+async function relinkHere(id: string) {
+    vi.mocked(resolveChapterUrl).mockResolvedValue({
+        manga: {
+            manga: { ...title("other:manga:n"), sourceId: undefined },
+            sourceId: "other",
+            sourceMangaId: "n",
+            url: "https://other.example/manga/n"
+        },
+        chapter: {
+            id: "other:chapter:n:1",
+            mangaId: "other:manga:n",
+            sourceId: "other",
+            title: "Ch 1",
+            url: "https://other.example/manga/n/ch-1",
+            sortKey: 1
+        },
+        pages: []
+    } as never)
+    vi.mocked(findSource).mockReturnValue({ manifest: { id: "other" } } as never)
+    await libraryHandlers["library:relink"]!(
+        { type: "library:relink", mangaId: id, url: "https://other.example/manga/n/ch-1" } as never,
+        ctx
+    )
+}
+
 async function clearHere() {
     tick()
     await libraryHandlers["library:clear"]!({ type: "library:clear" } as never, ctx)
@@ -791,28 +817,7 @@ describe("two devices, shuffled orders", () => {
         tick()
         const moved = await on(a, async () => {
             if (relink) {
-                vi.mocked(resolveChapterUrl).mockResolvedValue({
-                    manga: {
-                        manga: { ...title(target), sourceId: undefined },
-                        sourceId: "other",
-                        sourceMangaId: "n",
-                        url: `https://other.example/manga/n`
-                    },
-                    chapter: {
-                        id: "other:chapter:n:1",
-                        mangaId: target,
-                        sourceId: "other",
-                        title: "Ch 1",
-                        url: "https://other.example/manga/n/ch-1",
-                        sortKey: 1
-                    },
-                    pages: []
-                } as never)
-                vi.mocked(findSource).mockReturnValue({ manifest: { id: "other" } } as never)
-                await libraryHandlers["library:relink"]!(
-                    { type: "library:relink", mangaId: "l", url: "https://other.example/manga/n/ch-1" } as never,
-                    ctx
-                )
+                await relinkHere("l")
             } else {
                 await libraryHandlers["library:merge"]!(
                     { type: "library:merge", primaryId: target, loserIds: ["l"] } as never,
@@ -1470,17 +1475,78 @@ describe("a title opened from weeb.ltd on two devices", () => {
             expect(aniList.saveMediaStatus.mock.calls).toEqual([])
         })
 
-        it("leaves it also for a title removed and opened again, which sync stamps as a fresh start", async () => {
-            const a = newDevice("A")
+        it("leaves it also for a title removed and opened again, here and on the other device", async () => {
+            const [a, b] = [newDevice("A"), newDevice("B")]
             await on(a, opens(false))
-            await sync(a)
+            await on(a, setsStatus(ID, "dropped"))
+            await converge(a, b)
             await on(a, () => removeHere(ID))
             await on(a, opens(false))
-            await sync(a)
-            expect(only(a).readingStatusUpdatedAt).toBeDefined()
-            await on(a, () => aniListPass(directions["push only"], onList("COMPLETED")))
-            expect(aniList.saveMediaStatus.mock.calls).toEqual([])
+            await converge(a, b)
+            for (const device of [a, b]) {
+                expect(only(device).readingStatus, device.name).toBe("planning")
+                await on(device, () => aniListPass(directions["both ways"], onList("COMPLETED")))
+                expect(aniList.saveMediaStatus.mock.calls, device.name).toEqual([])
+            }
         })
+
+        const plans = () => {
+            tick()
+            return libraryHandlers["library:quick-add"]!(
+                { type: "library:quick-add", anilistId: 555, title: "Opened Title", mode: "planning" } as never,
+                ctx
+            )
+        }
+        const removedThen = async (again: () => Promise<unknown>, id = ID) => {
+            const a = newDevice("A")
+            a.manga = [title(id)]
+            await sync(a)
+            await on(a, () => removeHere(id))
+            await on(a, again)
+            await sync(a)
+            expect(only(a)).toMatchObject({ id, readingStatus: "planning" })
+            return a
+        }
+
+        it.each(Object.keys(directions) as Array<keyof typeof directions>)(
+            "%s: a Plan to read chosen for a title removed before is the reader's",
+            async way => {
+                const a = await removedThen(plans)
+                await on(a, () => aniListPass(directions[way], onList("DROPPED")))
+                expect(aniList.saveMediaStatus.mock.calls).toEqual([["t", 555, "PLANNING"]])
+                expect(only(a).readingStatus).toBe("planning")
+            }
+        )
+
+        it.each(["merge", "relink"].flatMap(move => ["chosen", "default"].map(plan => ({ move, plan }))))(
+            "a title moved onto an id removed before keeps its $plan Plan to read ($move)",
+            async ({ move, plan }) => {
+                const mine = async () => {
+                    tick()
+                    await db.manga.put(title("mine", { anilistId: 555, readingStatus: "planning" }))
+                    if (plan === "chosen") await setsStatus("mine", "planning")()
+                    tick()
+                }
+                const merges = async () => {
+                    await opens(false)()
+                    await mine()
+                    await libraryHandlers["library:merge"]!(
+                        { type: "library:merge", primaryId: ID, loserIds: ["mine"] } as never,
+                        ctx
+                    )
+                }
+                const relinks = async () => {
+                    await mine()
+                    await relinkHere("mine")
+                }
+                const a = await removedThen(
+                    move === "merge" ? merges : relinks,
+                    move === "merge" ? ID : "other:manga:n"
+                )
+                await on(a, () => aniListPass(directions["both ways"], onList("DROPPED")))
+                expect(aniList.saveMediaStatus.mock.calls).toEqual(plan === "chosen" ? [["t", 555, "PLANNING"]] : [])
+            }
+        )
 
         it("still pushes a Plan to read the reader chose, and adds a title AniList does not list", async () => {
             const a = newDevice("A")

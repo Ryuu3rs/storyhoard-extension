@@ -187,7 +187,7 @@ export function mergePulled(
     applyProgressRule(local, remote, changes, kept)
     applyChapterLinkRule(local, remote, changes, kept)
     applyLatestRule(local, remote, changes, kept)
-    applyStatusRule(local, remote, changes, kept)
+    applyStatusRule(local, shadow, remote, changes, kept)
     return { changes: changes as SyncValues, kept }
 }
 
@@ -309,9 +309,12 @@ function applyLatestRule(
 }
 
 // Reading status has its own clock, so the newest change wins whichever way the row clocks fall. Between two
-// without one, a default status yields to the other's, whichever row is newer.
+// without one, a default status yields to the other's, whichever row is newer. The account gives up a status with a
+// clock only when the title was removed and added again, so a default status coming after one replaces it here too,
+// clock and all, unless the reader set the status here since.
 function applyStatusRule(
     local: SyncValues,
+    shadow: SyncValues | undefined,
     remote: SyncValues,
     changes: Record<string, unknown>,
     kept: MergedField[]
@@ -319,6 +322,11 @@ function applyStatusRule(
     const mine = local.readingStatusUpdatedAt ?? 0
     const theirs = remote.readingStatusUpdatedAt ?? 0
     if (same(local.readingStatus, remote.readingStatus)) return
+    if (mine > 0 && mine === shadow?.readingStatusUpdatedAt && isDefaultStatus(remote)) {
+        take(changes, kept, "readingStatus", remote.readingStatus)
+        changes["readingStatusUpdatedAt"] = null
+        return
+    }
     const bothSet = blank(local.readingStatus) !== null && blank(remote.readingStatus) !== null
     if (theirs > mine || (bothSet && mine === theirs && isDefaultStatus(local))) {
         take(changes, kept, "readingStatus", remote.readingStatus)

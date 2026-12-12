@@ -258,6 +258,18 @@ describe("mergePulled", () => {
         }
     })
 
+    it("a planning nobody chose replaces a status the account gave up, unless it was set here since", () => {
+        const dropped = { ...base, readingStatus: "dropped" as const, readingStatusUpdatedAt: 7000 }
+        const opened = { ...base, readingStatus: "planning" as const, clientUpdatedAt: 8000 }
+        expect(mergePulled(dropped, dropped, opened, 7000).changes).toEqual({
+            readingStatus: "planning",
+            readingStatusUpdatedAt: null
+        })
+        const setSince = mergePulled({ ...dropped, readingStatusUpdatedAt: 7500 }, dropped, opened, 7500)
+        expect(setSince.changes).toEqual({})
+        expect(setSince.kept).toEqual(["readingStatus"])
+    })
+
     it("with no shadow, lets the newer row win", () => {
         const older = mergePulled(
             { ...base, notes: "mine" },
