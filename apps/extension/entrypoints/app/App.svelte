@@ -51,6 +51,7 @@
     import { syncDataAllowed } from "../../src/features/account-sync/sync-data-permission"
     import { DATA_COLLECTED, CONSENT_SUMMARY, POLICY_URL } from "../../src/ui/privacy-policy"
     import { isValidUrl, openExternal } from "../../src/ui/open-external"
+    import { markAfterPaint } from "../../src/dev/perf/harness"
     import ChangeSourceDialog from "./ChangeSourceDialog.svelte"
     import type ActivitySectionComponent from "./sections/ActivitySection.svelte"
     import type DataSectionComponent from "./sections/DataSection.svelte"
@@ -636,6 +637,7 @@
         await load()
         // After the full list, which starts the background's views afresh, so the labels match the rows.
         void sources.loadLabels()
+        if (import.meta.env.PERF_HARNESS) void tick().then(() => markAfterPaint("amr:app-library-painted"))
         // Deep-link from the weeb.ltd site ("Open in StoryHoard"): the bridge opens
         // /app.html?open=<library-id> after adding + resolving the title, so land the
         // user on that title's page. Cleared from the URL so a reload doesn't reopen it.

@@ -11,6 +11,7 @@ import {
     forbiddenPackageHosts,
     hostsIn,
     labMarkersIn,
+    perfMarkersIn,
     profilesIn,
     unshippableProfileIds
 } from "./src/build/ship-guard"
@@ -185,7 +186,7 @@ function stripSiteProfiles(): Plugin {
 // A shipped build carries the official sources only. It fails if any other module of the sources
 // package, a non-official or chapter-list profile from any of its files, anything from the site lab or
 // src/lab, or the hostname of any non-official profile or sample site made it into the output.
-function shipOfficialSourcesOnly(): Plugin {
+function shipOfficialSourcesOnly(perfHarness: boolean): Plugin {
     let hosts: string[] = []
     let markers: string[] = []
     const leaked = new Set<string>()
@@ -230,10 +231,18 @@ function shipOfficialSourcesOnly(): Plugin {
                 if (found.length > 0) this.error(`${output.fileName} names non-official sites: ${found.join(", ")}`)
                 const lab = labMarkersIn(text, markers)
                 if (lab.length > 0) this.error(`${output.fileName} carries lab-only content: ${lab.join(", ")}`)
+                const perf = perfHarness ? [] : perfMarkersIn(text)
+                if (perf.length > 0) this.error(`${output.fileName} carries perf harness code: ${perf.join(", ")}`)
             }
         }
     }
 }
+// WXT sets NODE_ENV to the mode, so a `--mode perf` build would otherwise bundle the development builds of
+// Svelte and other libraries and time code no user runs. The perf build stays a production build.
+function keepPerfBuildProduction(mode: string): void {
+    if (mode === "perf") process.env.NODE_ENV = "production"
+}
+
 export default defineConfig({
     manifestVersion: 3,
     modules: ["@wxt-dev/module-svelte"],
@@ -242,7 +251,12 @@ export default defineConfig({
     // emits no reader.html. The reader entrypoint is kept in the tree and still built under the
     // arch flag (a sideload "Classic reader" for development), but dropped from a normal build.
     hooks: {
-        "entrypoints:found": (_wxt, infos) => {
+        "entrypoints:found": (wxt, infos) => {
+            // The perf harness page ships in `wxt build --mode perf` only (tooling/browser-tests/perf).
+            if (wxt.config.mode !== "perf") {
+                const perf = infos.findIndex(e => e.name === "perf")
+                if (perf !== -1) infos.splice(perf, 1)
+            }
             if (process.env.VITE_ARCH_TRACK === "A") return
             const idx = infos.findIndex(e => e.name === "reader")
             if (idx !== -1) infos.splice(idx, 1)
@@ -269,6 +283,8 @@ export default defineConfig({
         excludeSources: [
             "src/lab/**",
             "entrypoints/reader/**",
+            "entrypoints/perf/**",
+            "src/dev/perf/fixture.ts",
             "public/sample-covers/**",
             "public/rules/*-adult.json",
             "fixtures/**",
@@ -278,16 +294,24 @@ export default defineConfig({
     },
     // Fully disable Vite's modulepreload - extensions use self.importScripts, not link preload,
     // and the preload helper injects Function() + innerHTML which violate MV3 CSP and AMO policy.
-    vite: () => ({
-        plugins: buildScope.bundled ? [useLabSites()] : [leaveOutLab(), stripSiteProfiles(), shipOfficialSourcesOnly()],
-        resolve: { dedupe: ["@amr/source-sdk", "zod"] },
-        define: {
-            __BUILD_ID__: JSON.stringify(BUILD_ID)
-        },
-        build: {
-            modulePreload: false
+    vite: env => {
+        keepPerfBuildProduction(env.mode)
+        return {
+            plugins: buildScope.bundled
+                ? [useLabSites()]
+                : [leaveOutLab(), stripSiteProfiles(), shipOfficialSourcesOnly(env.mode === "perf")],
+            resolve: { dedupe: ["@amr/source-sdk", "zod"] },
+            define: {
+                __BUILD_ID__: JSON.stringify(BUILD_ID),
+                ...(env.mode === "perf" ? { "process.env.NODE_ENV": JSON.stringify("production") } : {}),
+                // Perf harness instrumentation (src/dev/perf/harness.ts) compiles in only with `--mode perf`.
+                "import.meta.env.PERF_HARNESS": JSON.stringify(env.mode === "perf")
+            },
+            build: {
+                modulePreload: false
+            }
         }
-    }),
+    },
     manifest: async ({ browser }) => ({
         name: "StoryHoard",
         // Store listing text, at most 132 characters. The shipped build is a tracker with no reader, carrying
