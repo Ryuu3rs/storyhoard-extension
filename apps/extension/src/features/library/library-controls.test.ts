@@ -3,8 +3,13 @@ import {
     LIBRARY_STATUSES,
     MORE_STATUSES,
     TAB_STATUSES,
+    availableFilterTabs,
+    filterTabCounts,
+    filterTabLabel,
     filterTokens,
+    isFilterTab,
     nextTabIndex,
+    shownFilterTab,
     sortLabel,
     statusLabel
 } from "./library-controls"
@@ -56,6 +61,47 @@ describe("filterTokens", () => {
     it("uses the source id when it has no label, and reads a 5 rating without a plus", () => {
         const tokens = filterTokens({ ...none, source: "src-9", rating: 5 })
         expect(tokens.map(t => t.label)).toEqual(["Source: src-9", "Rating 5"])
+    })
+})
+
+describe("Filter sheet tabs", () => {
+    const none = { status: 0, tags: 0, genre: 0, rating: 0, source: 0, display: 0 }
+
+    it("offers one tab per group, in sheet order", () => {
+        const tabs = availableFilterTabs({ tags: true, genre: true, source: true })
+        expect(tabs).toEqual(["status", "tags", "genre", "rating", "source", "display"])
+        expect(tabs.map(filterTabLabel)).toEqual(["Status", "Tags", "Genre", "Rating", "Source", "Display"])
+    })
+
+    it("leaves out the groups with nothing to choose from", () => {
+        expect(availableFilterTabs({ tags: false, genre: false, source: false })).toEqual([
+            "status",
+            "rating",
+            "display"
+        ])
+        expect(availableFilterTabs({ tags: false, genre: true, source: true })).not.toContain("tags")
+    })
+
+    it("shows the remembered tab, or the first one when that tab is gone", () => {
+        const tabs = availableFilterTabs({ tags: false, genre: true, source: true })
+        expect(shownFilterTab(tabs, "source")).toBe("source")
+        expect(shownFilterTab(tabs, "tags")).toBe("status")
+    })
+
+    it("counts active filters per tab, with rating and updated since sharing one", () => {
+        expect(filterTabCounts([])).toEqual(none)
+        expect(filterTabCounts([{ key: "rating" }, { key: "updated" }, { key: "tag" }])).toEqual({
+            ...none,
+            rating: 2,
+            tags: 1
+        })
+        expect(filterTabCounts([{ key: "genre" }, { key: "source" }])).toEqual({ ...none, genre: 1, source: 1 })
+    })
+
+    it("accepts only known tab names", () => {
+        expect(isFilterTab("genre")).toBe(true)
+        expect(isFilterTab("freshness")).toBe(false)
+        expect(isFilterTab(undefined)).toBe(false)
     })
 })
 
