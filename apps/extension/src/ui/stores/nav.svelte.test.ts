@@ -74,4 +74,41 @@ describe("nav store", () => {
         expect(first.mock.calls).toEqual([["a"]])
         expect(second.mock.calls).toEqual([["b"], ["c"]])
     })
+
+    it("opens a title at its find-a-site flow, which takes the ask once", async () => {
+        const { nav } = await freshNav()
+        const opened = vi.fn()
+        const stop = nav.handleOpenTitle(opened)
+
+        nav.findSite("a")
+        expect(opened.mock.calls).toEqual([["a"]])
+        expect(nav.findSiteFor).toBe("a")
+        expect(nav.takeFindSite("b")).toBe(false)
+        expect(nav.takeFindSite("a")).toBe(true)
+        expect(nav.takeFindSite("a")).toBe(false)
+        expect(nav.findSiteFor).toBeNull()
+
+        nav.findSite("c")
+        nav.dropFindSite()
+        expect(nav.takeFindSite("c")).toBe(false)
+        stop()
+    })
+
+    it("reruns the find flow that waits on a title when the ask arrives after it showed", async () => {
+        const { nav } = await freshNav()
+        const started: string[] = []
+        const stop = $effect.root(() => {
+            $effect(() => {
+                if (nav.findSiteFor === "a" && nav.takeFindSite("a")) started.push("a")
+            })
+        })
+        flushSync()
+        expect(started).toEqual([])
+        nav.findSite("a")
+        flushSync()
+        nav.findSite("a")
+        flushSync()
+        stop()
+        expect(started).toEqual(["a", "a"])
+    })
 })

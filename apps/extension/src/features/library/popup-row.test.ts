@@ -2,7 +2,7 @@ import { readFileSync } from "node:fs"
 import { fileURLToPath } from "node:url"
 import { describe, expect, it } from "vitest"
 import type { LibraryManga } from "../../core/db/database"
-import { rowSubtitle, timeAgo } from "./popup-row"
+import { POPUP_ROW_CAP, rowSubtitle, timeAgo, visibleRows } from "./popup-row"
 
 const NOW = Date.UTC(2026, 10, 24, 12)
 const row = (over: Partial<LibraryManga>): LibraryManga =>
@@ -47,5 +47,32 @@ describe("popup row subtitle", () => {
         )
         expect(popup).toContain("{rowSubtitle(m, now)}")
         expect(popup).not.toMatch(/\{#if ago\(/)
+    })
+})
+
+describe("popup row cap", () => {
+    const popup = () =>
+        readFileSync(fileURLToPath(new URL("../../../entrypoints/popup/App.svelte", import.meta.url)), "utf8")
+    const many = (n: number) =>
+        Array.from({ length: n }, (_, i) => row({ id: `t:${i}`, title: `Title ${i}`, updatedAt: NOW - i * 1_000 }))
+
+    it("renders the first rows only until Show all, in the overview's order", () => {
+        const overview = many(POPUP_ROW_CAP + 25)
+        expect(POPUP_ROW_CAP).toBe(40)
+        expect(visibleRows(overview, false)).toHaveLength(POPUP_ROW_CAP)
+        expect(visibleRows(overview, false).map(m => m.id)).toEqual(overview.slice(0, POPUP_ROW_CAP).map(m => m.id))
+        expect(visibleRows(overview, true)).toHaveLength(POPUP_ROW_CAP + 25)
+        expect(visibleRows(many(3), false)).toHaveLength(3)
+    })
+
+    it("caps the popup's rows and covers while counting over every title", () => {
+        const source = popup()
+        expect(source).toContain("{#each shown as m (m.id)}")
+        expect(source).not.toContain("{#each overview.rows as")
+        expect(source).toContain("const unreadCount = $derived(overview.unreadCount)")
+        expect(source).toContain("const rows = visibleRows(next.rows, showAll)")
+        expect(source).toMatch(
+            /\{#if shown\.length < overview\.rows\.length\}\s*<button type="button"[^>]*onclick=\{showAllRows\}>Show all \{overview\.rows\.length\}<\/button>/
+        )
     })
 })

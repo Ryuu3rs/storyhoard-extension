@@ -1,3 +1,4 @@
+import { fakeBrowser } from "wxt/testing"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 
 async function freshStore() {
@@ -7,6 +8,51 @@ async function freshStore() {
 
 beforeEach(() => vi.useFakeTimers())
 afterEach(() => vi.useRealTimers())
+
+describe("remembered Filter tab", () => {
+    beforeEach(async () => {
+        vi.useRealTimers()
+        vi.stubGlobal("browser", fakeBrowser)
+        await fakeBrowser.storage.local.clear()
+    })
+    afterEach(() => vi.unstubAllGlobals())
+
+    it("starts on Status, and keeps the picked tab across a reload", async () => {
+        const page = await freshStore()
+        await page.loadFilterTab()
+        expect(page.filterTab).toBe("status")
+        page.pickFilterTab("genre")
+        expect(page.filterTab).toBe("genre")
+        const reloaded = await freshStore()
+        await reloaded.loadFilterTab()
+        expect(reloaded.filterTab).toBe("genre")
+    })
+
+    it("ignores a stored value that is not a tab", async () => {
+        await fakeBrowser.storage.local.set({ libraryFilterTab: "freshness" })
+        const page = await freshStore()
+        await page.loadFilterTab()
+        expect(page.filterTab).toBe("status")
+    })
+
+    it("keeps a tab picked before the stored one has loaded", async () => {
+        await fakeBrowser.storage.local.set({ libraryFilterTab: "source" })
+        const page = await freshStore()
+        const loading = page.loadFilterTab()
+        page.pickFilterTab("rating")
+        await loading
+        expect(page.filterTab).toBe("rating")
+    })
+
+    it("still switches tabs when storage fails", async () => {
+        const fail = () => Promise.reject(new Error("no storage"))
+        vi.stubGlobal("browser", { storage: { local: { get: fail, set: fail } } })
+        const page = await freshStore()
+        await page.loadFilterTab()
+        page.pickFilterTab("tags")
+        expect(page.filterTab).toBe("tags")
+    })
+})
 
 describe("library page store", () => {
     it("toggles a title in and out of the selection with a new set each time", async () => {

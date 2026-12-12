@@ -1,6 +1,7 @@
 import { expect, test } from "@playwright/test"
 import { chromium } from "playwright"
 import { chromiumExtension } from "../../src/paths.js"
+import { extensionDb } from "./extension-db.js"
 
 // Tracking a title from its Discover page files it under the name that page shows. A source can name the
 // same series by a romanization nobody searches for; the library used to take that name, so the title
@@ -36,20 +37,7 @@ const sourceSeries = {
     relationships: []
 }
 
-const titlesInLibrary = () =>
-    new Promise((resolve, reject) => {
-        const open = indexedDB.open("all-mangas-reader")
-        open.onerror = () => reject(open.error)
-        open.onsuccess = () => {
-            const db = open.result
-            const req = db.transaction(["manga"], "readonly").objectStore("manga").getAll()
-            req.onsuccess = () => {
-                db.close()
-                resolve(req.result.map(m => m.title))
-            }
-            req.onerror = () => reject(req.error)
-        }
-    })
+const titlesInLibrary = async page => (await page.evaluate(extensionDb, { read: ["manga"] })).manga.map(m => m.title)
 
 test("a title tracked from its Discover page keeps the name Discover shows", async () => {
     const context = await chromium.launchPersistentContext("", {
@@ -100,7 +88,7 @@ test("a title tracked from its Discover page keeps the name Discover shows", asy
         await track.click()
         await expect(dialog.locator(".where-row").getByRole("button", { name: "✓ Tracking" })).toBeVisible()
 
-        await expect.poll(() => page.evaluate(titlesInLibrary)).toEqual([DISCOVER_NAME])
+        await expect.poll(() => titlesInLibrary(page)).toEqual([DISCOVER_NAME])
     } finally {
         await context.close()
     }

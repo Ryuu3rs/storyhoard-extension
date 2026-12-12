@@ -4,11 +4,16 @@
     "private": true,
     "type": "module",
     "scripts": {
-        "test": "npm run test:manifest && npm run test:permission-diff",
+        "test": "npm run test:manifest && npm run test:permission-diff && npm run test:bundle-budget && npm run test:perf-stats",
         "test:manifest": "node --test ./src/manifest-policy.test.js",
         "test:permission-diff": "node --test ./src/permission-diff.test.js",
+        "test:bundle-budget": "node --test ./perf/bundle-budget.test.js",
+        "test:perf-stats": "node --test ./perf/stats.test.js",
+        "check:bundle-budget": "node ./perf/bundle-budget.js",
         "check:amo-permissions": "node ./src/amo-permission-diff.js",
         "test:chromium": "npm test --prefix ./runner -- --config playwright.config.js",
-        "test:firefox": "npm run test:firefox --prefix ./runner"
+        "test:firefox": "npm run test:firefox --prefix ./runner",
+        "perf:chromium": "npm run build:perf --workspace @amr/extension && node ./perf/chromium.js",
+        "perf:firefox": "npm run build:perf:firefox --workspace @amr/extension && node ./perf/firefox.js"
     }
 }

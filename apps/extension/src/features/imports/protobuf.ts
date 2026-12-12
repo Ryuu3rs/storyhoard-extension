@@ -7,8 +7,9 @@ export type WireEntry = {
     wire: number
     // wire 2 (length-delimited: string / bytes / embedded message / packed repeated)
     bytes?: Uint8Array
-    // wire 0 (varint: int32/int64/bool/enum)
-    num?: bigint
+    // wire 0 (varint: int32/int64/bool/enum). A number below 2^49, a bigint above: an int64 such as
+    // a source id can need all 64 bits.
+    num?: number | bigint
     // wire 5 (32-bit: float/fixed32)
     f32?: number
 }
@@ -16,7 +17,22 @@ export type WireEntry = {
 // field number -> every entry seen for it (repeated fields appear more than once)
 export type Fields = Map<number, WireEntry[]>
 
-function readVarint(buf: Uint8Array, p: number): [bigint, number] {
+// Up to 7 bytes (values below 2^49) stay in plain Number arithmetic, which is exact there; a longer
+// varint is re-read from its start with BigInt.
+export function readVarint(buf: Uint8Array, p: number): [number | bigint, number] {
+    let result = 0
+    let scale = 1
+    for (let q = p; q < p + 7; q++) {
+        if (q >= buf.length) throw new Error("protobuf: varint overran buffer")
+        const b = buf[q]!
+        result += (b & 0x7f) * scale
+        if ((b & 0x80) === 0) return [result, q + 1]
+        scale *= 128
+    }
+    return readVarintBig(buf, p)
+}
+
+function readVarintBig(buf: Uint8Array, p: number): [bigint, number] {
     let shift = 0n
     let result = 0n
     for (;;) {
@@ -43,8 +59,8 @@ export function decodeMessage(buf: Uint8Array): Fields {
     while (p < buf.length) {
         const [tag, afterTag] = readVarint(buf, p)
         p = afterTag
-        const field = Number(tag >> 3n)
-        const wire = Number(tag & 7n)
+        const field = typeof tag === "number" ? Math.floor(tag / 8) : Number(tag >> 3n)
+        const wire = typeof tag === "number" ? tag % 8 : Number(tag & 7n)
         if (field <= 0) throw new Error("protobuf: bad field number")
         if (wire === 0) {
             const [v, n] = readVarint(buf, p)
@@ -96,7 +112,7 @@ export function fieldFloat(entries: WireEntry[] | undefined): number | undefined
 
 export function fieldBool(entries: WireEntry[] | undefined): boolean {
     const e = entries?.[0]
-    return e?.num !== undefined && e.num !== 0n
+    return e?.num !== undefined && Number(e.num) !== 0
 }
 
 // Read every string of a repeated string field (each is its own length-delimited entry).

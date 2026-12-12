@@ -11,6 +11,8 @@ export interface CoverCacheRecord {
     mangaId: string
     blob: Blob
     cachedAt: number
+    // The cover address this image was downloaded from. Absent on rows cached before it was recorded.
+    fetchedFrom?: string
 }
 
 export type LibraryManga = MangaRecord & {

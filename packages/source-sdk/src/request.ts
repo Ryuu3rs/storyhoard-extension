@@ -63,6 +63,8 @@ export type BoundedRequestClientOptions = {
     // maxRequests - that budget must stay per-instance (see attemptOnce) or a shared
     // client would let one operation's request count block a later, unrelated one.
     cache?: Map<string, { body: string; expiresAt: number }>
+    // Most bodies the cache holds at once; past it the oldest entry goes first. Omit for no limit.
+    cacheMaxEntries?: number
     // Defence in depth on top of allowedOrigins, for user-supplied sources: every request URL and
     // every post-redirect URL must also be https on a public hostname (no loopback, private-network
     // or IP-literal destination), even if an allowlist entry were ever to name one. The browser
@@ -351,7 +353,15 @@ export function createBoundedRequestClient(options: BoundedRequestClientOptions)
                     for (const [k, v] of responseCache) {
                         if (ts >= v.expiresAt) responseCache.delete(k)
                     }
+                    responseCache.delete(key)
                     responseCache.set(key, { body, expiresAt: ts + cacheTtlMs })
+                    const max = options.cacheMaxEntries
+                    if (max !== undefined) {
+                        for (const oldest of responseCache.keys()) {
+                            if (responseCache.size <= max) break
+                            responseCache.delete(oldest)
+                        }
+                    }
                 }
                 return body
             })

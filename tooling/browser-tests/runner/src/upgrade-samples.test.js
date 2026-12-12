@@ -4,6 +4,7 @@ import { cpSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:f
 import { tmpdir } from "node:os"
 import path from "node:path"
 import { chromiumExtension } from "../../src/paths.js"
+import { extensionDb } from "./extension-db.js"
 
 // An upgrade from a 0.32.2 profile in the built store extension: the library holds sample rows 0.32.2 could
 // load (ids seed-*, covers under /sample-covers/), titles on a site the store build no longer bundles, and the
@@ -81,42 +82,8 @@ const SEED = {
     ]
 }
 
-const seedDb = seed =>
-    new Promise((resolve, reject) => {
-        const open = indexedDB.open("all-mangas-reader")
-        open.onerror = () => reject(open.error)
-        open.onsuccess = () => {
-            const db = open.result
-            const stores = Object.keys(seed)
-            const tx = db.transaction(stores, "readwrite")
-            for (const store of stores) for (const row of seed[store]) tx.objectStore(store).put(row)
-            tx.oncomplete = () => {
-                db.close()
-                resolve()
-            }
-            tx.onerror = () => reject(tx.error)
-        }
-    })
-
-const readDb = () =>
-    new Promise((resolve, reject) => {
-        const open = indexedDB.open("all-mangas-reader")
-        open.onerror = () => reject(open.error)
-        open.onsuccess = async () => {
-            const db = open.result
-            const all = store =>
-                new Promise((res, rej) => {
-                    const r = db.transaction(store).objectStore(store).getAll()
-                    r.onsuccess = () => res(r.result)
-                    r.onerror = () => rej(r.error)
-                })
-            const out = {}
-            for (const store of ["manga", "chapters", "historyEvents", "archProfiles", "backups"])
-                out[store] = db.objectStoreNames.contains(store) ? await all(store) : null
-            db.close()
-            resolve(out)
-        }
-    })
+const readDb = page =>
+    page.evaluate(extensionDb, { read: ["manga", "chapters", "historyEvents", "archProfiles", "backups"] })
 
 function setVersion(dir, version) {
     const file = path.join(dir, "manifest.json")
@@ -163,7 +130,7 @@ const storage = (page, key) => page.evaluate(async k => (await chrome.storage.lo
 async function seedThenUpdate(context, appUrl, update) {
     const page = await openApp(context, appUrl)
     await page.waitForTimeout(1500)
-    await page.evaluate(seedDb, SEED)
+    await page.evaluate(extensionDb, { put: SEED })
     await page.evaluate(() => chrome.storage.local.remove("sampleCleanupV1"))
     await page.close()
     await update()
@@ -177,7 +144,7 @@ test("a 0.32.2 library upgrades: untouched samples go, everything else stays", a
     const { context, appUrl, update, close } = await launchOld()
     try {
         const app = await seedThenUpdate(context, appUrl, update)
-        const after = await app.evaluate(readDb)
+        const after = await readDb(app)
         expect(after.manga.map(m => m.id).sort()).toEqual(["seed-a-002", "user-001", "user-002"])
         expect(after.manga.find(m => m.id === "seed-a-002").coverUrl).toBeUndefined()
         expect(after.manga.find(m => m.id === "user-001")).toMatchObject({ lastReadChapterNumber: 4 })
@@ -213,7 +180,7 @@ test("restoring the pre-update backup does not bring the removed samples back", 
     const { context, appUrl, update, close } = await launchOld()
     try {
         const app = await seedThenUpdate(context, appUrl, update)
-        const { backups } = await app.evaluate(readDb)
+        const { backups } = await readDb(app)
         const preUpdate = backups.find(b => b.reason === "pre-update")
         expect(preUpdate).toBeTruthy()
 
@@ -222,7 +189,7 @@ test("restoring the pre-update backup does not bring the removed samples back", 
             preUpdate.id
         )
         expect(restored).toMatchObject({ ok: true })
-        const after = await app.evaluate(readDb)
+        const after = await readDb(app)
         expect(after.manga.filter(m => m.coverUrl?.startsWith("/sample-covers/")).map(m => m.id)).toEqual([])
         expect(after.manga.map(m => m.id).sort()).toEqual(["seed-a-002", "user-001", "user-002"])
         expect(after.manga.find(m => m.id === "seed-a-002")).toMatchObject({

@@ -151,7 +151,7 @@ test("the command palette over a title keeps Tab, and Escape closes only the pal
 test("a search title opens as a dialog, and Escape goes back to the card in the results", async () => {
     const { context, page } = await openApp()
     try {
-        const field = page.getByPlaceholder("Search every source for a title…")
+        const field = page.getByPlaceholder("Search for a title…")
         await field.fill("search")
         await field.press("Enter")
         const card = page.locator(".title-card", { hasText: "Search Beta" })
@@ -176,7 +176,7 @@ test("a search title opens as a dialog, and Escape goes back to the card in the 
 test("a search title with only a Work id is added with no site and shows in Library", async () => {
     const { context, page } = await openApp()
     try {
-        const field = page.getByPlaceholder("Search every source for a title…")
+        const field = page.getByPlaceholder("Search for a title…")
         await field.fill("search")
         await field.press("Enter")
         await page.locator(".title-card", { hasText: "Search Alpha" }).click()

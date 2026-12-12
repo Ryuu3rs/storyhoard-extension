@@ -5,6 +5,7 @@ import { tmpdir } from "node:os"
 import path from "node:path"
 import { fileURLToPath } from "node:url"
 import { chromiumExtension } from "../../src/paths.js"
+import { extensionDb } from "./extension-db.js"
 import { addSiteFromPopup } from "./toolbar-popup.js"
 
 // A site whose series addresses end in a per-series hash and whose series pages answer every background
@@ -89,21 +90,9 @@ async function withSite(body) {
 async function titleFor(context, extensionId, slug) {
     const inspector = await context.newPage()
     await inspector.goto(`chrome-extension://${extensionId}/app.html`, { waitUntil: "domcontentloaded" })
-    const titles = await inspector.evaluate(async wanted => {
-        const db = await new Promise((resolve, reject) => {
-            const open = indexedDB.open("all-mangas-reader")
-            open.onsuccess = () => resolve(open.result)
-            open.onerror = () => reject(open.error)
-        })
-        const rows = await new Promise((resolve, reject) => {
-            const request = db.transaction("manga").objectStore("manga").getAll()
-            request.onsuccess = () => resolve(request.result)
-            request.onerror = () => reject(request.error)
-        })
-        return rows.filter(row => row.sourceMangaId === wanted).map(row => row.title)
-    }, slug)
+    const { manga } = await inspector.evaluate(extensionDb, { read: ["manga"] })
     await inspector.close()
-    return titles
+    return manga.filter(row => row.sourceMangaId === slug).map(row => row.title)
 }
 
 test("a title read on a detected site is named from its page, not from the hashed address", async () => {

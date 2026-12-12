@@ -251,7 +251,13 @@ async function noteChapterHighWater(
 
 const LAST_CHECKED_KEY = "updateLastChecked"
 const HOST_BACKOFF_KEY = "updateHostBackoff"
+// Mid-run saves of the per-title check times, after this many titles or this long, whichever comes first, so
+// a worker killed mid-run loses little. The run also saves them when it ends, aborts or throws.
 const SCHEDULE_FLUSH_EVERY = 20
+const SCHEDULE_FLUSH_EVERY_MS = 60_000
+const TITLE_PAUSE_MS = 400
+// When each source was last asked, kept between runs so one started right after another still leaves the pause.
+const sourceAskedAt = new Map<string, number>()
 
 async function readSchedule(): Promise<{ lastChecked: LastChecked; backoff: HostBackoff }> {
     const stored = await browser.storage.local.get([LAST_CHECKED_KEY, HOST_BACKOFF_KEY])
@@ -626,6 +632,7 @@ async function runUpdateCheck(sourceIds: string[] | undefined, scheduled: boolea
             : undefined
         const manualOrder = [...manga]
         let sinceFlush = 0
+        let scheduleFlushedAt = Date.now()
         for (;;) {
             let listed: LibraryManga
             let queuedHost: string | undefined
@@ -699,13 +706,22 @@ async function runUpdateCheck(sourceIds: string[] | undefined, scheduled: boolea
                 done += 1
                 continue
             }
+            // The queue spaces requests per host, and one source's titles can be saved under several hosts. A
+            // stamp ahead of the clock means the clock moved back, and costs one full pause at most.
+            const sinceSourceMs = Date.now() - (sourceAskedAt.get(link.sourceId) ?? -Infinity)
+            if (sinceSourceMs < TITLE_PAUSE_MS) {
+                await delay(TITLE_PAUSE_MS - Math.max(0, sinceSourceMs))
+                if (updateCheckAborted) break
+            }
             {
                 await writeProgress(item.title)
                 const host = queuedHost ?? hostOf(link.url)
                 let stampChecked = true
+                let newlyBlocked = false
                 const noteBlocked = () => {
                     stampChecked = false
                     if (!host) return
+                    newlyBlocked ||= !isBackedOff(hostBackoff, host, Date.now())
                     recordHostBlock(hostBackoff, host, Date.now())
                     total -= queue?.skipHost(host) ?? 0
                 }
@@ -873,15 +889,24 @@ async function runUpdateCheck(sourceIds: string[] | undefined, scheduled: boolea
                         diag.warn("update-check", `failed for ${item.sourceId}`, { mangaId: item.id, message })
                     }
                 } finally {
-                    // Pause between every iteration (success or failure) so sites don't
-                    // rate-limit when the library has many titles from the same source.
+                    // A manual run pauses after every title so one site is not hit back to back. A
+                    // scheduled run is paced per host by the queue and per source before each request.
                     if (stampChecked && !updateCheckAborted) lastChecked[item.id] = Date.now()
                     if (host) queue?.markRequested(host, Date.now())
-                    if (++sinceFlush >= SCHEDULE_FLUSH_EVERY) {
+                    sourceAskedAt.set(link.sourceId, Date.now())
+                    sinceFlush += 1
+                    const sinceFlushMs = Date.now() - scheduleFlushedAt
+                    if (
+                        newlyBlocked ||
+                        sinceFlush >= SCHEDULE_FLUSH_EVERY ||
+                        sinceFlushMs >= SCHEDULE_FLUSH_EVERY_MS ||
+                        sinceFlushMs < 0
+                    ) {
                         sinceFlush = 0
+                        scheduleFlushedAt = Date.now()
                         await writeSchedule(lastChecked, hostBackoff).catch(() => {})
                     }
-                    await delay(400)
+                    if (!queue) await delay(TITLE_PAUSE_MS)
                 }
             }
             done += 1
@@ -1291,7 +1316,7 @@ export async function backfillMangaGenres(): Promise<void> {
                         await setCover(manga.id, coverUrl)
                         try {
                             const blob = await fetchCoverBlob(proxiedCoverUrl(coverUrl))
-                            if (blob) await cacheCover(manga.id, blob)
+                            if (blob) await cacheCover(manga.id, blob, coverUrl)
                         } catch {
                             // Non-fatal - the remote coverUrl still renders via hotlink
                         }
@@ -1366,7 +1391,7 @@ export async function backfillMangaGenres(): Promise<void> {
                 if (found.coverUrl) {
                     try {
                         const blob = await fetchCoverBlob(proxiedCoverUrl(found.coverUrl))
-                        if (blob) await cacheCover(manga.id, blob)
+                        if (blob) await cacheCover(manga.id, blob, found.coverUrl)
                     } catch {
                         // Non-fatal - the remote coverUrl still renders via hotlink
                     }

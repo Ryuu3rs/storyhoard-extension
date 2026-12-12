@@ -1,10 +1,13 @@
 import { describe, expect, it } from "vitest"
 import type { CatalogTitle } from "./catalog-search"
 import {
+    hostOnDomains,
     libraryEntryFor,
     matchNames,
+    ownSiteHosts,
     resultIsTitle,
     siteSearchHosts,
+    siteSearchNote,
     siteSearchUrl,
     titleFacts,
     topReadingHosts
@@ -120,7 +123,77 @@ describe("search popover helpers", () => {
         expect(hosts.at(-1)).toBe("zz-new.example")
     })
 
+    it("lists every one of the user's own sites, most-read first, and never an official one", () => {
+        const library = [
+            ...Array.from({ length: 12 }, (_, i) => `https://site-${i}.example/manga/1`),
+            "https://site-3.example/manga/2",
+            "https://store.official.example/title/1",
+            undefined,
+            "not a url"
+        ]
+        const hosts = ownSiteHosts(library, [{ domain: "official.example", verified: true }])
+        expect(hosts).toHaveLength(12)
+        expect(hosts[0]).toBe("site-3.example")
+        expect(hosts).not.toContain("store.official.example")
+        expect(ownSiteHosts([])).toEqual([])
+    })
+
     it("builds a site's own search link", () => {
         expect(siteSearchUrl("a.example", "Solo Leveling & co")).toBe("https://a.example/?s=Solo%20Leveling%20%26%20co")
+    })
+})
+
+describe("a site's search hit filed under another spelling", () => {
+    const names = matchNames(solo)
+
+    it("counts when the site's own list of other names has the title", () => {
+        expect(resultIsTitle("Na Honjaman Lebel-eob", names)).toBe(false)
+        expect(resultIsTitle("Na Honjaman Lebel-eob", names, ["Nivelando Solo", "Solo Leveling"])).toBe(true)
+        expect(resultIsTitle("Na Honjaman Lebel-eob", names, ["Solo Levelling", "Solo Leveling (Official)"])).toBe(true)
+    })
+
+    it("does not count when no listed name is the title's", () => {
+        expect(resultIsTitle("Another Story", names, [])).toBe(false)
+        expect(resultIsTitle("Another Story", names, ["Leveling", "Solo", "Solo Leveling Ragnarok"])).toBe(false)
+        expect(resultIsTitle("Another Story", names, ["Re"])).toBe(false)
+        expect(resultIsTitle("", names, ["Solo Leveling"])).toBe(false)
+    })
+
+    it("leaves out a sequel or spin-off that lists the parent's name as well", () => {
+        expect(resultIsTitle("Solo Leveling: Ragnarok", names, ["Solo Leveling"])).toBe(false)
+        expect(resultIsTitle("Solo Leveling 2", names, ["Solo Leveling"])).toBe(false)
+        expect(resultIsTitle("Side Story of Solo Leveling", names, ["Solo Leveling"])).toBe(false)
+        expect(
+            resultIsTitle("Na Honjaman Lebel-eob: Lageunalokeu", names, ["Solo Leveling", "Solo Leveling: Ragnarok"])
+        ).toBe(false)
+        const blade = matchNames({ ...solo, title: "Blade Song", altTitles: ["刃の歌"] })
+        expect(resultIsTitle("Yaiba no Uta Gaiden", blade, ["刃の歌", "刃の歌外伝"])).toBe(false)
+        expect(resultIsTitle("刃の歌外伝", blade, ["Blade Song"])).toBe(false)
+        expect(resultIsTitle("Yaiba no Uta", blade, ["刃の歌"])).toBe(true)
+    })
+})
+
+describe("what the title page says under its site results", () => {
+    const none = { asked: 1, found: false, unsearchedSites: false, look: "web-search" } as const
+
+    it("says no match only for the sources that were asked", () => {
+        expect(siteSearchNote(none)).toBe("No match in StoryHoard's own search.")
+        expect(siteSearchNote({ ...none, asked: 0 })).toBe("No source was searched.")
+        expect(siteSearchNote({ ...none, found: true })).toBe("")
+    })
+
+    it("says the user's own sites were not searched and points to what is on the page", () => {
+        const own = { ...none, asked: 0, unsearchedSites: true }
+        expect(siteSearchNote(own)).toBe("To check your own sites, use “Search your sites” above or pick one below.")
+        expect(siteSearchNote({ ...own, look: "copy-name" })).toContain("copy the name above")
+        expect(siteSearchNote({ ...own, look: "copy-name" })).not.toContain("Search your sites")
+        expect(siteSearchNote({ ...own, asked: 1, found: true })).not.toContain("No match")
+    })
+
+    it("knows which hosts a searched source covers", () => {
+        expect(hostOnDomains("reader.example", ["www.reader.example"])).toBe(true)
+        expect(hostOnDomains("m.reader.example", ["*.reader.example"])).toBe(true)
+        expect(hostOnDomains("otherreader.example", ["reader.example"])).toBe(false)
+        expect(hostOnDomains("reader.example", [])).toBe(false)
     })
 })

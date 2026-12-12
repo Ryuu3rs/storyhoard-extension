@@ -5,6 +5,7 @@ import { tmpdir } from "node:os"
 import path from "node:path"
 import { fileURLToPath } from "node:url"
 import { chromiumExtension } from "../../src/paths.js"
+import { extensionDb } from "./extension-db.js"
 import { seriesPage } from "./fixtures/detected-list.js"
 import { addSiteFromPopup } from "./toolbar-popup.js"
 
@@ -63,28 +64,11 @@ async function openExtensionPage(context, extensionId) {
     return control
 }
 
-function readLibrary(control) {
-    return control.evaluate(async () => {
-        const db = await new Promise((resolve, reject) => {
-            const open = indexedDB.open("all-mangas-reader")
-            open.onsuccess = () => resolve(open.result)
-            open.onerror = () => reject(open.error)
-        })
-        const read = store =>
-            new Promise((resolve, reject) => {
-                const request = db.transaction(store).objectStore(store).getAll()
-                request.onsuccess = () => resolve(request.result)
-                request.onerror = () => reject(request.error)
-            })
-        const [manga, chapters, progress, profiles] = await Promise.all([
-            read("manga"),
-            read("chapters"),
-            read("progress"),
-            read("archProfiles")
-        ])
-        db.close()
-        return { manga, chapters, progress, profiles }
+async function readLibrary(control) {
+    const { archProfiles, ...library } = await control.evaluate(extensionDb, {
+        read: ["manga", "chapters", "progress", "archProfiles"]
     })
+    return { ...library, profiles: archProfiles }
 }
 
 // A real check, from a freshly started worker: the worker a user's alarm wakes has lost its memory, so added

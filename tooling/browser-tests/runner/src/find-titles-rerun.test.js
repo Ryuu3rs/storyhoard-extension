@@ -5,6 +5,7 @@ import { tmpdir } from "node:os"
 import path from "node:path"
 import { fileURLToPath } from "node:url"
 import { chromiumExtension } from "../../src/paths.js"
+import { extensionDb } from "./extension-db.js"
 import { addSiteFromPopup } from "./toolbar-popup.js"
 
 // "Find my titles here" started again while an earlier search on the same site is still going: from a tab that
@@ -49,21 +50,6 @@ function buildWithGrant() {
     return directory
 }
 
-const seedLibrary = manga =>
-    new Promise((resolve, reject) => {
-        const open = indexedDB.open("all-mangas-reader")
-        open.onerror = () => reject(open.error)
-        open.onsuccess = () => {
-            const tx = open.result.transaction("manga", "readwrite")
-            for (const m of manga) tx.objectStore("manga").put(m)
-            tx.oncomplete = () => {
-                open.result.close()
-                resolve()
-            }
-            tx.onerror = () => reject(tx.error)
-        }
-    })
-
 // Every series address misses; `onSeries` sees each request first and may hold it.
 async function openWithSite(onSeries) {
     const extension = buildWithGrant()
@@ -92,7 +78,7 @@ async function openWithSite(onSeries) {
     await page.goto(CHAPTER_URL, { waitUntil: "load" })
     await expect(page.locator(DETECTED)).toBeAttached({ timeout: 15_000 })
     await addSiteFromPopup(context, extensionId, page)
-    await worker.evaluate(seedLibrary, LIBRARY)
+    await worker.evaluate(extensionDb, { put: { manga: LIBRARY } })
     const findUrl = `chrome-extension://${extensionId}/app.html?findOn=${HOST}`
     return { context, extension, findUrl }
 }

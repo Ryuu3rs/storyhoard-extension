@@ -96,7 +96,10 @@ export const PRIVACY_POLICY: readonly PolicySection[] = [
             "'Search the web' on a title's page hands that title's name (and a word like 'manhwa') to " +
                 "your browser's own search engine, in a new tab, only when you click it. The first click " +
                 "asks your browser for permission to use its search. StoryHoard does not choose the " +
-                "search engine or see the results."
+                "search engine or see the results.",
+            "'Search your sites' on a title's page does the same, and also sends the addresses of up to 8 of " +
+                "the sites in your library (like 'site:example.com') to that search engine, only when you " +
+                "click it."
         ]
     },
     {
@@ -222,7 +225,7 @@ export const PRIVACY_POLICY: readonly PolicySection[] = [
                 "only for those features: the sites you track, the official sources StoryHoard includes, " +
                 "AniList, the image servers covers load " +
                 "from, GitHub, addons.mozilla.org (Firefox only, for the version check), and your browser's " +
-                "search engine (only when you click Search the web)."
+                "search engine (only when you click Search the web or Search your sites)."
         ]
     },
     {

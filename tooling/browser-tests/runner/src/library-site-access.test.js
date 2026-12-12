@@ -4,6 +4,7 @@ import { cpSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:f
 import { tmpdir } from "node:os"
 import path from "node:path"
 import { chromiumExtension } from "../../src/paths.js"
+import { extensionDb } from "./extension-db.js"
 
 // A library title on an added site the browser holds no access for (a missed prompt, or a library synced onto
 // a new device) gets a banner on the Library page that asks for that site. When the access is held the banner
@@ -47,23 +48,6 @@ const TITLE = {
     lastReadChapterNumber: 2
 }
 
-const seed = ({ profile, manga }) =>
-    new Promise((resolve, reject) => {
-        const open = indexedDB.open("all-mangas-reader")
-        open.onerror = () => reject(open.error)
-        open.onsuccess = () => {
-            const db = open.result
-            const tx = db.transaction(["manga", "archProfiles"], "readwrite")
-            tx.objectStore("archProfiles").put({ id: profile.id, profile, importedAt: Date.now(), origin: "user" })
-            tx.objectStore("manga").put(manga)
-            tx.oncomplete = () => {
-                db.close()
-                resolve()
-            }
-            tx.onerror = () => reject(tx.error)
-        }
-    })
-
 function buildWithGrant() {
     const directory = mkdtempSync(path.join(tmpdir(), "amr-library-access-"))
     cpSync(chromiumExtension, directory, { recursive: true })
@@ -88,7 +72,8 @@ async function openLibrary(extension) {
     const page = await context.newPage()
     await page.goto(appUrl, { waitUntil: "domcontentloaded" })
     await page.waitForTimeout(1500)
-    await page.evaluate(seed, { profile: PROFILE, manga: TITLE })
+    const profileRow = { id: PROFILE.id, profile: PROFILE, importedAt: Date.now(), origin: "user" }
+    await page.evaluate(extensionDb, { put: { archProfiles: [profileRow], manga: [TITLE] } })
     await page.goto(appUrl, { waitUntil: "domcontentloaded" })
     await page
         .getByRole("navigation", { name: "Main navigation" })

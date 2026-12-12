@@ -3,7 +3,7 @@ import { dirname, join } from "node:path"
 import { fileURLToPath } from "node:url"
 import { OFFICIAL_SOURCE_IDS } from "@amr/sources"
 import { describe, expect, it } from "vitest"
-import { forbiddenPackageHosts, hostsIn, labMarkersIn } from "./ship-guard"
+import { forbiddenPackageHosts, hostsIn, labMarkersIn, perfMarkersIn } from "./ship-guard"
 
 // The shipped-build guard (wxt.config.ts generateBundle) fails the build when an output file names a
 // non-official site. Minification keeps a host written inside a regex or an escaped string verbatim, so
@@ -50,5 +50,15 @@ describe("ship guard lab markers", () => {
             "Load samples"
         ])
         expect(labMarkersIn("nothing here", ["Load samples"])).toEqual([])
+    })
+})
+
+describe("ship guard perf harness markers", () => {
+    it("finds perf harness marks and globals", () => {
+        expect(perfMarkersIn('performance.mark("amr:gate-open");globalThis.__amrPerf={}')).toEqual([
+            "amr:gate-open",
+            "__amrPerf"
+        ])
+        expect(perfMarkersIn('performance.mark("amr:other")')).toEqual([])
     })
 })

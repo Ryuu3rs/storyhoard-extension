@@ -3,6 +3,7 @@ import { chromium } from "playwright"
 import { mkdirSync } from "node:fs"
 import path from "node:path"
 import { artifactsDirectory, chromiumExtension } from "../../src/paths.js"
+import { extensionDb } from "./extension-db.js"
 
 // A title added from Discover has no site yet: its card says so and it is not counted as "Manual", a word the
 // add flow never used. "Manual" stays for a site title the user chose to track by hand. Hosts are made up.
@@ -26,22 +27,6 @@ const manualSiteRow = {
     updatedAt: 1
 }
 
-const seed = manga =>
-    new Promise((resolve, reject) => {
-        const open = indexedDB.open("all-mangas-reader")
-        open.onerror = () => reject(open.error)
-        open.onsuccess = () => {
-            const db = open.result
-            const tx = db.transaction(["manga"], "readwrite")
-            tx.objectStore("manga").put(manga)
-            tx.oncomplete = () => {
-                db.close()
-                resolve()
-            }
-            tx.onerror = () => reject(tx.error)
-        }
-    })
-
 test("a Discover add is badged No site yet, and Manual stays for titles tracked by hand", async () => {
     const context = await chromium.launchPersistentContext("", {
         channel: "chromium",
@@ -64,7 +49,7 @@ test("a Discover add is badged No site yet, and Manual stays for titles tracked 
                 mode: "planning"
             })
         )
-        await page.evaluate(seed, manualSiteRow)
+        await page.evaluate(extensionDb, { put: { manga: [manualSiteRow] } })
         await page.reload({ waitUntil: "domcontentloaded" })
         await page.getByRole("navigation", { name: "Main navigation" }).getByRole("button", { name: "Library" }).click()
         const allTab = page.getByRole("tab", { name: /^All\b/ })

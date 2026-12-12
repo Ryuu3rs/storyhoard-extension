@@ -5,6 +5,7 @@ import { tmpdir } from "node:os"
 import path from "node:path"
 import { fileURLToPath } from "node:url"
 import { chromiumExtension } from "../../src/paths.js"
+import { extensionDb } from "./extension-db.js"
 
 // A user adds a site from one of its pages. The toolbar popup then offers to look for the rest of their library
 // on that site; the app opens on Sources, finds the titles the site has at the addresses it builds from their
@@ -93,24 +94,7 @@ function serve(route) {
         : route.fulfill({ status: 404, contentType: "text/html", body: "<title>Not found</title>" })
 }
 
-const readDb = page =>
-    page.evaluate(
-        () =>
-            new Promise((resolve, reject) => {
-                const open = indexedDB.open("all-mangas-reader")
-                open.onerror = () => reject(open.error)
-                open.onsuccess = () => {
-                    const db = open.result
-                    const tx = db.transaction(["manga", "versions"])
-                    const manga = tx.objectStore("manga").getAll()
-                    const versions = tx.objectStore("versions").getAll()
-                    tx.oncomplete = () => {
-                        db.close()
-                        resolve({ manga: manga.result, versions: versions.result })
-                    }
-                }
-            })
-    )
+const readDb = page => page.evaluate(extensionDb, { read: ["manga", "versions"] })
 
 test("after adding a site, the popup offers to find the library's other titles there, and they get added", async () => {
     test.setTimeout(90_000)
@@ -129,24 +113,7 @@ test("after adding a site, the popup offers to find the library's other titles t
 
         const popup = await context.newPage()
         await popup.goto(`chrome-extension://${extensionId}/popup.html`, { waitUntil: "domcontentloaded" })
-        await popup.evaluate(
-            manga =>
-                new Promise((resolve, reject) => {
-                    const open = indexedDB.open("all-mangas-reader")
-                    open.onerror = () => reject(open.error)
-                    open.onsuccess = () => {
-                        const db = open.result
-                        const tx = db.transaction("manga", "readwrite")
-                        for (const m of manga) tx.objectStore("manga").put(m)
-                        tx.oncomplete = () => {
-                            db.close()
-                            resolve()
-                        }
-                        tx.onerror = () => reject(tx.error)
-                    }
-                }),
-            LIBRARY
-        )
+        await popup.evaluate(extensionDb, { put: { manga: LIBRARY } })
 
         const page = await context.newPage()
         await page.goto(CHAPTER_URL, { waitUntil: "load" })

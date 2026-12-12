@@ -10,6 +10,7 @@ class Nav {
     // never on whatever was primed when this module first loaded.
     #section = $state<Section | null>(null)
     #titleOpener: TitleOpener | null = null
+    #findSiteFor = $state<string | null>(null)
 
     get section(): Section {
         return this.#section ?? primedStartSection()
@@ -21,6 +22,28 @@ class Nav {
 
     openTitle(id: string): void {
         this.#titleOpener?.(id)
+    }
+
+    // Opens a title's drawer at its find-a-site flow. The ask waits until that flow shows, since the drawer
+    // may still be loading, and the flow takes it once.
+    findSite(id: string): void {
+        this.#findSiteFor = id
+        this.openTitle(id)
+    }
+
+    get findSiteFor(): string | null {
+        return this.#findSiteFor
+    }
+
+    takeFindSite(id: string): boolean {
+        if (this.#findSiteFor !== id) return false
+        this.#findSiteFor = null
+        return true
+    }
+
+    // A drawer closed before its find flow showed must not start it on a later open.
+    dropFindSite(): void {
+        this.#findSiteFor = null
     }
 
     // The page that shows the title drawer says how a title opens; the newest one wins.

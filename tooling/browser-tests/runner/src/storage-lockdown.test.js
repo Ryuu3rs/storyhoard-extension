@@ -51,7 +51,7 @@ test("a content script can neither read the tokens nor write the account", async
         await expect
             .poll(() => worker.evaluate(() => indexedDB.databases().then(dbs => dbs.map(db => db.name))))
             .toContain("storyhoard-protected")
-        await worker.evaluate(putProtected, {
+        await putProtected(worker, {
             account: { token: DEVICE_TOKEN, lastPushAt: 0, lastSyncAt: 0, invalid: false, autoSync: false },
             anilistConfig: { token: "ANILIST-TOKEN", autoSync: false, syncMembership: false },
             syncConfig: { token: "GITHUB-PAT", autoSync: false }

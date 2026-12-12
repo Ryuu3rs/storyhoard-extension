@@ -1,6 +1,6 @@
 import { trackKeys, db, trackTitles, type CoverCacheRecord } from "../db/database"
 
-export async function cacheCover(mangaId: string, blob: Blob): Promise<void> {
+export async function cacheCover(mangaId: string, blob: Blob, fetchedFrom: string): Promise<void> {
     // Guard against orphaning a covers row for a manga removed between the (often
     // fire-and-forget, network-bound) cover fetch and this write - by now the title may
     // be gone. A bare put() would create a row keyed by a non-existent manga that nothing
@@ -8,7 +8,7 @@ export async function cacheCover(mangaId: string, blob: Blob): Promise<void> {
     await trackKeys("covers", [mangaId], () =>
         db.transaction("rw", [db.manga, db.covers], async () => {
             if (!(await db.manga.get(mangaId))) return
-            await db.covers.put({ mangaId, blob, cachedAt: Date.now() })
+            await db.covers.put({ mangaId, blob, cachedAt: Date.now(), fetchedFrom })
         })
     )
 }
@@ -28,6 +28,18 @@ export async function dropPlaceholderCover(mangaId: string): Promise<void> {
             }),
         ["covers"]
     )
+}
+
+// A capture re-reads the cover only when it may have changed: no cached image, one a week old, or one that came
+// from another address. The title's own coverUrl says nothing about the image: a capture whose download failed,
+// a sync pull, a restore or a relink can all change the one without the other.
+export const COVER_REFRESH_MS = 7 * 86_400_000
+
+export async function hasFreshCover(mangaId: string, coverUrl: string, now = Date.now()): Promise<boolean> {
+    const cover = await db.covers.get(mangaId)
+    if (cover?.fetchedFrom !== coverUrl) return false
+    const age = now - cover.cachedAt
+    return age >= 0 && age < COVER_REFRESH_MS
 }
 
 export async function getCachedCover(mangaId: string): Promise<Blob | undefined> {

@@ -3,6 +3,7 @@ import { chromium } from "playwright"
 import { mkdirSync } from "node:fs"
 import path from "node:path"
 import { artifactsDirectory, chromiumExtension } from "../../src/paths.js"
+import { extensionDb } from "./extension-db.js"
 
 // The title's options dialog keeps the title, progress, "Continue reading", "Read up to latest" and the status in
 // a left column that never scrolls, so a user whose reading was not picked up can catch up in one click. The
@@ -29,36 +30,8 @@ const behind = {
     updatedAt: 1
 }
 
-const seed = manga =>
-    new Promise((resolve, reject) => {
-        const open = indexedDB.open("all-mangas-reader")
-        open.onerror = () => reject(open.error)
-        open.onsuccess = () => {
-            const db = open.result
-            const tx = db.transaction(["manga"], "readwrite")
-            tx.objectStore("manga").put(manga)
-            tx.oncomplete = () => {
-                db.close()
-                resolve()
-            }
-            tx.onerror = () => reject(tx.error)
-        }
-    })
-
-const readNumber = id =>
-    new Promise((resolve, reject) => {
-        const open = indexedDB.open("all-mangas-reader")
-        open.onerror = () => reject(open.error)
-        open.onsuccess = () => {
-            const db = open.result
-            const request = db.transaction(["manga"], "readonly").objectStore("manga").get(id)
-            request.onsuccess = () => {
-                db.close()
-                resolve(request.result?.lastReadChapterNumber)
-            }
-            request.onerror = () => reject(request.error)
-        }
-    })
+const readNumber = async (page, id) =>
+    (await page.evaluate(extensionDb, { read: ["manga"] })).manga.find(m => m.id === id)?.lastReadChapterNumber
 
 async function openDialog(viewport) {
     const context = await chromium.launchPersistentContext("", {
@@ -73,7 +46,7 @@ async function openDialog(viewport) {
     const page = await context.newPage()
     await page.goto(`chrome-extension://${new URL(worker.url()).host}/app.html`, { waitUntil: "domcontentloaded" })
     await page.waitForTimeout(1500)
-    await page.evaluate(seed, behind)
+    await page.evaluate(extensionDb, { put: { manga: [behind] } })
     await page.reload({ waitUntil: "domcontentloaded" })
     await page.getByRole("navigation", { name: "Main navigation" }).getByRole("button", { name: "Library" }).click()
     await page.getByRole("tab", { name: /^All\b/ }).click()
@@ -92,7 +65,7 @@ test("the options dialog marks a title read up to its latest chapter in one clic
         await expect(caughtUp).toBeVisible()
         await caughtUp.click()
 
-        await expect.poll(() => page.evaluate(readNumber, behind.id)).toBe(10)
+        await expect.poll(() => readNumber(page, behind.id)).toBe(10)
         await expect(caughtUp).toHaveCount(0)
         await expect(page.getByLabel("Read ch")).toHaveValue("10")
         await expect(dialog.getByText("7 new")).toHaveCount(0)

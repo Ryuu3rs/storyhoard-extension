@@ -3,10 +3,17 @@ import {
     LIBRARY_STATUSES,
     MORE_STATUSES,
     TAB_STATUSES,
+    availableFilterTabs,
+    filterTabCounts,
+    filterTabLabel,
     filterTokens,
+    hiddenMatchesLabel,
+    isFilterTab,
     nextTabIndex,
+    shownFilterTab,
     sortLabel,
-    statusLabel
+    statusLabel,
+    titleSearch
 } from "./library-controls"
 
 describe("library status tabs", () => {
@@ -59,6 +66,47 @@ describe("filterTokens", () => {
     })
 })
 
+describe("Filter sheet tabs", () => {
+    const none = { status: 0, tags: 0, genre: 0, rating: 0, source: 0, display: 0 }
+
+    it("offers one tab per group, in sheet order", () => {
+        const tabs = availableFilterTabs({ tags: true, genre: true, source: true })
+        expect(tabs).toEqual(["status", "tags", "genre", "rating", "source", "display"])
+        expect(tabs.map(filterTabLabel)).toEqual(["Status", "Tags", "Genre", "Rating", "Source", "Display"])
+    })
+
+    it("leaves out the groups with nothing to choose from", () => {
+        expect(availableFilterTabs({ tags: false, genre: false, source: false })).toEqual([
+            "status",
+            "rating",
+            "display"
+        ])
+        expect(availableFilterTabs({ tags: false, genre: true, source: true })).not.toContain("tags")
+    })
+
+    it("shows the remembered tab, or the first one when that tab is gone", () => {
+        const tabs = availableFilterTabs({ tags: false, genre: true, source: true })
+        expect(shownFilterTab(tabs, "source")).toBe("source")
+        expect(shownFilterTab(tabs, "tags")).toBe("status")
+    })
+
+    it("counts active filters per tab, with rating and updated since sharing one", () => {
+        expect(filterTabCounts([])).toEqual(none)
+        expect(filterTabCounts([{ key: "rating" }, { key: "updated" }, { key: "tag" }])).toEqual({
+            ...none,
+            rating: 2,
+            tags: 1
+        })
+        expect(filterTabCounts([{ key: "genre" }, { key: "source" }])).toEqual({ ...none, genre: 1, source: 1 })
+    })
+
+    it("accepts only known tab names", () => {
+        expect(isFilterTab("genre")).toBe(true)
+        expect(isFilterTab("freshness")).toBe(false)
+        expect(isFilterTab(undefined)).toBe(false)
+    })
+})
+
 describe("nextTabIndex", () => {
     it("wraps at both ends and supports Home and End", () => {
         expect(nextTabIndex(3, 4, "ArrowRight")).toBe(0)
@@ -70,5 +118,39 @@ describe("nextTabIndex", () => {
     it("ignores other keys and empty rows", () => {
         expect(nextTabIndex(1, 4, "ArrowDown")).toBeNull()
         expect(nextTabIndex(0, 0, "ArrowRight")).toBeNull()
+    })
+})
+
+describe("library search", () => {
+    const finds = (query: string, title: string) =>
+        titleSearch(query)({ title, normalizedTitle: title.toLowerCase().trim() })
+
+    it("ignores punctuation on either side", () => {
+        expect(finds("re zero", "Re:Zero")).toBe(true)
+        expect(finds("Re:Zero", "Re Zero")).toBe(true)
+        expect(finds("level-up", "Only I Level Up!")).toBe(true)
+        expect(finds("  RE   zero ", "Re:Zero")).toBe(true)
+    })
+
+    it("still finds by the text exactly as typed, also part of a word or punctuation alone", () => {
+        expect(finds("re:z", "Re:Zero")).toBe(true)
+        expect(finds("the n", "The Ninth Ledger")).toBe(true)
+        expect(finds("?", "Who?")).toBe(true)
+        expect(finds("", "Anything")).toBe(true)
+        expect(finds("바다", "푸른 바다")).toBe(true)
+    })
+
+    it("does not match other titles", () => {
+        expect(finds("re zero", "Zero Re")).toBe(false)
+        expect(finds("the n", "Lanternfall")).toBe(false)
+        expect(finds("?", "Who")).toBe(false)
+        expect(finds(":", "Re Zero")).toBe(false)
+    })
+
+    it("names where the hidden matches are", () => {
+        expect(hiddenMatchesLabel(3, 2, "updates", false)).toBe("3 more in All")
+        expect(hiddenMatchesLabel(3, 2, "updates", true)).toBe("3 more in All, without filters")
+        expect(hiddenMatchesLabel(1, 0, "reading", false)).toBe("1 match in All")
+        expect(hiddenMatchesLabel(2, 0, "all", true)).toBe("2 matches without filters")
     })
 })

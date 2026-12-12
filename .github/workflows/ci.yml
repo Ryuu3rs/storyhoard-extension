@@ -55,6 +55,9 @@ jobs:
                   AMR_RELEASE_ORIGINS: ${{ vars.VITE_COMMUNITY_API_ORIGIN }}
               run: npm run check:amo-permissions --workspace @amr/browser-tests
 
+            - name: Bundle budget
+              run: npm run check:bundle-budget
+
             - name: Test
               run: npm run test
 

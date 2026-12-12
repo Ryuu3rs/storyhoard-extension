@@ -30,6 +30,7 @@ beforeEach(async () => {
 
 afterEach(() => {
     changeBus.flush()
+    vi.useRealTimers()
 })
 
 function captureBatches() {
@@ -121,6 +122,8 @@ describe("library:note through change events", () => {
 
     it("coalesces two quick edits into one batch with both title ids kept", async () => {
         await db.manga.put({ ...row, id: "src-a:manga:t2" })
+        // Only a frozen batch window makes "quick" certain: on a busy machine the two saves can outlast it.
+        vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] })
         const { batches, stop } = captureBatches()
 
         await setMangaNote(TITLE, "a")

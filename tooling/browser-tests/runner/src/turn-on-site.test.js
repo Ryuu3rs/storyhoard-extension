@@ -5,6 +5,7 @@ import { tmpdir } from "node:os"
 import path from "node:path"
 import { fileURLToPath } from "node:url"
 import { chromiumExtension } from "../../src/paths.js"
+import { extensionDb } from "./extension-db.js"
 
 // A user who updated from a release that bundled their sites keeps a stored row for each site, but the store
 // build grants no site access, so the row does not register and nothing recognises the site's pages. The
@@ -55,40 +56,13 @@ function buildWithGrant() {
 }
 
 async function storedSiteIds(page) {
-    return page.evaluate(async () => {
-        const db = await new Promise((resolve, reject) => {
-            const open = indexedDB.open("all-mangas-reader")
-            open.onsuccess = () => resolve(open.result)
-            open.onerror = () => reject(open.error)
-        })
-        const keys = await new Promise((resolve, reject) => {
-            const request = db.transaction("archProfiles").objectStore("archProfiles").getAllKeys()
-            request.onsuccess = () => resolve(request.result)
-            request.onerror = () => reject(request.error)
-        })
-        db.close()
-        return keys.map(String)
-    })
+    const { archProfiles } = await page.evaluate(extensionDb, { read: ["archProfiles"] })
+    return archProfiles.map(row => String(row.id))
 }
 
 async function writeStoredSite(page) {
-    return page.evaluate(
-        async row => {
-            const db = await new Promise((resolve, reject) => {
-                const open = indexedDB.open("all-mangas-reader")
-                open.onsuccess = () => resolve(open.result)
-                open.onerror = () => reject(open.error)
-            })
-            await new Promise((resolve, reject) => {
-                const tx = db.transaction("archProfiles", "readwrite")
-                tx.objectStore("archProfiles").put(row)
-                tx.oncomplete = resolve
-                tx.onerror = () => reject(tx.error)
-            })
-            db.close()
-        },
-        { id: SITE_ID, profile: STORED_SITE, importedAt: Date.now(), origin: "seed" }
-    )
+    const row = { id: SITE_ID, profile: STORED_SITE, importedAt: Date.now(), origin: "seed" }
+    await page.evaluate(extensionDb, { put: { archProfiles: [row] } })
 }
 
 test("a chapter page of a switched-off library site offers Turn on, and the panel comes up after it", async () => {

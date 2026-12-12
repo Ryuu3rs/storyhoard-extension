@@ -1,6 +1,13 @@
 import type { LibraryManga } from "../../core/db/database"
 import { readChapterLabel } from "./reading-status"
 
+// Rows the popup renders before "Show all". Counts and totals still cover the whole overview.
+export const POPUP_ROW_CAP = 40
+
+export function visibleRows(overview: readonly LibraryManga[], showAll: boolean): readonly LibraryManga[] {
+    return showAll ? overview : overview.slice(0, POPUP_ROW_CAP)
+}
+
 export function timeAgo(ts: number | undefined, now: number): string {
     if (!ts) return ""
     const s = Math.floor((now - ts) / 1000)

@@ -24,7 +24,7 @@ async function launch() {
     return { context, worker }
 }
 
-const profile = async worker => (await worker.evaluate(getProtected, "community")) ?? {}
+const profile = async worker => (await getProtected(worker, "community")) ?? {}
 
 test("the Settings community switch opens the consent card, and only Turn on turns community on", async () => {
     const { context, worker } = await launch()

@@ -130,6 +130,10 @@ button.primary {
     padding: 24px 12px;
 }
 
+.show-all {
+    width: 100%;
+}
+
 /* Overview list - the at-a-glance table: unread-first, chapter progress, last-updated. */
 .titles {
     list-style: none;

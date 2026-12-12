@@ -306,8 +306,8 @@ let fullCoverBackfill: Promise<CoverBackfillResult> | undefined
 type CoverSnapshot = { coverUrl: string | undefined; sourceId: string; cachedAt: number | undefined }
 
 // "drop" clears both the address and the image. Otherwise an absent key leaves that part alone and a
-// null blob deletes the cached image.
-type CoverWrite = "drop" | { coverUrl?: string; blob?: Blob | null }
+// null image deletes the cached one.
+type CoverWrite = "drop" | { coverUrl?: string; image?: { blob: Blob; fetchedFrom: string } | null }
 
 // The backfill spends seconds per title on the network. Capture or a source change can save a real
 // cover meanwhile, so a write only lands while the row still holds what the backfill started from.
@@ -329,8 +329,8 @@ async function writeCoverIfUnchanged(mangaId: string, seen: CoverSnapshot, write
             return true
         }
         if (write.coverUrl !== undefined) await setCover(mangaId, write.coverUrl)
-        if (write.blob === null) await dropCachedCover(mangaId)
-        else if (write.blob) await cacheCover(mangaId, write.blob)
+        if (write.image === null) await dropCachedCover(mangaId)
+        else if (write.image) await cacheCover(mangaId, write.image.blob, write.image.fetchedFrom)
         return true
     })
 }
@@ -443,9 +443,9 @@ async function runCoverBackfill(mangaId?: string): Promise<CoverBackfillResult> 
                         }
                         const write: Exclude<CoverWrite, "drop"> = {}
                         if (m.coverUrl !== url) write.coverUrl = url
-                        if (blob) write.blob = blob
-                        else if (isPlaceholder) write.blob = null
-                        if (write.coverUrl === undefined && write.blob === undefined) continue
+                        if (blob) write.image = { blob, fetchedFrom: url }
+                        else if (isPlaceholder) write.image = null
+                        if (write.coverUrl === undefined && write.image === undefined) continue
                         if (!(await writeCoverIfUnchanged(m.id, seen, write))) {
                             diag.info("cover-backfill", `cover changed during lookup for ${m.sourceId}`, {
                                 mangaId: m.id
@@ -808,7 +808,7 @@ export const libraryHandlers: HandlerMap = {
         if (request.coverUrl) {
             try {
                 const blob = await fetchCoverBlob(proxiedCoverUrl(request.coverUrl))
-                if (blob) await cacheCover(mangaId, blob)
+                if (blob) await cacheCover(mangaId, blob, request.coverUrl)
             } catch {
                 // best-effort; covers:backfill retries later
             }
@@ -1252,7 +1252,7 @@ export const libraryHandlers: HandlerMap = {
                     if (coverUrl) {
                         try {
                             const blob = await fetchCoverBlob(proxiedCoverUrl(coverUrl))
-                            if (blob) await cacheCover(group.canonicalId, blob)
+                            if (blob) await cacheCover(group.canonicalId, blob, coverUrl)
                         } catch (error) {
                             console.warn("[AMR] Cleanup cover cache failed", {
                                 canonicalId: group.canonicalId,
