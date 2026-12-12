@@ -51,6 +51,7 @@
     import { syncDataAllowed } from "../../src/features/account-sync/sync-data-permission"
     import { DATA_COLLECTED, CONSENT_SUMMARY, POLICY_URL } from "../../src/ui/privacy-policy"
     import { isValidUrl, openExternal } from "../../src/ui/open-external"
+    import { markAfterPaint } from "../../src/dev/perf/harness"
     import ChangeSourceDialog from "./ChangeSourceDialog.svelte"
     import type ActivitySectionComponent from "./sections/ActivitySection.svelte"
     import type DataSectionComponent from "./sections/DataSection.svelte"
@@ -645,6 +646,7 @@
         try {
             await load()
             loaded = true
+            if (import.meta.env.PERF_HARNESS) void tick().then(() => markAfterPaint("amr:app-library-painted"))
         } finally {
             // Also when the load failed: the click that opened this page is answered either way.
             if (openLink) {

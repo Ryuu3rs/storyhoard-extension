@@ -778,14 +778,21 @@ const SAFETY_MAX = 5
 export async function createBackup(reason: LibraryBackup["reason"]): Promise<number> {
     const envelope = await exportDatabase()
     const id = await db.backups.add({ createdAt: Date.now(), reason, envelope })
-    const all = await db.backups.orderBy("createdAt").reverse().toArray()
-    const autos = all.filter(b => b.reason === "auto")
-    const safety = all.filter(b => b.reason !== "auto")
-    const stale = [...autos.slice(AUTO_MAX), ...safety.slice(SAFETY_MAX)]
-    if (stale.length > 0) {
-        await db.backups.bulkDelete(stale.map(b => b.id!))
-    }
+    await pruneBackups()
     return id!
+}
+
+// Each envelope is a whole library, so retention reads only index keys and never loads one. One
+// transaction, so a backup added between the two reads cannot be counted in the wrong pool.
+async function pruneBackups(): Promise<void> {
+    await db.transaction("rw", db.backups, async () => {
+        const autoIds = new Set(await db.backups.where("reason").equals("auto").primaryKeys())
+        const newestFirst = await db.backups.orderBy("createdAt").reverse().primaryKeys()
+        const autos = newestFirst.filter(id => autoIds.has(id))
+        const safety = newestFirst.filter(id => !autoIds.has(id))
+        const stale = [...autos.slice(AUTO_MAX), ...safety.slice(SAFETY_MAX)]
+        if (stale.length > 0) await db.backups.bulkDelete(stale)
+    })
 }
 
 const listText = (value: unknown): string =>
@@ -821,9 +828,23 @@ export async function libraryChangeSignature(): Promise<string> {
     return `${all.length}:${maxUpdatedAt}:${maxMetadataUpdatedAt}:${hash >>> 0}`
 }
 
+// Built from the two index cursors alone, so listing never loads an envelope.
 export async function listBackups(): Promise<BackupSummary[]> {
-    const all = await db.backups.orderBy("createdAt").reverse().toArray()
-    return all.map(b => ({ id: b.id!, createdAt: b.createdAt, reason: b.reason }))
+    return db.transaction("r", db.backups, async () => {
+        const reasons = new Map<number, LibraryBackup["reason"]>()
+        await db.backups.orderBy("reason").eachKey((reason, cursor) => {
+            reasons.set(cursor.primaryKey as number, reason as LibraryBackup["reason"])
+        })
+        const summaries: BackupSummary[] = []
+        await db.backups
+            .orderBy("createdAt")
+            .reverse()
+            .eachKey((createdAt, cursor) => {
+                const id = cursor.primaryKey as number
+                summaries.push({ id, createdAt: createdAt as number, reason: reasons.get(id)! })
+            })
+        return summaries
+    })
 }
 
 // Clears exactly the tables covered by the export/import envelope - unlike

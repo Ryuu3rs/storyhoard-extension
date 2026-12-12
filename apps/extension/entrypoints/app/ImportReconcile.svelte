@@ -631,7 +631,7 @@
         const url = URL.createObjectURL(blob)
         const a = document.createElement("a")
         a.href = url
-        a.download = `amr-reconcile-log-${new Date().toISOString().slice(0, 10)}.json`
+        a.download = `st-reconcile-log-${new Date().toISOString().slice(0, 10)}.json`
         a.click()
         URL.revokeObjectURL(url)
     }

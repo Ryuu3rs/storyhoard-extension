@@ -3,6 +3,7 @@ import { chromium } from "playwright"
 import { mkdirSync } from "node:fs"
 import path from "node:path"
 import { artifactsDirectory, chromiumExtension } from "../../src/paths.js"
+import { extensionDb } from "./extension-db.js"
 
 // A site moved a series to a new address (it changed the hash on the end of the slug) and a visit there
 // started a second copy of a tracked title, with its own read chapter and history. The Library lists the two
@@ -55,45 +56,15 @@ const copyChapter = {
 }
 const copyHistory = { mangaId: copy.id, chapterId: copyChapter.id, type: "completed", occurredAt: 1000 }
 
-const seed = ({ titles, chapter, event }) =>
-    new Promise((resolve, reject) => {
-        const open = indexedDB.open("all-mangas-reader")
-        open.onerror = () => reject(open.error)
-        open.onsuccess = () => {
-            const db = open.result
-            const tx = db.transaction(["manga", "chapters", "historyEvents"], "readwrite")
-            for (const manga of titles) tx.objectStore("manga").put(manga)
-            tx.objectStore("chapters").put(chapter)
-            tx.objectStore("historyEvents").put(event)
-            tx.oncomplete = () => {
-                db.close()
-                resolve()
-            }
-            tx.onerror = () => reject(tx.error)
-        }
-    })
-
-const readState = ids =>
-    new Promise((resolve, reject) => {
-        const open = indexedDB.open("all-mangas-reader")
-        open.onerror = () => reject(open.error)
-        open.onsuccess = () => {
-            const db = open.result
-            const tx = db.transaction(["manga", "historyEvents"], "readonly")
-            const titles = tx.objectStore("manga").getAll()
-            const events = tx.objectStore("historyEvents").getAll()
-            tx.oncomplete = () => {
-                db.close()
-                const byId = new Map(titles.result.map(m => [m.id, m]))
-                resolve({
-                    copyGone: !byId.has(ids.copy),
-                    trackedRead: byId.get(ids.tracked)?.lastReadChapterNumber,
-                    historyOwners: events.result.map(e => e.mangaId)
-                })
-            }
-            tx.onerror = () => reject(tx.error)
-        }
-    })
+const readState = async (page, ids) => {
+    const { manga, historyEvents } = await page.evaluate(extensionDb, { read: ["manga", "historyEvents"] })
+    const byId = new Map(manga.map(m => [m.id, m]))
+    return {
+        copyGone: !byId.has(ids.copy),
+        trackedRead: byId.get(ids.tracked)?.lastReadChapterNumber,
+        historyOwners: historyEvents.map(e => e.mangaId)
+    }
+}
 
 test("a second copy started at a moved address merges into the tracked title with its history", async () => {
     const context = await chromium.launchPersistentContext("", {
@@ -109,7 +80,9 @@ test("a second copy started at a moved address merges into the tracked title wit
         const page = await context.newPage()
         await page.goto(`chrome-extension://${new URL(worker.url()).host}/app.html`, { waitUntil: "domcontentloaded" })
         await page.waitForTimeout(1500)
-        await page.evaluate(seed, { titles: [tracked, copy], chapter: copyChapter, event: copyHistory })
+        await page.evaluate(extensionDb, {
+            put: { manga: [tracked, copy], chapters: [copyChapter], historyEvents: [copyHistory] }
+        })
         await page.reload({ waitUntil: "domcontentloaded" })
         await page.getByRole("navigation", { name: "Main navigation" }).getByRole("button", { name: "Library" }).click()
         await page.getByRole("tab", { name: /^All\b/ }).click()
@@ -135,7 +108,7 @@ test("a second copy started at a moved address merges into the tracked title wit
         await target.click()
 
         await expect
-            .poll(() => page.evaluate(readState, { copy: copy.id, tracked: tracked.id }))
+            .poll(() => readState(page, { copy: copy.id, tracked: tracked.id }))
             .toEqual({ copyGone: true, trackedRead: 102, historyOwners: [tracked.id] })
         await expect(page.getByRole("dialog", { name: tracked.title })).toBeVisible()
     } finally {
@@ -157,7 +130,9 @@ test("Remove on the options dialog asks first, since it deletes the reading hist
         const page = await context.newPage()
         await page.goto(`chrome-extension://${new URL(worker.url()).host}/app.html`, { waitUntil: "domcontentloaded" })
         await page.waitForTimeout(1500)
-        await page.evaluate(seed, { titles: [tracked, copy], chapter: copyChapter, event: copyHistory })
+        await page.evaluate(extensionDb, {
+            put: { manga: [tracked, copy], chapters: [copyChapter], historyEvents: [copyHistory] }
+        })
         await page.reload({ waitUntil: "domcontentloaded" })
         await page.getByRole("navigation", { name: "Main navigation" }).getByRole("button", { name: "Library" }).click()
         await page.getByRole("tab", { name: /^All\b/ }).click()
@@ -170,7 +145,7 @@ test("Remove on the options dialog asks first, since it deletes the reading hist
         })
         await dialog.getByRole("button", { name: "Remove", exact: true }).click()
         await page.waitForTimeout(500)
-        const state = await page.evaluate(readState, { copy: copy.id, tracked: tracked.id })
+        const state = await readState(page, { copy: copy.id, tracked: tracked.id })
         expect(state.copyGone).toBe(false)
         expect(state.historyOwners).toEqual([copy.id])
     } finally {

@@ -565,8 +565,8 @@
                     {/if}
                 </div>
                 <p class="muted fixit-help">
-                    One browser prompt. Every title on a site reconnects as soon as you allow it. A site the app can't
-                    reach any more is searched for on your other sites instead.
+                    One browser prompt. Every title on a site reconnects as soon as you allow it. If the app can't reach
+                    a site any more, look for its titles on the sites StoryHoard can search instead.
                 </p>
                 {#each groups.sites as site (site.sourceId)}
                     {@const info = siteInfo.get(site.sourceId)}
@@ -587,7 +587,7 @@
                                 type="button"
                                 class="btn-sm btn-outline"
                                 onclick={() => void findAgain(site.titles, site.sourceId)}>
-                                Find on my other sites
+                                Find on another site
                             </button>
                         {/if}
                         <button
@@ -678,8 +678,8 @@
                     {/if}
                 </div>
                 <p class="muted fixit-help">
-                    The site moved the page or the link is missing. This searches your sites and relinks the sure
-                    matches; you pick the rest.
+                    The site moved the page or the link is missing. This looks on the sites StoryHoard can search and
+                    relinks the sure matches; you pick the rest.
                 </p>
                 {#if notes["lost"]}<p class="fixit-note fixit-ok">{notes["lost"]}</p>{/if}
                 {@render titleRows(groups.lost, "lost")}

@@ -22,6 +22,7 @@ import { applyImageRefererRule } from "../src/background/image-referer"
 import { applyCoverCookieRules } from "../src/background/cover-cookies"
 import { beginUserSourcesInit, userSourcesReady } from "../src/background/user-sources-ready"
 import { NEW_CHAPTERS_NOTIFICATION_ID } from "../src/features/updates/notifications"
+import { db } from "../src/core/db/database"
 import { createBackup } from "../src/core/repositories/backups"
 import { recordAnalyticsEvent } from "../src/core/repositories/analytics"
 import { openWelcomeOnInstall } from "../src/features/account-sync/link-handoff"
@@ -50,7 +51,7 @@ import {
     configureOfficialSitesAlarm
 } from "../src/background/alarms"
 import { refreshOfficialSites } from "../src/features/sources/official-sources"
-import { flushUsageAnalytics } from "../src/features/stats/analytics-flush"
+import { pruneAnalyticsIfOverdue, runAnalyticsAlarm } from "../src/features/stats/analytics-flush"
 import { dropStaleAnalyticsInstallId, restartUsageWindowOnUpdate } from "../src/features/stats/analytics-usage"
 import { restartUsageWindow } from "../src/core/usage-window"
 import { initUserSources } from "../src/features/sources/arch-sources"
@@ -76,8 +77,10 @@ import { assertSenderMayRequest, fromExtensionOrigin } from "../src/background/s
 import { closeLeftoverInternalTabs } from "../src/features/sources/tab-fetch"
 import { lockStorageToExtension } from "../src/background/storage-access"
 import { protectedStoreReady } from "../src/core/protected-store"
+import { installWorkerPerf, markGateOpen, perfMark, recordHandler } from "../src/dev/perf/harness"
 
 export default defineBackground(() => {
+    if (import.meta.env.PERF_HARNESS) installWorkerPerf(db, browser)
     forwardChangesToPages(changeBus)
     void lockStorageToExtension()
     void protectedStoreReady().catch(error => console.error("[AMR] Could not open the protected store", error))
@@ -95,8 +98,10 @@ export default defineBackground(() => {
             loadSiteSessions()
         ])
     )
+    if (import.meta.env.PERF_HARNESS) void userSourcesReady().then(() => markGateOpen("amr:gate-open"))
     // A worker killed mid-fetch never closed its hidden fetch tabs; this worker closes them.
     void closeLeftoverInternalTabs()
+    void pruneAnalyticsIfOverdue().catch(error => console.warn("[AMR] Analytics prune check failed", error))
     void userSourcesReady()
         .then(repairSiteWideStubs)
         .catch(error => console.warn("[AMR] Site-wide placeholder repair failed", error))
@@ -236,7 +241,7 @@ export default defineBackground(() => {
         if (alarm.name === anilistAlarmName) guard("AniList sync", runAniListSync)
         if (alarm.name === extensionUpdateAlarmName) guard("extension-update check", checkExtensionUpdate)
         if (alarm.name === backupAlarmName) guard("auto-backup", runAutoBackup)
-        if (alarm.name === analyticsAlarmName) guard("usage analytics", flushUsageAnalytics)
+        if (alarm.name === analyticsAlarmName) guard("usage analytics", runAnalyticsAlarm)
         if (alarm.name === officialSitesAlarmName) guard("official-sites refresh", refreshOfficialSites)
         if (alarm.name === ADD_BADGE_ALARM_NAME) guard("badge clear", clearAddedBadge)
     })
@@ -349,11 +354,16 @@ export default defineBackground(() => {
                 await userSourcesReady()
                 const handler = handlers[request.type]
                 const ctx: HandlerContext = { sender }
+                const started = import.meta.env.PERF_HARNESS ? performance.now() : 0
                 const data = await (handler as (r: RuntimeRequest, c: HandlerContext) => Promise<unknown>)(request, ctx)
+                if (import.meta.env.PERF_HARNESS) recordHandler(request.type, performance.now() - started, data, true)
                 return success(data)
             } catch (error) {
+                if (import.meta.env.PERF_HARNESS)
+                    recordHandler(String((message as { type?: unknown })?.type), 0, null, false)
                 return failure(error)
             }
         })()
     })
+    if (import.meta.env.PERF_HARNESS) perfMark("amr:sw-eval-end")
 })

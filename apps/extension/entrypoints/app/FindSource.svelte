@@ -3,7 +3,8 @@
     import type { ResolveResult } from "../../src/features/titles/source-resolver"
     import { sendRuntimeMessage } from "../../src/runtime"
     import { sources } from "../../src/ui/stores/sources.svelte"
-    import { onMount } from "svelte"
+    import { nav } from "../../src/ui/stores/nav.svelte"
+    import { onMount, tick, untrack } from "svelte"
     import { openExternal } from "../../src/ui/open-external"
     import { proxiedCoverUrl } from "../../src/features/library/cover-crossorigin"
     import { buildResolveRequest, type MangaSearchResult } from "../../src/features/titles/find-source"
@@ -72,6 +73,29 @@
         }
     }
 
+    // "Find a site" and "Fix source" ask for this flow by title id, from the drawer or from Discover. It is
+    // brought into view and started, so the click always shows something.
+    let root: HTMLDivElement | undefined = $state()
+    function startFromAsk() {
+        void tick().then(() => {
+            root?.scrollIntoView({ behavior: "smooth", block: "start" })
+            root?.focus({ preventScroll: true })
+        })
+        if (resolving) return
+        if (!hasPermission) {
+            error = false
+            message = "Grant source access first, then find a site for this title."
+            return
+        }
+        void findSource()
+    }
+    $effect(() => {
+        if (nav.findSiteFor !== manga.id) return
+        untrack(() => {
+            if (nav.takeFindSite(manga.id)) startFromAsk()
+        })
+    })
+
     function pick(candidate: MangaSearchResult) {
         onPick({
             sourceId: candidate.sourceId,
@@ -85,7 +109,7 @@
     }
 </script>
 
-<div class="find-source">
+<div class="find-source" tabindex="-1" bind:this={root}>
     <button
         type="button"
         class="btn-sm"
@@ -139,6 +163,10 @@
         display: flex;
         flex-direction: column;
         gap: 8px;
+    }
+
+    .find-source:focus {
+        outline: none;
     }
 
     .find-source-msg {

@@ -73,7 +73,7 @@ export const titleSourcesHandlers: HandlerMap = {
     },
 
     // Titles the user picked from a "Find my titles here" run. A title already on a site gets this one as another
-    // source; a title on no site yet is moved onto it, as Fix-it's "Find on my other sites" does. A title already
+    // source; a title on no site yet is moved onto it, as Fix-it's "Find on another site" does. A title already
     // on this site, or with it already as another source, changes nothing and is counted apart from the added ones.
     "source:add-found": async request => {
         const adapter = getSourceById(request.sourceId)

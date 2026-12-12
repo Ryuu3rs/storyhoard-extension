@@ -13,6 +13,7 @@
     import type { SourceCandidate } from "../../../src/features/titles/title-sources"
     import { settingsStore } from "../../../src/ui/stores/settings.svelte"
     import { sources } from "../../../src/ui/stores/sources.svelte"
+    import { nav } from "../../../src/ui/stores/nav.svelte"
     import type { SearchResult } from "./DiscoverSection.svelte"
     import CoverLoader from "../CoverLoader.svelte"
     import FindSource from "../FindSource.svelte"
@@ -206,6 +207,7 @@
     onDestroy(() => {
         noteDraftForId = null
         noteDraft = ""
+        nav.dropFindSite()
     })
 
     const mergeIntoCandidates = $derived.by(() => {
@@ -306,11 +308,6 @@
     const detailEff = $derived(
         detailManga ? effectiveReadingStatus(detailManga, { autoPauseDays, now: Date.now() }) : "reading"
     )
-    let detailRightEl: HTMLDivElement | undefined = $state()
-
-    function showDetailSources() {
-        detailRightEl?.querySelector("#detail-sources")?.scrollIntoView({ behavior: "smooth", block: "start" })
-    }
 
     // Each of these one-way-bound (checked/value={state}) controls updates state only
     // after the write resolves. On a failed write, revertControls() reassigns the backing
@@ -547,8 +544,10 @@
                     <div class="detail-progress detail-progress-empty">
                         <strong>No site yet</strong>
                         <span class="detail-hint">Find or link a site to start tracking chapters.</span>
-                        <button type="button" class="btn-sm btn-secondary" onclick={showDetailSources}
-                            >Find a site</button>
+                        <button
+                            type="button"
+                            class="btn-sm btn-secondary"
+                            onclick={() => detailManga && nav.findSite(detailManga.id)}>Find a site</button>
                     </div>
                 {:else}
                     <div class="detail-progress">
@@ -582,8 +581,10 @@
                     <button type="button" class="detail-wide" onclick={() => detailManga && openInReader(detailManga)}
                         >Continue reading</button>
                     {#if relink}
-                        <button type="button" class="btn-secondary detail-wide" onclick={showDetailSources}
-                            >Fix source</button>
+                        <button
+                            type="button"
+                            class="btn-secondary detail-wide"
+                            onclick={() => detailManga && nav.findSite(detailManga.id)}>Fix source</button>
                     {:else if isBehindLatest(detailManga)}
                         <button
                             type="button"
@@ -715,7 +716,7 @@
                 </div>
             </aside>
 
-            <div class="detail-right" bind:this={detailRightEl}>
+            <div class="detail-right">
                 {#snippet chaptersSection()}
                     <section class="detail-sec">
                         <p class="detail-sec-h">Chapters</p>
