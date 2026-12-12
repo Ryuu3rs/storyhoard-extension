@@ -3,12 +3,19 @@ import { parseProfile, type SiteProfile } from "@amr/source-engine"
 import { sourceRegistry } from "@amr/sources"
 import { beforeEach, describe, expect, it, vi } from "vitest"
 
-const officialSites = vi.hoisted(() => ({ list: [] as Array<{ domain: string; name: string; verified: boolean }> }))
+const officialSites = vi.hoisted(() => ({
+    list: [] as Array<{ domain: string; name: string; verified: boolean }>,
+    gate: null as Promise<void> | null
+}))
+const getSettings = vi.hoisted(() => vi.fn(async () => ({ language: "en" })))
 vi.mock("../sources/official-sources", async importOriginal => ({
     ...(await importOriginal<typeof import("../sources/official-sources")>()),
-    getCachedOfficialSites: async () => officialSites.list
+    getCachedOfficialSites: async () => {
+        await officialSites.gate
+        return officialSites.list
+    }
 }))
-vi.mock("../../settings", () => ({ getSettings: async () => ({ language: "en" }) }))
+vi.mock("../../settings", () => ({ getSettings }))
 vi.mock("../updates/chapter-cache", () => ({ scheduleChapterListRefresh: vi.fn() }))
 
 const executeScript = vi.fn()
@@ -47,6 +54,54 @@ beforeEach(() => {
     executeScript.mockResolvedValue([])
     sourceRegistry.unregister("reader.example")
     officialSites.list = []
+    officialSites.gate = null
+    getSettings.mockClear()
+})
+
+describe("injectPanelForTab first-load order", () => {
+    it("reads the official list and the settings together, not one after the other", async () => {
+        registerProfile(profile())
+        let open: () => void = () => undefined
+        officialSites.gate = new Promise(resolve => (open = resolve))
+
+        const injected = injectPanelForTab(7, PAGE)
+        await Promise.resolve()
+        expect(getSettings).toHaveBeenCalledTimes(1)
+        expect(executeScript).not.toHaveBeenCalled()
+
+        open()
+        expect(await injected).toBe(true)
+    })
+
+    it("puts the panel in first, then both main-world helpers together", async () => {
+        registerProfile(profile())
+        let panelDone: () => void = () => undefined
+        const helpers: Array<() => void> = []
+        executeScript.mockImplementation((call: { world?: string }) =>
+            call.world === "MAIN"
+                ? new Promise<void>(resolve => helpers.push(resolve))
+                : new Promise<void>(resolve => (panelDone = resolve))
+        )
+
+        let settled = false
+        const injected = injectPanelForTab(7, PAGE).then(() => (settled = true))
+        await vi.waitFor(() => expect(executeScript).toHaveBeenCalledTimes(1))
+        expect((executeScript.mock.calls[0]![0] as { world?: string }).world).toBeUndefined()
+        await Promise.resolve()
+        expect(executeScript).toHaveBeenCalledTimes(1)
+
+        panelDone()
+        await vi.waitFor(() => expect(executeScript).toHaveBeenCalledTimes(3))
+        expect(executeScript.mock.calls.slice(1).map(([call]) => (call as { world?: string }).world)).toEqual([
+            "MAIN",
+            "MAIN"
+        ])
+        expect(settled).toBe(false)
+
+        helpers.forEach(resolve => resolve())
+        await injected
+        expect(settled).toBe(true)
+    })
 })
 
 describe("injectPanelForTab rendered-list selectors", () => {

@@ -1,12 +1,12 @@
 import { describe, expect, it } from "vitest"
-import { runtimeRequestSchema } from "../runtime"
+import { RUNTIME_REQUEST_TYPES } from "../runtime"
 import { handlers, handlerGroups } from "./dispatch"
 
 // Handled only in the local testing build (src/build-flavor.ts); the shipped build has no handler for them.
 const LAB_ONLY_REQUESTS: readonly string[] = ["data:seed"]
 
 describe("dispatch table exhaustiveness", () => {
-    const allRequestTypes = runtimeRequestSchema.options.map(option => option.shape.type.value)
+    const allRequestTypes = RUNTIME_REQUEST_TYPES
 
     it("has a handler for every RuntimeRequest type except the lab-only ones", () => {
         const missing = allRequestTypes.filter(type => !(type in handlers))
