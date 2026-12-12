@@ -17,7 +17,7 @@ import {
     withoutOwned,
     type WeebDiscoverRail
 } from "./weeb-discover"
-import { runtimeRequestSchema } from "../../runtime"
+import { safeParseRuntimeRequest } from "../../runtime"
 import { indexLibrary } from "./search-view"
 
 const SITE = "https://weeb.example"
@@ -483,7 +483,7 @@ describe("planToReadRequest", () => {
         const request = planToReadRequest(title)
         expect(request).toMatchObject({ type: "library:quick-add", workId: "w_solo", mode: "planning" })
         expect(request).not.toHaveProperty("anilistId")
-        const checked = runtimeRequestSchema.safeParse(request)
+        const checked = safeParseRuntimeRequest(request)
         expect(checked.success).toBe(true)
     })
 
@@ -578,7 +578,7 @@ describe("Add to library from a rail item", () => {
         expect(parsed.altTitles).toHaveLength(2)
         const request = planToReadRequest(discoverItemAsTitle(parsed))!
         expect(request.altTitles).toEqual(["Short Name"])
-        const checked = runtimeRequestSchema.safeParse(request)
+        const checked = safeParseRuntimeRequest(request)
         expect(checked.success, checked.success ? "" : checked.error.issues.map(i => i.message).join("; ")).toBe(true)
     })
 })

@@ -5,7 +5,7 @@ import { storageReturnsCopies } from "../../test-support/fake-storage"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import type { HandlerContext } from "../../background/handler-types"
 import { fakeSiteAdapter } from "../../fake-sites"
-import { runtimeRequestSchema, type RuntimeRequest } from "../../runtime"
+import { parseRuntimeRequest, type RuntimeRequest } from "../../runtime"
 
 vi.stubGlobal("browser", fakeBrowser)
 storageReturnsCopies()
@@ -44,7 +44,7 @@ function title(id: string, over: Partial<LibraryManga> = {}): LibraryManga {
 }
 
 function request(picks: Array<{ mangaId: string; sourceMangaId: string; url: string }>) {
-    return runtimeRequestSchema.parse({ type: "source:add-found", sourceId: SITE, picks }) as Extract<
+    return parseRuntimeRequest({ type: "source:add-found", sourceId: SITE, picks }) as Extract<
         RuntimeRequest,
         { type: "source:add-found" }
     >
