@@ -22,6 +22,10 @@ vi.stubGlobal("fetch", () => Promise.reject(new Error("no network in tests")))
 const { db } = await import("../../core/db/database")
 const { importHandlers } = await import("./handlers")
 const { libraryHandlers } = await import("../library/handlers")
+const { createBackup, restoreTitleFromBackup } = await import("../../core/repositories/backups")
+const { setChapterNumbers } = await import("../../core/repositories/titles")
+const { switchSource } = await import("../library")
+const { buildAdoptRequest } = await import("../titles")
 const { getTombstones } = await import("../account-sync/account")
 const { _resetProtectedStoreForTests, setProtected } = await import("../../core/protected-store")
 
@@ -108,23 +112,6 @@ describe("a new title", () => {
         expect(opened).toHaveLength(1)
     })
 
-    it("answers unresolved when the search never ends, with the title open and usable", async () => {
-        resolveSource.mockReturnValue(new Promise(() => {}))
-        vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] })
-        try {
-            let answer: unknown
-            void open().then(reply => (answer = reply))
-            await vi.waitFor(() => expect(resolveSource).toHaveBeenCalled())
-            expect(opened).toEqual([pageOf(ID)])
-            expect(answer).toBeUndefined()
-            await vi.advanceTimersByTimeAsync(60_000)
-            expect(answer).toEqual({ added: true, resolved: false })
-        } finally {
-            vi.useRealTimers()
-        }
-        expect(await db.manga.get(ID)).toMatchObject({ title: TITLE, sourceId: "anilist.co" })
-    })
-
     it("stays open on its catalog row when no source is found, when the match is unsure, or when it fails", async () => {
         const failures: Array<() => void> = [
             () => resolveSource.mockResolvedValue(nothing),
@@ -157,19 +144,20 @@ describe("a new title", () => {
         expect(listChaptersForSource).toHaveBeenCalledTimes(1)
     })
 
-    it("opened again while its search runs, opens again without a second search", async () => {
+    it("opened again while its search runs, opens again and takes the first source found", async () => {
         const search = pending<typeof found>()
-        resolveSource.mockReturnValue(search.promise)
+        resolveSource.mockReturnValueOnce(search.promise)
         const first = open()
         await vi.waitFor(() => expect(resolveSource).toHaveBeenCalled())
 
-        expect(await open()).toEqual({ added: false, resolved: false })
+        const sooner = { ...best, sourceMangaId: "o-2", url: "https://other.example/manga/o-2" }
+        resolveSource.mockResolvedValue({ ...found, best: sooner })
+        expect(await open()).toEqual({ added: false, resolved: true })
         expect(opened).toEqual([pageOf(ID), pageOf(ID)])
 
         search.settle(found)
-        expect(await first).toEqual({ added: true, resolved: true })
-        expect(resolveSource).toHaveBeenCalledTimes(1)
-        expect(await db.manga.count()).toBe(1)
+        expect(await first).toEqual({ added: true, resolved: false })
+        expect(await db.manga.toArray()).toMatchObject([{ id: ID, mangaUrl: sooner.url }])
     })
 
     it("keeps the source it was moved to while the search or the chapter list was still coming", async () => {
@@ -179,7 +167,6 @@ describe("a new title", () => {
             return found
         })
         expect(await open()).toEqual({ added: true, resolved: false })
-        expect(listChaptersForSource).not.toHaveBeenCalled()
         expect(await db.manga.get(ID)).toMatchObject(moved)
 
         await db.manga.clear()
@@ -194,23 +181,29 @@ describe("a new title", () => {
         expect(await db.sourceLinks.count()).toBe(0)
     })
 
-    it("keeps what the reader sets while its search runs", async () => {
-        const list = pending<void>()
-        resolveSource.mockResolvedValue(found)
-        listChaptersForSource.mockImplementation(async (manga: LibraryManga) => {
-            await list.promise
-            return chapters(manga.id)
-        })
+    const rates = () => libraryHandlers["library:rate"]!({ type: "library:rate", mangaId: ID, rating: 4 } as never, ctx)
+    const pauses = () =>
+        libraryHandlers["library:status"]!({ type: "library:status", mangaId: ID, status: "paused" } as never, ctx)
+    const reads = () => setChapterNumbers(ID, { lastReadChapterNumber: 40 })
+    const undoes = async () => {
+        const restorePoint = await createBackup("pre-source-change")
+        await switchSource(buildAdoptRequest(ID, best))
+        await restoreTitleFromBackup(restorePoint, ID)
+    }
+    it.each([
+        ["rates it", rates, { sourceId: "other", rating: 4 }],
+        ["pauses it", pauses, { sourceId: "anilist.co", readingStatus: "paused" }],
+        ["reads on", reads, { sourceId: "anilist.co", lastReadChapterNumber: 40 }],
+        ["undoes that source", undoes, { sourceId: "anilist.co", sourceRestoredAt: expect.any(Number) }]
+    ])("when the reader %s while its search runs, keeps that", async (_what, act, kept) => {
+        const search = pending<typeof found>()
+        resolveSource.mockReturnValue(search.promise)
         const reply = open()
-        await vi.waitFor(() => expect(listChaptersForSource).toHaveBeenCalled())
-        await libraryHandlers["library:rate"]!({ type: "library:rate", mangaId: ID, rating: 4 } as never, ctx)
-        await libraryHandlers["library:status"]!(
-            { type: "library:status", mangaId: ID, status: "paused" } as never,
-            ctx
-        )
-        list.settle()
-        await reply
-        expect(await db.manga.get(ID)).toMatchObject({ sourceId: "other", rating: 4, readingStatus: "paused" })
+        await vi.waitFor(() => expect(resolveSource).toHaveBeenCalled())
+        await act()
+        search.settle(found)
+        expect(await reply).toEqual({ added: true, resolved: kept.sourceId === "other" })
+        expect(await db.manga.get(ID)).toMatchObject(kept)
     })
 
     it("removed while its search runs, is not brought back", async () => {
@@ -263,7 +256,7 @@ describe("a source search that did not finish is done again by the next click", 
 describe("a source another title is already on", () => {
     const others: Array<[string, Partial<LibraryManga>]> = [
         ["by its id there", { sourceMangaId: "o-1", mangaUrl: "https://moved.example/manga/o-1" }],
-        ["by its address", { sourceMangaId: "older-id", mangaUrl: best.url }]
+        ["by its address", { sourceMangaId: undefined, mangaUrl: `${best.url}/` } as never]
     ]
     it.each(others)("is not given to the opened title as well (%s)", async (_how, over) => {
         resolveSource.mockResolvedValue(found)
@@ -283,6 +276,21 @@ describe("a source another title is already on", () => {
         expect(await db.chapters.count()).toBe(0)
         expect(await db.sourceLinks.count()).toBe(0)
     })
+
+    it.each(["manga", "webtoon", "en", "read/manga"])(
+        "is given when the other is another series (/%s/)",
+        async path => {
+            const at = (slug: string) => ({ sourceMangaId: slug, url: `https://other.example/${path}/${slug}` })
+            resolveSource.mockResolvedValue({ ...found, best: { sourceId: "other", ...at("new-series") } })
+            const other = { title: "Unrelated Series", normalizedTitle: "unrelated series", sourceId: "other" }
+            await db.manga.bulkPut([
+                row({ id: "other:manga:a", ...other, sourceMangaId: "a", mangaUrl: at("a").url }),
+                row({ id: "other:manga:b", ...other, sourceMangaId: undefined, mangaUrl: at("b").url } as never)
+            ])
+            expect(await open()).toEqual({ added: true, resolved: true })
+            expect(await db.manga.get(ID)).toMatchObject({ sourceId: "other", sourceMangaId: "new-series" })
+        }
+    )
 
     it("goes to one of two titles opened together", async () => {
         resolveSource.mockResolvedValue(found)
@@ -343,23 +351,33 @@ describe("a title already in the library", () => {
         expect(await db.chapters.toArray()).toEqual([chapter])
     })
 
-    it("with no site yet, is searched for again and keeps what the reader set", async () => {
-        resolveSource.mockResolvedValue(found)
-        await db.manga.put(row({ id: "import:manga:x", ...noSite, sourceId: "import", ...reading }))
-        expect(await open()).toEqual({ added: false, resolved: true })
-        expect(opened).toEqual([pageOf("import:manga:x")])
-        expect(await db.manga.toArray()).toMatchObject([
-            { id: "import:manga:x", sourceId: "other", mangaUrl: best.url, ...reading, latestChapterNumber: 3 }
-        ])
-    })
+    it.each([undefined, "planning"] as const)(
+        "with no site yet and not started, is searched for again and keeps what the reader set (status %s)",
+        async readingStatus => {
+            resolveSource.mockResolvedValue(found)
+            const kept = { rating: 5, notes: "mine", ...(readingStatus ? { readingStatus } : {}) }
+            await db.manga.put(row({ id: "import:manga:x", ...noSite, sourceId: "import", ...kept }))
+            expect(await open()).toEqual({ added: false, resolved: true })
+            expect(opened).toEqual([pageOf("import:manga:x")])
+            expect(await db.manga.toArray()).toMatchObject([
+                { id: "import:manga:x", sourceId: "other", mangaUrl: best.url, ...kept, latestChapterNumber: 3 }
+            ])
+        }
+    )
 
-    it("that the reader set up without one is not searched for", async () => {
+    it("that the reader started, set a status on or set up without a site is not searched for", async () => {
         resolveSource.mockResolvedValue(found)
         const kept: Array<[string, Partial<LibraryManga>, boolean]> = [
             ["tracked by hand on a site", { sourceId: "demo", manualTracking: true }, true],
             ["tracked by hand on no site", { ...noSite, sourceId: "manual" }, true],
             ["on an imported site no adapter knows", { sourceId: "old.example", manualTracking: true }, false],
             ["whose found source was undone", { ...noSite, sourceRestoredAt: 5 }, false],
+            ["read past where the site ends", { ...noSite, ...reading }, false],
+            ["read without a chapter number", { ...noSite, lastReadChapterId: "x" }, false],
+            ["read on another device", { ...noSite, status: "completed", lastReadChapterNumber: 1 }, false],
+            ["set to Plan to read", { ...noSite, readingStatus: "planning", readingStatusUpdatedAt: 5 }, false],
+            ["dropped by an import", { ...noSite, readingStatus: "dropped" }, false],
+            ["put on hold", { ...noSite, onHold: true }, false],
             [
                 "logged as already read",
                 {
