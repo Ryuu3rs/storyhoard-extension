@@ -907,7 +907,7 @@
 
     const filterTab = $derived(shownFilterTab(filterTabs, libraryPage.filterTab))
 
-    const filterTabActive = $derived(filterTabCounts(libraryTokens, libraryFilter))
+    const filterTabActive = $derived(filterTabCounts(libraryTokens))
 
     $effect(() => {
         // Each tab starts at the top of its options, with the tab itself in view when the row scrolls.

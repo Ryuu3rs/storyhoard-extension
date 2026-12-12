@@ -89,17 +89,13 @@ describe("Filter sheet tabs", () => {
     })
 
     it("counts active filters per tab, with rating and updated since sharing one", () => {
-        expect(filterTabCounts([], "all")).toEqual(none)
-        expect(filterTabCounts([{ key: "rating" }, { key: "updated" }, { key: "tag" }], "all")).toEqual({
+        expect(filterTabCounts([])).toEqual(none)
+        expect(filterTabCounts([{ key: "rating" }, { key: "updated" }, { key: "tag" }])).toEqual({
             ...none,
             rating: 2,
             tags: 1
         })
-        expect(filterTabCounts([{ key: "genre" }, { key: "source" }], "all")).toEqual({ ...none, genre: 1, source: 1 })
-    })
-
-    it("marks Status for any status but All", () => {
-        expect(filterTabCounts([], "updates")).toEqual({ ...none, status: 1 })
+        expect(filterTabCounts([{ key: "genre" }, { key: "source" }])).toEqual({ ...none, genre: 1, source: 1 })
     })
 
     it("accepts only known tab names", () => {

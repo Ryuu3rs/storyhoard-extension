@@ -109,12 +109,9 @@ const TOKEN_TABS: Record<FilterTokenKey, FilterTab> = {
     rating: "rating",
     updated: "rating"
 }
-// Active filters per tab. Status narrows the list too, so any status but All counts for its tab.
-export function filterTabCounts(
-    tokens: readonly Pick<FilterToken, "key">[],
-    status: LibraryStatus
-): Record<FilterTab, number> {
-    const counts = { status: status === "all" ? 0 : 1, tags: 0, genre: 0, rating: 0, source: 0, display: 0 }
+// Active filters per tab. Status is left out, as in the Filter button's number: the Library always has one picked.
+export function filterTabCounts(tokens: readonly Pick<FilterToken, "key">[]): Record<FilterTab, number> {
+    const counts = { status: 0, tags: 0, genre: 0, rating: 0, source: 0, display: 0 }
     for (const { key } of tokens) counts[TOKEN_TABS[key]] += 1
     return counts
 }
