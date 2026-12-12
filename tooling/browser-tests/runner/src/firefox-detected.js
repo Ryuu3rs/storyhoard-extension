@@ -9,6 +9,7 @@ import { Network } from "selenium-webdriver/bidi/network.js"
 import { BytesValue, Header } from "selenium-webdriver/bidi/networkTypes.js"
 import { ProvideResponseParameters } from "selenium-webdriver/bidi/provideResponseParameters.js"
 import { UrlPattern } from "selenium-webdriver/bidi/urlPattern.js"
+import { driverExtensionDb } from "./extension-db.js"
 import { extensionUuid, grantOrigin, withFirefox } from "./firefox-session.js"
 
 // The Firefox half of detected-panel.test.js: a site with no bundled adapter, no panel until the user
@@ -64,33 +65,15 @@ async function serveFixture(driver) {
 
 async function detectedRowIds(driver, host = HOST) {
     await driver.get(`moz-extension://${extensionUuid}/app.html`)
-    return driver.executeAsyncScript(
-        `const [host, done] = arguments
-        const open = indexedDB.open("all-mangas-reader")
-        open.onerror = () => done([])
-        open.onsuccess = () => {
-            const request = open.result.transaction("manga").objectStore("manga").getAllKeys()
-            request.onsuccess = () => done(request.result.map(String).filter(key => key.startsWith("detected:" + host + ":manga:")))
-            request.onerror = () => done([])
-        }`,
-        host
-    )
+    const { manga } = await driverExtensionDb(driver, { read: ["manga"] })
+    return manga.map(row => String(row.id)).filter(id => id.startsWith(`detected:${host}:manga:`))
 }
 
 // The chapter rows' sortKeys of every detected title on a host.
 async function detectedSortKeys(driver, host) {
     await driver.get(`moz-extension://${extensionUuid}/app.html`)
-    return driver.executeAsyncScript(
-        `const [host, done] = arguments
-        const open = indexedDB.open("all-mangas-reader")
-        open.onerror = () => done([])
-        open.onsuccess = () => {
-            const request = open.result.transaction("chapters").objectStore("chapters").getAll()
-            request.onsuccess = () => done(request.result.filter(row => String(row.mangaId).startsWith("detected:" + host + ":manga:")).map(row => row.sortKey))
-            request.onerror = () => done([])
-        }`,
-        host
-    )
+    const { chapters } = await driverExtensionDb(driver, { read: ["chapters"] })
+    return chapters.filter(row => String(row.mangaId).startsWith(`detected:${host}:manga:`)).map(row => row.sortKey)
 }
 
 await withFirefox({ bidi: true, systemAccess: true, failureShot: "firefox-detected-failure.png" }, async driver => {

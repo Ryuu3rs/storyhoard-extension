@@ -3,6 +3,7 @@ import { chromium } from "playwright"
 import { mkdirSync } from "node:fs"
 import path from "node:path"
 import { artifactsDirectory, chromiumExtension } from "../../src/paths.js"
+import { extensionDb } from "./extension-db.js"
 
 // Activity puts what the user is reading first (the Continue shelf), and every problem row on Sources > Fix updates can be
 // closed for good: a closed row stays hidden after a reload until "Show hidden". A row whose title has no
@@ -25,21 +26,10 @@ const row = (id, title, extra = {}) => ({
     ...extra
 })
 
-const seed = ({ manga, status }) =>
-    new Promise((resolve, reject) => {
-        const open = indexedDB.open("all-mangas-reader")
-        open.onerror = () => reject(open.error)
-        open.onsuccess = () => {
-            const db = open.result
-            const tx = db.transaction(["manga"], "readwrite")
-            for (const m of manga) tx.objectStore("manga").put(m)
-            tx.oncomplete = () => {
-                db.close()
-                chrome.storage.local.set({ updateStatus: status }).then(resolve, reject)
-            }
-            tx.onerror = () => reject(tx.error)
-        }
-    })
+const seed = async (page, { manga, status }) => {
+    await page.evaluate(extensionDb, { put: { manga } })
+    await page.evaluate(updateStatus => chrome.storage.local.set({ updateStatus }), status)
+}
 
 async function openApp() {
     const context = await chromium.launchPersistentContext("", {
@@ -84,7 +74,7 @@ const status = {
 test("a closed problem row stays hidden after a reload, and rows show the title's current name", async () => {
     const { context, page } = await openApp()
     try {
-        await page.evaluate(seed, {
+        await seed(page, {
             manga: [row("t1", "Renamed Since The Check"), row("t2", "")],
             status
         })
@@ -112,30 +102,16 @@ test("a closed problem row stays hidden after a reload, and rows show the title'
 test("the row menu offers another source, stop checking and remove", async () => {
     const { context, page } = await openApp()
     try {
-        await page.evaluate(seed, { manga: [row("t1", "Menu Title"), row("t2", "Other Title")], status })
+        await seed(page, { manga: [row("t1", "Menu Title"), row("t2", "Other Title")], status })
         const fixit = (await showFixUpdates(page)).locator("[data-fixit]")
         await fixit.getByRole("button", { name: "More options for Menu Title" }).click()
         const menu = fixit.getByRole("menu")
         await expect(menu.getByRole("menuitem", { name: "Use another source" })).toBeVisible()
         await expect(menu.getByRole("menuitem", { name: "Remove from library" })).toBeVisible()
         await menu.getByRole("menuitem", { name: "Stop checking this title" }).click()
-        await expect
-            .poll(() =>
-                page.evaluate(
-                    () =>
-                        new Promise(resolve => {
-                            const open = indexedDB.open("all-mangas-reader")
-                            open.onsuccess = () => {
-                                const get = open.result.transaction("manga").objectStore("manga").get("t1")
-                                get.onsuccess = () => {
-                                    resolve(get.result?.manualTracking === true)
-                                    open.result.close()
-                                }
-                            }
-                        })
-                )
-            )
-            .toBe(true)
+        const stored = async () =>
+            (await page.evaluate(extensionDb, { read: ["manga"] })).manga.find(m => m.id === "t1")
+        await expect.poll(async () => (await stored())?.manualTracking === true).toBe(true)
         await expect(fixit.getByText("Menu Title")).toHaveCount(0)
     } finally {
         await context.close()
@@ -146,7 +122,7 @@ test("the Continue shelf leads Activity with what the user is reading", async ()
     const { context, page } = await openApp()
     try {
         const now = Date.now()
-        await page.evaluate(seed, {
+        await seed(page, {
             manga: [
                 row("t1", "Reading Now", {
                     readingStatus: "reading",
@@ -189,7 +165,7 @@ const slowOrFailing = ({ type, delayMs, error }) => {
 test("hiding a row while Fix-it is still loading keeps a hidden name row hidden", async () => {
     const { context, page } = await openApp()
     try {
-        await page.evaluate(seed, {
+        await seed(page, {
             manga: [
                 row("t1", "First Problem"),
                 row("t2", "Second Problem"),
@@ -222,7 +198,7 @@ test("hiding a row while Fix-it is still loading keeps a hidden name row hidden"
 test("a title that could not be stopped from checking comes back with the reason", async () => {
     const { context, page } = await openApp()
     try {
-        await page.evaluate(seed, { manga: [row("t1", "Menu Title"), row("t2", "Other Title")], status })
+        await seed(page, { manga: [row("t1", "Menu Title"), row("t2", "Other Title")], status })
         await context.addInitScript(slowOrFailing, { type: "library:manual", error: "The library is busy" })
         const fixit = (await showFixUpdates(page)).locator("[data-fixit]")
         await fixit.getByRole("button", { name: "More options for Menu Title" }).click()

@@ -5,8 +5,9 @@ import { By, until } from "selenium-webdriver"
 import firefox from "selenium-webdriver/firefox.js"
 import LogInspector from "selenium-webdriver/bidi/logInspector.js"
 import { artifactsDirectory } from "../../src/paths.js"
+import { driverExtensionDb } from "./extension-db.js"
 import { extensionUuid, withFirefox } from "./firefox-session.js"
-import { putProtected } from "./protected-store.js"
+import { protectedRows } from "./protected-store.js"
 
 // Firefox app journey: first app open, Discover on an empty library with weeb.ltd stubbed, open a rail title,
 // add it, Library shows it as planned, Search the web above Official, fast section clicks, the sync permission
@@ -82,12 +83,7 @@ const shot = async (driver, name) =>
     writeFileSync(path.join(SHOTS, `firefox-app-${name}.png`), await driver.takeScreenshot(), "base64")
 const button = text => By.xpath(`//button[contains(normalize-space(), ${JSON.stringify(text)})]`)
 const textOf = driver => driver.executeScript("return document.querySelector('main')?.innerText ?? ''")
-const protectedSet = (driver, value) =>
-    driver.executeAsyncScript(
-        `const [value, done] = arguments
-        ;(${putProtected})(value).then(() => done(true), e => done(String(e)))`,
-        value
-    )
+const protectedSet = (driver, value) => driverExtensionDb(driver, protectedRows(value))
 
 const results = []
 const errors = []
