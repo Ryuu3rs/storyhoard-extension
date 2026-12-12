@@ -135,7 +135,7 @@ test("a title with no row lands on a search for its name, or says it is not here
     const { context, appUrl, release } = await launch([row("older-site:manga:86", "86")])
     try {
         const page = await openFromSite(context, "86")
-        await expect(page.getByPlaceholder("Search every source for a title…")).toHaveValue("86")
+        await expect(page.getByPlaceholder("Search for a title…")).toHaveValue("86")
         await expect(page).toHaveURL(appUrl)
         expect(await libraryOf(page)).toHaveLength(1)
 
