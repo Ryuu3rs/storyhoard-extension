@@ -61,6 +61,7 @@ const titles = await import("../../core/repositories/titles")
 const { runAniListImport, runAniListSync } = await import("../anilist/handlers")
 const { trackExternalChapter } = await import("../../core/repositories/chapters")
 const { setMangaNote } = await import("../../core/repositories/library")
+const { createBackup, restoreTitleFromBackup } = await import("../../core/repositories/backups")
 
 const ctx = { sender: {} as never }
 const TOKEN = "weeb_test_token_1234567890"
@@ -1575,6 +1576,160 @@ describe("a title opened from weeb.ltd on two devices", () => {
     })
 })
 
+// A site one device has the title on, and another device that never picked one: opening a title, with whatever site the
+// search behind it finds, is not picking a site. The account keeps the picked one for every device that comes later.
+describe("a title opened on a device while another reads it on a site it picked", () => {
+    const ID = "anilist:manga:555"
+    const PICKED = ["demo", `https://demo.example/manga/${ID}`]
+    const picked = () => title(ID, { title: "Opened Title", normalizedTitle: "opened title", anilistId: 555 })
+    const chaptersOn = (sourceId: string) => [
+        { id: `${sourceId}:chapter:7`, mangaId: ID, sourceId, title: "Ch 7", url: chapterUrl(sourceId, 7), sortKey: 7 }
+    ]
+    const siteOf = (sourceId: string) => ({
+        sourceId,
+        sourceMangaId: sourceId,
+        url: `https://${sourceId}.example/manga/${sourceId}`
+    })
+    const opens = (finds?: string) => async () => {
+        tick()
+        const best = finds && siteOf(finds)
+        vi.mocked(resolveSource).mockResolvedValue(
+            (best
+                ? { matched: true, confidence: "high", best, candidates: [best] }
+                : { matched: false, confidence: "none", candidates: [] }) as never
+        )
+        if (finds) vi.mocked(listChaptersForSource).mockResolvedValue(chaptersOn(finds) as never)
+        await importHandlers["site:open"]!({ type: "site:open", anilistId: 555, title: "Opened Title" }, ctx)
+    }
+    const picks = (sourceId: string) => () => {
+        tick()
+        const { url, ...site } = siteOf(sourceId)
+        vi.mocked(listChaptersForSource).mockResolvedValue(chaptersOn(sourceId) as never)
+        return libraryHandlers["library:switch"]!(
+            { type: "library:switch", mangaId: ID, ...site, mangaUrl: url } as never,
+            ctx
+        )
+    }
+    const siteOn = (device: Device) => device.manga.map(m => [m.sourceId, m.mangaUrl, m.manualTracking])
+    const sourceOn = (device: Device) => device.manga.map(m => m.sourceId)
+    async function newcomer() {
+        const c = newDevice("C")
+        await sync(c)
+        return siteOn(c)
+    }
+
+    it.each(
+        ["new to sync", "synced before"].flatMap(a =>
+            [undefined, "other", "demo"].flatMap(finds => ["A", "B"].map(next => ({ a, finds, next })))
+        )
+    )("opened before A pulled it keeps B's site (A $a, finds $finds, $next syncs next)", async way => {
+        const [a, b] = [newDevice("A"), newDevice("B")]
+        if (way.a === "synced before") await sync(a)
+        b.manga = [picked()]
+        await sync(b)
+        await on(a, opens(way.finds))
+        await (way.next === "A" ? converge(a, b) : converge(b, a))
+        expect(await newcomer()).toEqual([[...PICKED, undefined]])
+        expect(siteOn(b)).toEqual([[...PICKED, undefined]])
+        // A keeps what it reads from, and its own say on whether there is anything to check.
+        expect(sourceOn(a)).toEqual([way.finds ?? "anilist.co"])
+        expect(a.manga[0]?.manualTracking).toBe(way.finds ? undefined : true)
+        for (const device of [a, b]) await settled(device)
+    })
+
+    it("a search that finds a site after A pulled the title keeps B's", async () => {
+        const [a, b] = [newDevice("A"), newDevice("B")]
+        b.manga = [picked()]
+        await sync(b)
+        await on(a, opens())
+        await converge(a, b)
+        const before = await on(a, async () => db.backups.get(await createBackup("pre-source-change")))
+        await on(a, opens("other"))
+        await converge(a, b)
+        expect(sourceOn(a)).toEqual(["other"])
+        expect(await newcomer()).toEqual([[...PICKED, undefined]])
+
+        // Undone again, the title on A has no site, which is no site to give the others either.
+        await on(a, async () => {
+            tick()
+            await restoreTitleFromBackup((await db.backups.add(before!)) as number, ID)
+        })
+        await converge(a, b)
+        expect(sourceOn(a)).toEqual(["anilist.co"])
+        expect(await newcomer()).toEqual([[...PICKED, undefined]])
+        for (const device of [a, b]) await settled(device)
+    })
+
+    it("a site found on A before it heard of the one B picked since keeps B's", async () => {
+        const [a, b] = [newDevice("A"), newDevice("B")]
+        await on(a, opens())
+        await converge(a, b)
+        await on(b, picks("demo"))
+        await sync(b)
+        await on(a, opens("other"))
+        await converge(a, b)
+        expect(await newcomer()).toEqual([["demo", siteOf("demo").url, undefined]])
+        expect([sourceOn(a), sourceOn(b)]).toEqual([["other"], ["demo"]])
+        for (const device of [a, b]) await settled(device)
+    })
+
+    it.each(["A syncs last", "B syncs last"])(
+        "B's site reaches an account A gave the title to without one (%s)",
+        async last => {
+            const [a, b] = [newDevice("A"), newDevice("B")]
+            tick()
+            b.manga = [picked()]
+            await on(a, opens())
+            await sync(a)
+            await (last === "A syncs last" ? converge(b, a) : converge(a, b))
+            expect(await newcomer()).toEqual([[...PICKED, undefined]])
+            for (const device of [a, b]) await settled(device)
+        }
+    )
+
+    it("a site the reader picks on A afterwards still travels", async () => {
+        const [a, b] = [newDevice("A"), newDevice("B")]
+        b.manga = [picked()]
+        await sync(b)
+        await on(a, opens("other"))
+        await converge(a, b)
+        await on(a, picks("third"))
+        await converge(a, b)
+        expect(await newcomer()).toEqual([["third", siteOf("third").url, undefined]])
+        expect(sourceOn(b)).toEqual(["demo"])
+        for (const device of [a, b]) await settled(device)
+    })
+
+    it.each(Array.from({ length: Number(process.env["HUNT_SEEDS"] ?? 40) }, (_, i) => i + 1))(
+        "whatever the order of opens, searches, edits and syncs, the picked site stays (seed %i)",
+        async seed => {
+            const random = rng(seed)
+            const [a, b] = [newDevice("A"), newDevice("B")]
+            b.manga = [picked()]
+            await sync(b)
+            const trace: string[] = []
+            for (let n = 0; n < 9; n++) {
+                const acts: Array<[string, () => Promise<unknown>]> = [
+                    ["A opens", () => on(a, opens())],
+                    ["A opens and finds", () => on(a, opens("other"))],
+                    ["A syncs", () => sync(a)],
+                    ["B syncs", () => sync(b)],
+                    ["B opens", () => on(b, opens("other"))],
+                    ["B rates", () => on(b, () => rateHere(ID, 1 + Math.floor(random() * 5)))],
+                    ["A rates", () => on(a, async () => a.manga.length > 0 && rateHere(ID, 3))]
+                ]
+                const [name, act] = acts[Math.floor(random() * acts.length)]!
+                trace.push(name)
+                await act()
+            }
+            await converge(a, b)
+            expect(await newcomer(), trace.join(", ")).toEqual([[...PICKED, undefined]])
+            expect(siteOn(b), trace.join(", ")).toEqual([[...PICKED, undefined]])
+            for (const device of [a, b]) await settled(device)
+        }
+    )
+})
+
 // WEEB-80. The same title added on both devices, one before it has pulled the other's. A device that just added the
 // title never set its empty fields, so they erase nothing (invariant 1); a field cleared after it held a value still
 // clears everywhere; and both devices end the same with nothing left to send (7).
@@ -1919,8 +2074,7 @@ describe("a title added on a device that has not pulled it yet", () => {
 
     it("a title A found a site for after B added it without one stays checked on A", () => staysChecked("A"))
 
-    // Open, and not about empty fields: the add with no site carries the flag, B keeps its own site but takes the flag.
-    it.fails("a title B found a site for before A added it without one stays checked on B", () => staysChecked("B"))
+    it("a title B found a site for before A added it without one stays checked on B", () => staysChecked("B"))
 
     // B's row reaches the account between A's pull and A's push.
     async function bArrivesDuringAPush(b: Partial<LibraryManga>, rateOnA: boolean) {

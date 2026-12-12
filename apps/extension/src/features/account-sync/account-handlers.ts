@@ -13,6 +13,7 @@ import {
     patchSyncedManga,
     saveOutdatedShadows,
     saveSyncShadow,
+    withSourceOf,
     type SyncShadow
 } from "../../core/repositories/shadows"
 import { recordAnalyticsEvent } from "../../core/repositories/analytics"
@@ -52,6 +53,7 @@ import {
 import { accountAlarmName, configureAccountAlarm } from "../../background/alarms"
 import { userSourcesReady } from "../../background/user-sources-ready"
 import { followedSourceForDetected, identifyUnder, isDetectedSourceId } from "../sources"
+import { hasNoSite } from "../titles"
 import { diag } from "../../core/log"
 import { fromExtensionPage, type HandlerMap } from "../../background/handler-types"
 import { communityAllowed, getCommunityProfile } from "../community"
@@ -67,6 +69,7 @@ const READING_DIRECTIONS = new Set(["ltr", "rtl", "vertical"])
 const PAGE_FITS = new Set(["width", "height", "contain", "original", "actual"])
 const READER_THEMES = new Set(["auto", "light", "dark"])
 const ADDRESS_FIELDS = ["sourceId", "sourceMangaId", "mangaUrl"] as const
+const namesSite = (sourceId: string | null | undefined): boolean => !!sourceId && !hasNoSite({ sourceId })
 
 type Status = LibraryManga["status"]
 
@@ -402,10 +405,25 @@ export async function applyRemoteItem(raw: SyncItem): Promise<boolean> {
             ((local.sourceRestoredAt ?? 0) > item.clientUpdatedAt ||
                 (!!item.sourceId && item.sourceId !== local.sourceId))
         const remoteIsNewer = item.clientUpdatedAt > local.updatedAt
+        // A site the account has stays its site when this device had none, or meets the title for the first time
+        // with another: opening a title, and the search behind it, is not the reader picking a site. The other way
+        // round, a first meeting gives an account without a site this device's. Manual tracking goes with the
+        // address: it says whether that address has anything to check.
+        const met = shadow ?? (held?.accountSourceId ? held : undefined)
+        const apart =
+            !same(mine.sourceId, values.sourceId) ||
+            (!!values.sourceMangaId && !same(mine.sourceMangaId, values.sourceMangaId))
+        const hadSite = shadow ? namesSite(shadow.sourceId) : !!met && (namesSite(mine.sourceId) || undone)
+        const accountKeeps = apart && namesSite(values.sourceId) && !hadSite
+        const accountTakes = apart && !met && namesSite(mine.sourceId) && !namesSite(values.sourceId)
+        if (accountKeeps || accountTakes) delete changes.manualTracking
+        if (accountKeeps) saved.manualTracking = mine.manualTracking ?? null
         for (const field of ADDRESS_FIELDS) {
             delete changes[field]
             if (same(mine[field], values[field])) continue
-            const localEdit = shadow ? !same(mine[field], shadow[field]) : !remoteIsNewer || undone
+            const localEdit =
+                !accountKeeps &&
+                (accountTakes || (shadow ? !same(mine[field], shadow[field]) : !remoteIsNewer || undone))
             const kept = localEdit ? (shadow ? shadow[field] : values[field]) : mine[field]
             if (kept === undefined || kept === null) delete saved[field]
             else saved[field] = kept
@@ -769,7 +787,18 @@ async function syncOnce(run: AccountRun, token: string): Promise<AccountProfile>
             const current = toSyncItem(manga)
             builtFrom.set(manga.id, current)
             const held = freshReAdds.has(manga.id) ? undefined : shadows.get(manga.id)
-            const shadow = liveShadow(held)
+            let shadow = liveShadow(held)
+            // Undoing a site found here leaves none, which is nothing to give an account that is on another.
+            if (
+                shadow &&
+                !namesSite(manga.sourceId) &&
+                namesSite(shadow.accountSourceId) &&
+                shadow.accountSourceId !== shadow.sourceId &&
+                shadow.sourceId !== manga.sourceId
+            ) {
+                shadow = withSourceOf(manga, shadow)
+                await commit(() => saveSyncShadow(shadow!))
+            }
             // Undoing a source change leaves updatedAt alone, so a whole row goes out stamped at the undo.
             const whole = {
                 ...current,
