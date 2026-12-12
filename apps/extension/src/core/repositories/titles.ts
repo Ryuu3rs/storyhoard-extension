@@ -8,6 +8,7 @@ import {
     READ_GROUP,
     STATUS_GROUP,
     USER_FIELDS,
+    isDefaultStatus,
     type FieldGroup,
     type TitleField
 } from "./title-fields"
@@ -185,9 +186,12 @@ function mergeReset(
 
 // The status comes whole from the copy that changed it last, as in sync: a later clear beats an older status.
 // Only when a copy has no stamp (a status from before stamps existed) does the one held win, the primary's first.
+// A default status yields to anything the other copy says.
 function mergeStatus(row: Fields, primary: LibraryManga, other: LibraryManga): void {
     const mine = primary.readingStatusUpdatedAt
     const theirs = other.readingStatusUpdatedAt
+    if (isDefaultStatus(primary) && holdsGroup(STATUS_GROUP, other)) return setGroup(row, STATUS_GROUP.fields, other)
+    if (isDefaultStatus(other) && holdsGroup(STATUS_GROUP, primary)) return setGroup(row, STATUS_GROUP.fields, primary)
     if (mine !== undefined && theirs !== undefined) {
         const winner = theirs > mine || (theirs === mine && primary.readingStatus === undefined) ? other : primary
         return setGroup(row, STATUS_GROUP.fields, winner)

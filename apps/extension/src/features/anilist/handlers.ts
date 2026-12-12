@@ -31,6 +31,7 @@ import {
     setAnilistId,
     setReadingStatus
 } from "../../core/repositories/titles"
+import { isDefaultStatus } from "../../core/repositories/title-fields"
 
 let anilistSyncRunning = false
 let anilistSyncAborted = false
@@ -330,7 +331,8 @@ export async function runAniListSync(): Promise<AniListSyncResult> {
                     // does not. Do NOT fall back to `updatedAt` for the tiebreak - unrelated
                     // writes (the genre/status backfill) churn it, which would let a legacy
                     // title wrongly win last-writer over a genuinely newer remote change.
-                    const explicit = kind === "paused" || kind === "dropped" || kind === "planning"
+                    const explicit =
+                        kind === "paused" || kind === "dropped" || (kind === "planning" && !isDefaultStatus(manga))
                     const decision = resolveStatusSync({
                         local: {
                             kind,

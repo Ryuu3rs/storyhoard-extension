@@ -511,9 +511,13 @@ const QUICK_ADD_READ_CHAPTER = "quick-add:read"
 type LibrarySwitchRequest = Extract<RuntimeRequest, { type: "library:switch" }>
 
 // Moves a title to another source: fetches the new mirror's chapters and swaps them in, keeping the read
-// position where the numbering allows. Other features change a title's source through this.
+// position where the numbering allows. Other features change a title's source through this. A switch nobody
+// chose gives `onlyIf`, asked of the title as it is when the switch is written: a title it refuses stays where it
+// is and this throws. So does one whose new series another title is already on: that would put one series in the
+// library twice, and only the user can say the two are one title.
 export async function switchSource(
-    request: LibrarySwitchRequest
+    request: LibrarySwitchRequest,
+    { onlyIf }: { onlyIf?: (manga: LibraryManga) => boolean } = {}
 ): Promise<{ sourceId: string; latest: number | null }> {
     const existing = await db.manga.get(request.mangaId)
     if (!existing) throw new SourceError("not-found", "That title is not in your library")
@@ -599,9 +603,10 @@ export async function switchSource(
     // switchMangaSource drops them (any row whose sourceId isn't the new one)
     // before writing the new mirror's, so chapter:siblings never interleaves
     // dead and live URLs in prev/next.
-    await switchMangaSource({
+    const switched = await switchMangaSource({
         mangaId: request.mangaId,
         sourceId: request.sourceId,
+        ...(onlyIf ? { onlyIf } : {}),
         chapters,
         mangaPatch: {
             sourceId: request.sourceId,
@@ -637,6 +642,9 @@ export async function switchSource(
             updatedAt: Date.now()
         }
     })
+    if (onlyIf && !switched) {
+        throw new SourceError("invalid-input", "That title changed meanwhile, or its new source already has a title")
+    }
     return { sourceId: request.sourceId, latest: latest?.sortKey ?? null }
 }
 

@@ -46,6 +46,29 @@ describe("createOpenGate", () => {
         expect(gate(one, true)).toBe(true)
     })
 
+    it("lets a title whose open failed be tried again, within the throttle", () => {
+        const { gate, advance } = gateAt()
+        expect(gate(one, true)).toBe(true)
+        gate.failed(one)
+        advance(1000)
+        expect(gate(one, true)).toBe(false)
+        advance(2100)
+        expect(gate(one, false)).toBe(false)
+        expect(gate(one, true)).toBe(true)
+        advance(5000)
+        expect(gate(one, true)).toBe(false)
+    })
+
+    it("a late failure of one title does not let another be repeated", () => {
+        const { gate, advance } = gateAt()
+        gate(one, true)
+        advance(4000)
+        gate(two, true)
+        gate.failed(one)
+        advance(4000)
+        expect(gate(two, true)).toBe(false)
+    })
+
     it("does not count a dropped open toward the throttle", () => {
         const { gate } = gateAt()
         expect(gate(one, false)).toBe(false)
