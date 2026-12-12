@@ -1,3 +1,5 @@
+import { titleKey } from "../../core/work-identity"
+
 // Labels and small keyboard helpers for the Library toolbar: status tabs, the More menu,
 // active-filter tokens and menu arrow-key movement.
 
@@ -33,6 +35,21 @@ const STATUS_LABELS: Record<LibraryStatus, string> = {
 }
 export function statusLabel(s: LibraryStatus): string {
     return STATUS_LABELS[s]
+}
+
+// The Library search box: the typed text as it stands, or with punctuation ignored on both sides, so "re zero"
+// finds "Re:Zero".
+export function titleSearch(query: string): (title: { title: string; normalizedTitle: string }) => boolean {
+    const text = query.trim().toLowerCase()
+    const key = titleKey(text)
+    return m => m.normalizedTitle.includes(text) || (key !== "" && titleKey(m.title).includes(key))
+}
+
+// The button under the tabs when the search also matches titles the open tab or the filters hide.
+export function hiddenMatchesLabel(hidden: number, shown: number, status: LibraryStatus, filtered: boolean): string {
+    const count = shown > 0 ? `${hidden} more` : hidden === 1 ? "1 match" : `${hidden} matches`
+    if (status === "all") return `${count} without filters`
+    return filtered ? `${count} in All, without filters` : `${count} in All`
 }
 
 export const LIBRARY_SORTS = [

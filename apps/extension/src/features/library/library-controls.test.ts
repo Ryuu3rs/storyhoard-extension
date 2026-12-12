@@ -4,9 +4,11 @@ import {
     MORE_STATUSES,
     TAB_STATUSES,
     filterTokens,
+    hiddenMatchesLabel,
     nextTabIndex,
     sortLabel,
-    statusLabel
+    statusLabel,
+    titleSearch
 } from "./library-controls"
 
 describe("library status tabs", () => {
@@ -70,5 +72,39 @@ describe("nextTabIndex", () => {
     it("ignores other keys and empty rows", () => {
         expect(nextTabIndex(1, 4, "ArrowDown")).toBeNull()
         expect(nextTabIndex(0, 0, "ArrowRight")).toBeNull()
+    })
+})
+
+describe("library search", () => {
+    const finds = (query: string, title: string) =>
+        titleSearch(query)({ title, normalizedTitle: title.toLowerCase().trim() })
+
+    it("ignores punctuation on either side", () => {
+        expect(finds("re zero", "Re:Zero")).toBe(true)
+        expect(finds("Re:Zero", "Re Zero")).toBe(true)
+        expect(finds("level-up", "Only I Level Up!")).toBe(true)
+        expect(finds("  RE   zero ", "Re:Zero")).toBe(true)
+    })
+
+    it("still finds by the text exactly as typed, also part of a word or punctuation alone", () => {
+        expect(finds("re:z", "Re:Zero")).toBe(true)
+        expect(finds("the n", "The Ninth Ledger")).toBe(true)
+        expect(finds("?", "Who?")).toBe(true)
+        expect(finds("", "Anything")).toBe(true)
+        expect(finds("바다", "푸른 바다")).toBe(true)
+    })
+
+    it("does not match other titles", () => {
+        expect(finds("re zero", "Zero Re")).toBe(false)
+        expect(finds("the n", "Lanternfall")).toBe(false)
+        expect(finds("?", "Who")).toBe(false)
+        expect(finds(":", "Re Zero")).toBe(false)
+    })
+
+    it("names where the hidden matches are", () => {
+        expect(hiddenMatchesLabel(3, 2, "updates", false)).toBe("3 more in All")
+        expect(hiddenMatchesLabel(3, 2, "updates", true)).toBe("3 more in All, without filters")
+        expect(hiddenMatchesLabel(1, 0, "reading", false)).toBe("1 match in All")
+        expect(hiddenMatchesLabel(2, 0, "all", true)).toBe("2 matches without filters")
     })
 })
