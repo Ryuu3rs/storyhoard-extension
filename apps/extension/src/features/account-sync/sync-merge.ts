@@ -89,13 +89,6 @@ export function buildPatch(current: SyncItem, shadow: SyncValues, now: number): 
     return patch as unknown as SyncItem
 }
 
-// What the account holds once it takes this row, added to what it was last known to hold: a push whose answer never
-// arrives may still have been taken, and a value cleared here after it is then a real clear.
-export function withSentValues(lastSeen: SyncValues | undefined, sent: SyncItem): SyncValues {
-    const values = Object.entries(sent).filter(([field, value]) => !unset(field as MergedField, value))
-    return { ...lastSeen, ...Object.fromEntries(values) }
-}
-
 export const isNewerStamp = (mine: number | null | undefined, theirs: number | null | undefined): boolean =>
     typeof mine === "number" && mine > (theirs ?? 0)
 
@@ -175,42 +168,44 @@ export type PullMerge = {
     kept: MergedField[]
 }
 
-// What is known about a title that has no shadow.
-export type FirstMeeting = {
-    // What the account was last known to hold, from a shadow that no longer tells edits apart.
-    lastSeen?: SyncValues | undefined
-    // The title was added here after the last sync, and the account has neither shown it nor been sent it.
-    addedHere?: boolean
-}
+// What this device knows the account to hold for a title: the values it last showed, and those of a push it has not
+// answered, which it may or may not have taken. `outdated` until the account shows the title again, and why:
+// "relinked" when the link is new, so the title may be gone from the account; "rewritten" when the library here was
+// replaced since (a restore or import), or the title has only been sent, so the values no longer say what was
+// changed here, only what the account held.
+export type KnownAccount = SyncValues & { sent?: SyncValues; outdated?: "relinked" | "rewritten" }
 
-// Whether a field of a title without a shadow counts as a local edit. Between two values the newer row wins. An
-// empty field is a clear only where a value is known to have been: a device that just added the title, or the one
-// that added it elsewhere, never set the field, so its emptiness must not erase what the other one holds.
-function firstMeetingEdit(
+// Whether a difference in a field is this device's edit rather than the account's. The side that still holds what
+// the account is known to hold did not change, so the other one's value stands: an account showing what was last
+// sent to it has no edit of its own, and a value here that the account once showed is no edit here. Known to hold
+// nothing, or not known at all, counts as empty, so an empty field never erases a value unless the account is known
+// to have held one. Where the known values cannot tell the two sides apart, the newer row wins.
+function isLocalEdit(
     field: MergedField,
     local: SyncValues,
+    known: KnownAccount | undefined,
     remote: SyncValues,
-    remoteIsNewer: boolean,
-    { lastSeen, addedHere = false }: FirstMeeting
+    remoteIsNewer: boolean
 ): boolean {
+    if (known?.sent && field in known.sent && same(remote[field], known.sent[field])) return true
+    if (known && known.outdated !== "rewritten") return !same(local[field], known[field])
     // Manual tracking says a title has no site to check. On a title that has one, no flag is the answer, so between
     // two sources an empty flag stays a value like any other.
     const decidedBySource = field === "manualTracking" && !!remote.sourceId && !same(local.sourceId, remote.sourceId)
     if (!decidedBySource) {
-        if (unset(field, local[field])) return !remoteIsNewer && !unset(field, lastSeen?.[field])
-        if (addedHere && unset(field, remote[field])) return true
+        const empty = unset(field, known?.[field])
+        if (empty ? unset(field, local[field]) : same(local[field], known?.[field])) return false
+        if (empty && unset(field, remote[field])) return true
     }
     return !remoteIsNewer
 }
 
-// Merges a pulled row into the local one. With no shadow (first sync on this version, or a row this
-// device has never seen from the server) there is no telling edits apart, so `met` decides each field.
+// Merges a pulled row into the local one.
 export function mergePulled(
     local: SyncValues,
-    shadow: SyncValues | undefined,
+    known: KnownAccount | undefined,
     remote: SyncValues,
-    localUpdatedAt: number,
-    met: FirstMeeting = {}
+    localUpdatedAt: number
 ): PullMerge {
     const changes: Record<string, unknown> = {}
     const kept: MergedField[] = []
@@ -218,17 +213,14 @@ export function mergePulled(
 
     for (const field of MERGED_FIELDS) {
         if (!(field in remote) || same(local[field], remote[field])) continue
-        const isLocalEdit = shadow
-            ? !same(local[field], shadow[field])
-            : firstMeetingEdit(field, local, remote, remoteIsNewer, met)
-        if (isLocalEdit) kept.push(field)
+        if (isLocalEdit(field, local, known, remote, remoteIsNewer)) kept.push(field)
         else changes[field] = remote[field] ?? null
     }
 
     applyProgressRule(local, remote, changes, kept)
     applyChapterLinkRule(local, remote, changes, kept)
     applyLatestRule(local, remote, changes, kept)
-    applyStatusRule(local, shadow, remote, changes, kept)
+    applyStatusRule(local, known, remote, changes, kept)
     return { changes: changes as SyncValues, kept }
 }
 

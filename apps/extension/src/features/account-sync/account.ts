@@ -17,8 +17,7 @@ export type AccountProfile = {
     name?: string
     image?: string
     itemCount?: number
-    // When the last finished sync read the library to push it. A title without a shadow that is newer was added
-    // since. 0 after a link: what was here before it may or may not have been on the account.
+    // Local clock of the newest item pushed; the next push sends items updated after it.
     lastPushAt: number
     // Opaque keyset cursor from the last successful V2 pull; the next pull resumes strictly after
     // it. undefined = pull from the beginning (also the one-time full re-pull when upgrading from

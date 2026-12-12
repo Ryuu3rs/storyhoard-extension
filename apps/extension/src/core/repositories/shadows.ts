@@ -1,16 +1,19 @@
 import { type LibraryManga, trackTitles, db } from "../db/database"
-import type { SyncValues } from "../../features/account-sync/sync-merge"
+import type { KnownAccount } from "../../features/account-sync/sync-merge"
 import { keepIdsWithTheirNumbers } from "./titles"
 import type { SourceLinkRecord } from "@amr/contracts"
 
 // What the account last showed for one row. Sync treats a field that differs from it as a local edit.
 // `accountSourceId` is the source the account's copy names, kept apart from the address fields, which hold this
 // device's own address when the two differ. A chapter count belongs to its source, so it travels only between
-// devices on the same one. An `outdated` shadow no longer tells local edits apart (the library was restored, or the
-// row was sent and the answer is not in): it only says which fields the account is known to have held.
-export type SyncShadow = SyncValues & { clientId: string; accountSourceId?: string; outdated?: true }
+// devices on the same one. `sent` and `outdated` say how far it can be trusted (see KnownAccount).
+export type SyncShadow = KnownAccount & { clientId: string; accountSourceId?: string }
 
-export const liveShadow = (held: SyncShadow | undefined): SyncShadow | undefined => (held?.outdated ? undefined : held)
+export function liveShadow(held: SyncShadow | undefined): SyncShadow | undefined {
+    if (!held || held.outdated) return undefined
+    const { sent: _sent, ...shadow } = held
+    return shadow
+}
 
 export async function saveSyncShadow(shadow: SyncShadow): Promise<void> {
     await db.syncShadow.put(shadow)
@@ -28,17 +31,19 @@ export async function clearSyncShadows(): Promise<void> {
     await db.syncShadow.clear()
 }
 
-export async function saveOutdatedShadows(shadows: readonly SyncShadow[]): Promise<void> {
-    await db.syncShadow.bulkPut(shadows.map(shadow => ({ ...shadow, outdated: true as const })))
+export async function saveSyncShadows(shadows: readonly SyncShadow[]): Promise<void> {
+    await db.syncShadow.bulkPut([...shadows])
 }
 
 // The library or the account link changed under the shadows. Those of titles no longer here go.
-export async function outdateSyncShadows(): Promise<void> {
+export async function outdateSyncShadows(since: NonNullable<KnownAccount["outdated"]>): Promise<void> {
     await db.transaction("rw", db.manga, db.syncShadow, async () => {
         const here = new Set(await db.manga.toCollection().primaryKeys())
-        const kept = (await db.syncShadow.toArray()).filter(shadow => here.has(shadow.clientId))
-        await db.syncShadow.clear()
-        await saveOutdatedShadows(kept)
+        await db.syncShadow.filter(shadow => !here.has(shadow.clientId)).delete()
+        await db.syncShadow.toCollection().modify(shadow => {
+            if (since === "rewritten") delete shadow.sent
+            if (shadow.outdated !== "rewritten") shadow.outdated = since
+        })
     })
 }
 

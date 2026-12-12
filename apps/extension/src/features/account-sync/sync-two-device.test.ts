@@ -61,6 +61,7 @@ const titles = await import("../../core/repositories/titles")
 const { runAniListImport, runAniListSync } = await import("../anilist/handlers")
 const { trackExternalChapter } = await import("../../core/repositories/chapters")
 const { setMangaNote } = await import("../../core/repositories/library")
+const { exportDatabase, importDatabase } = await import("../../core/repositories/backups")
 
 const ctx = { sender: {} as never }
 const TOKEN = "weeb_test_token_1234567890"
@@ -1861,13 +1862,17 @@ describe("a title added on a device that has not pulled it yet", () => {
     })
 
     // A clear made here, then something that costs this device its copy of what the account showed before it synced.
+    const unlink = (a: Device) => on(a, () => accountHandlers["account:unlink"]!({ type: "account:unlink" }, ctx))
+    const link = (a: Device) =>
+        on(a, () => accountHandlers["account:link"]!({ type: "account:link", token: TOKEN }, ctx))
+    async function relink(a: Device) {
+        await unlink(a)
+        tick()
+        await link(a)
+    }
     const FORGETS: Record<string, (a: Device) => Promise<unknown>> = {
         "a restore": a => on(a, () => resetSyncBaseline()),
-        "a new link to the same account": async a => {
-            await on(a, () => accountHandlers["account:unlink"]!({ type: "account:unlink" }, ctx))
-            tick()
-            await on(a, () => accountHandlers["account:link"]!({ type: "account:link", token: TOKEN }, ctx))
-        }
+        "a new link to the same account": relink
     }
     it.each(Object.keys(FORGETS))("a clear made before %s still clears everywhere, and B's rating stays", async how => {
         const [a, b] = await startWith(title("t", { notes: "old", nsfw: true }))
@@ -1901,6 +1906,140 @@ describe("a title added on a device that has not pulled it yet", () => {
         await converge(a, b)
         for (const device of [a, b]) expect(only(device).rating, device.name).toBeUndefined()
         await quiet(a, b)
+    })
+
+    async function failedSync(device: Device) {
+        tick()
+        expect((await on(device, () => runAccountSync())).syncProblem).toBe("failed")
+    }
+    // Pushes never reach the account, or the second page of a pull fails, while `act` runs.
+    async function offline(what: "push" | "second page", act: () => Promise<unknown>) {
+        const online = fetchMock.getMockImplementation()!
+        let pages = 0
+        fetchMock.mockImplementation(async (input, init) => {
+            const push = init?.method === "POST"
+            const page = !push && String(input).includes("/api/sync/v2")
+            if (what === "push" ? push : page && ++pages === 2) throw new TypeError("offline")
+            return online(input, init)
+        })
+        try {
+            await act()
+        } finally {
+            fetchMock.mockImplementation(online)
+        }
+    }
+    const everywhere = (field: string, id: string, ...devices: Device[]) => [
+        ...devices.map(device => device.manga.find(m => m.id === id)?.[field as keyof LibraryManga]),
+        account.rows.get(id)?.[field] ?? undefined
+    ]
+
+    it("a rating set on a title whose first push failed survives another device adding the title", async () => {
+        const way = WAYS["the weeb.ltd button"]!
+        const [a, b] = await pair()
+        await on(a, adds(way))
+        await on(a, () => rateHere(way.id, 4))
+        await offline("push", () => failedSync(a))
+        expect(account.rows.size).toBe(0)
+        await on(b, adds(way))
+        await sync(b)
+        await converge(a, b)
+        expect(everywhere("rating", way.id, a, b)).toEqual([4, 4, 4])
+        await quiet(a, b)
+    })
+
+    it("a rating set after a first push whose answer was lost survives B's edit of another field", async () => {
+        const way = WAYS["the weeb.ltd button"]!
+        const [a, b] = await pair()
+        await on(a, adds(way))
+        account.loseNextAnswer = true
+        await failedSync(a)
+        await on(a, () => rateHere(way.id, 4))
+        await sync(b)
+        tick()
+        await on(b, () => setMangaNote(way.id, "from B"))
+        await sync(b)
+        await converge(a, b)
+        expect(everywhere("rating", way.id, a, b)).toEqual([4, 4, 4])
+        expect(everywhere("notes", way.id, a, b)).toEqual(["from B", "from B", "from B"])
+        await quiet(a, b)
+    })
+
+    it.each(["a restore", "signing out and in"])(
+        "a rating set on A before %s survives B's later edit of another field",
+        async how => {
+            const [a, b] = await startWith(title("t"))
+            if (how === "signing out and in") await unlink(a)
+            await on(a, () => rateHere("t", 4))
+            tick()
+            await on(b, () => setMangaNote("t", "from B"))
+            await sync(b)
+            tick()
+            if (how === "a restore") await on(a, () => resetSyncBaseline())
+            else await link(a)
+            await converge(a, b)
+            expect(everywhere("rating", "t", a, b)).toEqual([4, 4, 4])
+            expect(everywhere("notes", "t", a, b)).toEqual(["from B", "from B", "from B"])
+            await quiet(a, b)
+        }
+    )
+
+    it.each([0, 3])(
+        "a rating changed 3 to 4 to %i around a push whose answer was lost ends at the last",
+        async last => {
+            const [a, b] = await startWith(title("t", last ? { rating: 3 } : {}))
+            await on(a, () => rateHere("t", 4))
+            account.loseNextAnswer = true
+            await failedSync(a)
+            expect(account.rows.get("t")).toMatchObject({ rating: 4 })
+            await on(a, () => rateHere("t", last))
+            await converge(a, b)
+            expect(everywhere("rating", "t", a, b)).toEqual(Array(3).fill(last || undefined))
+            await quiet(a, b)
+        }
+    )
+
+    it("a clear made before signing out and in stays when B edited another field after it", async () => {
+        const [a, b] = await startWith(title("t", { notes: "old" }))
+        tick()
+        await on(a, () => setMangaNote("t", undefined))
+        await on(b, () => rateHere("t", 5))
+        await sync(b)
+        await relink(a)
+        await converge(a, b)
+        expect(everywhere("notes", "t", a, b)).toEqual([undefined, undefined, undefined])
+        expect(everywhere("rating", "t", a, b)).toEqual([5, 5, 5])
+        await quiet(a, b)
+    })
+
+    it("a rating B cleared does not come back from A's unchanged copy after a restore and an edit on A", async () => {
+        const [a, b] = await startWith(title("t", { rating: 4 }))
+        await on(b, () => rateHere("t", 0))
+        await sync(b)
+        await on(a, () => resetSyncBaseline())
+        await on(a, () => readHere("t", 3))
+        await converge(a, b)
+        expect(everywhere("rating", "t", a, b)).toEqual([undefined, undefined, undefined])
+        await quiet(a, b)
+    })
+
+    it("nothing the first account showed counts on another account", async () => {
+        const a = newDevice("A")
+        a.manga = [title("t", { notes: "first" })]
+        await sync(a)
+        tick()
+        await on(a, () => setMangaNote("t", undefined))
+        await unlink(a)
+        account = new FakeAccount()
+        account.apply([toSyncItem(title("t", { notes: "second", updatedAt: Date.now() - 60_000 })) as unknown as Item])
+        const online = fetchMock.getMockImplementation()!
+        fetchMock.mockImplementation(async (input, init) =>
+            String(input).includes("/api/sync/status")
+                ? json({ userId: "u2", name: "Two", image: null, itemCount: 0 })
+                : online(input, init)
+        )
+        await link(a)
+        await sync(a)
+        expect(everywhere("notes", "t", a)).toEqual(["second", "second"])
     })
 
     // Invariant 3. A knew the title, removed it and added it again: that starts over, B's values with it.
@@ -2014,18 +2153,193 @@ describe("a title added on a device that has not pulled it yet", () => {
         expect(await bArrivesDuringAPush({ rating: 4 }, false)).toEqual([4, 4, 4])
     })
 
-    // Open: on a device's first link nothing says whether a title already here came from an old backup, whose values
-    // may have been cleared on the account since, so the account's newer row still wins whole.
-    it.fails("a rating set before the first link survives a newer row without one on the account", async () => {
+    // A device's first link. A value set on it wins over an empty one on the account, also one cleared there before;
+    // between two values the newer row wins.
+    describe.each(["A links first", "B links first"])("values set before the first link (%s)", order => {
         const way = WAYS["the weeb.ltd button"]!
-        const [a, b] = [newDevice("A"), newDevice("B")]
-        await on(a, adds(way))
-        await on(a, () => rateHere(way.id, 4))
-        await on(b, adds(way))
-        await sync(b)
-        await converge(a, b)
-        for (const device of [a, b]) expect(only(device).rating, device.name).toBe(4)
+        const linkInTurn = (a: Device, b: Device) => (order === "A links first" ? converge(a, b) : converge(b, a))
+
+        it.each(Object.keys(EDITS))("a %s set on one device survives the other's row without one", async field => {
+            const [a, b] = [newDevice("A"), newDevice("B")]
+            await on(a, adds(way))
+            tick()
+            await on(a, () => EDITS[field]!.set(way.id))
+            await on(b, adds(way))
+            await linkInTurn(a, b)
+            const value = EDITED[field as keyof typeof EDITED]
+            expect(everywhere(field, way.id, a, b)).toEqual([value, value, value])
+            await quiet(a, b)
+        })
+
+        it("the newer row wins between two values", async () => {
+            const [a, b] = [newDevice("A"), newDevice("B")]
+            await on(a, adds(way))
+            await on(a, () => rateHere(way.id, 4))
+            await on(b, adds(way))
+            await on(b, () => rateHere(way.id, 2))
+            await linkInTurn(a, b)
+            expect(everywhere("rating", way.id, a, b)).toEqual([2, 2, 2])
+            await quiet(a, b)
+        })
+
+        it("a whole library keeps what each device set", async () => {
+            account.pageSize = 3
+            const [a, b] = [newDevice("A"), newDevice("B")]
+            const ids = Array.from({ length: 8 }, (_, i) => `t${i}`)
+            for (const device of [a, b]) {
+                tick()
+                device.manga = ids.map(id => title(id))
+            }
+            for (const [i, id] of ids.entries()) {
+                await on(i % 2 ? a : b, () => rateHere(id, (i % 5) + 1))
+                tick()
+                await on(i % 2 ? b : a, () => setMangaNote(id, `note ${i}`))
+            }
+            await linkInTurn(a, b)
+            for (const [i, id] of ids.entries()) {
+                expect(everywhere("rating", id, a, b), id).toEqual(Array(3).fill((i % 5) + 1))
+                expect(everywhere("notes", id, a, b), id).toEqual(Array(3).fill(`note ${i}`))
+            }
+            await quiet(a, b)
+        })
     })
+
+    it("a value set before the first link wins over one the account had already cleared", async () => {
+        const [a, b] = [newDevice("A"), newDevice("B")]
+        b.manga = [title("t", { rating: 3 }), title("u")]
+        await sync(b)
+        await on(a, async () => db.manga.put(title("t")))
+        await on(a, () => rateHere("t", 4))
+        await on(b, () => rateHere("t", 0))
+        await sync(b)
+        expect(account.rows.get("t")).toMatchObject({ rating: null })
+        await converge(a, b)
+        expect(everywhere("rating", "t", a, b)).toEqual([4, 4, 4])
+        await quiet(a, b)
+    })
+
+    // Open: the same as a first link from where A stands. It never saw the title, the value comes from the file, and
+    // the account only shows an empty field, so the value set on the device wins here too.
+    it.fails("a value cleared on B does not come back from a library file imported on A", async () => {
+        const [a, b] = await pair()
+        b.manga = [title("t")]
+        await on(b, () => rateHere("t", 4))
+        await sync(b)
+        const file = await on(b, () => exportDatabase())
+        await on(b, () => rateHere("t", 0))
+        await sync(b)
+        await on(a, async () => {
+            await importDatabase(structuredClone(file))
+            await resetSyncBaseline()
+        })
+        await converge(a, b)
+        expect(everywhere("rating", "t", a, b)).toEqual([undefined, undefined, undefined])
+    })
+
+    // Every field is edited by one of three devices only, so its last edit is what all of them must end with, however
+    // their syncs fall and fail; then they go quiet.
+    const CONDITIONS = [
+        "nothing else",
+        "edits during a push",
+        "failed pulls",
+        "lost answers",
+        "offline pushes",
+        "new links",
+        "a first link"
+    ] as const
+    const VALUES: Record<string, readonly unknown[]> = {
+        ...Object.fromEntries(Object.entries(EDITED).map(([field, value]) => [field, [value]])),
+        rating: [2, 5],
+        notes: ["one", "two"],
+        categories: [["a"], ["b", "c"]],
+        pageWidthPct: [70, 80],
+        readerTheme: ["dark", "light"],
+        readingStatus: ["paused", "dropped"]
+    }
+    const write = (id: string, field: string, value: unknown): Promise<unknown> => {
+        tick()
+        if (field === "readingStatus") return titles.setReadingStatus(id, value as never)
+        if (value === undefined) return EDITS[field]!.clear(id)
+        if (field === "rating") return titles.setRating(id, value as number)
+        if (field === "notes") return setMangaNote(id, value as string)
+        if (field === "categories") return titles.setCategories(id, value as string[])
+        if (field === "nsfw" || field === "onHold") return EDITS[field]!.set(id)
+        return titles.setReadingPrefs(id, { [field]: value })
+    }
+    it.each([...cases(CONDITIONS), ...cases(CONDITIONS).map(run => ({ ...run, seed: run.seed + 8 }))])(
+        "each field ends at its last edit, with $timing (seed $seed)",
+        async run => {
+            const random = rng(run.seed * 7919 + CONDITIONS.indexOf(run.timing))
+            const pick = <T>(from: readonly T[]) => from[Math.floor(random() * from.length)]!
+            const ids = ["t0", "t1", "t2"]
+            account.pageSize = 1 + Math.floor(random() * 2)
+            const devices = ["A", "B", "C"].map(newDevice)
+            const trySync = (device: Device) => {
+                tick()
+                return on(device, () => runAccountSync())
+            }
+            if (run.timing !== "a first link") for (const device of devices) await trySync(device)
+            // Few fields, so the same one is often edited again before its last edit has arrived.
+            const fields = shuffle(Object.keys(VALUES), random).slice(0, 4)
+            const owner = new Map(fields.map(field => [field, pick(devices)]))
+            const last = new Map(ids.map(id => [id, {} as Record<string, unknown>]))
+            const nextEdit = (device: Device) => {
+                const mine = [...owner].flatMap(([field, by]) => (by === device ? [field] : []))
+                if (mine.length === 0 || device.manga.length === 0) return undefined
+                const id = pick(device.manga).id
+                const field = pick(mine)
+                const value = random() < 0.35 ? undefined : pick(VALUES[field]!)
+                return async () => {
+                    await write(id, field, value)
+                    last.get(id)![field] = value
+                }
+            }
+            const nextAdd = (device: Device) => {
+                const missing = ids.filter(id => !device.manga.some(manga => manga.id === id))
+                if (missing.length === 0) return undefined
+                const id = pick(missing)
+                return async () => {
+                    tick()
+                    await db.manga.put(title(id))
+                }
+            }
+            const disturb = async (device: Device) => {
+                if (run.timing === "failed pulls") return offline("second page", () => trySync(device))
+                if (run.timing === "offline pushes") return offline("push", () => trySync(device))
+                if (run.timing === "new links") return relink(device)
+                if (run.timing === "lost answers") account.loseNextAnswer = true
+                if (run.timing === "edits during a push") account.duringNextPush = nextEdit(device)
+                await trySync(device)
+                account.loseNextAnswer = false
+                account.duringNextPush = undefined
+            }
+            // Short runs too: a later edit would hide what an early loss did.
+            for (let steps = 8 + Math.floor(random() * 24); steps > 0; steps--) {
+                const device = pick(devices)
+                const roll = random()
+                const change =
+                    roll < 0.15 ? nextAdd(device) : roll < 0.55 ? (nextEdit(device) ?? nextAdd(device)) : undefined
+                if (change) await on(device, change)
+                else if (roll < 0.75) await trySync(device)
+                else await disturb(device)
+            }
+            for (let round = 0; round < 3; round++) for (const device of devices) await sync(device)
+            const sent = account.answers.length
+            for (const device of devices) {
+                await sync(device)
+                await settled(device)
+                for (const manga of device.manga) {
+                    const ended = Object.keys(last.get(manga.id)!).map(field => [
+                        field,
+                        manga[field as keyof LibraryManga]
+                    ])
+                    expect(Object.fromEntries(ended), `${device.name} ${manga.id}`).toEqual(last.get(manga.id))
+                }
+                expect(device.manga).toHaveLength(account.rows.size)
+            }
+            expect(account.answers.length, "pushes after the devices settled").toBe(sent)
+        }
+    )
 
     // Each device adds the title and makes three edits the other never makes, with syncs at random points between.
     // Whatever the order, all six survive on the account and on both devices.

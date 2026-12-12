@@ -478,7 +478,9 @@ describe("account sync starts over after the library is rewritten", () => {
     }
 
     async function expectBaselineReset() {
-        expect(await db.syncShadow.toArray()).toEqual([expect.objectContaining({ clientId: manga.id, outdated: true })])
+        expect(await db.syncShadow.toArray()).toEqual([
+            expect.objectContaining({ clientId: manga.id, outdated: "rewritten" })
+        ])
         const profile = await getProtected<{ shadowReady?: boolean; pullCursor?: string }>("account")
         expect(profile?.shadowReady).toBe(false)
         expect(profile?.pullCursor).toBeUndefined()

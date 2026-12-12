@@ -11,8 +11,8 @@ import {
     mergeSyncedManga,
     outdateSyncShadows,
     patchSyncedManga,
-    saveOutdatedShadows,
     saveSyncShadow,
+    saveSyncShadows,
     type SyncShadow
 } from "../../core/repositories/shadows"
 import { isDefaultStatus } from "../../core/repositories/title-fields"
@@ -57,7 +57,7 @@ import { diag } from "../../core/log"
 import { fromExtensionPage, type HandlerMap } from "../../background/handler-types"
 import { communityAllowed, getCommunityProfile } from "../community"
 import { syncDataAllowed } from "./sync-data-permission"
-import { buildPatch, MERGED_FIELDS, mergePulled, same, withSentValues, type SyncValues } from "./sync-merge"
+import { buildPatch, MERGED_FIELDS, mergePulled, same, type SyncValues } from "./sync-merge"
 import { WORK_SOURCE_ID, isWorkId, workIdOfRowId, workRowUrl } from "../../core/work-identity"
 
 const PUSH_BATCH = 400
@@ -339,12 +339,7 @@ export async function applyRemoteItem(raw: SyncItem): Promise<boolean> {
     if (item.deleted) {
         const local = await db.manga.get(item.clientId)
         await forgetSyncShadow(item.clientId)
-        if (!local) return false
-        if (local.updatedAt > item.clientUpdatedAt) {
-            // The account did know this title, so it is not one added here since the last sync.
-            await saveOutdatedShadows([{ clientId: item.clientId }])
-            return false
-        }
+        if (!local || local.updatedAt > item.clientUpdatedAt) return false
         await backupBeforePulledDelete()
         return removeSyncedMangaUnlessNewer(item.clientId, item.clientUpdatedAt)
     }
@@ -385,15 +380,11 @@ export async function applyRemoteItem(raw: SyncItem): Promise<boolean> {
     if (parkedRemoval !== undefined && placedHereAt(present) > parkedRemoval) return false
     const held = await db.syncShadow.get(item.clientId)
     const shadow = liveShadow(held)
-    const lastPushAt = held ? 0 : (await getAccountProfile()).lastPushAt
     // Saved as the new shadow once merged; its address fields are set below.
     const saved = { ...values } as SyncShadow
     return mergeSyncedManga(item.clientId, saved, local => {
         const mine = toSyncItem(local)
-        const { changes } = mergePulled(mine, shadow, values, local.updatedAt, {
-            lastSeen: held,
-            addedHere: lastPushAt > 0 && local.updatedAt >= lastPushAt
-        })
+        const { changes } = mergePulled(mine, held, values, local.updatedAt)
         // A title keeps the address this device reads it from: moving it needs its chapters, source link and
         // reader, which a pulled row does not carry. A move or undo made here still reaches the account, so the
         // shadow keeps the account's address while a local one is pending and this device's otherwise, which
@@ -504,7 +495,7 @@ function withoutFlags(row: SyncItem): SyncValues {
 // account lock, so a running sync cannot write its older profile back over the request.
 export function resetSyncBaseline(): Promise<void> {
     return withAccountLock(async () => {
-        await outdateSyncShadows()
+        await outdateSyncShadows("rewritten")
         const profile = await getAccountProfile()
         if (profile.shadowReady) await updateAccountProfile({ shadowReady: false, pullCursor: undefined })
     })
@@ -550,8 +541,7 @@ export async function linkAccountWithToken(token: string): Promise<AccountProfil
     // A sync for the old link may still be waiting on the network. Once this starts a new generation, nothing
     // that sync still receives can write here.
     await changeAccount(async () => {
-        if (await forgetPendingForOtherAccount(status.userId)) await outdateSyncShadows()
-        else await clearSyncShadows()
+        if (!(await forgetPendingForOtherAccount(status.userId))) await clearSyncShadows()
         await updateAccountProfile({
             token,
             ...statusPatch(status),
@@ -621,11 +611,11 @@ async function syncOnce(run: AccountRun, token: string): Promise<AccountProfile>
         if (!(await syncDataAllowed())) return await commit(() => updateAccountProfile({ syncProblem: "permission" }))
         if (await healFutureUpdatedAt(Date.now())) diag.warn("account-sync", "reset future timestamps on local rows")
 
-        // A device on the old rules, or one whose library was restored, has no usable copy of what the
-        // server showed it, so it pulls everything once.
+        // A device on the old rules, on a new link, or whose library was restored cannot be sure the account still
+        // holds what it showed, so it pulls everything once.
         if (!profile.shadowReady) {
             profile = await commit(async () => {
-                await outdateSyncShadows()
+                await outdateSyncShadows("relinked")
                 await forgetLegacyRefusedRows()
                 return updateAccountProfile({ pullCursor: undefined, shadowReady: true })
             })
@@ -686,8 +676,6 @@ async function syncOnce(run: AccountRun, token: string): Promise<AccountProfile>
 
         // What each row held when its push was built, so an answer does not undo an edit made since.
         const builtFrom = new Map<string, SyncItem>()
-        // Rows this run sends for the first time.
-        const sentFirst = new Set<string>()
         const pushRows = async (rows: SyncItem[]) => {
             const sent = new Map(rows.map(row => [row.clientId, row]))
             const sentFrom = (row: SyncItem): SyncItem => ({ ...builtFrom.get(row.clientId), ...row })
@@ -729,8 +717,6 @@ async function syncOnce(run: AccountRun, token: string): Promise<AccountProfile>
                         const fields = MERGED_FIELDS.filter(field => field in row)
                         await applyServerFields(r.server, fields, sentFrom(row))
                     } else {
-                        // Refused, so the account has still not been given this title's values by this device.
-                        if (sentFirst.has(r.clientId)) await forgetSyncShadow(r.clientId)
                         await applyRemoteItem(r.server)
                     }
                 }
@@ -738,7 +724,6 @@ async function syncOnce(run: AccountRun, token: string): Promise<AccountProfile>
             return reAdds
         }
 
-        const libraryReadAt = Date.now()
         const library = await db.manga.toArray()
         const localIds = new Set(library.map(m => m.id))
         const shadows = new Map((await db.syncShadow.toArray()).map(shadow => [shadow.clientId, shadow]))
@@ -767,8 +752,10 @@ async function syncOnce(run: AccountRun, token: string): Promise<AccountProfile>
 
         const now = Date.now()
         const rows: SyncItem[] = []
-        // A push whose answer never arrives may still have been taken, so what it holds is noted before it goes.
-        const maybeTaken: SyncShadow[] = []
+        // A push whose answer never arrives may still have been taken, so what it holds is noted before it goes. One
+        // from an earlier run was not taken if the pull above did not show it. A title goes out whole when the
+        // account is not known to hold it.
+        const unanswered: SyncShadow[] = []
         for (const manga of library) {
             const current = toSyncItem(manga)
             builtFrom.set(manga.id, current)
@@ -793,10 +780,12 @@ async function syncOnce(run: AccountRun, token: string): Promise<AccountProfile>
                 row = MERGED_FIELDS.some(field => field in rest) ? rest : null
             }
             if (row) rows.push(row)
-            if (!shadow) maybeTaken.push({ ...withSentValues(held, current), clientId: manga.id })
-            if (!held) sentFirst.add(manga.id)
+            if (row || held?.sent) {
+                const known = shadow ?? { clientId: manga.id, outdated: "rewritten" as const }
+                unanswered.push({ ...known, ...(row ? { sent: withoutFlags(row) } : {}) })
+            }
         }
-        if (maybeTaken.length > 0) await commit(() => saveOutdatedShadows(maybeTaken))
+        if (unanswered.length > 0) await commit(() => saveSyncShadows(unanswered))
         const reAdds = await pushRows(rows)
         if (reAdds.length > 0) await pushRows(reAdds)
 
@@ -854,7 +843,7 @@ async function syncOnce(run: AccountRun, token: string): Promise<AccountProfile>
         const linked = shouldLink ? await apiLinkCommunity(token, community.userId, signal).catch(() => null) : null
         profile = await commit(() =>
             updateAccountProfile({
-                lastPushAt: libraryReadAt,
+                lastPushAt: Date.now(),
                 ...(cursor ? { pullCursor: cursor } : {}),
                 lastSyncAt: Math.min(serverTime || Date.now(), Date.now()),
                 syncProblem: undefined,
