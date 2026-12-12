@@ -4,9 +4,35 @@ import { type AnalyticsEvent, db } from "../db/database"
 // well as by age.
 export const ANALYTICS_MAX = 20_000
 export const ANALYTICS_MAX_AGE_MS = 90 * 86_400_000
+// A table over the cap is cut this far below it, so a full one is not counted again on every event.
+const ANALYTICS_TRIM_SLACK = 500
+
+// How many events this worker may add before the table could pass its cap; undefined until the rows have been
+// counted, which a new worker does on its first event.
+let roomLeft: number | undefined
 
 export async function recordAnalyticsEvent(event: Omit<AnalyticsEvent, "id">): Promise<void> {
     await db.analyticsEvents.add(event)
+    if (roomLeft !== undefined && roomLeft > 0) roomLeft -= 1
+    else await trimAnalyticsEvents()
+}
+
+// Drops the oldest events once the table holds more than ANALYTICS_MAX.
+async function trimAnalyticsEvents(): Promise<void> {
+    roomLeft = undefined
+    const rows = await db.transaction("rw", db.analyticsEvents, async () => {
+        const count = await db.analyticsEvents.count()
+        if (count <= ANALYTICS_MAX) return count
+        const keep = ANALYTICS_MAX - ANALYTICS_TRIM_SLACK
+        const [oldestKept] = await db.analyticsEvents
+            .orderBy("id")
+            .offset(count - keep)
+            .limit(1)
+            .primaryKeys()
+        await db.analyticsEvents.where("id").below(oldestKept!).delete()
+        return keep
+    })
+    roomLeft = ANALYTICS_MAX - rows
 }
 
 // Runs on the 6 h analytics alarm rather than on every event.
@@ -15,14 +41,7 @@ export async function pruneAnalyticsEvents(now = Date.now()): Promise<void> {
         .where("ts")
         .below(now - ANALYTICS_MAX_AGE_MS)
         .delete()
-    const count = await db.analyticsEvents.count()
-    if (count > ANALYTICS_MAX) {
-        const excess = await db.analyticsEvents
-            .orderBy("id")
-            .limit(count - ANALYTICS_MAX)
-            .primaryKeys()
-        if (excess.length > 0) await db.analyticsEvents.bulkDelete(excess)
-    }
+    await trimAnalyticsEvents()
 }
 
 // H34 onboarding funnel: emit `first_title_added` exactly once, the first time the user adds a
