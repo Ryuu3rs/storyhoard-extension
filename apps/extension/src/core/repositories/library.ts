@@ -9,7 +9,7 @@ import {
 } from "../db/database"
 import type { SourceLinkRecord, ChapterRecord } from "@amr/contracts"
 import { mergeRelinkedTitle, mergeTitleRows, foldFurtherRead, applyLatest } from "./titles"
-import { keepSourceFromAccount, liveShadow } from "./shadows"
+import { liveShadow } from "./shadows"
 import { holdPromotion } from "../promotion-lock"
 import { laterCopyValues, type SyncValues } from "../../features/account-sync/sync-merge"
 import { remapExternalChapterProgress, findCanonicalChapter, fixupDanglingChapterIds, foldVisitRows } from "./chapters"
@@ -1005,7 +1005,7 @@ export async function switchMangaSource(input: {
     await trackTitles(
         [input.mangaId],
         () =>
-            db.transaction("rw", db.manga, db.sourceLinks, db.chapters, db.syncShadow, async () => {
+            db.transaction("rw", db.manga, db.sourceLinks, db.chapters, async () => {
                 // library:switch fetches the new mirror's list over the network before this write, so
                 // re-check: a concurrent library:remove would otherwise leave orphan chapters AND an
                 // orphan source link (the latter silently drops the title from update checks).
@@ -1028,8 +1028,6 @@ export async function switchMangaSource(input: {
                     chapterNumberingUnreliable: input.numberingUnreliable ? true : undefined
                 } as Partial<LibraryManga>)
                 await db.sourceLinks.put(input.sourceLink)
-                const moved = input.onlyFrom !== undefined ? await db.manga.get(input.mangaId) : undefined
-                if (moved) await keepSourceFromAccount(current.sourceId, moved)
                 written = true
             }),
         ["chapters", "sourceLinks"]

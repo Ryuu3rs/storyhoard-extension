@@ -32,28 +32,6 @@ export async function saveOutdatedShadows(shadows: readonly SyncShadow[]): Promi
     await db.syncShadow.bulkPut(shadows.map(shadow => ({ ...shadow, outdated: true as const })))
 }
 
-// A shadow with the source the title is on here, and what goes with that source, so the next sync sees no edit in
-// them: for a source the account's copy should not follow.
-export function withSourceOf(manga: LibraryManga, shadow: SyncShadow): SyncShadow {
-    return {
-        ...shadow,
-        sourceId: manga.sourceId,
-        sourceMangaId: manga.sourceMangaId ?? null,
-        // Sent as the address of a title that holds no series page of its own (toSyncItem).
-        mangaUrl: manga.mangaUrl ?? manga.sourceUrl,
-        manualTracking: manga.manualTracking ?? null,
-        ...(shadow.accountSourceId !== manga.sourceId ? { latestChapterNumber: manga.latestChapterNumber ?? null } : {})
-    }
-}
-
-// A source change nobody chose stays on this device when the account's copy is on a source of its own. Runs inside
-// the caller's write of the row.
-export async function keepSourceFromAccount(movedFrom: string, manga: LibraryManga): Promise<void> {
-    const shadow = liveShadow(await db.syncShadow.get(manga.id))
-    if (!shadow?.accountSourceId || shadow.accountSourceId === movedFrom) return
-    await db.syncShadow.put(withSourceOf(manga, shadow))
-}
-
 // The library or the account link changed under the shadows. Those of titles no longer here go.
 export async function outdateSyncShadows(): Promise<void> {
     await db.transaction("rw", db.manga, db.syncShadow, async () => {
