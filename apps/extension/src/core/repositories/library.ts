@@ -974,23 +974,23 @@ export async function addOrFindTitle(candidate: LibraryManga): Promise<{ mangaId
     return { added: row?.group === "new", ...(row?.mangaId !== undefined ? { mangaId: row.mangaId } : {}) }
 }
 
-// Whether a title other than the link's own is on the series the link points at.
+// Whether a title other than the link's own is on the series the link points at: by the site's id for it, or by
+// its page's address where a row holds no id.
 async function seriesHasTitle({ mangaId, sourceId, sourceMangaId, url }: SourceLinkRecord): Promise<boolean> {
+    const page = (address: string | undefined) => address?.replace(/\/$/, "")
     const onSource = await db.manga.where("sourceId").equals(sourceId).toArray()
     return onSource.some(
         m =>
             m.id !== mangaId &&
             !isStillSample(m) &&
-            ((sourceMangaId !== undefined && m.sourceMangaId === sourceMangaId) ||
-                (m.mangaUrl !== undefined && (m.mangaUrl === url || sameHostSlug(m.mangaUrl, url))))
+            (m.sourceMangaId && sourceMangaId ? m.sourceMangaId === sourceMangaId : page(m.mangaUrl) === page(url))
     )
 }
 
 // library:switch - swap a title's source: drop the old mirror's now-stale chapter
 // rows, write the new mirror's, and update the manga's source/latest fields plus
-// its source link, all in one transaction. Returns whether it was written: not when the title is gone, or,
-// given `onlyFrom`, when it has moved off that source since the caller looked or another title is already on the
-// series it would move to.
+// its source link, all in one transaction. Returns whether it was written: not when the title is gone, or, given
+// `onlyIf`, when that refuses the title as it is now or another title is already on the series it would move to.
 export async function switchMangaSource(input: {
     mangaId: string
     sourceId: string
@@ -998,7 +998,7 @@ export async function switchMangaSource(input: {
     mangaPatch: Partial<LibraryManga>
     numberingUnreliable: boolean
     sourceLink: SourceLinkRecord
-    onlyFrom?: string
+    onlyIf?: (manga: LibraryManga) => boolean
 }): Promise<boolean> {
     let written = false
     await trackTitles(
@@ -1010,9 +1010,7 @@ export async function switchMangaSource(input: {
                 // orphan source link (the latter silently drops the title from update checks).
                 const current = await db.manga.get(input.mangaId)
                 if (current === undefined) return
-                if (input.onlyFrom !== undefined) {
-                    if (current.sourceId !== input.onlyFrom || (await seriesHasTitle(input.sourceLink))) return
-                }
+                if (input.onlyIf && (!input.onlyIf(current) || (await seriesHasTitle(input.sourceLink)))) return
                 await db.chapters
                     .where("mangaId")
                     .equals(input.mangaId)
