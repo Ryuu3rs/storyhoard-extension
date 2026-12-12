@@ -3386,20 +3386,47 @@ describe("scheduled update check", () => {
         expect(lastCheckedMap()?.["fresh"]).toBe(now - 60_000)
     })
 
-    it("leaves the pacing to the host queue instead of adding a fixed pause after each title", async () => {
+    it("adds no fixed pause between titles of different sources in a scheduled run", async () => {
         const { checkScheduledUpdates, checkUpdates } = await import("./handlers")
+        const unregister = registerFakeSites("other-source")
+        try {
+            setInterval(5)
+            await seed("one", "a.test")
+            await seed("two", "b.test", {}, "other-source")
+
+            fakeClock.waits = []
+            await run(checkScheduledUpdates)
+            expect(listMangaChaptersMock).toHaveBeenCalledTimes(2)
+            expect(fakeClock.waits).toEqual([])
+
+            fakeClock.waits = []
+            await run(checkUpdates)
+            expect(fakeClock.waits.filter(ms => ms === 400)).toHaveLength(2)
+        } finally {
+            unregister()
+        }
+    })
+
+    it("leaves a pause between two titles of one source saved under different hosts", async () => {
+        const { checkScheduledUpdates } = await import("./handlers")
         setInterval(5)
         await seed("one", "a.test")
-        await seed("two", "b.test")
+        await seed("two", "www.a.test")
+        await seed("three", "m.a.test")
+        const asked: { from: number; to: number }[] = []
+        listMangaChaptersMock.mockImplementation(async () => {
+            const from = fakeClock.now
+            fakeClock.now += 1_000
+            asked.push({ from, to: fakeClock.now })
+            return []
+        })
 
-        fakeClock.waits = []
         await run(checkScheduledUpdates)
-        expect(listMangaChaptersMock).toHaveBeenCalledTimes(2)
-        expect(fakeClock.waits).not.toContain(400)
 
-        fakeClock.waits = []
-        await run(checkUpdates)
-        expect(fakeClock.waits.filter(ms => ms === 400)).toHaveLength(2)
+        expect(asked).toHaveLength(3)
+        for (let i = 1; i < asked.length; i++) {
+            expect(asked[i]!.from - asked[i - 1]!.to).toBeGreaterThanOrEqual(400)
+        }
     })
 
     it("has a refused host's backoff stored before the next title is asked", async () => {

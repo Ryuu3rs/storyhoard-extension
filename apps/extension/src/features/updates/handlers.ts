@@ -255,6 +255,7 @@ const HOST_BACKOFF_KEY = "updateHostBackoff"
 // a worker killed mid-run loses little. The run also saves them when it ends, aborts or throws.
 const SCHEDULE_FLUSH_EVERY = 20
 const SCHEDULE_FLUSH_EVERY_MS = 60_000
+const TITLE_PAUSE_MS = 400
 
 async function readSchedule(): Promise<{ lastChecked: LastChecked; backoff: HostBackoff }> {
     const stored = await browser.storage.local.get([LAST_CHECKED_KEY, HOST_BACKOFF_KEY])
@@ -628,6 +629,8 @@ async function runUpdateCheck(sourceIds: string[] | undefined, scheduled: boolea
               )
             : undefined
         const manualOrder = [...manga]
+        // The queue spaces requests per host, and one source's titles can be saved under several hosts.
+        const sourceAskedAt = new Map<string, number>()
         let sinceFlush = 0
         let scheduleFlushedAt = Date.now()
         for (;;) {
@@ -702,6 +705,11 @@ async function runUpdateCheck(sourceIds: string[] | undefined, scheduled: boolea
                 bumpCause(item.sourceId, updateCheckCause(botBlockedSources.get(link.sourceId)))
                 done += 1
                 continue
+            }
+            const sinceSourceMs = Date.now() - (sourceAskedAt.get(link.sourceId) ?? -Infinity)
+            if (queue && sinceSourceMs < TITLE_PAUSE_MS) {
+                await delay(TITLE_PAUSE_MS - Math.max(0, sinceSourceMs))
+                if (updateCheckAborted) break
             }
             {
                 await writeProgress(item.title)
@@ -879,10 +887,11 @@ async function runUpdateCheck(sourceIds: string[] | undefined, scheduled: boolea
                         diag.warn("update-check", `failed for ${item.sourceId}`, { mangaId: item.id, message })
                     }
                 } finally {
-                    // A manual run pauses after every title so one site is not hit
-                    // back to back. A scheduled run is already paced per host by the queue.
+                    // A manual run pauses after every title so one site is not hit back to back. A
+                    // scheduled run is paced per host by the queue and per source before each request.
                     if (stampChecked && !updateCheckAborted) lastChecked[item.id] = Date.now()
                     if (host) queue?.markRequested(host, Date.now())
+                    sourceAskedAt.set(link.sourceId, Date.now())
                     sinceFlush += 1
                     const sinceFlushMs = Date.now() - scheduleFlushedAt
                     if (
@@ -895,7 +904,7 @@ async function runUpdateCheck(sourceIds: string[] | undefined, scheduled: boolea
                         scheduleFlushedAt = Date.now()
                         await writeSchedule(lastChecked, hostBackoff).catch(() => {})
                     }
-                    if (!queue) await delay(400)
+                    if (!queue) await delay(TITLE_PAUSE_MS)
                 }
             }
             done += 1
