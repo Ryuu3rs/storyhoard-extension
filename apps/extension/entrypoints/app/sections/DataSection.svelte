@@ -132,6 +132,7 @@
     import { sendRuntimeMessage } from "../../../src/runtime"
     import { syncOrigins } from "../../../src/features/sources/permissions"
     import { migrateLegacyImport } from "../../../src/features/imports/legacy-import"
+    import { needsLiveSource } from "../../../src/features/titles/source-issues"
     import { encryptBackup, decryptBackup } from "../../../src/features/data-sync/backup-crypto"
     import { dataSafety, whenText } from "../../../src/features/data-sync/data-safety"
     import { requestSyncData } from "../../../src/features/account-sync/sync-data-permission"
@@ -147,7 +148,6 @@
         refresh,
         backfillCovers,
         scheduleLoad,
-        isReadOnlyDiscoverAdd,
         startSignIn,
         openAccount,
         pullSync,
@@ -162,7 +162,6 @@
         refresh: () => Promise<void>
         backfillCovers: () => Promise<void>
         scheduleLoad: () => void
-        isReadOnlyDiscoverAdd: (m: LibraryManga) => boolean
         startSignIn: () => void
         openAccount: () => void
         pullSync: () => Promise<void>
@@ -968,7 +967,7 @@
     {/if}
 
     <ImportReconcile
-        mangas={library.filter(m => reconcileIds.includes(m.id) && !isReadOnlyDiscoverAdd(m))}
+        mangas={library.filter(m => reconcileIds.includes(m.id) && needsLiveSource(m))}
         onLinked={id => {
             reconcileIds = reconcileIds.filter(rid => rid !== id)
             if (reconcileIds.length === 0 && dataMessage.includes("need a live source")) {

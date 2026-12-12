@@ -12,6 +12,25 @@ export function readOpenLink(search: string): OpenLink | undefined {
     return { id, ...(title ? { title } : {}) }
 }
 
+// Where a link lands when its own row could not be shown: its title under another id, else a search for its name,
+// else a message. With the library not loaded, no row says nothing about the title.
+export type OpenLinkLanding<T> = { row: T } | { search: string } | { message: string }
+
+export function landOpenLink<T extends Pick<LibraryManga, "id" | "anilistId">>(
+    link: OpenLink,
+    rows: readonly T[],
+    libraryLoaded: boolean
+): OpenLinkLanding<T> {
+    const row = rowForOpenLink(link, rows)
+    if (row) return { row }
+    if (link.title) return { search: link.title }
+    return {
+        message: libraryLoaded
+            ? "That title isn't in your library."
+            : "Your library could not be loaded, so that title was not opened. Try again from the site."
+    }
+}
+
 // The row a link means when its own id is gone: the one that carries the id's AniList number, since a merge or
 // a source change can leave the title under another id.
 export function rowForOpenLink<T extends Pick<LibraryManga, "id" | "anilistId">>(

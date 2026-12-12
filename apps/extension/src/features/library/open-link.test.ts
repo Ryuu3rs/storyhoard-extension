@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest"
-import { readOpenLink, rowForOpenLink } from "./open-link"
+import { landOpenLink, readOpenLink, rowForOpenLink } from "./open-link"
 
 describe("readOpenLink", () => {
     it("reads the row id, and the name only when one is given", () => {
@@ -15,6 +15,23 @@ describe("readOpenLink", () => {
         expect(readOpenLink("")).toBeUndefined()
         expect(readOpenLink("?open=&title=One")).toBeUndefined()
         expect(readOpenLink("?findOn=demo")).toBeUndefined()
+    })
+})
+
+describe("landOpenLink", () => {
+    const rows = [{ id: "demo:manga:a", anilistId: 5 }]
+
+    it("takes the title's row, else a search for its name, whether or not the library loaded", () => {
+        for (const loaded of [true, false]) {
+            expect(landOpenLink({ id: "anilist:manga:5", title: "One" }, rows, loaded)).toEqual({ row: rows[0] })
+            expect(landOpenLink({ id: "gone", title: "One" }, rows, loaded)).toEqual({ search: "One" })
+        }
+    })
+
+    it("says the title is not here only when the library was read", () => {
+        const [here, unread] = [true, false].map(loaded => landOpenLink({ id: "gone" }, [], loaded))
+        expect(here).toEqual({ message: "That title isn't in your library." })
+        expect(unread).toEqual({ message: expect.stringContaining("could not be loaded") })
     })
 })
 

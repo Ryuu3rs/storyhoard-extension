@@ -5,6 +5,7 @@
     import { sendRuntimeMessage } from "../../../src/runtime"
     import { isStillSample as isSeedData } from "../../../src/core/sample-rows"
     import { proxiedCoverUrl } from "../../../src/features/library/cover-crossorigin"
+    import { createGenreLookup } from "../../../src/features/library/genre-lookup"
     import { isOfficialUrl } from "../../../src/features/sources/official-sources"
     import { openExternal } from "../../../src/ui/open-external"
     import { normTitle } from "../../../src/features/titles/reconcile-match"
@@ -115,7 +116,7 @@
     // Suggested tags pulled from the source's genre list (best-effort).
     let genreSuggestions = $state<string[]>([])
     let genresLoading = $state(false)
-    let genresForId = $state<string | null>(null)
+    const lookUpGenres = createGenreLookup(mangaId => sendRuntimeMessage<string[]>({ type: "manga:genres", mangaId }))
 
     let communityStatsForId = $state<string | null>(null)
 
@@ -135,7 +136,7 @@
     // writable $derived: a writable derived resets on ANY detailManga
     // reassignment, including a same-id reassignment from a live-triggered
     // refresh(), which would clobber in-progress typing. Reset only via the
-    // previous-id-guard effect below, mirroring the genresForId pattern.
+    // previous-id-guard effect below, mirroring the communityStatsForId pattern.
     let noteDraft = $state("")
     let noteDraftForId = $state<string | null>(null)
     function applyNote<T extends { id: string; notes?: string }>(item: T, id: string, note: string): T {
@@ -269,30 +270,15 @@
         tagDraft = ""
     }
 
-    async function loadGenres(manga: LibraryManga) {
-        genresForId = manga.id
-        genresLoading = true
-        genreSuggestions = []
-        try {
-            const result = await sendRuntimeMessage<string[]>({ type: "manga:genres", mangaId: manga.id })
-            // Guard against a stale response landing after the user already switched
-            // to a different title - don't overwrite what's now on screen.
-            if (detailManga?.id === manga.id) genreSuggestions = result
-        } catch {
-            if (detailManga?.id === manga.id) genreSuggestions = []
-        } finally {
-            if (detailManga?.id === manga.id) genresLoading = false
-        }
-    }
     $effect(() => {
-        const id = detailManga?.id
-        if (id && genresForId !== id) {
-            genresForId = id
-            if (detailManga) void loadGenres(detailManga)
-        }
+        if (!detailManga) return
+        void lookUpGenres(detailManga, (genres, loading) => {
+            genreSuggestions = genres
+            genresLoading = loading
+        })
     })
 
-    // Same previous-id-guard pattern as the genres effect above: without it, a
+    // A previous-id guard: without it, a
     // live-triggered refresh() reassigning detailManga to a new object reference
     // for the SAME id would re-run this effect (Svelte 5 effects re-run on
     // reference changes even when the id is unchanged), clearing and re-fetching
