@@ -1,5 +1,50 @@
 import { describe, expect, it, vi } from "vitest"
-import { runWebSearch, webSearchAvailable, webSearchText } from "./web-search"
+import { SITE_SEARCH_HOST_LIMIT, runWebSearch, siteSearchText, webSearchAvailable, webSearchText } from "./web-search"
+
+describe("siteSearchText", () => {
+    it("is the title's name limited to the user's own sites", () => {
+        expect(siteSearchText("Frieren", ["a.example", "www.b.example"])).toEqual({
+            text: "Frieren site:a.example OR site:b.example",
+            hosts: ["a.example", "b.example"],
+            total: 2,
+            capped: false
+        })
+    })
+
+    it("names at most 8 sites, the first ones given, and says it cut the rest", () => {
+        const hosts = Array.from({ length: 11 }, (_, i) => `site-${i}.example`)
+        const search = siteSearchText("Frieren", hosts)
+        expect(SITE_SEARCH_HOST_LIMIT).toBe(8)
+        expect(search?.hosts).toEqual(hosts.slice(0, 8))
+        expect(search?.text.match(/site:/g)).toHaveLength(8)
+        expect(search?.total).toBe(11)
+        expect(search?.capped).toBe(true)
+        expect(siteSearchText("Frieren", hosts.slice(0, 8))?.capped).toBe(false)
+    })
+
+    it("drops anything that is not a plain host name, so no other search operator gets in", () => {
+        const search = siteSearchText("Frieren", [
+            "a.example",
+            "A.EXAMPLE",
+            "x.example OR site:other.example",
+            "-a.example",
+            "localhost",
+            "10.0.0.12",
+            "a1b2c3d4e5f6a7b8c9d0e1f2a3b4c5d6e7f8a9b0",
+            "site:c.example",
+            '"quoted.example"',
+            ""
+        ])
+        expect(search?.hosts).toEqual(["a.example"])
+        expect(search?.text).toBe("Frieren site:a.example")
+    })
+
+    it("is nothing without a name or without a site", () => {
+        expect(siteSearchText("  ​ ", ["a.example"])).toBeNull()
+        expect(siteSearchText("Frieren", [])).toBeNull()
+        expect(siteSearchText("Frieren", ["not a host"])).toBeNull()
+    })
+})
 
 describe("webSearchText", () => {
     it("is the title's name plus its media type word, nothing else", () => {

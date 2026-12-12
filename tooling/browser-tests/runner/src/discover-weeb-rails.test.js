@@ -9,7 +9,7 @@ mkdirSync(SHOTS, { recursive: true })
 
 // Discover's weeb.ltd rails, with weeb.ltd stubbed through route interception: they lead an empty library,
 // drop to a smaller section once the library has titles, and never show a title the library already has.
-// A rail item opens the title page, where "Search the web" sits below the official option.
+// A rail item opens the title page, where "Search the web" sits straight under "Where to read", above the official option.
 
 const PNG = Buffer.from(
     "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==",
@@ -146,7 +146,9 @@ test("weeb.ltd rails lead Discover, for an empty library and with the picks belo
         await expect(webSearch).toBeVisible()
         const officialBox = await official.boundingBox()
         const webBox = await webSearch.boundingBox()
-        expect(webBox.y).toBeGreaterThan(officialBox.y + officialBox.height)
+        const headingBox = await page.getByRole("heading", { name: "Where to read" }).boundingBox()
+        expect(webBox.y).toBeGreaterThan(headingBox.y)
+        expect(webBox.y + webBox.height).toBeLessThanOrEqual(officialBox.y)
         await expect(page.locator(".where-web-hint")).toContainText("Rail Title One manhwa")
 
         await page.getByRole("button", { name: "← Discover" }).click()
