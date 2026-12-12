@@ -1,7 +1,7 @@
 import "fake-indexeddb/auto"
 import Dexie, { type Table } from "dexie"
 import { fakeBrowser } from "wxt/testing"
-import { beforeEach, describe, expect, it, vi } from "vitest"
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 
 vi.stubGlobal("browser", fakeBrowser)
 
@@ -76,6 +76,40 @@ describe("moving the secrets out of storage.local", () => {
     })
 })
 
+describe("a later worker start, once the move is done", () => {
+    afterEach(() => {
+        vi.restoreAllMocks()
+    })
+
+    it("opens no write transaction, but still reads storage.local and strips what was planted there", async () => {
+        await protectedStoreReady()
+        await setProtected("syncConfig", { token: "current" })
+        await fakeBrowser.storage.local.set({ syncConfig: { token: "planted" }, settings: { language: "en" } })
+        const getSpy = vi.spyOn(fakeBrowser.storage.local, "get")
+        const transactionSpy = vi.spyOn(Dexie.prototype, "transaction")
+
+        const restarted = await freshStore()
+        await restarted.protectedStoreReady()
+
+        expect(transactionSpy).not.toHaveBeenCalled()
+        expect(getSpy).toHaveBeenCalledWith([...PROTECTED_KEYS])
+        expect(await fakeBrowser.storage.local.get(null)).toEqual({ settings: { language: "en" } })
+        expect(await restarted.getProtected("syncConfig")).toEqual({ token: "current" })
+    })
+
+    it("still moves in one write transaction on the first start", async () => {
+        await fakeBrowser.storage.local.set({ syncConfig: { token: "older-build" } })
+        const transactionSpy = vi.spyOn(Dexie.prototype, "transaction")
+
+        await protectedStoreReady()
+
+        expect(transactionSpy).toHaveBeenCalledTimes(1)
+        expect(transactionSpy.mock.calls[0]?.[0]).toBe("rw")
+        expect(await getProtected("syncConfig")).toEqual({ token: "older-build" })
+        expect(await fakeBrowser.storage.local.get("syncConfig")).toEqual({})
+    })
+})
+
 describe("the secrets stay out of storage.local, where content scripts can reach them", () => {
     it("writes every token and user-only store to the protected store only", async () => {
         vi.stubEnv("BROWSER", "firefox")
@@ -109,6 +143,11 @@ describe("the secrets stay out of storage.local, where content scripts can reach
 async function freshWorker() {
     vi.resetModules()
     return { ...(await import("../features/account-sync/account")), ...(await import("../features/data-sync/sync")) }
+}
+
+async function freshStore() {
+    vi.resetModules()
+    return import("./protected-store")
 }
 
 async function withRawStore(change: (kv: Table<{ key: string; value: unknown }, string>) => Promise<unknown>) {

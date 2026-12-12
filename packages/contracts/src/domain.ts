@@ -24,13 +24,13 @@ import { z } from "zod"
 // currently only apps/extension/entrypoints/background.ts, which imports
 // "@amr/contracts" for this side effect ahead of "@amr/sources" (whose
 // packages/sources/src/mangadex.ts builds zod schemas directly) and
-// "../src/runtime" (whose runtimeRequestSchema is only ever .parse()'d in the
+// "../src/runtime" (whose request schemas are only ever parsed in the
 // background context) — can rely on it running first via plain ES module
 // import-evaluation order. apps/extension's app/popup/reader entrypoints
 // don't need their own belt-and-braces call: their App.svelte components
 // reach this module transitively through src/schema.ts before constructing
-// any schema of their own, and apps/extension/src/runtime.ts's schema export
-// is tree-shaken out of those bundles entirely since only the unrelated
+// any schema of their own, and apps/extension/src/runtime.ts's schema builders
+// are tree-shaken out of those bundles entirely since only the unrelated
 // sendRuntimeMessage export is used there.
 //
 // Do NOT duplicate this statement body inline elsewhere. An earlier version

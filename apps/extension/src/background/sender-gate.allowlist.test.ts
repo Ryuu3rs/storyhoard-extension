@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest"
-import { runtimeRequestSchema, type RuntimeRequest } from "../runtime"
+import { RUNTIME_REQUEST_TYPES, type RuntimeRequest } from "../runtime"
 import { handlerGroups } from "./dispatch"
 import { assertSenderMayRequest } from "./sender-gate"
 
@@ -18,7 +18,7 @@ const probes: Record<string, Record<string, unknown>[]> = {
 
 function allowedFrom(sender: (typeof senders)[keyof typeof senders]): string[] {
     const allowed: string[] = []
-    for (const type of runtimeRequestSchema.options.map(option => option.shape.type.value)) {
+    for (const type of RUNTIME_REQUEST_TYPES) {
         for (const payload of probes[type] ?? [{}]) {
             const request = { type, ...payload } as unknown as RuntimeRequest
             try {
