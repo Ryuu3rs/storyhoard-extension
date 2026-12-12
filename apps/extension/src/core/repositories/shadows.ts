@@ -6,8 +6,11 @@ import type { SourceLinkRecord } from "@amr/contracts"
 // What the account last showed for one row. Sync treats a field that differs from it as a local edit.
 // `accountSourceId` is the source the account's copy names, kept apart from the address fields, which hold this
 // device's own address when the two differ. A chapter count belongs to its source, so it travels only between
-// devices on the same one.
-export type SyncShadow = SyncValues & { clientId: string; accountSourceId?: string }
+// devices on the same one. An `outdated` shadow no longer tells local edits apart (the library was restored, or the
+// row was sent and the answer is not in): it only says which fields the account is known to have held.
+export type SyncShadow = SyncValues & { clientId: string; accountSourceId?: string; outdated?: true }
+
+export const liveShadow = (held: SyncShadow | undefined): SyncShadow | undefined => (held?.outdated ? undefined : held)
 
 export async function saveSyncShadow(shadow: SyncShadow): Promise<void> {
     await db.syncShadow.put(shadow)
@@ -23,6 +26,20 @@ export async function forgetSyncShadows(clientIds: readonly string[]): Promise<v
 
 export async function clearSyncShadows(): Promise<void> {
     await db.syncShadow.clear()
+}
+
+export async function saveOutdatedShadows(shadows: readonly SyncShadow[]): Promise<void> {
+    await db.syncShadow.bulkPut(shadows.map(shadow => ({ ...shadow, outdated: true as const })))
+}
+
+// The library or the account link changed under the shadows. Those of titles no longer here go.
+export async function outdateSyncShadows(): Promise<void> {
+    await db.transaction("rw", db.manga, db.syncShadow, async () => {
+        const here = new Set(await db.manga.toCollection().primaryKeys())
+        const kept = (await db.syncShadow.toArray()).filter(shadow => here.has(shadow.clientId))
+        await db.syncShadow.clear()
+        await saveOutdatedShadows(kept)
+    })
 }
 
 // Account sync's own stamps on a row (a fresh start's reset stamps), written as given with no merge. Untyped
@@ -75,7 +92,7 @@ export async function applySyncAnswer(
         db.transaction("rw", db.manga, db.syncShadow, db.chapters, async () => {
             const local = await db.manga.get(mangaId)
             if (!local) return false
-            const { shadow, patch } = answer(local, await db.syncShadow.get(mangaId))
+            const { shadow, patch } = answer(local, liveShadow(await db.syncShadow.get(mangaId)))
             await db.syncShadow.put(shadow)
             if (Object.keys(patch).length === 0) return false
             await keepSyncedIdsWithTheirNumbers(local, patch)

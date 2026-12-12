@@ -44,6 +44,9 @@ export type MergedField = (typeof MERGED_FIELDS)[number]
 const blank = (v: unknown): unknown => (v === "" || (Array.isArray(v) && v.length === 0) ? null : (v ?? null))
 export const same = (a: unknown, b: unknown): boolean => JSON.stringify(blank(a)) === JSON.stringify(blank(b))
 
+// A field nobody has given a value yet. A series status of "unknown" is what a new title starts with, not a choice.
+const unset = (field: MergedField, v: unknown): boolean => blank(v) === null || (field === "status" && v === "unknown")
+
 // What this device changed since the server last showed the row.
 export function dirtyFields(current: SyncValues, shadow: SyncValues): MergedField[] {
     return MERGED_FIELDS.filter(field => !same(current[field], shadow[field]))
@@ -81,6 +84,13 @@ export function buildPatch(current: SyncItem, shadow: SyncValues, now: number): 
         patch["latestResetAt"] = current.latestResetAt
     }
     return patch as unknown as SyncItem
+}
+
+// What the account holds once it takes this row, added to what it was last known to hold: a push whose answer never
+// arrives may still have been taken, and a value cleared here after it is then a real clear.
+export function withSentValues(lastSeen: SyncValues | undefined, sent: SyncItem): SyncValues {
+    const values = Object.entries(sent).filter(([field, value]) => !unset(field as MergedField, value))
+    return { ...lastSeen, ...Object.fromEntries(values) }
 }
 
 export const isNewerStamp = (mine: number | null | undefined, theirs: number | null | undefined): boolean =>
@@ -158,13 +168,42 @@ export type PullMerge = {
     kept: MergedField[]
 }
 
+// What is known about a title that has no shadow.
+export type FirstMeeting = {
+    // What the account was last known to hold, from a shadow that no longer tells edits apart.
+    lastSeen?: SyncValues | undefined
+    // The title was added here after the last sync, and the account has neither shown it nor been sent it.
+    addedHere?: boolean
+}
+
+// Whether a field of a title without a shadow counts as a local edit. Between two values the newer row wins. An
+// empty field is a clear only where a value is known to have been: a device that just added the title, or the one
+// that added it elsewhere, never set the field, so its emptiness must not erase what the other one holds.
+function firstMeetingEdit(
+    field: MergedField,
+    local: SyncValues,
+    remote: SyncValues,
+    remoteIsNewer: boolean,
+    { lastSeen, addedHere = false }: FirstMeeting
+): boolean {
+    // Manual tracking says a title has no site to check. On a title that has one, no flag is the answer, so between
+    // two sources an empty flag stays a value like any other.
+    const decidedBySource = field === "manualTracking" && !!remote.sourceId && !same(local.sourceId, remote.sourceId)
+    if (!decidedBySource) {
+        if (unset(field, local[field])) return !remoteIsNewer && !unset(field, lastSeen?.[field])
+        if (addedHere && unset(field, remote[field])) return true
+    }
+    return !remoteIsNewer
+}
+
 // Merges a pulled row into the local one. With no shadow (first sync on this version, or a row this
-// device has never seen from the server), nothing can be called a local edit, so the newer row wins.
+// device has never seen from the server) there is no telling edits apart, so `met` decides each field.
 export function mergePulled(
     local: SyncValues,
     shadow: SyncValues | undefined,
     remote: SyncValues,
-    localUpdatedAt: number
+    localUpdatedAt: number,
+    met: FirstMeeting = {}
 ): PullMerge {
     const changes: Record<string, unknown> = {}
     const kept: MergedField[] = []
@@ -172,7 +211,9 @@ export function mergePulled(
 
     for (const field of MERGED_FIELDS) {
         if (!(field in remote) || same(local[field], remote[field])) continue
-        const isLocalEdit = shadow ? !same(local[field], shadow[field]) : !remoteIsNewer
+        const isLocalEdit = shadow
+            ? !same(local[field], shadow[field])
+            : firstMeetingEdit(field, local, remote, remoteIsNewer, met)
         if (isLocalEdit) kept.push(field)
         else changes[field] = remote[field] ?? null
     }

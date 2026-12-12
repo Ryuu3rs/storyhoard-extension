@@ -246,6 +246,39 @@ describe("mergePulled", () => {
     })
 })
 
+describe("mergePulled for a title without a shadow", () => {
+    const empty = { ...base, rating: null, notes: null, status: "unknown" }
+    const account = (extra: Partial<SyncItem>) => ({ ...base, status: "ongoing", ...extra })
+
+    it("takes what the account holds for a field never set here, though the row here is newer", () => {
+        const { changes, kept } = mergePulled(empty, undefined, account({}), 6000)
+        expect(changes).toEqual({ rating: 3, notes: "note", status: "ongoing" })
+        expect(kept).toEqual([])
+    })
+
+    it("keeps a clear of a value the account was known to hold", () => {
+        const { changes, kept } = mergePulled(empty, undefined, account({}), 6000, { lastSeen: { rating: 3 } })
+        expect(changes).toEqual({ notes: "note", status: "ongoing" })
+        expect(kept).toEqual(["rating"])
+        expect(mergePulled(empty, undefined, account({}), 4000, { lastSeen: { rating: 3 } }).changes.rating).toBe(3)
+    })
+
+    it("keeps a value set here over a newer empty one only when the title was just added here", () => {
+        const newer = account({ rating: null, status: null, clientUpdatedAt: 9000 })
+        expect(mergePulled(base, undefined, newer, 6000, { addedHere: true }).kept).toEqual(["rating"])
+        expect(mergePulled(base, undefined, newer, 6000).changes).toEqual({ rating: null })
+    })
+
+    it("decides manual tracking by the newer row between two sources, and like any field on one", () => {
+        const here = { ...base, sourceId: "a", manualTracking: null }
+        const there = { ...base, manualTracking: true }
+        expect(mergePulled(here, undefined, { ...there, sourceId: "b" }, 6000).kept).toContain("manualTracking")
+        expect(mergePulled(here, undefined, { ...there, sourceId: "a" }, 6000).changes).toEqual({
+            manualTracking: true
+        })
+    })
+})
+
 describe("review fixes", () => {
     it("a reset elsewhere does not wipe chapters read here after it", () => {
         const { changes, kept } = mergePulled(

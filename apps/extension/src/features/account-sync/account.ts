@@ -17,7 +17,8 @@ export type AccountProfile = {
     name?: string
     image?: string
     itemCount?: number
-    // Local clock of the newest item pushed; the next push sends items updated after it.
+    // When the last finished sync read the library to push it. A title without a shadow that is newer was added
+    // since. 0 after a link: what was here before it may or may not have been on the account.
     lastPushAt: number
     // Opaque keyset cursor from the last successful V2 pull; the next pull resumes strictly after
     // it. undefined = pull from the beginning (also the one-time full re-pull when upgrading from
@@ -134,7 +135,8 @@ export function clearAccountProfile(): Promise<AccountProfile> {
 }
 
 // A different account must not inherit this device's parked removals or refused rows.
-export async function forgetPendingForOtherAccount(userId: string): Promise<void> {
+// Answers whether the device was on this same account before.
+export async function forgetPendingForOtherAccount(userId: string): Promise<boolean> {
     const stored = await browser.storage.local.get(LAST_ACCOUNT_KEY)
     const last = (stored[LAST_ACCOUNT_KEY] as string | undefined) ?? (await getAccountProfile()).userId
     if (last !== undefined && last !== userId) {
@@ -143,6 +145,7 @@ export async function forgetPendingForOtherAccount(userId: string): Promise<void
         )
     }
     await browser.storage.local.remove(LAST_ACCOUNT_KEY)
+    return last === userId
 }
 
 // Local removals must reach the server as tombstones, but library:remove deletes the row

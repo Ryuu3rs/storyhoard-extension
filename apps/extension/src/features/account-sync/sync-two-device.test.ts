@@ -50,7 +50,7 @@ vi.stubGlobal("fetch", fetchMock)
 const { _resetProtectedStoreForTests, getProtected, setProtected } = await import("../../core/protected-store")
 const { db } = await import("../../core/db/database")
 const { getTombstones, toSyncItem } = await import("./account")
-const { runAccountSync } = await import("./account-handlers")
+const { accountHandlers, resetSyncBaseline, runAccountSync } = await import("./account-handlers")
 const { libraryHandlers } = await import("../library/handlers")
 const { buildPatch } = await import("./sync-merge")
 const { resolveChapterUrl, findSource, listChaptersForSource } = await import("../sources/sources")
@@ -58,7 +58,9 @@ const { resolveSource } = await import("../titles/source-resolver")
 const { importHandlers } = await import("../imports/handlers")
 const { applyUpdateCheckResult } = await import("../../core/repositories/library")
 const titles = await import("../../core/repositories/titles")
-const { runAniListSync } = await import("../anilist/handlers")
+const { runAniListImport, runAniListSync } = await import("../anilist/handlers")
+const { trackExternalChapter } = await import("../../core/repositories/chapters")
+const { setMangaNote } = await import("../../core/repositories/library")
 
 const ctx = { sender: {} as never }
 const TOKEN = "weeb_test_token_1234567890"
@@ -251,6 +253,8 @@ class FakeAccount {
     pageSize = 2
     // Runs while a push is on the network, before the account applies it.
     duringNextPush: (() => Promise<void>) | undefined
+    // The account takes the next push, but the device never hears back.
+    loseNextAnswer = false
     answers: PushResult[] = []
 
     item(row: Row): SyncItem {
@@ -345,6 +349,10 @@ function serve() {
             await during?.()
             const answer = account.apply(items)
             account.answers.push(answer)
+            if (account.loseNextAnswer) {
+                account.loseNextAnswer = false
+                return json({ error: "gateway timeout" }, 504)
+            }
             return json(answer)
         }
         throw new Error(`unexpected fetch ${key}`)
@@ -1379,16 +1387,443 @@ describe("a title opened from weeb.ltd on two devices", () => {
         }
     })
 
-    // Open, and true of every way a title is added (Discover's quick-add too): a title added on a device that has
-    // not pulled it yet has no shadow, and there the newer row wins whole, so its empty fields go out as clears.
-    it.fails("rated and noted on B, then opened on A before A pulled it, keeps both", async () => {
+    it("rated and noted on B, then opened on A before A pulled it, keeps both", async () => {
         const [a, b] = [newDevice("A"), newDevice("B")]
         await on(b, opens(false))
         await on(b, () => rateHere(ID, 4))
+        await on(b, () => setMangaNote(ID, "from B"))
         await sync(b)
         await on(a, opens(false))
         await converge(a, b)
+        expect(account.rows.get(ID)).toMatchObject({ rating: 4, notes: "from B" })
+        for (const device of [a, b]) {
+            expect(only(device), device.name).toMatchObject({ rating: 4, notes: "from B" })
+            await settled(device)
+        }
+    })
+})
+
+// WEEB-80. The same title added on both devices, one before it has pulled the other's. A device that just added the
+// title never set its empty fields, so they erase nothing (invariant 1); a field cleared after it held a value still
+// clears everywhere; and both devices end the same with nothing left to send (7).
+describe("a title added on a device that has not pulled it yet", () => {
+    type Way = { id: string; add: () => Promise<unknown>; sets?: Record<string, unknown> }
+    const listed = { id: "anilist:manga:555", name: "Added Title" }
+    const series = { sourceMangaId: "d", mangaUrl: "https://demo.example/manga/d" }
+    const WAYS: Record<string, Way> = {
+        "the weeb.ltd button": {
+            id: listed.id,
+            add: () => {
+                vi.mocked(resolveSource).mockResolvedValue({
+                    matched: false,
+                    confidence: "none",
+                    candidates: []
+                } as never)
+                return importHandlers["site:open"]!({ type: "site:open", anilistId: 555, title: listed.name }, ctx)
+            }
+        },
+        "Discover, plan to read": {
+            id: listed.id,
+            add: () =>
+                libraryHandlers["library:quick-add"]!(
+                    { type: "library:quick-add", anilistId: 555, title: listed.name, mode: "planning" } as never,
+                    ctx
+                ),
+            // Chosen by the reader with the add, so the newer choice wins.
+            sets: { readingStatus: "planning" }
+        },
+        "Discover, already read": {
+            id: listed.id,
+            add: () =>
+                libraryHandlers["library:quick-add"]!(
+                    { type: "library:quick-add", anilistId: 555, title: listed.name, mode: "read" } as never,
+                    ctx
+                ),
+            sets: { status: "completed" }
+        },
+        "a source's search result": {
+            id: "demo:manga:d",
+            add: () =>
+                libraryHandlers["library:add"]!(
+                    {
+                        type: "library:add",
+                        sourceId: "demo",
+                        sourceMangaId: "d",
+                        mangaUrl: series.mangaUrl,
+                        title: listed.name
+                    } as never,
+                    ctx
+                )
+        },
+        "reading it on its site": {
+            id: "demo:manga:d",
+            add: () => trackExternalChapter({ url: chapterUrl("d", 3), sourceId: "demo", number: 3, mangaInfo: series })
+        },
+        "a backup from another app": {
+            id: listed.id,
+            add: () =>
+                importHandlers["import:reader"]!(
+                    {
+                        type: "import:reader",
+                        format: "tachiyomi-json",
+                        dataB64: btoa(
+                            JSON.stringify({
+                                version: 2,
+                                mangas: [{ manga: ["/d", listed.name, 1, 0, 0], track: [{ s: 2, r: 555 }] }],
+                                categories: [],
+                                extensions: []
+                            })
+                        )
+                    } as never,
+                    ctx
+                )
+        },
+        "an AniList list": {
+            id: listed.id,
+            add: () => {
+                aniList.getAniListConfig.mockResolvedValue({ token: "t" })
+                aniList.getViewerMangaList.mockResolvedValue([
+                    { anilistId: 555, title: listed.name, status: "unknown", progress: 0, genres: [], nsfw: false }
+                ])
+                return runAniListImport()
+            }
+        }
+    }
+
+    const only = (device: Device) => {
+        expect(device.manga, device.name).toHaveLength(1)
+        return device.manga[0]!
+    }
+    const adds = (way: Way) => async () => {
+        tick()
+        await way.add()
+        expect((await db.manga.toArray()).map(m => m.id)).toEqual([way.id])
+    }
+    // Two devices that synced before either had the title.
+    async function pair(): Promise<[Device, Device]> {
+        const devices: [Device, Device] = [newDevice("A"), newDevice("B")]
+        for (const device of devices) await sync(device)
+        return devices
+    }
+
+    // One reader edit per field, each through the write the app uses.
+    const EDITS: Record<string, { set: (id: string) => Promise<unknown>; clear: (id: string) => Promise<unknown> }> = {
+        rating: { set: id => titles.setRating(id, 4), clear: id => titles.setRating(id, undefined) },
+        notes: { set: id => setMangaNote(id, "mine"), clear: id => setMangaNote(id, undefined) },
+        categories: { set: id => titles.setCategories(id, ["fav"]), clear: id => titles.setCategories(id, []) },
+        nsfw: { set: id => titles.setNsfw(id, true), clear: id => titles.setNsfw(id, false) },
+        onHold: { set: id => titles.setOnHold(id, true), clear: id => titles.setOnHold(id, false) },
+        ...Object.fromEntries(
+            Object.entries({
+                readingDirection: "rtl",
+                pageFit: "height",
+                pageWidthPct: 70,
+                noGapContinuous: true,
+                continuousScroll: true,
+                readerTheme: "dark"
+            }).map(([field, value]) => [
+                field,
+                {
+                    set: (id: string) => titles.setReadingPrefs(id, { [field]: value }),
+                    clear: (id: string) => titles.setReadingPrefs(id, { [field]: undefined })
+                }
+            ])
+        )
+    }
+    const EDITED = {
+        rating: 4,
+        notes: "mine",
+        categories: ["fav"],
+        nsfw: true,
+        onHold: true,
+        readingDirection: "rtl",
+        pageFit: "height",
+        pageWidthPct: 70,
+        noGapContinuous: true,
+        continuousScroll: true,
+        readerTheme: "dark"
+    }
+    const FOUND = {
+        coverUrl: "https://covers.example/d.jpg",
+        genres: ["Action"],
+        status: "ongoing",
+        anilistId: 777
+    }
+    async function setEverything(id: string) {
+        for (const { set } of Object.values(EDITS)) {
+            tick()
+            await set(id)
+        }
+        tick()
+        await titles.recordMetadataLookup(id, FOUND as never, Date.now())
+        await readHere(id, 12)
+        tick()
+        await titles.setReadingStatus(id, "paused")
+    }
+    const SET = { ...EDITED, ...FOUND, readingStatus: "paused", lastReadChapterNumber: 12 }
+    const anilistIdOf = (way: Way) => (way.id === listed.id ? 555 : FOUND.anilistId)
+
+    // Nothing more goes out, however often either device syncs.
+    async function quiet(a: Device, b: Device) {
+        const sent = account.answers.length
+        await converge(a, b)
+        expect(account.answers.length, "pushes after both devices settled").toBe(sent)
+        for (const device of [a, b]) await settled(device)
+    }
+
+    const orders = Object.keys(WAYS).flatMap(way => ["A syncs next", "B syncs next"].map(order => ({ way, order })))
+
+    it.each(orders)("keeps every value B set when A adds it later ($way, $order)", async ({ way: name, order }) => {
+        const way = WAYS[name]!
+        const [a, b] = await pair()
+        await on(b, adds(way))
+        await on(b, () => setEverything(way.id))
+        await sync(b)
+        await on(a, adds(way))
+        await (order === "A syncs next" ? converge(a, b) : converge(b, a))
+
+        const expected = { ...SET, anilistId: anilistIdOf(way), ...way.sets }
+        expect(account.rows.get(way.id)).toMatchObject(expected)
+        for (const device of [a, b]) expect(only(device), device.name).toMatchObject(expected)
+        await quiet(a, b)
+    })
+
+    // The other order: A sets the values first and has not synced, and the row B adds later reaches the account first.
+    it.each(orders)("keeps every value A set when B adds it later ($way, $order)", async ({ way: name, order }) => {
+        const way = WAYS[name]!
+        const [a, b] = await pair()
+        await on(a, adds(way))
+        await on(a, () => setEverything(way.id))
+        await on(b, adds(way))
+        if (order === "B syncs next") await sync(b)
+        await converge(a, b)
+
+        const expected = { ...SET, anilistId: anilistIdOf(way), ...way.sets }
+        expect(account.rows.get(way.id)).toMatchObject(expected)
+        for (const device of [a, b]) expect(only(device), device.name).toMatchObject(expected)
+        await quiet(a, b)
+    })
+
+    it.each(Object.keys(EDITS))("a %s cleared on purpose after both hold it clears everywhere", async field => {
+        const way = WAYS["the weeb.ltd button"]!
+        const [a, b] = await pair()
+        await on(b, adds(way))
+        await on(b, () => EDITS[field]!.set(way.id))
+        await sync(b)
+        await on(a, adds(way))
+        await converge(a, b)
+        expect(only(a)[field as keyof LibraryManga]).toEqual(EDITED[field as keyof typeof EDITED])
+
+        tick()
+        await on(a, () => EDITS[field]!.clear(way.id))
+        await converge(b, a)
+        expect(account.rows.get(way.id)?.[field] ?? null).toBeNull()
+        for (const device of [a, b]) expect(only(device)[field as keyof LibraryManga], device.name).toBeUndefined()
+        await quiet(a, b)
+    })
+
+    // A clear made here, then something that costs this device its copy of what the account showed before it synced.
+    const FORGETS: Record<string, (a: Device) => Promise<unknown>> = {
+        "a restore": a => on(a, () => resetSyncBaseline()),
+        "a new link to the same account": async a => {
+            await on(a, () => accountHandlers["account:unlink"]!({ type: "account:unlink" }, ctx))
+            tick()
+            await on(a, () => accountHandlers["account:link"]!({ type: "account:link", token: TOKEN }, ctx))
+        }
+    }
+    it.each(Object.keys(FORGETS))("a clear made before %s still clears everywhere, and B's rating stays", async how => {
+        const [a, b] = await startWith(title("t", { notes: "old", nsfw: true }))
+        tick()
+        await on(b, () => titles.setRating("t", 5))
+        await sync(b)
+        tick()
+        await on(a, () => setMangaNote("t", undefined))
+        tick()
+        await on(a, () => titles.setNsfw("t", false))
+        await FORGETS[how]!(a)
+        await converge(a, b)
+        for (const device of [a, b]) {
+            expect(only(device), device.name).toMatchObject({ rating: 5 })
+            expect([only(device).notes, only(device).nsfw], device.name).toEqual([undefined, undefined])
+        }
+        await quiet(a, b)
+    })
+
+    it("a clear made after a push whose answer was lost still clears everywhere", async () => {
+        const way = WAYS["the weeb.ltd button"]!
+        const [a, b] = await pair()
+        await on(a, adds(way))
+        await on(a, () => rateHere(way.id, 4))
+        account.loseNextAnswer = true
+        tick()
+        expect((await on(a, () => runAccountSync())).syncProblem).toBe("failed")
+        expect(account.rows.get(way.id)).toMatchObject({ rating: 4 })
+        await sync(b)
+        await on(a, () => rateHere(way.id, 0))
+        await converge(a, b)
+        for (const device of [a, b]) expect(only(device).rating, device.name).toBeUndefined()
+        await quiet(a, b)
+    })
+
+    // Invariant 3. A knew the title, removed it and added it again: that starts over, B's values with it.
+    it.each(["before the removal synced", "after the removal synced", "after B pulled the removal"])(
+        "removed and added again on A %s starts fresh on both",
+        async when => {
+            const way = WAYS["Discover, plan to read"]!
+            const [a, b] = await pair()
+            await on(b, adds(way))
+            await on(b, () => setEverything(way.id))
+            await sync(b)
+            await sync(a)
+            await on(a, () => removeHere(way.id))
+            if (when !== "before the removal synced") await sync(a)
+            if (when === "after B pulled the removal") await sync(b)
+            await on(a, adds(way))
+            await converge(a, b)
+            for (const device of [a, b]) {
+                expect(only(device), device.name).toMatchObject({ readingStatus: "planning" })
+                for (const field of Object.keys(EDITS)) {
+                    expect(only(device)[field as keyof LibraryManga], `${device.name} ${field}`).toBeUndefined()
+                }
+                expect(only(device).lastReadChapterNumber, device.name).toBeUndefined()
+            }
+            await quiet(a, b)
+        }
+    )
+
+    // B removed the title for good; A, which never held it, adds it with a rating of its own.
+    it("added on A after B removed it keeps A's values and does not bring B's back", async () => {
+        const way = WAYS["the weeb.ltd button"]!
+        const [a, b] = await pair()
+        await on(b, adds(way))
+        await on(b, () => setEverything(way.id))
+        await sync(b)
+        await on(b, () => removeHere(way.id))
+        await sync(b)
+        await on(a, adds(way))
+        await on(a, () => rateHere(way.id, 2))
+        await converge(a, b)
+        for (const device of [a, b]) {
+            expect(only(device), device.name).toMatchObject({ rating: 2 })
+            expect(only(device).notes, device.name).toBeUndefined()
+        }
+        await quiet(a, b)
+    })
+
+    // Manual tracking goes with the source: a device that found a site for the title keeps checking it, also when the
+    // other one added the title with no site.
+    async function staysChecked(finder: "A" | "B") {
+        const id = listed.id
+        const [a, b] = await pair()
+        const best = { sourceId: "demo", sourceMangaId: "d", url: series.mangaUrl }
+        const found = async () => {
+            tick()
+            vi.mocked(resolveSource).mockResolvedValue({
+                matched: true,
+                confidence: "high",
+                best,
+                candidates: [best]
+            } as never)
+            vi.mocked(listChaptersForSource).mockResolvedValue([
+                {
+                    id: "demo:chapter:7",
+                    mangaId: id,
+                    sourceId: "demo",
+                    title: "Ch 7",
+                    url: chapterUrl("d", 7),
+                    sortKey: 7
+                }
+            ] as never)
+            await importHandlers["site:open"]!({ type: "site:open", anilistId: 555, title: listed.name }, ctx)
+        }
+        await on(b, finder === "B" ? found : adds(WAYS["the weeb.ltd button"]!))
+        await sync(b)
+        await on(a, finder === "A" ? found : adds(WAYS["the weeb.ltd button"]!))
+        await converge(a, b)
+        const device = finder === "A" ? a : b
+        expect(only(device)).toMatchObject({ sourceId: "demo" })
+        expect(only(device).manualTracking).toBeUndefined()
+    }
+
+    it("a title A found a site for after B added it without one stays checked on A", () => staysChecked("A"))
+
+    // Open, and not about empty fields: the add with no site carries the flag, B keeps its own site but takes the flag.
+    it.fails("a title B found a site for before A added it without one stays checked on B", () => staysChecked("B"))
+
+    // B's row reaches the account between A's pull and A's push.
+    async function bArrivesDuringAPush(b: Partial<LibraryManga>, rateOnA: boolean) {
+        const way = WAYS["the weeb.ltd button"]!
+        const [a, other] = await pair()
+        const added = Date.now()
+        await on(a, adds(way))
+        if (rateOnA) await on(a, () => rateHere(way.id, 2))
+        account.duringNextPush = async () => {
+            account.apply([toSyncItem(title(way.id, { addedAt: added, updatedAt: added, ...b })) as unknown as Item])
+        }
+        await sync(a)
+        await converge(a, other)
+        return [only(a).rating, only(other).rating, account.rows.get(way.id)?.["rating"]]
+    }
+
+    it("a push refused because B's newer row arrived first keeps the rating set here", async () => {
+        expect(await bArrivesDuringAPush({ updatedAt: Date.now() + 10_000 }, true)).toEqual([2, 2, 2])
+    })
+
+    // Open: the first push of a title states every field, and the account reads an empty one as a clear. Leaving empty
+    // fields out would close it (the account keeps a field a row does not state), but changes the shared full-row
+    // payload the site's contract tests pin.
+    it.fails("B's rating reaching the account while A's first push of the title is on the way is kept", async () => {
+        expect(await bArrivesDuringAPush({ rating: 4 }, false)).toEqual([4, 4, 4])
+    })
+
+    // Open: on a device's first link nothing says whether a title already here came from an old backup, whose values
+    // may have been cleared on the account since, so the account's newer row still wins whole.
+    it.fails("a rating set before the first link survives a newer row without one on the account", async () => {
+        const way = WAYS["the weeb.ltd button"]!
+        const [a, b] = [newDevice("A"), newDevice("B")]
+        await on(a, adds(way))
+        await on(a, () => rateHere(way.id, 4))
+        await on(b, adds(way))
+        await sync(b)
+        await converge(a, b)
         for (const device of [a, b]) expect(only(device).rating, device.name).toBe(4)
+    })
+
+    // Each device adds the title and makes three edits the other never makes, with syncs at random points between.
+    // Whatever the order, all six survive on the account and on both devices.
+    const SHUFFLES = Array.from({ length: 24 }, (_, i) => i + 1)
+    it.each(SHUFFLES)("edits to different fields all survive, in any order (seed %i)", async seed => {
+        const random = rng(seed)
+        const ways = Object.values(WAYS)
+        const first = ways[Math.floor(random() * ways.length)]!
+        const sameTitle = ways.filter(way => way.id === first.id)
+        const second = sameTitle[Math.floor(random() * sameTitle.length)]!
+        const [a, b] = await pair()
+        const fields = shuffle(Object.keys(EDITS), random)
+        const plan = (device: Device, way: Way, mine: string[]) => [
+            { device, act: adds(way) },
+            ...mine.map(field => ({ device, act: () => (tick(), EDITS[field]!.set(way.id)) }))
+        ]
+        const queues = [plan(a, first, fields.slice(0, 3)), plan(b, second, fields.slice(3, 6))]
+        while (queues.some(queue => queue.length > 0)) {
+            const queue = queues[Math.floor(random() * 2)]!
+            const step = queue.shift()
+            if (step) {
+                // A title already pulled is not added a second time.
+                if (step.device.manga.length === 0 || queue.length < 3) await on(step.device, step.act as never)
+                tick()
+            }
+            if (random() < 0.35) await sync(random() < 0.5 ? a : b)
+        }
+        for (const device of shuffle([a, b], random)) await sync(device)
+        await converge(a, b)
+
+        const expected = Object.fromEntries(
+            fields.slice(0, 6).map(field => [field, EDITED[field as keyof typeof EDITED]])
+        )
+        expect(account.rows.get(first.id)).toMatchObject(expected)
+        for (const device of [a, b]) expect(only(device), device.name).toMatchObject(expected)
+        await quiet(a, b)
     })
 })
 
