@@ -1,6 +1,7 @@
 import { expect, test } from "@playwright/test"
 import { chromium } from "playwright"
 import { chromiumExtension } from "../../src/paths.js"
+import { extensionDb } from "./extension-db.js"
 
 // The Continue shelf on Activity: a title whose last read chapter has no number had no "Ch N of M" line,
 // so its button sat a line higher than its neighbours'. Every card now carries the line and its button sits
@@ -23,50 +24,38 @@ const row = (id, title, extra) => ({
     ...extra
 })
 
-const seed = manga =>
-    new Promise((resolve, reject) => {
-        const open = indexedDB.open("all-mangas-reader")
-        open.onerror = () => reject(open.error)
-        open.onsuccess = () => {
-            const db = open.result
-            const tx = db.transaction(["manga"], "readwrite")
-            for (const m of manga) tx.objectStore("manga").put(m)
-            tx.oncomplete = () => {
-                db.close()
-                resolve()
-            }
-            tx.onerror = () => reject(tx.error)
-        }
-    })
-
-async function openApp() {
+async function openApp(manga) {
     const context = await chromium.launchPersistentContext("", {
         channel: "chromium",
         headless: true,
         viewport: { width: 1280, height: 900 },
         args: [`--disable-extensions-except=${chromiumExtension}`, `--load-extension=${chromiumExtension}`]
     })
-    await context.route(/^https?:\/\//, route => route.fulfill({ status: 404, body: "" }))
-    let [worker] = context.serviceWorkers()
-    worker ??= await context.waitForEvent("serviceworker")
-    const page = await context.newPage()
-    await page.goto(`chrome-extension://${new URL(worker.url()).host}/app.html`, { waitUntil: "domcontentloaded" })
-    await page.waitForTimeout(1500)
-    return { context, page }
+    try {
+        await context.route(/^https?:\/\//, route => route.fulfill({ status: 404, body: "" }))
+        let [worker] = context.serviceWorkers()
+        worker ??= await context.waitForEvent("serviceworker")
+        // Before any app page is open, so the first one already lists these titles.
+        await worker.evaluate(extensionDb, { put: { manga } })
+        const page = await context.newPage()
+        await page.goto(`chrome-extension://${new URL(worker.url()).host}/app.html`, { waitUntil: "domcontentloaded" })
+        return { context, page }
+    } catch (error) {
+        await context.close()
+        throw error
+    }
 }
 
 test("every Continue card shows a progress line and lines its button up with the others", async () => {
-    const { context, page } = await openApp()
+    const { context, page } = await openApp([
+        row("opened", "Unnumbered Read", {
+            latestChapterNumber: 15,
+            latestChapterId: "demo:chapter:opened:15",
+            lastReadChapterId: "demo:chapter:opened:extra"
+        }),
+        row("caught", "Five Behind", { latestChapterNumber: 85, lastReadChapterNumber: 80 })
+    ])
     try {
-        await page.evaluate(seed, [
-            row("opened", "Unnumbered Read", {
-                latestChapterNumber: 15,
-                latestChapterId: "demo:chapter:opened:15",
-                lastReadChapterId: "demo:chapter:opened:extra"
-            }),
-            row("caught", "Five Behind", { latestChapterNumber: 85, lastReadChapterNumber: 80 })
-        ])
-        await page.reload({ waitUntil: "domcontentloaded" })
         await page.locator("nav button", { hasText: "Activity" }).first().click()
 
         const cards = page.locator(".continue-card")
@@ -84,17 +73,15 @@ test("every Continue card shows a progress line and lines its button up with the
 })
 
 test("a reading title the reader is caught up on stays off the Continue shelf", async () => {
-    const { context, page } = await openApp()
+    const { context, page } = await openApp([
+        row("behind", "Still Behind", { latestChapterNumber: 12, lastReadChapterNumber: 9 }),
+        row("current", "All Caught Up", { latestChapterNumber: 40, lastReadChapterNumber: 40 }),
+        row("same-id", "Same Last Chapter", {
+            latestChapterId: "demo:chapter:same-id:7",
+            lastReadChapterId: "demo:chapter:same-id:7"
+        })
+    ])
     try {
-        await page.evaluate(seed, [
-            row("behind", "Still Behind", { latestChapterNumber: 12, lastReadChapterNumber: 9 }),
-            row("current", "All Caught Up", { latestChapterNumber: 40, lastReadChapterNumber: 40 }),
-            row("same-id", "Same Last Chapter", {
-                latestChapterId: "demo:chapter:same-id:7",
-                lastReadChapterId: "demo:chapter:same-id:7"
-            })
-        ])
-        await page.reload({ waitUntil: "domcontentloaded" })
         await page.locator("nav button", { hasText: "Activity" }).first().click()
 
         const shelf = page.locator("[data-continue-shelf]")

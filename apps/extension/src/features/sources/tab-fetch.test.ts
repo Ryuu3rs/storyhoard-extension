@@ -215,6 +215,28 @@ describe("leftover internal tabs after a worker restart", () => {
         expect((await fakeBrowser.storage.session.get(RECORD_KEY))[RECORD_KEY] ?? []).toEqual([])
     })
 
+    it("writes nothing to session storage on a wake with no record", async () => {
+        const setSpy = vi.spyOn(fakeBrowser.storage.session, "set")
+        const removeSpy = vi.spyOn(fakeBrowser.storage.session, "remove")
+        const tabRemoveSpy = vi.spyOn(fakeBrowser.tabs, "remove").mockResolvedValue(undefined as never)
+
+        await closeLeftoverInternalTabs()
+
+        expect(setSpy).not.toHaveBeenCalled()
+        expect(removeSpy).not.toHaveBeenCalled()
+        expect(tabRemoveSpy).not.toHaveBeenCalled()
+    })
+
+    it("still clears a record that holds no tab ids", async () => {
+        await fakeBrowser.storage.session.set({ [RECORD_KEY]: "not a list" })
+        const removeSpy = vi.spyOn(fakeBrowser.storage.session, "remove")
+
+        await closeLeftoverInternalTabs()
+
+        expect(removeSpy).toHaveBeenCalledWith(RECORD_KEY)
+        expect((await fakeBrowser.storage.session.get(RECORD_KEY))[RECORD_KEY]).toBeUndefined()
+    })
+
     it("leaves alone a tab a fetch in this worker still has open", async () => {
         let resolveGet!: (tab: { id: number; status: string; url: string }) => void
         vi.spyOn(fakeBrowser.tabs, "create").mockResolvedValue({ id: 51 } as never)

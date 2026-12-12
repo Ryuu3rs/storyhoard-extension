@@ -510,10 +510,10 @@
             let filename: string
             if (pass) {
                 text = await encryptBackup(JSON.stringify(envelope), pass)
-                filename = `amr-backup-${stamp}.amrenc.json`
+                filename = `st-backup-${stamp}.encrypted.json`
             } else {
                 text = JSON.stringify(envelope, null, 2)
-                filename = `amr-backup-${stamp}.json`
+                filename = `st-backup-${stamp}.json`
             }
             const blob = new Blob([text], { type: "application/json" })
             const url = URL.createObjectURL(blob)
@@ -537,7 +537,7 @@
             const url = URL.createObjectURL(blob)
             const a = document.createElement("a")
             a.href = url
-            a.download = `amr-diagnostic-log-${new Date().toISOString().slice(0, 10)}.txt`
+            a.download = `st-diagnostic-log-${new Date().toISOString().slice(0, 10)}.txt`
             a.click()
             URL.revokeObjectURL(url)
             dataMessage = "Diagnostic log exported."
@@ -980,7 +980,7 @@
     <ImportReconcile
         mangas={library.filter(m => libScanIds.includes(m.id))}
         heading="Find better sources - {libScanIds.length} {libScanIds.length === 1 ? 'title' : 'titles'}"
-        hint="Search all sources for each manga in your library. Use this to find a source with more chapters or better availability."
+        hint="Looks for each title on the sources StoryHoard can search. Use this to find one with more chapters or better availability."
         isLibraryScan={true}
         onLinked={id => {
             libScanIds = libScanIds.filter(lid => lid !== id)

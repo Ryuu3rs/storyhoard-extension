@@ -633,7 +633,7 @@
                         </p>
                     {/if}
                     <p class="muted fixit-note">
-                        Fix updates can search your sites for titles that lost their page.
+                        Fix updates can look for titles that lost their page on the sites StoryHoard can search.
                         <button type="button" class="link-btn" onclick={() => (sourcesPage = "fix")}
                             >Open Fix updates</button>
                     </p>

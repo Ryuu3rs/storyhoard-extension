@@ -1,6 +1,7 @@
 import { expect, test } from "@playwright/test"
 import { chromium } from "playwright"
 import { chromiumExtension } from "../../src/paths.js"
+import { extensionDb } from "./extension-db.js"
 import { putProtected } from "./protected-store.js"
 
 // The app page's own behaviour, on a seeded library: the filter it opens on, the per-page control, opening
@@ -21,23 +22,6 @@ const row = (id, title, extra = {}) => ({
     ...extra
 })
 
-const seed = ({ manga, history }) =>
-    new Promise((resolve, reject) => {
-        const open = indexedDB.open("all-mangas-reader")
-        open.onerror = () => reject(open.error)
-        open.onsuccess = () => {
-            const db = open.result
-            const tx = db.transaction(["manga", "historyEvents"], "readwrite")
-            for (const m of manga) tx.objectStore("manga").put(m)
-            for (const h of history) tx.objectStore("historyEvents").put(h)
-            tx.oncomplete = () => {
-                db.close()
-                resolve()
-            }
-            tx.onerror = () => reject(tx.error)
-        }
-    })
-
 async function openApp(manga, history = []) {
     const context = await chromium.launchPersistentContext("", {
         channel: "chromium",
@@ -50,7 +34,7 @@ async function openApp(manga, history = []) {
     const page = await context.newPage()
     await page.goto(appUrl, { waitUntil: "domcontentloaded" })
     await page.waitForTimeout(1500)
-    await page.evaluate(seed, { manga, history })
+    await page.evaluate(extensionDb, { put: { manga, historyEvents: history } })
     await page.goto(appUrl, { waitUntil: "domcontentloaded" })
     return { context, page }
 }
@@ -69,6 +53,7 @@ test("the library opens on Updates when something is new, and offers All per pag
 
         await page.getByRole("tab", { name: /^All\b/ }).click()
         await page.getByRole("button", { name: /^Filter/ }).click()
+        await page.getByRole("tab", { name: "Display" }).click()
         await page.getByLabel("Items per page").selectOption({ label: "All" })
         await page.keyboard.press("Escape")
         await expect(page.getByRole("button", { name: /Load more/ })).toHaveCount(0)
@@ -137,7 +122,7 @@ test("the account row says when sync is paused or failing", async () => {
     try {
         const [worker] = context.serviceWorkers()
         const setProblem = syncProblem =>
-            worker.evaluate(putProtected, {
+            putProtected(worker, {
                 account: {
                     token: "test_token",
                     lastPushAt: 0,
@@ -166,21 +151,7 @@ test("the account row says when sync is paused or failing", async () => {
 test("Reset progress asks first, then clears the position and stamps the reset", async () => {
     const started = row("r", "Started Title", { lastReadChapterNumber: 5, lastReadAt: 1000, lastReadChapterId: "c5" })
     const { context, page } = await openApp([started])
-    const stored = () =>
-        page.evaluate(
-            () =>
-                new Promise((resolve, reject) => {
-                    const open = indexedDB.open("all-mangas-reader")
-                    open.onerror = () => reject(open.error)
-                    open.onsuccess = () => {
-                        const get = open.result.transaction("manga").objectStore("manga").get("r")
-                        get.onsuccess = () => {
-                            open.result.close()
-                            resolve(get.result)
-                        }
-                    }
-                })
-        )
+    const stored = async () => (await page.evaluate(extensionDb, { read: ["manga"] })).manga.find(m => m.id === "r")
     try {
         await openSection(page, "Library")
         await page.getByRole("button", { name: "Options" }).first().click({ force: true })

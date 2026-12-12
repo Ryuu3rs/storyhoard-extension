@@ -5,11 +5,12 @@ import { By, until } from "selenium-webdriver"
 import firefox from "selenium-webdriver/firefox.js"
 import LogInspector from "selenium-webdriver/bidi/logInspector.js"
 import { artifactsDirectory } from "../../src/paths.js"
+import { driverExtensionDb } from "./extension-db.js"
 import { extensionUuid, withFirefox } from "./firefox-session.js"
-import { putProtected } from "./protected-store.js"
+import { protectedRows } from "./protected-store.js"
 
 // Firefox app journey: first app open, Discover on an empty library with weeb.ltd stubbed, open a rail title,
-// add it, Library shows it as planned, Search the web below Official, fast section clicks, the sync permission
+// add it, Library shows it as planned, Search the web above Official, fast section clicks, the sync permission
 // banner once an account token exists, and the community "paused" row. Every http(s) request is answered
 // locally one level down (http-on-modify-request), so nothing live is hit.
 
@@ -82,12 +83,7 @@ const shot = async (driver, name) =>
     writeFileSync(path.join(SHOTS, `firefox-app-${name}.png`), await driver.takeScreenshot(), "base64")
 const button = text => By.xpath(`//button[contains(normalize-space(), ${JSON.stringify(text)})]`)
 const textOf = driver => driver.executeScript("return document.querySelector('main')?.innerText ?? ''")
-const protectedSet = (driver, value) =>
-    driver.executeAsyncScript(
-        `const [value, done] = arguments
-        ;(${putProtected})(value).then(() => done(true), e => done(String(e)))`,
-        value
-    )
+const protectedSet = (driver, value) => driverExtensionDb(driver, protectedRows(value))
 
 const results = []
 const errors = []
@@ -129,13 +125,13 @@ await withFirefox({ bidi: true, systemAccess: true, failureShot: "firefox-app-fa
     await driver.wait(until.elementLocated(button("In your library")), 10_000)
     const official = await driver.findElements(By.css(".where-official"))
     const web = await driver.findElements(button("Search the web"))
-    let below = false
+    let above = false
     if (official.length && web.length) {
         const o = await official[0].getRect()
         const w = await web[0].getRect()
-        below = w.y > o.y + o.height
+        above = w.y + w.height <= o.y
     }
-    check(official.length > 0 && web.length > 0 && below, "Search the web below Official")
+    check(official.length > 0 && web.length > 0 && above, "Search the web under Where to read, above Official")
     const fonts = await driver.executeScript(
         `const size = selector => getComputedStyle(document.querySelector(selector)).fontSize
         return { body: size("body"), row: size(".where-row"), site: size(".where-site") }`
