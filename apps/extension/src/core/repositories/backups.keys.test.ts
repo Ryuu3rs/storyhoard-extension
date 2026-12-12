@@ -161,6 +161,37 @@ describe("backup retention reads keys only", () => {
         }
     })
 
+    it("treats rows with a missing or non-numeric time or reason as the envelope-reading code did", async () => {
+        const now = 1_800_000_000_000
+        const rows = [
+            { createdAt: undefined, reason: "pre-clear" },
+            { createdAt: now - 1, reason: undefined },
+            { createdAt: new Date(now + 5), reason: "pre-merge" },
+            { createdAt: String(now), reason: "pre-update" },
+            ...Array.from({ length: 30 }, (_, i) => ({
+                createdAt: now - (i % 4),
+                reason: i % 3 ? "auto" : "pre-import"
+            }))
+        ].map((row, i) => ({ ...row, id: i + 1, envelope: stubEnvelope })) as unknown as LibraryBackup[]
+        await db.backups.bulkAdd(rows)
+        await reference.backups.bulkAdd(rows)
+        expect(await listBackups()).toEqual(await referenceListBackups())
+
+        vi.spyOn(Date, "now").mockReturnValue(now)
+        await referenceCreateBackup("pre-cleanup", now)
+        await createBackup("pre-cleanup")
+
+        expect(await remainingIds(db.backups)).toEqual(await remainingIds(reference.backups))
+        expect(await listBackups()).toEqual(await referenceListBackups())
+    })
+
+    it("backups taken at the same moment leave a full pool with the newest of them in it", async () => {
+        const ids = await Promise.all(Array.from({ length: 12 }, () => createBackup("pre-import")))
+        const left = await listBackups()
+        expect(left).toHaveLength(SAFETY_MAX)
+        expect(left.map(b => b.id)).toContain(Math.max(...ids))
+    })
+
     it("neither listing nor pruning loads an envelope", async () => {
         const rows = randomRows(rng(3), 0)
         await db.backups.bulkAdd(rows.map(row => ({ ...row, envelope: stubEnvelope })))
