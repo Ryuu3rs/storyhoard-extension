@@ -5,9 +5,9 @@ import { db, type LibraryManga } from "../../core/db/database"
 import { addOrFindTitle, mergeImportedManga, type ImportGroup } from "../../core/repositories/library"
 import { createBackup } from "../../core/repositories/backups"
 import { getImportFormat, type ImportedManga } from "./"
-import { buildAdoptRequest, entryNeedsSource, resolveSource } from "../titles"
+import { buildAdoptRequest, entryNeedsSource, hasNoSite, resolveSource } from "../titles"
 import { sanitizePageText } from "../../core/page-text"
-import { switchSource } from "../library"
+import { effectiveReadingStatus, switchSource } from "../library"
 
 // Upper bound on how many sourceless rows one auto-resolve pass will touch, so a huge
 // imported library can't fire hundreds of live source searches in a single run. The
@@ -77,7 +77,8 @@ function toCandidate(m: ImportedManga): LibraryManga {
 type SiteOpenRequest = Extract<RuntimeRequest, { type: "site:open" }>
 type SiteOpened = { added: boolean; resolved: Promise<boolean> }
 
-const SITE_OPEN_REPLY_MS = 60_000
+// The longest an open waits for its source search. One still going after it is no longer in the way of a new one.
+const SITE_SEARCH_MS = 60_000
 
 // Opens still adding their title, by AniList id: a second click joins the first instead of racing it.
 const openingFromSite = new Map<number, Promise<SiteOpened>>()
@@ -121,26 +122,43 @@ async function addAndOpen(request: SiteOpenRequest): Promise<SiteOpened> {
         ...(mangaId === undefined && name ? { title: name } : {})
     })
     await browser.tabs.create({ url: browser.runtime.getURL(`/app.html?${link}`) })
-    // A title already here keeps its source, whatever a search would find.
-    const resolved = mangaId !== undefined && (added ? adoptSource(row) : hasSite(mangaId))
-    return { added, resolved: Promise.resolve(resolved) }
+    const manga = mangaId === undefined ? undefined : await db.manga.get(mangaId)
+    if (!manga) return { added, resolved: Promise.resolve(false) }
+    const resolved = awaitsSource(manga) ? searchForSource(manga) : Promise.resolve(!entryNeedsSource(manga))
+    return { added, resolved }
 }
 
-async function hasSite(mangaId: string): Promise<boolean> {
-    const manga = await db.manga.get(mangaId)
-    return manga !== undefined && !entryNeedsSource(manga)
+// A title on no site yet is searched for each time it is opened, since the last search may have failed or been
+// cut off. One on any site keeps it, whatever a search would find. So does one whose found source the user undid,
+// and one they logged as already read, which a source would turn back into a title with chapters to read.
+function awaitsSource(manga: LibraryManga): boolean {
+    const finished = effectiveReadingStatus(manga, { autoPauseDays: 0, now: Date.now() }) === "completed"
+    return hasNoSite(manga) && manga.sourceRestoredAt === undefined && !finished
 }
 
-// Puts a title just added on the site a search is sure about. Best-effort: the title is in the library and
-// usable whether or not this ever finishes.
-async function adoptSource(row: LibraryManga): Promise<boolean> {
+// Titles whose source search is still running.
+const searching = new Set<string>()
+
+async function searchForSource(manga: LibraryManga): Promise<boolean> {
+    if (searching.has(manga.id)) return false
+    searching.add(manga.id)
+    try {
+        return await Promise.race([adoptSource(manga), delay(SITE_SEARCH_MS).then(() => false)])
+    } finally {
+        searching.delete(manga.id)
+    }
+}
+
+// Puts a title on the site a search is sure about. Best-effort: the title is in the library and usable whether
+// or not this ever finishes.
+async function adoptSource(manga: LibraryManga): Promise<boolean> {
     try {
         const result = await resolveSource({
-            title: row.title,
-            ...(row.anilistId !== undefined ? { anilistId: row.anilistId } : {})
+            title: manga.title,
+            ...(manga.anilistId !== undefined ? { anilistId: manga.anilistId } : {})
         })
         if (result.confidence !== "high" || !result.best) return false
-        await switchSource(buildAdoptRequest(row.id, result.best, false), { onlyFrom: row.sourceId })
+        await switchSource(buildAdoptRequest(manga.id, result.best, false), { onlyFrom: manga.sourceId })
         return true
     } catch {
         return false
@@ -229,14 +247,11 @@ export const importHandlers: HandlerMap = {
     },
 
     // "Open in StoryHoard" on weeb.ltd. The sender gate lets it in from the weeb.ltd bridge only. `added` is
-    // whether the title is new here, `resolved` whether it has a site to read on. The reply waits for a new
-    // title's source search because an unanswered message keeps the background worker alive for it; the tab is
-    // open long before that, and nothing depends on the reply.
+    // whether the title is new here, `resolved` whether it has a site to read on. The reply waits for a source
+    // search because an unanswered message keeps the background worker alive for it; the tab is open long before
+    // that, and nothing depends on the reply.
     "site:open": async request => {
         const { added, resolved } = await openFromSite(request)
-        return {
-            added,
-            resolved: await Promise.race([resolved, delay(SITE_OPEN_REPLY_MS).then(() => false)])
-        }
+        return { added, resolved: await resolved }
     }
 }

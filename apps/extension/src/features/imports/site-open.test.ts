@@ -194,6 +194,25 @@ describe("a new title", () => {
         expect(await db.sourceLinks.count()).toBe(0)
     })
 
+    it("keeps what the reader sets while its search runs", async () => {
+        const list = pending<void>()
+        resolveSource.mockResolvedValue(found)
+        listChaptersForSource.mockImplementation(async (manga: LibraryManga) => {
+            await list.promise
+            return chapters(manga.id)
+        })
+        const reply = open()
+        await vi.waitFor(() => expect(listChaptersForSource).toHaveBeenCalled())
+        await libraryHandlers["library:rate"]!({ type: "library:rate", mangaId: ID, rating: 4 } as never, ctx)
+        await libraryHandlers["library:status"]!(
+            { type: "library:status", mangaId: ID, status: "paused" } as never,
+            ctx
+        )
+        list.settle()
+        await reply
+        expect(await db.manga.get(ID)).toMatchObject({ sourceId: "other", rating: 4, readingStatus: "paused" })
+    })
+
     it("removed while its search runs, is not brought back", async () => {
         resolveSource.mockResolvedValue(found)
         listChaptersForSource.mockImplementation(async (manga: LibraryManga) => {
@@ -206,7 +225,80 @@ describe("a new title", () => {
     })
 })
 
+// A fresh background worker: its modules, and so the opens and searches it was running, start over.
+async function restartedWorker() {
+    vi.resetModules()
+    const { importHandlers: handlers } = await import("./handlers")
+    return () => handlers["site:open"]!({ type: "site:open", anilistId: 555, title: TITLE }, ctx)
+}
+
+describe("a source search that did not finish is done again by the next click", () => {
+    beforeEach(() => resolveSource.mockResolvedValue(found))
+
+    it("after the worker stopped during it", async () => {
+        resolveSource.mockReturnValueOnce(new Promise(() => {}))
+        void (await restartedWorker())()
+        await vi.waitFor(() => expect(resolveSource).toHaveBeenCalledTimes(1))
+
+        expect(await (await restartedWorker())()).toEqual({ added: false, resolved: true })
+        expect(await db.manga.get(ID)).toMatchObject({ sourceId: "other" })
+    })
+
+    it("after it failed", async () => {
+        resolveSource.mockRejectedValueOnce(new Error("offline"))
+        expect(await open()).toEqual({ added: true, resolved: false })
+        expect(await open()).toEqual({ added: false, resolved: true })
+        expect(await db.manga.get(ID)).toMatchObject({ sourceId: "other" })
+    })
+
+    it("after the tab could not be opened", async () => {
+        vi.mocked(fakeBrowser.tabs.create).mockRejectedValueOnce(new Error("Tabs cannot be edited right now"))
+        await expect(open()).rejects.toThrow("Tabs cannot be edited right now")
+        expect(await open()).toEqual({ added: false, resolved: true })
+        expect(opened).toEqual([pageOf(ID)])
+        expect(await db.manga.get(ID)).toMatchObject({ sourceId: "other" })
+    })
+})
+
+describe("a source another title is already on", () => {
+    const others: Array<[string, Partial<LibraryManga>]> = [
+        ["by its id there", { sourceMangaId: "o-1", mangaUrl: "https://moved.example/manga/o-1" }],
+        ["by its address", { sourceMangaId: "older-id", mangaUrl: best.url }]
+    ]
+    it.each(others)("is not given to the opened title as well (%s)", async (_how, over) => {
+        resolveSource.mockResolvedValue(found)
+        const mine = row({
+            id: "other:manga:o-1",
+            title: "Its Other Name",
+            normalizedTitle: "its other name",
+            sourceId: "other",
+            lastReadChapterNumber: 2,
+            ...over
+        })
+        await db.manga.put(mine)
+        expect(await open()).toEqual({ added: true, resolved: false })
+        expect(opened).toEqual([pageOf(ID)])
+        expect(await db.manga.get(mine.id)).toEqual(mine)
+        expect(await db.manga.get(ID)).toMatchObject({ sourceId: "anilist.co" })
+        expect(await db.chapters.count()).toBe(0)
+        expect(await db.sourceLinks.count()).toBe(0)
+    })
+
+    it("goes to one of two titles opened together", async () => {
+        resolveSource.mockResolvedValue(found)
+        const replies = await Promise.all([open(701, "First Distinct Title"), open(702, "Second Distinct Title")])
+        expect(replies.map(reply => reply.resolved).sort()).toEqual([false, true])
+        expect((await db.manga.toArray()).map(m => m.sourceId).sort()).toEqual(["anilist.co", "other"])
+    })
+})
+
 describe("a title already in the library", () => {
+    const noSite: Partial<LibraryManga> = {
+        sourceId: "anilist.co",
+        sourceMangaId: "",
+        mangaUrl: "https://anilist.co/manga/555",
+        manualTracking: true
+    }
     const reading: Partial<LibraryManga> = {
         lastReadChapterNumber: 40,
         lastReadAt: 900,
@@ -251,12 +343,41 @@ describe("a title already in the library", () => {
         expect(await db.chapters.toArray()).toEqual([chapter])
     })
 
-    it("with no site yet, opens as it is and is not searched for again", async () => {
+    it("with no site yet, is searched for again and keeps what the reader set", async () => {
         resolveSource.mockResolvedValue(found)
-        const mine = row({ id: ID, anilistId: 555, sourceId: "anilist.co", manualTracking: true })
-        await db.manga.put(mine)
-        expect(await open()).toEqual({ added: false, resolved: false })
-        expect(await db.manga.toArray()).toEqual([mine])
+        await db.manga.put(row({ id: "import:manga:x", ...noSite, sourceId: "import", ...reading }))
+        expect(await open()).toEqual({ added: false, resolved: true })
+        expect(opened).toEqual([pageOf("import:manga:x")])
+        expect(await db.manga.toArray()).toMatchObject([
+            { id: "import:manga:x", sourceId: "other", mangaUrl: best.url, ...reading, latestChapterNumber: 3 }
+        ])
+    })
+
+    it("that the reader set up without one is not searched for", async () => {
+        resolveSource.mockResolvedValue(found)
+        const kept: Array<[string, Partial<LibraryManga>, boolean]> = [
+            ["tracked by hand on a site", { sourceId: "demo", manualTracking: true }, true],
+            ["tracked by hand on no site", { ...noSite, sourceId: "manual" }, true],
+            ["on an imported site no adapter knows", { sourceId: "old.example", manualTracking: true }, false],
+            ["whose found source was undone", { ...noSite, sourceRestoredAt: 5 }, false],
+            [
+                "logged as already read",
+                {
+                    ...noSite,
+                    status: "completed",
+                    lastReadChapterNumber: 1,
+                    lastReadChapterId: "quick-add:read",
+                    latestChapterId: "quick-add:read"
+                },
+                false
+            ]
+        ]
+        for (const [name, over, resolved] of kept) {
+            const mine = row({ id: ID, anilistId: 555, ...over })
+            await db.manga.put(mine)
+            expect(await open(), name).toEqual({ added: false, resolved })
+            expect(await db.manga.get(ID), name).toEqual(mine)
+        }
         expect(resolveSource).not.toHaveBeenCalled()
     })
 
