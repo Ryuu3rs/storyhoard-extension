@@ -157,8 +157,15 @@ describe("privacy policy: what the build actually does", () => {
 
     it("names the browser's search engine among the outside services", () => {
         expect(policyText("We never sell your data")).toContain(
-            "your browser's search engine (only when you click Search the web)"
+            "your browser's search engine (only when you click Search the web or Search your sites)"
         )
+    })
+
+    it("says Search your sites also sends the addresses of the user's own sites, only on click", () => {
+        const text = policyText("Title lookups")
+        expect(text).toContain("'Search your sites' on a title's page does the same")
+        expect(text).toContain("sends the addresses of up to 8 of the sites in your library")
+        expect(text).toContain("to that search engine, only when you click it")
     })
 })
 

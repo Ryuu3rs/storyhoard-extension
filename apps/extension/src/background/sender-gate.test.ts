@@ -105,6 +105,59 @@ describe("assertSenderMayRequest", () => {
         }
     })
 
+    it("allows exactly this list from a content script, over every request type", async () => {
+        const { RUNTIME_REQUEST_TYPES } = await import("../runtime")
+        const types: string[] = RUNTIME_REQUEST_TYPES
+        const minimal = (type: string) =>
+            type === "settings:update"
+                ? { type, settings: {} }
+                : type === "analytics:record"
+                  ? { type, event: "panel_action" }
+                  : { type }
+        const allowedFrom = (sender: unknown) =>
+            types.filter(type => {
+                try {
+                    check(minimal(type), sender)()
+                    return true
+                } catch {
+                    return false
+                }
+            })
+
+        expect(types.length).toBe(152)
+        expect(allowedFrom(readerTab).sort()).toEqual([
+            "analytics:record",
+            "chapter:siblings",
+            "chapter:track",
+            "library:get",
+            "library:reading-prefs",
+            "panel:resolve-mode",
+            "settings:update",
+            "work:best-for-url",
+            "work:chapter-list",
+            "work:record-chapter-list",
+            "work:track-detected"
+        ])
+        expect(allowedFrom(weebTab).sort()).toEqual([
+            "account:status",
+            "analytics:record",
+            "chapter:siblings",
+            "chapter:track",
+            "handoff:code",
+            "handoff:hello",
+            "library:get",
+            "library:reading-prefs",
+            "panel:resolve-mode",
+            "settings:update",
+            "site:open",
+            "work:best-for-url",
+            "work:chapter-list",
+            "work:record-chapter-list",
+            "work:track-detected"
+        ])
+        expect(allowedFrom(appPage)).toEqual(types)
+    })
+
     it("treats a sender with no extension url as a content script", () => {
         expect(check({ type: "library:clear" }, {})).toThrow(/not allowed/)
         expect(check({ type: "library:clear" }, undefined)).toThrow(/not allowed/)
@@ -144,9 +197,9 @@ describe("a content script on an arbitrary site, through the whole dispatch", ()
     }
 
     async function deliver(message: unknown, sender: unknown) {
-        const { runtimeRequestSchema } = await import("../runtime")
+        const { parseRuntimeRequest } = await import("../runtime")
         const { handlers } = await import("./dispatch")
-        const request = runtimeRequestSchema.parse(message)
+        const request = parseRuntimeRequest(message)
         assertSenderMayRequest(request, sender as Parameters<typeof assertSenderMayRequest>[1], BASE)
         const handler = handlers[request.type] as (r: unknown, c: HandlerContext) => Promise<unknown>
         return handler(request, { sender } as unknown as HandlerContext)

@@ -3,6 +3,7 @@ import type { CatalogTitle } from "./catalog-search"
 import {
     libraryEntryFor,
     matchNames,
+    ownSiteHosts,
     resultIsTitle,
     siteSearchHosts,
     siteSearchUrl,
@@ -118,6 +119,21 @@ describe("search popover helpers", () => {
         const hosts = siteSearchHosts(library, ["zz-new.example"])
         expect(hosts).toHaveLength(9)
         expect(hosts.at(-1)).toBe("zz-new.example")
+    })
+
+    it("lists every one of the user's own sites, most-read first, and never an official one", () => {
+        const library = [
+            ...Array.from({ length: 12 }, (_, i) => `https://site-${i}.example/manga/1`),
+            "https://site-3.example/manga/2",
+            "https://store.official.example/title/1",
+            undefined,
+            "not a url"
+        ]
+        const hosts = ownSiteHosts(library, [{ domain: "official.example", verified: true }])
+        expect(hosts).toHaveLength(12)
+        expect(hosts[0]).toBe("site-3.example")
+        expect(hosts).not.toContain("store.official.example")
+        expect(ownSiteHosts([])).toEqual([])
     })
 
     it("builds a site's own search link", () => {

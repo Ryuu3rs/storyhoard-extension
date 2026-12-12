@@ -5663,21 +5663,40 @@ button.source-menu-btn[aria-expanded="true"] {
     }
 }
 
-/* "Search the web": below every official and on-your-sites option, never above them. */
+/* "Search the web" and "Search your sites": straight under the "Where to read" heading. */
+.where-web-group {
+    display: grid;
+    gap: 8px;
+    margin-bottom: 14px;
+    padding-bottom: 14px;
+    border-bottom: 1px dashed var(--border);
+}
 .where-web {
     display: flex;
     align-items: center;
     flex-wrap: wrap;
     gap: 6px 12px;
-    margin-top: 18px;
-    padding-top: 14px;
-    border-top: 1px dashed var(--border);
+    margin-top: 10px;
 }
-.where-web-hint {
+.where-web-group .where-web {
+    margin-top: 0;
+}
+.where-web-hint,
+.where-sites-hint {
     min-width: 0;
     font-size: 12px;
     color: var(--muted);
     overflow-wrap: anywhere;
+}
+.where-nosite {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 6px 12px;
+}
+.where-nosite .where-empty,
+.where-web-group .where-empty {
+    margin: 0;
 }
 
 /* "Add to library" on a title page: Plan to read, no site needed. */

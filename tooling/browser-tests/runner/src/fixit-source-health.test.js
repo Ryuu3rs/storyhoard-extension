@@ -1,26 +1,16 @@
 import { expect, test } from "@playwright/test"
 import { chromium } from "playwright"
 import { chromiumExtension } from "../../src/paths.js"
+import { extensionDb } from "./extension-db.js"
 
 // Fix-it tells a list too long to read apart from a passing problem, offers to read a short list again, offers a
 // relink for an entry an older version filed under the site's name, and gives a site whose list stopped working
 // one row with its last repair try.
 
-const seed = ({ manga, status, health }) =>
-    new Promise((resolve, reject) => {
-        const open = indexedDB.open("all-mangas-reader")
-        open.onerror = () => reject(open.error)
-        open.onsuccess = () => {
-            const db = open.result
-            const tx = db.transaction(["manga"], "readwrite")
-            for (const m of manga) tx.objectStore("manga").put(m)
-            tx.oncomplete = () => {
-                db.close()
-                chrome.storage.local.set({ updateStatus: status, profileHealth: health }).then(resolve, reject)
-            }
-            tx.onerror = () => reject(tx.error)
-        }
-    })
+const seed = async (page, { manga, status, health }) => {
+    await page.evaluate(extensionDb, { put: { manga } })
+    await page.evaluate(values => chrome.storage.local.set(values), { updateStatus: status, profileHealth: health })
+}
 
 async function openApp() {
     const context = await chromium.launchPersistentContext("", {
@@ -83,7 +73,7 @@ const health = {
 test("a too-long list, a short list, a stopped list and a site-named entry each get their own fix", async () => {
     const { context, page } = await openApp()
     try {
-        await page.evaluate(seed, { manga, status, health })
+        await seed(page, { manga, status, health })
         await page.reload({ waitUntil: "domcontentloaded" })
         await page.locator("nav button", { hasText: "Sources" }).first().click()
         await page

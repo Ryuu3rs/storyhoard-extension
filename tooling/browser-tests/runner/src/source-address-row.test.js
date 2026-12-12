@@ -2,6 +2,7 @@ import { expect, test } from "@playwright/test"
 import { chromium } from "playwright"
 import path from "node:path"
 import { artifactsDirectory, chromiumExtension } from "../../src/paths.js"
+import { extensionDb } from "./extension-db.js"
 
 // A title kept from a source whose adapter is gone is listed as "Source N". Without its address the user
 // had no way to tell which site it was, and the reachability check skipped it, so it read "Not checked yet"
@@ -11,50 +12,23 @@ import { artifactsDirectory, chromiumExtension } from "../../src/paths.js"
 const HOST = "old-reader.invalid"
 
 function seedTitle(worker) {
-    return worker.evaluate(
-        host =>
-            new Promise((resolve, reject) => {
-                const open = indexedDB.open("all-mangas-reader")
-                open.onerror = () => reject(open.error)
-                open.onsuccess = () => {
-                    const tx = open.result.transaction(["manga"], "readwrite")
-                    tx.objectStore("manga").put({
-                        id: "retired-site:manga:demo",
-                        sourceId: "retired-site",
-                        sourceUrl: `https://${host}/series/demo`,
-                        title: "Demo Series",
-                        normalizedTitle: "demo series",
-                        authors: [],
-                        status: "ongoing",
-                        addedAt: 1,
-                        updatedAt: 1
-                    })
-                    tx.oncomplete = () => {
-                        open.result.close()
-                        resolve(true)
-                    }
-                    tx.onerror = () => reject(tx.error)
-                }
-            }),
-        HOST
-    )
+    const title = {
+        id: "retired-site:manga:demo",
+        sourceId: "retired-site",
+        sourceUrl: `https://${HOST}/series/demo`,
+        title: "Demo Series",
+        normalizedTitle: "demo series",
+        authors: [],
+        status: "ongoing",
+        addedAt: 1,
+        updatedAt: 1
+    }
+    return worker.evaluate(extensionDb, { put: { manga: [title] } })
 }
 
-function storedName(worker) {
-    return worker.evaluate(
-        () =>
-            new Promise((resolve, reject) => {
-                const open = indexedDB.open("all-mangas-reader")
-                open.onerror = () => reject(open.error)
-                open.onsuccess = () => {
-                    const req = open.result.transaction(["sourcePrefs"]).objectStore("sourcePrefs").get("retired-site")
-                    req.onsuccess = () => {
-                        open.result.close()
-                        resolve(req.result?.name ?? null)
-                    }
-                }
-            })
-    )
+async function storedName(worker) {
+    const { sourcePrefs } = await worker.evaluate(extensionDb, { read: ["sourcePrefs"] })
+    return sourcePrefs.find(p => p.sourceId === "retired-site")?.name ?? null
 }
 
 test("a source with no adapter shows its address, gets checked, and offers the address as a name", async () => {

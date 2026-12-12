@@ -31,7 +31,7 @@ the extension makes is listed in the privacy policy in Settings and at
 - **Picks for you** from what you read: "because you read" and genre rails, with Mix it up to break up runs of one genre.
 - **Title search** answers from the weeb.ltd catalog (AniList when it cannot). A title's page shows where to read it and where to buy it, official options first.
 - **Add any catalog title** as Plan to read, even with no AniList entry and before you have a place to read it.
-- **Search the web** on a title's page hands its name to your browser's own search engine (asks for the search permission on first use).
+- **Search the web** on a title's page hands its name to your browser's default search engine (asks for the search permission on first use). **Search your sites** does the same, limited to up to 8 of the sites in your library.
 
 **Library & tracking**
 

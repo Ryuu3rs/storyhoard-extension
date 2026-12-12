@@ -13,7 +13,8 @@
     import { savedCoversFor } from "../../src/core/views/covers"
     import type { LibraryManga, LibraryOverview } from "../../src/ui/row-types"
     import { hasNewerChapters } from "../../src/features/library/reading-status"
-    import { rowSubtitle } from "../../src/features/library/popup-row"
+    import { rowSubtitle, visibleRows } from "../../src/features/library/popup-row"
+    import { PopupCovers } from "../../src/ui/popup-covers"
     import { libraryCoverMode, proxiedCoverUrl } from "../../src/features/library/cover-crossorigin"
     import UsageNotice from "../app/UsageNotice.svelte"
 
@@ -97,10 +98,13 @@
     let busy = $state(false)
     let overview = $state.raw<LibraryOverview>({ rows: [], unreadCount: 0, sourceIds: [] })
     let libraryLoaded = $state(false)
+    let showAll = $state(false)
     let opening = $state<string | null>(null)
     // The cached cover blobs the app renders from (read straight out of IndexedDB), falling back to the
     // title's cover address the way the app's library does.
     let coverSrcs = $state<Record<string, string>>({})
+    const covers = new PopupCovers(savedCoversFor)
+    // Cover addresses that failed to load, by address: the same title can still show a different cover.
     let failedCovers = $state<Set<string>>(new Set())
     let permittedOrigins = $state<readonly string[]>(browser.runtime.getManifest().host_permissions ?? [])
     // Held and dismissed start true so the offer never flashes up before they are read.
@@ -130,12 +134,15 @@
         void loadCurrentPage()
         void detectCurrentPage()
         void sendRuntimeMessage<LibraryOverview>({ type: "library:overview" })
-            .then(next => {
-                overview = next
-                void loadCovers(next.rows)
-            })
+            .then(next => showOverview(next))
             .catch(() => undefined)
             .finally(() => (libraryLoaded = true))
+        const revokeCovers = () => covers.revokeAll()
+        window.addEventListener("pagehide", revokeCovers)
+        return () => {
+            window.removeEventListener("pagehide", revokeCovers)
+            revokeCovers()
+        }
     })
 
     // The chapter on screen when its site is a registered source, and whether this site's access is held already
@@ -303,18 +310,21 @@
         void browser.storage.local.set({ [FOLLOW_ALL_DISMISSED_KEY]: true }).catch(() => undefined)
     }
 
-    async function loadCovers(list: LibraryManga[]): Promise<void> {
-        try {
-            const covers = await savedCoversFor(list)
-            const next: Record<string, string> = {}
-            for (const [id, record] of covers) next[id] = URL.createObjectURL(record.blob)
-            coverSrcs = next
-        } catch {
-            // No covers is fine - rows fall back to a title initial.
-        }
+    // Covers are read only for the rows the list renders, and before those rows render, so no row starts on
+    // its cover address and then swaps to the cached copy.
+    async function showOverview(next: LibraryOverview, reload = false): Promise<void> {
+        const rows = visibleRows(next.rows, showAll)
+        coverSrcs = reload ? await covers.reload(rows) : await covers.load(rows)
+        overview = next
     }
 
-    // Unread-first overview, built and kept by the background (see libraryOverview).
+    async function showAllRows(): Promise<void> {
+        coverSrcs = await covers.load(overview.rows)
+        showAll = true
+    }
+
+    // Unread-first overview, built and kept by the background (see libraryOverview). Counts cover every title.
+    const shown = $derived(visibleRows(overview.rows, showAll))
     const unreadCount = $derived(overview.unreadCount)
 
     // Count of unread chapters when both numbers are known, else null (show a plain "New" badge).
@@ -393,8 +403,10 @@
                   ? "Added to your library. This chapter is marked read."
                   : "Already in your library. This chapter is marked read."
             if (result.created) {
-                overview = await sendRuntimeMessage<LibraryOverview>({ type: "library:overview" }).catch(() => overview)
-                void loadCovers(overview.rows)
+                const next = await sendRuntimeMessage<LibraryOverview>({ type: "library:overview" }).catch(
+                    () => undefined
+                )
+                if (next) void showOverview(next, true)
             }
         } catch (cause) {
             message = cause instanceof Error ? cause.message : "This title could not be added."
@@ -505,23 +517,24 @@
         </div>
     {:else}
         <ul class="titles">
-            {#each overview.rows as m (m.id)}
+            {#each shown as m (m.id)}
                 {@const unread = hasNewerChapters(m)}
                 {@const count = newCount(m)}
+                {@const cover = coverSrc(m)}
                 <li>
                     <button
                         type="button"
                         class="row"
                         class:opening={opening === m.id}
                         onclick={() => void openTitle(m)}>
-                        {#if coverSrc(m) && !failedCovers.has(m.id)}
+                        {#if cover && !failedCovers.has(cover)}
                             <img
                                 class="cover"
-                                crossorigin={libraryCoverMode(coverSrc(m), permittedOrigins)}
-                                src={coverSrc(m)}
+                                crossorigin={libraryCoverMode(cover, permittedOrigins)}
+                                src={cover}
                                 alt=""
                                 loading="lazy"
-                                onerror={() => (failedCovers = new Set(failedCovers).add(m.id))} />
+                                onerror={() => (failedCovers = new Set(failedCovers).add(cover))} />
                         {:else}
                             <span class="cover placeholder">{m.title.slice(0, 1)}</span>
                         {/if}
@@ -536,5 +549,8 @@
                 </li>
             {/each}
         </ul>
+        {#if shown.length < overview.rows.length}
+            <button type="button" class="icon show-all" onclick={showAllRows}>Show all {overview.rows.length}</button>
+        {/if}
     {/if}
 </main>

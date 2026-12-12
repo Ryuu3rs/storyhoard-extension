@@ -1,6 +1,7 @@
 import { expect, test } from "@playwright/test"
 import { chromium } from "playwright"
 import { chromiumExtension } from "../../src/paths.js"
+import { extensionDb } from "./extension-db.js"
 
 // The Continue shelf on Activity: a title whose last read chapter has no number had no "Ch N of M" line,
 // so its button sat a line higher than its neighbours'. Every card now carries the line and its button sits
@@ -23,33 +24,6 @@ const row = (id, title, extra) => ({
     ...extra
 })
 
-// Runs in the extension's worker before any app page is open. The rows go in once the extension has created its
-// database; until then an open would create an empty one in its place, so that open is called off and tried again.
-const seed = manga =>
-    new Promise((resolve, reject) => {
-        const deadline = Date.now() + 20_000
-        const attempt = () => {
-            const open = indexedDB.open("all-mangas-reader")
-            open.onupgradeneeded = () => open.transaction.abort()
-            open.onerror = () => {
-                if (open.error?.name !== "AbortError") return reject(open.error)
-                if (Date.now() > deadline) return reject(new Error("The extension never created its database"))
-                setTimeout(attempt, 100)
-            }
-            open.onsuccess = () => {
-                const db = open.result
-                const tx = db.transaction(["manga"], "readwrite")
-                for (const m of manga) tx.objectStore("manga").put(m)
-                tx.oncomplete = () => {
-                    db.close()
-                    resolve()
-                }
-                tx.onerror = () => reject(tx.error)
-            }
-        }
-        attempt()
-    })
-
 async function openApp(manga) {
     const context = await chromium.launchPersistentContext("", {
         channel: "chromium",
@@ -61,7 +35,8 @@ async function openApp(manga) {
         await context.route(/^https?:\/\//, route => route.fulfill({ status: 404, body: "" }))
         let [worker] = context.serviceWorkers()
         worker ??= await context.waitForEvent("serviceworker")
-        await worker.evaluate(seed, manga)
+        // Before any app page is open, so the first one already lists these titles.
+        await worker.evaluate(extensionDb, { put: { manga } })
         const page = await context.newPage()
         await page.goto(`chrome-extension://${new URL(worker.url()).host}/app.html`, { waitUntil: "domcontentloaded" })
         return { context, page }
