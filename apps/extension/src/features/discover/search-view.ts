@@ -111,6 +111,18 @@ export function topReadingHosts(urls: readonly (string | undefined)[], limit = 8
         .map(([host]) => host)
 }
 
+// The user's own sites, by how many library titles each holds, for "Search your sites". Only addresses from
+// the user's library count, never a built-in list, and an official site is never one of them (D6).
+export function ownSiteHosts(
+    libraryUrls: readonly (string | undefined)[],
+    officialSites: readonly OfficialSite[] = OFFICIAL_SITES_DEFAULT
+): string[] {
+    return topReadingHosts(
+        libraryUrls.filter(url => !isOfficialUrl(url, officialSites)),
+        Number.POSITIVE_INFINITY
+    )
+}
+
 // The sites offered under "Search a site yourself": the ones the user reads on most, then every listed source
 // the title search cannot read itself, so a site the Sources page says to search on the site always has its link
 // here, even before any title is filed under it.

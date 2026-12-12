@@ -175,6 +175,8 @@ export async function handleTabUpdated(
         offeredUrl.delete(tabId)
         await clearAddAvailableBadge(tabId).catch(() => {})
     }
+    // A title, favicon or audio change says nothing about the page, and nothing below acts on one.
+    if (!changeInfo.url && !changeInfo.status) return
     const internal = isInternalTab(tabId)
 
     // Added sources are re-registered from storage each time the worker starts, and a worker woken
@@ -214,6 +216,22 @@ export async function handleTabUpdated(
             void nameTitleFromTab(tabId, changeInfo.url, SPA_SETTLE_MS).catch(() => {})
         }
         await offerAfterSettle(tabId, changeInfo.url)
+    }
+}
+
+type TabUpdatedListener = Parameters<typeof browser.tabs.onUpdated.addListener>[0]
+
+// handleTabUpdated acts only on a page's status and address. Firefox drops every other change before it
+// wakes the event page; Chromium takes no filter here. No URL filter: a user-added site's origin is not in
+// SOURCE_ORIGINS, so it would never fire for one.
+export function listenForTabUpdates(listener: TabUpdatedListener): void {
+    if (import.meta.env.BROWSER === "firefox") {
+        const event = browser.tabs.onUpdated as unknown as {
+            addListener(listener: TabUpdatedListener, filter: { properties: string[] }): void
+        }
+        event.addListener(listener, { properties: ["status", "url"] })
+    } else {
+        browser.tabs.onUpdated.addListener(listener)
     }
 }
 
