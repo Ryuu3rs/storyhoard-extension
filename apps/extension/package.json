@@ -9,10 +9,13 @@
         "dev:firefox": "wxt -b firefox",
         "build": "wxt build",
         "build:firefox": "wxt build -b firefox",
+        "build:perf": "wxt build --mode perf",
+        "build:perf:firefox": "wxt build -b firefox --mode perf",
         "zip": "wxt zip",
         "zip:firefox": "wxt zip -b firefox",
         "typecheck": "wxt prepare && svelte-check --tsconfig ./tsconfig.json",
         "test": "vitest run",
+        "bench": "vitest bench --run",
         "postinstall": "wxt prepare"
     },
     "dependencies": {

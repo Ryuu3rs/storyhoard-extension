@@ -1,6 +1,7 @@
 import { expect, test } from "@playwright/test"
 import { chromium } from "playwright"
 import { chromiumExtension } from "../../src/paths.js"
+import { extensionDb } from "./extension-db.js"
 
 // Races around the title dialog's "Merge into…" picker. library:merge first writes a full
 // restore point (createBackup), which takes real time on a big library; the stub below stands in
@@ -49,45 +50,15 @@ const copyChapter = {
 }
 const copyHistory = { mangaId: copy.id, chapterId: copyChapter.id, type: "completed", occurredAt: 1000 }
 
-const seed = ({ titles, chapter, event }) =>
-    new Promise((resolve, reject) => {
-        const open = indexedDB.open("all-mangas-reader")
-        open.onerror = () => reject(open.error)
-        open.onsuccess = () => {
-            const db = open.result
-            const tx = db.transaction(["manga", "chapters", "historyEvents"], "readwrite")
-            for (const manga of titles) tx.objectStore("manga").put(manga)
-            tx.objectStore("chapters").put(chapter)
-            tx.objectStore("historyEvents").put(event)
-            tx.oncomplete = () => {
-                db.close()
-                resolve()
-            }
-            tx.onerror = () => reject(tx.error)
-        }
-    })
-
-const readState = ids =>
-    new Promise((resolve, reject) => {
-        const open = indexedDB.open("all-mangas-reader")
-        open.onerror = () => reject(open.error)
-        open.onsuccess = () => {
-            const db = open.result
-            const tx = db.transaction(["manga", "historyEvents"], "readonly")
-            const titles = tx.objectStore("manga").getAll()
-            const events = tx.objectStore("historyEvents").getAll()
-            tx.oncomplete = () => {
-                db.close()
-                const byId = new Map(titles.result.map(m => [m.id, m]))
-                resolve({
-                    copyGone: !byId.has(ids.copy),
-                    trackedRead: byId.get(ids.tracked)?.lastReadChapterNumber,
-                    historyOwners: events.result.map(e => e.mangaId)
-                })
-            }
-            tx.onerror = () => reject(tx.error)
-        }
-    })
+const readState = async (page, ids) => {
+    const { manga, historyEvents } = await page.evaluate(extensionDb, { read: ["manga", "historyEvents"] })
+    const byId = new Map(manga.map(m => [m.id, m]))
+    return {
+        copyGone: !byId.has(ids.copy),
+        trackedRead: byId.get(ids.tracked)?.lastReadChapterNumber,
+        historyOwners: historyEvents.map(e => e.mangaId)
+    }
+}
 
 async function openCopyDialog() {
     const context = await chromium.launchPersistentContext("", {
@@ -102,7 +73,9 @@ async function openCopyDialog() {
     const page = await context.newPage()
     await page.goto(`chrome-extension://${new URL(worker.url()).host}/app.html`, { waitUntil: "domcontentloaded" })
     await page.waitForTimeout(1500)
-    await page.evaluate(seed, { titles: [tracked, copy], chapter: copyChapter, event: copyHistory })
+    await page.evaluate(extensionDb, {
+        put: { manga: [tracked, copy], chapters: [copyChapter], historyEvents: [copyHistory] }
+    })
     await page.reload({ waitUntil: "domcontentloaded" })
     await page.getByRole("navigation", { name: "Main navigation" }).getByRole("button", { name: "Library" }).click()
     await page.getByRole("tab", { name: /^All\b/ }).click()
@@ -138,7 +111,7 @@ test("Remove on the same dialog is blocked while a merge of that title is still 
             .click({ timeout: 1000 })
             .catch(() => {})
         await page.waitForTimeout(3500)
-        const state = await page.evaluate(readState, { copy: copy.id, tracked: tracked.id })
+        const state = await readState(page, { copy: copy.id, tracked: tracked.id })
         console.log("after merge + remove race:", JSON.stringify(state))
         // The merge was confirmed first: its history must end up on the tracked title.
         expect(state.historyOwners).toEqual([tracked.id])
@@ -160,7 +133,7 @@ test("the dialog stays put while a merge runs, then shows the kept title", async
         await page.keyboard.press("Escape")
         await expect(dialog).toBeVisible()
         await expect(page.getByRole("dialog", { name: tracked.title, exact: true })).toBeVisible({ timeout: 5000 })
-        const state = await page.evaluate(readState, { copy: copy.id, tracked: tracked.id })
+        const state = await readState(page, { copy: copy.id, tracked: tracked.id })
         expect(state.copyGone).toBe(true)
         expect(state.historyOwners).toEqual([tracked.id])
     } finally {

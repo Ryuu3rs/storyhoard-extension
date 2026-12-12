@@ -3,6 +3,7 @@ import { chromium } from "playwright"
 import { mkdirSync } from "node:fs"
 import path from "node:path"
 import { artifactsDirectory, chromiumExtension } from "../../src/paths.js"
+import { extensionDb } from "./extension-db.js"
 
 // After an update check where some titles could not be checked because their site is not connected, the
 // Fix updates page under Sources lists them. Activity must not then claim everything is up to date: those
@@ -41,22 +42,7 @@ const PROFILE = {
     series: { urlTemplate: "/series/{slug}", titlePattern: "<title>(?<title>[^<]+)</title>" }
 }
 
-const seed = ({ manga, profiles }) =>
-    new Promise((resolve, reject) => {
-        const open = indexedDB.open("all-mangas-reader")
-        open.onerror = () => reject(open.error)
-        open.onsuccess = () => {
-            const db = open.result
-            const tx = db.transaction(["manga", "archProfiles"], "readwrite")
-            for (const m of manga) tx.objectStore("manga").put(m)
-            for (const p of profiles) tx.objectStore("archProfiles").put(p)
-            tx.oncomplete = () => {
-                db.close()
-                resolve()
-            }
-            tx.onerror = () => reject(tx.error)
-        }
-    })
+const seed = (page, { manga, profiles }) => page.evaluate(extensionDb, { put: { manga, archProfiles: profiles } })
 
 test("Activity does not say everything is up to date when titles could not be checked", async () => {
     const context = await chromium.launchPersistentContext("", {
@@ -73,7 +59,7 @@ test("Activity does not say everything is up to date when titles could not be ch
         const page = await context.newPage()
         await page.goto(appUrl, { waitUntil: "domcontentloaded" })
         await page.waitForTimeout(1500)
-        await page.evaluate(seed, {
+        await seed(page, {
             manga: [row("t1", "Unchecked One"), row("t2", "Unchecked Two")],
             profiles: [{ id: "oldreader", profile: PROFILE, importedAt: 1, origin: "seed" }]
         })
@@ -194,7 +180,7 @@ test("Reconnect offers to turn on both sites when two are off", async () => {
             sourceUrl: `https://${OTHER}/series/${id}/chapter-1`,
             mangaUrl: `https://${OTHER}/series/${id}`
         })
-        await page.evaluate(seed, {
+        await seed(page, {
             manga: [row("t1", "Unchecked One"), otherRow("t2", "Unchecked Two")],
             profiles: [
                 { id: "oldreader", profile: PROFILE, importedAt: 1, origin: "seed" },

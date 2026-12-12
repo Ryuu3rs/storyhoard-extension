@@ -5,6 +5,7 @@ import { tmpdir } from "node:os"
 import path from "node:path"
 import { fileURLToPath } from "node:url"
 import { chromiumExtension } from "../../src/paths.js"
+import { extensionDb } from "./extension-db.js"
 import { addSiteFromPopup } from "./toolbar-popup.js"
 
 // A title read on a detected site is tracked under the site's observe-only source. Adding the site moves the
@@ -42,27 +43,12 @@ async function openSources(app) {
 }
 
 // The rows the extension keeps for one source: its ranking rows and its place in the source order.
-function storedFor(worker, sourceId) {
-    return worker.evaluate(
-        id =>
-            new Promise((resolve, reject) => {
-                const open = indexedDB.open("all-mangas-reader")
-                open.onerror = () => reject(open.error)
-                open.onsuccess = () => {
-                    const tx = open.result.transaction(["versions", "sourcePrefs"], "readonly")
-                    const versions = tx.objectStore("versions").getAll()
-                    const pref = tx.objectStore("sourcePrefs").get(id)
-                    tx.oncomplete = () => {
-                        resolve({
-                            versions: versions.result.filter(v => v.sourceId === id).length,
-                            pref: pref.result ?? null
-                        })
-                        open.result.close()
-                    }
-                }
-            }),
-        sourceId
-    )
+async function storedFor(worker, sourceId) {
+    const { versions, sourcePrefs } = await worker.evaluate(extensionDb, { read: ["versions", "sourcePrefs"] })
+    return {
+        versions: versions.filter(v => v.sourceId === sourceId).length,
+        pref: sourcePrefs.find(p => p.sourceId === sourceId) ?? null
+    }
 }
 
 test("adding a detected site leaves one source row, the added site's, holding the title", async () => {

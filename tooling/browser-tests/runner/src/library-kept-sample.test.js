@@ -1,6 +1,7 @@
 import { expect, test } from "@playwright/test"
 import { chromium } from "playwright"
 import { chromiumExtension } from "../../src/paths.js"
+import { extensionDb } from "./extension-db.js"
 
 // A sample title the user kept through the update (its sample cover cleared) is theirs: no Sample chip, and it
 // counts in the Sources filter like any title. A sample still carrying its sample cover stays a sample.
@@ -21,22 +22,6 @@ const row = (id, title, extra = {}) => ({
     ...extra
 })
 
-const seed = manga =>
-    new Promise((resolve, reject) => {
-        const open = indexedDB.open("all-mangas-reader")
-        open.onerror = () => reject(open.error)
-        open.onsuccess = () => {
-            const db = open.result
-            const tx = db.transaction(["manga"], "readwrite")
-            for (const m of manga) tx.objectStore("manga").put(m)
-            tx.oncomplete = () => {
-                db.close()
-                resolve()
-            }
-            tx.onerror = () => reject(tx.error)
-        }
-    })
-
 test("a kept sample loses its Sample chip, an untouched one keeps it", async () => {
     const context = await chromium.launchPersistentContext("", {
         channel: "chromium",
@@ -51,11 +36,15 @@ test("a kept sample loses its Sample chip, an untouched one keeps it", async () 
         const page = await context.newPage()
         await page.goto(`chrome-extension://${new URL(worker.url()).host}/app.html`, { waitUntil: "domcontentloaded" })
         await page.waitForTimeout(1500)
-        await page.evaluate(seed, [
-            row("seed-a-001", "Sample Untouched", { coverUrl: "/sample-covers/a.jpg" }),
-            row("seed-a-002", "Sample Kept", { lastReadChapterNumber: 4 }),
-            row("own-1", "Own Title")
-        ])
+        await page.evaluate(extensionDb, {
+            put: {
+                manga: [
+                    row("seed-a-001", "Sample Untouched", { coverUrl: "/sample-covers/a.jpg" }),
+                    row("seed-a-002", "Sample Kept", { lastReadChapterNumber: 4 }),
+                    row("own-1", "Own Title")
+                ]
+            }
+        })
         await page.reload({ waitUntil: "domcontentloaded" })
         await page
             .getByRole("navigation", { name: "Main navigation" })
