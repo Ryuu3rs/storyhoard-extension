@@ -69,6 +69,7 @@ test("the library opens on Updates when something is new, and offers All per pag
 
         await page.getByRole("tab", { name: /^All\b/ }).click()
         await page.getByRole("button", { name: /^Filter/ }).click()
+        await page.getByRole("tab", { name: "Display" }).click()
         await page.getByLabel("Items per page").selectOption({ label: "All" })
         await page.keyboard.press("Escape")
         await expect(page.getByRole("button", { name: /Load more/ })).toHaveCount(0)

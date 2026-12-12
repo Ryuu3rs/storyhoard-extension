@@ -21,9 +21,13 @@
         LIBRARY_SORTS,
         MORE_STATUSES,
         TAB_STATUSES,
+        availableFilterTabs,
+        filterTabCounts,
+        filterTabLabel,
         filterTokens,
         moveMenuFocus,
         nextTabIndex,
+        shownFilterTab,
         sortLabel,
         statusLabel,
         type FilterTokenKey,
@@ -137,6 +141,8 @@
             }
         })
         .catch(() => undefined)
+
+    void libraryPage.loadFilterTab()
 </script>
 
 <script lang="ts">
@@ -810,6 +816,10 @@
 
     let filterSheetEl = $state<HTMLElement>()
 
+    let filterTabsEl = $state<HTMLElement>()
+
+    let filterPanelsEl = $state<HTMLElement>()
+
     let filterButtonEl = $state<HTMLButtonElement>()
 
     let toolsButtonEl = $state<HTMLButtonElement>()
@@ -887,6 +897,26 @@
               ]
     )
 
+    const filterTabs = $derived(
+        availableFilterTabs({
+            tags: allCategories.length > 0,
+            genre: allGenres.length > 0,
+            source: librarySources.length > 0
+        })
+    )
+
+    const filterTab = $derived(shownFilterTab(filterTabs, libraryPage.filterTab))
+
+    const filterTabActive = $derived(filterTabCounts(libraryTokens, libraryFilter))
+
+    $effect(() => {
+        // Each tab starts at the top of its options, with the tab itself in view when the row scrolls.
+        const selected = filterTabsEl?.querySelector<HTMLElement>(`#lib-ftab-${filterTab}`)
+        if (filterTabsEl && selected)
+            filterTabsEl.scrollLeft = selected.offsetLeft - (filterTabsEl.clientWidth - selected.offsetWidth) / 2
+        if (filterPanelsEl) filterPanelsEl.scrollTop = 0
+    })
+
     const moreStatusActive = $derived(MORE_STATUSES.includes(libraryFilter))
 
     function closeFilterSheet(returnFocus = true) {
@@ -946,13 +976,13 @@
         if (next && !next.closest(".lib-sheet, .lib-filter-btn, .palette-overlay")) closeFilterSheet(false)
     }
 
-    function tabKeydown(e: KeyboardEvent, index: number) {
-        const next = nextTabIndex(index, TAB_STATUSES.length, e.key)
+    function tabKeydown<T>(e: KeyboardEvent, tabs: readonly T[], index: number, pick: (tab: T) => void) {
+        const next = nextTabIndex(index, tabs.length, e.key)
         if (next === null) return
         e.preventDefault()
-        const status = TAB_STATUSES[next]
-        if (!status) return
-        libraryFilter = status
+        const tab = tabs[next]
+        if (tab === undefined) return
+        pick(tab)
         const list = (e.currentTarget as HTMLElement).closest('[role="tablist"]')
         void tick().then(() => list?.querySelectorAll<HTMLElement>('[role="tab"]')[next]?.focus())
     }
@@ -1349,9 +1379,31 @@
                             ><path d="M6 6l12 12M18 6L6 18"></path></svg
                         ></button>
                 </div>
-                <div class="lib-sheet-b">
-                    <div class="lib-grp" role="group" aria-labelledby="lib-grp-status">
-                        <p class="lib-gh" id="lib-grp-status">Status</p>
+                <div class="lib-sheet-tabs" role="tablist" aria-label="Filter groups" bind:this={filterTabsEl}>
+                    {#each filterTabs as t, i (t)}
+                        <button
+                            type="button"
+                            role="tab"
+                            id="lib-ftab-{t}"
+                            class="lib-tab"
+                            class:on={filterTab === t}
+                            aria-selected={filterTab === t}
+                            aria-controls="lib-panel-{t}"
+                            tabindex={filterTab === t ? 0 : -1}
+                            onclick={() => libraryPage.pickFilterTab(t)}
+                            onkeydown={e => tabKeydown(e, filterTabs, i, tab => libraryPage.pickFilterTab(tab))}
+                            >{filterTabLabel(t)}{#if filterTabActive[t] > 0}<span class="lib-tab-dot"
+                                    ><span class="visually-hidden">{filterTabActive[t]} active</span></span
+                                >{/if}</button>
+                    {/each}
+                </div>
+                <div class="lib-sheet-b" bind:this={filterPanelsEl}>
+                    <div
+                        class="lib-grp"
+                        role="tabpanel"
+                        id="lib-panel-status"
+                        aria-labelledby="lib-ftab-status"
+                        hidden={filterTab !== "status"}>
                         <div class="lib-opts">
                             {#each [...TAB_STATUSES, ...MORE_STATUSES] as f (f)}
                                 <button
@@ -1365,9 +1417,14 @@
                         </div>
                     </div>
                     {#if allCategories.length > 0}
-                        <div class="lib-grp" role="group" aria-labelledby="lib-grp-tags">
+                        <div
+                            class="lib-grp"
+                            role="tabpanel"
+                            id="lib-panel-tags"
+                            aria-labelledby="lib-ftab-tags"
+                            hidden={filterTab !== "tags"}>
                             <p class="lib-gh">
-                                <span id="lib-grp-tags">Tags</span>
+                                <span>Tags</span>
                                 <button
                                     type="button"
                                     class="btn-sm btn-quiet lib-gh-act"
@@ -1392,8 +1449,12 @@
                         </div>
                     {/if}
                     {#if allGenres.length > 0}
-                        <div class="lib-grp" role="group" aria-labelledby="lib-grp-genre">
-                            <p class="lib-gh" id="lib-grp-genre">Genre</p>
+                        <div
+                            class="lib-grp"
+                            role="tabpanel"
+                            id="lib-panel-genre"
+                            aria-labelledby="lib-ftab-genre"
+                            hidden={filterTab !== "genre"}>
                             <div class="lib-opts">
                                 {#each shownGenres as genre (genre)}
                                     <button
@@ -1415,9 +1476,14 @@
                             </div>
                         </div>
                     {/if}
-                    <div class="lib-grp" role="group" aria-labelledby="lib-grp-rating">
-                        <p class="lib-gh" id="lib-grp-rating">Rating and freshness</p>
-                        <div class="lib-opts" role="group" aria-label="Minimum rating">
+                    <div
+                        class="lib-grp"
+                        role="tabpanel"
+                        id="lib-panel-rating"
+                        aria-labelledby="lib-ftab-rating"
+                        hidden={filterTab !== "rating"}>
+                        <p class="lib-gh" id="lib-gh-rating">Minimum rating</p>
+                        <div class="lib-opts" role="group" aria-labelledby="lib-gh-rating">
                             {#each [0, 1, 2, 3, 4, 5] as r (r)}
                                 <button
                                     type="button"
@@ -1428,7 +1494,8 @@
                                     >{r === 0 ? "Any rating" : r === 5 ? "5" : `${r}+`}</button>
                             {/each}
                         </div>
-                        <div class="lib-opts" role="group" aria-label="Updated since">
+                        <p class="lib-gh" id="lib-gh-updated">Updated since</p>
+                        <div class="lib-opts" role="group" aria-labelledby="lib-gh-updated">
                             {#each [0, 7, 30, 90] as d (d)}
                                 <button
                                     type="button"
@@ -1441,8 +1508,12 @@
                         </div>
                     </div>
                     {#if librarySources.length > 0}
-                        <div class="lib-grp" role="group" aria-labelledby="lib-grp-source">
-                            <p class="lib-gh" id="lib-grp-source">Source</p>
+                        <div
+                            class="lib-grp"
+                            role="tabpanel"
+                            id="lib-panel-source"
+                            aria-labelledby="lib-ftab-source"
+                            hidden={filterTab !== "source"}>
                             <div class="lib-opts">
                                 <button
                                     type="button"
@@ -1464,8 +1535,12 @@
                             </div>
                         </div>
                     {/if}
-                    <div class="lib-grp lib-grp-last" role="group" aria-labelledby="lib-grp-display">
-                        <p class="lib-gh" id="lib-grp-display">Display</p>
+                    <div
+                        class="lib-grp"
+                        role="tabpanel"
+                        id="lib-panel-display"
+                        aria-labelledby="lib-ftab-display"
+                        hidden={filterTab !== "display"}>
                         <div class="lib-display">
                             <label class="lib-field">
                                 <span class="muted">Sort</span>
@@ -1527,7 +1602,7 @@
                 aria-selected={libraryFilter === f}
                 tabindex={libraryFilter === f || (moreStatusActive && i === 0) ? 0 : -1}
                 onclick={() => (libraryFilter = f)}
-                onkeydown={e => tabKeydown(e, i)}
+                onkeydown={e => tabKeydown(e, TAB_STATUSES, i, f => (libraryFilter = f))}
                 >{statusLabel(f)} <span class="lib-count">{statusCounts[f] ?? 0}</span></button>
         {/each}
     </div>
