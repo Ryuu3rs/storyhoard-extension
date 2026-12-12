@@ -1,6 +1,7 @@
 import { expect, test } from "@playwright/test"
 import { chromium } from "playwright"
 import { chromiumExtension } from "../../src/paths.js"
+import { extensionDb } from "./extension-db.js"
 
 // Opening Sources checks every source once. A check that fails must not start the next one straight away:
 // the page used to re-run it as fast as the background could answer for as long as Sources stayed open.
@@ -8,33 +9,18 @@ import { chromiumExtension } from "../../src/paths.js"
 const HOST = "ping-loop.example"
 
 function seedTitle(worker) {
-    return worker.evaluate(
-        host =>
-            new Promise((resolve, reject) => {
-                const open = indexedDB.open("all-mangas-reader")
-                open.onerror = () => reject(open.error)
-                open.onsuccess = () => {
-                    const tx = open.result.transaction(["manga"], "readwrite")
-                    tx.objectStore("manga").put({
-                        id: "ping-loop-site:manga:demo",
-                        sourceId: "ping-loop-site",
-                        sourceUrl: `https://${host}/series/demo`,
-                        title: "Ping Loop Demo",
-                        normalizedTitle: "ping loop demo",
-                        authors: [],
-                        status: "ongoing",
-                        addedAt: 1,
-                        updatedAt: 1
-                    })
-                    tx.oncomplete = () => {
-                        open.result.close()
-                        resolve(true)
-                    }
-                    tx.onerror = () => reject(tx.error)
-                }
-            }),
-        HOST
-    )
+    const title = {
+        id: "ping-loop-site:manga:demo",
+        sourceId: "ping-loop-site",
+        sourceUrl: `https://${HOST}/series/demo`,
+        title: "Ping Loop Demo",
+        normalizedTitle: "ping loop demo",
+        authors: [],
+        status: "ongoing",
+        addedAt: 1,
+        updatedAt: 1
+    }
+    return worker.evaluate(extensionDb, { put: { manga: [title] } })
 }
 
 test("a failing reachability check is not re-run in a loop while Sources is open", async () => {

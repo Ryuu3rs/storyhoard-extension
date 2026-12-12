@@ -26,8 +26,8 @@ function updateOpenTabRecord(change: (ids: number[]) => number[]): Promise<void>
             const stored = (await area.get(OPEN_TABS_KEY))[OPEN_TABS_KEY]
             const ids = Array.isArray(stored) ? stored.filter((id): id is number => typeof id === "number") : []
             const next = change(ids)
-            if (next.length === 0) await area.remove(OPEN_TABS_KEY)
-            else await area.set({ [OPEN_TABS_KEY]: next })
+            if (next.length > 0) await area.set({ [OPEN_TABS_KEY]: next })
+            else if (stored !== undefined) await area.remove(OPEN_TABS_KEY)
         })
         .catch(() => {})
     openTabRecordQueue = run

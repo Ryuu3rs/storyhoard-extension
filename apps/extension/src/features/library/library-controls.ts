@@ -89,6 +89,50 @@ export function filterTokens(f: FilterState): FilterToken[] {
     return out
 }
 
+// The Filter sheet's tabs, one per group of options, in sheet order.
+export const FILTER_TABS = [
+    ["status", "Status"],
+    ["tags", "Tags"],
+    ["genre", "Genre"],
+    ["rating", "Rating"],
+    ["source", "Source"],
+    ["display", "Display"]
+] as const
+export type FilterTab = (typeof FILTER_TABS)[number][0]
+export function isFilterTab(v: unknown): v is FilterTab {
+    return FILTER_TABS.some(([tab]) => tab === v)
+}
+export function filterTabLabel(tab: FilterTab): string {
+    return FILTER_TABS.find(([t]) => t === tab)?.[1] ?? tab
+}
+
+// A group with nothing to choose from gets no tab.
+export function availableFilterTabs(has: { tags: boolean; genre: boolean; source: boolean }): FilterTab[] {
+    const empty = new Set<FilterTab>()
+    if (!has.tags) empty.add("tags")
+    if (!has.genre) empty.add("genre")
+    if (!has.source) empty.add("source")
+    return FILTER_TABS.map(([tab]) => tab).filter(tab => !empty.has(tab))
+}
+
+export function shownFilterTab(tabs: readonly FilterTab[], remembered: FilterTab): FilterTab {
+    return tabs.includes(remembered) ? remembered : (tabs[0] ?? "status")
+}
+
+const TOKEN_TABS: Record<FilterTokenKey, FilterTab> = {
+    tag: "tags",
+    genre: "genre",
+    source: "source",
+    rating: "rating",
+    updated: "rating"
+}
+// Active filters per tab. Status is left out, as in the Filter button's number: the Library always has one picked.
+export function filterTabCounts(tokens: readonly Pick<FilterToken, "key">[]): Record<FilterTab, number> {
+    const counts = { status: 0, tags: 0, genre: 0, rating: 0, source: 0, display: 0 }
+    for (const { key } of tokens) counts[TOKEN_TABS[key]] += 1
+    return counts
+}
+
 // Arrow keys, Home and End move focus between the enabled items of a menu. Returns true when the key was used.
 export function moveMenuFocus(menu: HTMLElement, key: string): boolean {
     const items = [...menu.querySelectorAll<HTMLElement>('[role="menuitem"], [role="menuitemradio"]')].filter(

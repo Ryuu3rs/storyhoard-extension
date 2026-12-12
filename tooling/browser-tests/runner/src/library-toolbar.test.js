@@ -3,6 +3,7 @@ import { chromium } from "playwright"
 import { mkdirSync } from "node:fs"
 import path from "node:path"
 import { artifactsDirectory, chromiumExtension } from "../../src/paths.js"
+import { extensionDb } from "./extension-db.js"
 
 // The Library toolbar: one calm bar (search, view, sort, Filter, Library tools), four status tabs plus More,
 // one Filter sheet, removable filter tokens, and a contextual bar while titles are selected. Keyboard paths
@@ -51,22 +52,6 @@ const LIBRARY = [
     row("crane", "Paper Crane Knight", { latestChapterNumber: 21, lastReadChapterNumber: 21 })
 ]
 
-const seed = manga =>
-    new Promise((resolve, reject) => {
-        const open = indexedDB.open("all-mangas-reader")
-        open.onerror = () => reject(open.error)
-        open.onsuccess = () => {
-            const db = open.result
-            const tx = db.transaction(["manga"], "readwrite")
-            for (const m of manga) tx.objectStore("manga").put(m)
-            tx.oncomplete = () => {
-                db.close()
-                resolve()
-            }
-            tx.onerror = () => reject(tx.error)
-        }
-    })
-
 async function openLibrary({ width = 1280, height = 900, theme = "dark", library = LIBRARY } = {}) {
     const context = await chromium.launchPersistentContext("", {
         channel: "chromium",
@@ -83,7 +68,7 @@ async function openLibrary({ width = 1280, height = 900, theme = "dark", library
     page.on("pageerror", e => errors.push(e.message))
     await page.goto(appUrl, { waitUntil: "domcontentloaded" })
     await page.waitForTimeout(1500)
-    await page.evaluate(seed, library)
+    await page.evaluate(extensionDb, { put: { manga: library } })
     await page.goto(appUrl, { waitUntil: "domcontentloaded" })
     await page.evaluate(t => (document.documentElement.dataset.theme = t), theme)
     const nav = page.getByRole("navigation", { name: "Main navigation" })
@@ -97,6 +82,7 @@ async function openLibrary({ width = 1280, height = 900, theme = "dark", library
     return { context, page, errors }
 }
 
+const sheetTab = (sheet, name) => sheet.getByRole("tab", { name: new RegExp(`^${name}`) })
 const titles = page => page.locator(".poster-grid article .poster-title")
 
 test("the calm bar holds search, view, sort, Filter and Library tools, and opens on Updates", async () => {
@@ -166,12 +152,16 @@ test("the Filter sheet filters, shows counts, makes tokens, and works from the k
         await expect(sheet).toBeVisible()
         await expect(sheet.getByRole("button", { name: "Close filters" })).toBeFocused()
 
+        await expect(sheet.getByRole("tab")).toHaveText(["Status", "Tags", "Genre", "Rating", "Source", "Display"])
+        await expect(sheet.getByRole("button", { name: /^Updates/ }).locator(".chip-count")).toHaveText("3")
+        await sheetTab(sheet, "Genre").click()
+        await expect(sheet.getByRole("button", { name: /^Fantasy/ }).locator(".chip-count")).toHaveText("2")
+        await sheetTab(sheet, "Tags").click()
         const weekly = sheet.getByRole("button", { name: /^weekly/ })
         await expect(weekly.locator(".chip-count")).toHaveText("2")
-        await expect(sheet.getByRole("button", { name: /^Fantasy/ }).locator(".chip-count")).toHaveText("2")
-        await expect(sheet.getByRole("button", { name: /^Updates/ }).locator(".chip-count")).toHaveText("3")
         await weekly.click()
         await expect(weekly).toHaveAttribute("aria-pressed", "true")
+        await sheetTab(sheet, "Rating").click()
         await sheet.getByRole("button", { name: "4+", exact: true }).click()
         await expect(sheet.getByRole("button", { name: "Show 1 title" })).toBeVisible()
         await expect(titles(page)).toHaveText(["Lanternfall"])
@@ -202,11 +192,66 @@ test("the Filter sheet filters, shows counts, makes tokens, and works from the k
         await expect(titles(page)).toHaveCount(5)
 
         await filterBtn.click()
+        await sheetTab(sheet, "Display").click()
         await sheet.getByLabel("Items per page").selectOption({ label: "10" })
         await sheet.getByRole("group", { name: "View" }).getByRole("button", { name: "List" }).click()
         await page.locator("main").click({ position: { x: 4, y: 4 } })
         await expect(sheet).toHaveCount(0)
         await expect(page.locator(".list-view")).toBeVisible()
+    } finally {
+        await context.close()
+    }
+})
+
+test("the Filter sheet reopens on the tab it was left on, after closing and after a reload", async () => {
+    const { context, page, errors } = await openLibrary()
+    try {
+        await page.getByRole("tab", { name: /^All/ }).click()
+        const filterBtn = page.getByRole("button", { name: /^Filter/ })
+        const sheet = page.getByRole("dialog", { name: "Filter" })
+        await filterBtn.click()
+        await expect(sheetTab(sheet, "Status")).toHaveAttribute("aria-selected", "true")
+        await expect(sheet.getByRole("tabpanel")).toHaveCount(1)
+
+        await sheetTab(sheet, "Status").focus()
+        await page.keyboard.press("ArrowLeft")
+        await expect(sheetTab(sheet, "Display")).toBeFocused()
+        await page.keyboard.press("Home")
+        await expect(sheetTab(sheet, "Status")).toBeFocused()
+        await page.keyboard.press("End")
+        await expect(sheetTab(sheet, "Display")).toBeFocused()
+        await expect(sheet.getByRole("tabpanel", { name: "Display" })).toBeVisible()
+
+        await sheetTab(sheet, "Genre").click()
+        await sheet.getByRole("button", { name: /^Fantasy/ }).click()
+        await expect(sheet.getByRole("tab", { name: "Genre 1 active" })).toBeVisible()
+        await expect(sheet.getByRole("tab", { name: /active$/ })).toHaveCount(1)
+        await expect(titles(page)).toHaveCount(2)
+
+        await page.locator("main").click({ position: { x: 4, y: 4 } })
+        await expect(sheet).toHaveCount(0)
+        await filterBtn.click()
+        await expect(sheetTab(sheet, "Genre")).toHaveAttribute("aria-selected", "true")
+        await expect(sheet.getByRole("button", { name: /^Fantasy/ })).toHaveAttribute("aria-pressed", "true")
+
+        await sheetTab(sheet, "Source").click()
+        await sheet.getByRole("button", { name: "Clear all" }).click()
+        await expect(sheet.getByRole("tab", { name: /active$/ })).toHaveCount(0)
+        await expect(titles(page)).toHaveCount(5)
+
+        await page.reload({ waitUntil: "domcontentloaded" })
+        await page
+            .getByRole("navigation", { name: "Main navigation" })
+            .getByRole("button", { name: "Library", exact: true })
+            .click()
+        await filterBtn.click()
+        await expect(sheetTab(sheet, "Source")).toHaveAttribute("aria-selected", "true")
+
+        await sheetTab(sheet, "Tags").click()
+        await sheet.getByRole("button", { name: "Manage" }).click()
+        await expect(sheet).toHaveCount(0)
+        await expect(page.locator(".tag-manage")).toBeVisible()
+        expect(errors).toEqual([])
     } finally {
         await context.close()
     }
@@ -276,10 +321,12 @@ for (const theme of ["dark", "light"]) {
             await page.getByRole("button", { name: /^Filter/ }).click()
             const sheet = page.getByRole("dialog", { name: "Filter" })
             await expect(sheet).toBeVisible()
+            await sheetTab(sheet, "Display").click()
             await expect(sheet.getByRole("combobox", { name: /^Sort/ })).toBeVisible()
             await expect(sheet).toHaveAttribute("aria-modal", "true")
             for (let i = 0; i < 40; i += 1) await page.keyboard.press("Tab")
             expect(await sheet.evaluate(el => el.contains(document.activeElement))).toBe(true)
+            await sheetTab(sheet, "Tags").click()
             await sheet.getByRole("button", { name: /^weekly/ }).click()
             await page.screenshot({ path: path.join(SHOTS, `library-a-narrow-${theme}-sheet.png`) })
             await sheet.getByRole("button", { name: /^Show \d+ title/ }).click()
@@ -303,10 +350,9 @@ test("desktop light: the Filter sheet docks under the bar", async () => {
     try {
         await page.getByRole("tab", { name: /^All/ }).click()
         await page.getByRole("button", { name: /^Filter/ }).click()
-        await page
-            .getByRole("dialog", { name: "Filter" })
-            .getByRole("button", { name: /^weekly/ })
-            .click()
+        const sheet = page.getByRole("dialog", { name: "Filter" })
+        await sheetTab(sheet, "Tags").click()
+        await sheet.getByRole("button", { name: /^weekly/ }).click()
         await page.screenshot({ path: path.join(SHOTS, "library-a-desktop-light-sheet.png") })
         await page.keyboard.press("Escape")
         await page.screenshot({ path: path.join(SHOTS, "library-a-desktop-light.png") })

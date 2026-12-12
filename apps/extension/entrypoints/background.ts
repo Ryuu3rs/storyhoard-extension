@@ -10,11 +10,11 @@
 // subsequent sibling import, so import declaration order is what matters.
 import "@amr/contracts"
 import { sourceRegistry } from "@amr/sources"
-import { runtimeRequestSchema, type RuntimeRequest } from "../src/runtime"
+import { parseRuntimeRequest, type RuntimeRequest } from "../src/runtime"
 import { searchMangaStreaming } from "../src/features/sources/sources"
 import { success, failure, type HandlerContext } from "../src/background/handler-types"
 import { clearAddedBadge, ADD_BADGE_ALARM_NAME, repairSiteWideStubs } from "../src/features/on-page/capture"
-import { handleTabUpdated, forgetTab } from "../src/features/on-page/tab-updated"
+import { handleTabUpdated, forgetTab, listenForTabUpdates } from "../src/features/on-page/tab-updated"
 import { onPermissionsAdded } from "../src/features/on-page/follow-all"
 import { onSiteGrantAdded } from "../src/features/sources/site-grant"
 import { applyClientIdentityRule } from "../src/background/client-identity"
@@ -25,7 +25,7 @@ import { NEW_CHAPTERS_NOTIFICATION_ID } from "../src/features/updates/notificati
 import { createBackup } from "../src/core/repositories/backups"
 import { recordAnalyticsEvent } from "../src/core/repositories/analytics"
 import { openWelcomeOnInstall } from "../src/features/account-sync/link-handoff"
-import { registerSeededSources, runSourceMigrationSeed } from "../src/features/sources/seed-register"
+import { runSourceMigrationSeed } from "../src/features/sources/seed-register"
 import { removeUntouchedSamples } from "../src/features/library/sample-cleanup"
 import { noteInstallDataChoice } from "../src/features/community/community"
 import {
@@ -84,11 +84,11 @@ export default defineBackground(() => {
     // The in-memory registry is rebuilt on every worker start (including an idle wake), so profile
     // registration starts first and every tab/message handler below waits on this promise before it
     // consults the registry. Without the wait, a worker woken by a navigation sees an already-added
-    // site as unknown. Both calls re-register stored profiles; a bundled adapter is never displaced.
+    // site as unknown. initUserSources re-registers every stored profile, seeded ones included; a bundled
+    // adapter is never displaced.
     beginUserSourcesInit(() =>
         Promise.all([
             initUserSources(),
-            registerSeededSources(),
             applyClientIdentityRule(),
             applyImageRefererRule(),
             applyCoverCookieRules(),
@@ -266,9 +266,9 @@ export default defineBackground(() => {
         })()
     })
 
-    // Unfiltered on both browsers: a user-added site's origin is not in SOURCE_ORIGINS, so a
-    // Firefox URL filter would never fire for it. captureChapter ignores non-source URLs internally.
-    browser.tabs.onUpdated.addListener((tabId, changeInfo, tab) => {
+    // No URL filter on either browser (see listenForTabUpdates). captureChapter ignores non-source URLs
+    // internally.
+    listenForTabUpdates((tabId, changeInfo, tab) => {
         void handleTabUpdated(tabId, changeInfo, tab).catch(error => {
             console.warn("[AMR] Tab update handling failed", error)
         })
@@ -340,7 +340,7 @@ export default defineBackground(() => {
     browser.runtime.onMessage.addListener((message, sender) => {
         return (async () => {
             try {
-                const request = runtimeRequestSchema.parse(message)
+                const request = parseRuntimeRequest(message)
                 // Content scripts run inside pages we do not control, so they only reach the few messages
                 // the reader panel and the weeb.ltd bridge need.
                 assertSenderMayRequest(request, sender, browser.runtime.getURL(""))

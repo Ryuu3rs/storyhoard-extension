@@ -3,6 +3,7 @@ import { chromium } from "playwright"
 import { mkdirSync } from "node:fs"
 import path from "node:path"
 import { artifactsDirectory, chromiumExtension } from "../../src/paths.js"
+import { extensionDb } from "./extension-db.js"
 
 // Discover's title search: what was typed stays in the box while the site search also tries the title's other
 // names, and the page says "not found" only for sources that were asked. Every answer is mocked.
@@ -62,21 +63,6 @@ const OWN_SITE_ROW = {
     mangaUrl: `https://${HOST}/manga/orchard`
 }
 
-const seed = ([manga, suggestions]) =>
-    Promise.all([
-        chrome.storage.local.set({ suggestions: { suggestions, updatedAt: Date.now() } }),
-        new Promise((resolve, reject) => {
-            const open = indexedDB.open("all-mangas-reader")
-            open.onerror = () => reject(open.error)
-            open.onsuccess = () => {
-                const tx = open.result.transaction(["manga"], "readwrite")
-                tx.objectStore("manga").put(manga)
-                tx.oncomplete = () => resolve(open.result.close())
-                tx.onerror = () => reject(tx.error)
-            }
-        })
-    ])
-
 async function openApp({
     onSites = {},
     names = null,
@@ -134,7 +120,11 @@ async function openApp({
     const page = await context.newPage()
     await page.goto(appUrl, { waitUntil: "domcontentloaded" })
     await page.waitForTimeout(1500)
-    await page.evaluate(seed, [OWN_SITE_ROW, suggestions])
+    await page.evaluate(
+        suggestions => chrome.storage.local.set({ suggestions: { suggestions, updatedAt: Date.now() } }),
+        suggestions
+    )
+    await page.evaluate(extensionDb, { put: { manga: [OWN_SITE_ROW] } })
     await page.goto(appUrl, { waitUntil: "domcontentloaded" })
     const menu = page.getByRole("button", { name: /open menu/i })
     if (await menu.isVisible()) await menu.click()
