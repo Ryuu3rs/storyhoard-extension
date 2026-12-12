@@ -61,7 +61,7 @@ const titles = await import("../../core/repositories/titles")
 const { runAniListImport, runAniListSync } = await import("../anilist/handlers")
 const { trackExternalChapter } = await import("../../core/repositories/chapters")
 const { setMangaNote } = await import("../../core/repositories/library")
-const { exportDatabase, importDatabase } = await import("../../core/repositories/backups")
+const { createBackup, exportDatabase, importDatabase, restoreBackup } = await import("../../core/repositories/backups")
 
 const ctx = { sender: {} as never }
 const TOKEN = "weeb_test_token_1234567890"
@@ -2020,6 +2020,165 @@ describe("a title added on a device that has not pulled it yet", () => {
         await converge(a, b)
         expect(everywhere("rating", "t", a, b)).toEqual([undefined, undefined, undefined])
         await quiet(a, b)
+    })
+
+    it.each(["rating", "notes", "categories", "readerTheme", "a clear on B", "a clear on A"])(
+        "both changed a value while A was signed out: B's later edit wins (%s)",
+        async what => {
+            const field = what.startsWith("a clear") ? "rating" : what
+            const values: Record<string, [unknown, unknown, unknown]> = {
+                rating: [3, 4, 2],
+                notes: ["first", "from A", "from B"],
+                categories: [["first"], ["from A"], ["from B"]],
+                readerTheme: ["auto", "light", "dark"],
+                "a clear on B": [3, 4, undefined],
+                "a clear on A": [3, undefined, 5]
+            }
+            const [shared, fromA, fromB] = values[what]!
+            const [a, b] = await startWith(title("t", { [field]: shared }))
+            await unlink(a)
+            await on(a, () => write("t", field, fromA))
+            vi.setSystemTime(Date.now() + 30 * 86_400_000)
+            await on(b, () => write("t", field, fromB))
+            await sync(b)
+            tick()
+            await link(a)
+            await converge(a, b)
+            expect(everywhere(field, "t", a, b)).toEqual([fromB, fromB, fromB])
+            await quiet(a, b)
+        }
+    )
+
+    it("both changed a rating while A was signed out: A's later edit wins", async () => {
+        const [a, b] = await startWith(title("t", { rating: 3 }))
+        await unlink(a)
+        await on(b, () => rateHere("t", 2))
+        await sync(b)
+        await on(a, () => rateHere("t", 4))
+        tick()
+        await link(a)
+        await converge(a, b)
+        expect(everywhere("rating", "t", a, b)).toEqual([4, 4, 4])
+        await quiet(a, b)
+    })
+
+    async function backupHere(): Promise<() => Promise<void>> {
+        await createBackup("pre-update")
+        const backup = (await db.backups.toArray()).at(-1)!
+        return async () => {
+            await db.backups.put(backup)
+            await restoreBackup(backup.id!)
+            await resetSyncBaseline()
+        }
+    }
+    const RESTORES = [
+        "a patch is on the network",
+        "a push the account only partly takes is on the network",
+        "a push the account refuses is on the network",
+        "the second page of a pull is on the network"
+    ] as const
+    it.each(RESTORES)("a backup restored on A while %s does not bring old values back over B's", async when => {
+        const [a, b] = await startWith(title("t", { notes: "old", rating: 2 }), title("u"), title("v"))
+        let restore = async () => {}
+        await on(a, async () => void (restore = await backupHere()))
+        await on(b, () => setMangaNote("t", "new"))
+        await on(b, () => rateHere("t", 5))
+        await sync(b)
+        await sync(a)
+        expect(a.manga.find(m => m.id === "t")).toMatchObject({ notes: "new", rating: 5 })
+        tick()
+        if (when === "the second page of a pull is on the network") {
+            for (const id of ["t", "u", "v"]) await on(b, () => titles.setCategories(id, ["from B"]))
+            await sync(b)
+            const online = fetchMock.getMockImplementation()!
+            let pages = 0
+            fetchMock.mockImplementation(async (input, init) => {
+                const page = init?.method !== "POST" && String(input).includes("/api/sync/v2")
+                if (page && ++pages === 2) await restore()
+                return online(input, init)
+            })
+            await sync(a)
+            expect(pages).toBeGreaterThan(2)
+            fetchMock.mockImplementation(online)
+        } else {
+            await on(a, () => titles.setCategories("t", ["x"]))
+            account.duringNextPush = restore
+            const apply = account.apply.bind(account)
+            vi.spyOn(account, "apply").mockImplementationOnce(items => {
+                const answer = apply(items)
+                const server = account.item(account.rows.get("t")!)
+                if (when === "a patch is on the network") return answer
+                if (when === "a push the account refuses is on the network") {
+                    return { ...answer, accepted: [], rejected: [{ clientId: "t", reason: "held", server }] }
+                }
+                return { ...answer, adjusted: [{ clientId: "t", fields: ["categories"], server }] }
+            })
+            await sync(a)
+        }
+        await converge(a, b)
+        expect(everywhere("notes", "t", a, b)).toEqual(["new", "new", "new"])
+        expect(everywhere("rating", "t", a, b)).toEqual([5, 5, 5])
+        await quiet(a, b)
+    })
+
+    it("a backup restored on A while the first push of a title is on the network does not undo B's later note", async () => {
+        const [a, b] = await pair()
+        a.manga = [title("t", { notes: "old" })]
+        await on(a, async () => {
+            account.duringNextPush = await backupHere()
+        })
+        tick()
+        await on(a, () => setMangaNote("t", "mid"))
+        await sync(a)
+        await sync(b)
+        tick()
+        await on(b, () => setMangaNote("t", "new"))
+        await sync(b)
+        await converge(a, b)
+        expect(everywhere("notes", "t", a, b)).toEqual(["new", "new", "new"])
+        await quiet(a, b)
+    })
+
+    // Open: A cannot tell a first push that was taken, and then cleared on B, from one that never arrived. It sends
+    // the value again, since in the second case dropping it would lose it.
+    it.fails("a rating B cleared stays cleared when the answer to A's first push of the title was lost", async () => {
+        const [a, b] = await pair()
+        a.manga = [title("t", { rating: 4 })]
+        account.loseNextAnswer = true
+        await failedSync(a)
+        await sync(b)
+        await on(b, () => rateHere("t", 0))
+        await sync(b)
+        await converge(a, b)
+        expect(everywhere("rating", "t", a, b)).toEqual([undefined, undefined, undefined])
+    })
+
+    // Open: the same doubt for a patch. The account shows what A last sent, so A takes it for its own.
+    it.fails("a flag A sent offline and took back, then set on B, stays set", async () => {
+        const [a, b] = await startWith(title("t"))
+        tick()
+        await on(a, () => titles.setOnHold("t", true))
+        await offline("push", () => failedSync(a))
+        tick()
+        await on(a, () => titles.setOnHold("t", false))
+        tick()
+        await on(b, () => titles.setOnHold("t", true))
+        await sync(b)
+        await converge(a, b)
+        expect(everywhere("onHold", "t", a, b)).toEqual([true, true, true])
+    })
+
+    // Open, on every release so far: A still holds what it sent, so B's change made on top of it looks older.
+    it.fails("a rating B changed after a patch from A whose answer was lost stays B's", async () => {
+        const [a, b] = await startWith(title("t", { rating: 3 }))
+        await on(a, () => rateHere("t", 4))
+        account.loseNextAnswer = true
+        await failedSync(a)
+        await sync(b)
+        await on(b, () => rateHere("t", 2))
+        await sync(b)
+        await converge(a, b)
+        expect(everywhere("rating", "t", a, b)).toEqual([2, 2, 2])
     })
 
     it("nothing the first account showed counts on another account", async () => {

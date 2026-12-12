@@ -282,8 +282,14 @@ describe("library removals racing a sync", () => {
         }
         expect((await runAccountSync()).syncProblem).toBeUndefined()
         await reset
+        // The sync it interrupted starts over with a pull of everything.
+        const pulledFrom = fetchMock.mock.calls.flatMap(([input, init]) => {
+            const url = new URL(String(input))
+            return url.pathname === "/api/sync/v2" && init?.method !== "POST" ? [url.searchParams.get("cursor")] : []
+        })
+        expect(pulledFrom).toEqual(["c-0", null])
         const profile = (await getProtected<Record<string, unknown>>("account"))!
-        expect(profile["shadowReady"]).toBe(false)
+        expect(profile["shadowReady"]).toBe(true)
         // A reset from inside a sync's own write would wait for itself; none of the callers do that.
         await expect(
             Promise.race([resetSyncBaseline(), new Promise(r => setTimeout(() => r("hung"), 500))])

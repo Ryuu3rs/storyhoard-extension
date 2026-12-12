@@ -45,10 +45,10 @@ export async function getAccountProfile(): Promise<AccountProfile> {
     return { ...defaultProfile, ...((await getProtected<Partial<AccountProfile>>("account")) ?? {}) }
 }
 
-// Every link, re-link (also of the same account) and unlink starts a new account generation. A sync run belongs
-// to the generation it started in. Once that has ended, a reply the run is still waiting for must not touch the
-// library, the shadows, the parked removals or the profile, so each of those writes takes the account lock and
-// checks the generation inside it. Network waits stay outside the lock.
+// Every link, re-link (also of the same account), unlink and library restore starts a new account generation. A
+// sync run belongs to the generation it started in. Once that has ended, a reply the run is still waiting for must
+// not touch the library, the shadows, the parked removals or the profile, so each of those writes takes the account
+// lock and checks the generation inside it. Network waits stay outside the lock.
 let generation = 0
 let generationRequests = new AbortController()
 let accountLock: Promise<unknown> = Promise.resolve()

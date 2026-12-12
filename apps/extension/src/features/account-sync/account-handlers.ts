@@ -40,7 +40,6 @@ import {
     isCurrentAccountRun,
     recordTombstone,
     StaleAccountSyncError,
-    withAccountLock,
     startAccountRun,
     toSyncItem,
     updateAccountProfile,
@@ -491,10 +490,11 @@ function withoutFlags(row: SyncItem): SyncValues {
 
 // A restore, import or backup pull rewrites rows without the account seeing it, so the copy of what the
 // account showed no longer tells local edits apart. The next sync pulls everything again and the newer
-// value wins, as on a first sync, instead of every restored value going out as a fresh edit. Taken under the
-// account lock, so a running sync cannot write its older profile back over the request.
+// value wins, as on a first sync, instead of every restored value going out as a fresh edit. A sync running at that
+// moment ends and starts over: its answers are about the library as it was, and it must not push the restored values
+// before it has pulled.
 export function resetSyncBaseline(): Promise<void> {
-    return withAccountLock(async () => {
+    return changeAccount(async () => {
         await outdateSyncShadows("rewritten")
         const profile = await getAccountProfile()
         if (profile.shadowReady) await updateAccountProfile({ shadowReady: false, pullCursor: undefined })
@@ -587,8 +587,8 @@ export async function runAccountSync(): Promise<AccountProfile> {
             const { profile } = run
             if (!profile.token || profile.invalid) return profile
             const result = await syncOnce(run, profile.token)
-            // A link, re-link or unlink during that run had its first sync turned away by `running`, so the
-            // new generation runs now.
+            // A link, re-link or unlink during that run had its first sync turned away by `running`, and a restore
+            // ended it partway, so the new generation runs now.
             if (isCurrentAccountRun(run)) return result
         }
     } finally {

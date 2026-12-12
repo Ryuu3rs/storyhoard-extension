@@ -188,7 +188,12 @@ function isLocalEdit(
     remoteIsNewer: boolean
 ): boolean {
     if (known?.sent && field in known.sent && same(remote[field], known.sent[field])) return true
-    if (known && known.outdated !== "rewritten") return !same(local[field], known[field])
+    if (known && known.outdated !== "rewritten") {
+        const editedHere = !same(local[field], known[field])
+        // Edits made while signed out are pushed late, so one made since on another device may be the newer.
+        const editedThere = known.outdated === "relinked" && !same(remote[field], known[field])
+        return editedHere && !(editedThere && remoteIsNewer)
+    }
     // Manual tracking says a title has no site to check. On a title that has one, no flag is the answer, so between
     // two sources an empty flag stays a value like any other.
     const decidedBySource = field === "manualTracking" && !!remote.sourceId && !same(local.sourceId, remote.sourceId)
