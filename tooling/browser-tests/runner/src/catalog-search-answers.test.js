@@ -64,7 +64,7 @@ async function openApp(searchResults, { android = false } = {}) {
 }
 
 async function search(page, term) {
-    const field = page.getByPlaceholder("Search every source for a title…")
+    const field = page.getByPlaceholder("Search for a title…")
     await field.fill(term)
     await field.press("Enter")
 }

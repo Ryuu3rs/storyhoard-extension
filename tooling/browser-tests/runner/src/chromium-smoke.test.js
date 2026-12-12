@@ -24,7 +24,7 @@ test("Chromium loads the extension popup and app", async () => {
         const app = await context.newPage()
         await app.goto(`chrome-extension://${extensionId}/app.html`)
         // The app lands on Discover; its global source-search bar is always present there.
-        await expect(app.getByPlaceholder("Search every source for a title…")).toBeVisible()
+        await expect(app.getByPlaceholder("Search for a title…")).toBeVisible()
         await expect(app.getByRole("navigation", { name: "Main navigation" })).toBeVisible()
     } finally {
         await context.close()

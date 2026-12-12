@@ -52,7 +52,7 @@ const LIBRARY = [
     row("crane", "Paper Crane Knight", { latestChapterNumber: 21, lastReadChapterNumber: 21 })
 ]
 
-async function openLibrary({ width = 1280, height = 900, theme = "dark" } = {}) {
+async function openLibrary({ width = 1280, height = 900, theme = "dark", library = LIBRARY } = {}) {
     const context = await chromium.launchPersistentContext("", {
         channel: "chromium",
         headless: true,
@@ -68,7 +68,7 @@ async function openLibrary({ width = 1280, height = 900, theme = "dark" } = {}) 
     page.on("pageerror", e => errors.push(e.message))
     await page.goto(appUrl, { waitUntil: "domcontentloaded" })
     await page.waitForTimeout(1500)
-    await page.evaluate(extensionDb, { put: { manga: LIBRARY } })
+    await page.evaluate(extensionDb, { put: { manga: library } })
     await page.goto(appUrl, { waitUntil: "domcontentloaded" })
     await page.evaluate(t => (document.documentElement.dataset.theme = t), theme)
     const nav = page.getByRole("navigation", { name: "Main navigation" })
@@ -90,7 +90,7 @@ test("the calm bar holds search, view, sort, Filter and Library tools, and opens
     try {
         const bar = page.locator(".lib-bar")
         await expect(bar.getByRole("searchbox", { name: "Search library" })).toBeVisible()
-        await expect(bar.getByText("searches all sources")).toBeVisible()
+        await expect(bar.getByText("looks it up in Discover")).toBeVisible()
         await expect(bar.getByRole("group", { name: "View" })).toBeVisible()
         await expect(bar.getByRole("combobox", { name: "Sort library" })).toBeVisible()
         await expect(bar.getByRole("button", { name: /^Filter/ })).toBeVisible()
@@ -356,6 +356,53 @@ test("desktop light: the Filter sheet docks under the bar", async () => {
         await page.screenshot({ path: path.join(SHOTS, "library-a-desktop-light-sheet.png") })
         await page.keyboard.press("Escape")
         await page.screenshot({ path: path.join(SHOTS, "library-a-desktop-light.png") })
+    } finally {
+        await context.close()
+    }
+})
+
+for (const width of [1280, 375])
+    test(`a search that also matches titles outside the open tab offers them in All (${width} px)`, async () => {
+        const read = { latestChapterNumber: 5, lastReadChapterNumber: 5 }
+        const { context, page } = await openLibrary({
+            width,
+            library: [
+                ...LIBRARY,
+                row("lantern-2", "Lantern Street", { ...read, genres: ["Drama"] }),
+                row("lantern-3", "Paper Lantern", read),
+                row("lantern-4", "Re:Lantern", read)
+            ]
+        })
+        try {
+            const box = page.getByRole("searchbox", { name: "Search library" })
+            await box.fill("lantern")
+            await page.screenshot({ path: path.join(SHOTS, `library-search-hidden-matches-${width}.png`) })
+            await expect(titles(page)).toHaveText(["Lanternfall"])
+            await expect(page.getByRole("tab", { selected: true })).toHaveText(/Updates/)
+            await page.getByRole("button", { name: "3 more in All", exact: true }).click()
+            await expect(page.getByRole("tab", { selected: true })).toHaveText(/All/)
+            await expect(box).toHaveValue("lantern")
+            await expect(titles(page)).toHaveCount(4)
+            await expect(page.getByRole("button", { name: / in All/ })).toHaveCount(0)
+
+            await page.getByRole("tab", { name: /^Updates/ }).click()
+            await box.fill("re lantern")
+            await expect(page.getByText("No titles match.")).toBeVisible()
+            await page.getByRole("button", { name: "1 match in All", exact: true }).click()
+            await expect(titles(page)).toHaveText(["Re:Lantern"])
+        } finally {
+            await context.close()
+        }
+    })
+
+test("Enter in the Library search box looks the typed title up in Discover", async () => {
+    const { context, page } = await openLibrary()
+    try {
+        const box = page.getByRole("searchbox", { name: "Search library" })
+        await box.fill("Unknown Harbor")
+        await expect(page.getByRole("button", { name: "Look up “Unknown Harbor” in Discover" })).toBeVisible()
+        await box.press("Enter")
+        await expect(page.locator(".home-search input")).toHaveValue("Unknown Harbor")
     } finally {
         await context.close()
     }

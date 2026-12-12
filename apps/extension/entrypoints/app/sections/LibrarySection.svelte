@@ -25,11 +25,13 @@
         filterTabCounts,
         filterTabLabel,
         filterTokens,
+        hiddenMatchesLabel,
         moveMenuFocus,
         nextTabIndex,
         shownFilterTab,
         sortLabel,
         statusLabel,
+        titleSearch,
         type FilterTokenKey,
         type LibraryStatus
     } from "../../../src/features/library/library-controls"
@@ -738,11 +740,12 @@
         genreFilter = ""
     }
 
+    const matchesSearch = $derived(titleSearch(query))
+
     const visibleLibrary = $derived.by(() => {
-        const q = query.trim().toLowerCase()
         const filtered = libraryStore.rows.filter(
             m =>
-                m.normalizedTitle.includes(q) &&
+                matchesSearch(m) &&
                 (!libraryPage.categoryFilter || (m.categories ?? []).includes(libraryPage.categoryFilter)) &&
                 (!genreFilter || (m.genres ?? []).includes(genreFilter)) &&
                 matchesFilter(m)
@@ -779,6 +782,11 @@
         return sorted
     })
 
+    // Titles the typed text matches that the open tab or the filters keep out of the list.
+    const hiddenMatches = $derived(
+        query.trim() ? libraryStore.rows.filter(matchesSearch).length - visibleLibrary.length : 0
+    )
+
     // "Find better sources" scope: an explicit Select-mode selection when there is one,
     // otherwise the currently visible (filtered) library minus manually-tracked titles.
     const relinkScopeIds = $derived(
@@ -796,11 +804,10 @@
     // search + tag/genre + advanced filters (but NOT the active status chip), so each number is
     // "how many you'd see if you clicked this chip".
     const statusCountBase = $derived.by(() => {
-        const q = query.trim().toLowerCase()
         const now = Date.now()
         return libraryStore.rows.filter(
             m =>
-                m.normalizedTitle.includes(q) &&
+                matchesSearch(m) &&
                 (!libraryPage.categoryFilter || (m.categories ?? []).includes(libraryPage.categoryFilter)) &&
                 (!genreFilter || (m.genres ?? []).includes(genreFilter)) &&
                 (!libraryPage.sourceFilter || m.sourceId === libraryPage.sourceFilter) &&
@@ -851,10 +858,7 @@
 
     // Counts inside the Filter sheet: how many titles each option would show, given every other active
     // filter and the current status. Only read while the sheet is open.
-    const facetBase = $derived.by(() => {
-        const q = query.trim().toLowerCase()
-        return libraryStore.rows.filter(m => m.normalizedTitle.includes(q) && matchesStatus(m, libraryFilter))
-    })
+    const facetBase = $derived(libraryStore.rows.filter(m => matchesSearch(m) && matchesStatus(m, libraryFilter)))
 
     function facetCount(skip: FilterTokenKey, test: (m: LibraryManga) => boolean): number {
         const now = Date.now()
@@ -1203,7 +1207,7 @@
                 aria-describedby="lib-search-hint"
                 placeholder="Search your library" />
             <span id="lib-search-hint" class="lib-search-hint" class:typing={query.length > 0}
-                ><kbd>Enter</kbd> searches all sources</span>
+                ><kbd>Enter</kbd> looks it up in Discover</span>
         </div>
         <div class="lib-seg" role="group" aria-label="View">
             <button
@@ -1826,13 +1830,23 @@
         {/each}
     </div>
 {/if}
+{#if hiddenMatches > 0}
+    <button
+        type="button"
+        class="btn-sm btn-secondary"
+        style="margin-top:8px"
+        onclick={() => {
+            libraryFilter = "all"
+            clearAdvancedFilters()
+        }}>{hiddenMatchesLabel(hiddenMatches, visibleLibrary.length, libraryFilter, libraryFilterCount > 0)}</button>
+{/if}
 {#if visibleLibrary.length === 0}
     <p class="muted" style="margin-top:16px">
         {query || libraryFilter !== "all" ? "No titles match." : "Your library is empty."}
     </p>
     {#if query.trim()}
         <button type="button" class="btn-sm" style="margin-top:8px" onclick={() => searchSourcesFor(query)}>
-            Search all sources for “{query.trim()}”
+            Look up “{query.trim()}” in Discover
         </button>
     {/if}
 {:else if libraryView === "grid"}

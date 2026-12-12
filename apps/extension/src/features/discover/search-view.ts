@@ -35,12 +35,30 @@ export function matchNames(title: CatalogTitle): string[] {
     return [...new Set([title.title, ...title.altTitles].map(nameKey))].filter(longEnough)
 }
 
+const UNSPACED_SCRIPT = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}]/u
+
+// Where a name sits in a longer one as whole words; Chinese and Japanese put no space between words.
+function nameAt(longer: string, name: string): number {
+    return UNSPACED_SCRIPT.test(name) ? longer.indexOf(name) : ` ${longer} `.indexOf(` ${name} `)
+}
+
 // Whether a site's search hit is this title: it must be one of the title's names, give or take
 // punctuation, accents, a leading "The" and format labels. A sequel or spin-off ("Tokyo Ghoul:re",
 // "Overgeared 2", "Solo Leveling: Ragnarok") is another work, so containing the name is not enough.
-export function resultIsTitle(resultTitle: string, names: readonly string[]): boolean {
+// A site may file the title under a spelling nobody else uses, so its own list of other names counts too,
+// unless that list or its main name shows a sequel or spin-off, which often lists the parent's name as well.
+export function resultIsTitle(
+    resultTitle: string,
+    names: readonly string[],
+    resultAltTitles: readonly string[] = []
+): boolean {
     const hit = nameKey(resultTitle)
-    return hit.length > 0 && names.includes(hit)
+    if (hit.length === 0) return false
+    if (names.includes(hit)) return true
+    const others = resultAltTitles.map(nameKey).filter(key => key.length > 0)
+    if (!others.some(key => names.includes(key))) return false
+    if (names.some(name => nameAt(hit, name) >= 0)) return false
+    return !others.some(key => !names.includes(key) && names.some(name => nameAt(key, name) === 0))
 }
 
 type IndexedEntry = {
@@ -155,4 +173,37 @@ export function siteSearchUrl(host: string, title: string): string {
     // A lone surrogate (half an emoji, from a title cut short) would make encodeURIComponent throw.
     const wellFormed = title.replace(/[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/g, "")
     return `https://${host}/?s=${encodeURIComponent(wellFormed)}`
+}
+
+// Whether a host is one of these source domains, or under one ("*.reader.example").
+export function hostOnDomains(host: string, domains: readonly string[]): boolean {
+    return domains.some(domain => {
+        const bare = domain.replace(/^(\*\.|www\.)/, "")
+        return host === bare || host.endsWith(`.${bare}`)
+    })
+}
+
+const UNSEARCHED_POINTER = {
+    "web-search": "To check your own sites, use “Search your sites” above or pick one below.",
+    "site-links": "To check your own sites, pick one below.",
+    "copy-name": "To check your own sites, copy the name above into your browser's search bar or pick one below.",
+    "title-page": "To check your own sites, open a title's page."
+} as const
+
+// What to say under the site results. "No match" covers only the sources the app asked, and the user's own sites,
+// which the app has no way to search, get a pointer to what can search them.
+export function siteSearchNote(search: {
+    asked: number
+    found: boolean
+    unsearchedSites: boolean
+    look: keyof typeof UNSEARCHED_POINTER
+}): string {
+    const parts: string[] = []
+    if (!search.found && search.asked > 0) parts.push("No match in StoryHoard's own search.")
+    if (search.unsearchedSites) {
+        parts.push(UNSEARCHED_POINTER[search.look])
+    } else if (!search.found && search.asked === 0) {
+        parts.push("No source was searched.")
+    }
+    return parts.join(" ")
 }

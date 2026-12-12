@@ -980,7 +980,7 @@
     <ImportReconcile
         mangas={library.filter(m => libScanIds.includes(m.id))}
         heading="Find better sources - {libScanIds.length} {libScanIds.length === 1 ? 'title' : 'titles'}"
-        hint="Search all sources for each manga in your library. Use this to find a source with more chapters or better availability."
+        hint="Looks for each title on the sources StoryHoard can search. Use this to find one with more chapters or better availability."
         isLibraryScan={true}
         onLinked={id => {
             libScanIds = libScanIds.filter(lid => lid !== id)
