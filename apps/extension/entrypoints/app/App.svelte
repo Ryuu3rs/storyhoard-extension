@@ -5,7 +5,7 @@
     import { isStillSample } from "../../src/core/sample-rows"
     import { selfUpdateAllowed } from "../../src/features/self-update/self-update"
     import { firefoxUpdateWaiting } from "../../src/features/self-update/firefox-store-update"
-    import { neverRead } from "../../src/features/library/reading-status"
+    import { landOpenLink, readOpenLink, type OpenLink } from "../../src/features/library/open-link"
     import type { AppSettings } from "../../src/settings"
     import { account } from "../../src/ui/stores/account.svelte"
     import { onDestroy, onMount, tick, untrack } from "svelte"
@@ -79,7 +79,7 @@
     import { libraryPage } from "../../src/ui/stores/library-page.svelte"
     import { suggestions as suggestionsStore } from "../../src/ui/stores/suggestions.svelte"
     import type { SourceCandidate } from "../../src/features/titles/title-sources"
-    import { isCatalogAdd } from "../../src/features/titles/find-source"
+    import { needsLiveSource } from "../../src/features/titles/source-issues"
 
     let sidebarRemembered = $state(primedSidebarCollapsed())
     let windowWidth = $state(window.innerWidth)
@@ -154,15 +154,6 @@
         let h = 0
         for (let i = 0; i < title.length; i++) h = (h * 31 + title.charCodeAt(i)) >>> 0
         return h % 360
-    }
-
-    // A title added from Discover as "already read" is a synthetic catalog entry with read
-    // progress and no live source. The user logged it as read, so it does NOT need a source and
-    // must not appear in the "needs a source" reconcile panel - if they want to re-read it they
-    // can add a source from the library. Planning/unread synthetic entries still get offered a
-    // source (neverRead is true for those).
-    function isReadOnlyDiscoverAdd(m: LibraryManga): boolean {
-        return isCatalogAdd(m) && !neverRead(m)
     }
 
     let failedCovers = $state<Set<string>>(new Set())
@@ -620,9 +611,26 @@
         return isStillSample(manga)
     }
 
+    // "Open in StoryHoard" on weeb.ltd lands on /app.html?open=<library-id>. The title is asked for by itself, so
+    // its page does not wait for the whole library; a source found later arrives like any other change to it.
+    async function showLinkedTitle(link: OpenLink): Promise<boolean> {
+        const [row] = await sendRuntimeMessage<LibraryManga[]>({ type: "library:rows", ids: [link.id] }).catch(() => [])
+        if (row) detailManga = row
+        return row !== undefined
+    }
+
+    function showUnlinkedTitle(link: OpenLink, libraryLoaded: boolean) {
+        const landing = landOpenLink(link, libraryStore.rows, libraryLoaded)
+        if ("row" in landing) detailManga = landing.row
+        else if ("search" in landing) searchSourcesFor(landing.search)
+        else suggestionsStore.showToast(landing.message)
+    }
+
     let unsubscribeLibraryChanges: (() => void) | undefined
 
     onMount(async () => {
+        const openLink = readOpenLink(window.location.search)
+        const linkedTitleShown = openLink && showLinkedTitle(openLink)
         void sources.loadAdded()
         // A hidden tab keeps the changes it hears and refreshes once when shown. A dashboard tab that is already
         // open and regains focus (e.g. the reader's "back to dashboard" refocuses it rather than opening a fresh
@@ -634,21 +642,23 @@
             .then(() => (siteReachable = true))
             .catch(() => {})
         void loadAnnouncements()
-        await load()
-        // After the full list, which starts the background's views afresh, so the labels match the rows.
-        void sources.loadLabels()
-        if (import.meta.env.PERF_HARNESS) void tick().then(() => markAfterPaint("amr:app-library-painted"))
-        // Deep-link from the weeb.ltd site ("Open in StoryHoard"): the bridge opens
-        // /app.html?open=<library-id> after adding + resolving the title, so land the
-        // user on that title's page. Cleared from the URL so a reload doesn't reopen it.
+        let loaded = false
         try {
-            const params = new URLSearchParams(window.location.search)
-            const openId = params.get("open")
-            if (openId) {
-                const target = libraryStore.rows.find(m => m.id === openId)
-                if (target) openSeriesPage(target)
+            await load()
+            loaded = true
+            if (import.meta.env.PERF_HARNESS) void tick().then(() => markAfterPaint("amr:app-library-painted"))
+        } finally {
+            // Also when the load failed: the click that opened this page is answered either way.
+            if (openLink) {
+                if (!(await linkedTitleShown)) showUnlinkedTitle(openLink, loaded)
+                // Cleared so a reload doesn't open the title again.
                 window.history.replaceState(null, "", window.location.pathname)
             }
+        }
+        // After the full list, which starts the background's views afresh, so the labels match the rows.
+        void sources.loadLabels()
+        try {
+            const params = new URLSearchParams(window.location.search)
             // The toolbar popup's "Find my other titles here", right after a site is added.
             const findOn = params.get("findOn")
             if (findOn) {
@@ -925,16 +935,7 @@
             void sendRuntimeMessage<typeof extensionUpdate>({ type: "extension-update:check" }).then(result => {
                 if (result) extensionUpdate = result
             })
-            // Persist broken-link panel across page opens. Entries with manualTracking
-            // and a hostname-style sourceId (contains ".") were imported from an unknown
-            // source. Adapter IDs like "madara"/"mangadex" never contain dots, so this
-            // correctly skips titles the user deliberately marked manual.
-            const libraryNeedsAttention = libraryStore.rows
-                .filter(m => m.manualTracking && m.sourceId.includes(".") && !isReadOnlyDiscoverAdd(m))
-                .map(m => m.id)
-            if (libraryNeedsAttention.length > 0) {
-                reconcileIds = [...new Set([...reconcileIds, ...libraryNeedsAttention])]
-            }
+            reconcileIds = libraryStore.rows.filter(needsLiveSource).map(m => m.id)
         } finally {
             loading = false
             libraryStore.loaded = true
@@ -977,12 +978,7 @@
         void sendRuntimeMessage<typeof extensionUpdate>({ type: "extension-update:check" }).then(result => {
             if (result) extensionUpdate = result
         })
-        const libraryNeedsAttention = libraryStore.rows
-            .filter(m => m.manualTracking && m.sourceId.includes(".") && !isReadOnlyDiscoverAdd(m))
-            .map(m => m.id)
-        if (libraryNeedsAttention.length > 0) {
-            reconcileIds = [...new Set([...reconcileIds, ...libraryNeedsAttention])]
-        }
+        reconcileIds = libraryStore.rows.filter(needsLiveSource).map(m => m.id)
         reconcileDetailManga()
         void loadCachedCovers()
     }
@@ -2155,7 +2151,6 @@
                     {refresh}
                     {backfillCovers}
                     {scheduleLoad}
-                    {isReadOnlyDiscoverAdd}
                     {startSignIn}
                     {openAccount}
                     {pullSync}

@@ -228,6 +228,21 @@ describe("resolveStatusSync", () => {
         ).toEqual({ action: "none" })
     })
 
+    it("a planning nobody chose never replaces an entry, and is still added where there is none", () => {
+        const decide = (status: string | undefined, pull: boolean) =>
+            resolveStatusSync({
+                local: { kind: "planning", ts: Number.MAX_SAFE_INTEGER, explicit: false },
+                remote: { ...(status ? { status } : {}), ts: 1 },
+                push: true,
+                pull
+            })
+        for (const status of ["CURRENT", "COMPLETED", "PAUSED", "DROPPED", "REPEATING"]) {
+            expect(decide(status, false)).toEqual({ action: "none" })
+            expect(decide(status, true)).toEqual({ action: "pullLocal", status })
+        }
+        expect(decide(undefined, false)).toEqual({ action: "push", status: "PLANNING" })
+    })
+
     it("derived reading still promotes a remote PLANNING to CURRENT", () => {
         expect(
             resolveStatusSync({

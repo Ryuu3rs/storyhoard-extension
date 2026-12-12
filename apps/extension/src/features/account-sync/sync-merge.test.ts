@@ -51,6 +51,19 @@ describe("laterCopyValues", () => {
         })
     })
 
+    it("a planning nobody chose yields to a status without a time, whichever changed later", () => {
+        for (const clientUpdatedAt of [500, 9500]) {
+            const dropped = { readingStatus: "dropped" as const, clientUpdatedAt }
+            const planning = { readingStatus: "planning" as const, clientUpdatedAt }
+            expect(laterCopyValues({ readingStatus: "planning" }, undefined, dropped, 9000)).toEqual({
+                readingStatus: "dropped"
+            })
+            expect(laterCopyValues({ readingStatus: "dropped" }, undefined, planning, 9000)).toEqual({
+                readingStatus: "dropped"
+            })
+        }
+    })
+
     it("leaves a field only the title here holds to the merge", () => {
         expect(laterCopyValues({ rating: 2 }, undefined, { notes: "theirs", clientUpdatedAt: 5000 }, 0)).toEqual({})
     })
@@ -123,6 +136,13 @@ describe("buildPatch", () => {
     it("stamps a status change", () => {
         const patch = buildPatch({ ...base, readingStatus: "paused", readingStatusUpdatedAt: 7000 }, base, 9000)
         expect(patch).toMatchObject({ readingStatus: "paused", readingStatusUpdatedAt: 7000 })
+    })
+
+    it("sends a planning nobody chose as a status without a time", () => {
+        const patch = buildPatch({ ...base, readingStatus: "planning" }, base, 9000)
+        expect(patch).toMatchObject({ readingStatus: "planning", readingStatusUpdatedAt: 0 })
+        const chosen = { ...base, readingStatus: "planning" as const, readingStatusUpdatedAt: 7000 }
+        expect(buildPatch(chosen, base, 9000)).toMatchObject({ readingStatusUpdatedAt: 7000 })
     })
 
     it("carries a reset stamp only when the reset is new", () => {
@@ -225,6 +245,29 @@ describe("mergePulled", () => {
         )
         expect(mine.changes).not.toHaveProperty("readingStatus")
         expect(mine.kept).toContain("readingStatus")
+    })
+
+    it("a planning nobody chose yields to a status without a time, whichever row is newer", () => {
+        for (const updatedAt of [1, 99_000]) {
+            const opened = { ...base, readingStatus: "planning" as const }
+            const dropped = { ...base, readingStatus: "dropped" as const }
+            expect(mergePulled(opened, undefined, dropped, updatedAt).changes.readingStatus).toBe("dropped")
+            const kept = mergePulled(dropped, undefined, opened, updatedAt)
+            expect(kept.changes).not.toHaveProperty("readingStatus")
+            expect(kept.kept).toContain("readingStatus")
+        }
+    })
+
+    it("a planning nobody chose replaces a status the account gave up, unless it was set here since", () => {
+        const dropped = { ...base, readingStatus: "dropped" as const, readingStatusUpdatedAt: 7000 }
+        const opened = { ...base, readingStatus: "planning" as const, clientUpdatedAt: 8000 }
+        expect(mergePulled(dropped, dropped, opened, 7000).changes).toEqual({
+            readingStatus: "planning",
+            readingStatusUpdatedAt: null
+        })
+        const setSince = mergePulled({ ...dropped, readingStatusUpdatedAt: 7500 }, dropped, opened, 7500)
+        expect(setSince.changes).toEqual({})
+        expect(setSince.kept).toEqual(["readingStatus"])
     })
 
     it("with no shadow, lets the newer row win", () => {

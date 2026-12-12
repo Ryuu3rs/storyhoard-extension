@@ -12,6 +12,7 @@ import {
     saveSyncShadow,
     type SyncShadow
 } from "../../core/repositories/shadows"
+import { isDefaultStatus } from "../../core/repositories/title-fields"
 import { recordAnalyticsEvent } from "../../core/repositories/analytics"
 import { libraryMangaSchema } from "../../core/validate"
 import { isPublicCoverUrl } from "../../core/cover-url"
@@ -504,12 +505,15 @@ function placedHereAt(manga: LibraryManga): number {
 
 // A title removed and added again starts over everywhere: a device that never saw the removal still holds
 // the old progress and status, so the re-add carries a reset at the moment it was placed here again. Reading
-// done after that, here or on another device, still counts.
+// done after that, here or on another device, still counts. A default status stays without a stamp, which is all
+// that tells it from one the reader chose.
 async function stampFreshStart(manga: LibraryManga): Promise<LibraryManga> {
     const placed = placedHereAt(manga)
     const stamps = {
         progressResetAt: Math.max(manga.progressResetAt ?? 0, placed),
-        readingStatusUpdatedAt: Math.max(manga.readingStatusUpdatedAt ?? 0, placed)
+        ...(isDefaultStatus(manga)
+            ? {}
+            : { readingStatusUpdatedAt: Math.max(manga.readingStatusUpdatedAt ?? 0, placed) })
     }
     await patchSyncedManga(manga.id, stamps)
     return { ...manga, ...stamps }

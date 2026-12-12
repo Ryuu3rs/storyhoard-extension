@@ -1,3 +1,4 @@
+import { isDefaultStatus } from "../../core/repositories/title-fields"
 import type { SyncItem } from "./account"
 
 // Three-way sync: `shadow` is the row as the server last showed it. A field that differs from the shadow
@@ -69,10 +70,12 @@ export function buildPatch(current: SyncItem, shadow: SyncValues, now: number): 
         if (typeof current.lastReadAt === "number") patch["lastReadAt"] = current.lastReadAt
     }
     // A status change must carry a stamp newer than the account's, or the account keeps its own. Reading a
-    // title clears a paused or dropped status without stamping it, so such a change is stamped now.
+    // title clears a paused or dropped status without stamping it, so such a change is stamped now. A default
+    // status says it has no stamp (0): without one the account would take the patch's own clock for it.
     if (fields.includes("readingStatus")) {
         const stamp = current.readingStatusUpdatedAt
-        patch["readingStatusUpdatedAt"] = isNewerStamp(stamp, shadow.readingStatusUpdatedAt) ? stamp : now
+        const changedAt = isNewerStamp(stamp, shadow.readingStatusUpdatedAt) ? stamp : now
+        patch["readingStatusUpdatedAt"] = isDefaultStatus(current) ? 0 : changedAt
     }
     if (fields.includes("lastReadChapterNumber") && isNewerStamp(current.progressResetAt, shadow.progressResetAt)) {
         patch["progressResetAt"] = current.progressResetAt
@@ -139,6 +142,10 @@ export function laterCopyValues(
                 if (theirStamp > myStamp) out["readingStatusUpdatedAt"] = theirStamp
                 continue
             }
+            if (isDefaultStatus(here) || (isDefaultStatus(copy) && blank(mine) !== null)) {
+                out[field] = isDefaultStatus(copy) ? mine : theirs
+                continue
+            }
         }
         const editedHere = shadow !== undefined && !same(mine, shadow[field])
         if (blank(mine) === null) {
@@ -180,7 +187,7 @@ export function mergePulled(
     applyProgressRule(local, remote, changes, kept)
     applyChapterLinkRule(local, remote, changes, kept)
     applyLatestRule(local, remote, changes, kept)
-    applyStatusRule(local, remote, changes, kept)
+    applyStatusRule(local, shadow, remote, changes, kept)
     return { changes: changes as SyncValues, kept }
 }
 
@@ -301,19 +308,29 @@ function applyLatestRule(
     }
 }
 
-// Reading status has its own clock, so the newest change wins whichever way the row clocks fall.
+// Reading status has its own clock, so the newest change wins whichever way the row clocks fall. Between two
+// without one, a default status yields to the other's, whichever row is newer. The account gives up a status with a
+// clock only when the title was removed and added again, so a default status coming after one replaces it here too,
+// clock and all, unless the reader set the status here since.
 function applyStatusRule(
     local: SyncValues,
+    shadow: SyncValues | undefined,
     remote: SyncValues,
     changes: Record<string, unknown>,
     kept: MergedField[]
 ): void {
     const mine = local.readingStatusUpdatedAt ?? 0
     const theirs = remote.readingStatusUpdatedAt ?? 0
-    if (mine === theirs) return
-    if (theirs > mine) {
-        if (!same(local.readingStatus, remote.readingStatus)) take(changes, kept, "readingStatus", remote.readingStatus)
-    } else if (!same(local.readingStatus, remote.readingStatus)) {
+    if (same(local.readingStatus, remote.readingStatus)) return
+    if (mine > 0 && mine === shadow?.readingStatusUpdatedAt && isDefaultStatus(remote)) {
+        take(changes, kept, "readingStatus", remote.readingStatus)
+        changes["readingStatusUpdatedAt"] = null
+        return
+    }
+    const bothSet = blank(local.readingStatus) !== null && blank(remote.readingStatus) !== null
+    if (theirs > mine || (bothSet && mine === theirs && isDefaultStatus(local))) {
+        take(changes, kept, "readingStatus", remote.readingStatus)
+    } else if (mine > theirs || (bothSet && isDefaultStatus(remote))) {
         keep(changes, kept, "readingStatus")
     }
 }

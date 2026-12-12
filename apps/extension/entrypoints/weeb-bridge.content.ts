@@ -12,14 +12,16 @@
 //   Re-announce on window "storyhoard:ping" - covers the site mounting after us.
 //   Open a title: listen for window CustomEvent("storyhoard:open",
 //     { detail: { anilistId, title } }) and relay a validated site:open to the
-//     background, which adds the title, resolves a source, and opens it.
+//     background, which adds the title, opens it, and then looks for a source. The
+//     reply can take as long as that search, so the page is not told of it; a failed
+//     open only lets the same title be clicked again at once.
 //
 // Security: no externally_connectable is declared, so this content script is the only
 // path a web page can reach the extension, and it only runs on weeb.ltd. A cross-origin
 // iframe embedded on the page has its own window and cannot dispatch events into ours,
 // so a same-window CustomEvent can only come from weeb.ltd's own page code.
 
-import { createOpenGate } from "../src/features/account-sync/bridge-open-gate"
+import { createOpenGate, type OpenPayload } from "../src/features/account-sync/bridge-open-gate"
 
 export default defineContentScript({
     matches: [
@@ -68,8 +70,20 @@ export default defineContentScript({
             if (!Number.isInteger(anilistId) || anilistId <= 0) return
             const title = typeof detail?.title === "string" ? detail.title.slice(0, 500) : ""
             if (!allowOpen({ anilistId, title }, navigator.userActivation?.isActive)) return
-            void browser.runtime.sendMessage({ type: "site:open", anilistId, title })
+            void openTitle({ anilistId, title })
         })
+
+        async function openTitle(payload: OpenPayload) {
+            try {
+                const res = (await browser.runtime.sendMessage({ type: "site:open", ...payload })) as
+                    | { ok: boolean }
+                    | undefined
+                if (res?.ok !== true) allowOpen.failed(payload)
+            } catch {
+                // the background stopped before it answered
+                allowOpen.failed(payload)
+            }
+        }
 
         // H34 link handoff. The welcome flow asks for a nonce, then hands back the one-time code it
         // minted bound to that nonce. The background mints/validates; the handler refuses unless the

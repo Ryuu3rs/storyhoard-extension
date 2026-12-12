@@ -167,6 +167,29 @@ describe("mergeTitleRows: the status group", () => {
         expect(merged).not.toHaveProperty("readingStatusUpdatedAt")
     })
 
+    it("a planning nobody chose yields to what the other copy says, whichever is the primary", () => {
+        const opened = title("o", { readingStatus: "planning" })
+        const set: Array<Partial<LibraryManga>> = [
+            { readingStatus: "dropped", readingStatusUpdatedAt: 800 },
+            { readingStatus: "paused" },
+            { readingStatusUpdatedAt: 800 }
+        ]
+        for (const status of set) {
+            const mine = title("m", status)
+            for (const [primary, other] of [
+                [opened, mine],
+                [mine, opened]
+            ] as const) {
+                const merged = mergeTitleRows(primary, other, { sameSource: true })
+                expect([merged.readingStatus, merged.readingStatusUpdatedAt]).toEqual([
+                    status.readingStatus,
+                    status.readingStatusUpdatedAt
+                ])
+            }
+        }
+        expect(mergeTitleRows(title("p"), opened, { sameSource: true }).readingStatus).toBe("planning")
+    })
+
     it("a restored backup does not bring back a status cleared since", async () => {
         const after = await restoreOver(
             title("t", { readingStatusUpdatedAt: 5000 }),
