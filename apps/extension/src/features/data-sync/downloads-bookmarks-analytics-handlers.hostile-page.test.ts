@@ -2,7 +2,7 @@ import "fake-indexeddb/auto"
 import { readFileSync } from "node:fs"
 import { beforeEach, describe, expect, it, vi } from "vitest"
 import { db } from "../../core/db/database"
-import { ANALYTICS_MAX, recordAnalyticsEvent } from "../../core/repositories/analytics"
+import { ANALYTICS_MAX } from "../../core/repositories/analytics"
 import type { HandlerContext } from "../../background/handler-types"
 import { assertSenderMayRequest } from "../../background/sender-gate"
 
@@ -82,8 +82,13 @@ describe("analytics:record from a page", () => {
         await db.analyticsEvents.bulkAdd(
             Array.from({ length: ANALYTICS_MAX }, (_, i) => ({ event: "capture_ok", ts: now - 1000 + (i % 1000) }))
         )
-        await recordAnalyticsEvent({ event: "install", ts: now })
-        expect(await db.analyticsEvents.count()).toBe(ANALYTICS_MAX)
+        // A new worker, which has to find out for itself that the table is full.
+        vi.resetModules()
+        const worker = await import("../../core/repositories/analytics")
+        await worker.recordAnalyticsEvent({ event: "install", ts: now })
+        const left = await db.analyticsEvents.count()
+        expect(left).toBeLessThanOrEqual(ANALYTICS_MAX)
+        expect(left).toBeGreaterThan(ANALYTICS_MAX - 1000)
         expect(await db.analyticsEvents.where("event").equals("install").count()).toBe(1)
     })
 

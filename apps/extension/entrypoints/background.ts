@@ -51,7 +51,7 @@ import {
     configureOfficialSitesAlarm
 } from "../src/background/alarms"
 import { refreshOfficialSites } from "../src/features/sources/official-sources"
-import { flushUsageAnalytics } from "../src/features/stats/analytics-flush"
+import { pruneAnalyticsIfOverdue, runAnalyticsAlarm } from "../src/features/stats/analytics-flush"
 import { dropStaleAnalyticsInstallId, restartUsageWindowOnUpdate } from "../src/features/stats/analytics-usage"
 import { restartUsageWindow } from "../src/core/usage-window"
 import { initUserSources } from "../src/features/sources/arch-sources"
@@ -101,6 +101,7 @@ export default defineBackground(() => {
     if (import.meta.env.PERF_HARNESS) void userSourcesReady().then(() => markGateOpen("amr:gate-open"))
     // A worker killed mid-fetch never closed its hidden fetch tabs; this worker closes them.
     void closeLeftoverInternalTabs()
+    void pruneAnalyticsIfOverdue().catch(error => console.warn("[AMR] Analytics prune check failed", error))
     void userSourcesReady()
         .then(repairSiteWideStubs)
         .catch(error => console.warn("[AMR] Site-wide placeholder repair failed", error))
@@ -240,7 +241,7 @@ export default defineBackground(() => {
         if (alarm.name === anilistAlarmName) guard("AniList sync", runAniListSync)
         if (alarm.name === extensionUpdateAlarmName) guard("extension-update check", checkExtensionUpdate)
         if (alarm.name === backupAlarmName) guard("auto-backup", runAutoBackup)
-        if (alarm.name === analyticsAlarmName) guard("usage analytics", flushUsageAnalytics)
+        if (alarm.name === analyticsAlarmName) guard("usage analytics", runAnalyticsAlarm)
         if (alarm.name === officialSitesAlarmName) guard("official-sites refresh", refreshOfficialSites)
         if (alarm.name === ADD_BADGE_ALARM_NAME) guard("badge clear", clearAddedBadge)
     })

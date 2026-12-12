@@ -12,6 +12,7 @@ import {
 } from "./analytics-usage"
 import { advanceUsageWatermark, getUsageWatermarks, setUsageWatermark } from "../../core/usage-window"
 import { db } from "../../core/db/database"
+import { pruneAnalyticsEvents } from "../../core/repositories/analytics"
 import { getSettings } from "../../settings"
 
 const platform: UsagePlatform = import.meta.env.BROWSER === "firefox" ? "firefox" : "chrome"
@@ -66,4 +67,31 @@ export async function flushUsageAnalytics(): Promise<void> {
         await apiSendUsage({ client: "extension", platform, appVersion, events })
     }
     await advanceUsageWatermark(upTo)
+}
+
+const PRUNED_AT_KEY = "analyticsPrunedAt"
+const PRUNE_OVERDUE_MS = 24 * 3_600_000
+
+async function pruneAndStamp(now: number): Promise<void> {
+    try {
+        await pruneAnalyticsEvents(now)
+        await browser.storage.local.set({ [PRUNED_AT_KEY]: now })
+    } catch (error) {
+        console.warn("[AMR] Analytics prune failed", error)
+    }
+}
+
+// Firefox drops alarms when the browser closes, and Chrome before 150 only usually keeps them, so a user whose
+// sessions are shorter than the alarm's 6 h might never see it fire. Every worker start asks this instead.
+// A stamp in the future came from a clock that ran ahead and counts as overdue.
+export async function pruneAnalyticsIfOverdue(now = Date.now()): Promise<void> {
+    const prunedAt = (await browser.storage.local.get(PRUNED_AT_KEY))[PRUNED_AT_KEY]
+    if (typeof prunedAt === "number" && prunedAt <= now && now - prunedAt < PRUNE_OVERDUE_MS) return
+    await pruneAndStamp(now)
+}
+
+// The 6 h alarm: bound the local events table (the Stats page reads it too), then send what is due.
+export async function runAnalyticsAlarm(): Promise<void> {
+    await pruneAndStamp(Date.now())
+    await flushUsageAnalytics()
 }

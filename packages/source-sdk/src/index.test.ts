@@ -473,6 +473,39 @@ describe("createBoundedRequestClient TTL cache", () => {
         expect(sharedCache.has(secondUrl.toString())).toBe(true)
     })
 
+    it("keeps at most cacheMaxEntries bodies and evicts the oldest first", async () => {
+        let fakeNow = 1000
+        let calls = 0
+        const sharedCache = new Map<string, { body: string; expiresAt: number }>()
+        const client = createBoundedRequestClient({
+            fetch: async input => {
+                calls += 1
+                return { ok: true, status: 200, text: async () => `body:${String(input)}` }
+            },
+            allowedOrigins: ["https://api.example.test"],
+            maxRequests: 50,
+            maxResponseBytes: 100,
+            timeoutMs: 100,
+            cacheTtlMs: 60_000,
+            now: () => fakeNow,
+            cache: sharedCache,
+            cacheMaxEntries: 3
+        })
+        const url = (n: number) => new URL(`https://api.example.test/page/${n}`)
+
+        for (let n = 1; n <= 5; n++) {
+            await client.getText(url(n))
+            fakeNow += 10
+        }
+
+        expect([...sharedCache.keys()]).toEqual([url(3), url(4), url(5)].map(String))
+        expect(await client.getText(url(5))).toBe(`body:${url(5)}`)
+        expect(calls).toBe(5)
+        await client.getText(url(1))
+        expect(calls).toBe(6)
+        expect([...sharedCache.keys()]).toEqual([url(4), url(5), url(1)].map(String))
+    })
+
     it("does not cache POST responses", async () => {
         let calls = 0
         const client = createBoundedRequestClient({

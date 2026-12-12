@@ -3,20 +3,49 @@ import { type AnalyticsEvent, db } from "../db/database"
 // The flush and the Stats page read the whole window into memory, so the table is bounded by count as
 // well as by age.
 export const ANALYTICS_MAX = 20_000
+export const ANALYTICS_MAX_AGE_MS = 90 * 86_400_000
+// A table over the cap is cut this far below it, so a full one is not counted again on every event.
+const ANALYTICS_TRIM_SLACK = 500
+
+// How many events this worker may add before the table could pass its cap; undefined until the rows have been
+// counted, which a new worker does on its first event.
+let roomLeft: number | undefined
 
 export async function recordAnalyticsEvent(event: Omit<AnalyticsEvent, "id">): Promise<void> {
     await db.analyticsEvents.add(event)
-    // Keep last 90 days only - prune inline to avoid a separate cleanup job.
-    const cutoff = Date.now() - 90 * 86_400_000
-    void db.analyticsEvents.where("ts").below(cutoff).delete()
-    const count = await db.analyticsEvents.count()
-    if (count > ANALYTICS_MAX) {
-        const excess = await db.analyticsEvents
+    if (roomLeft !== undefined && roomLeft > 0) roomLeft -= 1
+    else await trimAnalyticsEvents()
+}
+
+// Drops the oldest events once the table holds more than ANALYTICS_MAX.
+async function trimAnalyticsEvents(): Promise<void> {
+    roomLeft = undefined
+    const rows = await db.transaction("rw", db.analyticsEvents, async () => {
+        const count = await db.analyticsEvents.count()
+        if (count <= ANALYTICS_MAX) return count
+        const keep = ANALYTICS_MAX - ANALYTICS_TRIM_SLACK
+        const [oldestKept] = await db.analyticsEvents
             .orderBy("id")
-            .limit(count - ANALYTICS_MAX)
+            .offset(count - keep)
+            .limit(1)
             .primaryKeys()
-        if (excess.length > 0) await db.analyticsEvents.bulkDelete(excess)
-    }
+        await db.analyticsEvents.where("id").below(oldestKept!).delete()
+        return keep
+    })
+    roomLeft = ANALYTICS_MAX - rows
+}
+
+// Runs on the 6 h analytics alarm, or at worker start when that is overdue, rather than on every event.
+// Age counts back from the newest event, never from a later "now": a clock that jumped ahead would otherwise
+// delete everything before the user did anything.
+export async function pruneAnalyticsEvents(now = Date.now()): Promise<void> {
+    const newest = await db.analyticsEvents.orderBy("ts").last()
+    if (!newest) return
+    await db.analyticsEvents
+        .where("ts")
+        .below(Math.min(now, newest.ts) - ANALYTICS_MAX_AGE_MS)
+        .delete()
+    await trimAnalyticsEvents()
 }
 
 // H34 onboarding funnel: emit `first_title_added` exactly once, the first time the user adds a

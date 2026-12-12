@@ -1011,6 +1011,7 @@ describe("library:covers:backfill", () => {
         expect(fetchCoverBlob).not.toHaveBeenCalledWith(official)
         expect(result.updated).toBe(1)
         expect((await db.manga.get("aquamanga:manga:proxied"))?.coverUrl).toBe(official)
+        expect((await db.covers.get(deadSource.id))?.fetchedFrom).toBe(official)
     })
 
     it("never stores a cover URL that the cover fetch gate would refuse", async () => {
@@ -1404,7 +1405,7 @@ describe("library:covers:backfill keeps real covers safe", () => {
 
         const realCover = "https://cdn.site.example/covers/title-a-real.jpg"
         await setCover(a.id, realCover)
-        await cacheCover(a.id, new Blob(["real-cover-bytes"], { type: "image/jpeg" }))
+        await cacheCover(a.id, new Blob(["real-cover-bytes"], { type: "image/jpeg" }), realCover)
 
         scrape.resolve(undefined)
         await run
@@ -1434,7 +1435,7 @@ describe("library:covers:backfill keeps real covers safe", () => {
 
         const newCover = "https://new-site.example/covers/t.jpg"
         await trackTitles([title.id], () => db.manga.update(title.id, { coverUrl: newCover, sourceId: "new-site" }))
-        await cacheCover(title.id, new Blob(["new-site-cover"], { type: "image/jpeg" }))
+        await cacheCover(title.id, new Blob(["new-site-cover"], { type: "image/jpeg" }), newCover)
 
         oldDownload.resolve(new Blob(["old-site-cover-bytes"], { type: "image/jpeg" }))
         await run
