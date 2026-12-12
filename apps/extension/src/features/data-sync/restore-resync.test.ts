@@ -34,6 +34,7 @@ function installBrowser(): void {
 }
 
 const { dataSyncSettingsHandlers } = await import("./data-sync-settings-handlers")
+const { userSourcesReady } = await import("../../background/user-sources-ready")
 const { isProfileSource, listImportedProfiles, registerStoredArchProfiles } = await import("../sources/arch-sources")
 
 const ctx: HandlerContext = { sender: {} as HandlerContext["sender"] }
@@ -116,6 +117,28 @@ describe("a restore or pull that drops an added source", () => {
         await dataSyncSettingsHandlers["data:backup:restore"]!({ type: "data:backup:restore", id: snapshot }, ctx)
 
         expect(isProfileSource(PROFILE_ID)).toBe(true)
+    })
+})
+
+describe("a restore that brings an added source back", () => {
+    it("holds whatever waits for the library's sites, such as a sync starting over, until it is registered", async () => {
+        await putArchProfile(PROFILE_ID, parsedProfile(), "user")
+        const snapshot = await createBackup("auto")
+        await db.archProfiles.clear()
+        let answer = (_granted: boolean) => {}
+        permissions.contains.mockReturnValue(new Promise<boolean>(resolve => (answer = resolve)))
+
+        const restore = dataSyncSettingsHandlers["data:backup:restore"]!(
+            { type: "data:backup:restore", id: snapshot },
+            ctx
+        )
+        await vi.waitFor(() => expect(permissions.contains).toHaveBeenCalled())
+        const registeredOnceReady = userSourcesReady().then(() => isProfileSource(PROFILE_ID))
+        await new Promise(resolve => setTimeout(resolve, 20))
+        answer(true)
+
+        expect(await registeredOnceReady).toBe(true)
+        await restore
     })
 })
 

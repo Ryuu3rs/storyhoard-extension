@@ -496,10 +496,17 @@ function withoutFlags(row: SyncItem): SyncValues {
 export function resetSyncBaseline(): Promise<void> {
     return changeAccount(async () => {
         await outdateSyncShadows("rewritten")
+        // The account may have taken the removal of a title being added again, and the rewritten row no longer says it
+        // was placed here after it. Saying so now lets the next sync add it again instead of removing it here.
+        const placedAt = Date.now()
+        for (const mangaId of beingReAdded) await patchSyncedManga(mangaId, { placedAt, updatedAt: placedAt })
         const profile = await getAccountProfile()
         if (profile.shadowReady) await updateAccountProfile({ shadowReady: false, pullCursor: undefined })
     })
 }
+
+// Titles whose old copy a running sync is removing from the account before it adds them again.
+const beingReAdded = new Set<string>()
 
 // When the title was last put under its id here: added, or moved or merged onto it by the user. A merge keeps the
 // earlier add time of its copies, so only its placement says the title is there again since a removal.
@@ -734,6 +741,8 @@ async function syncOnce(run: AccountRun, token: string): Promise<AccountProfile>
         const parked = await getTombstones()
         const reAddedHere = library.filter(m => parked[m.id] !== undefined && placedHereAt(m) > parked[m.id]!)
         const freshReAdds = new Set<string>()
+        beingReAdded.clear()
+        for (const manga of reAddedHere) beingReAdded.add(manga.id)
         await pushBatches(
             reAddedHere.map(m => ({
                 clientId: m.id,
@@ -788,6 +797,7 @@ async function syncOnce(run: AccountRun, token: string): Promise<AccountProfile>
         if (unanswered.length > 0) await commit(() => saveSyncShadows(unanswered))
         const reAdds = await pushRows(rows)
         if (reAdds.length > 0) await pushRows(reAdds)
+        beingReAdded.clear()
 
         // Rows first, so a moved title's old row stays on the account until its new row is safely there.
         // A parked removal for a title that is back in the library is out of date, so it is dropped. The parked

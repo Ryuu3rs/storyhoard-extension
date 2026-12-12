@@ -185,6 +185,7 @@ function isLocalEdit(
     local: SyncValues,
     known: KnownAccount | undefined,
     remote: SyncValues,
+    localUpdatedAt: number,
     remoteIsNewer: boolean
 ): boolean {
     if (known?.sent && field in known.sent && same(remote[field], known.sent[field])) return true
@@ -193,6 +194,11 @@ function isLocalEdit(
         // Edits made while signed out are pushed late, so one made since on another device may be the newer.
         const editedThere = known.outdated === "relinked" && !same(remote[field], known[field])
         return editedHere && !(editedThere && remoteIsNewer)
+    }
+    // A row put back from before the account last showed the title was not edited since: what differs is the old
+    // value, also where the account is now empty because it was cleared.
+    if (known?.clientUpdatedAt !== undefined && localUpdatedAt <= known.clientUpdatedAt) {
+        return !same(local[field], known[field]) && !remoteIsNewer
     }
     // Manual tracking says a title has no site to check. On a title that has one, no flag is the answer, so between
     // two sources an empty flag stays a value like any other.
@@ -218,7 +224,7 @@ export function mergePulled(
 
     for (const field of MERGED_FIELDS) {
         if (!(field in remote) || same(local[field], remote[field])) continue
-        if (isLocalEdit(field, local, known, remote, remoteIsNewer)) kept.push(field)
+        if (isLocalEdit(field, local, known, remote, localUpdatedAt, remoteIsNewer)) kept.push(field)
         else changes[field] = remote[field] ?? null
     }
 

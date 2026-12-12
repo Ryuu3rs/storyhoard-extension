@@ -61,7 +61,8 @@ const titles = await import("../../core/repositories/titles")
 const { runAniListImport, runAniListSync } = await import("../anilist/handlers")
 const { trackExternalChapter } = await import("../../core/repositories/chapters")
 const { setMangaNote } = await import("../../core/repositories/library")
-const { createBackup, exportDatabase, importDatabase, restoreBackup } = await import("../../core/repositories/backups")
+const { createBackup, exportDatabase, importDatabase } = await import("../../core/repositories/backups")
+const { dataSyncSettingsHandlers } = await import("../data-sync/data-sync-settings-handlers")
 
 const ctx = { sender: {} as never }
 const TOKEN = "weeb_test_token_1234567890"
@@ -2066,10 +2067,18 @@ describe("a title added on a device that has not pulled it yet", () => {
         await createBackup("pre-update")
         const backup = (await db.backups.toArray()).at(-1)!
         return async () => {
-            await db.backups.put(backup)
-            await restoreBackup(backup.id!)
-            await resetSyncBaseline()
+            await db.backups.put(structuredClone(backup))
+            await dataSyncSettingsHandlers["data:backup:restore"]!(
+                { type: "data:backup:restore", id: backup.id! } as never,
+                ctx
+            )
         }
+    }
+    async function importHere(file: unknown) {
+        await dataSyncSettingsHandlers["data:import"]!(
+            { type: "data:import", envelope: structuredClone(file), resolutions: {} } as never,
+            ctx
+        )
     }
     const RESTORES = [
         "a patch is on the network",
@@ -2137,6 +2146,137 @@ describe("a title added on a device that has not pulled it yet", () => {
         await converge(a, b)
         expect(everywhere("notes", "t", a, b)).toEqual(["new", "new", "new"])
         await quiet(a, b)
+    })
+
+    async function staysCleared(field: string, by: string, how: string) {
+        const [a, b] = await startWith(title("t", { [field]: EDITED[field as keyof typeof EDITED] }))
+        let rewrite = async () => {}
+        await on(a, async () => {
+            const restore = await backupHere()
+            const file = await exportDatabase()
+            rewrite = how === "a backup restored" ? restore : () => importHere(file)
+        })
+        tick()
+        await on(by === "A" ? a : b, () => EDITS[field]!.clear("t"))
+        await converge(a, b)
+        tick()
+        await on(a, rewrite)
+        await converge(a, b)
+        expect(everywhere(field, "t", a, b)).toEqual([undefined, undefined, undefined])
+        await quiet(a, b)
+    }
+    it.each(
+        Object.keys(EDITED).flatMap(field => [
+            { field, by: "A", how: "a backup restored" },
+            { field, by: "B", how: "a backup restored" },
+            { field, by: "A", how: "a file imported" }
+        ])
+    )("a $field cleared on $by and synced stays cleared after $how on A", ({ field, by, how }) =>
+        staysCleared(field, by, how)
+    )
+
+    // Open, on every release so far: the merged row is as new as the account's, and the import filled the empty field.
+    it.fails("a rating cleared on B and synced stays cleared after a file imported on A", () =>
+        staysCleared("rating", "B", "a file imported")
+    )
+
+    it("a title removed and added again does not get its old note back from a restore", async () => {
+        const [a, b] = await startWith(title("t", { notes: "old" }))
+        let restore = async () => {}
+        await on(a, async () => void (restore = await backupHere()))
+        await on(a, () => removeHere("t"))
+        await sync(a)
+        tick()
+        await on(a, async () => void (await db.manga.put(title("t"))))
+        await converge(a, b)
+        tick()
+        await on(a, restore)
+        await converge(a, b)
+        expect(everywhere("notes", "t", a, b)).toEqual([undefined, undefined, undefined])
+        await quiet(a, b)
+    })
+
+    // One sync with every kind of push in it: a removal before a re-add, edits, a first push, a re-add of a title
+    // removed elsewhere and a parked removal.
+    async function busy(): Promise<[Device, Device, () => Promise<void>]> {
+        const ids = ["both", "edited", "gone", "readded", "removed"]
+        const [a, b] = await startWith(...ids.map(id => title(id, { rating: 2, notes: "old" })))
+        let restore = async () => {}
+        await on(a, async () => void (restore = await backupHere()))
+        await on(b, () => rateHere("both", 5))
+        await on(b, () => readHere("edited", 9))
+        await on(b, () => removeHere("gone"))
+        await sync(b)
+        await on(a, async () => {
+            await rateHere("edited", 4)
+            tick()
+            await setMangaNote("both", "from A")
+            await removeHere("removed")
+            await removeHere("readded")
+            tick()
+            await db.manga.put(title("readded", { rating: 1 }))
+            tick()
+            await db.manga.put(title("fresh", { rating: 3 }))
+            const now = Date.now()
+            await db.manga.update("gone", { addedAt: now, placedAt: now, updatedAt: now, rating: 1 })
+            tick()
+        })
+        return [a, b, restore]
+    }
+    const MOMENTS = Array.from({ length: 10 }, (_, i) => i + 1).flatMap(at =>
+        ["before it arrives", "then it is taken", "after it is answered"].flatMap(when =>
+            [1, 2].map(times => ({ at, when, times }))
+        )
+    )
+    it.each(MOMENTS)(
+        "a backup restored on A at request $at of a sync, $when ($times times), loses no title and none of B's edits",
+        async ({ at, when, times }) => {
+            const [a, b, restore] = await busy()
+            const online = fetchMock.getMockImplementation()!
+            let requests = 0
+            fetchMock.mockImplementation(async (input, init) => {
+                expect(++requests, "requests in one sync").toBeLessThan(80)
+                const here = requests === at || (times === 2 && requests === at + 3)
+                const aborted = () => {
+                    if (init?.signal?.aborted) throw new DOMException("aborted", "AbortError")
+                }
+                if (here && when !== "after it is answered") await restore()
+                if (here && when === "before it arrives") aborted()
+                const answer = await online(input, init)
+                if (here && when === "after it is answered") await restore()
+                aborted()
+                return answer
+            })
+            await sync(a)
+            fetchMock.mockImplementation(online)
+            await converge(a, b)
+            await quiet(a, b)
+            for (const device of [a, b]) await settled(device)
+            for (const device of [a, b]) {
+                const ids = device.manga.map(m => m.id)
+                expect(ids, device.name).toEqual(expect.arrayContaining(["both", "edited", "readded"]))
+            }
+            expect(everywhere("rating", "both", a, b)).toEqual([5, 5, 5])
+            expect(everywhere("lastReadChapterNumber", "edited", a, b)).toEqual([9, 9, 9])
+        }
+    )
+
+    // Open: a value set back to what the account last showed looks unedited, so B's change stands.
+    it.fails.each(["signed out", "after a restore"])("a rating set on A %s to the value both had stays", async when => {
+        const [a, b] = await startWith(title("t", { rating: 3 }))
+        let restore = async () => {}
+        await on(a, async () => void (restore = await backupHere()))
+        if (when === "signed out") await unlink(a)
+        await on(b, () => rateHere("t", 5))
+        await sync(b)
+        tick()
+        if (when === "after a restore") await on(a, restore)
+        await on(a, () => rateHere("t", 1))
+        await on(a, () => rateHere("t", 3))
+        tick()
+        if (when === "signed out") await link(a)
+        await converge(a, b)
+        expect(everywhere("rating", "t", a, b)).toEqual([3, 3, 3])
     })
 
     // Open: A cannot tell a first push that was taken, and then cleared on B, from one that never arrived. It sends

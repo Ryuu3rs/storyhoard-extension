@@ -15,7 +15,7 @@ import { configureBackupAlarm, configureSyncAlarm, configureUpdateAlarm } from "
 import { resyncStoredArchProfiles, runSourceMigrationSeed } from "../sources"
 import { removeReturnedSamples } from "../library"
 import type { HandlerMap } from "../../background/handler-types"
-import { userSourcesReady } from "../../background/user-sources-ready"
+import { beginUserSourcesInit, userSourcesReady } from "../../background/user-sources-ready"
 import { resetSyncBaseline } from "../account-sync"
 import { LAB_BUILD } from "../../build-flavor"
 import { sampleEntries } from "../../lab/sample-library"
@@ -27,12 +27,16 @@ const autoBackupSigKey = "autoBackupSig"
 // sent as new edits.
 // Samples it brought back with their sample covers go first (store builds), then the sources the new
 // library uses are seeded (a restore may have wiped the profile rows) and the live registry is brought in
-// line with the stored rows, dropping sources the restore removed.
+// line with the stored rows, dropping sources the restore removed. A sync that was running starts over at once, so
+// anything that needs the library's sites waits for them as it does when the worker starts.
 async function reapplyStoredSources(): Promise<void> {
-    await resetSyncBaseline()
-    await removeReturnedSamples().catch(error => console.error("[AMR] Removing returned samples failed", error))
-    await runSourceMigrationSeed().catch(error => console.error("[AMR] Source migration seed failed", error))
-    await resyncStoredArchProfiles()
+    const sources = (async () => {
+        await removeReturnedSamples().catch(error => console.error("[AMR] Removing returned samples failed", error))
+        await runSourceMigrationSeed().catch(error => console.error("[AMR] Source migration seed failed", error))
+        await resyncStoredArchProfiles()
+    })()
+    void beginUserSourcesInit(() => sources)
+    await Promise.all([resetSyncBaseline(), sources])
 }
 
 export const dataSyncSettingsHandlers: HandlerMap = {
