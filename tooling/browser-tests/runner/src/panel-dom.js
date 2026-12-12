@@ -3,21 +3,39 @@
 // click with real mouse input at the control's own position, so the panel's checks (a trusted click on the
 // visible control, on top at that point) see exactly what a user's click looks like. Chromium only.
 
-const HOST = "#__amr-chapter-prompt__"
+// The panel rebuilds parts of itself (the chapter dropdown when its list arrives) and swaps its whole host on a
+// mode change, which drops the node ids of the removed elements. So a read never resolves elements by ids from
+// an earlier snapshot: it resolves only the shadow root and reads everything in one call in the page, which sees
+// a single build. A root whose host was swapped out between the two steps is read again from a fresh snapshot.
 
-const DESCRIBE = `function () {
-    const rect = this.getBoundingClientRect()
-    const style = getComputedStyle(this)
-    return {
-        text: (this.textContent || "").trim(),
-        label: this.getAttribute("aria-label"),
-        disabled: this.disabled === true,
-        options: this.options ? this.options.length : undefined,
-        selected: this.selectedOptions && this.selectedOptions[0] ? this.selectedOptions[0].textContent.trim() : undefined,
-        visible: rect.width > 0 && rect.height > 0 && style.visibility === "visible",
-        x: rect.x + rect.width / 2,
-        y: rect.y + rect.height / 2
-    }
+const HOST = "#__amr-chapter-prompt__"
+const SNAPSHOT_ATTEMPTS = 5
+
+const DESCRIBE_ALL = `function (selector) {
+    if (!this.host || !this.host.isConnected) return null
+    return Array.from(this.querySelectorAll(selector), element => {
+        const rect = element.getBoundingClientRect()
+        const style = getComputedStyle(element)
+        return {
+            text: (element.textContent || "").trim(),
+            label: element.getAttribute("aria-label"),
+            disabled: element.disabled === true,
+            options: element.options ? element.options.length : undefined,
+            selected:
+                element.selectedOptions && element.selectedOptions[0]
+                    ? element.selectedOptions[0].textContent.trim()
+                    : undefined,
+            visible: rect.width > 0 && rect.height > 0 && style.visibility === "visible",
+            x: rect.x + rect.width / 2,
+            y: rect.y + rect.height / 2
+        }
+    })
+}`
+
+const WRAP_TEXT = `function () {
+    if (!this.host || !this.host.isConnected) return null
+    const wrap = this.querySelector(".wrap")
+    return wrap ? wrap.innerText : ""
 }`
 
 function attribute(node, name) {
@@ -35,49 +53,51 @@ function findHost(node, mode) {
     return undefined
 }
 
-async function withPanelRoot(page, mode, run) {
+async function resolveObject(session, nodeId) {
+    try {
+        const { object } = await session.send("DOM.resolveNode", { nodeId })
+        return object.objectId
+    } catch (error) {
+        if (/No node with given id/.test(String(error?.message))) return undefined
+        throw error
+    }
+}
+
+// Runs functionDeclaration (with args) on the panel's shadow root and returns its value, or `absent` when there
+// is no panel (of that mode). The function returns null when the root it was given is no longer on the page.
+async function readPanelRoot(page, mode, functionDeclaration, args, absent) {
     const session = await page.context().newCDPSession(page)
     try {
-        const { root } = await session.send("DOM.getDocument", { depth: -1, pierce: true })
-        const shadow = findHost(root, mode)?.shadowRoots?.[0]
-        return await run(session, shadow)
+        for (let attempt = 0; attempt < SNAPSHOT_ATTEMPTS; attempt++) {
+            const { root } = await session.send("DOM.getDocument", { depth: -1, pierce: true })
+            const shadow = findHost(root, mode)?.shadowRoots?.[0]
+            if (!shadow) return absent
+            const objectId = await resolveObject(session, shadow.nodeId)
+            if (!objectId) continue
+            const { result, exceptionDetails } = await session.send("Runtime.callFunctionOn", {
+                objectId,
+                functionDeclaration,
+                arguments: args.map(value => ({ value })),
+                returnByValue: true
+            })
+            if (exceptionDetails) throw new Error(`Reading the panel failed: ${exceptionDetails.text}`)
+            if (result.value !== null) return result.value
+        }
+        throw new Error(`The panel was replaced on each of ${SNAPSHOT_ATTEMPTS} reads in a row`)
     } finally {
         await session.detach().catch(() => {})
     }
 }
 
-async function callOn(session, nodeId, functionDeclaration) {
-    const { object } = await session.send("DOM.resolveNode", { nodeId })
-    const { result } = await session.send("Runtime.callFunctionOn", {
-        objectId: object.objectId,
-        functionDeclaration,
-        returnByValue: true
-    })
-    return result.value
-}
-
 // Every element in the panel matching the selector, described: text, aria-label, disabled, option count,
 // selected option, visibility and its centre on the page. Empty when there is no panel (of that mode).
 export async function panelElements(page, selector, { mode } = {}) {
-    return withPanelRoot(page, mode, async (session, shadow) => {
-        if (!shadow) return []
-        const { nodeIds } = await session.send("DOM.querySelectorAll", { nodeId: shadow.nodeId, selector })
-        const described = []
-        for (const nodeId of nodeIds) described.push(await callOn(session, nodeId, DESCRIBE))
-        return described
-    })
+    return readPanelRoot(page, mode, DESCRIBE_ALL, [selector], [])
 }
 
 // The panel's text as the user sees it (hidden parts left out). Undefined when there is no panel.
 export async function panelText(page, { mode } = {}) {
-    return withPanelRoot(page, mode, async (session, shadow) => {
-        if (!shadow) return undefined
-        return callOn(
-            session,
-            shadow.nodeId,
-            `function () { const wrap = this.querySelector(".wrap"); return wrap ? wrap.innerText : "" }`
-        )
-    })
+    return readPanelRoot(page, mode, WRAP_TEXT, [], undefined)
 }
 
 // Click a visible, enabled panel control with the mouse, once it has stopped moving (the panel animates in).

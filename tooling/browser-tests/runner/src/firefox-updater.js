@@ -4,6 +4,7 @@ import path from "node:path"
 import { fileURLToPath } from "node:url"
 import { By, until } from "selenium-webdriver"
 import firefox from "selenium-webdriver/firefox.js"
+import { driverExtensionDb } from "./extension-db.js"
 import { scriptedSeriesPage, seriesPage } from "./fixtures/detected-list.js"
 import { extensionId, extensionUuid, withFirefox } from "./firefox-session.js"
 
@@ -108,38 +109,26 @@ async function restartBackground(driver) {
     await driver.setContext(firefox.Context.CONTENT)
 }
 
-function readLibrary(driver) {
-    return driver.executeAsyncScript(
-        `const done = arguments[0]
-        const open = indexedDB.open("all-mangas-reader")
-        open.onerror = () => done(null)
-        open.onsuccess = async () => {
-            const db = open.result
-            const read = store =>
-                new Promise((resolve, reject) => {
-                    const request = db.transaction(store).objectStore(store).getAll()
-                    request.onsuccess = () => resolve(request.result)
-                    request.onerror = () => reject(request.error)
-                })
-            const [manga, chapters, progress, profiles] = await Promise.all(
-                ["manga", "chapters", "progress", "archProfiles"].map(read)
-            )
-            db.close()
-            const sortKey = c => (Number.isFinite(c.sortKey) ? c.sortKey : -1)
-            done({
-                manga: manga.map(m => ({
-                    id: m.id,
-                    latest: m.latestChapterNumber ?? null,
-                    lastRead: m.lastReadChapterNumber ?? null,
-                    lastReadChapterId: m.lastReadChapterId ?? null
-                })),
-                chapters: chapters.map(c => ({ id: c.id, mangaId: c.mangaId, sortKey: sortKey(c) })),
-                progress: progress.map(p => p.mangaId),
-                profiles: profiles.map(p => p.id),
-                listSources: profiles.map(p => p.profile?.listSource ?? null)
-            })
-        }`
-    )
+async function readLibrary(driver) {
+    const { manga, chapters, progress, archProfiles } = await driverExtensionDb(driver, {
+        read: ["manga", "chapters", "progress", "archProfiles"]
+    })
+    return {
+        manga: manga.map(m => ({
+            id: m.id,
+            latest: m.latestChapterNumber ?? null,
+            lastRead: m.lastReadChapterNumber ?? null,
+            lastReadChapterId: m.lastReadChapterId ?? null
+        })),
+        chapters: chapters.map(c => ({
+            id: c.id,
+            mangaId: c.mangaId,
+            sortKey: Number.isFinite(c.sortKey) ? c.sortKey : -1
+        })),
+        progress: progress.map(p => p.mangaId),
+        profiles: archProfiles.map(p => p.id),
+        listSources: archProfiles.map(p => p.profile?.listSource ?? null)
+    }
 }
 
 async function waitFor(check, what) {
@@ -213,7 +202,7 @@ async function trackFromPopup(driver) {
     console.log("PASS detected panel on the granted page")
     await driver.switchTo().newWindow("tab")
     await driver.get(APP_URL)
-    await waitFor(async () => (await readLibrary(driver))?.manga.some(m => m.id === DETECTED_ID), "the detected row")
+    await waitFor(async () => (await readLibrary(driver)).manga.some(m => m.id === DETECTED_ID), "the detected row")
     await driver.close()
     await driver.switchTo().window((await driver.getAllWindowHandles())[0])
     console.log("PASS detected row recorded")

@@ -346,8 +346,9 @@ export default defineConfig({
             "storage",
             "tabs"
         ],
-        // search serves "Search the web" on a title's page, asked for in that click; it hands the title's
-        // name to the browser's own default search engine.
+        // search serves "Search the web" and "Search your sites" on a title's page, asked for in that click;
+        // they hand the title's name (and, for the second, the user's own site addresses) to the browser's own
+        // default search engine.
         optional_permissions: [
             ...(browser !== "firefox" && process.env.VITE_ARCH_TRACK !== "A" ? ["downloads"] : []),
             "search"

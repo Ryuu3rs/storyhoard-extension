@@ -2,7 +2,10 @@
 // or the Sources page sends the user to, and the selection that a title click, the palette and Surprise Me
 // respect. The rest of the Library page's state stays inside the page.
 
+import { isFilterTab, type FilterTab } from "../../features/library/library-controls"
+
 const BULK_REMOVE_ARM_MS = 5000
+export const FILTER_TAB_KEY = "libraryFilterTab"
 
 class LibraryPageStore {
     categoryFilter = $state("")
@@ -16,6 +19,21 @@ class LibraryPageStore {
     bulkRemoveArmed = $state(false)
     #armedKey = ""
     #armTimer: ReturnType<typeof setTimeout> | undefined
+    // The Filter sheet's last tab, kept on this device.
+    filterTab = $state<FilterTab>("status")
+    #filterTabPicked = false
+
+    async loadFilterTab(): Promise<void> {
+        const stored = await browser.storage.local.get(FILTER_TAB_KEY).catch(() => undefined)
+        const tab = stored?.[FILTER_TAB_KEY]
+        if (!this.#filterTabPicked && isFilterTab(tab)) this.filterTab = tab
+    }
+
+    pickFilterTab(tab: FilterTab): void {
+        this.#filterTabPicked = true
+        this.filterTab = tab
+        void browser.storage.local.set({ [FILTER_TAB_KEY]: tab }).catch(() => undefined)
+    }
 
     toggleSelect = (id: string): void => {
         const next = new Set(this.selectedIds)

@@ -40,14 +40,13 @@ export async function injectPanelForTab(tabId: number, url: string, panelMode?: 
         amrUrl: AMR_KOFI_URL,
         amrLabel: AMR_SUPPORT_LABEL
     }
-    const officialSites = await getCachedOfficialSites()
+    // Global reading-view defaults, so the sidebar toggles start in the user's remembered state even
+    // on a title with no stored per-title choice (a per-title choice still overrides, via loadPrefs).
+    const [officialSites, settings] = await Promise.all([getCachedOfficialSites(), getSettings()])
     // Officialness keys off the REAL host, never a source profile's self-declared domain (R3).
     // isOfficialHost strips a trailing dot (absolute FQDN) and www, so an official site reached via
     // an absolute FQDN is not misclassified and wrongly given the restyle + blocker.
     const mode: PanelMode = isOfficialHost(parsedUrl.hostname, officialSites) ? "official" : "followed"
-    // Global reading-view defaults, so the sidebar toggles start in the user's remembered state even
-    // on a title with no stored per-title choice (a per-title choice still overrides, via loadPrefs).
-    const settings = await getSettings()
     const readerDefaults = {
         continuousScroll: settings.readerContinuousScroll,
         fitWidth: settings.readerFitWidth,
@@ -71,29 +70,33 @@ export async function injectPanelForTab(tabId: number, url: string, panelMode?: 
             ]
         })
         .catch(() => {})
-    // Pop-up/pop-under guard in the MAIN world (NOT CSP-gated, unlike an inline
-    // <script> the content script would append). Inert until the isolated panel
-    // flips data-amr-block-popups=1 (followed sites, default on). "__amr-chapter-
-    // prompt__" must match HOST_ID in inject-chapter-prompt.ts (the panel host id
-    // the guard whitelists so it never cancels our own clicks).
-    await browser.scripting
-        .executeScript({
-            target: { tabId },
-            world: "MAIN",
-            func: popupGuardMain,
-            args: ["__amr-chapter-prompt__"]
-        })
-        .catch(() => {})
-    // Continuous-scroll for paginated DM5-engine readers (also MAIN world, for the
-    // same CSP reason + to reach the site's own requestimagedata). Inert until the
-    // panel flips data-amr-continuous=1, and a no-op on any non-DM5 page.
-    await browser.scripting
-        .executeScript({
-            target: { tabId },
-            world: "MAIN",
-            func: dm5ContinuousScrollMain
-        })
-        .catch(() => {})
+    // The two MAIN-world helpers below share nothing and each reads its own <html> flag lazily, so they go
+    // in together, after the panel.
+    await Promise.all([
+        // Pop-up/pop-under guard in the MAIN world (NOT CSP-gated, unlike an inline
+        // <script> the content script would append). Inert until the isolated panel
+        // flips data-amr-block-popups=1 (followed sites, default on). "__amr-chapter-
+        // prompt__" must match HOST_ID in inject-chapter-prompt.ts (the panel host id
+        // the guard whitelists so it never cancels our own clicks).
+        browser.scripting
+            .executeScript({
+                target: { tabId },
+                world: "MAIN",
+                func: popupGuardMain,
+                args: ["__amr-chapter-prompt__"]
+            })
+            .catch(() => {}),
+        // Continuous-scroll for paginated DM5-engine readers (also MAIN world, for the
+        // same CSP reason + to reach the site's own requestimagedata). Inert until the
+        // panel flips data-amr-continuous=1, and a no-op on any non-DM5 page.
+        browser.scripting
+            .executeScript({
+                target: { tabId },
+                world: "MAIN",
+                func: dm5ContinuousScrollMain
+            })
+            .catch(() => {})
+    ])
     return true
 }
 
