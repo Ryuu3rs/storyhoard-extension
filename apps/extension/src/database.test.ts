@@ -2185,7 +2185,7 @@ describe("import merge - progress and history", () => {
 describe("cacheCover orphan guard", () => {
     it("skips writing a covers row for a manga that no longer exists", async () => {
         const blob = new Blob(["x"], { type: "image/jpeg" })
-        await cacheCover("nonexistent:manga:gone", blob)
+        await cacheCover("nonexistent:manga:gone", blob, "https://example.test/x.jpg")
         expect(await db.covers.get("nonexistent:manga:gone")).toBeUndefined()
     })
 
@@ -2202,7 +2202,7 @@ describe("cacheCover orphan guard", () => {
             sourceUrl: "https://example.test/c1"
         }
         await db.manga.put(manga)
-        await cacheCover(manga.id, new Blob(["y"], { type: "image/jpeg" }))
+        await cacheCover(manga.id, new Blob(["y"], { type: "image/jpeg" }), "https://example.test/y.jpg")
         expect(await db.covers.get(manga.id)).toBeDefined()
     })
 })
@@ -3752,10 +3752,10 @@ describe("getCachedCovers", () => {
         const nowSpy = vi.spyOn(Date, "now")
         try {
             nowSpy.mockReturnValue(1000)
-            await cacheCover("a", new Blob(["v1"]))
+            await cacheCover("a", new Blob(["v1"]), "https://example.test/v1.jpg")
 
             nowSpy.mockReturnValue(2000)
-            await cacheCover("a", new Blob(["v2"]))
+            await cacheCover("a", new Blob(["v2"]), "https://example.test/v2.jpg")
 
             const row = await db.covers.get("a")
             expect(row).toBeDefined()

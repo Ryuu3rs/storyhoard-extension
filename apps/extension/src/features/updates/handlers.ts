@@ -1314,7 +1314,7 @@ export async function backfillMangaGenres(): Promise<void> {
                         await setCover(manga.id, coverUrl)
                         try {
                             const blob = await fetchCoverBlob(proxiedCoverUrl(coverUrl))
-                            if (blob) await cacheCover(manga.id, blob)
+                            if (blob) await cacheCover(manga.id, blob, coverUrl)
                         } catch {
                             // Non-fatal - the remote coverUrl still renders via hotlink
                         }
@@ -1389,7 +1389,7 @@ export async function backfillMangaGenres(): Promise<void> {
                 if (found.coverUrl) {
                     try {
                         const blob = await fetchCoverBlob(proxiedCoverUrl(found.coverUrl))
-                        if (blob) await cacheCover(manga.id, blob)
+                        if (blob) await cacheCover(manga.id, blob, found.coverUrl)
                     } catch {
                         // Non-fatal - the remote coverUrl still renders via hotlink
                     }

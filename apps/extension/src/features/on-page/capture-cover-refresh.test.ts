@@ -2,6 +2,7 @@ import "fake-indexeddb/auto"
 import { beforeEach, describe, expect, it, vi } from "vitest"
 import { db, type LibraryManga } from "../../core/db/database"
 import { COVER_REFRESH_MS } from "../../core/repositories/covers"
+import { rekeyManga } from "../../core/repositories/library"
 
 const mocks = vi.hoisted(() => ({
     findSource: vi.fn(),
@@ -26,6 +27,7 @@ const ORIGIN = "https://reader.example"
 const SOURCE_ID = "reader"
 const MANGA_ID = `${SOURCE_ID}:manga:real-title`
 const COVER = `${ORIGIN}/covers/real-title.jpg`
+const OLD_COVER = `${ORIGIN}/covers/old.jpg`
 const DAY = 86_400_000
 let chapterNumber = 0
 
@@ -59,7 +61,11 @@ function resolved(url: string, coverUrl: string | undefined) {
     }
 }
 
-async function seedTitle(coverUrl: string | undefined, cachedAt: number | undefined) {
+async function seedTitle(
+    coverUrl: string | undefined,
+    cachedAt: number | undefined,
+    fetchedFrom: string | undefined = coverUrl
+) {
     const manga: LibraryManga = {
         id: MANGA_ID,
         title: "Real Title",
@@ -81,8 +87,16 @@ async function seedTitle(coverUrl: string | undefined, cachedAt: number | undefi
         addedAt: 1,
         updatedAt: 1
     })
-    if (cachedAt !== undefined) await db.covers.put({ mangaId: MANGA_ID, blob: new Blob(["old"]), cachedAt })
+    if (cachedAt === undefined) return
+    await db.covers.put({
+        mangaId: MANGA_ID,
+        blob: new Blob(["old"]),
+        cachedAt,
+        ...(fetchedFrom ? { fetchedFrom } : {})
+    })
 }
+
+const cachedImage = async () => (await db.covers.get(MANGA_ID))?.blob.text()
 
 async function capture(coverUrl: string | undefined) {
     chapterNumber += 1
@@ -119,13 +133,68 @@ describe("cover refetch on capture", () => {
     })
 
     it("fetches when the cover address changed", async () => {
-        await seedTitle(`${ORIGIN}/covers/old.jpg`, Date.now() - DAY)
+        await seedTitle(OLD_COVER, Date.now() - DAY)
 
         await capture(COVER)
 
         expect(mocks.fetchCoverBlob).toHaveBeenCalledTimes(1)
         expect((await db.covers.get(MANGA_ID))?.cachedAt).toBeGreaterThan(Date.now() - DAY)
         expect((await db.manga.get(MANGA_ID))?.coverUrl).toBe(COVER)
+    })
+
+    it("tries a new address again on the next capture after a failed fetch of it", async () => {
+        await seedTitle(OLD_COVER, Date.now() - DAY)
+        mocks.fetchCoverBlob.mockResolvedValueOnce(undefined)
+
+        await capture(COVER)
+        expect((await db.manga.get(MANGA_ID))?.coverUrl).toBe(COVER)
+        expect(await cachedImage()).toBe("old")
+
+        await capture(COVER)
+        expect(mocks.fetchCoverBlob).toHaveBeenCalledTimes(2)
+        expect(await cachedImage()).toBe("new")
+
+        await capture(COVER)
+        expect(mocks.fetchCoverBlob).toHaveBeenCalledTimes(2)
+    })
+
+    it("fetches when a sync pull or a restore gave the title this address but left the old image", async () => {
+        await seedTitle(COVER, Date.now() - DAY, OLD_COVER)
+
+        await capture(COVER)
+
+        expect(await cachedImage()).toBe("new")
+    })
+
+    it("fetches once for an image cached before its address was recorded", async () => {
+        await seedTitle(COVER, Date.now() - DAY)
+        await db.covers.put({ mangaId: MANGA_ID, blob: new Blob(["old"]), cachedAt: Date.now() - DAY })
+
+        await capture(COVER)
+        await capture(COVER)
+
+        expect(mocks.fetchCoverBlob).toHaveBeenCalledTimes(1)
+        expect(await cachedImage()).toBe("new")
+    })
+
+    it("fetches when a relink carried another site's image to the title", async () => {
+        await seedTitle(COVER, undefined)
+        const title = (await db.manga.get(MANGA_ID))!
+        await db.manga.delete(MANGA_ID)
+        const oldId = "old-site:manga:real-title"
+        await db.manga.put({ ...title, id: oldId, sourceId: "old-site", coverUrl: OLD_COVER })
+        await db.covers.put({
+            mangaId: oldId,
+            blob: new Blob(["old"]),
+            cachedAt: Date.now() - DAY,
+            fetchedFrom: OLD_COVER
+        })
+        await rekeyManga(oldId, title, (await db.sourceLinks.get(MANGA_ID))!)
+        expect(await cachedImage()).toBe("old")
+
+        await capture(COVER)
+
+        expect(await cachedImage()).toBe("new")
     })
 
     it("fetches when the cached cover is a week old", async () => {

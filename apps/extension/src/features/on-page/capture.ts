@@ -279,7 +279,7 @@ async function doCaptureChapter(url: string) {
         if (!coverFresh) {
             try {
                 const blob = await fetchCoverBlob(proxiedCoverUrl(coverUrl))
-                if (blob) await cacheCover(resolved.manga.manga.id, blob)
+                if (blob) await cacheCover(resolved.manga.manga.id, blob, coverUrl)
             } catch (error) {
                 console.warn("[AMR] Failed to cache cover", { url: coverUrl, error })
             }
@@ -356,7 +356,7 @@ async function fillMissingCover(manga: SourceManga): Promise<void> {
         if (!coverUrl) return
         await setCover(manga.manga.id, coverUrl)
         const blob = await fetchCoverBlob(proxiedCoverUrl(coverUrl))
-        if (blob) await cacheCover(manga.manga.id, blob)
+        if (blob) await cacheCover(manga.manga.id, blob, coverUrl)
     } catch (error) {
         console.debug("[AMR] Could not fill a missing cover", { mangaId: manga.manga.id, error })
     }
@@ -492,7 +492,7 @@ export async function refreshExternalMangaMetadata(
         if (meta.coverUrl) {
             try {
                 const blob = await fetchCoverBlob(proxiedCoverUrl(meta.coverUrl))
-                if (blob) await cacheCover(mangaId, blob)
+                if (blob) await cacheCover(mangaId, blob, meta.coverUrl)
             } catch (error) {
                 console.warn("[AMR] Failed to cache external cover", { url: meta.coverUrl, error })
             }
