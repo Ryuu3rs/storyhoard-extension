@@ -132,6 +132,42 @@ for (const [browserName, extensionDirectory] of [
     })
 }
 
+// The perf harness instrumentation compiles in only with `wxt build --mode perf` (tooling/browser-tests/perf),
+// which writes its own *-perf output folder. The store builds carry none of it.
+const perfHarnessMarkers = [
+    "amr:sw-eval-end",
+    "amr:gate-open",
+    "amr:app-library-painted",
+    "amr:popup-interactive",
+    "__amrPerf"
+]
+
+async function builtTextFiles(directory, root = directory) {
+    const entries = await readdir(directory, { withFileTypes: true })
+    const files = await Promise.all(
+        entries.map(entry => {
+            const full = path.join(directory, entry.name)
+            if (entry.isDirectory()) return builtTextFiles(full, root)
+            return /\.(js|html)$/.test(entry.name) ? [full] : []
+        })
+    )
+    return files.flat()
+}
+
+for (const [browserName, extensionDirectory] of [
+    ["Chromium", chromiumExtension],
+    ["Firefox", firefoxExtension]
+]) {
+    test(`${browserName} store build carries no perf harness code`, async () => {
+        await assert.rejects(access(path.join(extensionDirectory, "perf.html")), "perf.html must not ship")
+        for (const file of await builtTextFiles(extensionDirectory)) {
+            const text = await readFile(file, "utf8")
+            const found = perfHarnessMarkers.filter(marker => text.includes(marker))
+            assert.deepEqual(found, [], `${path.relative(extensionDirectory, file)} carries perf harness code`)
+        }
+    })
+}
+
 // A rule file the manifest does not load serves a site the build left out, so it must not ship either.
 for (const [browserName, extensionDirectory] of [
     ["Chromium", chromiumExtension],

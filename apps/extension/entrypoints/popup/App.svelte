@@ -1,5 +1,6 @@
 <script lang="ts">
-    import { onMount } from "svelte"
+    import { onMount, tick } from "svelte"
+    import { markWhenQuiet } from "../../src/dev/perf/harness"
     import { sendRuntimeMessage } from "../../src/runtime"
     import { UPDATE_MODE_LABEL, type UpdateMode } from "../../src/features/sources/update-mode"
     import { allSitesPermission } from "../../src/features/sources/permissions"
@@ -136,7 +137,12 @@
         void sendRuntimeMessage<LibraryOverview>({ type: "library:overview" })
             .then(next => showOverview(next))
             .catch(() => undefined)
-            .finally(() => (libraryLoaded = true))
+            .finally(() => {
+                libraryLoaded = true
+                if (import.meta.env.PERF_HARNESS) {
+                    void tick().then(() => markWhenQuiet("amr:popup-list-rendered", "amr:popup-interactive"))
+                }
+            })
         const revokeCovers = () => covers.revokeAll()
         window.addEventListener("pagehide", revokeCovers)
         return () => {
