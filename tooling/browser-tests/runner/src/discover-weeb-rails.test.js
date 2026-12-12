@@ -3,6 +3,7 @@ import { chromium } from "playwright"
 import { mkdirSync } from "node:fs"
 import path from "node:path"
 import { artifactsDirectory, chromiumExtension } from "../../src/paths.js"
+import { extensionDb } from "./extension-db.js"
 
 const SHOTS = process.env.JOURNEY_SHOTS ?? path.join(artifactsDirectory, "journey-shots")
 mkdirSync(SHOTS, { recursive: true })
@@ -251,25 +252,7 @@ test("a title's site search shows the first eight sites, and the rest behind a t
             sourceUrl: `https://site${i}.example/series/spread-${i}/chapter-1`,
             mangaUrl: `https://site${i}.example/series/spread-${i}`
         }))
-        await page.evaluate(
-            ({ manga, profiles }) =>
-                new Promise((resolve, reject) => {
-                    const open = indexedDB.open("all-mangas-reader")
-                    open.onerror = () => reject(open.error)
-                    open.onsuccess = () => {
-                        const db = open.result
-                        const tx = db.transaction(["manga", "archProfiles"], "readwrite")
-                        for (const m of manga) tx.objectStore("manga").put(m)
-                        for (const p of profiles) tx.objectStore("archProfiles").put(p)
-                        tx.oncomplete = () => {
-                            db.close()
-                            resolve()
-                        }
-                        tx.onerror = () => reject(tx.error)
-                    }
-                }),
-            { manga, profiles: [1, 2, 3, 4].map(profile) }
-        )
+        await page.evaluate(extensionDb, { put: { manga, archProfiles: [1, 2, 3, 4].map(profile) } })
         await page.reload({ waitUntil: "domcontentloaded" })
         await page
             .locator(".weeb-discover-main")

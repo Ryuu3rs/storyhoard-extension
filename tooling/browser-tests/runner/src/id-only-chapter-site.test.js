@@ -4,6 +4,7 @@ import { cpSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:f
 import { tmpdir } from "node:os"
 import path from "node:path"
 import { chromiumExtension } from "../../src/paths.js"
+import { extensionDb } from "./extension-db.js"
 import { clickPanel, panelElements } from "./panel-dom.js"
 
 // A site kept from the one-time migration seed, whose chapter addresses carry only the chapter's own id
@@ -85,40 +86,12 @@ function buildWithGrant() {
 }
 
 async function readStore(page, store) {
-    return page.evaluate(async store => {
-        const db = await new Promise((resolve, reject) => {
-            const open = indexedDB.open("all-mangas-reader")
-            open.onsuccess = () => resolve(open.result)
-            open.onerror = () => reject(open.error)
-        })
-        const rows = await new Promise((resolve, reject) => {
-            const request = db.transaction(store).objectStore(store).getAll()
-            request.onsuccess = () => resolve(request.result)
-            request.onerror = () => reject(request.error)
-        })
-        db.close()
-        return rows
-    }, store)
+    return (await page.evaluate(extensionDb, { read: [store] }))[store]
 }
 
 async function writeSeedRow(page) {
-    await page.evaluate(
-        async row => {
-            const db = await new Promise((resolve, reject) => {
-                const open = indexedDB.open("all-mangas-reader")
-                open.onsuccess = () => resolve(open.result)
-                open.onerror = () => reject(open.error)
-            })
-            await new Promise((resolve, reject) => {
-                const tx = db.transaction("archProfiles", "readwrite")
-                tx.objectStore("archProfiles").put(row)
-                tx.oncomplete = resolve
-                tx.onerror = () => reject(tx.error)
-            })
-            db.close()
-        },
-        { id: SITE_ID, profile: STORED_SITE, importedAt: Date.now(), origin: "seed" }
-    )
+    const row = { id: SITE_ID, profile: STORED_SITE, importedAt: Date.now(), origin: "seed" }
+    await page.evaluate(extensionDb, { put: { archProfiles: [row] } })
 }
 
 async function withSite(run) {

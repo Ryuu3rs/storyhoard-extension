@@ -3,6 +3,7 @@ import { chromium } from "playwright"
 import { mkdirSync } from "node:fs"
 import path from "node:path"
 import { artifactsDirectory, chromiumExtension } from "../../src/paths.js"
+import { extensionDb } from "./extension-db.js"
 
 // The Library toolbar: one calm bar (search, view, sort, Filter, Library tools), four status tabs plus More,
 // one Filter sheet, removable filter tokens, and a contextual bar while titles are selected. Keyboard paths
@@ -51,22 +52,6 @@ const LIBRARY = [
     row("crane", "Paper Crane Knight", { latestChapterNumber: 21, lastReadChapterNumber: 21 })
 ]
 
-const seed = manga =>
-    new Promise((resolve, reject) => {
-        const open = indexedDB.open("all-mangas-reader")
-        open.onerror = () => reject(open.error)
-        open.onsuccess = () => {
-            const db = open.result
-            const tx = db.transaction(["manga"], "readwrite")
-            for (const m of manga) tx.objectStore("manga").put(m)
-            tx.oncomplete = () => {
-                db.close()
-                resolve()
-            }
-            tx.onerror = () => reject(tx.error)
-        }
-    })
-
 async function openLibrary({ width = 1280, height = 900, theme = "dark" } = {}) {
     const context = await chromium.launchPersistentContext("", {
         channel: "chromium",
@@ -83,7 +68,7 @@ async function openLibrary({ width = 1280, height = 900, theme = "dark" } = {}) 
     page.on("pageerror", e => errors.push(e.message))
     await page.goto(appUrl, { waitUntil: "domcontentloaded" })
     await page.waitForTimeout(1500)
-    await page.evaluate(seed, LIBRARY)
+    await page.evaluate(extensionDb, { put: { manga: LIBRARY } })
     await page.goto(appUrl, { waitUntil: "domcontentloaded" })
     await page.evaluate(t => (document.documentElement.dataset.theme = t), theme)
     const nav = page.getByRole("navigation", { name: "Main navigation" })
