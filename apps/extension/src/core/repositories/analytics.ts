@@ -36,10 +36,14 @@ async function trimAnalyticsEvents(): Promise<void> {
 }
 
 // Runs on the 6 h analytics alarm, or at worker start when that is overdue, rather than on every event.
+// Age counts back from the newest event, never from a later "now": a clock that jumped ahead would otherwise
+// delete everything before the user did anything.
 export async function pruneAnalyticsEvents(now = Date.now()): Promise<void> {
+    const newest = await db.analyticsEvents.orderBy("ts").last()
+    if (!newest) return
     await db.analyticsEvents
         .where("ts")
-        .below(now - ANALYTICS_MAX_AGE_MS)
+        .below(Math.min(now, newest.ts) - ANALYTICS_MAX_AGE_MS)
         .delete()
     await trimAnalyticsEvents()
 }

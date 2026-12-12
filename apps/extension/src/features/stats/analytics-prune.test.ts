@@ -1,7 +1,11 @@
 import "fake-indexeddb/auto"
-import { beforeEach, describe, expect, it, vi } from "vitest"
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
+import { fakeBrowser } from "wxt/testing"
 
 vi.stubEnv("VITE_ANALYTICS_API_URL", "")
+const offlineFetch = async () => {
+    throw new Error("offline")
+}
 
 const { db } = await import("../../core/db/database")
 const { ANALYTICS_MAX, ANALYTICS_MAX_AGE_MS, pruneAnalyticsEvents, recordAnalyticsEvent } =
@@ -120,5 +124,85 @@ describe("analytics pruning", () => {
         expect(create).toHaveBeenCalledWith(analyticsAlarmName, { periodInMinutes: 6 * 60 })
         expect(clear).not.toHaveBeenCalled()
         vi.unstubAllGlobals()
+    })
+})
+
+describe("analytics retention around restarts and clock jumps", { timeout: 60_000 }, () => {
+    const startStatsWorker = async () => {
+        const worker = await startWorker()
+        return { ...worker, ...(await import("./analytics-flush")) }
+    }
+
+    beforeEach(() => {
+        fakeBrowser.reset()
+        vi.stubGlobal("browser", fakeBrowser)
+        vi.stubGlobal("fetch", offlineFetch)
+    })
+    afterEach(() => {
+        vi.unstubAllGlobals()
+    })
+
+    it("restarts, bursts and prunes in any order keep the cap and every recent event", async () => {
+        const now = Date.now()
+        await db.analyticsEvents.bulkAdd(
+            Array.from({ length: ANALYTICS_MAX - 60 }, (_, i) => ({ event: "capture_ok", ts: now - DAY + i }))
+        )
+        let worker = await startStatsWorker()
+        let recorded = 0
+        for (let round = 0; round < 12; round++) {
+            if (round % 3 === 0) worker = await startStatsWorker()
+            const burst = 1 + ((round * 7) % 19)
+            const live = worker
+            await Promise.all([
+                live.pruneAnalyticsIfOverdue(now + round * 9 * 3_600_000),
+                ...Array.from({ length: burst }, () => live.recordAnalyticsEvent({ event: "reader_opened", ts: now })),
+                ...(round % 2 ? [live.runAnalyticsAlarm()] : [])
+            ])
+            recorded += burst
+            const count = await db.analyticsEvents.count()
+            expect(count).toBeLessThanOrEqual(ANALYTICS_MAX)
+            expect(count).toBeGreaterThanOrEqual(ANALYTICS_MAX - 600)
+            expect(await db.analyticsEvents.where("event").equals("reader_opened").count()).toBe(recorded)
+        }
+    })
+
+    it("a worker start while the clock is far ahead deletes nothing the newest event does not age out", async () => {
+        const now = Date.now()
+        await db.analyticsEvents.bulkAdd([
+            { event: "capture_error", ts: now - ANALYTICS_MAX_AGE_MS - DAY },
+            { event: "capture_ok", ts: now - 60 * DAY },
+            { event: "reader_opened", ts: now }
+        ])
+        const worker = await startStatsWorker()
+
+        await worker.pruneAnalyticsIfOverdue(now + 40 * DAY)
+        expect((await db.analyticsEvents.toArray()).map(row => row.event)).toEqual(["capture_ok", "reader_opened"])
+
+        await worker.pruneAnalyticsIfOverdue(now + 400 * DAY)
+        expect((await db.analyticsEvents.toArray()).map(row => row.event)).toEqual(["capture_ok", "reader_opened"])
+    })
+
+    it("after months away, the old events go once a new one has been recorded", async () => {
+        const now = Date.now()
+        await db.analyticsEvents.add({ event: "capture_ok", ts: now - 200 * DAY })
+        const worker = await startStatsWorker()
+        await worker.pruneAnalyticsIfOverdue(now)
+        await worker.recordAnalyticsEvent({ event: "reader_opened", ts: now })
+
+        await worker.pruneAnalyticsIfOverdue(now + DAY)
+
+        expect((await db.analyticsEvents.toArray()).map(row => row.event)).toEqual(["reader_opened"])
+    })
+
+    it("an event stamped ahead of the clock does not age out the ones from now", async () => {
+        const now = Date.now()
+        await db.analyticsEvents.bulkAdd([
+            { event: "capture_ok", ts: now },
+            { event: "reader_opened", ts: now + 400 * DAY }
+        ])
+
+        await pruneAnalyticsEvents(now)
+
+        expect(await db.analyticsEvents.count()).toBe(2)
     })
 })
