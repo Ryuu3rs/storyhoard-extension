@@ -15,8 +15,10 @@ import type { PushResult, SyncItem } from "./account"
 vi.mock("../sources/sources", async importOriginal => ({
     ...(await importOriginal<typeof import("../sources/sources")>()),
     resolveChapterUrl: vi.fn(),
-    findSource: vi.fn()
+    findSource: vi.fn(),
+    listChaptersForSource: vi.fn()
 }))
+vi.mock("../titles/source-resolver", () => ({ resolveSource: vi.fn() }))
 vi.mock("../library/covers", async importOriginal => ({
     ...(await importOriginal<typeof import("../library/covers")>()),
     fetchCoverBlob: vi.fn()
@@ -51,7 +53,9 @@ const { getTombstones, toSyncItem } = await import("./account")
 const { runAccountSync } = await import("./account-handlers")
 const { libraryHandlers } = await import("../library/handlers")
 const { buildPatch } = await import("./sync-merge")
-const { resolveChapterUrl, findSource } = await import("../sources/sources")
+const { resolveChapterUrl, findSource, listChaptersForSource } = await import("../sources/sources")
+const { resolveSource } = await import("../titles/source-resolver")
+const { importHandlers } = await import("../imports/handlers")
 const { applyUpdateCheckResult } = await import("../../core/repositories/library")
 const titles = await import("../../core/repositories/titles")
 const { runAniListSync } = await import("../anilist/handlers")
@@ -1284,6 +1288,108 @@ describe("a status the AniList pass writes, stamped with the pass's time", () =>
             })
         }
     )
+})
+
+// "Open in StoryHoard" pressed on both devices before either has synced, or on one that has not pulled the
+// title yet. Opening is not an edit: what the reader set on the other device stays (invariant 1), a removal and
+// a later reopen both reach the account (3), and both devices end on one row each with nothing to send (7).
+describe("a title opened from weeb.ltd on two devices", () => {
+    const ID = "anilist:manga:555"
+    const opens = (found: boolean) => async () => {
+        tick()
+        const best = { sourceId: "demo", sourceMangaId: "d", url: "https://demo.example/manga/d" }
+        vi.mocked(resolveSource).mockResolvedValue(
+            (found
+                ? { matched: true, confidence: "high", best, candidates: [best] }
+                : { matched: false, confidence: "none", candidates: [] }) as never
+        )
+        vi.mocked(listChaptersForSource).mockResolvedValue([
+            { id: "demo:chapter:7", mangaId: ID, sourceId: "demo", title: "Ch 7", url: chapterUrl("d", 7), sortKey: 7 }
+        ] as never)
+        return importHandlers["site:open"]!({ type: "site:open", anilistId: 555, title: "Opened Title" }, ctx)
+    }
+    const only = (device: Device) => {
+        expect(device.manga, device.name).toHaveLength(1)
+        return device.manga[0]!
+    }
+
+    it.each(cases(["A found a source", "B found a source", "neither found one"] as const))(
+        "opened on both before a sync ends as one title ($timing, seed $seed)",
+        async ({ timing, seed }) => {
+            const random = rng(seed)
+            const [a, b] = [newDevice("A"), newDevice("B")]
+            const steps = shuffle(["A opens", "B opens"], random)
+            const syncs = shuffle(["A syncs", "B syncs"], random)
+            const mixed = random() < 0.5 ? [...steps, ...syncs] : [steps[0]!, syncs[0]!, steps[1]!, syncs[1]!]
+            for (const step of mixed) {
+                const device = step.startsWith("A") ? a : b
+                if (step.endsWith("syncs")) await sync(device)
+                else await on(device, opens(timing.startsWith(device.name)))
+            }
+            await converge(a, b)
+            expect([...account.live().keys()]).toEqual([ID])
+            for (const device of [a, b]) {
+                expect(only(device)).toMatchObject({ id: ID, readingStatus: "planning" })
+                await settled(device)
+            }
+        }
+    )
+
+    it.each(SEEDS)("opened on A after B read and dropped it keeps what B set (seed %i)", async seed => {
+        const random = rng(seed)
+        const [a, b] = [newDevice("A"), newDevice("B")]
+        await on(b, opens(false))
+        if (random() < 0.5) await sync(b)
+        await on(b, async () => {
+            await readHere(ID, 12)
+            await libraryHandlers["library:status"]!(
+                { type: "library:status", mangaId: ID, status: "dropped" } as never,
+                ctx
+            )
+        })
+        const openFirst = random() < 0.5
+        if (openFirst) await on(a, opens(random() < 0.5))
+        await sync(b)
+        if (!openFirst) await on(a, opens(random() < 0.5))
+        await converge(a, b)
+        for (const device of [a, b]) {
+            expect(only(device), device.name).toMatchObject({ readingStatus: "dropped", lastReadChapterNumber: 12 })
+            await settled(device)
+        }
+    })
+
+    it.each(SEEDS)("removed on A and opened again there comes back fresh on both (seed %i)", async seed => {
+        const random = rng(seed)
+        const [a, b] = [newDevice("A"), newDevice("B")]
+        await on(a, opens(false))
+        await on(a, () => readHere(ID, 12))
+        await sync(a)
+        await sync(b)
+        await on(a, () => removeHere(ID))
+        const removalSent = random() < 0.5
+        if (removalSent) await sync(a)
+        if (removalSent && random() < 0.5) await sync(b)
+        await on(a, opens(false))
+        for (const step of shuffle(["A", "B"], random)) await sync(step === "A" ? a : b)
+        await converge(a, b)
+        for (const device of [a, b]) {
+            expect(only(device), device.name).toMatchObject({ id: ID, readingStatus: "planning" })
+            expect(only(device).lastReadChapterNumber, device.name).toBeUndefined()
+            await settled(device)
+        }
+    })
+
+    // Open, and true of every way a title is added (Discover's quick-add too): a title added on a device that has
+    // not pulled it yet has no shadow, and there the newer row wins whole, so its empty fields go out as clears.
+    it.fails("rated and noted on B, then opened on A before A pulled it, keeps both", async () => {
+        const [a, b] = [newDevice("A"), newDevice("B")]
+        await on(b, opens(false))
+        await on(b, () => rateHere(ID, 4))
+        await sync(b)
+        await on(a, opens(false))
+        await converge(a, b)
+        for (const device of [a, b]) expect(only(device).rating, device.name).toBe(4)
+    })
 })
 
 describe("the two-device harness", () => {

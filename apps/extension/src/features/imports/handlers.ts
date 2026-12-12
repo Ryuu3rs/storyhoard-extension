@@ -1,7 +1,8 @@
 import { normalizeTitle } from "@amr/normalize"
-import type { HandlerMap } from "../../background/handler-types"
+import { delay, type HandlerMap } from "../../background/handler-types"
+import type { RuntimeRequest } from "../../runtime"
 import { db, type LibraryManga } from "../../core/db/database"
-import { addImportedManga, mergeImportedManga, type ImportGroup } from "../../core/repositories/library"
+import { addOrFindTitle, mergeImportedManga, type ImportGroup } from "../../core/repositories/library"
 import { createBackup } from "../../core/repositories/backups"
 import { getImportFormat, type ImportedManga } from "./"
 import { buildAdoptRequest, entryNeedsSource, resolveSource } from "../titles"
@@ -70,6 +71,79 @@ function toCandidate(m: ImportedManga): LibraryManga {
         // No readingStatusUpdatedAt: the status is from the file, not a change made now (status sync
         // falls back to lastReadAt).
         ...(m.readingStatus ? { readingStatus: m.readingStatus } : {})
+    }
+}
+
+type SiteOpenRequest = Extract<RuntimeRequest, { type: "site:open" }>
+type SiteOpened = { added: boolean; resolved: Promise<boolean> }
+
+const SITE_OPEN_REPLY_MS = 60_000
+
+// Opens still adding their title, by AniList id: a second click joins the first instead of racing it.
+const openingFromSite = new Map<number, Promise<SiteOpened>>()
+
+function openFromSite(request: SiteOpenRequest): Promise<SiteOpened> {
+    const running = openingFromSite.get(request.anilistId)
+    if (running) return running
+    const opening = addAndOpen(request).finally(() => openingFromSite.delete(request.anilistId))
+    openingFromSite.set(request.anilistId, opening)
+    return opening
+}
+
+// Adds the title as Plan to read (or finds the row it already has), opens the app on that row, and only then
+// looks for a source. The title is page text, so it is cleaned and capped.
+async function addAndOpen(request: SiteOpenRequest): Promise<SiteOpened> {
+    const now = Date.now()
+    const { anilistId } = request
+    const name = sanitizePageText(request.title)
+    const title = name || `AniList ${anilistId}`
+    const row: LibraryManga = {
+        id: `anilist:manga:${anilistId}`,
+        title,
+        normalizedTitle: normalizeTitle(title),
+        authors: [],
+        status: "unknown",
+        sourceId: "anilist.co",
+        sourceUrl: `https://anilist.co/manga/${anilistId}`,
+        manualTracking: true,
+        addedAt: now,
+        updatedAt: now,
+        anilistId,
+        // No stamp: opening a title is not choosing a status, so one set on another device always wins.
+        readingStatus: "planning",
+        ...(request.coverUrl ? { coverUrl: request.coverUrl } : {}),
+        ...(request.genres && request.genres.length > 0 ? { genres: request.genres } : {})
+    }
+    const { mangaId, added } = await addOrFindTitle(row)
+    // With no row to open, the app searches for the name instead.
+    const link = new URLSearchParams({
+        open: mangaId ?? row.id,
+        ...(mangaId === undefined && name ? { title: name } : {})
+    })
+    await browser.tabs.create({ url: browser.runtime.getURL(`/app.html?${link}`) })
+    // A title already here keeps its source, whatever a search would find.
+    const resolved = mangaId !== undefined && (added ? adoptSource(row) : hasSite(mangaId))
+    return { added, resolved: Promise.resolve(resolved) }
+}
+
+async function hasSite(mangaId: string): Promise<boolean> {
+    const manga = await db.manga.get(mangaId)
+    return manga !== undefined && !entryNeedsSource(manga)
+}
+
+// Puts a title just added on the site a search is sure about. Best-effort: the title is in the library and
+// usable whether or not this ever finishes.
+async function adoptSource(row: LibraryManga): Promise<boolean> {
+    try {
+        const result = await resolveSource({
+            title: row.title,
+            ...(row.anilistId !== undefined ? { anilistId: row.anilistId } : {})
+        })
+        if (result.confidence !== "high" || !result.best) return false
+        await switchSource(buildAdoptRequest(row.id, result.best, false), { onlyFrom: row.sourceId })
+        return true
+    } catch {
+        return false
     }
 }
 
@@ -154,45 +228,15 @@ export const importHandlers: HandlerMap = {
         return { scanned: targets.length, resolved, remaining: needing.length - resolved }
     },
 
-    // Deep-link from the weeb.ltd site ("Open in StoryHoard"): add the AniList title to
-    // the library as a tracking row (deduped by the anilist-scoped id, same as an import),
-    // auto-resolve a live reader source on a high-confidence exact match, then open the app
-    // focused on that title. The sender gate lets it in from the weeb.ltd bridge only; the title
-    // is still page text, so it is cleaned and capped. Opening the tab is what makes the button
-    // feel like "read".
+    // "Open in StoryHoard" on weeb.ltd. The sender gate lets it in from the weeb.ltd bridge only. `added` is
+    // whether the title is new here, `resolved` whether it has a site to read on. The reply waits for a new
+    // title's source search because an unanswered message keeps the background worker alive for it; the tab is
+    // open long before that, and nothing depends on the reply.
     "site:open": async request => {
-        const now = Date.now()
-        const id = `anilist:manga:${request.anilistId}`
-        const title = sanitizePageText(request.title) || `AniList ${request.anilistId}`
-        const base: LibraryManga = {
-            id,
-            title,
-            normalizedTitle: normalizeTitle(title),
-            authors: [],
-            status: "unknown",
-            sourceId: "anilist.co",
-            sourceUrl: `https://anilist.co/manga/${request.anilistId}`,
-            manualTracking: true,
-            addedAt: now,
-            updatedAt: now,
-            anilistId: request.anilistId,
-            readingStatus: "planning",
-            readingStatusUpdatedAt: now,
-            ...(request.coverUrl ? { coverUrl: request.coverUrl } : {}),
-            ...(request.genres && request.genres.length > 0 ? { genres: request.genres } : {})
+        const { added, resolved } = await openFromSite(request)
+        return {
+            added,
+            resolved: await Promise.race([resolved, delay(SITE_OPEN_REPLY_MS).then(() => false)])
         }
-        await addImportedManga([base])
-        let resolved = false
-        try {
-            const result = await resolveSource({ title, anilistId: request.anilistId })
-            if (result.confidence === "high" && result.best) {
-                await switchSource(buildAdoptRequest(id, result.best, false))
-                resolved = true
-            }
-        } catch {
-            // Adopt is best-effort; the title is still added and openable.
-        }
-        await browser.tabs.create({ url: browser.runtime.getURL(`/app.html?open=${encodeURIComponent(id)}`) })
-        return { added: true, resolved }
     }
 }

@@ -6,6 +6,7 @@
     import { selfUpdateAllowed } from "../../src/features/self-update/self-update"
     import { firefoxUpdateWaiting } from "../../src/features/self-update/firefox-store-update"
     import { neverRead } from "../../src/features/library/reading-status"
+    import { readOpenLink, rowForOpenLink, type OpenLink } from "../../src/features/library/open-link"
     import type { AppSettings } from "../../src/settings"
     import { account } from "../../src/ui/stores/account.svelte"
     import { onDestroy, onMount, tick, untrack } from "svelte"
@@ -619,9 +620,27 @@
         return isStillSample(manga)
     }
 
+    // "Open in StoryHoard" on weeb.ltd lands on /app.html?open=<library-id>. The title is asked for by itself, so
+    // its page does not wait for the whole library; a source found later arrives like any other change to it.
+    async function showLinkedTitle(link: OpenLink): Promise<boolean> {
+        const [row] = await sendRuntimeMessage<LibraryManga[]>({ type: "library:rows", ids: [link.id] }).catch(() => [])
+        if (row) detailManga = row
+        return row !== undefined
+    }
+
+    // The linked row is not in the library: its title under another id, else a search for its name, else say so.
+    function showUnlinkedTitle(link: OpenLink) {
+        const row = rowForOpenLink(link, libraryStore.rows)
+        if (row) detailManga = row
+        else if (link.title) searchSourcesFor(link.title)
+        else suggestionsStore.showToast("That title isn't in your library.")
+    }
+
     let unsubscribeLibraryChanges: (() => void) | undefined
 
     onMount(async () => {
+        const openLink = readOpenLink(window.location.search)
+        const linkedTitleShown = openLink && showLinkedTitle(openLink)
         void sources.loadAdded()
         // A hidden tab keeps the changes it hears and refreshes once when shown. A dashboard tab that is already
         // open and regains focus (e.g. the reader's "back to dashboard" refocuses it rather than opening a fresh
@@ -636,17 +655,13 @@
         await load()
         // After the full list, which starts the background's views afresh, so the labels match the rows.
         void sources.loadLabels()
-        // Deep-link from the weeb.ltd site ("Open in StoryHoard"): the bridge opens
-        // /app.html?open=<library-id> after adding + resolving the title, so land the
-        // user on that title's page. Cleared from the URL so a reload doesn't reopen it.
+        if (openLink) {
+            if (!(await linkedTitleShown)) showUnlinkedTitle(openLink)
+            // Cleared so a reload doesn't open the title again.
+            window.history.replaceState(null, "", window.location.pathname)
+        }
         try {
             const params = new URLSearchParams(window.location.search)
-            const openId = params.get("open")
-            if (openId) {
-                const target = libraryStore.rows.find(m => m.id === openId)
-                if (target) openSeriesPage(target)
-                window.history.replaceState(null, "", window.location.pathname)
-            }
             // The toolbar popup's "Find my other titles here", right after a site is added.
             const findOn = params.get("findOn")
             if (findOn) {

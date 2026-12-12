@@ -12,7 +12,8 @@
 //   Re-announce on window "storyhoard:ping" - covers the site mounting after us.
 //   Open a title: listen for window CustomEvent("storyhoard:open",
 //     { detail: { anilistId, title } }) and relay a validated site:open to the
-//     background, which adds the title, resolves a source, and opens it.
+//     background, which adds the title, opens it, and then looks for a source. The
+//     reply can take as long as that search, so nothing here waits for it.
 //
 // Security: no externally_connectable is declared, so this content script is the only
 // path a web page can reach the extension, and it only runs on weeb.ltd. A cross-origin

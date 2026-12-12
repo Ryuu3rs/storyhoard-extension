@@ -511,12 +511,17 @@ const QUICK_ADD_READ_CHAPTER = "quick-add:read"
 type LibrarySwitchRequest = Extract<RuntimeRequest, { type: "library:switch" }>
 
 // Moves a title to another source: fetches the new mirror's chapters and swaps them in, keeping the read
-// position where the numbering allows. Other features change a title's source through this.
+// position where the numbering allows. Other features change a title's source through this. A switch nobody
+// chose gives `onlyFrom`, the source the title was on when its search began: a title moved since then, by the
+// user or a sync, keeps where it is and this throws.
 export async function switchSource(
-    request: LibrarySwitchRequest
+    request: LibrarySwitchRequest,
+    { onlyFrom }: { onlyFrom?: string } = {}
 ): Promise<{ sourceId: string; latest: number | null }> {
     const existing = await db.manga.get(request.mangaId)
     if (!existing) throw new SourceError("not-found", "That title is not in your library")
+    const movedOn = () => new SourceError("invalid-input", "That title already moved to another source")
+    if (onlyFrom !== undefined && existing.sourceId !== onlyFrom) throw movedOn()
     // Bounded tighter than the default (~15s timeout x 2 retries, ~46s worst
     // case) because the reconcile "Search all" sweep can try up to 3 candidates
     // sequentially per title with no outer race - one hanging candidate at the
@@ -599,9 +604,10 @@ export async function switchSource(
     // switchMangaSource drops them (any row whose sourceId isn't the new one)
     // before writing the new mirror's, so chapter:siblings never interleaves
     // dead and live URLs in prev/next.
-    await switchMangaSource({
+    const switched = await switchMangaSource({
         mangaId: request.mangaId,
         sourceId: request.sourceId,
+        ...(onlyFrom !== undefined ? { onlyFrom } : {}),
         chapters,
         mangaPatch: {
             sourceId: request.sourceId,
@@ -637,6 +643,7 @@ export async function switchSource(
             updatedAt: Date.now()
         }
     })
+    if (onlyFrom !== undefined && !switched) throw movedOn()
     return { sourceId: request.sourceId, latest: latest?.sortKey ?? null }
 }
 

@@ -689,6 +689,8 @@ export type ImportGroup = "new" | "progress" | "updated" | "unchanged" | "possib
 export type ImportPlanRow = {
     title: string
     group: ImportGroup
+    // The library row the title ended on: its own new one, or the one it matched. Absent when it has none.
+    mangaId?: string
     from?: number
     to?: number
 }
@@ -830,7 +832,7 @@ export async function mergeImportedManga(
 
         const applyMatch = (match: LibraryManga, candidate: LibraryManga) => {
             if (!mergeMatches) {
-                rows.push({ title: candidate.title, group: "unchanged" })
+                rows.push({ title: candidate.title, group: "unchanged", mangaId: match.id })
                 return
             }
             const { patch, progress } = importPatch(
@@ -839,14 +841,14 @@ export async function mergeImportedManga(
                 raiseProgress
             )
             if (Object.keys(patch).length === 0) {
-                rows.push({ title: candidate.title, group: "unchanged" })
+                rows.push({ title: candidate.title, group: "unchanged", mangaId: match.id })
                 return
             }
             patches.set(match.id, { ...patches.get(match.id), ...patch })
             rows.push(
                 progress
-                    ? { title: candidate.title, group: "progress", ...progress }
-                    : { title: candidate.title, group: "updated" }
+                    ? { title: candidate.title, group: "progress", mangaId: match.id, ...progress }
+                    : { title: candidate.title, group: "updated", mangaId: match.id }
             )
         }
 
@@ -899,12 +901,12 @@ export async function mergeImportedManga(
             if (pending && isDistinctiveName(candidate.title) && !differentWork(pending, candidate)) {
                 foldIntoPending(pending, candidate)
                 if (pending.anilistId !== undefined) batchAnilistIds.add(pending.anilistId)
-                rows.push({ title: candidate.title, group: "unchanged" })
+                rows.push({ title: candidate.title, group: "unchanged", mangaId: pending.id })
                 continue
             }
             toWrite.push(candidate)
             if (!batchByTitle.has(titleKey)) batchByTitle.set(titleKey, candidate)
-            rows.push({ title: candidate.title, group: "new" })
+            rows.push({ title: candidate.title, group: "new", mangaId: candidate.id })
             if (candidate.anilistId !== undefined) batchAnilistIds.add(candidate.anilistId)
             if (candidate.workId !== undefined) batchWorkIds.add(candidate.workId)
         }
@@ -964,9 +966,18 @@ export async function addImportedManga(candidates: LibraryManga[]): Promise<{ im
     return { imported: counts.new, skipped: candidates.length - counts.new }
 }
 
+// Adds one title, or finds the row it already has, by the same matching as an import. `mangaId` is absent when
+// the title has no row: a title here only shares its short name, or belongs to another work.
+export async function addOrFindTitle(candidate: LibraryManga): Promise<{ mangaId?: string; added: boolean }> {
+    const { rows } = await mergeImportedManga([candidate])
+    const row = rows[0]
+    return { added: row?.group === "new", ...(row?.mangaId !== undefined ? { mangaId: row.mangaId } : {}) }
+}
+
 // library:switch - swap a title's source: drop the old mirror's now-stale chapter
 // rows, write the new mirror's, and update the manga's source/latest fields plus
-// its source link, all in one transaction.
+// its source link, all in one transaction. Returns whether it was written: not when the title is gone, or,
+// given `onlyFrom`, when it has moved off that source since the caller looked.
 export async function switchMangaSource(input: {
     mangaId: string
     sourceId: string
@@ -974,7 +985,9 @@ export async function switchMangaSource(input: {
     mangaPatch: Partial<LibraryManga>
     numberingUnreliable: boolean
     sourceLink: SourceLinkRecord
-}): Promise<void> {
+    onlyFrom?: string
+}): Promise<boolean> {
+    let written = false
     await trackTitles(
         [input.mangaId],
         () =>
@@ -982,7 +995,9 @@ export async function switchMangaSource(input: {
                 // library:switch fetches the new mirror's list over the network before this write, so
                 // re-check: a concurrent library:remove would otherwise leave orphan chapters AND an
                 // orphan source link (the latter silently drops the title from update checks).
-                if ((await db.manga.get(input.mangaId)) === undefined) return
+                const current = await db.manga.get(input.mangaId)
+                if (current === undefined) return
+                if (input.onlyFrom !== undefined && current.sourceId !== input.onlyFrom) return
                 await db.chapters
                     .where("mangaId")
                     .equals(input.mangaId)
@@ -997,9 +1012,11 @@ export async function switchMangaSource(input: {
                     chapterNumberingUnreliable: input.numberingUnreliable ? true : undefined
                 } as Partial<LibraryManga>)
                 await db.sourceLinks.put(input.sourceLink)
+                written = true
             }),
         ["chapters", "sourceLinks"]
     )
+    return written
 }
 
 // updates:check per-title write - store the freshly-listed chapters (optionally
