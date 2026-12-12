@@ -1379,6 +1379,178 @@ describe("a title opened from weeb.ltd on two devices", () => {
         }
     })
 
+    const setsStatus = (id: string, status: string | null) => () => {
+        tick()
+        return libraryHandlers["library:status"]!({ type: "library:status", mangaId: id, status } as never, ctx)
+    }
+    // What an AniList list import leaves for a title being read there: no status and no status time.
+    const reading = (extra: Partial<LibraryManga> = {}) => {
+        const {
+            sourceMangaId: _id,
+            mangaUrl: _url,
+            ...row
+        } = title(ID, {
+            title: "Opened Title",
+            normalizedTitle: "opened title",
+            anilistId: 555,
+            sourceId: "anilist.co",
+            sourceUrl: "https://anilist.co/manga/555",
+            manualTracking: true,
+            lastReadChapterNumber: 12,
+            lastReadAt: Date.now(),
+            ...extra
+        })
+        return row
+    }
+
+    // B holds the title from a list import. The status it sets stays, whichever of the two came first and whichever
+    // device reaches the account first.
+    it.each(
+        ["A opens it first", "B sets it first"].flatMap(order =>
+            ["A syncs first", "B syncs first"].flatMap(sync =>
+                ["dropped", "paused"].map(status => ({ order, sync, status }))
+            )
+        )
+    )("$status set on B stays when A opens the title ($order, $sync)", async ({ order, sync: first, status }) => {
+        const [a, b] = [newDevice("A"), newDevice("B")]
+        b.manga = [reading()]
+        await sync(b)
+        const steps = [() => on(a, opens(false)), () => on(b, setsStatus(ID, status))]
+        for (const step of order === "A opens it first" ? steps : steps.reverse()) await step()
+        await (first === "A syncs first" ? converge(a, b) : converge(b, a))
+        expect(account.rows.get(ID)?.["readingStatus"]).toBe(status)
+        for (const device of [a, b]) {
+            expect(only(device).readingStatus, device.name).toBe(status)
+            await settled(device)
+        }
+    })
+
+    // A list or another app's file gives a status with no time. It is still the reader's, unlike the opened title's.
+    it.each(["A syncs first", "B syncs first"])("a status B imported without a time stays (%s)", async first => {
+        const [a, b] = [newDevice("A"), newDevice("B")]
+        b.manga = [reading({ readingStatus: "dropped" })]
+        if (first === "B syncs first") await sync(b)
+        await on(a, opens(false))
+        await converge(a, b)
+        for (const device of [a, b]) expect(only(device).readingStatus, device.name).toBe("dropped")
+    })
+
+    it.each(["opened first", "dropped first"])("merged with the copy dropped here, stays dropped (%s)", async order => {
+        const a = newDevice("A")
+        a.manga = [title("mine", { title: "Its Other Name", normalizedTitle: "its other name" })]
+        const steps = [() => on(a, opens(false)), () => on(a, setsStatus("mine", "dropped"))]
+        for (const step of order === "opened first" ? steps : steps.reverse()) await step()
+        await on(a, async () => {
+            tick()
+            await libraryHandlers["library:merge"]!(
+                { type: "library:merge", primaryId: ID, loserIds: ["mine"] } as never,
+                ctx
+            )
+        })
+        expect(only(a).readingStatus).toBe("dropped")
+    })
+
+    describe("and then AniList status sync", () => {
+        const directions = { "push only": { push: true, pull: false }, "both ways": { push: true, pull: true } }
+        const onList = (status: string) => ({
+            status,
+            updatedAt: 1_700_000_000,
+            totalChapters: 40,
+            seriesFinished: true
+        })
+
+        it.each(
+            (Object.keys(directions) as Array<keyof typeof directions>).flatMap(way =>
+                ["COMPLETED", "DROPPED", "PAUSED", "CURRENT", "REPEATING"].map(status => ({ way, status }))
+            )
+        )("$way: leaves $status on AniList", async ({ way, status }) => {
+            const a = newDevice("A")
+            await on(a, opens(false))
+            await on(a, () => aniListPass(directions[way], onList(status)))
+            expect(aniList.saveMediaStatus.mock.calls).toEqual([])
+        })
+
+        it("leaves it also for a title removed and opened again, which sync stamps as a fresh start", async () => {
+            const a = newDevice("A")
+            await on(a, opens(false))
+            await sync(a)
+            await on(a, () => removeHere(ID))
+            await on(a, opens(false))
+            await sync(a)
+            expect(only(a).readingStatusUpdatedAt).toBeDefined()
+            await on(a, () => aniListPass(directions["push only"], onList("COMPLETED")))
+            expect(aniList.saveMediaStatus.mock.calls).toEqual([])
+        })
+
+        it("still pushes a Plan to read the reader chose, and adds a title AniList does not list", async () => {
+            const a = newDevice("A")
+            await on(a, opens(false))
+            await on(a, () => aniListPass(directions["push only"], {}))
+            expect(aniList.saveMediaStatus.mock.calls).toEqual([["t", 555, "PLANNING"]])
+            await on(a, setsStatus(ID, "planning"))
+            await on(a, () => aniListPass(directions["push only"], onList("CURRENT")))
+            expect(aniList.saveMediaStatus.mock.calls).toEqual([["t", 555, "PLANNING"]])
+        })
+    })
+
+    // Random walks over both devices. HUNT_SEEDS widens them for a review.
+    const WALKS = Array.from({ length: Number(process.env["HUNT_SEEDS"] ?? 40) }, (_, i) => i + 1)
+
+    it.each(WALKS)("any order of opens, edits, removals and syncs ends the same on both (seed %i)", async seed => {
+        const random = rng(seed)
+        account.pageSize = 1 + Math.floor(random() * 3)
+        const [a, b] = [newDevice("A"), newDevice("B")]
+        const trace: string[] = []
+        for (let n = 0; n < 10; n++) {
+            const device = random() < 0.5 ? a : b
+            const acts: Array<[string, () => Promise<unknown>]> = [
+                ["opens", opens(random() < 0.5)],
+                ["reads", () => readHere(ID, 1 + Math.floor(random() * 30))],
+                ["sets", setsStatus(ID, ["paused", "dropped", null][Math.floor(random() * 3)]!)],
+                ["removes", () => removeHere(ID)],
+                ["rates", () => rateHere(ID, 4)]
+            ]
+            const pick = Math.floor(random() * 6)
+            const act = device.manga.length === 0 ? acts[0] : acts[pick]
+            trace.push(`${device.name} ${act?.[0] ?? "syncs"}`)
+            await (act ? on(device, act[1]) : sync(device))
+        }
+        // A removal and a re-add on both devices can take three syncs each to settle.
+        await converge(a, b)
+        await converge(a, b)
+        expect([a.manga.length, b.manga.length], trace.join(", ")).toEqual([account.live().size, account.live().size])
+        for (const field of ["readingStatus", "rating", "lastReadChapterNumber"] as const)
+            expect(a.manga[0]?.[field], `${field}: ${trace.join(", ")}`).toEqual(b.manga[0]?.[field])
+        for (const device of [a, b]) await settled(device)
+    })
+
+    it.each(WALKS)("without removals, the last status set and the furthest read stay (seed %i)", async seed => {
+        const random = rng(seed)
+        const [a, b] = [newDevice("A"), newDevice("B")]
+        if (random() < 0.5) {
+            b.manga = [reading()]
+            await sync(b)
+        }
+        let read = b.manga[0]?.lastReadChapterNumber
+        let status: string | undefined
+        const trace = [read === undefined ? "new" : "B has it"]
+        for (let n = 0; n < 8; n++) {
+            const device = random() < 0.5 ? a : b
+            const pick = device.manga.length === 0 ? 0 : Math.floor(random() * 4)
+            trace.push(`${device.name} ${["opens", "reads", "sets", "syncs"][pick]}`)
+            if (pick === 0) await on(device, opens(random() < 0.5))
+            else if (pick === 1) await on(device, () => readHere(ID, (read = (read ?? 0) + 1)))
+            else if (pick === 2) await on(device, setsStatus(ID, (status = random() < 0.5 ? "paused" : "dropped")))
+            else await sync(device)
+        }
+        await (random() < 0.5 ? converge(a, b) : converge(b, a))
+        await converge(a, b)
+        for (const device of [a, b]) {
+            expect(only(device).lastReadChapterNumber, trace.join(", ")).toBe(read)
+            if (status) expect(only(device).readingStatus, trace.join(", ")).toBe(status)
+        }
+    })
+
     // Open, and true of every way a title is added (Discover's quick-add too): a title added on a device that has
     // not pulled it yet has no shadow, and there the newer row wins whole, so its empty fields go out as clears.
     it.fails("rated and noted on B, then opened on A before A pulled it, keeps both", async () => {

@@ -31,6 +31,7 @@ import {
     setAnilistId,
     setReadingStatus
 } from "../../core/repositories/titles"
+import { isDefaultStatus } from "../../core/repositories/title-fields"
 
 let anilistSyncRunning = false
 let anilistSyncAborted = false
@@ -62,6 +63,12 @@ function localStatusKind(m: LibraryManga): SyncStatusKind | "unread" {
     if (m.readingStatus === "planning" && !hasRead) return "planning"
     if (hasRead) return "reading"
     return "unread"
+}
+
+// Whether the reader marked the title Plan to read. One it got by being opened or imported has no stamp, or the
+// stamp of a fresh start (removed and opened again), which sync gives the progress reset and the status alike.
+function choseToPlan(m: LibraryManga): boolean {
+    return !isDefaultStatus(m) && m.readingStatusUpdatedAt !== m.progressResetAt
 }
 
 export type AniListImportResult = { imported: number; skipped: number; total: number }
@@ -330,7 +337,8 @@ export async function runAniListSync(): Promise<AniListSyncResult> {
                     // does not. Do NOT fall back to `updatedAt` for the tiebreak - unrelated
                     // writes (the genre/status backfill) churn it, which would let a legacy
                     // title wrongly win last-writer over a genuinely newer remote change.
-                    const explicit = kind === "paused" || kind === "dropped" || kind === "planning"
+                    const explicit =
+                        kind === "paused" || kind === "dropped" || (kind === "planning" && choseToPlan(manga))
                     const decision = resolveStatusSync({
                         local: {
                             kind,

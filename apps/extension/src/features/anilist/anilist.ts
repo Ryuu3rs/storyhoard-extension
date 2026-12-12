@@ -206,9 +206,9 @@ export type StatusSyncDecision =
 // with a single direction that side always wins. Returns "none" when the two already agree.
 //
 // `local.explicit` distinguishes a status the USER chose (paused/dropped/planning) from one
-// merely DERIVED from reading progress (reading/completed). A derived status must never
-// overwrite a deliberate remote hold/drop - reading one chapter of a title the user PAUSED
-// or DROPPED on AniList should adopt that hold locally (when pull is on), never silently
+// merely DERIVED from reading progress (reading/completed) or given to a title when it was
+// opened or imported (planning). A derived status must never overwrite a deliberate remote
+// hold/drop - reading one chapter of a title the user PAUSED or DROPPED on AniList should adopt that hold locally (when pull is on), never silently
 // un-pause it by pushing CURRENT. This is the last-writer tiebreak's blind spot: reading
 // activity churns the local timestamp but is not a status-change intent.
 const DERIVED_PUSH_BLOCKED: Record<string, Set<string>> = {
@@ -216,7 +216,9 @@ const DERIVED_PUSH_BLOCKED: Record<string, Set<string>> = {
     reading: new Set(["PAUSED", "DROPPED", "COMPLETED", "REPEATING"]),
     // Deriving "completed" (finished + caught up) still respects an explicit remote
     // hold/drop - the user parked it there on purpose.
-    completed: new Set(["PAUSED", "DROPPED"])
+    completed: new Set(["PAUSED", "DROPPED"]),
+    // A "planning" nobody chose (the title was only opened or imported) says nothing about an existing entry.
+    planning: new Set(["CURRENT", "PAUSED", "DROPPED", "COMPLETED", "REPEATING"])
 }
 export function resolveStatusSync(input: {
     local: { kind: SyncStatusKind; ts: number; explicit: boolean }
