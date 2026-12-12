@@ -477,6 +477,7 @@ describe("the panel in a page that is out to misuse it", () => {
     let panelRoot: Root | undefined
     let restoreAttach: (() => void) | undefined
     let hostStyle: Record<string, string>
+    let windowListeners: Record<string, () => void>
 
     function installDom() {
         const { document, HTMLAnchorElement, HTMLOptionElement, Event } = parseHTML(
@@ -502,6 +503,7 @@ describe("the panel in a page that is out to misuse it", () => {
         }
         const doc = document as unknown as Record<string, unknown>
         doc["elementFromPoint"] = () => document.getElementById(HOST_ID)
+        windowListeners = {}
         vi.stubGlobal("window", {
             setTimeout: globalThis.setTimeout,
             clearTimeout: globalThis.clearTimeout,
@@ -510,7 +512,9 @@ describe("the panel in a page that is out to misuse it", () => {
             innerHeight: 800,
             innerWidth: 1200,
             scrollY: 0,
-            addEventListener: () => undefined,
+            addEventListener: (type: string, listener: () => void) => {
+                windowListeners[type] = listener
+            },
             removeEventListener: () => undefined,
             open: () => null,
             location: { href: PAGE }
@@ -657,6 +661,94 @@ describe("the panel in a page that is out to misuse it", () => {
         panelRoot!.elementFromPoint = () => mark
         userClick(mark)
         expect(sentOfType("chapter:track")).toHaveLength(1)
+    })
+
+    function pageImages(container: { innerHTML: string; querySelectorAll(s: string): Iterable<object> }, html: string) {
+        container.innerHTML = html
+        for (const img of container.querySelectorAll("img")) {
+            Object.defineProperties(img, {
+                naturalWidth: { value: 800, configurable: true },
+                naturalHeight: { value: 1200, configurable: true },
+                clientWidth: { value: 800, configurable: true },
+                clientHeight: { value: 1200, configurable: true }
+            })
+        }
+    }
+
+    function countWrites(node: object, prop: string) {
+        let proto = Object.getPrototypeOf(node)
+        let desc: PropertyDescriptor | undefined
+        while (proto && !(desc = Object.getOwnPropertyDescriptor(proto, prop))) proto = Object.getPrototypeOf(proto)
+        const counter = { writes: 0 }
+        Object.defineProperty(node, prop, {
+            configurable: true,
+            get: () => desc!.get!.call(node),
+            set: (value: unknown) => {
+                counter.writes++
+                desc!.set!.call(node, value)
+            }
+        })
+        return counter
+    }
+
+    it("marks a page-image container once instead of on every poll, and still marks one a lazy reader adds", async () => {
+        const document = installDom()
+        const reading = document.querySelector(".reading-content")!
+        pageImages(reading, '<img src="p1.jpg"><img src="p2.jpg">')
+        const marks = vi.spyOn(reading, "setAttribute")
+        injectChapterPrompt(PAGE, [], undefined, null, "followed", { fitWidth: true })
+        expect(reading.getAttribute("data-amr-reader")).toBe("1")
+
+        await vi.advanceTimersByTimeAsync(1200 * 4)
+        expect(marks.mock.calls.filter(([name]) => name === "data-amr-reader")).toHaveLength(1)
+
+        const lazy = document.createElement("div")
+        document.body.appendChild(lazy)
+        pageImages(lazy, '<img data-src="p3.jpg">')
+        await vi.advanceTimersByTimeAsync(1200)
+        expect(lazy.getAttribute("data-amr-reader")).toBe("1")
+        expect(reading.getAttribute("data-amr-reader")).toBe("1")
+    })
+
+    it("writes the rail and the panel text only when they change while the page scrolls", async () => {
+        const document = installDom()
+        Object.defineProperty(document.documentElement, "scrollHeight", { value: 10800, configurable: true })
+        Object.defineProperty(document.documentElement, "clientHeight", { value: 800, configurable: true })
+        injectChapterPrompt(PAGE, [], undefined, null, "followed", null)
+        const scrollTo = async (y: number) => {
+            ;(window as unknown as { scrollY: number }).scrollY = y
+            windowListeners["scroll"]!()
+            await vi.advanceTimersByTimeAsync(0)
+        }
+        // The first frame after the siblings answer settles the handle on its resolved state.
+        await scrollTo(0)
+
+        const railFill = panelRoot!.querySelector(".rail > span") as { style: Record<string, string> }
+        const realStyle = railFill.style
+        let railWrites = 0
+        const counted = new Proxy(realStyle, {
+            set: (target, key, value) => {
+                if (key === "width") railWrites++
+                target[key as string] = value
+                return true
+            }
+        })
+        Object.defineProperty(railFill, "style", { configurable: true, get: () => counted })
+        const label = countWrites(panelRoot!.querySelector(".handle").lastChild, "textContent")
+        const retry = button("Try again")
+        const retryHidden = countWrites(retry, "hidden")
+        const retryDisabled = countWrites(retry, "disabled")
+
+        for (const y of [100, 110, 120, 130, 140]) await scrollTo(y)
+        expect(railWrites).toBe(1)
+        expect(realStyle.width).toBe("1%")
+
+        await scrollTo(200)
+        expect(railWrites).toBe(2)
+        expect(realStyle.width).toBe("2%")
+        expect(label.writes).toBe(0)
+        expect(retryHidden.writes).toBe(0)
+        expect(retryDisabled.writes).toBe(0)
     })
 
     describe("Mark & next", () => {

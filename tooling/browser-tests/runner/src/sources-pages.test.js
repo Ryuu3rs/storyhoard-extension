@@ -3,6 +3,7 @@ import { chromium } from "playwright"
 import { mkdirSync } from "node:fs"
 import path from "node:path"
 import { artifactsDirectory, chromiumExtension } from "../../src/paths.js"
+import { extensionDb } from "./extension-db.js"
 
 // What the last update check could not do lives under Sources, on its own pages next to the site list:
 // Fix updates and Relink. The Sources entry in the main menu carries a count while something needs a fix,
@@ -26,21 +27,10 @@ const row = (id, title, extra = {}) => ({
     ...extra
 })
 
-const seed = ({ manga, status }) =>
-    new Promise((resolve, reject) => {
-        const open = indexedDB.open("all-mangas-reader")
-        open.onerror = () => reject(open.error)
-        open.onsuccess = () => {
-            const db = open.result
-            const tx = db.transaction(["manga"], "readwrite")
-            for (const m of manga) tx.objectStore("manga").put(m)
-            tx.oncomplete = () => {
-                db.close()
-                chrome.storage.local.set({ updateStatus: status }).then(resolve, reject)
-            }
-            tx.onerror = () => reject(tx.error)
-        }
-    })
+const seed = async (page, { manga, status }) => {
+    await page.evaluate(extensionDb, { put: { manga } })
+    await page.evaluate(updateStatus => chrome.storage.local.set({ updateStatus }), status)
+}
 
 async function openApp() {
     const context = await chromium.launchPersistentContext("", {
@@ -86,7 +76,7 @@ const problemStatus = () => ({
 test("Sources counts the titles that need a fix and opens Fix updates and Relink from its rail", async () => {
     const { context, page } = await openApp()
     try {
-        await page.evaluate(seed, { manga, status: problemStatus() })
+        await seed(page, { manga, status: problemStatus() })
         await page.reload({ waitUntil: "domcontentloaded" })
 
         await expect(badge(page)).toHaveText("3")
@@ -127,7 +117,7 @@ test("Sources counts the titles that need a fix and opens Fix updates and Relink
 test("Sources shows no count when the last check left nothing to fix", async () => {
     const { context, page } = await openApp()
     try {
-        await page.evaluate(seed, {
+        await seed(page, {
             manga,
             status: { checkedAt: Date.now(), checked: 3, updated: 0, failed: 0, errors: [], relinkTitles: [] }
         })
@@ -151,7 +141,7 @@ test("Sources shows no count when the last check left nothing to fix", async () 
 test("the turn-your-sites-back-on notice opens Fix updates and the app stays there", async () => {
     const { context, page } = await openApp()
     try {
-        await page.evaluate(seed, {
+        await seed(page, {
             manga: [row("off-1", "Waiting One"), row("off-2", "Waiting Two")],
             status: {
                 checkedAt: 0,

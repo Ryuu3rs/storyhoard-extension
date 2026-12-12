@@ -5,6 +5,7 @@ import { tmpdir } from "node:os"
 import path from "node:path"
 import { fileURLToPath } from "node:url"
 import { chromiumExtension } from "../../src/paths.js"
+import { extensionDb } from "./extension-db.js"
 import { clickPanel, panelElements } from "./panel-dom.js"
 
 // The neutral path: a site with no bundled adapter, recognised only from its own page once the user
@@ -59,29 +60,16 @@ async function launch(extension, html, host = HOST) {
 async function detectedRows(context, extensionId, host = HOST) {
     const inspector = await context.newPage()
     await inspector.goto(`chrome-extension://${extensionId}/app.html`, { waitUntil: "domcontentloaded" })
-    const rows = await inspector.evaluate(async host => {
-        const db = await new Promise((resolve, reject) => {
-            const open = indexedDB.open("all-mangas-reader")
-            open.onsuccess = () => resolve(open.result)
-            open.onerror = () => reject(open.error)
-        })
-        const read = store =>
-            new Promise((resolve, reject) => {
-                const request = db.transaction(store).objectStore(store).getAll()
-                request.onsuccess = () => resolve(request.result)
-                request.onerror = () => reject(request.error)
-            })
-        const manga = (await read("manga")).filter(row => String(row.id).startsWith(`detected:${host}:manga:`))
-        const chapters = await read("chapters")
-        return manga.map(row => ({
+    const { manga, chapters } = await inspector.evaluate(extensionDb, { read: ["manga", "chapters"] })
+    await inspector.close()
+    return manga
+        .filter(row => String(row.id).startsWith(`detected:${host}:manga:`))
+        .map(row => ({
             id: row.id,
             title: row.title,
             chapters: chapters.filter(chapter => chapter.mangaId === row.id).length,
             sortKeys: chapters.filter(chapter => chapter.mangaId === row.id).map(chapter => chapter.sortKey)
         }))
-    }, host)
-    await inspector.close()
-    return rows
 }
 
 test("granted reader page with no adapter gets the detected panel on the first load", async () => {

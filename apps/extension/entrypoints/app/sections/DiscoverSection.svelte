@@ -14,6 +14,7 @@
     import {
         indexLibrary,
         matchNames,
+        ownSiteHosts,
         ownedEntry,
         resultIsTitle,
         siteSearchHosts,
@@ -39,6 +40,7 @@
     import {
         WEB_SEARCH_PERMISSION,
         runWebSearch,
+        siteSearchText,
         webSearchAvailable,
         webSearchText
     } from "../../../src/features/discover/web-search"
@@ -54,6 +56,7 @@
     import { uniqueBy } from "../../../src/ui/unique"
     import { normalizeTitle } from "@amr/normalize"
     import { hasNoSite } from "../../../src/features/titles/find-source"
+    import { isStillSample } from "../../../src/core/sample-rows"
     import { normTitle } from "../../../src/features/titles/reconcile-match"
 
     // A search or a focus asked for from another page (a Library row, a suggestion card, the title drawer),
@@ -592,7 +595,7 @@
     }
     // The browser's own default search engine, in a new tab. The permission request is the first call so
     // the browser still sees the click.
-    function searchTheWeb(title: { title: string; mediaType: CatalogMediaType | null }) {
+    function searchTheWeb(text: string) {
         const granted = browser.permissions.request(WEB_SEARCH_PERMISSION).catch(() => false)
         webSearchMessage = ""
         void granted.then(async ok => {
@@ -601,9 +604,15 @@
                 return
             }
             const api = (browser as unknown as { search?: Parameters<typeof runWebSearch>[0] }).search
-            const done = await runWebSearch(api, webSearchText(title), import.meta.env.BROWSER)
+            const done = await runWebSearch(api, text, import.meta.env.BROWSER)
             if (!done) webSearchMessage = "Couldn't open a web search in this browser."
         })
+    }
+    // A library title with no site yet opens in its drawer at the find-a-site flow. The search popover sits
+    // above the drawer, so it closes first.
+    function findSiteFor(entry: LibraryManga) {
+        clearSearch()
+        nav.findSite(entry.id)
     }
     async function loadTrending() {
         try {
@@ -779,6 +788,23 @@
             officialSites
         )
     })
+    // "Search your sites": only the sites in the user's own library, never a built-in list.
+    const ownSites = $derived(
+        ownSiteHosts(
+            library
+                .filter(entry => !hasNoSite(entry) && !isStillSample(entry))
+                .map(entry => entry.mangaUrl ?? entry.sourceUrl),
+            officialSites
+        )
+    )
+    const ownSiteSearch = $derived(selectedTitle ? siteSearchText(selectedTitle.title, ownSites) : null)
+    const ownedNoSite = $derived(
+        selectedTitleLibraryEntry && hasNoSite(selectedTitleLibraryEntry) ? selectedTitleLibraryEntry : undefined
+    )
+    // The title is on none of the user's sites: in the library with no site, or not found on their sites.
+    const titleHasNoSite = $derived(
+        selectedTitleLibraryEntry ? ownedNoSite !== undefined : !searchLoading && selectedTitleSiteResults.length === 0
+    )
     // If the title being browsed in the chapters panel is already in the library,
     // match it by normalized title so the last-read chapter can be highlighted.
     const selectedMangaLibraryEntry = $derived.by(() => {
@@ -970,9 +996,9 @@
     {#if text}
         <div class="where-web">
             {#if webSearchShown}
-                <button type="button" class="btn-sm btn-quiet" onclick={() => searchTheWeb(item)}
+                <button type="button" class="btn-sm btn-quiet" onclick={() => searchTheWeb(text)}
                     >Search the web ↗</button>
-                <span class="where-web-hint">Your browser's own search engine, for “{text}”</span>
+                <span class="where-web-hint">Your browser's default search engine, for “{text}”</span>
             {:else}
                 <button
                     type="button"
@@ -983,7 +1009,6 @@
                     >Paste “{text}” into your browser's search bar to find it on your sites.</span>
             {/if}
         </div>
-        {#if webSearchMessage}<p class="where-empty">{webSearchMessage}</p>{/if}
     {/if}
 {/snippet}
 {#if !hasPermission && !onboardingDismissed}
@@ -1115,6 +1140,38 @@
                     </div>
 
                     <h3 class="where-heading">Where to read</h3>
+                    <div class="where-web-group">
+                        {@render webSearchRow(title)}
+                        {#if webSearchShown && ownSiteSearch}
+                            {@const count = ownSiteSearch.hosts.length}
+                            <div class="where-web">
+                                <button
+                                    type="button"
+                                    class="btn-sm btn-quiet"
+                                    onclick={() => searchTheWeb(ownSiteSearch.text)}>Search your sites ↗</button>
+                                <span class="where-sites-hint"
+                                    >{ownSiteSearch.capped
+                                        ? `Your default search engine, on your ${count} most-read sites (you have ${ownSiteSearch.total})`
+                                        : `Your default search engine, on your ${count === 1 ? "site" : `${count} sites`}`}</span>
+                            </div>
+                        {/if}
+                        {#if titleHasNoSite}
+                            <div class="where-nosite">
+                                <p class="where-empty">
+                                    This title has no site of yours yet.{#if webSearchShown}
+                                        You can search the web for it with your browser's default search engine.{/if}
+                                </p>
+                                {#if ownedNoSite}
+                                    <button
+                                        type="button"
+                                        class="btn-sm btn-secondary"
+                                        title="Open this title and look for a site to track it on"
+                                        onclick={() => findSiteFor(ownedNoSite)}>Find a site</button>
+                                {/if}
+                            </div>
+                        {/if}
+                        {#if webSearchMessage}<p class="where-empty">{webSearchMessage}</p>{/if}
+                    </div>
                     {#if selectedTitleOffer}
                         {@const offer = selectedTitleOffer}
                         <div class="where-row where-official">
@@ -1211,7 +1268,6 @@
                             {/if}
                         </div>
                     {/if}
-                    {@render webSearchRow(title)}
                     {#if searchAddMessage}<p class="notice">{searchAddMessage}</p>{/if}
                 </div>
             {:else if !showAllSiteResults}
@@ -1267,6 +1323,7 @@
                     {:else if !catalogLoading}
                         <p class="where-empty">No titles found for “{browseQuery.trim()}”.</p>
                         {@render webSearchRow({ title: browseQuery.trim(), mediaType: null })}
+                        {#if webSearchMessage}<p class="where-empty">{webSearchMessage}</p>{/if}
                     {/if}
                     <button type="button" class="search-all-sites" onclick={() => (showAllSiteResults = true)}>
                         Not here? See every result from your sites

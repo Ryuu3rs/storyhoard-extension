@@ -3,6 +3,7 @@ import { chromium } from "playwright"
 import { mkdirSync } from "node:fs"
 import path from "node:path"
 import { artifactsDirectory, chromiumExtension } from "../../src/paths.js"
+import { extensionDb } from "./extension-db.js"
 import { putProtected } from "./protected-store.js"
 
 // The Data page's safety band reads real state: snapshots, the weeb.ltd account, the gist and AniList.
@@ -27,23 +28,6 @@ const row = (id, title) => ({
     updatedAt: 1
 })
 
-const seedDb = ({ manga, backups }) =>
-    new Promise((resolve, reject) => {
-        const open = indexedDB.open("all-mangas-reader")
-        open.onerror = () => reject(open.error)
-        open.onsuccess = () => {
-            const db = open.result
-            const tx = db.transaction(["manga", "backups"], "readwrite")
-            for (const m of manga) tx.objectStore("manga").put(m)
-            for (const b of backups) tx.objectStore("backups").add(b)
-            tx.oncomplete = () => {
-                db.close()
-                resolve()
-            }
-            tx.onerror = () => reject(tx.error)
-        }
-    })
-
 async function openData({ width, theme = "dark", connected = false, snapshots = 2 }) {
     const context = await chromium.launchPersistentContext("", {
         channel: "chromium",
@@ -62,15 +46,17 @@ async function openData({ width, theme = "dark", connected = false, snapshots = 
     await page.goto(`chrome-extension://${new URL(worker.url()).host}/app.html`, { waitUntil: "domcontentloaded" })
     await page.waitForTimeout(1200)
     const now = Date.now()
-    await page.evaluate(seedDb, {
-        manga: [row("d1", "Paper Lantern"), row("d2", "Quiet Orchard"), row("d3", "Salt Road")],
-        backups: [
-            { createdAt: now - 2 * HOUR, reason: "auto", envelope: {} },
-            { createdAt: now - 26 * HOUR, reason: "import", envelope: {} }
-        ].slice(0, snapshots)
+    await page.evaluate(extensionDb, {
+        put: {
+            manga: [row("d1", "Paper Lantern"), row("d2", "Quiet Orchard"), row("d3", "Salt Road")],
+            backups: [
+                { createdAt: now - 2 * HOUR, reason: "auto", envelope: {} },
+                { createdAt: now - 26 * HOUR, reason: "import", envelope: {} }
+            ].slice(0, snapshots)
+        }
     })
     if (connected) {
-        await worker.evaluate(putProtected, {
+        await putProtected(worker, {
             account: {
                 token: "test_token",
                 name: "Mirukai",
@@ -178,7 +164,7 @@ test("Data reads the services again on each visit, so a sync done in the backgro
         await expect(place(page, "cloud").locator(".pv")).toHaveText("Not set up")
         await mainNav(page).getByRole("button", { name: "Library", exact: true }).click()
         const [worker] = context.serviceWorkers()
-        await worker.evaluate(putProtected, {
+        await putProtected(worker, {
             account: {
                 token: "test_token",
                 name: "Mirukai",
@@ -225,7 +211,7 @@ test("a linked account that has not synced for days is not shown as fine", async
     try {
         const [worker] = context.serviceWorkers()
         const old = Date.now() - 3 * 24 * HOUR
-        await worker.evaluate(putProtected, {
+        await putProtected(worker, {
             account: {
                 token: "test_token",
                 lastPushAt: old,
