@@ -460,8 +460,8 @@ describe("Load samples", () => {
 })
 
 // A restore, import or backup pull rewrites rows the account never saw change, so the account sync must
-// not treat every restored value as a fresh edit: it drops its copy of what the account showed and pulls
-// everything again, where the newer row wins.
+// not treat every restored value as a fresh edit: its copy of what the account showed stops counting as one
+// to compare with, and everything is pulled again, where the newer value wins.
 describe("account sync starts over after the library is rewritten", () => {
     async function linkedWithShadow() {
         await setProtected("account", {
@@ -478,7 +478,9 @@ describe("account sync starts over after the library is rewritten", () => {
     }
 
     async function expectBaselineReset() {
-        expect(await db.syncShadow.count()).toBe(0)
+        expect(await db.syncShadow.toArray()).toEqual([
+            expect.objectContaining({ clientId: manga.id, outdated: "rewritten" })
+        ])
         const profile = await getProtected<{ shadowReady?: boolean; pullCursor?: string }>("account")
         expect(profile?.shadowReady).toBe(false)
         expect(profile?.pullCursor).toBeUndefined()

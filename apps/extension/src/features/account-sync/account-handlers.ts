@@ -7,9 +7,12 @@ import {
     applySyncAnswer,
     clearSyncShadows,
     forgetSyncShadow,
+    liveShadow,
     mergeSyncedManga,
+    outdateSyncShadows,
     patchSyncedManga,
     saveSyncShadow,
+    saveSyncShadows,
     type SyncShadow
 } from "../../core/repositories/shadows"
 import { isDefaultStatus } from "../../core/repositories/title-fields"
@@ -37,7 +40,6 @@ import {
     isCurrentAccountRun,
     recordTombstone,
     StaleAccountSyncError,
-    withAccountLock,
     startAccountRun,
     toSyncItem,
     updateAccountProfile,
@@ -375,12 +377,13 @@ export async function applyRemoteItem(raw: SyncItem): Promise<boolean> {
     // replaces, so it must not be merged into the new one.
     const parkedRemoval = (await getTombstones())[item.clientId]
     if (parkedRemoval !== undefined && placedHereAt(present) > parkedRemoval) return false
-    const shadow = await db.syncShadow.get(item.clientId)
+    const held = await db.syncShadow.get(item.clientId)
+    const shadow = liveShadow(held)
     // Saved as the new shadow once merged; its address fields are set below.
     const saved = { ...values } as SyncShadow
     return mergeSyncedManga(item.clientId, saved, local => {
         const mine = toSyncItem(local)
-        const { changes } = mergePulled(mine, shadow, values, local.updatedAt)
+        const { changes } = mergePulled(mine, held, values, local.updatedAt)
         // A title keeps the address this device reads it from: moving it needs its chapters, source link and
         // reader, which a pulled row does not carry. A move or undo made here still reaches the account, so the
         // shadow keeps the account's address while a local one is pending and this device's otherwise, which
@@ -487,15 +490,23 @@ function withoutFlags(row: SyncItem): SyncValues {
 
 // A restore, import or backup pull rewrites rows without the account seeing it, so the copy of what the
 // account showed no longer tells local edits apart. The next sync pulls everything again and the newer
-// row wins, as on a first sync, instead of every restored value going out as a fresh edit. Taken under the
-// account lock, so a running sync cannot write its older profile back over the request.
+// value wins, as on a first sync, instead of every restored value going out as a fresh edit. A sync running at that
+// moment ends and starts over: its answers are about the library as it was, and it must not push the restored values
+// before it has pulled.
 export function resetSyncBaseline(): Promise<void> {
-    return withAccountLock(async () => {
-        await clearSyncShadows()
+    return changeAccount(async () => {
+        await outdateSyncShadows("rewritten")
+        // The account may have taken the removal of a title being added again, and the rewritten row no longer says it
+        // was placed here after it. Saying so now lets the next sync add it again instead of removing it here.
+        const placedAt = Date.now()
+        for (const mangaId of beingReAdded) await patchSyncedManga(mangaId, { placedAt, updatedAt: placedAt })
         const profile = await getAccountProfile()
         if (profile.shadowReady) await updateAccountProfile({ shadowReady: false, pullCursor: undefined })
     })
 }
+
+// Titles whose old copy a running sync is removing from the account before it adds them again.
+const beingReAdded = new Set<string>()
 
 // When the title was last put under its id here: added, or moved or merged onto it by the user. A merge keeps the
 // earlier add time of its copies, so only its placement says the title is there again since a removal.
@@ -537,8 +548,7 @@ export async function linkAccountWithToken(token: string): Promise<AccountProfil
     // A sync for the old link may still be waiting on the network. Once this starts a new generation, nothing
     // that sync still receives can write here.
     await changeAccount(async () => {
-        await forgetPendingForOtherAccount(status.userId)
-        await clearSyncShadows()
+        if (!(await forgetPendingForOtherAccount(status.userId))) await clearSyncShadows()
         await updateAccountProfile({
             token,
             ...statusPatch(status),
@@ -584,11 +594,12 @@ export async function runAccountSync(): Promise<AccountProfile> {
             const { profile } = run
             if (!profile.token || profile.invalid) return profile
             const result = await syncOnce(run, profile.token)
-            // A link, re-link or unlink during that run had its first sync turned away by `running`, so the
-            // new generation runs now.
+            // A link, re-link or unlink during that run had its first sync turned away by `running`, and a restore
+            // ended it partway, so the new generation runs now.
             if (isCurrentAccountRun(run)) return result
         }
     } finally {
+        beingReAdded.clear()
         running = false
     }
 }
@@ -608,11 +619,11 @@ async function syncOnce(run: AccountRun, token: string): Promise<AccountProfile>
         if (!(await syncDataAllowed())) return await commit(() => updateAccountProfile({ syncProblem: "permission" }))
         if (await healFutureUpdatedAt(Date.now())) diag.warn("account-sync", "reset future timestamps on local rows")
 
-        // A device on the old rules, or one whose library was restored, has no usable copy of what the
-        // server showed it, so it pulls everything once.
+        // A device on the old rules, on a new link, or whose library was restored cannot be sure the account still
+        // holds what it showed, so it pulls everything once.
         if (!profile.shadowReady) {
             profile = await commit(async () => {
-                await clearSyncShadows()
+                await outdateSyncShadows("relinked")
                 await forgetLegacyRefusedRows()
                 return updateAccountProfile({ pullCursor: undefined, shadowReady: true })
             })
@@ -682,7 +693,7 @@ async function syncOnce(run: AccountRun, token: string): Promise<AccountProfile>
                     const row = sent.get(clientId)
                     if (!row) continue
                     refused.delete(clientId)
-                    const shadow = await db.syncShadow.get(clientId)
+                    const shadow = liveShadow(await db.syncShadow.get(clientId))
                     const sentSource = typeof row.sourceId === "string" ? { accountSourceId: row.sourceId } : {}
                     await saveSyncShadow({ ...shadow, ...withoutFlags(row), ...sentSource } as SyncShadow)
                 }
@@ -731,6 +742,8 @@ async function syncOnce(run: AccountRun, token: string): Promise<AccountProfile>
         const parked = await getTombstones()
         const reAddedHere = library.filter(m => parked[m.id] !== undefined && placedHereAt(m) > parked[m.id]!)
         const freshReAdds = new Set<string>()
+        beingReAdded.clear()
+        for (const manga of reAddedHere) beingReAdded.add(manga.id)
         await pushBatches(
             reAddedHere.map(m => ({
                 clientId: m.id,
@@ -749,10 +762,15 @@ async function syncOnce(run: AccountRun, token: string): Promise<AccountProfile>
 
         const now = Date.now()
         const rows: SyncItem[] = []
+        // A push whose answer never arrives may still have been taken, so what it holds is noted before it goes. One
+        // from an earlier run was not taken if the pull above did not show it. A title goes out whole when the
+        // account is not known to hold it.
+        const unanswered: SyncShadow[] = []
         for (const manga of library) {
             const current = toSyncItem(manga)
             builtFrom.set(manga.id, current)
-            const shadow = freshReAdds.has(manga.id) ? undefined : shadows.get(manga.id)
+            const held = freshReAdds.has(manga.id) ? undefined : shadows.get(manga.id)
+            const shadow = liveShadow(held)
             // Undoing a source change leaves updatedAt alone, so a whole row goes out stamped at the undo.
             const whole = {
                 ...current,
@@ -772,9 +790,15 @@ async function syncOnce(run: AccountRun, token: string): Promise<AccountProfile>
                 row = MERGED_FIELDS.some(field => field in rest) ? rest : null
             }
             if (row) rows.push(row)
+            if (row || held?.sent) {
+                const known = shadow ?? { clientId: manga.id, outdated: "rewritten" as const }
+                unanswered.push({ ...known, ...(row ? { sent: withoutFlags(row) } : {}) })
+            }
         }
+        if (unanswered.length > 0) await commit(() => saveSyncShadows(unanswered))
         const reAdds = await pushRows(rows)
         if (reAdds.length > 0) await pushRows(reAdds)
+        beingReAdded.clear()
 
         // Rows first, so a moved title's old row stays on the account until its new row is safely there.
         // A parked removal for a title that is back in the library is out of date, so it is dropped. The parked

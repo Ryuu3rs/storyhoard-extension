@@ -45,6 +45,9 @@ export type MergedField = (typeof MERGED_FIELDS)[number]
 const blank = (v: unknown): unknown => (v === "" || (Array.isArray(v) && v.length === 0) ? null : (v ?? null))
 export const same = (a: unknown, b: unknown): boolean => JSON.stringify(blank(a)) === JSON.stringify(blank(b))
 
+// A field nobody has given a value yet. A series status of "unknown" is what a new title starts with, not a choice.
+const unset = (field: MergedField, v: unknown): boolean => blank(v) === null || (field === "status" && v === "unknown")
+
 // What this device changed since the server last showed the row.
 export function dirtyFields(current: SyncValues, shadow: SyncValues): MergedField[] {
     return MERGED_FIELDS.filter(field => !same(current[field], shadow[field]))
@@ -165,11 +168,53 @@ export type PullMerge = {
     kept: MergedField[]
 }
 
-// Merges a pulled row into the local one. With no shadow (first sync on this version, or a row this
-// device has never seen from the server), nothing can be called a local edit, so the newer row wins.
+// What this device knows the account to hold for a title: the values it last showed, and those of a push it has not
+// answered, which it may or may not have taken. `outdated` until the account shows the title again, and why:
+// "relinked" when the link is new, so the title may be gone from the account; "rewritten" when the library here was
+// replaced since (a restore or import), or the title has only been sent, so the values no longer say what was
+// changed here, only what the account held.
+export type KnownAccount = SyncValues & { sent?: SyncValues; outdated?: "relinked" | "rewritten" }
+
+// Whether a difference in a field is this device's edit rather than the account's. The side that still holds what
+// the account is known to hold did not change, so the other one's value stands: an account showing what was last
+// sent to it has no edit of its own, and a value here that the account once showed is no edit here. Known to hold
+// nothing, or not known at all, counts as empty, so an empty field never erases a value unless the account is known
+// to have held one. Where the known values cannot tell the two sides apart, the newer row wins.
+function isLocalEdit(
+    field: MergedField,
+    local: SyncValues,
+    known: KnownAccount | undefined,
+    remote: SyncValues,
+    localUpdatedAt: number,
+    remoteIsNewer: boolean
+): boolean {
+    if (known?.sent && field in known.sent && same(remote[field], known.sent[field])) return true
+    if (known && known.outdated !== "rewritten") {
+        const editedHere = !same(local[field], known[field])
+        // Edits made while signed out are pushed late, so one made since on another device may be the newer.
+        const editedThere = known.outdated === "relinked" && !same(remote[field], known[field])
+        return editedHere && !(editedThere && remoteIsNewer)
+    }
+    // A row put back from before the account last showed the title was not edited since: what differs is the old
+    // value, also where the account is now empty because it was cleared.
+    if (known?.clientUpdatedAt !== undefined && localUpdatedAt <= known.clientUpdatedAt) {
+        return !same(local[field], known[field]) && !remoteIsNewer
+    }
+    // Manual tracking says a title has no site to check. On a title that has one, no flag is the answer, so between
+    // two sources an empty flag stays a value like any other.
+    const decidedBySource = field === "manualTracking" && !!remote.sourceId && !same(local.sourceId, remote.sourceId)
+    if (!decidedBySource) {
+        const empty = unset(field, known?.[field])
+        if (empty ? unset(field, local[field]) : same(local[field], known?.[field])) return false
+        if (empty && unset(field, remote[field])) return true
+    }
+    return !remoteIsNewer
+}
+
+// Merges a pulled row into the local one.
 export function mergePulled(
     local: SyncValues,
-    shadow: SyncValues | undefined,
+    known: KnownAccount | undefined,
     remote: SyncValues,
     localUpdatedAt: number
 ): PullMerge {
@@ -179,15 +224,14 @@ export function mergePulled(
 
     for (const field of MERGED_FIELDS) {
         if (!(field in remote) || same(local[field], remote[field])) continue
-        const isLocalEdit = shadow ? !same(local[field], shadow[field]) : !remoteIsNewer
-        if (isLocalEdit) kept.push(field)
+        if (isLocalEdit(field, local, known, remote, localUpdatedAt, remoteIsNewer)) kept.push(field)
         else changes[field] = remote[field] ?? null
     }
 
     applyProgressRule(local, remote, changes, kept)
     applyChapterLinkRule(local, remote, changes, kept)
     applyLatestRule(local, remote, changes, kept)
-    applyStatusRule(local, shadow, remote, changes, kept)
+    applyStatusRule(local, known, remote, changes, kept)
     return { changes: changes as SyncValues, kept }
 }
 

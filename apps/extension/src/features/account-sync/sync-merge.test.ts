@@ -289,6 +289,65 @@ describe("mergePulled", () => {
     })
 })
 
+describe("mergePulled when what the account holds is not known for sure", () => {
+    const empty = { ...base, rating: null, notes: null, status: "unknown" }
+    const account = (extra: Partial<SyncItem>) => ({ ...base, status: "ongoing", ...extra })
+
+    it("takes what the account holds for a field never set here, though the row here is newer", () => {
+        const { changes, kept } = mergePulled(empty, undefined, account({}), 6000)
+        expect(changes).toEqual({ rating: 3, notes: "note", status: "ongoing" })
+        expect(kept).toEqual([])
+    })
+
+    it("keeps a clear of a value the account was known to hold", () => {
+        const known = { rating: 3, outdated: "rewritten" as const }
+        const { changes, kept } = mergePulled(empty, known, account({}), 6000)
+        expect(changes).toEqual({ notes: "note", status: "ongoing" })
+        expect(kept).toEqual(["rating"])
+        expect(mergePulled(empty, known, account({}), 4000).changes.rating).toBe(3)
+        // On a new link the library here was not replaced, so the clear is an edit whichever row is newer.
+        const relinked = { ...account({ notes: null }), outdated: "relinked" as const }
+        expect(mergePulled({ ...empty, status: "ongoing" }, relinked, account({}), 4000).kept).toEqual(["rating"])
+    })
+
+    it("takes a newer empty value as a clear only where the account was known to hold one", () => {
+        const newer = account({ rating: null, status: null, clientUpdatedAt: 9000 })
+        expect(mergePulled(base, undefined, newer, 6000).kept).toEqual(["rating"])
+        expect(mergePulled(base, { rating: 3, outdated: "rewritten" }, newer, 6000).changes).toEqual({ rating: null })
+    })
+
+    it("does not count a value the account once showed as an edit here, though the row here is newer", () => {
+        const known = { rating: 3, notes: "older", outdated: "rewritten" as const }
+        const { changes, kept } = mergePulled(base, known, account({ rating: 5, notes: "theirs" }), 6000)
+        expect(changes).toEqual({ rating: 5, status: "ongoing" })
+        expect(kept).toEqual(["notes"])
+    })
+
+    it("lets the newer row decide between two values when nothing is known", () => {
+        const other = { ...base, rating: 5 }
+        expect(mergePulled(base, undefined, other, 6000).kept).toEqual(["rating"])
+        expect(mergePulled(base, undefined, other, 4000).changes).toEqual({ rating: 5 })
+    })
+
+    it("keeps an edit changed back after a push that was taken without an answer", () => {
+        const known = { ...base, sent: { rating: 4 } }
+        const taken = { ...base, rating: 4, clientUpdatedAt: 9000 }
+        expect(mergePulled(base, known, taken, 6000).kept).toEqual(["rating"])
+        expect(mergePulled({ ...base, rating: null }, known, taken, 6000).kept).toEqual(["rating"])
+        // Another device's value is not the one sent, so it arrives.
+        expect(mergePulled(base, known, { ...taken, rating: 5 }, 6000).changes).toEqual({ rating: 5 })
+    })
+
+    it("decides manual tracking by the newer row between two sources, and like any field on one", () => {
+        const here = { ...base, sourceId: "a", manualTracking: null }
+        const there = { ...base, manualTracking: true }
+        expect(mergePulled(here, undefined, { ...there, sourceId: "b" }, 6000).kept).toContain("manualTracking")
+        expect(mergePulled(here, undefined, { ...there, sourceId: "a" }, 6000).changes).toEqual({
+            manualTracking: true
+        })
+    })
+})
+
 describe("review fixes", () => {
     it("a reset elsewhere does not wipe chapters read here after it", () => {
         const { changes, kept } = mergePulled(

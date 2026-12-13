@@ -45,10 +45,10 @@ export async function getAccountProfile(): Promise<AccountProfile> {
     return { ...defaultProfile, ...((await getProtected<Partial<AccountProfile>>("account")) ?? {}) }
 }
 
-// Every link, re-link (also of the same account) and unlink starts a new account generation. A sync run belongs
-// to the generation it started in. Once that has ended, a reply the run is still waiting for must not touch the
-// library, the shadows, the parked removals or the profile, so each of those writes takes the account lock and
-// checks the generation inside it. Network waits stay outside the lock.
+// Every link, re-link (also of the same account), unlink and library restore starts a new account generation. A
+// sync run belongs to the generation it started in. Once that has ended, a reply the run is still waiting for must
+// not touch the library, the shadows, the parked removals or the profile, so each of those writes takes the account
+// lock and checks the generation inside it. Network waits stay outside the lock.
 let generation = 0
 let generationRequests = new AbortController()
 let accountLock: Promise<unknown> = Promise.resolve()
@@ -134,7 +134,8 @@ export function clearAccountProfile(): Promise<AccountProfile> {
 }
 
 // A different account must not inherit this device's parked removals or refused rows.
-export async function forgetPendingForOtherAccount(userId: string): Promise<void> {
+// Answers whether the device was on this same account before.
+export async function forgetPendingForOtherAccount(userId: string): Promise<boolean> {
     const stored = await browser.storage.local.get(LAST_ACCOUNT_KEY)
     const last = (stored[LAST_ACCOUNT_KEY] as string | undefined) ?? (await getAccountProfile()).userId
     if (last !== undefined && last !== userId) {
@@ -143,6 +144,7 @@ export async function forgetPendingForOtherAccount(userId: string): Promise<void
         )
     }
     await browser.storage.local.remove(LAST_ACCOUNT_KEY)
+    return last === userId
 }
 
 // Local removals must reach the server as tombstones, but library:remove deletes the row

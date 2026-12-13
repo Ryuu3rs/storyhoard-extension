@@ -9,6 +9,7 @@ import {
 } from "../db/database"
 import type { SourceLinkRecord, ChapterRecord } from "@amr/contracts"
 import { mergeRelinkedTitle, mergeTitleRows, foldFurtherRead, applyLatest } from "./titles"
+import { liveShadow } from "./shadows"
 import { holdPromotion } from "../promotion-lock"
 import { laterCopyValues, type SyncValues } from "../../features/account-sync/sync-merge"
 import { remapExternalChapterProgress, findCanonicalChapter, fixupDanglingChapterIds, foldVisitRows } from "./chapters"
@@ -376,7 +377,7 @@ async function promoteRow(
         const later = fromSync
             ? laterCopyValues(
                   here as unknown as SyncValues,
-                  await db.syncShadow.get(nextId),
+                  liveShadow(await db.syncShadow.get(nextId)),
                   { ...row, clientUpdatedAt: row.updatedAt } as unknown as SyncValues,
                   here.updatedAt
               )

@@ -1877,14 +1877,14 @@ describe("shared sync rules (ext/1)", () => {
             "GET /api/sync/status": () => json(statusBody)
         })
         expect((await runAccountSync()).syncProblem).toBe("failed")
-        expect(await db.syncShadow.count()).toBe(400)
+        expect(await db.syncShadow.filter(shadow => !shadow.outdated).count()).toBe(400)
         expect(pushes()[0]).toHaveLength(400)
 
         fetchMock.mockClear()
         posts = 10
         const profile = await runAccountSync()
         expect(profile.syncProblem).toBeUndefined()
-        expect(await db.syncShadow.count()).toBe(815)
+        expect(await db.syncShadow.filter(shadow => !shadow.outdated).count()).toBe(815)
         const sizes = pushes().map(batch => batch.length)
         expect(sizes).toEqual([400, 15])
         expect(

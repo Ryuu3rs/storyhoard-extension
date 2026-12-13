@@ -1,13 +1,19 @@
 import { type LibraryManga, trackTitles, db } from "../db/database"
-import type { SyncValues } from "../../features/account-sync/sync-merge"
+import type { KnownAccount } from "../../features/account-sync/sync-merge"
 import { keepIdsWithTheirNumbers } from "./titles"
 import type { SourceLinkRecord } from "@amr/contracts"
 
 // What the account last showed for one row. Sync treats a field that differs from it as a local edit.
 // `accountSourceId` is the source the account's copy names, kept apart from the address fields, which hold this
 // device's own address when the two differ. A chapter count belongs to its source, so it travels only between
-// devices on the same one.
-export type SyncShadow = SyncValues & { clientId: string; accountSourceId?: string }
+// devices on the same one. `sent` and `outdated` say how far it can be trusted (see KnownAccount).
+export type SyncShadow = KnownAccount & { clientId: string; accountSourceId?: string }
+
+export function liveShadow(held: SyncShadow | undefined): SyncShadow | undefined {
+    if (!held || held.outdated) return undefined
+    const { sent: _sent, ...shadow } = held
+    return shadow
+}
 
 export async function saveSyncShadow(shadow: SyncShadow): Promise<void> {
     await db.syncShadow.put(shadow)
@@ -23,6 +29,22 @@ export async function forgetSyncShadows(clientIds: readonly string[]): Promise<v
 
 export async function clearSyncShadows(): Promise<void> {
     await db.syncShadow.clear()
+}
+
+export async function saveSyncShadows(shadows: readonly SyncShadow[]): Promise<void> {
+    await db.syncShadow.bulkPut([...shadows])
+}
+
+// The library or the account link changed under the shadows. Those of titles no longer here go.
+export async function outdateSyncShadows(since: NonNullable<KnownAccount["outdated"]>): Promise<void> {
+    await db.transaction("rw", db.manga, db.syncShadow, async () => {
+        const here = new Set(await db.manga.toCollection().primaryKeys())
+        await db.syncShadow.filter(shadow => !here.has(shadow.clientId)).delete()
+        await db.syncShadow.toCollection().modify(shadow => {
+            if (since === "rewritten") delete shadow.sent
+            if (shadow.outdated !== "rewritten") shadow.outdated = since
+        })
+    })
 }
 
 // Account sync's own stamps on a row (a fresh start's reset stamps), written as given with no merge. Untyped
@@ -75,7 +97,7 @@ export async function applySyncAnswer(
         db.transaction("rw", db.manga, db.syncShadow, db.chapters, async () => {
             const local = await db.manga.get(mangaId)
             if (!local) return false
-            const { shadow, patch } = answer(local, await db.syncShadow.get(mangaId))
+            const { shadow, patch } = answer(local, liveShadow(await db.syncShadow.get(mangaId)))
             await db.syncShadow.put(shadow)
             if (Object.keys(patch).length === 0) return false
             await keepSyncedIdsWithTheirNumbers(local, patch)

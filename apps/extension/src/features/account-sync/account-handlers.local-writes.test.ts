@@ -124,12 +124,15 @@ describe("local writes racing a sync", () => {
             lastPushAt: 0,
             pullCursor: "c0"
         } satisfies Partial<AccountProfile>)
+        const pulledFrom: (string | null)[] = []
         fetchMock.mockImplementation(async (input, init) => {
-            const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url
-            const key = `${init?.method ?? "GET"} ${new URL(url).pathname}`
+            const url = new URL(typeof input === "string" ? input : input instanceof URL ? input.href : input.url)
+            const key = `${init?.method ?? "GET"} ${url.pathname}`
             if (key === "GET /api/sync/status") return json(statusBody)
-            if (key === "GET /api/sync/v2")
+            if (key === "GET /api/sync/v2") {
+                pulledFrom.push(url.searchParams.get("cursor"))
                 return json({ items: [], nextCursor: "c1", hasMore: false, serverTime: 5000 })
+            }
             return json({ accepted: [], rejected: [], invalid: [], serverTime: 5000 })
         })
         let restore: Promise<void> | undefined
@@ -145,8 +148,8 @@ describe("local writes racing a sync", () => {
         expect(restore).toBeDefined()
         await restore
 
-        const profile = await getAccountProfile()
-        expect(profile.shadowReady).toBe(false)
-        expect(profile.pullCursor).toBeUndefined()
+        // The restore ended that sync, and the one that took over pulled everything from the start.
+        expect(pulledFrom).toEqual(["c0", null])
+        expect(await getAccountProfile()).toMatchObject({ shadowReady: true, pullCursor: "c1" })
     })
 })
