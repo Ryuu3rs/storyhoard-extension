@@ -1009,7 +1009,7 @@ describe("two devices, shuffled orders", () => {
 // WEEB-89. A title moved with Change source keeps the id of its old site, so reading there once more, on either
 // device, must not move it back or mix the two sites' addresses.
 describe("a title moved to another site and read once more on the old one", () => {
-    const OTHER = { sourceId: "other", sourceMangaId: "s", mangaUrl: "https://other.example/manga/s" }
+    const OTHER = { sourceId: "other", sourceMangaId: "s-two", mangaUrl: "https://other.example/manga/s-two" }
     const address = (row: Partial<LibraryManga> | Row | undefined) => ({
         sourceId: row?.sourceId,
         sourceMangaId: row?.sourceMangaId,
