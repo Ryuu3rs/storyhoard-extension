@@ -7,10 +7,12 @@ import type { SourceLinkRecord } from "@amr/contracts"
 // `accountSourceId` is the source the account's copy names, kept apart from the address fields, which hold this
 // device's own address when the two differ. A chapter count belongs to its source, so it travels only between
 // devices on the same one. `sent` and `outdated` say how far it can be trusted (see KnownAccount).
-export type SyncShadow = KnownAccount & { clientId: string; accountSourceId?: string }
+// `gone` marks one whose title a restore took out of the library: the account most likely still holds it, but a title
+// added here under that id since is not that copy edited.
+export type SyncShadow = KnownAccount & { clientId: string; accountSourceId?: string; gone?: true }
 
 export function liveShadow(held: SyncShadow | undefined): SyncShadow | undefined {
-    if (!held || held.outdated) return undefined
+    if (!held || held.outdated || held.gone) return undefined
     const { sent: _sent, ...shadow } = held
     return shadow
 }
@@ -35,17 +37,36 @@ export async function saveSyncShadows(shadows: readonly SyncShadow[]): Promise<v
     await db.syncShadow.bulkPut([...shadows])
 }
 
-// The library or the account link changed under the shadows. Those of titles no longer here go with the next sync's
-// full pull: until then they tell another restore what the account still holds.
+// The library or the account link changed under the shadows. One whose title is gone stays marked until a full pull has
+// shown what the account holds (forgetGoneShadows), and goes when the title was added here again meanwhile.
 export async function outdateSyncShadows(since: NonNullable<KnownAccount["outdated"]>): Promise<void> {
+    await markShadows(since, true)
+}
+
+// The same after a restore or import wrote the library: a title it put back is the copy the account showed.
+export async function outdateRewrittenShadows(): Promise<void> {
+    await markShadows("rewritten", false)
+}
+
+async function markShadows(since: NonNullable<KnownAccount["outdated"]>, addedSince: boolean): Promise<void> {
     await db.transaction("rw", db.manga, db.syncShadow, async () => {
         const here = new Set(await db.manga.toCollection().primaryKeys())
-        if (since === "relinked") await db.syncShadow.filter(shadow => !here.has(shadow.clientId)).delete()
+        if (addedSince) await db.syncShadow.filter(shadow => Boolean(shadow.gone) && here.has(shadow.clientId)).delete()
         await db.syncShadow.toCollection().modify(shadow => {
             if (since === "rewritten") delete shadow.sent
             if (shadow.outdated !== "rewritten") shadow.outdated = since
+            if (here.has(shadow.clientId)) delete shadow.gone
+            else shadow.gone = true
         })
     })
+}
+
+export async function forgetGoneShadows(): Promise<void> {
+    await db.syncShadow.filter(shadow => Boolean(shadow.gone)).delete()
+}
+
+export async function readSyncShadows(): Promise<SyncShadow[]> {
+    return db.syncShadow.toArray()
 }
 
 // Account sync's own stamps on a row (a fresh start's reset stamps), written as given with no merge. Untyped

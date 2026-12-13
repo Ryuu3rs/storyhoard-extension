@@ -6,11 +6,14 @@ import {
     addSyncedManga,
     applySyncAnswer,
     clearSyncShadows,
+    forgetGoneShadows,
     forgetSyncShadow,
     liveShadow,
     mergeSyncedManga,
+    outdateRewrittenShadows,
     outdateSyncShadows,
     patchSyncedManga,
+    readSyncShadows,
     saveSyncShadow,
     saveSyncShadows,
     type SyncShadow
@@ -386,7 +389,8 @@ export async function applyRemoteItem(raw: SyncItem): Promise<boolean> {
     // replaces, so it must not be merged into the new one.
     const parkedRemoval = (await getTombstones())[item.clientId]
     if (parkedRemoval !== undefined && placedHereAt(present) > parkedRemoval) return false
-    const held = await db.syncShadow.get(item.clientId)
+    const stored = await db.syncShadow.get(item.clientId)
+    const held = stored?.gone ? undefined : stored
     const shadow = liveShadow(held)
     // Saved as the new shadow once merged; its address fields are set below.
     const saved = { ...values } as SyncShadow
@@ -503,20 +507,28 @@ function withoutFlags(row: SyncItem): SyncValues {
 // moment ends and starts over: its answers are about the library as it was, and it must not push the restored values
 // before it has pulled. `rewrite` runs inside this, so no sync write falls between it and the reset, and only once the
 // next sync is sure to start over, so a write that fails later leaves nothing to be sent as an edit. It must not wait
-// on the network.
+// on the network, and a throw from it means it wrote nothing, so the baseline is put back as it was.
 export function resetSyncBaseline<T extends { undone: readonly string[]; placed: readonly string[] }>(
     rewrite: (account: AccountSide) => Promise<T>
 ): Promise<T> {
     return changeAccount(async () => {
-        const profile = await getAccountProfile()
-        if (profile.shadowReady) await updateAccountProfile({ shadowReady: false, pullCursor: undefined })
+        const { shadowReady, pullCursor } = await getAccountProfile()
+        const shadows = await readSyncShadows()
+        if (shadowReady) await updateAccountProfile({ shadowReady: false, pullCursor: undefined })
         await outdateSyncShadows("rewritten")
-        const rewritten = await rewrite({
-            parked: await getTombstones(),
-            parkedMoves: await getTombstoneMoves(),
-            moved: await getMovedTitles()
-        })
-        await outdateSyncShadows("rewritten")
+        let rewritten: T
+        try {
+            rewritten = await rewrite({
+                parked: await getTombstones(),
+                parkedMoves: await getTombstoneMoves(),
+                moved: await getMovedTitles()
+            })
+        } catch (error) {
+            await saveSyncShadows(shadows)
+            if (shadowReady) await updateAccountProfile({ shadowReady, pullCursor })
+            throw error
+        }
+        await outdateRewrittenShadows()
         // The account may have taken the removal of a title being added again, and the rewritten row no longer says it
         // was placed here after it. Saying so now lets the next sync add it again instead of removing it here.
         const placedAt = Date.now()
@@ -539,13 +551,12 @@ function placedHereAt(manga: LibraryManga): number {
 // A title removed and added again starts over everywhere: a device that never saw the removal still holds
 // the old progress and status, so the re-add carries a reset at the moment it was placed here again. Reading
 // done after that, here or on another device, still counts. A default status stays without a stamp, which is all
-// that tells it from one the reader chose.
+// that tells it from one the reader chose. One a restore or import put back goes on from what it held instead.
 async function stampFreshStart(manga: LibraryManga): Promise<LibraryManga> {
     const placed = placedHereAt(manga)
-    // A title put back by a restore or import keeps when it was last read, which the account takes from the reset.
-    const startsAt = manga.lastReadAt && manga.lastReadAt < placed ? manga.lastReadAt : placed
+    if (manga.restoredAt === placed) return manga
     const stamps = {
-        progressResetAt: Math.max(manga.progressResetAt ?? 0, startsAt),
+        progressResetAt: Math.max(manga.progressResetAt ?? 0, placed),
         ...(isDefaultStatus(manga)
             ? {}
             : { readingStatusUpdatedAt: Math.max(manga.readingStatusUpdatedAt ?? 0, placed) })
@@ -672,7 +683,10 @@ async function syncOnce(run: AccountRun, token: string): Promise<AccountProfile>
                 const advanced = next !== undefined && next !== cursor
                 if (next) cursor = next
                 serverTime = clampTimestamp(page?.serverTime) ?? serverTime
-                if (page?.hasMore !== true) break
+                if (page?.hasMore !== true) {
+                    await commit(forgetGoneShadows)
+                    break
+                }
                 if (!advanced || pages >= MAX_PULL_PAGES) {
                     diag.warn("account-sync", "stopped paging early", { advanced, pages })
                     break
@@ -758,7 +772,9 @@ async function syncOnce(run: AccountRun, token: string): Promise<AccountProfile>
 
         const library = await db.manga.toArray()
         const localIds = new Set(library.map(m => m.id))
-        const shadows = new Map((await db.syncShadow.toArray()).map(shadow => [shadow.clientId, shadow]))
+        const shadows = new Map(
+            (await readSyncShadows()).filter(shadow => !shadow.gone).map(shadow => [shadow.clientId, shadow])
+        )
 
         // A title removed and added again here under the same id before a sync: the account still holds the
         // old one, so the removal goes first and the title then goes as an explicit re-add, which starts fresh

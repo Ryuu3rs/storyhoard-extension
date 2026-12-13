@@ -192,9 +192,12 @@ export async function exportDatabase(): Promise<LibraryExportEnvelope> {
     } as const
 }
 
+const LOCAL_ONLY_FIELDS = ["autoAddedAt", "placedAt", "restoredAt"] as const
+
 function withoutLocalOnlyFields<T>(row: T): T {
-    if (!row || typeof row !== "object" || !("autoAddedAt" in row || "placedAt" in row)) return row
-    const { autoAddedAt: _added, placedAt: _placed, ...rest } = row as T & { autoAddedAt?: unknown; placedAt?: unknown }
+    if (!row || typeof row !== "object" || !LOCAL_ONLY_FIELDS.some(field => field in row)) return row
+    const rest = { ...row } as Record<string, unknown>
+    for (const field of LOCAL_ONLY_FIELDS) delete rest[field]
     return rest as T
 }
 
@@ -305,7 +308,8 @@ const STRIPPABLE_MANGA_FIELDS = new Set([
     "listBaselinePending",
     "sourceRestoredAt",
     "autoAddedAt",
-    "placedAt"
+    "placedAt",
+    "restoredAt"
 ])
 
 // sourceUrl is opened and fetched, so anything other than a web URL or the app's own amr:
@@ -720,7 +724,8 @@ export async function importDatabase(
         // An older add time from the file must not hide when the title was last put here.
         const keepPlacement = (row: LibraryManga, was: LibraryManga): LibraryManga => {
             const placedAt = Math.max(was.addedAt, was.placedAt ?? 0)
-            return placedAt > row.addedAt ? { ...row, placedAt } : row
+            if (placedAt <= row.addedAt) return row
+            return { ...row, placedAt, ...(was.restoredAt !== undefined ? { restoredAt: was.restoredAt } : {}) }
         }
         for (let i = 0; i < data.manga.length; i++) {
             const im = data.manga[i]!
@@ -742,7 +747,7 @@ export async function importDatabase(
                 else if (isFollowedElsewhere(im)) mangaToWrite.push(im)
                 else {
                     placed.push(im.id)
-                    mangaToWrite.push({ ...im, placedAt: now })
+                    mangaToWrite.push({ ...im, placedAt: now, restoredAt: now })
                 }
             }
         }
@@ -1077,7 +1082,7 @@ export async function restoreTitleFromBackup(backupId: number, mangaId: string):
                 await db.sourceLinks.delete(mangaId)
                 if (link) await db.sourceLinks.put({ ...link, updatedAt: now })
                 if (!current) {
-                    await db.manga.put({ ...manga, updatedAt: now, placedAt: now })
+                    await db.manga.put({ ...manga, updatedAt: now, placedAt: now, restoredAt: now })
                     return
                 }
                 const restored: Record<string, unknown> = { ...current, sourceRestoredAt: now }

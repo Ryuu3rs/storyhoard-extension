@@ -120,6 +120,9 @@ export type LibraryManga = MangaRecord & {
     // import that brought it back. A removal of this id the account holds from before then does not take the title;
     // the push re-adds it. Local to this device like autoAddedAt.
     placedAt?: number
+    // The same time when it was a restore or import that put the title back: it goes on from what it held, while one
+    // the user placed here starts over. Local to this device too.
+    restoredAt?: number
 }
 
 export type HistoryEvent = {

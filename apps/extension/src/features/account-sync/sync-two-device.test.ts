@@ -3250,6 +3250,194 @@ describe("a restore or import over removals the account already took", () => {
         })
     })
 
+    const X = (device: Device, id = "x") => device.manga.find(m => m.id === id)
+    const libAdd = (id: string) => {
+        tick()
+        vi.mocked(listChaptersForSource).mockResolvedValue([] as never)
+        return libraryHandlers["library:add"]!(
+            {
+                type: "library:add",
+                sourceId: "demo",
+                sourceMangaId: id,
+                title: `Title ${id}`,
+                mangaUrl: `https://demo.example/manga/${id}`
+            } as never,
+            ctx
+        )
+    }
+
+    it.each(["library:add", "another app's file"] as const)(
+        "a title a restore took out, added again by %s before the sync, keeps its notes, rating and progress",
+        async how => {
+            const id = how === "library:add" ? "demo:manga:x" : "anilist:manga:555"
+            const at = Date.now() - 1e8
+            const [a, b] = await startWith(title("y"))
+            const restore = await pointOf(a)
+            await on(a, () =>
+                addHere(id, {
+                    notes: "mine",
+                    rating: 5,
+                    lastReadChapterNumber: 9,
+                    lastReadAt: at,
+                    categories: ["fav"],
+                    ...(how === "library:add" ? {} : { anilistId: 555 })
+                })
+            )
+            await converge(a, b)
+            await on(a, restore)
+            expect(ids(a)).toEqual(["y"])
+            await on(a, () => (how === "library:add" ? libAdd("x") : importReader("Imported Title")))
+            expect(ids(a)).toContain(id)
+            await converge(a, b)
+            for (const d of [a, b])
+                expect(X(d, id), d.name).toMatchObject({
+                    notes: "mine",
+                    rating: 5,
+                    lastReadChapterNumber: 9,
+                    categories: ["fav"]
+                })
+        }
+    )
+
+    it.each(["bad file", "missing backup"] as const)("a failed %s does not lose an edit not sent yet", async how => {
+        const [a, b] = await startWith(title("x", { rating: 2 }), title("y"))
+        await on(a, () => rateHere("x", 5))
+        await on(b, async () => {
+            tick()
+            await setMangaNote("x", "from B")
+        })
+        await sync(b)
+        tick()
+        await on(a, async () => {
+            const run =
+                how === "bad file"
+                    ? importFile({ nope: 1 })
+                    : dataSyncSettingsHandlers["data:backup:restore"]!(
+                          { type: "data:backup:restore", id: 999 } as never,
+                          ctx
+                      )
+            await expect(run).rejects.toThrow()
+        })
+        await converge(a, b)
+        expect([X(a)?.rating, X(b)?.rating, X(a)?.notes]).toEqual([5, 5, "from B"])
+    })
+
+    it.each([true, false])(
+        "removed to start over, then a series moved onto its id: 9 everywhere (B synced first: %s)",
+        async seen => {
+            const t = Date.now()
+            const [a, b] = await startWith(
+                title(N, { lastReadChapterNumber: 50, lastReadAt: t - 1e6, sourceId: "other", sourceMangaId: "n" }),
+                title("x", { lastReadChapterNumber: 9, lastReadAt: t - 1e9 })
+            )
+            await on(a, () => removeHere(N))
+            await sync(a)
+            if (seen) await sync(b)
+            await on(a, () => moveHere("x"))
+            await converge(a, b)
+            expect([X(a, N), X(b, N)].map(row => row?.lastReadChapterNumber)).toEqual([9, 9])
+        }
+    )
+
+    it.each([true, false])(
+        "removed and added again to start over, then an old copy merged in (B synced first: %s)",
+        async seen => {
+            const t = Date.now()
+            const [a, b] = await startWith(
+                title("n", { lastReadChapterNumber: 50, lastReadAt: t - 1e6 }),
+                title("x", { lastReadChapterNumber: 9, lastReadAt: t - 1e9 })
+            )
+            await on(a, () => removeHere("n"))
+            await sync(a)
+            if (seen) await sync(b)
+            await on(a, () => addHere("n"))
+            await on(a, () => mergeHere("n", "x"))
+            await converge(a, b)
+            expect([a, b].map(d => X(d, "n")?.lastReadChapterNumber)).toEqual([9, 9])
+        }
+    )
+
+    it.each(["none", "paused", "planning"] as const)(
+        "a status set on B after the removal, unsent, survives A's restore (status at the point: %s)",
+        async was => {
+            const t = Date.now()
+            const [a, b] = await startWith(
+                title("x", {
+                    rating: 1,
+                    ...(was === "none" ? {} : { readingStatus: was }),
+                    ...(was === "paused" ? { readingStatusUpdatedAt: t - 1e9 } : {})
+                }),
+                title("y")
+            )
+            const restore = await pointOf(a)
+            await on(a, () => removeHere("x"))
+            await sync(a)
+            await on(b, async () => {
+                tick()
+                await titles.setReadingStatus("x", "dropped")
+                await rateHere("x", 5)
+            })
+            await on(a, restore)
+            await converge(a, b)
+            expect([a, b].map(d => [X(d)?.rating, X(d)?.readingStatus])).toEqual([
+                [5, "dropped"],
+                [5, "dropped"]
+            ])
+        }
+    )
+
+    it("a chapter read on B after the removal, unsent, survives A's restore", async () => {
+        const t = Date.now()
+        const [a, b] = await startWith(title("x", { lastReadChapterNumber: 9, lastReadAt: t - 1e9 }), title("y"))
+        const restore = await pointOf(a)
+        await on(a, () => removeHere("x"))
+        await sync(a)
+        await on(b, () => readHere("x", 12))
+        const at = X(b)!.lastReadAt
+        await on(a, restore)
+        await converge(a, b)
+        expect([a, b].map(d => [X(d)?.lastReadChapterNumber, X(d)?.lastReadAt])).toEqual([
+            [12, at],
+            [12, at]
+        ])
+    })
+
+    it("progress lowered on B after the removal, unsent, survives A's restore", async () => {
+        const t = Date.now()
+        const [a, b] = await startWith(title("x", { lastReadChapterNumber: 9, lastReadAt: t - 1e9 }), title("y"))
+        const restore = await pointOf(a)
+        await on(a, () => removeHere("x"))
+        await sync(a)
+        await on(b, async () => {
+            tick()
+            await titles.setChapterNumbers("x", { lastReadChapterNumber: 3 })
+        })
+        await on(a, restore)
+        await converge(a, b)
+        expect([a, b].map(d => X(d)?.lastReadChapterNumber)).toEqual([3, 3])
+    })
+
+    it("a moved series is there once after two restores with a sync cut off between them", async () => {
+        const [a, b] = await startWith(title("y"))
+        const older = await pointOf(a)
+        await on(a, () => addHere("x", { notes: "mine" }))
+        const newer = await pointOf(a)
+        await converge(a, b)
+        await on(a, () => moveHere("x"))
+        await converge(a, b)
+        await on(a, older)
+        const real = fetchMock.getMockImplementation()!
+        fetchMock.mockImplementation(async (u, init) =>
+            String(u).includes("/v2") ? json({ error: "x" }, 502) : real(u, init)
+        )
+        tick()
+        expect((await on(a, () => runAccountSync())).syncProblem).toBe("failed")
+        fetchMock.mockImplementation(real)
+        await on(a, newer)
+        await converge(a, b)
+        expect(everywhere(a, b)).toEqual(held(N, "y"))
+    })
+
     // x and its copy N on another site are one series, y another. Device B only syncs.
     it.each(Array.from({ length: 24 }, (_, i) => i + 1))(
         "moved, merged, removed and restored in any order keeps the series the last step left (seed %i)",
