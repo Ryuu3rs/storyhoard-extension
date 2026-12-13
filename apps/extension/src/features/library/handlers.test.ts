@@ -127,6 +127,23 @@ beforeEach(async () => {
     ])
 })
 
+describe("history:list", () => {
+    it("names a title the way the rest of the app shows it", async () => {
+        await db.manga.bulkPut([
+            { ...manga, id: "a", title: "Stored A", displayTitle: "Shown A" },
+            { ...manga, id: "b", title: "B" }
+        ] as LibraryManga[])
+        await db.historyEvents.bulkAdd([
+            { mangaId: "a", type: "started", occurredAt: 2 },
+            { mangaId: "b", type: "started", occurredAt: 1 }
+        ] as never)
+
+        const events = (await libraryHandlers["history:list"]!({ type: "history:list" }, ctx)) as { title: string }[]
+
+        expect(events.map(event => event.title)).toEqual(["Shown A", "B"])
+    })
+})
+
 describe("library:rows", () => {
     it("hands back just the named titles, in the order asked, with what people see", async () => {
         await db.manga.bulkPut([

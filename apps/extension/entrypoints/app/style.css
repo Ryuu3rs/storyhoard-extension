@@ -11,6 +11,11 @@
     --color-warn: #f59e0b;
     --success: #10b981;
     --ok-ink: #10b981;
+    --accent-ink: #c4b5fd;
+    --danger-ink: #f87171;
+    --star: #f5b14a;
+    --star-empty: #3b4653;
+    --star-edge: 0 transparent;
     color-scheme: dark;
     color: var(--text);
     background: var(--bg);
@@ -34,6 +39,11 @@
         --muted: #5b6878;
         --color-warn: #b45309;
         --ok-ink: #047857;
+        --accent-ink: #6d28d9;
+        --danger-ink: #dc2626;
+        --star: #b45309;
+        --star-empty: transparent;
+        --star-edge: 1px #7c8798;
         color-scheme: light;
     }
 }
@@ -48,6 +58,11 @@
     --muted: #5b6878;
     --color-warn: #b45309;
     --ok-ink: #047857;
+    --accent-ink: #6d28d9;
+    --danger-ink: #dc2626;
+    --star: #b45309;
+    --star-empty: transparent;
+    --star-edge: 1px #7c8798;
     color-scheme: light;
 }
 
@@ -730,15 +745,18 @@ button:disabled {
     padding: 0;
     border: none;
     background: transparent;
-    color: #3b4653;
+    color: var(--star-empty);
+    -webkit-text-stroke: var(--star-edge);
     font-size: 14px;
     line-height: 1;
     cursor: pointer;
 }
 
-.poster-rating .star:hover,
+.poster-rating .star:hover:not(:disabled),
 .poster-rating .star.filled {
-    color: #f5b14a;
+    background: transparent;
+    color: var(--star);
+    -webkit-text-stroke: 0 transparent;
 }
 
 .community-stats-row {
@@ -1269,6 +1287,7 @@ button:disabled {
     -webkit-line-clamp: 3;
     -webkit-box-orient: vertical;
     overflow: hidden;
+    overflow-wrap: anywhere;
 }
 
 .detail-meta {
@@ -1321,7 +1340,7 @@ button:disabled {
     font-weight: 600;
     padding: 1px 8px;
     border-radius: 999px;
-    color: #c9b8ff;
+    color: var(--accent-ink);
     border: 1px solid color-mix(in srgb, var(--accent) 60%, transparent);
     white-space: nowrap;
 }
@@ -1532,7 +1551,7 @@ button:disabled {
 
 .btn-secondary {
     background: transparent;
-    color: #c9b8ff;
+    color: var(--accent-ink);
     border: 1px solid color-mix(in srgb, var(--accent) 60%, transparent);
 }
 
@@ -1543,7 +1562,7 @@ button:disabled {
 
 .btn-text-danger {
     background: transparent;
-    color: #f87171;
+    color: var(--danger-ink);
 }
 
 .btn-text-danger:hover:not(:disabled) {
@@ -2486,7 +2505,7 @@ button:disabled {
     background: var(--surface-2);
 }
 .sug-menu-danger {
-    color: var(--danger, #f87171);
+    color: var(--danger-ink);
 }
 /* Community trending cards carry no cover; give them body so they match the rail height. */
 .trend-card {
@@ -2844,7 +2863,7 @@ button:disabled {
     color: inherit;
 }
 
-.update-group-head:hover {
+.update-group-head:hover:not(:disabled) {
     background: var(--surface-2);
 }
 
@@ -2898,7 +2917,7 @@ button:disabled {
 
 .badge-new-sm {
     font-size: 11px;
-    color: #c4b5fd;
+    color: var(--accent-ink);
     white-space: nowrap;
     flex-shrink: 0;
 }
@@ -2920,12 +2939,6 @@ button:disabled {
     object-fit: cover;
 }
 
-.update-cover span {
-    font-size: 1.1rem;
-    font-weight: 800;
-    color: var(--accent);
-}
-
 .update-info {
     display: grid;
     gap: 3px;
@@ -2944,7 +2957,7 @@ button:disabled {
     padding: 3px 10px;
     border-radius: 99px;
     background: rgba(139, 92, 246, 0.18);
-    color: #c4b5fd;
+    color: var(--accent-ink);
     font-size: 11px;
     font-weight: 700;
     border: 1px solid rgba(139, 92, 246, 0.35);
@@ -3102,7 +3115,7 @@ button:disabled {
     border-radius: 8px;
     background: rgba(139, 92, 246, 0.1);
     border: 1px solid rgba(139, 92, 246, 0.2);
-    color: #c4b5fd;
+    color: var(--accent-ink);
     font-size: 13px;
     margin-top: 12px;
 }
@@ -3469,7 +3482,7 @@ button:disabled {
 }
 
 .badge-unread {
-    background: rgba(139, 92, 246, 0.85);
+    background: var(--accent-h);
     color: #fff;
 }
 
@@ -4052,6 +4065,7 @@ button:disabled {
     width: 100%;
     margin-top: 22px;
     padding: 11px 14px;
+    white-space: normal;
     border: 1px dashed var(--border);
     border-radius: 10px;
     background: transparent;
@@ -4091,6 +4105,7 @@ button:disabled {
     margin: 0 36px 6px 0;
     font-size: 22px;
     line-height: 1.25;
+    overflow-wrap: anywhere;
 }
 .title-hero-alt {
     margin: 0 0 12px;
@@ -4371,13 +4386,13 @@ button.title-chip-link:hover:not(:disabled) {
     border: 1px solid var(--border);
 }
 .status-unread {
-    color: #f59e0b;
+    color: var(--color-warn);
 }
 .status-reading {
     color: var(--accent);
 }
 .status-completed {
-    color: var(--success);
+    color: var(--ok-ink);
 }
 .status-paused,
 .status-on-hold {
@@ -4404,6 +4419,19 @@ button.title-chip-link:hover:not(:disabled) {
     .list-status,
     .list-progress {
         display: none;
+    }
+}
+/* The row actions are wider than what a phone leaves beside the cover, so they go under the title. */
+@media (max-width: 640px) {
+    .list-row {
+        grid-template-columns: 40px minmax(0, 1fr);
+    }
+    .list-cover {
+        align-self: start;
+    }
+    .list-actions {
+        grid-column: 1 / -1;
+        flex-wrap: wrap;
     }
 }
 
@@ -5077,6 +5105,32 @@ button.title-chip-link:hover:not(:disabled) {
 .source-row:last-child {
     border-bottom: 0;
 }
+@media (max-width: 640px) {
+    .source-row {
+        grid-template-columns: 28px auto minmax(0, 1fr) 32px;
+        grid-template-areas: "num main main menu" ". health search search";
+        gap: 8px 12px;
+    }
+    .source-grip {
+        display: none;
+    }
+    .source-num {
+        grid-area: num;
+    }
+    .source-main {
+        grid-area: main;
+    }
+    .source-health {
+        grid-area: health;
+    }
+    .source-row > :is(.search-toggle, .source-nosearch) {
+        grid-area: search;
+        justify-self: start;
+    }
+    .source-menu-wrap {
+        grid-area: menu;
+    }
+}
 .source-row:hover {
     background: color-mix(in srgb, var(--accent) 5%, transparent);
 }
@@ -5424,7 +5478,7 @@ button.source-menu-btn[aria-expanded="true"] {
     background: var(--surface);
 }
 .fixit-menu .fixit-danger {
-    color: #f87171;
+    color: var(--danger-ink);
 }
 .fixit-hidden-line {
     margin-top: 10px;
@@ -5978,21 +6032,17 @@ button.source-menu-btn[aria-expanded="true"] {
 .lib-ctxbar {
     --lib-soft: color-mix(in srgb, var(--accent) 14%, transparent);
     --lib-line: color-mix(in srgb, var(--accent) 35%, transparent);
-    --lib-ink: #c4b5fd;
-    --lib-danger: #f87171;
+    --lib-ink: var(--accent-ink);
+    --lib-danger: var(--danger-ink);
 }
 :root[data-theme="light"] :is(.lib-bar, .lib-tabs, .lib-ctxbar) {
     --lib-soft: color-mix(in srgb, var(--accent-h) 10%, transparent);
     --lib-line: color-mix(in srgb, var(--accent-h) 30%, transparent);
-    --lib-ink: #6d28d9;
-    --lib-danger: #dc2626;
 }
 @media (prefers-color-scheme: light) {
     :root[data-theme="system"] :is(.lib-bar, .lib-tabs, .lib-ctxbar) {
         --lib-soft: color-mix(in srgb, var(--accent-h) 10%, transparent);
         --lib-line: color-mix(in srgb, var(--accent-h) 30%, transparent);
-        --lib-ink: #6d28d9;
-        --lib-danger: #dc2626;
     }
 }
 .lib-ic {

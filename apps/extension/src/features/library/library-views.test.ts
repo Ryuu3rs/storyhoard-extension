@@ -51,7 +51,11 @@ function overviewFromList(list: readonly LibraryManga[]) {
 
 const fullList = async () => (await listTitles()).map(withDisplayValues)
 
+let settings: Record<string, unknown> = {}
+
 beforeEach(async () => {
+    settings = {}
+    vi.stubGlobal("browser", { storage: { local: { get: async () => ({ settings }) } } })
     await db.manga.clear()
     // Seeded and cleared directly, with no change events, so the views start from scratch.
     invalidateAllViews()
@@ -70,6 +74,23 @@ describe("libraryOverview", () => {
         expect(overview.rows.map(row => row.id)).toEqual(["d", "b", "a", "c", "e"])
         expect(overview.rows.find(row => row.id === "b")?.title).toBe("Shown B")
         expect(new Set(overview.sourceIds)).toEqual(new Set(["s", "detected:other.example", WORK_SOURCE_ID]))
+    })
+
+    it("does not count or lead with titles that are on hold, dropped or paused by inactivity", async () => {
+        const newer = { latestChapterNumber: 9, lastReadChapterNumber: 1 }
+        settings = { autoPauseDays: 30 }
+        await db.manga.bulkPut([
+            title("held", { ...newer, updatedAt: 90, onHold: true }),
+            title("dropped", { ...newer, updatedAt: 80, readingStatus: "dropped" }),
+            title("idle", { ...newer, updatedAt: 70, lastReadAt: Date.now() - 31 * 86_400_000 }),
+            title("caught-up", { updatedAt: 60, latestChapterNumber: 3, lastReadChapterNumber: 3 }),
+            title("reading", { ...newer, updatedAt: 10, lastReadAt: Date.now() })
+        ])
+
+        const overview = await libraryOverview()
+
+        expect(overview.unreadCount).toBe(1)
+        expect(overview.rows.map(row => row.id)).toEqual(["reading", "held", "dropped", "idle", "caught-up"])
     })
 
     it("reads the titles afresh on every open, so a row written without an event shows", async () => {
