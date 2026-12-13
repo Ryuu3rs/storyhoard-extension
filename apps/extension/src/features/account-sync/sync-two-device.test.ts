@@ -1007,6 +1007,102 @@ describe("two devices, shuffled orders", () => {
 })
 
 // WEEB-90. A site that keeps its series under one folder must not have two of them land on one title, on any device.
+describe("a chapter page that cannot be read, and a series whose slug changed", () => {
+    const series = "https://demo.example/manga/quiet-garden/"
+    // /manga/<series>/ with chapters at /<series>-chapter-<n>/, which the source's rule reads no series from.
+    const rootSeries = (url: string) => /^\/manga\/([^/]+)\/?$/.exec(new URL(url).pathname)?.[1]
+    const visitUnreadable = (n: number) => {
+        tick()
+        return trackExternalChapter({
+            url: `https://demo.example/quiet-garden-chapter-${n}/`,
+            sourceId: "demo",
+            domains: ["demo.example"],
+            number: n,
+            matchers: { seriesIdOf: rootSeries, normalizeSlug: slug => slug.toLowerCase() }
+        })
+    }
+    it.each(SEEDS)("unreadable chapter page keeps notes, rating and position everywhere (seed %i)", async seed => {
+        const random = rng(seed)
+        const id = "demo:manga:quiet-garden"
+        const [a, b] = await startWith(
+            title(id, {
+                sourceMangaId: "quiet-garden",
+                mangaUrl: series,
+                sourceUrl: "https://demo.example/quiet-garden-chapter-10/",
+                lastReadChapterNumber: 10,
+                notes: "my note",
+                rating: 4
+            })
+        )
+        const steps = shuffle(
+            [
+                () => on(a, () => visitUnreadable(7)),
+                () => on(b, () => visitUnreadable(11)),
+                () => sync(a),
+                () => sync(b)
+            ],
+            random
+        )
+        for (const step of steps) await step()
+        await converge(a, b)
+        const want = { lastReadChapterNumber: 11, notes: "my note", rating: 4 }
+        const got = (r: unknown) => {
+            const row = r as Record<string, unknown>
+            return { lastReadChapterNumber: row["lastReadChapterNumber"], notes: row["notes"], rating: row["rating"] }
+        }
+        expect({ a: got(a.manga[0]), b: got(b.manga[0]), account: got(account.rows.get(id)) }).toEqual({
+            a: want,
+            b: want,
+            account: want
+        })
+    })
+
+    const novel = (slug: string) => `https://demo.example/novel/${slug}`
+    const visit = (slug: string, n: number) => {
+        tick()
+        return trackExternalChapter({
+            url: `${novel(slug)}/chapter-${n}`,
+            sourceId: "demo",
+            domains: ["demo.example"],
+            number: n,
+            mangaInfo: { sourceMangaId: slug, mangaUrl: novel(slug) },
+            matchers: {
+                seriesIdOf: (url: string) => /\/novel\/([^/]+)/.exec(url)?.[1],
+                normalizeSlug: (slug: string) => slug.replace(/-[0-9a-f]{8}$/, "").toLowerCase()
+            }
+        })
+    }
+    it.each(SEEDS)("a changed hash read on both devices stays one title (seed %i)", async seed => {
+        const random = rng(seed)
+        const id = "demo:manga:quiet-1a2b3c4d"
+        const [a, b] = await startWith(
+            title(id, {
+                sourceMangaId: "quiet-1a2b3c4d",
+                mangaUrl: novel("quiet-1a2b3c4d"),
+                lastReadChapterNumber: 10,
+                rating: 4
+            })
+        )
+        const steps = shuffle(
+            [
+                () => on(a, () => visit("quiet-9f8e7d6c", 12)),
+                () => on(b, () => visit("quiet-1a2b3c4d", 11)),
+                () => on(b, () => visit("quiet-9f8e7d6c", 13)),
+                () => on(a, () => visit("harbor-5a5b5c5d", 3)),
+                () => sync(a),
+                () => sync(b)
+            ],
+            random
+        )
+        for (const step of steps) await step()
+        await converge(a, b)
+        const read = (d: Device) => Object.fromEntries(d.manga.map(m => [m.id, m.lastReadChapterNumber]).sort())
+        const want = { "demo:manga:harbor-5a5b5c5d": 3, [id]: 13 }
+        expect([read(a), read(b)]).toEqual([want, want])
+        for (const device of [a, b]) await settled(device)
+    })
+})
+
 describe("two series of one site opened on two devices", () => {
     const seriesUrl = (slug: string) => `https://demo.example/novel/${slug}`
     const seriesIdOf = (url: string) => /\/novel\/([^/]+)/.exec(url)?.[1]

@@ -33,7 +33,9 @@ import {
     renderedSelectorsOf,
     resolveChapterFromHtml,
     resolveChapterUrl,
-    tabOriginsForSource
+    tabOriginsForSource,
+    isReadSource,
+    visitTo
 } from "../sources"
 import {
     rankWorkVersions,
@@ -218,7 +220,8 @@ async function recordDetectedList(request: {
         const owner = chapter ? await db.manga.get(chapter.mangaId) : undefined
         manga = owner?.sourceId === page.sourceId ? owner : undefined
     }
-    if (!manga || isOnAnotherSite(manga, { sourceId: page.sourceId, url: request.url })) return none
+    if (!manga || isOnAnotherSite(manga, { sourceId: page.sourceId, url: request.url, isSource: isReadSource }))
+        return none
     const chapters = chaptersFromObservedList({
         sourceId: page.sourceId,
         match: page.match,
@@ -563,9 +566,7 @@ export const readerHandlers: HandlerMap = {
         // would have added it on the visit anyway.
         const createIfMissing = !fromContentScript(ctx) || (await getSettings()).autoAdd
         const tracked = await trackExternalChapter({
-            url: request.url,
-            sourceId: source.manifest.id,
-            domains: source.manifest.domains,
+            ...visitTo(source, request.url),
             ...(createIfMissing ? {} : { createIfMissing: false }),
             ...(number !== undefined ? { number } : {}),
             ...(mangaInfo ? { mangaInfo } : {}),
@@ -796,7 +797,7 @@ export const readerHandlers: HandlerMap = {
         }
         const sourceMangaId = manga?.sourceMangaId ?? info?.sourceMangaId
         if (!manga || !sourceMangaId) return none
-        if (isOnAnotherSite(manga, { sourceId, url: request.url, domains: source.manifest.domains })) return none
+        if (isOnAnotherSite(manga, visitTo(source, request.url))) return none
         const chapters = chaptersFromObservedList({
             ...observedTargetOf(source, origins),
             sourceMangaId,

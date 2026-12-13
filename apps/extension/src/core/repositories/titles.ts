@@ -51,22 +51,28 @@ const hostOf = (url: string | undefined): string | undefined =>
         ? new URL(url).hostname.replace(/^www\./, "")
         : undefined
 
-// One host is the other, or sits under it: a reading site on an address of its own ("read.<site>") is the same site.
-const isSameSite = (a: string, b: string): boolean => a === b || a.endsWith(`.${b}`) || b.endsWith(`.${a}`)
+const isUnder = (a: string, b: string): boolean => a.endsWith(`.${b}`) || b.endsWith(`.${a}`)
 
 // The title keeps the id of the site it was added on, so a page there still finds it after Change source moved it.
 // Then the site it was moved to is the reader's choice: a visit to the old one counts as reading and nothing else. A
 // row that names another source but no other site (an older row named after its host, or a dismissed one) is not
-// moved. `domains` are all the addresses the visited source is on.
+// moved. `domains` are all the addresses the visited source is on. A host under the other's ("read.<site>") is the
+// same site too, unless the title's own source is one the extension reads by itself (`isSource`).
 export function isOnAnotherSite(
     manga: Pick<LibraryManga, "sourceId" | "mangaUrl" | "sourceUrl">,
-    visited: { sourceId: string; url: string; domains?: readonly string[] | undefined }
+    visited: {
+        sourceId: string
+        url: string
+        domains?: readonly string[] | undefined
+        isSource?: ((sourceId: string) => boolean) | undefined
+    }
 ): boolean {
     if (manga.sourceId === visited.sourceId) return false
     const own = hostOf(manga.mangaUrl) ?? hostOf(manga.sourceUrl)
     const there = hostOf(visited.url)
     if (own === undefined || there === undefined) return false
-    return ![there, ...(visited.domains ?? [])].some(host => isSameSite(own, host))
+    const ownSource = visited.isSource?.(manga.sourceId) ?? false
+    return ![there, ...(visited.domains ?? [])].some(host => own === host || (!ownSource && isUnder(own, host)))
 }
 
 export type CaptureInput = {
