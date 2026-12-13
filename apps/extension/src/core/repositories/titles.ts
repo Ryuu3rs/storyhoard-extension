@@ -534,6 +534,20 @@ export async function setCover(mangaId: string, coverUrl: string): Promise<void>
     await writeTitle(mangaId, { coverUrl })
 }
 
+// A cover found for a title that has none. One that got a cover meanwhile (a sync pull, a visit) keeps it. The row
+// clock stays: a found cover is no edit of the reader's, so it never makes this row look newer than another
+// device's. Tells whether the cover was written.
+export async function fillCover(mangaId: string, coverUrl: string): Promise<boolean> {
+    return await trackTitles([mangaId], () =>
+        db.transaction("rw", db.manga, async () => {
+            const row = await db.manga.get(mangaId)
+            if (!row || row.coverUrl) return false
+            await db.manga.update(mangaId, { coverUrl })
+            return true
+        })
+    )
+}
+
 // A title added while its chapter list could not be read was saved through a placeholder chapter: the latest
 // keeps no id of it (it never had a number), and the title points at its series page.
 export async function dropPlaceholderChapter(mangaId: string, seriesUrl: string): Promise<void> {

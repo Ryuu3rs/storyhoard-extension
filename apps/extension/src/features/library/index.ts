@@ -1,4 +1,5 @@
 export { proxiedCoverUrl } from "./cover-crossorigin"
+export { fillMissingCover, mayFillCover, saveCoverImage } from "./cover-fill"
 export { fetchCoverBlob } from "./covers"
 export { switchSource } from "./handlers"
 export { effectiveReadingStatus, hasKnownLatest, hasNewerChapters, neverRead, seriesFinished } from "./reading-status"

@@ -4,14 +4,13 @@ import { isNumberedChapter, latestNumberedChapter, SourceChallengeError, SourceR
 import { normalizeTitle } from "@amr/normalize"
 import { db, type LibraryManga } from "../../core/db/database"
 import { applyUpdateCheckResult } from "../../core/repositories/library"
-import { recordMetadataLookup, setCover, setGenres, type MetadataFound } from "../../core/repositories/titles"
+import { recordMetadataLookup, setGenres, type MetadataFound } from "../../core/repositories/titles"
 import {
     chaptersForUpdateCheck,
     clampIdSizedChapterNumbers,
     repairMangahubChapters
 } from "../../core/repositories/chapters"
 import { restoreSourceLink } from "../../core/repositories/shadows"
-import { cacheCover } from "../../core/repositories/covers"
 import {
     chaptersForLanguage,
     checkSourcePermission,
@@ -39,8 +38,7 @@ import {
     searchManga,
     type ProfileRunObservation
 } from "../sources"
-import { fetchCoverBlob, proxiedCoverUrl } from "../library"
-import { isPublicCoverUrl } from "../../core/cover-url"
+import { fillMissingCover, mayFillCover, saveCoverImage } from "../library"
 import { resolveMetadata } from "../metadata"
 import { diag } from "../../core/log"
 import { getSettings } from "../../settings"
@@ -1312,15 +1310,7 @@ export async function backfillMangaGenres(): Promise<void> {
             if (!manga.coverUrl) {
                 try {
                     const coverUrl = await resolveCoverFor(source)
-                    if (isPublicCoverUrl(coverUrl)) {
-                        await setCover(manga.id, coverUrl)
-                        try {
-                            const blob = await fetchCoverBlob(proxiedCoverUrl(coverUrl))
-                            if (blob) await cacheCover(manga.id, blob, coverUrl)
-                        } catch {
-                            // Non-fatal - the remote coverUrl still renders via hotlink
-                        }
-                    }
+                    if (coverUrl) await fillMissingCover(manga.id, coverUrl)
                 } catch {
                     // Skip - source may not support covers or fetch failed transiently
                 }
@@ -1381,7 +1371,9 @@ export async function backfillMangaGenres(): Promise<void> {
                         if (meta.anilistId && titleMatchesMeta && fresh.anilistId === undefined) {
                             found.anilistId = meta.anilistId
                         }
-                        if (!fresh.coverUrl && isPublicCoverUrl(meta.coverUrl)) found.coverUrl = meta.coverUrl
+                        if (meta.coverUrl && (await mayFillCover(manga.id, meta.coverUrl))) {
+                            found.coverUrl = meta.coverUrl
+                        }
                     }
                 } catch {
                     // Provider unavailable - keep the stamped metadataUpdatedAt so the
@@ -1390,8 +1382,7 @@ export async function backfillMangaGenres(): Promise<void> {
                 await recordMetadataLookup(manga.id, found, lookedUpAt)
                 if (found.coverUrl) {
                     try {
-                        const blob = await fetchCoverBlob(proxiedCoverUrl(found.coverUrl))
-                        if (blob) await cacheCover(manga.id, blob, found.coverUrl)
+                        await saveCoverImage(manga.id, found.coverUrl)
                     } catch {
                         // Non-fatal - the remote coverUrl still renders via hotlink
                     }

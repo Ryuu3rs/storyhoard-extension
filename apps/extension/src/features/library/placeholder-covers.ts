@@ -4,28 +4,18 @@
 
 import { normalizeTitle } from "@amr/normalize"
 import { SITE_BASE } from "../../core/config"
+import { isPlaceholderCoverUrl } from "../../core/cover-url"
 import { isAnimatedBlob } from "./animated-image"
 import { isHostnameTitle } from "../sources"
 
-type CoverRow = {
+export { isPlaceholderCoverUrl } from "../../core/cover-url"
+
+export type CoverRow = {
     id: string
     title: string
     coverUrl?: string | undefined
     anilistId?: number | undefined
     workId?: string | undefined
-}
-
-// A site icon stands in for missing art too: the MAL catalog hands out its own touch icon for an entry
-// with no image.
-const PLACEHOLDER_FILE =
-    /^(1x1|blank|spacer|placeholder|loading|loader|spinner|lazy|default|no-?image|no-?cover|favicon|apple-touch-icon(-\d+(x\d+)?)?)$/i
-
-export function isPlaceholderCoverUrl(url: string | undefined): boolean {
-    if (!url) return false
-    if (/^data:image\/svg/i.test(url)) return true
-    const path = url.split(/[?#]/)[0] ?? url
-    const file = (path.split("/").pop() ?? "").replace(/\.[a-z0-9]+$/i, "")
-    return PLACEHOLDER_FILE.test(file) || /^\d{1,3}x\d{1,3}$/.test(file)
 }
 
 // The metadata catalogs and weeb.ltd serve one cover per work, never a site's stand-in image, so a
@@ -65,13 +55,25 @@ function titleKey(row: CoverRow): string | undefined {
     return normalized ? `title:${normalized}` : undefined
 }
 
+// The shorter names a title starts with, at a word end: "night walker (colored)" starts with "night walker". A
+// single short word is left out, since unrelated series share one.
+function shorterNames(key: string): string[] {
+    const words = key.split(" ")
+    return words
+        .slice(1)
+        .map((_, i) => words.slice(0, i + 1).join(" "))
+        .map(name => name.replace(/[\s:,(~-]+$/, ""))
+        .filter(name => name.length >= "title:".length + 6)
+}
+
 type Ids = { anilist: Set<number>; work: Set<string> }
 
 const disagree = <T>(a: Set<T>, b: Set<T>) => a.size > 0 && b.size > 0 && ![...a].some(value => b.has(value))
 
 // How many works the rows stand for. One work is often tracked under two names (an English and a
 // romaji title on different sites), so rows sharing an AniList id or a work id, directly or through
-// another row, count once. A shared name joins them too, unless their ids say they are different works.
+// another row, count once. A shared name joins them too, and so does an edition named after its series
+// ("Night Walker (Colored)"), unless their ids say they are different works.
 function distinctWorks(rows: readonly CoverRow[]): number {
     const parent = rows.map((_, i) => i)
     const ids: Ids[] = rows.map(row => ({
@@ -102,13 +104,16 @@ function distinctWorks(rows: readonly CoverRow[]): number {
         })
     }
     joinOn(idKeys, () => true)
-    joinOn(
-        row => {
-            const key = titleKey(row)
-            return key ? [key] : []
-        },
-        (a, b) => !disagree(ids[a]!.anilist, ids[b]!.anilist) && !disagree(ids[a]!.work, ids[b]!.work)
-    )
+    const compatible = (a: number, b: number) =>
+        !disagree(ids[a]!.anilist, ids[b]!.anilist) && !disagree(ids[a]!.work, ids[b]!.work)
+    const keys = rows.map(titleKey)
+    joinOn(row => [titleKey(row)].filter(key => key !== undefined), compatible)
+    keys.forEach((key, i) => {
+        for (const name of key ? shorterNames(key) : []) {
+            const series = keys.indexOf(name)
+            if (series >= 0 && compatible(find(i), find(series))) join(i, series)
+        }
+    })
     return new Set(rows.map((_, i) => find(i))).size
 }
 
@@ -128,6 +133,12 @@ function sharedAcrossWorks<T extends CoverRow>(rows: readonly T[], keyOf: (row: 
         for (const row of group) out.add(row.id)
     }
     return out
+}
+
+// Whether another work among `rows` already has this address as its cover.
+export function sharedWithAnotherWork(title: CoverRow, coverUrl: string, rows: readonly CoverRow[]): boolean {
+    const holders = rows.filter(row => row.id !== title.id && row.coverUrl === coverUrl)
+    return holders.length > 0 && distinctWorks([title, ...holders]) > 1
 }
 
 export function placeholderCoverIds(rows: readonly CoverRow[]): Set<string> {

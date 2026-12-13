@@ -42,6 +42,40 @@ export async function hasFreshCover(mangaId: string, coverUrl: string, now = Dat
     return age >= 0 && age < COVER_REFRESH_MS
 }
 
+// Cover addresses found out to be a picture their site shows for any title. Kept on this device only: every device
+// finds out for itself, and the list only stops a look from saving one, so two devices never undo each other.
+const STAND_IN_COVERS_KEY = "standInCovers"
+const STAND_IN_COVERS_MAX = 300
+
+async function readStandInCovers(): Promise<string[]> {
+    try {
+        const stored = (await browser.storage.local.get(STAND_IN_COVERS_KEY))[STAND_IN_COVERS_KEY]
+        return Array.isArray(stored) ? stored.filter(url => typeof url === "string") : []
+    } catch {
+        return []
+    }
+}
+
+export async function standInCovers(): Promise<ReadonlySet<string>> {
+    return new Set(await readStandInCovers())
+}
+
+let standInWrites: Promise<void> = Promise.resolve()
+
+export function rememberStandInCover(coverUrl: string): Promise<void> {
+    standInWrites = standInWrites.then(async () => {
+        const known = await readStandInCovers()
+        if (known.includes(coverUrl)) return
+        const kept = [...known, coverUrl].slice(-STAND_IN_COVERS_MAX)
+        try {
+            await browser.storage.local.set({ [STAND_IN_COVERS_KEY]: kept })
+        } catch {
+            // Found out again at the next look.
+        }
+    })
+    return standInWrites
+}
+
 export async function getCachedCover(mangaId: string): Promise<Blob | undefined> {
     return (await db.covers.get(mangaId))?.blob
 }

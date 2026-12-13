@@ -2,7 +2,7 @@ import "fake-indexeddb/auto"
 import { fakeBrowser } from "wxt/testing"
 import { storageReturnsCopies } from "../../test-support/fake-storage"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
-import type { LibraryManga } from "../../core/db/database"
+import type { CoverCacheRecord, LibraryManga } from "../../core/db/database"
 import type { SyncShadow } from "../../core/repositories/shadows"
 import type { PushResult, SyncItem } from "./account"
 
@@ -12,12 +12,21 @@ import type { PushResult, SyncItem } from "./account"
 // decisions the real account makes. Each device is a snapshot of the library, its shadows, its account profile
 // and its parked removals, loaded into the one test database while that device acts.
 
-vi.mock("../sources/sources", async importOriginal => ({
-    ...(await importOriginal<typeof import("../sources/sources")>()),
-    resolveChapterUrl: vi.fn(),
-    findSource: vi.fn(),
-    listChaptersForSource: vi.fn()
-}))
+vi.mock("../sources/sources", async importOriginal => {
+    const original = await importOriginal<typeof import("../sources/sources")>()
+    return {
+        ...original,
+        resolveChapterUrl: vi.fn(),
+        findSource: vi.fn(),
+        listChaptersForSource: vi.fn(),
+        resolveCoverFor: vi.fn(original.resolveCoverFor),
+        resolveMangaMetadata: vi.fn(original.resolveMangaMetadata)
+    }
+})
+vi.mock("../metadata", async importOriginal => {
+    const original = await importOriginal<typeof import("../metadata")>()
+    return { ...original, resolveMetadata: vi.fn(original.resolveMetadata) }
+})
 vi.mock("../titles/source-resolver", () => ({ resolveSource: vi.fn() }))
 vi.mock("../library/covers", async importOriginal => ({
     ...(await importOriginal<typeof import("../library/covers")>()),
@@ -53,7 +62,11 @@ const { getTombstones, toSyncItem } = await import("./account")
 const { accountHandlers, resetSyncBaseline, runAccountSync } = await import("./account-handlers")
 const { libraryHandlers } = await import("../library/handlers")
 const { buildPatch } = await import("./sync-merge")
-const { resolveChapterUrl, findSource, listChaptersForSource } = await import("../sources/sources")
+const { resolveChapterUrl, findSource, listChaptersForSource, resolveCoverFor, resolveMangaMetadata } =
+    await import("../sources/sources")
+const { fetchCoverBlob } = await import("../library/covers")
+const { resolveMetadata } = await import("../metadata")
+const { refreshExternalMangaMetadata } = await import("../on-page")
 const { resolveSource } = await import("../titles/source-resolver")
 const { importHandlers } = await import("../imports/handlers")
 const { applyUpdateCheckResult } = await import("../../core/repositories/library")
@@ -366,6 +379,7 @@ function serve() {
 type Device = {
     name: string
     manga: LibraryManga[]
+    covers: CoverCacheRecord[]
     shadows: SyncShadow[]
     profile: unknown
     storage: Record<string, unknown>
@@ -380,6 +394,7 @@ function newDevice(name: string): Device {
         name,
         test: currentTest,
         manga: [],
+        covers: [],
         shadows: [],
         profile: { token: TOKEN, userId: "u1", invalid: false, lastPushAt: 0, lastSyncAt: 0, autoSync: true },
         storage: {}
@@ -388,11 +403,19 @@ function newDevice(name: string): Device {
 
 async function load(device: Device) {
     await Promise.all(
-        [db.manga, db.syncShadow, db.sourceLinks, db.chapters, db.progress, db.historyEvents, db.backups].map(t =>
-            t.clear()
-        )
+        [
+            db.manga,
+            db.covers,
+            db.syncShadow,
+            db.sourceLinks,
+            db.chapters,
+            db.progress,
+            db.historyEvents,
+            db.backups
+        ].map(t => t.clear())
     )
     await db.manga.bulkPut(device.manga)
+    await db.covers.bulkPut(device.covers)
     await db.syncShadow.bulkPut(device.shadows)
     await setProtected("account", device.profile)
     await fakeBrowser.storage.local.clear()
@@ -401,6 +424,7 @@ async function load(device: Device) {
 
 async function save(device: Device) {
     device.manga = await db.manga.toArray()
+    device.covers = await db.covers.toArray()
     device.shadows = await db.syncShadow.toArray()
     device.profile = await getProtected("account")
     device.storage = await fakeBrowser.storage.local.get()
@@ -2695,6 +2719,194 @@ describe("a title added on a device that has not pulled it yet", () => {
         expect(account.rows.get(first.id)).toMatchObject(expected)
         for (const device of [a, b]) expect(only(device), device.name).toMatchObject(expected)
         await quiet(a, b)
+    })
+})
+
+// Both devices look for covers by themselves, on visits and in the cover pass, and what each finds is synced. A cover
+// found is no edit of the reader's: it may never count as newer than one, and two devices that see different things
+// (another library, an image host only one of them may download from) must not undo each other forever.
+describe("covers found on two devices", () => {
+    const SITE = "https://demo.example"
+    const LOGO = `${SITE}/static/share-card.png`
+    const CDN = "https://cdn.demo.example"
+    const catalogCover = (id: string) => `https://s4.anilist.co/cover/${id}.jpg`
+
+    // What the site's series page names as the cover of each title, and the titles a catalog has.
+    let site: Record<string, string>
+    let catalog: string[]
+    let cdnReaders: string[]
+    let acted: Device
+
+    const clocks = async () => (await db.manga.toArray()).map(m => [m.id, m.updatedAt])
+    const keepsClocks = async (look: () => Promise<unknown>) => {
+        const before = await clocks()
+        await look()
+        expect(await clocks(), "clocks after looking for covers").toEqual(before)
+    }
+    const backfill = () =>
+        keepsClocks(() =>
+            libraryHandlers["library:covers:backfill"]!({ type: "library:covers:backfill" } as never, ctx)
+        )
+    const visit = (id: string) =>
+        keepsClocks(() =>
+            refreshExternalMangaMetadata("demo", { sourceMangaId: id, mangaUrl: `${SITE}/manga/${id}` }, id)
+        )
+    const act = async (device: Device, step: () => Promise<unknown>) => {
+        tick()
+        acted = device
+        await on(device, step)
+    }
+    const coversOf = (device: Device) => Object.fromEntries(device.manga.map(m => [m.id, m.coverUrl]).sort())
+
+    beforeEach(() => {
+        site = {}
+        catalog = []
+        cdnReaders = ["A", "B"]
+        vi.mocked(resolveCoverFor).mockImplementation(async m => site[m.sourceMangaId!])
+        vi.mocked(resolveMangaMetadata).mockImplementation(async m => ({
+            title: `Title ${m.sourceMangaId}`,
+            ...(site[m.sourceMangaId!] ? { coverUrl: site[m.sourceMangaId!]! } : {})
+        }))
+        vi.mocked(fetchCoverBlob).mockImplementation(async url =>
+            url.startsWith(CDN) && !cdnReaders.includes(acted.name) ? undefined : new Blob([`image of ${url}`])
+        )
+        vi.mocked(resolveMetadata).mockImplementation(async m =>
+            catalog.includes(m.sourceMangaId!) ? { coverUrl: catalogCover(m.sourceMangaId!) } : null
+        )
+        const sync = fetchMock.getMockImplementation()!
+        fetchMock.mockImplementation(async (input, init) => {
+            const url = String(input instanceof Request ? input.url : input)
+            if (url.includes("/api/sync/")) return await sync(input, init)
+            if (url.includes("/api/cover/find")) return json({ coverUrl: null })
+            return json({}, 404)
+        })
+    })
+
+    async function settle(devices: Device[]) {
+        for (let round = 0; round < 3; round++) {
+            for (const device of devices) {
+                await act(device, backfill)
+                await sync(device)
+            }
+        }
+    }
+
+    // Further visits, passes and syncs on both devices send nothing and change nothing.
+    async function staysSettled(a: Device, b: Device, random: () => number) {
+        const seq = account.seq
+        const before = [a, b].map(coversOf)
+        for (let round = 0; round < 2; round++) {
+            for (const device of shuffle([a, b], random)) {
+                for (const m of shuffle(device.manga, random)) await act(device, () => visit(m.id))
+                await act(device, backfill)
+                await sync(device)
+            }
+        }
+        expect([a, b].map(coversOf)).toEqual(before)
+        expect(account.seq, "rows the account took").toBe(seq)
+        expect(coversOf(a)).toEqual(coversOf(b))
+        for (const device of [a, b]) await settled(device)
+    }
+
+    it.each(SEEDS)("settle, without touching an edit made on the other device (seed %i)", async seed => {
+        const random = rng(seed)
+        // Two titles the site shows its logo for, one of them in the catalog; one with a cover of its own.
+        site = { x: LOGO, y: LOGO, z: `${SITE}/covers/z.jpg` }
+        catalog = ["y"]
+        const [a, b] = await startWith(title("x"), title("y"), title("z"))
+
+        const steps = shuffle(
+            [a, b].flatMap(device => [
+                ...["x", "y", "z"].map(id => () => act(device, () => visit(id))),
+                () => act(device, backfill),
+                () => sync(device),
+                () => sync(device)
+            ]),
+            random
+        )
+        steps.splice(Math.floor(random() * steps.length), 0, () => act(b, () => rateHere("z", 4)))
+        for (const step of steps) await step()
+        await settle(shuffle([a, b], random))
+
+        expect(coversOf(a)).toMatchObject({ y: catalogCover("y"), z: `${SITE}/covers/z.jpg` })
+        for (const device of [a, b]) {
+            expect(device.manga.find(m => m.id === "z")?.rating, device.name).toBe(4)
+        }
+        await staysSettled(a, b, random)
+    })
+
+    it.each(SEEDS)("settle when only one device may download from the image host (seed %i)", async seed => {
+        const random = rng(seed)
+        site = { x: `${CDN}/x.jpg`, y: `${CDN}/y.jpg` }
+        catalog = ["x", "y"]
+        cdnReaders = ["A"]
+        const contains = vi
+            .spyOn(fakeBrowser.permissions, "contains")
+            .mockImplementation(
+                (async ({ origins }: { origins: string[] }) =>
+                    cdnReaders.includes(acted.name) || !origins[0]!.startsWith(CDN)) as never
+            )
+        try {
+            const [a, b] = await startWith(title("x", { coverUrl: `${CDN}/x.jpg` }), title("y"))
+            const steps = shuffle(
+                [a, b].flatMap(device => [
+                    () => act(device, () => visit("y")),
+                    () => act(device, backfill),
+                    () => sync(device)
+                ]),
+                random
+            )
+            for (const step of steps) await step()
+            await settle(shuffle([a, b], random))
+            expect(coversOf(a)["x"]).toBe(`${CDN}/x.jpg`)
+            await staysSettled(a, b, random)
+        } finally {
+            contains.mockRestore()
+        }
+    })
+
+    it.each(SEEDS)("a cover changed on one device wins, and the other's image follows it (seed %i)", async seed => {
+        const random = rng(seed)
+        const wrong = `${SITE}/covers/other-series.jpg`
+        const right = `${SITE}/covers/x.jpg`
+        site = { x: wrong }
+        const [a, b] = await startWith(title("x", { coverUrl: wrong }))
+        await act(a, backfill)
+        await act(b, backfill)
+        await act(b, () => titles.setCover("x", right))
+        const steps = shuffle(
+            [
+                () => act(a, () => visit("x")),
+                () => act(a, backfill),
+                () => sync(a),
+                () => act(b, () => visit("x")),
+                () => act(b, backfill),
+                () => sync(b)
+            ],
+            random
+        )
+        for (const step of steps) await step()
+        await settle([b, a])
+        for (const device of [a, b]) {
+            expect(coversOf(device), device.name).toEqual({ x: right })
+            expect(await device.covers[0]?.blob.text(), device.name).toBe(`image of ${right}`)
+        }
+        await staysSettled(a, b, random)
+    })
+
+    it("leave the cover the reader chose on the account alone", async () => {
+        const chosen = "https://weeb.example/covers/chosen.jpg"
+        site = { x: `${SITE}/covers/x.jpg` }
+        const [a, b] = await startWith(title("x"))
+        const row = account.rows.get("x")!
+        account.rows.set("x", { ...row, displayCoverUrl: chosen, seq: ++account.seq })
+        for (const device of [a, b]) await act(device, () => visit("x"))
+        await settle([a, b])
+        for (const device of [a, b]) {
+            expect(device.manga[0], device.name).toMatchObject({ displayCoverUrl: chosen, coverUrl: site["x"] })
+        }
+        expect(account.rows.get("x")).toMatchObject({ displayCoverUrl: chosen })
+        await staysSettled(a, b, rng(1))
     })
 })
 

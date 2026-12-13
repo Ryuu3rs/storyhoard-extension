@@ -97,6 +97,21 @@ describe("placeholderCoverIds", () => {
         expect(ids.size).toBe(0)
     })
 
+    it("keeps a cover an edition shares with its series, unless their ids differ or only a short word matches", () => {
+        const cover = "https://reader.example/covers/a.jpg"
+        const flagged = (...rows: Array<{ title: string; anilistId?: number }>) =>
+            placeholderCoverIds(rows.map((row, i) => ({ id: `t${i}`, coverUrl: cover, ...row }))).size
+        expect(flagged({ title: "Night Walker" }, { title: "Night Walker (Colored)" })).toBe(0)
+        expect(flagged({ title: "Night Walker" }, { title: "Night Walkers" })).toBe(2)
+        expect(flagged({ title: "Night" }, { title: "Night Walker" })).toBe(2)
+        expect(
+            flagged({ title: "Night Walker", anilistId: 1 }, { title: "Night Walker (Colored)", anilistId: 2 })
+        ).toBe(2)
+        expect(
+            flagged({ title: "Night Walker" }, { title: "Night Walker (Colored)" }, { title: "Harbor Lights" })
+        ).toBe(3)
+    })
+
     it("flags the MAL no-image icon even on a single entry", () => {
         const url = "https://cdn.myanimelist.net/img/sp/icon/apple-touch-icon-256.png"
         expect(isPlaceholderCoverUrl(url)).toBe(true)

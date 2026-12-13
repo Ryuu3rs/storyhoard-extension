@@ -8,7 +8,7 @@ import {
 } from "@amr/source-sdk"
 import { db, trackTitles, type LibraryManga } from "../../core/db/database"
 import { removeManga } from "../../core/repositories/library"
-import { setCover, setSeriesDetails, type SeriesDetails } from "../../core/repositories/titles"
+import { setSeriesDetails, type SeriesDetails } from "../../core/repositories/titles"
 import {
     findSameSourceTitle,
     foldVisitRows,
@@ -33,7 +33,7 @@ import {
 } from "../sources"
 import { getSettings } from "../../settings"
 import { scheduleChapterListRefresh } from "../updates"
-import { fetchCoverBlob, proxiedCoverUrl } from "../library"
+import { fetchCoverBlob, fillMissingCover, proxiedCoverUrl } from "../library"
 import { seriesNameFromPage, type PageNameSignals } from "./series-name"
 
 // URLs currently being captured - deduplicate concurrent calls for the same URL
@@ -284,8 +284,8 @@ async function doCaptureChapter(url: string) {
                 console.warn("[AMR] Failed to cache cover", { url: coverUrl, error })
             }
         }
-    } else if (!profileSource) {
-        void fillMissingCover(resolved.manga)
+    } else if (!needsMetadata) {
+        void findMissingCover(resolved.manga)
     }
 
     // Fire-and-forget: cache the full chapter list so the on-page panel can
@@ -344,7 +344,7 @@ async function foldEarlierVisitRows(mangaId: string, chapter: SourceChapter, pag
 
 // A chapter page may carry no cover, and the startup pass that fills them only runs when the browser restarts.
 // The series page has one, so a new title does not have to wait.
-async function fillMissingCover(manga: SourceManga): Promise<void> {
+async function findMissingCover(manga: SourceManga): Promise<void> {
     try {
         const stored = await db.manga.get(manga.manga.id)
         if (!stored || stored.coverUrl) return
@@ -353,10 +353,7 @@ async function fillMissingCover(manga: SourceManga): Promise<void> {
             sourceMangaId: manga.sourceMangaId,
             mangaUrl: manga.url
         })
-        if (!coverUrl) return
-        await setCover(manga.manga.id, coverUrl)
-        const blob = await fetchCoverBlob(proxiedCoverUrl(coverUrl))
-        if (blob) await cacheCover(manga.manga.id, blob, coverUrl)
+        if (coverUrl) await fillMissingCover(manga.manga.id, coverUrl)
     } catch (error) {
         console.debug("[AMR] Could not fill a missing cover", { mangaId: manga.manga.id, error })
     }
@@ -486,17 +483,9 @@ export async function refreshExternalMangaMetadata(
                 normalizedTitle: meta.title.toLocaleLowerCase("en").replace(/\s+/g, " ")
             }
         }
-        if (meta.coverUrl) details.coverUrl = meta.coverUrl
-        if (Object.keys(details).length === 0) return
-        await setSeriesDetails(mangaId, details)
-        if (meta.coverUrl) {
-            try {
-                const blob = await fetchCoverBlob(proxiedCoverUrl(meta.coverUrl))
-                if (blob) await cacheCover(mangaId, blob, meta.coverUrl)
-            } catch (error) {
-                console.warn("[AMR] Failed to cache external cover", { url: meta.coverUrl, error })
-            }
-        }
+        if (meta.coverUrl && !stored) details.coverUrl = meta.coverUrl
+        if (Object.keys(details).length > 0) await setSeriesDetails(mangaId, details)
+        if (meta.coverUrl && stored) await fillMissingCover(mangaId, meta.coverUrl)
     } catch (error) {
         console.debug("[AMR] External metadata refresh failed", { mangaId, error })
     }

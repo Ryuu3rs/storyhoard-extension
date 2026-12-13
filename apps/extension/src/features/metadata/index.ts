@@ -1,4 +1,4 @@
-import { isPublicCoverUrl } from "../../core/cover-url"
+import { isPlaceholderCoverUrl, isPublicCoverUrl } from "../../core/cover-url"
 import { anilistProvider } from "./anilist"
 import { vpsProvider } from "./vps"
 import type { MangaStatus, MetadataProvider, MetadataQuery, MetadataResult } from "./provider"
@@ -14,7 +14,7 @@ const stringList = (v: unknown): string[] | undefined => {
 }
 
 // A provider answer is network input (the VPS body is cast, not parsed), so only well-typed fields
-// are passed on, and only a cover address the cover fetch would accept.
+// are passed on, and only a cover address the cover fetch would accept. A catalog's "no image" picture is no cover.
 export function sanitizeMetadataResult(raw: MetadataResult): MetadataResult {
     const r = raw as Record<string, unknown>
     const anilistId = positiveInt(r["anilistId"])
@@ -26,7 +26,9 @@ export function sanitizeMetadataResult(raw: MetadataResult): MetadataResult {
         ...(malId !== undefined ? { malId } : {}),
         ...(typeof r["title"] === "string" ? { title: r["title"] } : {}),
         ...(STATUSES.has(r["status"]) ? { status: r["status"] as MangaStatus } : {}),
-        ...(isPublicCoverUrl(r["coverUrl"]) ? { coverUrl: r["coverUrl"] } : {}),
+        ...(isPublicCoverUrl(r["coverUrl"]) && !isPlaceholderCoverUrl(r["coverUrl"])
+            ? { coverUrl: r["coverUrl"] }
+            : {}),
         ...(genres ? { genres } : {}),
         ...(tags ? { tags } : {}),
         ...(typeof r["isOneshot"] === "boolean" ? { isOneshot: r["isOneshot"] } : {})
