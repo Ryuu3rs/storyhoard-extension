@@ -680,6 +680,8 @@ export async function findSameSourceTitle(
 export async function trackExternalChapter(input: {
     url: string
     sourceId: string
+    // Every address the source is on (its manifest's domains).
+    domains?: readonly string[]
     completed?: boolean
     // When the source adapter can parse series-level info from the chapter URL, pass it
     // here so we use a stable, correct ID and series prefix URL instead of deriveSlug/deriveMangaUrl.
@@ -698,12 +700,16 @@ export async function trackExternalChapter(input: {
     // carries only an internal id. When given it replaces the URL parse, so a text-numbered source
     // records the right sortKey. A non-finite, negative or internal-id-sized value is ignored.
     number?: number
+    // The source itself gave that number for this chapter, so it counts however far past the known ones it is.
+    numberFromSource?: boolean
 }): Promise<{
     tracked: boolean
     title: string
     chapterNumber: number | null
     mangaId: string
     created: boolean
+    // The title was moved to another site, so this page's name, cover and list are not its own.
+    onAnotherSite?: boolean
     // Why nothing was recorded: the title is not in the library and this call may not add it, or the address
     // names no series to file the chapter under.
     reason?: "not-kept" | "unnamed"
@@ -778,7 +784,8 @@ export async function trackExternalChapter(input: {
             }
 
             const created = !manga
-            const otherSite = manga !== undefined && isOnAnotherSite(manga, { sourceId: input.sourceId, url })
+            const otherSite =
+                manga !== undefined && isOnAnotherSite(manga, { sourceId: input.sourceId, url, domains: input.domains })
             const slug = manga ? null : deriveSlug(u)
             // Nothing here says which title this is, so it cannot be said whether the library keeps it. A
             // placeholder would be named after the site, and every later chapter on that site would land on it.
@@ -885,12 +892,29 @@ export async function trackExternalChapter(input: {
 
             // A number read from the page's text is the page's word, not the site's list: one far past everything
             // the title knows is a series name ("Mob Psycho 100") or a stray, not this chapter.
-            if (number !== undefined && number === given && number !== urlNumber && !created) {
+            if (
+                number !== undefined &&
+                number === given &&
+                number !== urlNumber &&
+                !created &&
+                !input.numberFromSource
+            ) {
                 const knownMax = Math.max(
                     ...[manga.latestChapterNumber, manga.lastReadChapterNumber].filter(isNumberedChapter)
                 )
                 if (Number.isFinite(knownMax) && number - knownMax > MAX_GAP) number = urlNumber
             }
+
+            const answer = {
+                tracked: true,
+                title: manga.title,
+                chapterNumber: number ?? null,
+                mangaId: manga.id,
+                created,
+                ...(otherSite ? { onAnotherSite: true } : {})
+            }
+            // All a visit to a site the title was moved away from can say is that the chapter was read.
+            if (otherSite && input.completed === false) return answer
 
             const lastSegment = u.pathname.split("/").filter(Boolean).pop() ?? "ext"
             let chapterKey: string
@@ -959,7 +983,7 @@ export async function trackExternalChapter(input: {
                 const raisedId = manga.id
                 await trackTitles([raisedId], () => db.manga.update(raisedId, raised))
             }
-            return { tracked: true, title: manga.title, chapterNumber: number ?? null, mangaId: manga.id, created }
+            return answer
         }
     )
     // Outside the transaction (storage is not a Dexie table, and touching it inside would commit the

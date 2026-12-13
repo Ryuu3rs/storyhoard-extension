@@ -1,6 +1,6 @@
 import type { ReadingProgress } from "@amr/contracts"
 import { db, isHttpUrl } from "../../core/db/database"
-import { setSeriesDetails, type SeriesDetails } from "../../core/repositories/titles"
+import { isOnAnotherSite, setSeriesDetails, type SeriesDetails } from "../../core/repositories/titles"
 import { putChapters, saveReaderResolvedChapter, trackExternalChapter } from "../../core/repositories/chapters"
 import { humanizeSlug, isVisitRow, seriesMatchers } from "../../core/chapter-urls"
 import { listVersionsByWork } from "../../core/repositories/versions"
@@ -218,7 +218,7 @@ async function recordDetectedList(request: {
         const owner = chapter ? await db.manga.get(chapter.mangaId) : undefined
         manga = owner?.sourceId === page.sourceId ? owner : undefined
     }
-    if (!manga) return none
+    if (!manga || isOnAnotherSite(manga, { sourceId: page.sourceId, url: request.url })) return none
     const chapters = chaptersFromObservedList({
         sourceId: page.sourceId,
         match: page.match,
@@ -565,6 +565,7 @@ export const readerHandlers: HandlerMap = {
         const tracked = await trackExternalChapter({
             url: request.url,
             sourceId: source.manifest.id,
+            domains: source.manifest.domains,
             ...(createIfMissing ? {} : { createIfMissing: false }),
             ...(number !== undefined ? { number } : {}),
             ...(mangaInfo ? { mangaInfo } : {}),
@@ -612,7 +613,7 @@ export const readerHandlers: HandlerMap = {
             } else if (mangaInfo) {
                 void refreshExternalMangaMetadata(source.manifest.id, mangaInfo, tracked.mangaId)
             }
-        } else if (mangaInfo && isPlaceholderTitle(tracked.title, mangaInfo.sourceMangaId)) {
+        } else if (mangaInfo && !tracked.onAnotherSite && isPlaceholderTitle(tracked.title, mangaInfo.sourceMangaId)) {
             // Not first creation, but the title is still a slug placeholder - the manga page was
             // gated when the entry was minted and no periodic job re-derives title. Retry the
             // recovery on this visit so it doesn't stay a slug forever (mirrors capture.ts).
@@ -680,7 +681,12 @@ export const readerHandlers: HandlerMap = {
         if (!tracked) return none
         // The page the visit came from names its series better than its address does.
         const tabId = ctx.sender?.tab?.id
-        if (tracked.tracked && tabId !== undefined && isPlaceholderTitle(tracked.title, page.sourceMangaId)) {
+        if (
+            tracked.tracked &&
+            !tracked.onAnotherSite &&
+            tabId !== undefined &&
+            isPlaceholderTitle(tracked.title, page.sourceMangaId)
+        ) {
             const named = await nameTitleFromPage({
                 tabId,
                 pageUrl: request.url,
@@ -790,6 +796,7 @@ export const readerHandlers: HandlerMap = {
         }
         const sourceMangaId = manga?.sourceMangaId ?? info?.sourceMangaId
         if (!manga || !sourceMangaId) return none
+        if (isOnAnotherSite(manga, { sourceId, url: request.url, domains: source.manifest.domains })) return none
         const chapters = chaptersFromObservedList({
             ...observedTargetOf(source, origins),
             sourceMangaId,

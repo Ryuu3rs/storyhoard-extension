@@ -104,6 +104,7 @@ async function doCaptureChapter(url: string) {
                 await trackExternalChapter({
                     url,
                     sourceId: source.manifest.id,
+                    domains: source.manifest.domains,
                     completed: true,
                     createIfMissing: false,
                     ...(number !== undefined ? { number } : {}),
@@ -137,6 +138,7 @@ async function doCaptureChapter(url: string) {
             tracked = await trackExternalChapter({
                 url,
                 sourceId: source.manifest.id,
+                domains: source.manifest.domains,
                 completed: markRead,
                 ...(mangaInfo ? { mangaInfo } : {}),
                 matchers: seriesMatchers(source)
@@ -182,7 +184,11 @@ async function doCaptureChapter(url: string) {
         // manga page was also gated at mint time the title would otherwise stay a slug forever
         // (no periodic job re-derives title). scheduleChapterListRefresh stays created-gated to
         // avoid re-opening the tab-crawl on every revisit.
-        if (mangaInfo && (tracked.created || isPlaceholderTitle(tracked.title, mangaInfo.sourceMangaId))) {
+        if (
+            mangaInfo &&
+            !tracked.onAnotherSite &&
+            (tracked.created || isPlaceholderTitle(tracked.title, mangaInfo.sourceMangaId))
+        ) {
             void refreshExternalMangaMetadata(source.manifest.id, mangaInfo, tracked.mangaId)
         }
         await flashAddedBadge()
@@ -192,7 +198,7 @@ async function doCaptureChapter(url: string) {
     await adoptFormerSeriesEntries(resolved.manga)
 
     const owned = await db.manga.get(resolved.manga.manga.id)
-    if (owned && isOnAnotherSite(owned, { sourceId: source.manifest.id, url })) {
+    if (owned && isOnAnotherSite(owned, { sourceId: source.manifest.id, url, domains: source.manifest.domains })) {
         return await recordOnTrackedTitle(source, resolved, url, markRead)
     }
     // The chapter resolved to a series id the library has no title under, but a title of this source
@@ -311,9 +317,10 @@ async function recordOnTrackedTitle(
     const tracked = await trackExternalChapter({
         url,
         sourceId: source.manifest.id,
+        domains: source.manifest.domains,
         completed: markRead,
         createIfMissing: false,
-        ...(Number.isFinite(chapter.sortKey) ? { number: chapter.sortKey } : {}),
+        ...(Number.isFinite(chapter.sortKey) ? { number: chapter.sortKey, numberFromSource: true } : {}),
         mangaInfo: { sourceMangaId: resolved.sourceMangaId, mangaUrl: resolved.url },
         matchers: seriesMatchers(source)
     })
@@ -613,6 +620,9 @@ export async function nameTitleFromTab(tabId: number, rawUrl: string, firstDelay
                 ...seriesMatchers(source)
             }))
         if (!manga) continue
+        if (isOnAnotherSite(manga, { sourceId: source.manifest.id, url: rawUrl, domains: source.manifest.domains })) {
+            return
+        }
         const sourceMangaId = manga.sourceMangaId ?? info?.sourceMangaId
         if (!sourceMangaId) return
         const { outcome } = await nameTitleFromPage({ tabId, pageUrl: rawUrl, mangaId: manga.id, sourceMangaId })
