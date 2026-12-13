@@ -46,6 +46,23 @@ function firstAdded(rows: Dated[], otherwise?: number): number {
     return isTime(otherwise) ? otherwise : Date.now()
 }
 
+const hostOf = (url: string | undefined): string | undefined =>
+    url !== undefined && /^https?:/i.test(url) && URL.canParse(url)
+        ? new URL(url).hostname.replace(/^www\./, "")
+        : undefined
+
+// The title keeps the id of the site it was added on, so a page there still finds it after Change source moved it.
+// Then the site it was moved to is the reader's choice: a visit to the old one counts as reading and nothing else. A
+// row that names another source but no other site (an older row named after its host, or a dismissed one) is not moved.
+export function isOnAnotherSite(
+    manga: Pick<LibraryManga, "sourceId" | "mangaUrl" | "sourceUrl">,
+    visited: { sourceId: string; url: string }
+): boolean {
+    if (manga.sourceId === visited.sourceId) return false
+    const own = hostOf(manga.mangaUrl) ?? hostOf(manga.sourceUrl)
+    return own !== undefined && own !== hostOf(visited.url)
+}
+
 export type CaptureInput = {
     manga: MangaRecord
     chapter: ChapterRecord

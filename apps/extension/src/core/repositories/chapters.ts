@@ -2,7 +2,7 @@ import type { ChapterRecord, MangaRecord, SourceLinkRecord, ReadingProgress } fr
 import { isNumberedChapter, sanitizePageText } from "@amr/source-sdk"
 import { trackTitles, db, type LibraryManga, trackKeys, TITLE_STORES } from "../db/database"
 import { rekeyManga } from "./library"
-import { captureTitle, applyLatest } from "./titles"
+import { captureTitle, applyLatest, isOnAnotherSite } from "./titles"
 import {
     isVisitRow,
     chapterUrlWithoutPage,
@@ -761,6 +761,7 @@ export async function trackExternalChapter(input: {
             }
 
             const created = !manga
+            const otherSite = manga !== undefined && isOnAnotherSite(manga, { sourceId: input.sourceId, url })
             const slug = manga ? null : deriveSlug(u)
             // Nothing here says which title this is, so it cannot be said whether the library keeps it. A
             // placeholder would be named after the site, and every later chapter on that site would land on it.
@@ -831,7 +832,7 @@ export async function trackExternalChapter(input: {
                     },
                     ["sourceLinks"]
                 )
-            } else if (input.mangaInfo && manga.sourceMangaId !== input.mangaInfo.sourceMangaId) {
+            } else if (!otherSite && input.mangaInfo && manga.sourceMangaId !== input.mangaInfo.sourceMangaId) {
                 // Backfill a corrected/rotated source id (and series URL) onto a matched record.
                 // Two cases: (1) a legacy/fallback record that never stored a sourceMangaId, so the
                 // genre/cover resolvers' fast-path can start working; (2) a slug ROTATION (Asura) -
@@ -926,9 +927,11 @@ export async function trackExternalChapter(input: {
             })
             // A chapter the user opened exists, even when the site's own list stops short of it. It raises a known
             // latest chapter, within the step a list is trusted with. A title with no latest yet is left alone so
-            // its first list stays the baseline and announces nothing.
+            // its first list stays the baseline and announces nothing. One on a site the title was moved away from
+            // says nothing about the site it is on now.
             const known = manga.latestChapterNumber
             if (
+                !otherSite &&
                 number !== undefined &&
                 known !== undefined &&
                 Number.isFinite(known) &&

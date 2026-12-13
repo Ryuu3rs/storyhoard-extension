@@ -1006,6 +1006,71 @@ describe("two devices, shuffled orders", () => {
     )
 })
 
+// WEEB-89. A title moved with Change source keeps the id of its old site, so reading there once more, on either
+// device, must not move it back or mix the two sites' addresses.
+describe("a title moved to another site and read once more on the old one", () => {
+    const OTHER = { sourceId: "other", sourceMangaId: "s", mangaUrl: "https://other.example/manga/s" }
+    const address = (row: Partial<LibraryManga> | Row | undefined) => ({
+        sourceId: row?.sourceId,
+        sourceMangaId: row?.sourceMangaId,
+        mangaUrl: row?.mangaUrl
+    })
+    const readOld = (n: number) => {
+        tick()
+        return trackExternalChapter({
+            url: chapterUrl("demo:manga:s", n),
+            sourceId: "demo",
+            number: n,
+            mangaInfo: { sourceMangaId: "s", mangaUrl: "https://demo.example/manga/demo:manga:s" }
+        })
+    }
+
+    it.each(SEEDS)("stays on the site it was moved to, with the furthest read everywhere (seed %i)", async seed => {
+        const random = rng(seed)
+        const id = "demo:manga:s"
+        const [a, b] = await startWith(title(id, { sourceMangaId: "s", lastReadChapterNumber: 4, rating: 3 }))
+        const home = address(b.manga[0])
+        vi.mocked(listChaptersForSource).mockResolvedValue(
+            [1, 2, 3, 4, 5, 6].map(n => ({
+                id: `other:s:${n}`,
+                mangaId: id,
+                sourceId: "other",
+                title: `Chapter ${n}`,
+                url: `https://other.example/manga/s/ch-${n}`,
+                sortKey: n
+            })) as never
+        )
+        await on(a, async () => {
+            tick()
+            await libraryHandlers["library:switch"]!({ type: "library:switch", mangaId: id, ...OTHER } as never, ctx)
+        })
+        if (random() < 0.5) await sync(a)
+        const steps = shuffle(
+            [
+                () => on(a, () => readOld(7)),
+                () => on(b, () => readOld(8)),
+                () => on(b, () => rateHere(id, 5)),
+                () => sync(a),
+                () => sync(b)
+            ],
+            random
+        )
+        for (const step of steps) await step()
+        await converge(a, b)
+
+        expect(address(a.manga[0])).toEqual(OTHER)
+        expect(address(b.manga[0])).toEqual(home)
+        expect(address(account.rows.get(id))).toEqual(OTHER)
+        for (const row of [a.manga[0], b.manga[0], account.rows.get(id)]) {
+            expect(row).toMatchObject({ lastReadChapterNumber: 8, rating: 5 })
+        }
+        const sent = account.answers.length
+        await converge(a, b)
+        expect(account.answers.length, "pushes after both devices settled").toBe(sent)
+        for (const device of [a, b]) await settled(device)
+    })
+})
+
 describe("an AniList completion pulled on one device", () => {
     // A has read past both its latest and AniList's total. Invariant 1: the completion never lowers that read, so
     // nothing lower goes to the account, both devices keep 105 with its link, and A keeps the chapter id it had.
