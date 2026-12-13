@@ -629,12 +629,25 @@ function isBefore(segment: string, next: string | undefined, address: string | u
     return at >= 0 && at < (next === undefined ? segments.length - 1 : segments.indexOf(next))
 }
 
-// The series the path alone suggests. On a source that reads series from its addresses, a bare number or an opaque id
-// it read none from is the chapter's own.
+// Whether a title of no known series may be on this one. An id that was taken for a folder can be the series itself, on
+// an address the source does not read, so the address has to name the series the visit is on.
+function mayBeOn(title: LibraryManga, seriesId: string | undefined): boolean {
+    if (seriesId === undefined || title.sourceMangaId === undefined) return true
+    return [title.mangaUrl, title.sourceUrl].some(address => {
+        if (!address || !URL.canParse(address)) return false
+        const url = new URL(address)
+        return url.pathname.split("/").includes(seriesId) || deriveSlug(url) === seriesId
+    })
+}
+
+// The series the path alone suggests. On a source that reads series from its addresses, a path segment that is only a
+// number or an opaque id is the chapter's own; one cut from "86-chapter-11" names the series.
 function guessedSeriesOf(url: string, { seriesIdOf }: SeriesMatchers): string | undefined {
+    const { pathname } = new URL(url)
     const slug = deriveSlug(new URL(url))
-    if (slug === null || (seriesIdOf && (/^\d+$/.test(slug) || OPAQUE_ID.test(slug)))) return undefined
-    return slug
+    if (slug === null) return undefined
+    const isChapterId = (/^\d+$/.test(slug) || OPAQUE_ID.test(slug)) && pathname.split("/").includes(slug)
+    return seriesIdOf && isChapterId ? undefined : slug
 }
 
 // The library title of this source a chapter address belongs to, when the address may carry a different
@@ -668,7 +681,9 @@ export async function findSameSourceTitle(
     const sameSource = await db.manga.where("sourceId").equals(input.sourceId).toArray()
     const on = (address: string | undefined) => (address ? input.seriesIdOf?.(address) : undefined)
     const knowsSeries = known !== undefined || input.seriesIdOf !== undefined
-    const guessed = knowsSeries ? sameSource.filter(m => seriesOf(m, input) === undefined) : sameSource
+    const guessed = knowsSeries
+        ? sameSource.filter(m => seriesOf(m, input) === undefined && mayBeOn(m, known))
+        : sameSource
     const match =
         (seriesId === undefined
             ? undefined
