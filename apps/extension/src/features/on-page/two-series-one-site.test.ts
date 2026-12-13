@@ -88,7 +88,6 @@ describe.each([
     "/read/manga/{}/chapter-",
     "/novel/{}/chapter-",
     "/webtoon/{}/episode-",
-    "/library/{}/",
     "/{}/chapter-",
     "/{}-chapter-",
     "/series/12/{}/chapter-"
@@ -96,7 +95,6 @@ describe.each([
     const at = (slug: string, n: number) => `${ORIGIN}${shape.replace("{}", slug)}${n}`
     const A = "quiet-garden"
     const B = "iron-harbor"
-    let added = false
     beforeEach(async () => {
         const draft = draftProfileFromChapterPage({
             url: at(A, 12),
@@ -106,39 +104,35 @@ describe.each([
             images: []
         })
         const parsed = parseProfile(draft?.profile)
-        added = parsed.ok && registerProfile(parsed.profile)
+        expect(parsed.ok && registerProfile(parsed.profile)).toBeTruthy()
         settings.autoAdd = true
-        if (added) await captureChapter(at(A, 10))
+        await captureChapter(at(A, 10))
     })
     const rows = async () =>
         (await db.manga.toArray())
             .map(m => `${m.sourceMangaId} read ${m.lastReadChapterNumber ?? "?"} at ${new URL(m.mangaUrl!).pathname}`)
             .sort()
 
-    it("auto-add on: opening the second series makes a second title", async ({ skip }) => {
-        if (!added) skip("this address shape cannot be added")
+    it("auto-add on: opening the second series makes a second title", async () => {
         const before = await rows()
         await captureChapter(at(B, 40))
         const after = await rows()
         expect({ count: after.length, first: after.includes(before[0]!) }).toEqual({ count: 2, first: true })
     })
-    it("auto-add off: opening a series that is not kept leaves the first one alone", async ({ skip }) => {
-        if (!added) skip("this address shape cannot be added")
+    it("auto-add off: opening a series that is not kept leaves the first one alone", async () => {
         const before = await rows()
         settings.autoAdd = false
         await captureChapter(at(B, 40))
         settings.autoAdd = true
         expect(await rows()).toEqual(before)
     })
-    it("Mark read in the panel of the second series makes a second title", async ({ skip }) => {
-        if (!added) skip("this address shape cannot be added")
+    it("Mark read in the panel of the second series makes a second title", async () => {
         const before = await rows()
         await readerHandlers["chapter:track"]!({ type: "chapter:track", url: at(B, 40) } as never, ctx)
         const after = await rows()
         expect({ count: after.length, first: after.includes(before[0]!) }).toEqual({ count: 2, first: true })
     })
-    it("a title moved to this site with Change source is found by its series, whatever its id", async ({ skip }) => {
-        if (!added) skip("this address shape cannot be added")
+    it("a title moved to this site with Change source is found by its series, whatever its id", async () => {
         const first = (await db.manga.toArray())[0]!
         await db.manga.put({
             ...first,
