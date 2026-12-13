@@ -1006,6 +1006,55 @@ describe("two devices, shuffled orders", () => {
     )
 })
 
+// WEEB-90. A site that keeps its series under one folder must not have two of them land on one title, on any device.
+describe("two series of one site opened on two devices", () => {
+    const seriesUrl = (slug: string) => `https://demo.example/novel/${slug}`
+    const seriesIdOf = (url: string) => /\/novel\/([^/]+)/.exec(url)?.[1]
+    const visit = (slug: string, n: number) => {
+        tick()
+        return trackExternalChapter({
+            url: `${seriesUrl(slug)}/chapter-${n}`,
+            sourceId: "demo",
+            number: n,
+            mangaInfo: { sourceMangaId: slug, mangaUrl: seriesUrl(slug) },
+            matchers: { seriesIdOf, normalizeSlug: slug => slug.toLowerCase() }
+        })
+    }
+
+    it.each(SEEDS)("keeps two titles with their own read position everywhere (seed %i)", async seed => {
+        const random = rng(seed)
+        const [a, b] = await startWith(
+            title("demo:manga:quiet", {
+                sourceMangaId: "quiet",
+                mangaUrl: seriesUrl("quiet"),
+                lastReadChapterNumber: 10,
+                rating: 4
+            })
+        )
+        const steps = shuffle(
+            [
+                () => on(a, () => visit("quiet", 11)),
+                () => on(a, () => visit("harbor", 40)),
+                () => on(b, () => visit("harbor", 41)),
+                () => sync(a),
+                () => sync(b)
+            ],
+            random
+        )
+        for (const step of steps) await step()
+        await converge(a, b)
+
+        const read = (rows: Partial<LibraryManga>[]) =>
+            Object.fromEntries(rows.map(row => [row.id, row.lastReadChapterNumber]).sort())
+        const expected = { "demo:manga:harbor": 41, "demo:manga:quiet": 11 }
+        expect(read(a.manga)).toEqual(expected)
+        expect(read(b.manga)).toEqual(expected)
+        expect(account.rows.get("demo:manga:quiet")).toMatchObject({ lastReadChapterNumber: 11, rating: 4 })
+        expect(account.rows.get("demo:manga:harbor")).toMatchObject({ lastReadChapterNumber: 41 })
+        for (const device of [a, b]) await settled(device)
+    })
+})
+
 describe("an AniList completion pulled on one device", () => {
     // A has read past both its latest and AniList's total. Invariant 1: the completion never lowers that read, so
     // nothing lower goes to the account, both devices keep 105 with its link, and A keeps the chapter id it had.

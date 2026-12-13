@@ -15,7 +15,7 @@ import {
     saveResolvedChapter,
     trackExternalChapter
 } from "../../core/repositories/chapters"
-import { chapterUrlWithoutPage, EXTERNAL_CHAPTER_TITLE, isSiteWideUrl } from "../../core/chapter-urls"
+import { chapterUrlWithoutPage, EXTERNAL_CHAPTER_TITLE, isSiteWideUrl, seriesMatchers } from "../../core/chapter-urls"
 import { createBackup } from "../../core/repositories/backups"
 import { saveProgress } from "../../core/repositories/progress"
 import { cacheCover, hasFreshCover } from "../../core/repositories/covers"
@@ -108,7 +108,7 @@ async function doCaptureChapter(url: string) {
                     createIfMissing: false,
                     ...(number !== undefined ? { number } : {}),
                     ...(mangaInfo ? { mangaInfo } : {}),
-                    ...(source.normalizeSourceMangaId ? { normalizeSlug: source.normalizeSourceMangaId } : {})
+                    matchers: seriesMatchers(source)
                 })
             } catch (error) {
                 console.debug("[AMR] mark-read-on-visit (auto-add off) failed", { url, error })
@@ -139,7 +139,7 @@ async function doCaptureChapter(url: string) {
                 sourceId: source.manifest.id,
                 completed: markRead,
                 ...(mangaInfo ? { mangaInfo } : {}),
-                ...(source.normalizeSourceMangaId ? { normalizeSlug: source.normalizeSourceMangaId } : {})
+                matchers: seriesMatchers(source)
             })
         } catch (trackError) {
             diag.error("capture", "Chapter not recorded: could not save it", {
@@ -198,7 +198,8 @@ async function doCaptureChapter(url: string) {
         const owner = await findSameSourceTitle({
             sourceId: source.manifest.id,
             url,
-            ...(source.normalizeSourceMangaId ? { normalizeSlug: source.normalizeSourceMangaId } : {})
+            seriesId: resolved.manga.sourceMangaId,
+            ...seriesMatchers(source)
         })
         if (owner) return await recordOnTrackedTitle(source, resolved.manga, url, markRead)
     }
@@ -304,7 +305,7 @@ async function recordOnTrackedTitle(source: SourceAdapter, resolved: SourceManga
         completed: markRead,
         createIfMissing: false,
         mangaInfo: { sourceMangaId: resolved.sourceMangaId, mangaUrl: resolved.url },
-        ...(source.normalizeSourceMangaId ? { normalizeSlug: source.normalizeSourceMangaId } : {})
+        matchers: seriesMatchers(source)
     })
     if (!tracked.tracked) {
         diag.warn("capture", "Chapter not recorded: the title that lists it could not be matched", {
@@ -599,7 +600,7 @@ export async function nameTitleFromTab(tabId: number, rawUrl: string, firstDelay
             (await findSameSourceTitle({
                 sourceId: source.manifest.id,
                 url: rawUrl,
-                ...(source.normalizeSourceMangaId ? { normalizeSlug: source.normalizeSourceMangaId } : {})
+                ...seriesMatchers(source)
             }))
         if (!manga) continue
         const sourceMangaId = manga.sourceMangaId ?? info?.sourceMangaId

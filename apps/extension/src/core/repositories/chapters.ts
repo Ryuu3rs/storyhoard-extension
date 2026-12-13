@@ -17,7 +17,8 @@ import {
     deriveMangaUrl,
     MAX_GAP,
     VOLATILE_PARAMS,
-    EXTERNAL_CHAPTER_TITLE
+    EXTERNAL_CHAPTER_TITLE,
+    type SeriesMatchers
 } from "../chapter-urls"
 import { chapterNumberInPath } from "../chapter-number"
 import { saveProgress } from "./progress"
@@ -609,13 +610,17 @@ export async function dropRenumberedRows(
 // The library title of this source a chapter address belongs to, when the address may carry a different
 // series slug than the one the title was added under (a site that moves its series to a new address keeps
 // the title's own id on the old slug). In order: the one title whose chapter list already holds this exact
-// address, a title whose own addresses carry the same slug, then one whose slug normalizes the same (the
-// adapter's normalizeSourceMangaId, for a site that rotates a hash in its slugs).
-export async function findSameSourceTitle(input: {
-    sourceId: string
-    url: string
-    normalizeSlug?: (slug: string) => string
-}): Promise<LibraryManga | undefined> {
+// address, a title on the same series, then one whose series normalizes the same (for a site that rotates a hash
+// in its slugs). Which series an address or a title is on is the source's word wherever it has one; the guess from
+// the path only speaks for a title the source knows no series of.
+export async function findSameSourceTitle(
+    input: {
+        sourceId: string
+        url: string
+        // The series the caller already resolved the address to.
+        seriesId?: string
+    } & SeriesMatchers
+): Promise<LibraryManga | undefined> {
     const url = chapterUrlWithoutPage(input.url)
     const listing = new Set(
         (
@@ -632,14 +637,26 @@ export async function findSameSourceTitle(input: {
         if (listed?.sourceId === input.sourceId) return listed
     }
     const sameSource = await db.manga.where("sourceId").equals(input.sourceId).toArray()
-    const bySlug =
-        sameSource.find(m => m.mangaUrl && sameHostSlug(m.mangaUrl, url)) ??
-        sameSource.find(m => m.sourceUrl && sameHostSlug(m.sourceUrl, url))
-    if (bySlug || !input.normalizeSlug) return bySlug
+    const seriesId = input.seriesId ?? input.seriesIdOf?.(url)
+    const sourceKnowsSeries = seriesId !== undefined || input.seriesIdOf !== undefined
+    const seriesIdsOf = (m: LibraryManga): string[] =>
+        [m.mangaUrl, m.sourceUrl]
+            .map(address => (address ? input.seriesIdOf?.(address) : undefined))
+            .concat(m.sourceMangaId)
+            .filter((id): id is string => Boolean(id))
+    const guessed = sourceKnowsSeries ? sameSource.filter(m => seriesIdsOf(m).length === 0) : sameSource
+    const match =
+        (seriesId === undefined ? undefined : sameSource.find(m => seriesIdsOf(m).includes(seriesId))) ??
+        guessed.find(m => m.mangaUrl && sameHostSlug(m.mangaUrl, url)) ??
+        guessed.find(m => m.sourceUrl && sameHostSlug(m.sourceUrl, url))
+    if (match || !input.normalizeSlug) return match
     const normalize = input.normalizeSlug
-    const inputBase = normalizedSlugOf(url, normalize)
+    const inputBase =
+        seriesId !== undefined ? normalize(seriesId) : sourceKnowsSeries ? null : normalizedSlugOf(url, normalize)
     if (!inputBase) return undefined
     const alike = sameSource.filter(m => {
+        const id = sourceKnowsSeries ? seriesIdsOf(m)[0] : undefined
+        if (id !== undefined) return normalize(id) === inputBase
         const candidateUrl = m.mangaUrl ?? m.sourceUrl
         return candidateUrl ? normalizedSlugOf(candidateUrl, normalize) === inputBase : false
     })
@@ -668,10 +685,9 @@ export async function trackExternalChapter(input: {
     // here so we use a stable, correct ID and series prefix URL instead of deriveSlug/deriveMangaUrl.
     // Important for sites like Webtoons where the path alone carries no per-title slug.
     mangaInfo?: { sourceMangaId: string; mangaUrl: string }
-    // Optional per-adapter slug normalizer (SourceAdapter.normalizeSourceMangaId). Lets the
-    // matcher recognise the same series across a rotated slug hash (Asura) so a rotated
-    // chapter URL attaches to the existing entry instead of forking a duplicate.
-    normalizeSlug?: (slug: string) => string
+    // How the source reads a series out of an address, so a chapter attaches to the title already following that
+    // series instead of forking a duplicate, and never to another series of the site.
+    matchers?: SeriesMatchers
     // When false, only mark read if the title already exists in the library; never create a
     // new entry. Used by the mark-read-on-visit path when auto-add is off, so browsing a source
     // still advances progress on titles you already track without adding everything you glance at.
@@ -749,7 +765,8 @@ export async function trackExternalChapter(input: {
                 manga = await findSameSourceTitle({
                     sourceId: input.sourceId,
                     url,
-                    ...(input.normalizeSlug ? { normalizeSlug: input.normalizeSlug } : {})
+                    ...(input.mangaInfo ? { seriesId: input.mangaInfo.sourceMangaId } : {}),
+                    ...input.matchers
                 })
 
                 if (!manga) {

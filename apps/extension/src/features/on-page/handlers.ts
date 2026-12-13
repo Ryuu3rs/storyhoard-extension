@@ -2,7 +2,7 @@ import type { ReadingProgress } from "@amr/contracts"
 import { db, isHttpUrl } from "../../core/db/database"
 import { setSeriesDetails, type SeriesDetails } from "../../core/repositories/titles"
 import { putChapters, saveReaderResolvedChapter, trackExternalChapter } from "../../core/repositories/chapters"
-import { humanizeSlug, isVisitRow } from "../../core/chapter-urls"
+import { humanizeSlug, isVisitRow, seriesMatchers } from "../../core/chapter-urls"
 import { listVersionsByWork } from "../../core/repositories/versions"
 import { listWorkOverrides } from "../../core/repositories/sources"
 import { saveProgress } from "../../core/repositories/progress"
@@ -568,9 +568,7 @@ export const readerHandlers: HandlerMap = {
             ...(createIfMissing ? {} : { createIfMissing: false }),
             ...(number !== undefined ? { number } : {}),
             ...(mangaInfo ? { mangaInfo } : {}),
-            // Lets the matcher recognise the same series across a rotated slug hash (Asura),
-            // so an external mark-read attaches to the existing entry instead of duplicating it.
-            ...(source.normalizeSourceMangaId ? { normalizeSlug: source.normalizeSourceMangaId } : {})
+            matchers: seriesMatchers(source)
         })
         if (!tracked.tracked) {
             diag.warn("capture", "Mark read not recorded: the title could not be read and the address names none", {
