@@ -507,6 +507,13 @@ function titleIsOnSenderSite(manga: LibraryManga, ctx: Parameters<typeof content
     return false
 }
 
+// A title's chapters on the site it is on. One read elsewhere, before a change of source or on the old site since,
+// only counts when its own site has none.
+function chaptersOfOwnSite(manga: LibraryManga, chapters: ChapterRecord[]): ChapterRecord[] {
+    const own = chapters.filter(({ sourceId, url }) => !isOnAnotherSite(manga, { sourceId, url }))
+    return own.length > 0 ? own : chapters
+}
+
 const QUICK_ADD_READ_CHAPTER = "quick-add:read"
 
 type LibrarySwitchRequest = Extract<RuntimeRequest, { type: "library:switch" }>
@@ -1491,8 +1498,7 @@ export const libraryHandlers: HandlerMap = {
         const stored = (await db.chapters.where("mangaId").equals(request.mangaId).sortBy("sortKey")).filter(c =>
             isHttpUrl(c.url)
         )
-        const own = stored.filter(c => c.sourceId === manga.sourceId)
-        const chapters = own.length > 0 ? own : stored
+        const chapters = chaptersOfOwnSite(manga, stored)
         const numbered = chapters.filter(c => Number.isFinite(c.sortKey))
         const read = manga.lastReadChapterNumber
         const hasRead = read !== undefined && Number.isFinite(read)
@@ -1567,7 +1573,10 @@ export const libraryHandlers: HandlerMap = {
         // scheduleChapterListRefresh for almost every title, so most Prev/Next clicks can be
         // served without a network round trip (a full listChaptersForSource fetch, which is
         // slow on throttled sources and a total failure on Cloudflare-gated ones).
-        const cached = await db.chapters.where("mangaId").equals(request.mangaId).sortBy("sortKey")
+        const cached = chaptersOfOwnSite(
+            manga,
+            await db.chapters.where("mangaId").equals(request.mangaId).sortBy("sortKey")
+        )
         if (cached.length > 0) {
             const { next, prev, maxSortKey } = pickAdjacent(cached)
             // The cache might just be stale rather than genuinely exhaustive when it has
