@@ -8,7 +8,7 @@ import {
 } from "@amr/source-sdk"
 import { db, trackTitles, type LibraryManga } from "../../core/db/database"
 import { removeManga } from "../../core/repositories/library"
-import { setCover, setSeriesDetails, type SeriesDetails } from "../../core/repositories/titles"
+import { isOnAnotherSite, setCover, setSeriesDetails, type SeriesDetails } from "../../core/repositories/titles"
 import {
     findSameSourceTitle,
     foldVisitRows,
@@ -191,17 +191,21 @@ async function doCaptureChapter(url: string) {
 
     await adoptFormerSeriesEntries(resolved.manga)
 
+    const owned = await db.manga.get(resolved.manga.manga.id)
+    if (owned && isOnAnotherSite(owned, { sourceId: source.manifest.id, url })) {
+        return await recordOnTrackedTitle(source, resolved, url, markRead)
+    }
     // The chapter resolved to a series id the library has no title under, but a title of this source
     // already owns the address (the site moved the series to a new slug since it was added). The visit
     // is that title's: record it there, keeping its id, instead of starting a second title.
-    if (!(await db.manga.get(resolved.manga.manga.id))) {
+    if (!owned) {
         const owner = await findSameSourceTitle({
             sourceId: source.manifest.id,
             url,
             seriesId: resolved.manga.sourceMangaId,
             ...seriesMatchers(source)
         })
-        if (owner) return await recordOnTrackedTitle(source, resolved.manga, url, markRead)
+        if (owner) return await recordOnTrackedTitle(source, resolved, url, markRead)
     }
 
     void recordAnalyticsEvent({ event: "capture_ok", sourceId: source.manifest.id, ts: Date.now() })
@@ -298,12 +302,18 @@ async function doCaptureChapter(url: string) {
     return { supported: true as const, added: true as const, manga: resolved.manga.manga }
 }
 
-async function recordOnTrackedTitle(source: SourceAdapter, resolved: SourceManga, url: string, markRead: boolean) {
+async function recordOnTrackedTitle(
+    source: SourceAdapter,
+    { manga: resolved, chapter }: Awaited<ReturnType<typeof resolveChapterUrl>>,
+    url: string,
+    markRead: boolean
+) {
     const tracked = await trackExternalChapter({
         url,
         sourceId: source.manifest.id,
         completed: markRead,
         createIfMissing: false,
+        ...(Number.isFinite(chapter.sortKey) ? { number: chapter.sortKey } : {}),
         mangaInfo: { sourceMangaId: resolved.sourceMangaId, mangaUrl: resolved.url },
         matchers: seriesMatchers(source)
     })
@@ -315,7 +325,7 @@ async function recordOnTrackedTitle(source: SourceAdapter, resolved: SourceManga
         return { supported: true as const, added: false as const }
     }
     void recordAnalyticsEvent({ event: "capture_ok", sourceId: source.manifest.id, ts: Date.now() })
-    diag.info("capture", "Chapter recorded on the title whose series moved", {
+    diag.info("capture", "Chapter recorded on the title that already owns this series", {
         source: source.manifest.id,
         path: new URL(url).pathname,
         title: tracked.title,
