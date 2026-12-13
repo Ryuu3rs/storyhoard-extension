@@ -91,6 +91,9 @@ describe("libraryOverview", () => {
 
         expect(overview.unreadCount).toBe(1)
         expect(overview.rows.map(row => row.id)).toEqual(["reading", "held", "dropped", "idle", "caught-up"])
+
+        settings = { autoPauseDays: 0 }
+        expect((await libraryOverview()).unreadCount, "auto-pause turned off, no title changed").toBe(2)
     })
 
     it("reads the titles afresh on every open, so a row written without an event shows", async () => {
