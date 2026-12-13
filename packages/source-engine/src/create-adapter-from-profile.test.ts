@@ -438,7 +438,7 @@ describe("hardening against hostile page content", () => {
         ["https://reader.example", "https://cdn.reader.example/c.jpg"],
         ["https://www.reader.example", "https://cdn.reader.example/c.jpg"],
         ["https://www.reader.example", "https://reader.example/c.jpg"],
-        ["https://reader.example.co.uk", "https://img.example.co.uk/c.jpg"],
+        ["https://read.example.co.uk", "https://img.read.example.co.uk/c.jpg"],
         ["https://my-reader.github.io", "https://img.my-reader.github.io/c.jpg"]
     ])("a site at %s may keep its covers at %s", async (origin, cover) => {
         expect(await coverOn(origin, cover)).toBe(cover)
@@ -449,6 +449,7 @@ describe("hardening against hostile page content", () => {
         ["https://reader.example", "https://notreader.example/c.jpg"],
         ["https://reader.example", "https://reader.example.evil.net/c.jpg"],
         ["https://example.co.uk", "https://other.co.uk/c.jpg"],
+        ["https://read.example.com", "https://img.example.com/c.jpg"],
         ["https://my-reader.github.io", "https://other.github.io/c.jpg"],
         ["https://reader.example", "http://cdn.reader.example/c.jpg"],
         ["https://reader.example", "https://cdn.reader.example:8443/c.jpg"],

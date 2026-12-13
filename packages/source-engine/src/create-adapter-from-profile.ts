@@ -33,6 +33,7 @@ import {
     type SourceSearchResult
 } from "@amr/source-sdk"
 import { interpolate } from "./interpolate"
+import { OG_IMAGE_COVER_PATTERN, ogImageFrom } from "./page-cover"
 import { decodeSlug, seriesNameFromSlug, slugPattern, stripSlugHash } from "./slug"
 import type { SiteProfile } from "./profile-schema"
 
@@ -57,9 +58,6 @@ function scrapedTitle(raw: string | undefined, maxLength?: number): string {
 // spaces on both sides, or a bare bar. "Re:Monster" and "Spider-Man" are not split.
 const TITLE_PART_MARKS = String.fromCharCode(0x2013, 0x2014, 0x00b7, 0x2022, 0x00bb)
 const TITLE_PART_SEPARATOR = new RegExp(String.raw`(\s+[-:|${TITLE_PART_MARKS}]{1,2}\s+|\s*\|\s*)`)
-
-// For a profile with no cover pattern: one drafted from a page that named no cover, while its series pages do.
-const OG_IMAGE_PATTERN = `<meta[^>]+property=["']og:image["'][^>]+content=["'](?<cover>[^"']+)`
 
 const nameKey = (value: string): string => value.toLocaleLowerCase("en").replace(/[^\p{L}\p{N}]+/gu, "")
 
@@ -210,8 +208,8 @@ export function createAdapterFromProfile(profile: SiteProfile): SourceAdapter {
     const language = profile.languages[0]!
 
     // A cover URL comes out of a regex over untrusted page HTML, and the extension later fetches it.
-    // Only an https URL on one of the profile's own origins (or image hosts), or on another public host of
-    // the same site (cdn.reader.example for www.reader.example), is kept; anything else (another site, a
+    // Only an https URL on one of the profile's own origins (or image hosts), or on a public host under the
+    // site's own (cdn.reader.example for www.reader.example), is kept; anything else (another site, a
     // loopback/private address, a non-https scheme) is dropped, so a page cannot aim the cover fetch at a
     // site the user never added.
     const isOwnOrigin = (() => {
@@ -305,7 +303,8 @@ export function createAdapterFromProfile(profile: SiteProfile): SourceAdapter {
         const html = await context.request.getText(new URL(seriesUrl), { headers })
         const rawTitle = firstCapture(profile.series.titlePattern, html, "title")
         const title = seriesTitle(rawTitle) || slugTitle(slug)
-        const rawCover = firstCapture(profile.series.coverPattern ?? OG_IMAGE_PATTERN, html, "cover")
+        const pattern = profile.series.coverPattern ?? OG_IMAGE_COVER_PATTERN
+        const rawCover = pattern === OG_IMAGE_COVER_PATTERN ? ogImageFrom(html) : firstCapture(pattern, html, "cover")
         return { title, coverUrl: safeCoverUrl(rawCover) }
     }
 

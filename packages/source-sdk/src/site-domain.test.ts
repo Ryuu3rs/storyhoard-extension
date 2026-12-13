@@ -1,58 +1,94 @@
 import { describe, expect, it } from "vitest"
-import { isOnSameSite, isPublicSuffixHost, registrableDomain } from "./site-domain"
+import { isPublicHttpsUrl } from "./public-host"
+import { isOnSameSite } from "./site-domain"
 
-describe("registrableDomain", () => {
-    it.each([
-        ["example.com", "example.com"],
-        ["www.example.com", "example.com"],
-        ["a.b.example.com", "example.com"],
-        ["EXAMPLE.com.", "example.com"],
-        ["cdn.example.co.uk", "example.co.uk"],
-        ["cdn.example.web.id", "example.web.id"],
-        ["img.my-site.github.io", "my-site.github.io"],
-        ["img.my-blog.blogspot.co.uk", "my-blog.blogspot.co.uk"],
-        ["my-blog.blogspot.de", "my-blog.blogspot.de"]
-    ])("%s belongs to %s", (host, domain) => {
-        expect(registrableDomain(host)).toBe(domain)
-    })
-
-    it.each(["co.uk", "com.au", "in.th", "github.io", "blogspot.com", "blogspot.com.br"])(
-        "%s is a suffix, not a site",
-        host => {
-            expect(isPublicSuffixHost(host)).toBe(true)
-        }
-    )
-})
+const mayServe = (raw: string, site: string) => {
+    const url = new URL(raw)
+    return isPublicHttpsUrl(url) && isOnSameSite(url.hostname, site)
+}
 
 describe("isOnSameSite", () => {
     it.each([
-        ["cdn.example.com", "example.com"],
-        ["cdn.example.com", "www.example.com"],
-        ["example.com", "www.example.com"],
-        ["a.b.example.com", "read.example.com"],
-        ["cdn.example.co.uk", "example.co.uk"],
-        ["img.my-site.github.io", "my-site.github.io"],
-        ["img.my-site.github.io", "www.my-site.github.io"],
-        ["img.bucket.region.amazonaws.com", "bucket.region.amazonaws.com"]
-    ])("%s is on the site of %s", (host, site) => {
+        ["reader.example", "reader.example"],
+        ["cdn.reader.example", "reader.example"],
+        ["cdn.reader.example", "www.reader.example"],
+        ["reader.example", "www.reader.example"],
+        ["www.reader.example", "reader.example"],
+        ["a.b.reader.example", "reader.example"],
+        ["img.read.example.com", "read.example.com"],
+        ["img.my-site.github.io", "my-site.github.io"]
+    ])("%s is on the site %s", (host, site) => {
         expect(isOnSameSite(host, site)).toBe(true)
     })
 
     it.each([
-        ["other.com", "example.com"],
-        ["example.com.evil.net", "example.com"],
-        ["notexample.com", "example.com"],
-        ["example.net", "example.com"],
-        ["other.co.uk", "example.co.uk"],
-        ["co.uk", "example.co.uk"],
-        ["other.web.id", "example.web.id"],
-        ["other.github.io", "my-site.github.io"],
-        ["github.io", "my-site.github.io"],
-        ["other.blogspot.co.uk", "my-blog.blogspot.co.uk"],
-        ["other.region.amazonaws.com", "bucket.region.amazonaws.com"],
-        ["cdn.co.uk", "co.uk"],
-        ["a.localhost", "localhost"]
-    ])("%s is not on the site of %s", (host, site) => {
+        ["other.example", "reader.example"],
+        ["notreader.example", "reader.example"],
+        ["reader.example.evil.net", "reader.example"],
+        ["example.com", "read.example.com"],
+        ["cdn.example.com", "read.example.com"],
+        ["cdn.example.com", "www.read.example.com"],
+        ["other.com", "www.com"],
+        ["other.localhost", "localhost"]
+    ])("%s is not on the site %s", (host, site) => {
         expect(isOnSameSite(host, site)).toBe(false)
+    })
+
+    it.each([
+        "co.uk",
+        "com.br",
+        "web.id",
+        "co.com",
+        "io.vn",
+        "tokyo.jp",
+        "github.io",
+        "framer.app",
+        "wixstudio.io",
+        "fastly.net",
+        "is-a.dev",
+        "blogspot.co.id"
+    ])("two sites under %s stay apart", suffix => {
+        expect(mayServe(`https://other.${suffix}/a.jpg`, `reader.${suffix}`)).toBe(false)
+        expect(mayServe(`https://${suffix}/a.jpg`, `reader.${suffix}`)).toBe(false)
+    })
+})
+
+describe("an address that only looks like the site's", () => {
+    it.each([
+        "https://cdn.reader.example./a.jpg",
+        "https://user:pw@cdn.reader.example/a.jpg",
+        "https://reader.example@evil.net/a.jpg",
+        "https://evil.net\\@reader.example/a.jpg",
+        "https://evil.net\\.reader.example/a.jpg",
+        "https://evil.net#.reader.example/a.jpg",
+        "https://evil.net?.reader.example/a.jpg",
+        "https://cdn.reader.example:8443/a.jpg",
+        "https://2130706433/a.jpg",
+        "https://0x7f.1/a.jpg",
+        "https://[::1]/a.jpg",
+        "https://[::ffff:127.0.0.1]/a.jpg",
+        "https://127.0.0.1./a.jpg",
+        "https://\u{ff11}27.0.0.1/a.jpg",
+        "https://router/a.jpg",
+        "https://router.local/a.jpg",
+        "http://cdn.reader.example/a.jpg",
+        "data:image/png;base64,AAAA",
+        "blob:https://reader.example/1",
+        "https://reader.ex\u{430}mple/a.jpg"
+    ])("%s is refused", raw => {
+        expect(mayServe(raw, "reader.example")).toBe(false)
+    })
+
+    it.each([
+        "https://CDN.Reader.Example/a.jpg",
+        "https://cdn\u{3002}reader\u{3002}example/a.jpg",
+        "https://cdn.reader.example:443/a.jpg"
+    ])("%s is the site", raw => {
+        expect(mayServe(raw, "reader.example")).toBe(true)
+    })
+
+    it("compares an international name by its encoded form", () => {
+        expect(mayServe("https://cdn.b\u{fc}cher.example/a.jpg", "xn--bcher-kva.example")).toBe(true)
+        expect(mayServe("https://cdn.bucher.example/a.jpg", "xn--bcher-kva.example")).toBe(false)
     })
 })
