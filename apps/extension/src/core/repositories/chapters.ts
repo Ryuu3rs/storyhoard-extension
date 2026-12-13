@@ -617,7 +617,8 @@ function seriesOf(title: LibraryManga, { seriesIdOf }: SeriesMatchers): string |
     const id = title.sourceMangaId
     const isFolder =
         id !== undefined &&
-        (isBefore(id, undefined, title.mangaUrl) || (linked !== undefined && isBefore(id, linked, title.sourceUrl)))
+        (isBefore(id, undefined, title.mangaUrl ?? title.sourceUrl) ||
+            (linked !== undefined && isBefore(id, linked, title.sourceUrl)))
     return (isFolder ? undefined : id) || linked
 }
 
@@ -630,14 +631,27 @@ function isBefore(segment: string, next: string | undefined, address: string | u
 }
 
 // Whether a title of no known series may be on this one. An id that was taken for a folder can be the series itself, on
-// an address the source does not read, so the address has to name the series the visit is on.
-function mayBeOn(title: LibraryManga, seriesId: string | undefined): boolean {
+// an address the source does not read, so the address has to name the series the visit is on, however it is written.
+function mayBeOn(title: LibraryManga, seriesId: string | undefined, { normalizeSlug }: SeriesMatchers): boolean {
     if (seriesId === undefined || title.sourceMangaId === undefined) return true
+    const plain = (slug: string) => {
+        const decoded = decodeSegment(slug)
+        return (normalizeSlug?.(decoded) ?? decoded).toLocaleLowerCase("en")
+    }
+    const visited = plain(seriesId)
     return [title.mangaUrl, title.sourceUrl].some(address => {
         if (!address || !URL.canParse(address)) return false
         const url = new URL(address)
-        return url.pathname.split("/").includes(seriesId) || deriveSlug(url) === seriesId
+        return [...url.pathname.split("/"), deriveSlug(url) ?? ""].some(slug => plain(slug) === visited)
     })
+}
+
+function decodeSegment(segment: string): string {
+    try {
+        return decodeURIComponent(segment)
+    } catch {
+        return segment
+    }
 }
 
 // The series the path alone suggests. On a source that reads series from its addresses, a path segment that is only a
@@ -682,7 +696,7 @@ export async function findSameSourceTitle(
     const on = (address: string | undefined) => (address ? input.seriesIdOf?.(address) : undefined)
     const knowsSeries = known !== undefined || input.seriesIdOf !== undefined
     const guessed = knowsSeries
-        ? sameSource.filter(m => seriesOf(m, input) === undefined && mayBeOn(m, known))
+        ? sameSource.filter(m => seriesOf(m, input) === undefined && mayBeOn(m, known, input))
         : sameSource
     const match =
         (seriesId === undefined

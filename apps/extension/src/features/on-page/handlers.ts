@@ -45,7 +45,7 @@ import {
     withDerivedCanonical,
     type VersionCtx
 } from "../titles"
-import { looksLikeReaderPage, stripSlugHash } from "@amr/source-engine"
+import { looksLikeReaderPage } from "@amr/source-engine"
 import { chaptersFromObservedList, observedTargetOf, recordObservedChapters } from "./observed-chapter-list"
 import { getSettings } from "../../settings"
 import { sanitizePageText } from "../../core/page-text"
@@ -660,9 +660,6 @@ export const readerHandlers: HandlerMap = {
                     url: request.url,
                     sourceId: page.sourceId,
                     isSource: isReadSource,
-                    matchers: {
-                        normalizeSlug: slug => stripSlugHash(decodeSlug(slug)).toLocaleLowerCase("en")
-                    },
                     completed: request.markRead === true ? true : settings.markReadOnVisit,
                     createIfMissing: mayAdd,
                     ...(mayAdd ? { autoAdded: true } : {}),

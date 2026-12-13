@@ -825,12 +825,72 @@ describe("a series address the source cannot read", () => {
     )
 })
 
-describe("a detected site that changes the hash in its slugs", () => {
-    it.each(["novel", "manga"])("/%s/<series>", async folder => {
-        const at = (s: string, ch: number) => `https://some-reader.com/${folder}/${s}/chapter-${ch}`
-        await seen(at("quiet-garden-1a2b3c4d", 10))
-        await seen(at("quiet-garden-9f8e7d6c", 11))
-        expect(await db.manga.count()).toBe(1)
+describe("detected series that look alike stay apart", () => {
+    it.each([
+        ["only the hash differs", "quiet-garden-1a2b3c4d", "quiet-garden-9f8e7d6c"],
+        ["ids that differ only in letter case", "xK9aBc", "Xk9AbC"],
+        ["real words", "quiet-garden", "iron-harbor"],
+        ["a hash beside none", "quiet-garden", "quiet-garden-9f8e7d6c"]
+    ])("%s", async (_name, a, b) => {
+        const at = (slug: string, ch: number) => `https://some-reader.com/manga/${slug}/chapter-${ch}`
+        await seen(at(a, 10))
+        await seen(at(b, 40))
+        expect(await view()).toEqual({
+            [`detected:some-reader.com:manga:${a}`]: 10,
+            [`detected:some-reader.com:manga:${b}`]: 40
+        })
+    })
+})
+
+describe("an unreadable series address written another way", () => {
+    it.each([
+        ["same", "quiet-garden", "quiet-garden"],
+        ["upper case", "Quiet-Garden", "quiet-garden"],
+        ["lower case escapes", "%e3%81%82", "%E3%81%82"],
+        ["raw", "あ", "%E3%81%82"],
+        ["hash", "quiet-garden-1a2b3c4d", "quiet-garden-9f8e7d6c"]
+    ])("%s", async (_name, stored, visited) => {
+        addSite(novel)
+        await db.manga.put(
+            row({
+                id: "reader.example:manga:x",
+                lastReadChapterNumber: 10,
+                sourceMangaId: "novel",
+                mangaUrl: `${n(stored)}/all`,
+                sourceUrl: `${n(stored)}/all`
+            })
+        )
+        await captureChapter(n(visited, 11))
+        expect(await view()).toEqual({ ["reader.example:manga:x"]: 11 })
+    })
+})
+
+describe("a title with no series address", () => {
+    it("id from the folder, chapter link in a form the source does not read", async () => {
+        addSite(novel)
+        await db.manga.put(
+            row({
+                id: "reader.example:manga:x",
+                lastReadChapterNumber: 10,
+                sourceMangaId: "novel",
+                sourceUrl: `${n("quiet-garden")}/chapter-10-end`
+            })
+        )
+        await captureChapter(n("quiet-garden", 11))
+        expect(await view()).toEqual({ ["reader.example:manga:x"]: 11 })
+    })
+    it("another series stays off it", async () => {
+        addSite(novel)
+        await db.manga.put(
+            row({
+                id: "reader.example:manga:x",
+                lastReadChapterNumber: 10,
+                sourceMangaId: "novel",
+                sourceUrl: `${n("quiet-garden")}/chapter-10-end`
+            })
+        )
+        await captureChapter(n("iron-harbor", 40))
+        expect((await view())["reader.example:manga:x"]).toBe(10)
     })
 })
 
