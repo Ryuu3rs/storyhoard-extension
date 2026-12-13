@@ -1943,7 +1943,7 @@ describe("restores and failures after the pull", () => {
         await db.manga.put(restored)
         await db.syncShadow.put({ ...toSyncItem(restored), notes: "newer", clientUpdatedAt: 500 })
         await linkedShadow({ pullCursor: "c9" })
-        await resetSyncBaseline(async () => ({ added: [] }))
+        await resetSyncBaseline(async () => ({ undone: [], placed: [] }))
         const pullUrls: string[] = []
         fetchMock.mockImplementation(async (input, init) => {
             const url = String(input)

@@ -140,7 +140,7 @@ describe("local writes racing a sync", () => {
             // The sync's last profile write has read the profile and is about to save it. A restore lands now,
             // and is given the time to finish first if nothing holds it back.
             if (!(value as AccountProfile).lastPushAt || restore) return
-            restore = resetSyncBaseline(async () => ({ added: [] }))
+            restore = resetSyncBaseline(async () => ({ undone: [], placed: [] }))
             await Promise.race([restore, new Promise(resolve => setTimeout(resolve, 50))])
         }
 

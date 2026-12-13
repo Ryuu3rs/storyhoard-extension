@@ -27,6 +27,8 @@ import {
 import { type SourcePref, sanitizeSourceName } from "../source-labels"
 import { isPublicCoverUrl } from "../cover-url"
 import { normalizeTitle } from "@amr/normalize"
+import { isDistinctiveName } from "../name-key"
+import { isDifferentWork, titleKey } from "../work-identity"
 import {
     libraryMangaSchema,
     envelopeStructureSchema,
@@ -599,44 +601,97 @@ type ImportResult = {
     manga: number
     chapters: number
     skipped: ImportSkip[]
-    // The titles that were not in the library before.
-    added: string[]
+    // Removals waiting to go to the account that this undid, so they must not be sent.
+    undone: string[]
+    // The titles put back here for good, which no longer count as moved to another id.
+    placed: string[]
 }
 
-// The library an import or restore writes over, read before a restore empties it.
+// The library a restore empties, read before it does, and when its restore point was made.
 type LibraryBefore = {
     titles: readonly LibraryManga[]
-    // Titles the account shows, which come back by the next sync even when the rewrite takes them out.
-    onAccount: ReadonlySet<string>
+    since: number
 }
 
-// The id each title moved to on this device (getMovedTitles).
-type MovedTitles = Readonly<Record<string, string>>
+// What account sync holds about titles that left the library here.
+export type AccountSide = {
+    // When each title was removed whose removal is still to be sent.
+    parked: Readonly<Record<string, number>>
+    // The id each of those moved to, for the ones that were moved or merged.
+    parkedMoves: Readonly<Record<string, string>>
+    // The id each title moved to on this device, kept after its removal was sent.
+    moved: Readonly<Record<string, string>>
+}
 
-function movesOf(mangaId: string, moved: MovedTitles): Set<string> {
+const NO_ACCOUNT: AccountSide = { parked: {}, parkedMoves: {}, moved: {} }
+
+function movesOf(mangaId: string, moved: Readonly<Record<string, string>>): Set<string> {
     const seen = new Set<string>()
     for (let next = moved[mangaId]; next !== undefined && !seen.has(next); next = moved[next]) seen.add(next)
     return seen
 }
 
-// Whether the title is followed under another id by now: moved to another site since, here or on another device, or
-// added there. Bringing the old id back for good would leave the series in the library twice.
-function isFollowedElsewhere(
-    title: LibraryManga,
-    { titles, onAccount }: LibraryBefore,
-    kept: ReadonlySet<string>,
-    moved: MovedTitles
-): boolean {
-    const movedTo = movesOf(title.id, moved)
-    return titles.some(
-        other =>
-            other.id !== title.id &&
-            !kept.has(other.id) &&
-            onAccount.has(other.id) &&
-            (movedTo.has(other.id) ||
-                (title.anilistId !== undefined && title.anilistId === other.anilistId) ||
-                (title.normalizedTitle !== "" && title.normalizedTitle === other.normalizedTitle))
+// The removals still to be sent that a rewrite undoes: of a title it puts back, of one added again here that it takes
+// out, and of one moved or merged into a title it takes out or puts back to before the move. Sending the last kind
+// alone would leave neither title on the account.
+function undoneRemovals(
+    { parked, parkedMoves }: AccountSide,
+    held: ReadonlyMap<string, LibraryManga>,
+    after: ReadonlySet<string>,
+    since: number | undefined
+): Set<string> {
+    const undone = Object.entries(parked).filter(([mangaId, at]) => {
+        if (held.has(mangaId) || after.has(mangaId)) return held.has(mangaId) !== after.has(mangaId)
+        return [...movesOf(mangaId, parkedMoves)].some(
+            to => held.has(to) && (!after.has(to) || (since !== undefined && at > since))
+        )
+    })
+    return new Set(undone.map(([mangaId]) => mangaId))
+}
+
+type Named = Pick<LibraryManga, "title" | "normalizedTitle" | "anilistId" | "workId">
+
+const nameKeysOf = (title: Named): string[] =>
+    [titleKey(title.title), titleKey(title.normalizedTitle)].filter(key => key !== "")
+
+// Answers whether a title is followed under another id by now: moved to another site since, here or on another device,
+// or added there. Bringing the old id back for good would leave the series in the library twice. Only titles the
+// account shows count, since those come back by the next sync even when the rewrite takes them out, and only those
+// outside the file. When the names alone cannot tell, the title is kept.
+async function followedElsewhere(
+    { parked, moved }: AccountSide,
+    held: ReadonlyMap<string, LibraryManga>,
+    inFile: ReadonlySet<string>,
+    undone: ReadonlySet<string>
+): Promise<(title: LibraryManga) => boolean> {
+    const onAccount = new Map<string, Named | undefined>()
+    for (const shadow of await db.syncShadow.toArray()) {
+        if (typeof shadow.title !== "string" || (parked[shadow.clientId] !== undefined && !undone.has(shadow.clientId)))
+            continue
+        onAccount.set(shadow.clientId, {
+            title: shadow.title,
+            normalizedTitle: shadow.normalizedTitle ?? "",
+            ...(typeof shadow.anilistId === "number" ? { anilistId: shadow.anilistId } : {})
+        })
+    }
+    for (const mangaId of undone) if (!onAccount.has(mangaId)) onAccount.set(mangaId, undefined)
+    const byKey = new Map<string, Named[]>()
+    for (const [mangaId, shown] of onAccount) {
+        const title = held.get(mangaId) ?? shown
+        if (!title || inFile.has(mangaId)) continue
+        for (const key of new Set(nameKeysOf(title))) byKey.set(key, [...(byKey.get(key) ?? []), title])
+    }
+    const others = [...onAccount.keys()].filter(mangaId => !inFile.has(mangaId))
+    const works = new Set(others.flatMap(mangaId => held.get(mangaId)?.workId ?? []))
+    const anilistIds = new Set(
+        others.flatMap(mangaId => held.get(mangaId)?.anilistId ?? onAccount.get(mangaId)?.anilistId ?? [])
     )
+    return title =>
+        (title.workId !== undefined && works.has(title.workId)) ||
+        (title.anilistId !== undefined && anilistIds.has(title.anilistId)) ||
+        [...movesOf(title.id, moved)].some(to => onAccount.has(to) && !inFile.has(to)) ||
+        (isDistinctiveName(title.title) &&
+            nameKeysOf(title).some(key => byKey.get(key)?.some(other => !isDifferentWork(title, other))))
 }
 
 // `before` is the library a restore emptied before this. A title that was not in the library is marked as placed
@@ -644,20 +699,23 @@ function isFollowedElsewhere(
 export async function importDatabase(
     value: unknown,
     resolutions: Record<string, ImportResolution> = {},
-    { before, moved = {} }: { before?: LibraryBefore; moved?: MovedTitles } = {}
+    { before, account = NO_ACCOUNT }: { before?: LibraryBefore; account?: AccountSide } = {}
 ): Promise<ImportResult> {
     const data = parseImportData(value)
-    const added: string[] = []
+    const placed: string[] = []
 
     const skippedIds = new Set<string>()
     const mangaToWrite: LibraryManga[] = []
 
+    const ids = data.manga.map(m => m.id)
+    const inFile = new Set(ids)
+    const held = new Map((before?.titles ?? (await db.manga.toArray())).map(title => [title.id, title]))
+    const after = before ? inFile : new Set([...held.keys(), ...ids])
+    const undone = undoneRemovals(account, held, after, before?.since)
+
     if (data.manga.length > 0) {
-        const ids = data.manga.map(m => m.id)
         const existing = await db.manga.bulkGet(ids)
-        const library = before ?? (await libraryBefore())
-        const held = new Map(library.titles.map(title => [title.id, title]))
-        const inFile = new Set(ids)
+        const isFollowedElsewhere = await followedElsewhere(account, held, inFile, undone)
         const now = Date.now()
         // An older add time from the file must not hide when the title was last put here.
         const keepPlacement = (row: LibraryManga, was: LibraryManga): LibraryManga => {
@@ -680,12 +738,12 @@ export async function importDatabase(
                 mangaToWrite.push(keepPlacement(mergeManga(ex, im), ex))
             } else {
                 const was = held.get(im.id)
-                if (was) {
-                    mangaToWrite.push(keepPlacement(im, was))
-                    continue
+                if (was) mangaToWrite.push(keepPlacement(im, was))
+                else if (isFollowedElsewhere(im)) mangaToWrite.push(im)
+                else {
+                    placed.push(im.id)
+                    mangaToWrite.push({ ...im, placedAt: now })
                 }
-                added.push(im.id)
-                mangaToWrite.push(isFollowedElsewhere(im, library, inFile, moved) ? im : { ...im, placedAt: now })
             }
         }
     }
@@ -823,7 +881,13 @@ export async function importDatabase(
                 }
             )
     )
-    return { manga: mangaToWrite.length, chapters: chaptersToWrite.length, skipped: data.skipped, added }
+    return {
+        manga: mangaToWrite.length,
+        chapters: chaptersToWrite.length,
+        skipped: data.skipped,
+        undone: [...undone],
+        placed
+    }
 }
 
 // Retention is partitioned by kind so the two backup populations never evict each
@@ -1038,14 +1102,7 @@ export async function restoreTitleFromBackup(backupId: number, mangaId: string):
     )
 }
 
-async function libraryBefore(): Promise<LibraryBefore> {
-    return {
-        titles: await db.manga.toArray(),
-        onAccount: new Set(await db.syncShadow.toCollection().primaryKeys())
-    }
-}
-
-export async function restoreBackup(id: number, moved: MovedTitles = {}): Promise<ImportResult> {
+export async function restoreBackup(id: number, account: AccountSide = NO_ACCOUNT): Promise<ImportResult> {
     const backup = await db.backups.get(id)
     if (!backup) throw new Error(`No backup found with id ${id}`)
     // Read the envelope out into a local variable before taking the pre-restore
@@ -1090,9 +1147,9 @@ export async function restoreBackup(id: number, moved: MovedTitles = {}): Promis
         ],
         () =>
             trackAllTitles(async () => {
-                const before = await libraryBefore()
+                const before = { titles: await db.manga.toArray(), since: backup.createdAt }
                 await clearImportableTables()
-                const result = await importDatabase(envelope, {}, { before, moved })
+                const result = await importDatabase(envelope, {}, { before, account })
                 // Covers/downloads are deliberately outside the backup envelope (see
                 // clearImportableTables), so a title present locally but absent from the backup
                 // keeps its cover/download rows after the wholesale replace - orphans whose

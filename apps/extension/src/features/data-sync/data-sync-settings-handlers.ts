@@ -1,6 +1,7 @@
 import { db } from "../../core/db/database"
 import { seedDatabase } from "../../core/repositories/library"
 import {
+    type AccountSide,
     createBackup,
     exportDatabase,
     importDatabase,
@@ -16,7 +17,7 @@ import { resyncStoredArchProfiles, runSourceMigrationSeed } from "../sources"
 import { removeReturnedSamples } from "../library"
 import type { HandlerMap } from "../../background/handler-types"
 import { beginUserSourcesInit, userSourcesReady } from "../../background/user-sources-ready"
-import { getMovedTitles, resetSyncBaseline } from "../account-sync"
+import { resetSyncBaseline } from "../account-sync"
 import { LAB_BUILD } from "../../build-flavor"
 import { sampleEntries } from "../../lab/sample-library"
 
@@ -28,10 +29,10 @@ const autoBackupSigKey = "autoBackupSig"
 // library uses are seeded (a restore may have wiped the profile rows) and the live registry is brought in
 // line with the stored rows, dropping sources the restore removed. A sync that was running starts over at once, so
 // anything that needs the library's sites waits for them as it does when the worker starts.
-async function rewriteLibrary(rewrite: (moved: Record<string, string>) => ReturnType<typeof importDatabase>) {
+async function rewriteLibrary(rewrite: (account: AccountSide) => ReturnType<typeof importDatabase>) {
     let sources: Promise<void> | undefined
-    const { manga, chapters, skipped } = await resetSyncBaseline(async () => {
-        const result = await rewrite(await getMovedTitles())
+    const { manga, chapters, skipped } = await resetSyncBaseline(async account => {
+        const result = await rewrite(account)
         sources = reapplyStoredSources()
         return result
     })
@@ -60,7 +61,7 @@ export const dataSyncSettingsHandlers: HandlerMap = {
         // Pre-import safety net: snapshot the current library before applying any
         // mutation, so a bad import/merge can always be undone via data:backup:restore.
         await createBackup("pre-import")
-        return rewriteLibrary(moved => importDatabase(request.envelope, request.resolutions, { moved }))
+        return rewriteLibrary(account => importDatabase(request.envelope, request.resolutions, { account }))
     },
     ...(LAB_BUILD ? { "data:seed": () => seedDatabase(sampleEntries(Date.now())) } : {}),
     // Response: BackupSummary[] = { id, createdAt, reason }[] - small and safe to
@@ -70,7 +71,7 @@ export const dataSyncSettingsHandlers: HandlerMap = {
         return await listBackups()
     },
     "data:backup:restore": async request => {
-        return rewriteLibrary(moved => restoreBackup(request.id, moved))
+        return rewriteLibrary(account => restoreBackup(request.id, account))
     },
     "sync:status": async () => {
         return await getSyncStatus()
@@ -94,7 +95,7 @@ export const dataSyncSettingsHandlers: HandlerMap = {
         // Same pre-mutation safety net as data:import - a pull overwrites/merges local
         // data too, so it deserves the same undo-via-backup guarantee.
         await createBackup("pre-sync-pull")
-        return rewriteLibrary(moved => importDatabase(envelope, {}, { moved }))
+        return rewriteLibrary(account => importDatabase(envelope, {}, { account }))
     },
     "settings:get": async () => {
         return await getSettings()

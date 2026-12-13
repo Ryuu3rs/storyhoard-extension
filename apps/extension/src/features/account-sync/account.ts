@@ -188,12 +188,15 @@ export async function recordTombstones(
         const stored = await browser.storage.local.get(LAST_ACCOUNT_KEY)
         if (!stored[LAST_ACCOUNT_KEY]) return nothing
     }
-    const before = new Map<string, { at: number | undefined; move: string | undefined }>()
+    const before = new Map<string, { at: number | undefined; move: string | undefined; moved: string | undefined }>()
     await withTombstoneLock(async () => {
         const list = await getTombstones()
         const moves = await getTombstoneMoves()
+        const moved = await getMovedTitles()
         for (const mangaId of mangaIds) {
-            if (!before.has(mangaId)) before.set(mangaId, { at: list[mangaId], move: moves[mangaId] })
+            if (!before.has(mangaId)) {
+                before.set(mangaId, { at: list[mangaId], move: moves[mangaId], moved: moved[mangaId] })
+            }
             list[mangaId] = at
             if (replacedBy) moves[mangaId] = replacedBy
             else delete moves[mangaId]
@@ -201,14 +204,17 @@ export async function recordTombstones(
         await browser.storage.local.set({
             [TOMBSTONES_KEY]: list,
             [TOMBSTONE_MOVES_KEY]: moves,
-            ...(replacedBy ? { [MOVED_TITLES_KEY]: await movedTitlesWith(mangaIds, replacedBy) } : {})
+            [MOVED_TITLES_KEY]: movedTitlesWith(
+                moved,
+                mangaIds.map(mangaId => [mangaId, replacedBy])
+            )
         })
     })
     return ids =>
         withTombstoneLock(async () => {
             const list = await getTombstones()
             const moves = await getTombstoneMoves()
-            let changed = false
+            const movedBefore: [string, string | undefined][] = []
             for (const mangaId of ids) {
                 const previous = before.get(mangaId)
                 if (!previous || list[mangaId] !== at) continue
@@ -216,9 +222,14 @@ export async function recordTombstones(
                 else list[mangaId] = previous.at
                 if (previous.move === undefined) delete moves[mangaId]
                 else moves[mangaId] = previous.move
-                changed = true
+                movedBefore.push([mangaId, previous.moved])
             }
-            if (changed) await browser.storage.local.set({ [TOMBSTONES_KEY]: list, [TOMBSTONE_MOVES_KEY]: moves })
+            if (movedBefore.length === 0) return
+            await browser.storage.local.set({
+                [TOMBSTONES_KEY]: list,
+                [TOMBSTONE_MOVES_KEY]: moves,
+                [MOVED_TITLES_KEY]: movedTitlesWith(await getMovedTitles(), movedBefore)
+            })
         })
 }
 
@@ -267,13 +278,31 @@ export async function getMovedTitles(): Promise<Record<string, string>> {
     return raw && typeof raw === "object" ? (raw as Record<string, string>) : {}
 }
 
-async function movedTitlesWith(mangaIds: readonly string[], replacedBy: string): Promise<Record<string, string>> {
-    const moved = new Map(Object.entries(await getMovedTitles()))
-    for (const mangaId of mangaIds) {
+// A title removed without a move counts as moved no longer.
+function movedTitlesWith(
+    titles: Record<string, string>,
+    moves: readonly (readonly [mangaId: string, to: string | undefined])[]
+): Record<string, string> {
+    const moved = new Map(Object.entries(titles))
+    for (const [mangaId, to] of moves) {
         moved.delete(mangaId)
-        moved.set(mangaId, replacedBy)
+        if (to !== undefined) moved.set(mangaId, to)
     }
     return Object.fromEntries([...moved].slice(-MOVED_TITLES_MAX))
+}
+
+export async function forgetMovedTitles(mangaIds: readonly string[]): Promise<void> {
+    if (mangaIds.length === 0) return
+    await withTombstoneLock(async () => {
+        const moved = await getMovedTitles()
+        if (!mangaIds.some(mangaId => moved[mangaId] !== undefined)) return
+        await browser.storage.local.set({
+            [MOVED_TITLES_KEY]: movedTitlesWith(
+                moved,
+                mangaIds.map(mangaId => [mangaId, undefined])
+            )
+        })
+    })
 }
 
 // Builds before the merge rules kept a list of rows the server refused. A refused row now stays different

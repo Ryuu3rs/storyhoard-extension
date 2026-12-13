@@ -1872,7 +1872,7 @@ describe("a title added on a device that has not pulled it yet", () => {
         await link(a)
     }
     const FORGETS: Record<string, (a: Device) => Promise<unknown>> = {
-        "a restore": a => on(a, () => resetSyncBaseline(async () => ({ added: [] }))),
+        "a restore": a => on(a, () => resetSyncBaseline(async () => ({ undone: [], placed: [] }))),
         "a new link to the same account": relink
     }
     it.each(Object.keys(FORGETS))("a clear made before %s still clears everywhere, and B's rating stays", async how => {
@@ -1975,7 +1975,7 @@ describe("a title added on a device that has not pulled it yet", () => {
             await on(b, () => setMangaNote("t", "from B"))
             await sync(b)
             tick()
-            if (how === "a restore") await on(a, () => resetSyncBaseline(async () => ({ added: [] })))
+            if (how === "a restore") await on(a, () => resetSyncBaseline(async () => ({ undone: [], placed: [] })))
             else await link(a)
             await converge(a, b)
             expect(everywhere("rating", "t", a, b)).toEqual([4, 4, 4])
@@ -2016,7 +2016,7 @@ describe("a title added on a device that has not pulled it yet", () => {
         const [a, b] = await startWith(title("t", { rating: 4 }))
         await on(b, () => rateHere("t", 0))
         await sync(b)
-        await on(a, () => resetSyncBaseline(async () => ({ added: [] })))
+        await on(a, () => resetSyncBaseline(async () => ({ undone: [], placed: [] })))
         await on(a, () => readHere("t", 3))
         await converge(a, b)
         expect(everywhere("rating", "t", a, b)).toEqual([undefined, undefined, undefined])
@@ -2549,7 +2549,7 @@ describe("a title added on a device that has not pulled it yet", () => {
         await sync(b)
         await on(a, async () => {
             await importDatabase(structuredClone(file))
-            await resetSyncBaseline(async () => ({ added: [] }))
+            await resetSyncBaseline(async () => ({ undone: [], placed: [] }))
         })
         await converge(a, b)
         expect(everywhere("rating", "t", a, b)).toEqual([undefined, undefined, undefined])
@@ -3039,6 +3039,259 @@ describe("a restore or import over removals the account already took", () => {
         await converge(a, b)
         expect(everywhere(a, b)).toEqual(held("x", "y"))
     })
+
+    async function pointOf(device: Device): Promise<Act> {
+        let restore: Act = async () => undefined
+        await on(device, async () => {
+            tick()
+            await createBackup("auto")
+            restore = await newestPoint()
+        })
+        return restore
+    }
+    const N = "other:manga:n"
+    const moveHere = async (id: string) => {
+        tick()
+        await relinkHere(id)
+    }
+    const mergeHere = async (primaryId: string, ...loserIds: string[]) => {
+        tick()
+        await libraryHandlers["library:merge"]!({ type: "library:merge", primaryId, loserIds } as never, ctx)
+    }
+
+    it("keeps a restored title whose name another AniList work in the library shares", async () => {
+        const same = { title: "Monster", normalizedTitle: "monster" }
+        const [a, b] = await startWith(title("x", { ...same, anilistId: 1, notes: "mine" }), title("y"))
+        const restore = await pointOf(a)
+        await on(a, () => removeHere("x"))
+        await converge(a, b)
+        await on(a, () => addHere("z", { ...same, anilistId: 2 }))
+        await converge(a, b)
+        await on(a, restore)
+        await converge(a, b)
+        expect(everywhere(a, b)).toEqual(held("x", "y", "z"))
+    })
+
+    it("keeps an imported title whose name another AniList work in the library shares", async () => {
+        const same = { title: "Monster", normalizedTitle: "monster" }
+        const [a, b] = await startWith(title("x", { ...same, anilistId: 1 }), title("y"))
+        const file = await on(a, () => exportDatabase())
+        await on(a, () => removeHere("x"))
+        await on(a, () => addHere("z", { ...same, anilistId: 2 }))
+        await converge(a, b)
+        await on(a, () => importFile(file))
+        expect(ids(a)).toEqual(["x", "y", "z"])
+        await converge(a, b)
+        expect(everywhere(a, b)).toEqual(held("x", "y", "z"))
+    })
+
+    it("does not bring back a title moved and then removed here when an unrelated file is imported", async () => {
+        const [a, b] = await startWith(title("x"), title("y"))
+        await on(a, () => moveHere("x"))
+        await on(a, () => removeHere(N))
+        await on(a, async () => importFile(await fileOf(title("unrelated"))))
+        await converge(a, b)
+        expect(everywhere(a, b)).toEqual(held("unrelated", "y"))
+    })
+
+    it("does not bring back titles merged and then cleared here when an unrelated file is imported", async () => {
+        const [a, b] = await startWith(title("x"), title("y"))
+        await on(a, () => mergeHere("y", "x"))
+        await on(a, () => clearHere())
+        await on(a, async () => importFile(await fileOf(title("unrelated"))))
+        await converge(a, b)
+        expect(everywhere(a, b)).toEqual(held("unrelated"))
+    })
+
+    it("has the series once when its second move was never sent", async () => {
+        const [a, b] = await startWith(title("x"), title("y"))
+        const restore = await pointOf(a)
+        await on(a, () => moveHere("x"))
+        await converge(a, b)
+        expect(live()).toEqual([N, "y"])
+        await on(a, async () => {
+            await addHere("m")
+            await mergeHere("m", N)
+        })
+        await on(a, restore)
+        await converge(a, b)
+        const series = live().filter(i => i !== "y")
+        expect(series, JSON.stringify(everywhere(a, b))).toHaveLength(1)
+    })
+
+    it("has a moved series once after two restores in a row before a sync", async () => {
+        const [a, b] = await startWith(title("y"))
+        const older = await pointOf(a)
+        await on(a, () => addHere("x"))
+        const newer = await pointOf(a)
+        await converge(a, b)
+        await on(a, () => moveHere("x"))
+        await converge(a, b)
+        expect(live()).toEqual([N, "y"])
+        await on(a, older)
+        await on(a, newer)
+        await converge(a, b)
+        expect(everywhere(a, b)).toEqual(held(N, "y"))
+    })
+
+    it("has the series once when another device moved it to a site that spells the name differently", async () => {
+        const [a, b] = await startWith(title("x", { workId: "W1" }), title("y"))
+        const restore = await pointOf(b)
+        await on(a, () => moveHere("x"))
+        await converge(a, b)
+        expect(everywhere(a, b)).toEqual(held(N, "y"))
+        const onB = b.manga.find(m => m.id === N)!
+        expect(onB.title).toBe("Title x")
+        await on(b, restore)
+        await converge(a, b)
+        expect(everywhere(a, b), `N on B: ${onB.title} / ${onB.normalizedTitle}`).toEqual(held(N, "y"))
+    })
+
+    it("keeps the series when its replacement was removed and added again before the restore", async () => {
+        const [a, b] = await startWith(title("x"), title("y"))
+        const restore = await pointOf(a)
+        await on(a, () => moveHere("x"))
+        await converge(a, b)
+        await on(a, () => removeHere(N))
+        await on(a, () => addHere(N))
+        await on(a, restore)
+        await converge(a, b)
+        expect(
+            live().filter(i => i !== "y"),
+            JSON.stringify(everywhere(a, b))
+        ).toHaveLength(1)
+    })
+
+    it("leaves a title removed and added again on the account when the point does not hold it", async () => {
+        const [a, b] = await startWith(title("t"))
+        const restore = await pointOf(a)
+        await on(a, () => addHere("n1", { notes: "mine" }))
+        await converge(a, b)
+        await on(a, () => removeHere("n1"))
+        await on(a, () => addHere("n1"))
+        await on(a, restore)
+        await converge(a, b)
+        expect(live()).toEqual(["n1", "t"])
+    })
+
+    it("keeps a title, notes included, whose unsent merge the restore undoes", async () => {
+        const [a, b] = await startWith(title("y"))
+        const restore = await pointOf(a)
+        await on(a, () => addHere("x", { notes: "mine", rating: 5 }))
+        await converge(a, b)
+        await on(a, () => mergeHere("y", "x"))
+        await on(a, restore)
+        await converge(a, b)
+        const notes = [...account.live().values()].map(row => row["notes"])
+        expect({ live: live(), notes }).toEqual({ live: ["x", "y"], notes: expect.arrayContaining(["mine"]) })
+    })
+
+    it("keeps a removed title when the one with its name never reached the account", async () => {
+        const [a, b] = await startWith(title("x"), title("y"))
+        const restore = await pointOf(a)
+        await on(a, () => removeHere("x"))
+        await converge(a, b)
+        await on(a, () => addHere("z", { title: "Title x", normalizedTitle: "title x" }))
+        account.duringNextPush = async () => {
+            throw new Error("network")
+        }
+        tick()
+        expect((await on(a, () => runAccountSync())).syncProblem).toBe("failed")
+        expect(live()).toEqual(["y"])
+        await on(a, restore)
+        await converge(a, b)
+        expect(
+            live().filter(i => i !== "y"),
+            JSON.stringify(everywhere(a, b))
+        ).toHaveLength(1)
+    })
+
+    it("keeps when a restored title was last read", async () => {
+        const at = Date.now() - 1e9
+        const [a, b] = await startWith(title("x", { lastReadChapterNumber: 9, lastReadAt: at }), title("y"))
+        const restore = await pointOf(a)
+        await on(a, () => clearHere())
+        await converge(a, b)
+        await on(a, restore)
+        await converge(a, b)
+        expect([a, b].map(d => d.manga.find(m => m.id === "x")?.lastReadAt)).toEqual([at, at])
+    })
+
+    it("forgets a merge once a restore has undone it", async () => {
+        const [a, b] = await startWith(title("x"))
+        const old = await pointOf(a)
+        await on(a, () => addHere("y"))
+        const both = await pointOf(a)
+        await converge(a, b)
+        await on(a, () => mergeHere("y", "x"))
+        await converge(a, b)
+        await on(a, both)
+        await converge(a, b)
+        expect(everywhere(a, b)).toEqual(held("x", "y"))
+        await on(a, () => removeHere("x"))
+        await converge(a, b)
+        await on(a, old)
+        await converge(a, b)
+        expect(everywhere(a, b)).toEqual(held("x", "y"))
+    })
+
+    it("a removal taken back after a failed merge leaves no moved record", async () => {
+        const [a] = await startWith(title("x"), title("y"))
+        await on(a, async () => {
+            const { removeEverywhere } = await import("./account")
+            await removeEverywhere(
+                async () => ["x"],
+                "y",
+                async () => {
+                    throw new Error("no")
+                }
+            ).catch(() => undefined)
+            expect((await fakeBrowser.storage.local.get())["accountMovedTitles"] ?? {}).toEqual({})
+        })
+    })
+
+    // x and its copy N on another site are one series, y another. Device B only syncs.
+    it.each(Array.from({ length: 24 }, (_, i) => i + 1))(
+        "moved, merged, removed and restored in any order keeps the series the last step left (seed %i)",
+        async seed => {
+            const random = rng(seed)
+            const [a, b] = await startWith(title("x", { notes: "mine" }), title("y"))
+            const withX = await pointOf(a)
+            const file = await on(a, () => exportDatabase())
+            const log: string[] = []
+            let followed = true
+            let moves = 0
+            for (let i = 0; i < 12; i++) {
+                const series = ids(a).find(id => id !== "y")
+                const roll = random()
+                if (roll < 0.4) {
+                    await sync(random() < 0.7 ? a : b)
+                    log.push("sync")
+                } else if (series === "x" && roll < 0.6) {
+                    await on(a, () => moveHere("x"))
+                    moves++
+                    log.push("move")
+                } else if (series && roll < 0.75) {
+                    await on(a, () => removeHere(series))
+                    followed = false
+                    log.push(`remove ${series}`)
+                } else {
+                    const restores = roll < 0.9
+                    await on(a, restores ? withX : () => importFile(file))
+                    followed = true
+                    log.push(restores ? "restore" : "import")
+                }
+            }
+            await converge(a, b)
+            await converge(a, b)
+            const left = live().filter(id => id !== "y")
+            expect(live(), log.join(", ")).toContain("y")
+            if (followed) expect(left.length, log.join(", ")).toBeGreaterThan(0)
+            else expect(left, log.join(", ")).toEqual([])
+            if (moves === 0) expect(left.length, log.join(", ")).toBeLessThan(2)
+            expect(everywhere(a, b), log.join(", ")).toEqual(held(...live()))
+        }
+    )
 
     // Whatever was done to x last decides.
     it.each(Array.from({ length: 24 }, (_, i) => i + 1))(

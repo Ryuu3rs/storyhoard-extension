@@ -1,7 +1,7 @@
 import { normalizeTitle } from "@amr/normalize"
 import { clampTimestamp, db, healFutureUpdatedAt, isHttpUrl, type LibraryManga } from "../../core/db/database"
 import { promoteDetectedManga, removeSyncedMangaUnlessNewer } from "../../core/repositories/library"
-import { createBackup, sanitizeMangaRow } from "../../core/repositories/backups"
+import { type AccountSide, createBackup, sanitizeMangaRow } from "../../core/repositories/backups"
 import {
     addSyncedManga,
     applySyncAnswer,
@@ -34,8 +34,10 @@ import {
     commitForAccountRun,
     forgetLegacyRefusedRows,
     forgetPendingForOtherAccount,
+    forgetMovedTitles,
     forgetTombstones,
     getAccountProfile,
+    getMovedTitles,
     getTombstoneMoves,
     getTombstones,
     isCurrentAccountRun,
@@ -502,30 +504,27 @@ function withoutFlags(row: SyncItem): SyncValues {
 // before it has pulled. `rewrite` runs inside this, so no sync write falls between it and the reset, and only once the
 // next sync is sure to start over, so a write that fails later leaves nothing to be sent as an edit. It must not wait
 // on the network.
-export function resetSyncBaseline<T extends { added: readonly string[] }>(rewrite: () => Promise<T>): Promise<T> {
+export function resetSyncBaseline<T extends { undone: readonly string[]; placed: readonly string[] }>(
+    rewrite: (account: AccountSide) => Promise<T>
+): Promise<T> {
     return changeAccount(async () => {
         const profile = await getAccountProfile()
         if (profile.shadowReady) await updateAccountProfile({ shadowReady: false, pullCursor: undefined })
         await outdateSyncShadows("rewritten")
-        const rewritten = await rewrite()
+        const rewritten = await rewrite({
+            parked: await getTombstones(),
+            parkedMoves: await getTombstoneMoves(),
+            moved: await getMovedTitles()
+        })
         await outdateSyncShadows("rewritten")
         // The account may have taken the removal of a title being added again, and the rewritten row no longer says it
         // was placed here after it. Saying so now lets the next sync add it again instead of removing it here.
         const placedAt = Date.now()
         for (const mangaId of beingReAdded) await patchSyncedManga(mangaId, { placedAt, updatedAt: placedAt })
-        await forgetTombstones([...rewritten.added, ...(await movesUndoneBy(rewritten.added))])
+        await forgetTombstones(rewritten.undone)
+        await forgetMovedTitles(rewritten.placed)
         return rewritten
     })
-}
-
-// Titles moved to another id whose new id the rewrite took out before either change was sent. Sending the removal
-// alone would leave neither on the account.
-async function movesUndoneBy(added: readonly string[]): Promise<string[]> {
-    const moves = Object.entries(await getTombstoneMoves()).filter(([from]) => !added.includes(from))
-    const here = new Set(
-        (await db.manga.bulkGet(moves.map(([, to]) => to))).flatMap(manga => (manga ? [manga.id] : []))
-    )
-    return moves.filter(([, to]) => !here.has(to)).map(([from]) => from)
 }
 
 // Titles whose old copy a running sync is removing from the account before it adds them again.
@@ -543,8 +542,10 @@ function placedHereAt(manga: LibraryManga): number {
 // that tells it from one the reader chose.
 async function stampFreshStart(manga: LibraryManga): Promise<LibraryManga> {
     const placed = placedHereAt(manga)
+    // A title put back by a restore or import keeps when it was last read, which the account takes from the reset.
+    const startsAt = manga.lastReadAt && manga.lastReadAt < placed ? manga.lastReadAt : placed
     const stamps = {
-        progressResetAt: Math.max(manga.progressResetAt ?? 0, placed),
+        progressResetAt: Math.max(manga.progressResetAt ?? 0, startsAt),
         ...(isDefaultStatus(manga)
             ? {}
             : { readingStatusUpdatedAt: Math.max(manga.readingStatusUpdatedAt ?? 0, placed) })

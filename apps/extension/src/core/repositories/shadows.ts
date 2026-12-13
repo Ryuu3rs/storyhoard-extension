@@ -35,11 +35,12 @@ export async function saveSyncShadows(shadows: readonly SyncShadow[]): Promise<v
     await db.syncShadow.bulkPut([...shadows])
 }
 
-// The library or the account link changed under the shadows. Those of titles no longer here go.
+// The library or the account link changed under the shadows. Those of titles no longer here go with the next sync's
+// full pull: until then they tell another restore what the account still holds.
 export async function outdateSyncShadows(since: NonNullable<KnownAccount["outdated"]>): Promise<void> {
     await db.transaction("rw", db.manga, db.syncShadow, async () => {
         const here = new Set(await db.manga.toCollection().primaryKeys())
-        await db.syncShadow.filter(shadow => !here.has(shadow.clientId)).delete()
+        if (since === "relinked") await db.syncShadow.filter(shadow => !here.has(shadow.clientId)).delete()
         await db.syncShadow.toCollection().modify(shadow => {
             if (since === "rewritten") delete shadow.sent
             if (shadow.outdated !== "rewritten") shadow.outdated = since
