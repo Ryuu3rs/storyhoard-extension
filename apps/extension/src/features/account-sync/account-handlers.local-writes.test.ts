@@ -135,12 +135,12 @@ describe("local writes racing a sync", () => {
             }
             return json({ accepted: [], rejected: [], invalid: [], serverTime: 5000 })
         })
-        let restore: Promise<void> | undefined
+        let restore: Promise<unknown> | undefined
         hooks.beforeAccountWrite = async value => {
             // The sync's last profile write has read the profile and is about to save it. A restore lands now,
             // and is given the time to finish first if nothing holds it back.
             if (!(value as AccountProfile).lastPushAt || restore) return
-            restore = resetSyncBaseline()
+            restore = resetSyncBaseline(async () => ({ placed: [] }))
             await Promise.race([restore, new Promise(resolve => setTimeout(resolve, 50))])
         }
 

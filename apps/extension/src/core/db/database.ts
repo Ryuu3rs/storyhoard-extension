@@ -116,9 +116,9 @@ export type LibraryManga = MangaRecord & {
     // auto-add caps (features/on-page/handlers.ts), so titles synced, imported or added by hand never use them up.
     // Local to this device: dropped on every export (file, gist, backup) and import, never in the account sync.
     autoAddedAt?: number
-    // When the user moved this title onto its id: a relink to another site, or a merge into it. A removal of
-    // this id the account holds from before then does not take the title; the push re-adds it. Local to this
-    // device like autoAddedAt.
+    // When the user put this title under its id again: a relink to another site, a merge into it, or a restore or
+    // import that brought it back. A removal of this id the account holds from before then does not take the title;
+    // the push re-adds it. Local to this device like autoAddedAt.
     placedAt?: number
 }
 
@@ -199,6 +199,9 @@ export type LibraryBackup = {
         | "pre-update"
         | "auto"
     envelope: Awaited<ReturnType<typeof exportDatabase>>
+    // The titles the import or restore this was taken for brought in, and the account this device was in step with
+    // then. Going back to this point takes those titles off that account too.
+    added?: { accountId: string; ids: string[] }
 }
 
 // Response shape for the `data:backup:list` message: just enough to render a list

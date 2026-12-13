@@ -595,11 +595,29 @@ export async function previewImport(value: unknown): Promise<ImportConflict[]> {
     return conflicts
 }
 
+type ImportResult = {
+    manga: number
+    chapters: number
+    skipped: ImportSkip[]
+    // The titles that were not in the library before.
+    placed: string[]
+}
+
+// When each title the library held was last put under its id, so a write that replaces its row keeps that.
+type Placements = ReadonlyMap<string, number | undefined>
+
+const placementsOf = (rows: readonly (LibraryManga | undefined)[]): Placements =>
+    new Map(rows.flatMap(row => (row ? [[row.id, row.placedAt] as const] : [])))
+
+// `held` is what the library held before the caller emptied it for a restore. A title that was not there is marked
+// as placed here now, or an earlier removal the account holds would take it away again.
 export async function importDatabase(
     value: unknown,
-    resolutions: Record<string, ImportResolution> = {}
-): Promise<{ manga: number; chapters: number; skipped: ImportSkip[] }> {
+    resolutions: Record<string, ImportResolution> = {},
+    held?: Placements
+): Promise<ImportResult> {
     const data = parseImportData(value)
+    const placed: string[] = []
 
     const skippedIds = new Set<string>()
     const mangaToWrite: LibraryManga[] = []
@@ -607,6 +625,8 @@ export async function importDatabase(
     if (data.manga.length > 0) {
         const ids = data.manga.map(m => m.id)
         const existing = await db.manga.bulkGet(ids)
+        const before = held ?? placementsOf(existing)
+        const now = Date.now()
         for (let i = 0; i < data.manga.length; i++) {
             const im = data.manga[i]!
             const ex = existing[i]
@@ -622,7 +642,9 @@ export async function importDatabase(
             } else if (resolution === "merge" && ex) {
                 mangaToWrite.push(mergeManga(ex, im))
             } else {
-                mangaToWrite.push(im)
+                if (!before.has(im.id)) placed.push(im.id)
+                const placedAt = before.has(im.id) ? before.get(im.id) : now
+                mangaToWrite.push({ ...im, ...(placedAt !== undefined ? { placedAt } : {}) })
             }
         }
     }
@@ -760,7 +782,7 @@ export async function importDatabase(
                 }
             )
     )
-    return { manga: mangaToWrite.length, chapters: chaptersToWrite.length, skipped: data.skipped }
+    return { manga: mangaToWrite.length, chapters: chaptersToWrite.length, skipped: data.skipped, placed }
 }
 
 // Retention is partitioned by kind so the two backup populations never evict each
@@ -780,6 +802,10 @@ export async function createBackup(reason: LibraryBackup["reason"]): Promise<num
     const id = await db.backups.add({ createdAt: Date.now(), reason, envelope })
     await pruneBackups()
     return id!
+}
+
+export async function noteBackupAdded(backupId: number, added: NonNullable<LibraryBackup["added"]>): Promise<void> {
+    await db.backups.update(backupId, { added })
 }
 
 // Each envelope is a whole library, so retention reads only index keys and never loads one. One
@@ -950,7 +976,7 @@ export async function restoreTitleFromBackup(backupId: number, mangaId: string):
                 await db.sourceLinks.delete(mangaId)
                 if (link) await db.sourceLinks.put({ ...link, updatedAt: now })
                 if (!current) {
-                    await db.manga.put({ ...manga, updatedAt: now })
+                    await db.manga.put({ ...manga, updatedAt: now, placedAt: now })
                     return
                 }
                 const restored: Record<string, unknown> = { ...current, sourceRestoredAt: now }
@@ -975,14 +1001,21 @@ export async function restoreTitleFromBackup(backupId: number, mangaId: string):
     )
 }
 
-export async function restoreBackup(id: number): Promise<{ manga: number; chapters: number; skipped: ImportSkip[] }> {
+export type RestoreResult = ImportResult & {
+    // The restore point taken of the library as it was before this restore.
+    snapshotId: number
+    // What the undone import had added and this restore took out again.
+    undone?: NonNullable<LibraryBackup["added"]>
+}
+
+export async function restoreBackup(id: number): Promise<RestoreResult> {
     const backup = await db.backups.get(id)
     if (!backup) throw new Error(`No backup found with id ${id}`)
     // Read the envelope out into a local variable before taking the pre-restore
     // snapshot below. createBackup() prunes to MAX_BACKUPS, which could delete this
     // very backup row (if the user has done 3+ restore cycles) - reading it first
     // means that pruning can never invalidate the data we're about to restore.
-    const envelope = backup.envelope
+    const { envelope, added } = backup
     // Restoring must actually undo, not merge - snapshot current state first (so the
     // restore itself is undoable), then replace current state with the backup's
     // snapshot wholesale instead of importDatabase's default merge-mode resolution
@@ -997,7 +1030,7 @@ export async function restoreBackup(id: number): Promise<{ manga: number; chapte
     // rule). importDatabase's own parsing/validation (parseImportData's zod
     // safeParse loop) is fully synchronous - no awaits that would hold this
     // transaction open idle.
-    await createBackup("pre-import")
+    const snapshotId = await createBackup("pre-import")
     // db.covers/db.downloads are added to the table set purely for the post-restore orphan
     // sweep below; clearImportableTables/importDatabase declare a strict subset (the 6
     // envelope tables) so they still join this transaction rather than open their own.
@@ -1019,8 +1052,9 @@ export async function restoreBackup(id: number): Promise<{ manga: number; chapte
         ],
         () =>
             trackAllTitles(async () => {
+                const held = placementsOf(await db.manga.toArray())
                 await clearImportableTables()
-                const result = await importDatabase(envelope)
+                const result = await importDatabase(envelope, {}, held)
                 // Covers/downloads are deliberately outside the backup envelope (see
                 // clearImportableTables), so a title present locally but absent from the backup
                 // keeps its cover/download rows after the wholesale replace - orphans whose
@@ -1036,7 +1070,12 @@ export async function restoreBackup(id: number): Promise<{ manga: number; chapte
                     .filter(d => !validMangaIds.has(d.mangaId) || !validChapterIds.has(d.chapterId))
                     .map(d => d.chapterId)
                 if (orphanDownloadIds.length > 0) await db.downloads.bulkDelete(orphanDownloadIds)
-                return result
+                const takenOut = added?.ids.filter(mangaId => held.has(mangaId) && !validMangaIds.has(mangaId)) ?? []
+                return {
+                    ...result,
+                    snapshotId,
+                    ...(added && takenOut.length > 0 ? { undone: { ...added, ids: takenOut } } : {})
+                }
             }, [
                 "sourceLinks",
                 "chapters",

@@ -121,6 +121,13 @@ export async function updateAccountProfile(patch: Partial<AccountProfile>): Prom
     return next
 }
 
+// The account this device is on, or the one it was on last. Parked removals are for that one.
+export async function removalsAccountId(): Promise<string | undefined> {
+    const { token, userId } = await getAccountProfile()
+    if (token) return userId
+    return (await browser.storage.local.get(LAST_ACCOUNT_KEY))[LAST_ACCOUNT_KEY] as string | undefined
+}
+
 // Remembers which account the device was on, so removals made while unlinked reach that account on
 // a re-link and never another one.
 export function clearAccountProfile(): Promise<AccountProfile> {
@@ -264,6 +271,14 @@ export async function getTombstones(): Promise<Record<string, number>> {
     const stored = await browser.storage.local.get(TOMBSTONES_KEY)
     const raw = stored[TOMBSTONES_KEY]
     return raw && typeof raw === "object" ? (raw as Record<string, number>) : {}
+}
+
+// Titles put back here before their removal went out: the account may still hold them, so nothing is removed.
+export async function forgetTombstones(mangaIds: readonly string[]): Promise<void> {
+    const list = await getTombstones()
+    await clearTombstones(
+        Object.fromEntries(mangaIds.flatMap(id => (list[id] === undefined ? [] : [[id, list[id]] as const])))
+    )
 }
 
 // Clear only the tombstones that were actually pushed, and only if their timestamp is still

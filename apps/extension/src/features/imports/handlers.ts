@@ -4,6 +4,7 @@ import type { RuntimeRequest } from "../../runtime"
 import { db, type LibraryManga } from "../../core/db/database"
 import { addOrFindTitle, mergeImportedManga, type ImportGroup } from "../../core/repositories/library"
 import { createBackup } from "../../core/repositories/backups"
+import { noteAddedSince } from "../account-sync"
 import { getImportFormat, type ImportedManga } from "./"
 import { buildAdoptRequest, entryNeedsSource, hasNoSite, resolveSource } from "../titles"
 import { sanitizePageText } from "../../core/page-text"
@@ -69,6 +70,8 @@ function toCandidate(m: ImportedManga): LibraryManga {
         manualTracking: true,
         addedAt: plausibleTime(m.addedAt, now) ? m.addedAt : now,
         updatedAt: now,
+        // The file's own add time can be older than a removal the account holds.
+        placedAt: now,
         ...(hasAniList ? { anilistId: m.anilistId } : {}),
         ...(coverUrl ? { coverUrl } : {}),
         ...(m.genres.length > 0 ? { genres: m.genres } : {}),
@@ -203,6 +206,12 @@ export const importHandlers: HandlerMap = {
             ...options,
             dryRun: Boolean(request.preview)
         })
+        if (snapshotId !== undefined) {
+            await noteAddedSince(
+                snapshotId,
+                plan.rows.flatMap(row => (row.group === "new" && row.mangaId !== undefined ? [row.mangaId] : []))
+            )
+        }
         const samples: Partial<Record<ImportGroup, typeof plan.rows>> = {}
         for (const row of plan.rows) {
             const list = (samples[row.group] ??= [])

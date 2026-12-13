@@ -1872,7 +1872,7 @@ describe("a title added on a device that has not pulled it yet", () => {
         await link(a)
     }
     const FORGETS: Record<string, (a: Device) => Promise<unknown>> = {
-        "a restore": a => on(a, () => resetSyncBaseline()),
+        "a restore": a => on(a, () => resetSyncBaseline(async () => ({ placed: [] }))),
         "a new link to the same account": relink
     }
     it.each(Object.keys(FORGETS))("a clear made before %s still clears everywhere, and B's rating stays", async how => {
@@ -1975,7 +1975,7 @@ describe("a title added on a device that has not pulled it yet", () => {
             await on(b, () => setMangaNote("t", "from B"))
             await sync(b)
             tick()
-            if (how === "a restore") await on(a, () => resetSyncBaseline())
+            if (how === "a restore") await on(a, () => resetSyncBaseline(async () => ({ placed: [] })))
             else await link(a)
             await converge(a, b)
             expect(everywhere("rating", "t", a, b)).toEqual([4, 4, 4])
@@ -2016,7 +2016,7 @@ describe("a title added on a device that has not pulled it yet", () => {
         const [a, b] = await startWith(title("t", { rating: 4 }))
         await on(b, () => rateHere("t", 0))
         await sync(b)
-        await on(a, () => resetSyncBaseline())
+        await on(a, () => resetSyncBaseline(async () => ({ placed: [] })))
         await on(a, () => readHere("t", 3))
         await converge(a, b)
         expect(everywhere("rating", "t", a, b)).toEqual([undefined, undefined, undefined])
@@ -2549,7 +2549,7 @@ describe("a title added on a device that has not pulled it yet", () => {
         await sync(b)
         await on(a, async () => {
             await importDatabase(structuredClone(file))
-            await resetSyncBaseline()
+            await resetSyncBaseline(async () => ({ placed: [] }))
         })
         await converge(a, b)
         expect(everywhere("rating", "t", a, b)).toEqual([undefined, undefined, undefined])
@@ -2695,6 +2695,271 @@ describe("a title added on a device that has not pulled it yet", () => {
         expect(account.rows.get(first.id)).toMatchObject(expected)
         for (const device of [a, b]) expect(only(device), device.name).toMatchObject(expected)
         await quiet(a, b)
+    })
+})
+
+// WEEB-88. A restore or import puts titles back here after the account took their removal. They come back on the
+// account and on every device with what the restore put back; a removal made after the restore still wins; and
+// undoing an import takes its titles off the account too (invariants 5 and 7).
+describe("a restore or import over removals the account already took", () => {
+    const ids = (device: Device) => device.manga.map(m => m.id).sort()
+    const live = () => [...account.live().keys()].sort()
+    const everywhere = (a: Device, b: Device) => ({ a: ids(a), b: ids(b), account: live() })
+    const held = (...titleIds: string[]) => ({ a: titleIds, b: titleIds, account: titleIds })
+    async function quiet(a: Device, b: Device) {
+        const sent = account.answers.length
+        await converge(a, b)
+        expect(account.answers.length, "pushes after both devices settled").toBe(sent)
+        for (const device of [a, b]) await settled(device)
+    }
+
+    // The newest restore point, kept outside the harness, which does not carry them between steps.
+    async function newestPoint(): Promise<() => Promise<unknown>> {
+        const backup = structuredClone((await db.backups.toArray()).at(-1)!)
+        return async () => {
+            tick()
+            await db.backups.put(structuredClone(backup))
+            return dataSyncSettingsHandlers["data:backup:restore"]!(
+                { type: "data:backup:restore", id: backup.id! } as never,
+                ctx
+            )
+        }
+    }
+    const importFile = (file: unknown) => {
+        tick()
+        return dataSyncSettingsHandlers["data:import"]!(
+            { type: "data:import", envelope: structuredClone(file), resolutions: {} } as never,
+            ctx
+        )
+    }
+    // A backup from another app, naming one title added there long ago.
+    function readerFile(name: string): string {
+        const varint = (n: number): number[] => (n < 128 ? [n] : [(n % 128) + 128, ...varint(Math.floor(n / 128))])
+        const bytes = (field: number, body: number[]) => [...varint(field * 8 + 2), ...varint(body.length), ...body]
+        const text = (field: number, value: string) => bytes(field, [...new TextEncoder().encode(value)])
+        const onAniList = bytes(18, [8, 2, ...varint(2 * 8), ...varint(555), ...varint(100 * 8), ...varint(555)])
+        const entry = [
+            ...varint(8),
+            1,
+            ...text(2, "/d"),
+            ...text(3, name),
+            ...varint(13 * 8),
+            ...varint(1.6e12),
+            ...onAniList
+        ]
+        return btoa(String.fromCharCode(...bytes(1, entry)))
+    }
+    const importReader = (name: string) => {
+        tick()
+        return importHandlers["import:reader"]!(
+            { type: "import:reader", format: "mihon", dataB64: readerFile(name) } as never,
+            ctx
+        )
+    }
+    const IMPORTED = "anilist:manga:555"
+
+    const REMOVALS = {
+        "Clear library": { gone: ["x", "y"], act: () => clearHere() },
+        "removing one title": { gone: ["x"], act: () => removeHere("x") },
+        "a merge": {
+            gone: ["x"],
+            act: () => {
+                tick()
+                return libraryHandlers["library:merge"]!(
+                    { type: "library:merge", primaryId: "y", loserIds: ["x"] } as never,
+                    ctx
+                )
+            }
+        }
+    }
+    const removals = (Object.keys(REMOVALS) as (keyof typeof REMOVALS)[]).flatMap(how =>
+        SEEDS.map(seed => ({ how, seed }))
+    )
+
+    it.each(removals)("$how, synced, then restored: every title stays (seed $seed)", async ({ how, seed }) => {
+        const random = rng(seed)
+        const [a, b] = await startWith(
+            title("x", { notes: "mine", rating: 5, lastReadChapterNumber: 9, lastReadAt: Date.now() }),
+            title("y")
+        )
+        let restore = async (): Promise<unknown> => undefined
+        await on(a, async () => {
+            tick()
+            await createBackup("auto")
+            restore = await newestPoint()
+            await REMOVALS[how].act()
+        })
+        await sync(a)
+        for (const gone of REMOVALS[how].gone) expect(live()).not.toContain(gone)
+        if (random() < 0.5) await sync(b)
+        await on(a, async () => {
+            expect(await restore()).toEqual({ manga: 2, chapters: 0, skipped: [] })
+            if (random() < 0.5) await restore()
+        })
+        for (const device of shuffle([a, b, a, b], random)) await sync(device)
+        await converge(a, b)
+        expect(everywhere(a, b)).toEqual(held("x", "y"))
+        for (const device of [a, b]) {
+            expect(
+                device.manga.find(m => m.id === "x"),
+                device.name
+            ).toMatchObject({
+                notes: "mine",
+                rating: 5,
+                lastReadChapterNumber: 9
+            })
+        }
+        await quiet(a, b)
+    })
+
+    it.each(["before", "after"] as const)(
+        "a removed title imported from a file %s another device saw the removal stays",
+        async when => {
+            const [a, b] = await startWith(title("x", { notes: "mine" }), title("y"))
+            const file = await on(a, () => exportDatabase())
+            await on(a, () => removeHere("x"))
+            await sync(a)
+            if (when === "after") await sync(b)
+            await on(a, () => importFile(file))
+            await converge(a, b)
+            expect(everywhere(a, b)).toEqual(held("x", "y"))
+            expect(b.manga.find(m => m.id === "x")).toMatchObject({ notes: "mine" })
+            await quiet(a, b)
+        }
+    )
+
+    it("a title removed and imported again from another app's backup stays, however old its date there", async () => {
+        const [a, b] = await startWith(title("y"))
+        await on(a, () => importReader("Imported Title"))
+        await converge(a, b)
+        await on(a, () => removeHere(IMPORTED))
+        await converge(a, b)
+        expect(everywhere(a, b)).toEqual(held("y"))
+        await on(a, () => importReader("Imported Title"))
+        await converge(a, b)
+        expect(everywhere(a, b)).toEqual(held(IMPORTED, "y"))
+        await quiet(a, b)
+    })
+
+    it("restored before the removal went out: another device's edit made meanwhile is kept", async () => {
+        const [a, b] = await startWith(title("x", { rating: 2 }), title("y"))
+        await on(b, () => rateHere("x", 5))
+        await sync(b)
+        await on(a, async () => {
+            await clearHere()
+            const restore = await newestPoint()
+            await restore()
+            expect(await getTombstones()).toEqual({})
+        })
+        await converge(a, b)
+        expect(everywhere(a, b)).toEqual(held("x", "y"))
+        for (const device of [a, b]) expect(device.manga.find(m => m.id === "x")?.rating, device.name).toBe(5)
+        await quiet(a, b)
+    })
+
+    it("restored while the removal's answer is still missing: the titles stay", async () => {
+        const [a, b] = await startWith(title("x", { notes: "mine" }), title("y"))
+        let restore = async (): Promise<unknown> => undefined
+        await on(a, async () => {
+            await clearHere()
+            restore = await newestPoint()
+        })
+        account.loseNextAnswer = true
+        tick()
+        expect((await on(a, () => runAccountSync())).syncProblem).toBe("failed")
+        expect(live()).toEqual([])
+        await on(a, restore)
+        await converge(a, b)
+        expect(everywhere(a, b)).toEqual(held("x", "y"))
+        await quiet(a, b)
+    })
+
+    it("a title removed on another device after the restore stays removed", async () => {
+        const [a, b] = await startWith(title("x"), title("y"))
+        let restore = async (): Promise<unknown> => undefined
+        await on(a, async () => {
+            await clearHere()
+            restore = await newestPoint()
+        })
+        await converge(a, b)
+        await on(a, restore)
+        await converge(a, b)
+        await on(b, () => removeHere("x"))
+        for (const device of [b, a, b]) await sync(device)
+        expect(everywhere(a, b)).toEqual(held("y"))
+        await quiet(a, b)
+    })
+
+    it.each(SEEDS)(
+        "undoing an import after it synced removes only its titles, and that undo can be undone (seed %i)",
+        async seed => {
+            const random = rng(seed)
+            const [a, b] = await startWith(title("t"))
+            const file = await on(a, async () => ({
+                ...(await exportDatabase()),
+                data: { ...(await exportDatabase()).data, manga: [title("t"), title("n1"), title("n2")] }
+            }))
+            const own = random() < 0.5
+            let undo = async (): Promise<unknown> => undefined
+            await on(a, async () => {
+                await (own ? importFile(file) : importReader("Imported Title"))
+                undo = await newestPoint()
+            })
+            for (const device of shuffle([a, b], random)) await sync(device)
+            await converge(a, b)
+            const added = own ? ["n1", "n2", "t"] : [IMPORTED, "t"]
+            expect(everywhere(a, b)).toEqual(held(...added))
+            await on(b, async () => {
+                tick()
+                await db.manga.put(title("later", { addedAt: Date.now(), updatedAt: Date.now() }))
+            })
+            await converge(a, b)
+
+            let redo = async (): Promise<unknown> => undefined
+            await on(a, async () => {
+                await undo()
+                redo = await newestPoint()
+            })
+            for (const device of shuffle([a, b], random)) await sync(device)
+            await converge(a, b)
+            expect(everywhere(a, b)).toEqual(held("later", "t"))
+
+            await on(a, redo)
+            await converge(a, b)
+            expect(everywhere(a, b)).toEqual(held(...[...added, "later"].sort()))
+            await quiet(a, b)
+        }
+    )
+
+    it("undoing an import made before this device joined the account leaves the account's titles alone", async () => {
+        const [a, b] = await startWith(title("x"), title("y"))
+        const file = await on(a, () => exportDatabase())
+        const c = newDevice("C")
+        let undo = async (): Promise<unknown> => undefined
+        await on(c, async () => {
+            await importFile(file)
+            undo = await newestPoint()
+        })
+        await sync(c)
+        await on(c, undo)
+        await converge(a, c)
+        await converge(a, b)
+        expect({ ...everywhere(a, b), c: ids(c) }).toEqual({ ...held("x", "y"), c: ["x", "y"] })
+    })
+
+    it("undoing an import after moving to another account removes nothing from the new one", async () => {
+        const [a] = await startWith(title("t"))
+        let undo = async (): Promise<unknown> => undefined
+        await on(a, async () => {
+            await importReader("Imported Title")
+            undo = await newestPoint()
+        })
+        await sync(a)
+        a.profile = { ...(a.profile as object), userId: "u2" }
+        await on(a, async () => {
+            await undo()
+            expect(await getTombstones()).toEqual({})
+        })
     })
 })
 
