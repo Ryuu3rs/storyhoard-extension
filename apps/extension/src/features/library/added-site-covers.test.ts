@@ -23,18 +23,24 @@ const net = {
     cover: "https://reader.example/covers/lantern.jpg",
     ogTitle: "The Lantern Keeper's Oath",
     aniList: [] as unknown[],
+    aniListStatus: 200,
+    page: undefined as undefined | ((url: string) => Response),
     calls: [] as string[]
 }
 const image = (text: string) =>
     new Response(new Blob([text], { type: "image/jpeg" }), { headers: { "content-type": "image/jpeg" } })
 const answer = (url: string): Response => {
     net.calls.push(url)
+    if (url.startsWith("https://graphql.anilist.co") && net.aniListStatus !== 200) {
+        return new Response("{}", { status: net.aniListStatus })
+    }
     if (url.startsWith("https://graphql.anilist.co")) return Response.json({ data: { Page: { media: net.aniList } } })
     if (url.includes("/api/cover/find")) return Response.json({ coverUrl: null })
     if (net.blockedHost && url.includes(net.blockedHost)) throw new TypeError("Failed to fetch")
     if (/\.(jpg|png)|_next\/image/.test(url))
         return net.coverUp ? image(`img:${url}`) : new Response("no", { status: 403 })
     if (url.startsWith("https://reader.example/comics/")) {
+        if (net.page) return net.page(url)
         if (!net.seriesUp) return new Response("Just a moment...", { status: 403 })
         return new Response(
             `<html><head><meta property="og:title" content="${net.ogTitle}"/><meta property="og:image" content="${net.cover}"/></head></html>`,
@@ -59,6 +65,8 @@ const { libraryHandlers } = await import("./handlers")
 const { backfillMangaGenres } = await import("../updates/handlers")
 const { applyRemoteItem } = await import("../account-sync/account-handlers")
 const { toSyncItem } = await import("../account-sync/account")
+const { COVER_ANSWER_MS, COVER_RETRY_MS } = await import("./cover-lookup")
+const { updateCoverLookups } = await import("../../core/repositories/covers")
 const { updateSettings } = await import("../../settings")
 
 const ORIGIN = "https://reader.example"
@@ -88,8 +96,28 @@ const title = (slug: string, name: string, extra: Partial<LibraryManga> = {}): L
     updatedAt: 1,
     ...extra
 })
-const backfill = () =>
-    libraryHandlers["library:covers:backfill"]!({ type: "library:covers:backfill" } as never, { sender: {} } as never)
+const backfill = (mangaId?: string) =>
+    libraryHandlers["library:covers:backfill"]!(
+        { type: "library:covers:backfill", ...(mangaId ? { mangaId } : {}) } as never,
+        { sender: {} } as never
+    )
+// Ages what the site last answered, as if that much time had passed.
+const later = (ms: number) =>
+    updateCoverLookups(({ answers, sources }) => {
+        for (const answer of Object.values(answers)) answer.at -= ms
+        for (const source of Object.values(sources)) if (source.pausedUntil) source.pausedUntil -= ms
+    })
+const media = (id: number, name: string) => ({
+    id,
+    title: { english: name },
+    coverImage: { extraLarge: `https://s4.anilist.co/cover/bx${id}.jpg` }
+})
+const coverOf = async (slug: string) => (await db.manga.get(idOf(slug)))?.coverUrl
+const seriesAsks = () => net.calls.filter(u => u.startsWith(`${ORIGIN}/comics/`)).length
+const page = (tags: string, name = "Some Name") =>
+    new Response(`<html><head><meta property="og:title" content="${name}"/>${tags}</head></html>`, {
+        headers: { "content-type": "text/html" }
+    })
 const settle = () => new Promise(r => setTimeout(r, 60))
 const imageOf = async (id: string) => (await db.covers.get(id))?.blob.text()
 
@@ -108,6 +136,8 @@ beforeEach(async () => {
         cover: `${ORIGIN}/covers/lantern.jpg`,
         ogTitle: "The Lantern Keeper's Oath",
         aniList: [],
+        aniListStatus: 200,
+        page: undefined,
         calls: []
     })
     registerProfile(parsed.profile)
@@ -191,11 +221,6 @@ describe("a visit to a title that has a cover", () => {
 
     it("does not swap the cover back and forth between the cover pass and each visit (site logo as og:image)", async () => {
         const logo = `${ORIGIN}/static/share-card.png`
-        const media = (id: number, name: string) => ({
-            id,
-            title: { english: name },
-            coverImage: { extraLarge: `https://s4.anilist.co/cover/bx${id}.jpg` }
-        })
         net.aniList = [media(1, "Lantern Keeper"), media(2, "Harbor Lights")]
         net.cover = logo
         const seen: (string | undefined)[] = []
@@ -343,10 +368,10 @@ describe("a cover on the site's image host, which the extension may not download
         expect(request).not.toHaveBeenCalled()
     })
 
-    it("is replaced once the site itself names another cover", async () => {
+    it("is replaced by another cover the site names when the reader asks for this title", async () => {
         await db.manga.put(title("lantern-keeper", "The Lantern Keeper's Oath", { coverUrl: cover }))
         net.cover = `${ORIGIN}/covers/new.jpg`
-        await backfill()
+        await backfill(idOf("lantern-keeper"))
         expect((await db.manga.get(idOf("lantern-keeper")))?.coverUrl).toBe(net.cover)
     })
 })
@@ -400,6 +425,7 @@ describe("a cover pass that gets no answers", () => {
         await backfill()
         for (const row of rows) expect((await db.manga.get(row.id))?.coverUrl).toBe(shared)
 
+        await later(COVER_RETRY_MS)
         net.seriesUp = true
         net.cover = shared
         clearSourceResponseCaches()
@@ -414,4 +440,350 @@ describe("a cover pass that gets no answers", () => {
         const asked = new Set(net.calls.filter(url => url.startsWith(`${ORIGIN}/comics/`)))
         expect(asked.size).toBe(3)
     }, 20_000)
+})
+
+describe("a cover on the site's image host while the series page is blocked", () => {
+    const cover = "https://cdn.reader.example/covers/lantern.jpg"
+    const block = () => {
+        net.blockedHost = "cdn.reader.example"
+        net.aniList = [media(1, "The Lantern Keeper's Oath")]
+        holdsAccess.mockImplementation(async ({ origins }) => !origins.some(o => o.includes("cdn.")))
+        net.seriesUp = false
+    }
+    it("is kept by a full pass", async () => {
+        block()
+        await db.manga.put(title("lantern-keeper", "The Lantern Keeper's Oath", { coverUrl: cover }))
+        await backfill()
+        expect(await coverOf("lantern-keeper")).toBe(cover)
+    })
+
+    it("is kept when the catalog answers with another series", async () => {
+        block()
+        net.aniList = [media(7, "Lantern")]
+        await db.manga.put(title("lantern-keeper", "The Lantern Keeper's Oath", { coverUrl: cover }))
+        await backfill()
+        expect(await coverOf("lantern-keeper")).toBe(cover)
+    })
+
+    it("is kept by a lookup for this title alone", async () => {
+        const cover = "https://cdn.reader.example/covers/lantern.jpg"
+        net.blockedHost = "cdn.reader.example"
+        net.seriesUp = false
+        net.aniList = [media(1, "The Lantern Keeper's Oath")]
+        holdsAccess.mockImplementation(async ({ origins }) => !origins.some(o => o.includes("cdn.")))
+        await db.manga.put(title("lantern-keeper", "The Lantern Keeper's Oath", { coverUrl: cover }))
+        await libraryHandlers["library:covers:backfill"]!(
+            { type: "library:covers:backfill", mangaId: idOf("lantern-keeper") } as never,
+            { sender: {} } as never
+        )
+        expect(await coverOf("lantern-keeper")).toBe(cover)
+    })
+})
+
+describe("a catalog that gives no answer", () => {
+    it("does not cost two names of one series the cover they share", async () => {
+        const shared = `${ORIGIN}/covers/shared.jpg`
+        net.cover = shared
+        net.aniListStatus = 429
+        await db.manga.bulkPut([
+            title("romaji", "Akari no Chikai", { coverUrl: shared }),
+            title("english", "Vow of Lanterns", { coverUrl: shared })
+        ])
+        await backfill()
+        expect([await coverOf("romaji"), await coverOf("english")]).toEqual([shared, shared])
+    }, 30_000)
+})
+
+describe("a cover address that other titles have too", () => {
+    it("is taken again after the other name of the series was removed", async () => {
+        const shared = `${ORIGIN}/covers/shared.jpg`
+        net.cover = shared
+        await db.manga.bulkPut([
+            title("romaji", "Akari no Chikai", { coverUrl: shared }),
+            title("english", "Vow of Lanterns", { coverUrl: shared })
+        ])
+        await backfill()
+        await db.manga.delete(idOf("romaji"))
+        net.ogTitle = "Vow of Lanterns"
+        clearSourceResponseCaches()
+        await captureChapter(chapterUrl("english", 2))
+        await settle()
+        await backfill()
+        expect(await coverOf("english")).toBe(shared)
+    })
+
+    it("stays with the title that had it when a second name of the series is visited", async () => {
+        const shared = `${ORIGIN}/covers/shared.jpg`
+        net.cover = shared
+        const row = title("romaji", "Akari no Chikai", { coverUrl: shared })
+        await db.manga.put(row)
+        await db.covers.put({
+            mangaId: row.id,
+            blob: new Blob([`img:${shared}`]),
+            cachedAt: Date.now(),
+            fetchedFrom: shared
+        })
+        net.aniList = [media(5, "Akari")]
+        net.ogTitle = "Vow of Lanterns"
+        await captureChapter(chapterUrl("vow", 1))
+        await settle()
+        await backfill()
+        expect(await coverOf("romaji")).toBe(shared)
+    })
+
+    it("is kept by two seasons with the same art", async () => {
+        const shared = `${ORIGIN}/covers/nw.jpg`
+        net.cover = shared
+        await db.manga.bulkPut([
+            title("nw2", "Night Walker Season 2", { coverUrl: shared }),
+            title("nw3", "Night Walker Season 3", { coverUrl: shared })
+        ])
+        await backfill()
+        expect([await coverOf("nw2"), await coverOf("nw3")]).toEqual([shared, shared])
+    })
+
+    it("is a logo also when the names of the two series start alike", async () => {
+        const logo = `${ORIGIN}/static/share-card.png`
+        net.cover = logo
+        await db.manga.bulkPut([
+            title("dragon", "Dragon", { coverUrl: logo }),
+            title("dragon-slayer", "Dragon Slayer", { coverUrl: logo })
+        ])
+        await backfill()
+        expect([await coverOf("dragon"), await coverOf("dragon-slayer")]).toEqual([undefined, undefined])
+    })
+
+    it("is told by its image when a logo has a new address on every page", async () => {
+        let n = 0
+        net.page = url =>
+            page(
+                `<meta property="og:image" content="${ORIGIN}/static/logo.png?t=${++n}"/>`,
+                url.endsWith("one-a") ? "Aaa Real" : "Bbb Real"
+            )
+        const real = globalThis.fetch
+        vi.stubGlobal("fetch", async (input: unknown) => {
+            const url = String(input)
+            if (!url.includes("logo.png")) return real(input as never)
+            net.calls.push(url)
+            const r = image("same logo bytes")
+            Object.defineProperty(r, "url", { value: url })
+            return r
+        })
+        try {
+            await db.manga.bulkPut([title("one-a", "Aaa Real"), title("two-b", "Bbb Real")])
+            const seen: string[] = []
+            for (let i = 0; i < 6; i++) {
+                clearSourceResponseCaches()
+                await backfill()
+                seen.push((await coverOf("one-a")) ? "logo" : "none")
+            }
+            expect(new Set(seen.slice(2)).size, seen.join(" > ")).toBe(1)
+        } finally {
+            vi.stubGlobal("fetch", real)
+        }
+    }, 30_000)
+})
+
+describe("how often a site is asked for covers", () => {
+    const visits = async (n: number) => {
+        for (let i = 1; i <= n; i++) {
+            clearSourceResponseCaches() // a chapter read takes longer than the one minute cache
+            await captureChapter(chapterUrl("lantern-keeper", i))
+            await settle()
+        }
+    }
+    it("a few times at most over ten chapters of a title it has no cover for", async () => {
+        net.page = () => page("", "The Lantern Keeper's Oath")
+        await db.manga.put(title("lantern-keeper", "The Lantern Keeper's Oath"))
+        await visits(10)
+        expect(seriesAsks()).toBeLessThanOrEqual(3)
+    }, 30_000)
+
+    it("a few times at most over ten chapters when all it names is a logo", async () => {
+        net.cover = `${ORIGIN}/static/share-card.png`
+        await db.manga.bulkPut([
+            title("lantern-keeper", "The Lantern Keeper's Oath"),
+            title("other", "Harbor Lights", { coverUrl: net.cover })
+        ])
+        await visits(10)
+        expect(seriesAsks()).toBeLessThanOrEqual(3)
+    }, 30_000)
+
+    it("not again in the metadata pass after a few failures", async () => {
+        net.seriesUp = false
+        await db.manga.bulkPut(Array.from({ length: 12 }, (_, i) => title(`t-${i}`, `Unlisted Story ${i}`)))
+        await backfillMangaGenres()
+        expect(new Set(net.calls.filter(u => u.startsWith(`${ORIGIN}/comics/`))).size).toBeLessThanOrEqual(3)
+    }, 60_000)
+
+    it("not at all for covers on an image host without access", async () => {
+        net.blockedHost = "cdn.reader.example"
+        holdsAccess.mockImplementation(async ({ origins }) => !origins.some(o => o.includes("cdn.")))
+        net.page = url =>
+            page(`<meta property="og:image" content="https://cdn.reader.example/covers/${url.split("/").pop()}.jpg"/>`)
+        await db.manga.bulkPut(
+            Array.from({ length: 10 }, (_, i) =>
+                title(`t-${i}`, `Unlisted Story ${i}`, { coverUrl: `https://cdn.reader.example/covers/t-${i}.jpg` })
+            )
+        )
+        for (let p = 0; p < 3; p++) {
+            clearSourceResponseCaches()
+            await backfill()
+        }
+        expect({ series: seriesAsks(), cdn: net.calls.filter(u => u.includes("cdn.reader")).length }).toEqual({
+            series: 0,
+            cdn: 0
+        })
+    }, 60_000)
+
+    it("not again soon after it asks to slow down", async () => {
+        net.page = () => new Response("slow down", { status: 429 })
+        await db.manga.put(title("lantern-keeper", "The Lantern Keeper's Oath"))
+        for (let i = 1; i <= 3; i++) {
+            clearSourceResponseCaches()
+            await captureChapter(chapterUrl("lantern-keeper", i))
+            await settle()
+        }
+        expect(seriesAsks()).toBe(1)
+    }, 30_000)
+
+    it("again once a day has passed, as the cover may be there by now", async () => {
+        net.page = () => page("", "The Lantern Keeper's Oath")
+        await db.manga.put(title("lantern-keeper", "The Lantern Keeper's Oath"))
+        await visits(2)
+        expect(seriesAsks()).toBe(1)
+        await later(COVER_ANSWER_MS)
+        net.page = undefined
+        await visits(1)
+        expect(await coverOf("lantern-keeper")).toBe(net.cover)
+    })
+})
+
+describe("a cover changed elsewhere to an address on a host without access", () => {
+    it("is not hidden behind the old image", async () => {
+        net.blockedHost = "cdn.reader.example"
+        holdsAccess.mockImplementation(async ({ origins }) => !origins.some(o => o.includes("cdn.")))
+        const wrong = `${ORIGIN}/covers/another-series.jpg`
+        const right = "https://cdn.reader.example/covers/lantern.jpg"
+        const row = title("lantern-keeper", "The Lantern Keeper's Oath", { coverUrl: wrong })
+        await db.manga.put(row)
+        await db.covers.put({ mangaId: row.id, blob: new Blob([`img:${wrong}`]), cachedAt: 1, fetchedFrom: wrong })
+        await applyRemoteItem({ ...toSyncItem({ ...row, coverUrl: right }), clientUpdatedAt: Date.now() } as never)
+        for (let i = 0; i < 3; i++) await backfill()
+        // The pages show the saved image when there is one, else the address (coverSrcs[id] ?? coverUrl).
+        expect((await imageOf(row.id)) ?? (await coverOf("lantern-keeper"))).not.toBe(`img:${wrong}`)
+    })
+})
+
+describe("the og:image tag", () => {
+    it.each([
+        ["an extra attribute", `<meta property="og:image" itemprop="image" content="${ORIGIN}/covers/a.jpg"/>`],
+        ["single quotes", `<meta property='og:image' content='${ORIGIN}/covers/a.jpg'/>`],
+        ["content first", `<meta content="${ORIGIN}/covers/a.jpg" property="og:image"/>`]
+    ])("is read with %s", async (_n, tag) => {
+        net.page = () => page(tag)
+        expect(await resolveCoverFor({ sourceId: SOURCE, sourceMangaId: "a", mangaUrl: `${ORIGIN}/comics/a` })).toBe(
+            `${ORIGIN}/covers/a.jpg`
+        )
+    })
+
+    it("may hold an apostrophe, also for a profile saved without a cover pattern", async () => {
+        const { coverPattern: _drop, ...series } = parsed.profile.series
+        registerProfile({ ...parsed.profile, series } as never)
+        net.page = () => page(`<meta property="og:image" content="${ORIGIN}/covers/keeper's-oath.jpg"/>`)
+        expect(await resolveCoverFor({ sourceId: SOURCE, sourceMangaId: "a", mangaUrl: `${ORIGIN}/comics/a` })).toBe(
+            `${ORIGIN}/covers/keeper's-oath.jpg`
+        )
+    })
+
+    it("is refused when the address is longer than the account takes", async () => {
+        net.cover = `${ORIGIN}/covers/lantern.jpg?sig=${"a".repeat(2100)}`
+        await captureChapter(chapterUrl("lantern-keeper", 1))
+        await settle()
+        const row = (await db.manga.get(idOf("lantern-keeper")))!
+        expect(row.coverUrl).toBeUndefined()
+        expect(toSyncItem(row).coverUrl).toBeNull()
+    })
+
+    it("may name a file after its size", async () => {
+        net.cover = `${ORIGIN}/manga/lantern-keeper/300x400.jpg`
+        await captureChapter(chapterUrl("lantern-keeper", 1))
+        await settle()
+        expect(await coverOf("lantern-keeper")).toBe(net.cover)
+    })
+
+    it("is read in little time from a page full of unclosed tags", async () => {
+        const { coverPattern: _drop, ...series } = parsed.profile.series
+        registerProfile({ ...parsed.profile, series } as never)
+        const took: number[] = []
+        for (const n of [100, 200, 400]) {
+            clearSourceResponseCaches()
+            net.page = () =>
+                new Response(`<meta property="og:image" `.repeat(n), { headers: { "content-type": "text/html" } })
+            const t = performance.now()
+            await resolveCoverFor({ sourceId: SOURCE, sourceMangaId: "a", mangaUrl: `${ORIGIN}/comics/a` })
+            took.push(Math.round(performance.now() - t))
+        }
+        expect(took[2], took.join(" > ")).toBeLessThan(200)
+    }, 60_000)
+})
+
+describe("storage failures and races", () => {
+    it("a title removed while its cover downloads is not recreated", async () => {
+        await db.manga.put(title("lantern-keeper", "The Lantern Keeper's Oath"))
+        const real = globalThis.fetch
+        vi.stubGlobal("fetch", async (input: unknown) => {
+            await db.manga.delete(idOf("lantern-keeper"))
+            return real(input as never)
+        })
+        try {
+            await backfill()
+        } finally {
+            vi.stubGlobal("fetch", real)
+        }
+        expect(await db.manga.count()).toBe(0)
+        expect(await db.covers.count()).toBe(0)
+    })
+
+    it("a logo settles when storage is full", async () => {
+        net.cover = `${ORIGIN}/static/share-card.png`
+        const set = vi.spyOn(fakeBrowser.storage.local, "set").mockRejectedValue(new Error("QuotaExceeded"))
+        await db.manga.bulkPut([title("one-a", "Aaa Real Name"), title("two-b", "Bbb Real Name")])
+        const seen: string[] = []
+        for (let i = 0; i < 5; i++) {
+            clearSourceResponseCaches()
+            await backfill()
+            seen.push((await coverOf("one-a")) ? "logo" : "none")
+        }
+        set.mockRestore()
+        expect(new Set(seen.slice(1)).size, seen.join(" > ")).toBe(1)
+    }, 30_000)
+
+    it("an image that cannot be saved leaves the address, and is fetched at the next pass", async () => {
+        await db.manga.put(title("lantern-keeper", "The Lantern Keeper's Oath"))
+        const put = vi.spyOn(db.covers, "put").mockRejectedValue(new Error("QuotaExceeded") as never)
+        await captureChapter(chapterUrl("lantern-keeper", 1))
+        await settle()
+        put.mockRestore()
+        await backfill()
+        expect(await coverOf("lantern-keeper")).toBe(net.cover)
+        expect(await imageOf(idOf("lantern-keeper"))).toBe(`img:${net.cover}`)
+    })
+
+    it.each([404, 429, 500])(
+        "a saved cover stays when the series page answers %i",
+        async status => {
+            const good = `${ORIGIN}/covers/lantern.jpg`
+            const row = title("lantern-keeper", "The Lantern Keeper's Oath", { coverUrl: good })
+            await db.manga.put(row)
+            await db.covers.put({ mangaId: row.id, blob: new Blob(["x"]), cachedAt: 1, fetchedFrom: good })
+            net.page = () => new Response("no", { status })
+            net.aniList = [media(1, "The Lantern Keeper's Oath")]
+            await captureChapter(chapterUrl("lantern-keeper", 1))
+            await settle()
+            await backfill()
+            expect(await coverOf("lantern-keeper")).toBe(good)
+        },
+        20_000
+    )
 })

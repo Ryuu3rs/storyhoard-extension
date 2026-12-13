@@ -55,15 +55,17 @@ function titleKey(row: CoverRow): string | undefined {
     return normalized ? `title:${normalized}` : undefined
 }
 
-// The shorter names a title starts with, at a word end: "night walker (colored)" starts with "night walker". A
-// single short word is left out, since unrelated series share one.
-function shorterNames(key: string): string[] {
-    const words = key.split(" ")
-    return words
-        .slice(1)
-        .map((_, i) => words.slice(0, i + 1).join(" "))
-        .map(name => name.replace(/[\s:,(~-]+$/, ""))
-        .filter(name => name.length >= "title:".length + 6)
+// Words that name an edition or a part of one series, which often share its art.
+const EDITION =
+    /[\s:,~([-]+(?:(?:full[\s-])?colou?r(?:ed)?|official|digital|uncensored|(?:season|part)\s\d{1,2}|\d{1,2}(?:st|nd|rd|th)\sseason)(?:\s(?:edition|version|ver))?[\s\])~-]*$/
+
+// "night walker (colored)" and "night walker season 2" are both "night walker". Any other longer name is another
+// series: "dragon slayer" is not "dragon".
+function seriesKey(row: CoverRow): string | undefined {
+    const key = titleKey(row)
+    if (key === undefined) return undefined
+    const series = key.replace(EDITION, "")
+    return series.length > "title:".length ? series : key
 }
 
 type Ids = { anilist: Set<number>; work: Set<string> }
@@ -72,8 +74,8 @@ const disagree = <T>(a: Set<T>, b: Set<T>) => a.size > 0 && b.size > 0 && ![...a
 
 // How many works the rows stand for. One work is often tracked under two names (an English and a
 // romaji title on different sites), so rows sharing an AniList id or a work id, directly or through
-// another row, count once. A shared name joins them too, and so does an edition named after its series
-// ("Night Walker (Colored)"), unless their ids say they are different works.
+// another row, count once. A shared name joins them too, editions and seasons included, unless their ids say
+// they are different works.
 function distinctWorks(rows: readonly CoverRow[]): number {
     const parent = rows.map((_, i) => i)
     const ids: Ids[] = rows.map(row => ({
@@ -104,16 +106,13 @@ function distinctWorks(rows: readonly CoverRow[]): number {
         })
     }
     joinOn(idKeys, () => true)
-    const compatible = (a: number, b: number) =>
-        !disagree(ids[a]!.anilist, ids[b]!.anilist) && !disagree(ids[a]!.work, ids[b]!.work)
-    const keys = rows.map(titleKey)
-    joinOn(row => [titleKey(row)].filter(key => key !== undefined), compatible)
-    keys.forEach((key, i) => {
-        for (const name of key ? shorterNames(key) : []) {
-            const series = keys.indexOf(name)
-            if (series >= 0 && compatible(find(i), find(series))) join(i, series)
-        }
-    })
+    joinOn(
+        row => {
+            const key = seriesKey(row)
+            return key ? [key] : []
+        },
+        (a, b) => !disagree(ids[a]!.anilist, ids[b]!.anilist) && !disagree(ids[a]!.work, ids[b]!.work)
+    )
     return new Set(rows.map((_, i) => find(i))).size
 }
 
@@ -135,10 +134,9 @@ function sharedAcrossWorks<T extends CoverRow>(rows: readonly T[], keyOf: (row: 
     return out
 }
 
-// Whether another work among `rows` already has this address as its cover.
-export function sharedWithAnotherWork(title: CoverRow, coverUrl: string, rows: readonly CoverRow[]): boolean {
-    const holders = rows.filter(row => row.id !== title.id && row.coverUrl === coverUrl)
-    return holders.length > 0 && distinctWorks([title, ...holders]) > 1
+// Whether any of `others` is another work than `title`.
+export function includesAnotherWork(title: CoverRow, others: readonly CoverRow[]): boolean {
+    return others.length > 0 && distinctWorks([title, ...others]) > 1
 }
 
 export function placeholderCoverIds(rows: readonly CoverRow[]): Set<string> {
@@ -147,6 +145,15 @@ export function placeholderCoverIds(rows: readonly CoverRow[]): Set<string> {
     )
     for (const row of rows) if (isPlaceholderCoverUrl(row.coverUrl)) out.add(row.id)
     return out
+}
+
+// The titles among `rows` whose image has the same bytes. Only images of equal size are read.
+export async function holdersOfImage<T extends { blob: Blob }>(blob: Blob, rows: readonly T[]): Promise<T[]> {
+    const sameSize = rows.filter(row => row.blob.size === blob.size)
+    if (sameSize.length === 0) return []
+    const digest = await digestOf(blob)
+    const digests = await Promise.all(sameSize.map(row => digestOf(row.blob)))
+    return sameSize.filter((_, i) => digests[i] === digest)
 }
 
 async function digestOf(blob: Blob): Promise<string> {

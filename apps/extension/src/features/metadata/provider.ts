@@ -33,7 +33,8 @@ export type MetadataQuery = {
 
 export interface MetadataProvider {
     readonly name: string
-    resolve(query: MetadataQuery): Promise<MetadataResult | null>
+    // null on no match. `onFailure` is called when the catalog gave no answer, which says nothing about a match.
+    resolve(query: MetadataQuery, onFailure?: () => void): Promise<MetadataResult | null>
     getByAnilistId?(id: number): Promise<MetadataResult | null>
     // Every Latin search title AniList knows for a media id, best-first (english,
     // romaji, then synonyms). Lets the source resolver try tracker-authoritative

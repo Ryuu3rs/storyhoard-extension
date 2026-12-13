@@ -42,38 +42,49 @@ export async function hasFreshCover(mangaId: string, coverUrl: string, now = Dat
     return age >= 0 && age < COVER_REFRESH_MS
 }
 
-// Cover addresses found out to be a picture their site shows for any title. Kept on this device only: every device
-// finds out for itself, and the list only stops a look from saving one, so two devices never undo each other.
-const STAND_IN_COVERS_KEY = "standInCovers"
-const STAND_IN_COVERS_MAX = 300
+// What the series page of a title last said about its cover, so it is not asked again on every visit and pass.
+// `failed` when it gave no answer; `url` when it named a cover, kept also when that cover was not taken.
+export type CoverAnswer = { at: number; url?: string; failed?: true }
+// Failed requests in a row to a source, and until when it is left alone because of them.
+export type CoverSourceState = { failures: number; pausedUntil?: number }
+export type CoverLookups = { answers: Record<string, CoverAnswer>; sources: Record<string, CoverSourceState> }
 
-async function readStandInCovers(): Promise<string[]> {
+const COVER_LOOKUPS_KEY = "coverLookups"
+const COVER_ANSWERS_MAX = 1000
+
+const isRecord = (value: unknown): value is Record<string, unknown> => typeof value === "object" && value !== null
+
+// Kept on this device only. Losing it costs one more request per title.
+export async function readCoverLookups(): Promise<CoverLookups> {
     try {
-        const stored = (await browser.storage.local.get(STAND_IN_COVERS_KEY))[STAND_IN_COVERS_KEY]
-        return Array.isArray(stored) ? stored.filter(url => typeof url === "string") : []
+        const stored: unknown = (await browser.storage.local.get(COVER_LOOKUPS_KEY))[COVER_LOOKUPS_KEY]
+        if (isRecord(stored) && isRecord(stored["answers"]) && isRecord(stored["sources"])) {
+            return stored as CoverLookups
+        }
     } catch {
-        return []
+        // No storage: nothing is known yet.
     }
+    return { answers: {}, sources: {} }
 }
 
-export async function standInCovers(): Promise<ReadonlySet<string>> {
-    return new Set(await readStandInCovers())
-}
+let lookupWrites: Promise<void> = Promise.resolve()
 
-let standInWrites: Promise<void> = Promise.resolve()
-
-export function rememberStandInCover(coverUrl: string): Promise<void> {
-    standInWrites = standInWrites.then(async () => {
-        const known = await readStandInCovers()
-        if (known.includes(coverUrl)) return
-        const kept = [...known, coverUrl].slice(-STAND_IN_COVERS_MAX)
+export function updateCoverLookups(change: (lookups: CoverLookups) => void): Promise<void> {
+    lookupWrites = lookupWrites.then(async () => {
+        const lookups = await readCoverLookups()
+        change(lookups)
+        const answers = Object.entries(lookups.answers)
+        if (answers.length > COVER_ANSWERS_MAX) {
+            answers.sort(([, a], [, b]) => b.at - a.at)
+            lookups.answers = Object.fromEntries(answers.slice(0, COVER_ANSWERS_MAX))
+        }
         try {
-            await browser.storage.local.set({ [STAND_IN_COVERS_KEY]: kept })
+            await browser.storage.local.set({ [COVER_LOOKUPS_KEY]: lookups })
         } catch {
-            // Found out again at the next look.
+            // Asked again at the next look.
         }
     })
-    return standInWrites
+    return lookupWrites
 }
 
 export async function getCachedCover(mangaId: string): Promise<Blob | undefined> {

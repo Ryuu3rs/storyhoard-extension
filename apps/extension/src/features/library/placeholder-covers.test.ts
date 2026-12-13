@@ -12,6 +12,7 @@ describe("isPlaceholderCoverUrl", () => {
     it("keeps ordinary cover addresses", () => {
         expect(isPlaceholderCoverUrl("https://cdn.example/covers/solo-leveling.jpg")).toBe(false)
         expect(isPlaceholderCoverUrl("https://cdn.example/covers/loading-the-hero/cover.jpg")).toBe(false)
+        expect(isPlaceholderCoverUrl("https://cdn.example/covers/night-walker/300x400.jpg")).toBe(false)
         expect(isPlaceholderCoverUrl(undefined)).toBe(false)
     })
 })
@@ -97,19 +98,35 @@ describe("placeholderCoverIds", () => {
         expect(ids.size).toBe(0)
     })
 
-    it("keeps a cover an edition shares with its series, unless their ids differ or only a short word matches", () => {
+    it("keeps a cover an edition or season shares with its series, unless their ids differ", () => {
         const cover = "https://reader.example/covers/a.jpg"
         const flagged = (...rows: Array<{ title: string; anilistId?: number }>) =>
             placeholderCoverIds(rows.map((row, i) => ({ id: `t${i}`, coverUrl: cover, ...row }))).size
         expect(flagged({ title: "Night Walker" }, { title: "Night Walker (Colored)" })).toBe(0)
-        expect(flagged({ title: "Night Walker" }, { title: "Night Walkers" })).toBe(2)
-        expect(flagged({ title: "Night" }, { title: "Night Walker" })).toBe(2)
+        expect(flagged({ title: "Night Walker" }, { title: "Night Walker - Official" })).toBe(0)
+        expect(flagged({ title: "Night Walker" }, { title: "Night Walker: Full Color Edition" })).toBe(0)
+        expect(flagged({ title: "Night Walker Season 2" }, { title: "Night Walker 3rd Season" })).toBe(0)
         expect(
             flagged({ title: "Night Walker", anilistId: 1 }, { title: "Night Walker (Colored)", anilistId: 2 })
         ).toBe(2)
         expect(
             flagged({ title: "Night Walker" }, { title: "Night Walker (Colored)" }, { title: "Harbor Lights" })
         ).toBe(3)
+    })
+
+    it.each([
+        ["Dragon", "Dragon Slayer"],
+        ["Night Walker", "Night Walkers"],
+        ["Night Walker", "Night Walker and the Harbor Lights"],
+        ["Official", "Digital"]
+    ])("flags an image shared by %s and %s, which only start or end alike", (a, b) => {
+        const coverUrl = "https://reader.example/static/share-card.png"
+        expect(
+            placeholderCoverIds([
+                { id: "a", title: a, coverUrl },
+                { id: "b", title: b, coverUrl }
+            ]).size
+        ).toBe(2)
     })
 
     it("flags the MAL no-image icon even on a single entry", () => {

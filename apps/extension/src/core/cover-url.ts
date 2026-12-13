@@ -1,7 +1,15 @@
 import { isPublicHttpsUrl } from "@amr/source-sdk"
 
+// The longest address the account takes. A longer one is refused, not cut, since a cut address is another address.
+export const MAX_COVER_URL_LENGTH = 2000
+
 // The only cover addresses kept on a row: a refused one would still be loaded by <img> on every view.
 export function isPublicCoverUrl(raw: unknown): raw is string {
+    return isPublicImageUrl(raw) && raw.length <= MAX_COVER_URL_LENGTH
+}
+
+// An address an image may be downloaded from, whatever its length: a redirect often ends on a long signed one.
+export function isPublicImageUrl(raw: unknown): raw is string {
     if (typeof raw !== "string") return false
     try {
         return isPublicHttpsUrl(new URL(raw))
@@ -20,13 +28,10 @@ export function isPlaceholderCoverUrl(url: string | undefined): boolean {
     if (/^data:image\/svg/i.test(url)) return true
     const path = url.split(/[?#]/)[0] ?? url
     const file = (path.split("/").pop() ?? "").replace(/\.[a-z0-9]+$/i, "")
-    return PLACEHOLDER_FILE.test(file) || /^\d{1,3}x\d{1,3}$/.test(file)
+    return PLACEHOLDER_FILE.test(file) || /^\d{1,2}x\d{1,2}$/.test(file)
 }
 
-export const MAX_COVER_URL_LENGTH = 2048
-
-// A cover named in a server answer: public https and a sane length, or none. A longer one is refused, not
-// cut, since a cut address is another address.
+// A cover named in a server answer: public https and a sane length, or none.
 export function publicCoverOrNull(raw: unknown): string | null {
-    return typeof raw === "string" && raw.length <= MAX_COVER_URL_LENGTH && isPublicCoverUrl(raw) ? raw : null
+    return isPublicCoverUrl(raw) ? raw : null
 }

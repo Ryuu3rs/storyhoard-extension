@@ -100,6 +100,25 @@ describe("anilistProvider.resolve", () => {
         expect(await anilistProvider.resolve({ title: "x" })).toBeNull()
     })
 
+    it("tells a failed lookup from one that found nothing", async () => {
+        const failed = vi.fn()
+        for (const answer of [
+            async () => new Response("{}", { status: 429 }),
+            async () => Response.json({ data: null }),
+            async () => Promise.reject(new TypeError("Failed to fetch"))
+        ]) {
+            vi.stubGlobal("fetch", vi.fn(answer))
+            expect(await anilistProvider.resolve({ title: "Quiet Baker" }, failed)).toBeNull()
+        }
+        expect(failed).toHaveBeenCalledTimes(3)
+        vi.stubGlobal(
+            "fetch",
+            vi.fn(async () => Response.json({ data: { Page: { media: [] } } }))
+        )
+        expect(await anilistProvider.resolve({ title: "Quiet Baker" }, failed)).toBeNull()
+        expect(failed).toHaveBeenCalledTimes(3)
+    })
+
     it("returns null for an empty title without calling fetch", async () => {
         const fetchMock = vi.fn()
         vi.stubGlobal("fetch", fetchMock)

@@ -2894,6 +2894,141 @@ describe("covers found on two devices", () => {
         await staysSettled(a, b, random)
     })
 
+    const down = async () => {
+        const { SourceError } = await import("@amr/source-sdk")
+        return new SourceError("request-failed", "blocked")
+    }
+
+    it.each(SEEDS)(
+        "the site's cover survives a blocked series page on the device without access (seed %i)",
+        async seed => {
+            const random = rng(seed)
+            site = { x: `${CDN}/x.jpg` }
+            catalog = ["x"]
+            cdnReaders = ["A"]
+            const contains = vi
+                .spyOn(fakeBrowser.permissions, "contains")
+                .mockImplementation(
+                    (async ({ origins }: { origins: string[] }) =>
+                        cdnReaders.includes(acted.name) || !origins[0]!.startsWith(CDN)) as never
+                )
+            try {
+                const [a, b] = await startWith(title("x", { coverUrl: `${CDN}/x.jpg` }))
+                const error = await down()
+                vi.mocked(resolveCoverFor).mockImplementation(async m => {
+                    if (acted.name === "B") throw error
+                    return site[m.sourceMangaId!]
+                })
+                const steps = shuffle(
+                    [a, b].flatMap(device => [() => act(device, backfill), () => sync(device), () => sync(device)]),
+                    random
+                )
+                for (const step of steps) await step()
+                await settle([b, a])
+                expect([coversOf(a), coversOf(b)]).toEqual([{ x: `${CDN}/x.jpg` }, { x: `${CDN}/x.jpg` }])
+            } finally {
+                contains.mockRestore()
+            }
+        }
+    )
+
+    it.each(SEEDS)("random failures: settle, keep a rating, no endless sync (seed %i)", async seed => {
+        const random = rng(seed)
+        site = { x: LOGO, y: LOGO, z: `${SITE}/covers/z.jpg` }
+        catalog = ["y", "z"]
+        const [a, b] = await startWith(title("x"), title("y"), title("z"))
+        const error = await down()
+        const normal = vi.mocked(resolveCoverFor).getMockImplementation()!
+        vi.mocked(resolveCoverFor).mockImplementation(async m => {
+            if (random() < 0.5) throw error
+            return site[m.sourceMangaId!]
+        })
+        const steps = shuffle(
+            [a, b].flatMap(device => [
+                ...["x", "y", "z"].map(id => () => act(device, () => visit(id))),
+                () => act(device, backfill),
+                () => act(device, backfill),
+                () => sync(device),
+                () => sync(device)
+            ]),
+            random
+        )
+        steps.splice(Math.floor(random() * steps.length), 0, () => act(b, () => rateHere("z", 4)))
+        for (const step of steps) await step()
+        vi.mocked(resolveCoverFor).mockImplementation(normal)
+        await settle(shuffle([a, b], random))
+        for (const device of [a, b]) expect(device.manga.find(m => m.id === "z")?.rating, device.name).toBe(4)
+        await staysSettled(a, b, random)
+    })
+
+    it.each(SEEDS)(
+        "a title removed on one device is not brought back by a cover found on the other (seed %i)",
+        async seed => {
+            const random = rng(seed)
+            site = { x: `${SITE}/covers/x.jpg` }
+            const [a, b] = await startWith(title("x"), title("k"))
+            await act(a, () => removeHere("x"))
+            const steps = shuffle(
+                [
+                    () => act(b, () => visit("x")),
+                    () => act(b, backfill),
+                    () => sync(b),
+                    () => sync(b),
+                    () => sync(a),
+                    () => sync(a)
+                ],
+                random
+            )
+            for (const step of steps) await step()
+            await sync(a)
+            await sync(b)
+            await sync(a)
+            for (const device of [a, b])
+                expect(
+                    device.manga.map(m => m.id),
+                    device.name
+                ).toEqual(["k"])
+        }
+    )
+
+    it("a cover pass on B does not undo a removal made earlier on A", async () => {
+        site = { x: `${SITE}/covers/x.jpg` }
+        const [a, b] = await startWith(title("x"), title("k"))
+        await act(a, () => removeHere("x"))
+        await act(b, backfill)
+        await sync(b)
+        await sync(a)
+        await sync(b)
+        for (const device of [a, b])
+            expect(
+                device.manga.map(m => m.id),
+                device.name
+            ).toEqual(["k"])
+    })
+
+    it("without the cover pass the removal holds", async () => {
+        const [a, b] = await startWith(title("x"), title("k"))
+        await act(a, () => removeHere("x"))
+        await sync(b)
+        await sync(a)
+        await sync(b)
+        for (const device of [a, b])
+            expect(
+                device.manga.map(m => m.id),
+                device.name
+            ).toEqual(["k"])
+    })
+
+    it("a real cover comes back once the other name of the series is gone", async () => {
+        site = { x: `${SITE}/covers/s.jpg`, y: `${SITE}/covers/s.jpg` }
+        const [a] = await startWith(title("x", { coverUrl: site["x"]! }), title("y", { coverUrl: site["y"]! }))
+        await act(a, backfill)
+        await act(a, () => removeHere("y"))
+        await act(a, backfill)
+        await act(a, backfill)
+        expect(coversOf(a)).toEqual({ x: site["x"] })
+    })
+
     it("leave the cover the reader chose on the account alone", async () => {
         const chosen = "https://weeb.example/covers/chosen.jpg"
         site = { x: `${SITE}/covers/x.jpg` }

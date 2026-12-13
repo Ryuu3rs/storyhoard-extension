@@ -32,13 +32,12 @@ import {
     readProfileHealth,
     recordChallengedSites,
     recordProfileRuns,
-    resolveCoverFor,
     resolveGenresFor,
     rollBackHealedRecipe,
     searchManga,
     type ProfileRunObservation
 } from "../sources"
-import { fillMissingCover, mayFillCover, saveCoverImage } from "../library"
+import { findMissingCover, mayFillCover, saveCoverImage } from "../library"
 import { resolveMetadata } from "../metadata"
 import { diag } from "../../core/log"
 import { getSettings } from "../../settings"
@@ -1309,10 +1308,9 @@ export async function backfillMangaGenres(): Promise<void> {
             if (genreBackfillAborted) break
             if (!manga.coverUrl) {
                 try {
-                    const coverUrl = await resolveCoverFor(source)
-                    if (coverUrl) await fillMissingCover(manga.id, coverUrl)
+                    await findMissingCover(manga.id, source)
                 } catch {
-                    // Skip - source may not support covers or fetch failed transiently
+                    // Skip - the cover pass tries again
                 }
             }
             // Metadata catalog: fill the publication status (and any genres/cover the

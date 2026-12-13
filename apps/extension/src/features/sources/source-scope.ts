@@ -13,10 +13,8 @@ import {
     type InterpolationScope,
     type SiteProfile
 } from "@amr/source-engine"
-import { isNonPublicHost, isPublicSuffixHost } from "@amr/source-sdk"
+import { isNonPublicHost } from "@amr/source-sdk"
 import { ANILIST_API_ORIGIN, GITHUB_API_ORIGIN, METADATA_COVER_ORIGINS, SOURCE_ORIGINS } from "./permissions"
-
-export { isPublicSuffixHost, registrableDomain } from "@amr/source-sdk"
 
 // The extension's own services and accounts, never a reader to add.
 const FIRST_PARTY_HOSTS = ["weeb.ltd", "anilist.co", "myanimelist.net", "github.com"]
@@ -82,6 +80,70 @@ function isSafeSelector(selector: string | undefined): boolean {
 
 const HOST_PATTERN = /^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)+$/
 const MAX_DOMAINS = 10
+
+// Hosts that are a registry or a shared-hosting suffix, not one site: whoever controls a name under
+// them is unrelated to whoever controls the suffix, so a profile can never claim the suffix itself
+// (and so can never scope itself over every tenant). A conservative screen, not a full public
+// suffix list: country second-level registries (co.uk, com.au, ...) by shape, and the common
+// shared-hosting suffixes by name. A site hosted AT a name under one (my-site.github.io) is fine.
+const REGISTRY_SUFFIX = /^(?:ac|co|com|ed|edu|go|gov|gob|id|ltd|me|mil|ne|net|nom|or|org|plc|sch)\.[a-z]{2}$/
+const SHARED_HOSTING_SUFFIXES = new Set([
+    "github.io",
+    "gitlab.io",
+    "pages.dev",
+    "workers.dev",
+    "r2.dev",
+    "vercel.app",
+    "netlify.app",
+    "herokuapp.com",
+    "blogspot.com",
+    "wordpress.com",
+    "wixsite.com",
+    "weebly.com",
+    "web.app",
+    "firebaseapp.com",
+    "appspot.com",
+    "onrender.com",
+    "fly.dev",
+    "glitch.me",
+    "repl.co",
+    "azurewebsites.net",
+    "cloudfront.net",
+    "amazonaws.com",
+    "ngrok.io",
+    "trycloudflare.com",
+    "duckdns.org",
+    "no-ip.org",
+    "ddns.net",
+    "myshopify.com",
+    "tumblr.com",
+    "neocities.org",
+    "eu.org",
+    "000webhostapp.com",
+    "rf.gd",
+    "epizy.com",
+    "infinityfreeapp.com",
+    "surge.sh",
+    "carrd.co",
+    "webflow.io",
+    "deno.dev",
+    "jimdofree.com",
+    "pythonanywhere.com"
+])
+
+export function isPublicSuffixHost(host: string): boolean {
+    return REGISTRY_SUFFIX.test(host) || SHARED_HOSTING_SUFFIXES.has(host)
+}
+
+// The name one owner controls: the last two labels, or three under a registry or shared-hosting suffix
+// (a.example.co.uk is example.co.uk, a.my-site.github.io is my-site.github.io). Every suffix screened above
+// is two labels long. The list is short on purpose: tenants of a free host missing from it count as one site
+// for the per-site auto-add caps, and the global hourly auto-add cap still bounds what any of them can add.
+export function registrableDomain(host: string): string {
+    const labels = host.toLowerCase().replace(/\.$/, "").split(".")
+    if (labels.length <= 2) return labels.join(".")
+    return labels.slice(isPublicSuffixHost(labels.slice(-2).join(".")) ? -3 : -2).join(".")
+}
 
 function parsePublicHost(host: string): URL | undefined {
     if (!HOST_PATTERN.test(host)) return undefined

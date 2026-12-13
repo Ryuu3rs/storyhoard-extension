@@ -133,6 +133,24 @@ describe("buildPatch", () => {
         expect(buildPatch({ ...base, rating: 4 }, base, 100)?.clientUpdatedAt).toBe(5001)
     })
 
+    it("sends a cover on its own as no newer than what the account last showed, so a removal made since wins", () => {
+        const cover = "https://reader.example/covers/a.jpg"
+        expect(buildPatch({ ...base, coverUrl: cover }, base, 9000)).toEqual({
+            clientId: "a",
+            patch: true,
+            clientUpdatedAt: 5001,
+            coverUrl: cover
+        })
+        expect(buildPatch({ ...base, coverUrl: cover, rating: 4 }, base, 9000)?.clientUpdatedAt).toBe(9000)
+    })
+
+    it.each([{ genres: ["Drama"] }, { status: "completed" as const }, { latestChapterNumber: 99 }, { notes: "x" }])(
+        "keeps the device's clock on every other change (%o)",
+        change => {
+            expect(buildPatch({ ...base, ...change }, base, 9000)?.clientUpdatedAt).toBe(9000)
+        }
+    )
+
     it("stamps a status change", () => {
         const patch = buildPatch({ ...base, readingStatus: "paused", readingStatusUpdatedAt: 7000 }, base, 9000)
         expect(patch).toMatchObject({ readingStatus: "paused", readingStatusUpdatedAt: 7000 })

@@ -53,16 +53,22 @@ export function dirtyFields(current: SyncValues, shadow: SyncValues): MergedFiel
     return MERGED_FIELDS.filter(field => !same(current[field], shadow[field]))
 }
 
+// Found by the extension itself, never set by the reader. Such a change is no reason to keep a title the reader
+// removed on another device, so a patch of only these counts as the moment after what the account last showed: a
+// removal made since is newer. If the account moved on instead, the patch is refused and sent again after its row.
+const FOUND_FIELDS: ReadonlySet<MergedField> = new Set<MergedField>(["coverUrl"])
+
 // A single-row patch for those changes: absent keeps, null clears. Lowering a number needs its reset
 // stamp, and a status change carries its own clock. The row clock must beat the server's or the whole
 // row is refused, so it is never older than the shadow's.
 export function buildPatch(current: SyncItem, shadow: SyncValues, now: number): SyncItem | null {
     const fields = dirtyFields(current, shadow)
     if (fields.length === 0) return null
+    const afterShown = (shadow.clientUpdatedAt ?? 0) + 1
     const patch: Record<string, unknown> = {
         clientId: current.clientId,
         patch: true,
-        clientUpdatedAt: Math.max(now, (shadow.clientUpdatedAt ?? 0) + 1)
+        clientUpdatedAt: fields.every(field => FOUND_FIELDS.has(field)) ? afterShown : Math.max(now, afterShown)
     }
     for (const field of fields) patch[field] = current[field] ?? null
     // The account takes a chapter link only with the number it belongs to, and a new link for the same number

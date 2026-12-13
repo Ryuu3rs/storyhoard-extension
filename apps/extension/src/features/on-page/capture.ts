@@ -28,12 +28,11 @@ import {
     isHostnameTitle,
     isProfileSource,
     resolveChapterUrl,
-    resolveCoverFor,
     resolveMangaMetadata
 } from "../sources"
 import { getSettings } from "../../settings"
 import { scheduleChapterListRefresh } from "../updates"
-import { fetchCoverBlob, fillMissingCover, proxiedCoverUrl } from "../library"
+import { fetchCoverBlob, findMissingCover, proxiedCoverUrl, takeSiteCover } from "../library"
 import { seriesNameFromPage, type PageNameSignals } from "./series-name"
 
 // URLs currently being captured - deduplicate concurrent calls for the same URL
@@ -285,7 +284,7 @@ async function doCaptureChapter(url: string) {
             }
         }
     } else if (!needsMetadata) {
-        void findMissingCover(resolved.manga)
+        void fillMissingCover(resolved.manga)
     }
 
     // Fire-and-forget: cache the full chapter list so the on-page panel can
@@ -344,16 +343,13 @@ async function foldEarlierVisitRows(mangaId: string, chapter: SourceChapter, pag
 
 // A chapter page may carry no cover, and the startup pass that fills them only runs when the browser restarts.
 // The series page has one, so a new title does not have to wait.
-async function findMissingCover(manga: SourceManga): Promise<void> {
+async function fillMissingCover(manga: SourceManga): Promise<void> {
     try {
-        const stored = await db.manga.get(manga.manga.id)
-        if (!stored || stored.coverUrl) return
-        const coverUrl = await resolveCoverFor({
+        await findMissingCover(manga.manga.id, {
             sourceId: manga.sourceId,
             sourceMangaId: manga.sourceMangaId,
             mangaUrl: manga.url
         })
-        if (coverUrl) await fillMissingCover(manga.manga.id, coverUrl)
     } catch (error) {
         console.debug("[AMR] Could not fill a missing cover", { mangaId: manga.manga.id, error })
     }
@@ -485,7 +481,7 @@ export async function refreshExternalMangaMetadata(
         }
         if (meta.coverUrl && !stored) details.coverUrl = meta.coverUrl
         if (Object.keys(details).length > 0) await setSeriesDetails(mangaId, details)
-        if (meta.coverUrl && stored) await fillMissingCover(mangaId, meta.coverUrl)
+        if (stored) await takeSiteCover(mangaId, { sourceId, ...mangaInfo }, meta.coverUrl)
     } catch (error) {
         console.debug("[AMR] External metadata refresh failed", { mangaId, error })
     }

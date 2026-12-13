@@ -43,15 +43,17 @@ const providers: MetadataProvider[] = import.meta.env.VITE_METADATA_API_ORIGIN
     ? [vpsProvider, anilistProvider]
     : [anilistProvider]
 
-export async function resolveMetadata(query: MetadataQuery): Promise<MetadataResult | null> {
+// null when no catalog has the title. `onFailure` is called when one could not be asked, so the caller can tell
+// "not found" from "no answer".
+export async function resolveMetadata(query: MetadataQuery, onFailure?: () => void): Promise<MetadataResult | null> {
     const title = query.title?.trim()
     if (!title) return null
     for (const provider of providers) {
         try {
-            const result = await provider.resolve(query)
+            const result = await provider.resolve(query, onFailure)
             if (result) return sanitizeMetadataResult(result)
         } catch {
-            // Provider unavailable - fall through to the next.
+            onFailure?.()
         }
     }
     return null
