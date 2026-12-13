@@ -199,9 +199,6 @@ export type LibraryBackup = {
         | "pre-update"
         | "auto"
     envelope: Awaited<ReturnType<typeof exportDatabase>>
-    // The titles the import or restore this was taken for brought in, and the account this device was in step with
-    // then. Going back to this point takes those titles off that account too.
-    added?: { accountId: string; ids: string[] }
 }
 
 // Response shape for the `data:backup:list` message: just enough to render a list

@@ -278,7 +278,7 @@ describe("library removals racing a sync", () => {
         hooks.pullItems = () => []
         let reset: Promise<unknown> | undefined
         hooks.beforePush = async () => {
-            reset ??= resetSyncBaseline(async () => ({ placed: [] }))
+            reset ??= resetSyncBaseline(async () => ({ added: [] }))
         }
         expect((await runAccountSync()).syncProblem).toBeUndefined()
         await reset
@@ -293,10 +293,10 @@ describe("library removals racing a sync", () => {
         // A reset from inside a sync's own write would wait for itself; none of the callers do that.
         await expect(
             Promise.race([
-                resetSyncBaseline(async () => ({ placed: [] })),
+                resetSyncBaseline(async () => ({ added: [] })),
                 new Promise(r => setTimeout(() => r("hung"), 500))
             ])
-        ).resolves.toEqual({ placed: [] })
+        ).resolves.toEqual({ added: [] })
     })
 
     it("a pulled title added here between the look and the create is merged, not replaced", async () => {

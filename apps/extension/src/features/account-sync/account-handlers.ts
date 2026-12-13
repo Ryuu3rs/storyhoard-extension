@@ -1,7 +1,7 @@
 import { normalizeTitle } from "@amr/normalize"
 import { clampTimestamp, db, healFutureUpdatedAt, isHttpUrl, type LibraryManga } from "../../core/db/database"
 import { promoteDetectedManga, removeSyncedMangaUnlessNewer } from "../../core/repositories/library"
-import { createBackup, noteBackupAdded, sanitizeMangaRow } from "../../core/repositories/backups"
+import { createBackup, sanitizeMangaRow } from "../../core/repositories/backups"
 import {
     addSyncedManga,
     applySyncAnswer,
@@ -40,8 +40,6 @@ import {
     getTombstones,
     isCurrentAccountRun,
     recordTombstone,
-    recordTombstones,
-    removalsAccountId,
     StaleAccountSyncError,
     startAccountRun,
     toSyncItem,
@@ -501,51 +499,33 @@ function withoutFlags(row: SyncItem): SyncValues {
 // account showed no longer tells local edits apart. The next sync pulls everything again and the newer
 // value wins, as on a first sync, instead of every restored value going out as a fresh edit. A sync running at that
 // moment ends and starts over: its answers are about the library as it was, and it must not push the restored values
-// before it has pulled. `rewrite` runs inside this, so no sync write falls between it and the reset. It answers which
-// titles it brought in, whose removals must no longer go out, and which of an undone import it took out, which leave
-// the account like any title removed here. `snapshotId` is the restore point taken before it. It must not wait on the
-// network.
-export function resetSyncBaseline<T extends LibraryRewrite>(rewrite: () => Promise<T>): Promise<T> {
+// before it has pulled. `rewrite` runs inside this, so no sync write falls between it and the reset, and only once the
+// next sync is sure to start over, so a write that fails later leaves nothing to be sent as an edit. It must not wait
+// on the network.
+export function resetSyncBaseline<T extends { added: readonly string[] }>(rewrite: () => Promise<T>): Promise<T> {
     return changeAccount(async () => {
-        const accountId = await accountInStep()
+        const profile = await getAccountProfile()
+        if (profile.shadowReady) await updateAccountProfile({ shadowReady: false, pullCursor: undefined })
+        await outdateSyncShadows("rewritten")
         const rewritten = await rewrite()
-        const { placed, undone, snapshotId } = rewritten
-        await forgetTombstones(placed)
-        if (accountId && snapshotId !== undefined) await noteAdded(snapshotId, accountId, placed)
-        if (undone && undone.accountId === (await removalsAccountId())) await recordTombstones(undone.ids)
         await outdateSyncShadows("rewritten")
         // The account may have taken the removal of a title being added again, and the rewritten row no longer says it
         // was placed here after it. Saying so now lets the next sync add it again instead of removing it here.
         const placedAt = Date.now()
         for (const mangaId of beingReAdded) await patchSyncedManga(mangaId, { placedAt, updatedAt: placedAt })
-        const profile = await getAccountProfile()
-        if (profile.shadowReady) await updateAccountProfile({ shadowReady: false, pullCursor: undefined })
+        await forgetTombstones([...rewritten.added, ...(await movesUndoneBy(rewritten.added))])
         return rewritten
     })
 }
 
-type LibraryRewrite = {
-    placed: readonly string[]
-    undone?: { accountId: string; ids: string[] }
-    snapshotId?: number
-}
-
-// The account, when this device holds what it holds. Before the first sync a title missing here may well be on the
-// account already, so undoing an import made then must not delete it there.
-async function accountInStep(): Promise<string | undefined> {
-    const { token, userId, invalid, shadowReady, lastSyncAt } = await getAccountProfile()
-    return token && !invalid && shadowReady && lastSyncAt > 0 ? userId : undefined
-}
-
-async function noteAdded(backupId: number, accountId: string, mangaIds: readonly string[]): Promise<void> {
-    if (mangaIds.length > 0) await noteBackupAdded(backupId, { accountId, ids: [...mangaIds] })
-}
-
-// Notes on a restore point which titles the import after it added, so going back to it takes them off the account
-// too.
-export async function noteAddedSince(backupId: number, mangaIds: readonly string[]): Promise<void> {
-    const accountId = await accountInStep()
-    if (accountId) await noteAdded(backupId, accountId, mangaIds)
+// Titles moved to another id whose new id the rewrite took out before either change was sent. Sending the removal
+// alone would leave neither on the account.
+async function movesUndoneBy(added: readonly string[]): Promise<string[]> {
+    const moves = Object.entries(await getTombstoneMoves()).filter(([from]) => !added.includes(from))
+    const here = new Set(
+        (await db.manga.bulkGet(moves.map(([, to]) => to))).flatMap(manga => (manga ? [manga.id] : []))
+    )
+    return moves.filter(([, to]) => !here.has(to)).map(([from]) => from)
 }
 
 // Titles whose old copy a running sync is removing from the account before it adds them again.

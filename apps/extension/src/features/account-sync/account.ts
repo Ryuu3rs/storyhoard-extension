@@ -7,6 +7,8 @@ import { getProtected, removeProtected, setProtected } from "../../core/protecte
 
 const TOMBSTONES_KEY = "accountTombstones"
 const TOMBSTONE_MOVES_KEY = "accountTombstoneMoves"
+const MOVED_TITLES_KEY = "accountMovedTitles"
+const MOVED_TITLES_MAX = 2000
 const LAST_ACCOUNT_KEY = "accountLastUserId"
 const REFUSED_ROWS_KEY = "accountRefusedRows"
 
@@ -121,13 +123,6 @@ export async function updateAccountProfile(patch: Partial<AccountProfile>): Prom
     return next
 }
 
-// The account this device is on, or the one it was on last. Parked removals are for that one.
-export async function removalsAccountId(): Promise<string | undefined> {
-    const { token, userId } = await getAccountProfile()
-    if (token) return userId
-    return (await browser.storage.local.get(LAST_ACCOUNT_KEY))[LAST_ACCOUNT_KEY] as string | undefined
-}
-
 // Remembers which account the device was on, so removals made while unlinked reach that account on
 // a re-link and never another one.
 export function clearAccountProfile(): Promise<AccountProfile> {
@@ -147,7 +142,7 @@ export async function forgetPendingForOtherAccount(userId: string): Promise<bool
     const last = (stored[LAST_ACCOUNT_KEY] as string | undefined) ?? (await getAccountProfile()).userId
     if (last !== undefined && last !== userId) {
         await withTombstoneLock(() =>
-            browser.storage.local.remove([TOMBSTONES_KEY, TOMBSTONE_MOVES_KEY, REFUSED_ROWS_KEY])
+            browser.storage.local.remove([TOMBSTONES_KEY, TOMBSTONE_MOVES_KEY, MOVED_TITLES_KEY, REFUSED_ROWS_KEY])
         )
     }
     await browser.storage.local.remove(LAST_ACCOUNT_KEY)
@@ -203,7 +198,11 @@ export async function recordTombstones(
             if (replacedBy) moves[mangaId] = replacedBy
             else delete moves[mangaId]
         }
-        await browser.storage.local.set({ [TOMBSTONES_KEY]: list, [TOMBSTONE_MOVES_KEY]: moves })
+        await browser.storage.local.set({
+            [TOMBSTONES_KEY]: list,
+            [TOMBSTONE_MOVES_KEY]: moves,
+            ...(replacedBy ? { [MOVED_TITLES_KEY]: await movedTitlesWith(mangaIds, replacedBy) } : {})
+        })
     })
     return ids =>
         withTombstoneLock(async () => {
@@ -259,6 +258,22 @@ export async function getTombstoneMoves(): Promise<Record<string, string>> {
     const stored = await browser.storage.local.get(TOMBSTONE_MOVES_KEY)
     const raw = stored[TOMBSTONE_MOVES_KEY]
     return raw && typeof raw === "object" ? (raw as Record<string, string>) : {}
+}
+
+// Where each title went that moved to another id here, kept after its removal was sent: a restore point from before
+// the move still names the old id.
+export async function getMovedTitles(): Promise<Record<string, string>> {
+    const raw = (await browser.storage.local.get(MOVED_TITLES_KEY))[MOVED_TITLES_KEY]
+    return raw && typeof raw === "object" ? (raw as Record<string, string>) : {}
+}
+
+async function movedTitlesWith(mangaIds: readonly string[], replacedBy: string): Promise<Record<string, string>> {
+    const moved = new Map(Object.entries(await getMovedTitles()))
+    for (const mangaId of mangaIds) {
+        moved.delete(mangaId)
+        moved.set(mangaId, replacedBy)
+    }
+    return Object.fromEntries([...moved].slice(-MOVED_TITLES_MAX))
 }
 
 // Builds before the merge rules kept a list of rows the server refused. A refused row now stays different
