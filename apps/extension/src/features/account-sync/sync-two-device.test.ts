@@ -1103,6 +1103,42 @@ describe("a chapter page that cannot be read, and a series whose slug changed", 
     })
 })
 
+describe("a site read without adding it, on two devices", () => {
+    it.each(SEEDS)("two series under one folder of a site not added (seed %i)", async seed => {
+        const random = rng(seed)
+        const src = "detected:demo.example"
+        const url = (s: string) => `https://demo.example/novel/${s}`
+        const visit = (s: string, n: number) => {
+            tick()
+            return trackExternalChapter({
+                url: `${url(s)}/chapter-${n}`,
+                sourceId: src,
+                number: n,
+                mangaInfo: { sourceMangaId: s, mangaUrl: url(s) }
+            })
+        }
+        const id = `${src}:manga:quiet`
+        const [a, b] = await startWith(
+            title(id, { sourceId: src, sourceMangaId: "quiet", mangaUrl: url("quiet"), lastReadChapterNumber: 10 })
+        )
+        const steps = shuffle(
+            [
+                () => on(a, () => visit("quiet", 11)),
+                () => on(a, () => visit("harbor", 40)),
+                () => on(b, () => visit("harbor", 41)),
+                () => sync(a),
+                () => sync(b)
+            ],
+            random
+        )
+        for (const step of steps) await step()
+        await converge(a, b)
+        const read = (d: Device) => Object.fromEntries(d.manga.map(m => [m.id, m.lastReadChapterNumber]).sort())
+        const want = { [`${src}:manga:harbor`]: 41, [id]: 11 }
+        expect([read(a), read(b)]).toEqual([want, want])
+    })
+})
+
 describe("two series of one site opened on two devices", () => {
     const seriesUrl = (slug: string) => `https://demo.example/novel/${slug}`
     const seriesIdOf = (url: string) => /\/novel\/([^/]+)/.exec(url)?.[1]

@@ -659,6 +659,7 @@ export const readerHandlers: HandlerMap = {
                 trackExternalChapter({
                     url: request.url,
                     sourceId: page.sourceId,
+                    isSource: isReadSource,
                     completed: request.markRead === true ? true : settings.markReadOnVisit,
                     createIfMissing: mayAdd,
                     ...(mayAdd ? { autoAdded: true } : {}),

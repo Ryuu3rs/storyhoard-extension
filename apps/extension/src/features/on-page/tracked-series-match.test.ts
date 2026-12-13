@@ -503,3 +503,270 @@ describe("a moved title, its old site's chapter page unreadable and its address 
         ])
     })
 })
+
+const { libraryHandlers } = await import("../library/handlers")
+const detect = (url: string) =>
+    readerHandlers["work:track-detected"]!(
+        { type: "work:track-detected", url } as never,
+        { sender: { tab: { id: 1, url }, url, frameId: 0 } } as never
+    )
+const resume = async (mangaId: string) =>
+    ((await libraryHandlers["chapter:resume"]!({ type: "chapter:resume", mangaId } as never, ctx)) as { url?: string })
+        .url
+const novel = {
+    manga: "^/novel/([^/]+)/?$",
+    chapter: "^/novel/([^/]+)/chapter-([0-9]+)/?$",
+    template: "/novel/{slug}"
+}
+const n = (s: string, ch?: number, o = ORIGIN) => `${o}/novel/${s}${ch ? `/chapter-${ch}` : ""}`
+
+describe("a detected site, not added", () => {
+    it.each(["/novel/{}", "/comics/action/{}", "/en/{}", "/manga/{}", "/series/12/{}"])(
+        "two series at %s",
+        async shape => {
+            const at = (s: string, ch: number) => `https://some-reader.com${shape.replace("{}", s)}/chapter-${ch}`
+            await detect(at("quiet-garden", 10))
+            await detect(at("iron-harbor", 40))
+            expect(await view()).toEqual({
+                "detected:some-reader.com:manga:quiet-garden": 10,
+                "detected:some-reader.com:manga:iron-harbor": 40
+            })
+        }
+    )
+})
+
+describe("moved from a detected site to an added one under its host", () => {
+    it("a visit to the detected one is reading only", async () => {
+        addSite({ ...novel, host: "novels.some-reader.com" })
+        const id = "detected:some-reader.com:manga:quiet-garden"
+        const there = n("qg-novel", undefined, "https://novels.some-reader.com")
+        await db.manga.put(
+            row({
+                id,
+                sourceId: "novels.some-reader.com",
+                sourceMangaId: "qg-novel",
+                mangaUrl: there,
+                sourceUrl: `${there}/chapter-10`,
+                lastReadChapterNumber: 8
+            })
+        )
+        await detect("https://some-reader.com/manga/quiet-garden/chapter-9")
+        const m = await db.manga.get(id)
+        sourceRegistry.unregister("novels.some-reader.com")
+        expect([m?.lastReadChapterNumber, m?.sourceMangaId, m?.mangaUrl]).toEqual([9, "qg-novel", there])
+    })
+})
+
+describe("a series moved to an unlike slug", () => {
+    const id = "elsewhere.example:manga:q"
+    beforeEach(async () => {
+        addSite(novel)
+        await db.manga.put(
+            row({
+                id,
+                sourceMangaId: "old-name",
+                mangaUrl: n("old-name"),
+                sourceUrl: n("old-name", 9),
+                lastReadChapterNumber: 9,
+                latestChapterNumber: 12
+            })
+        )
+    })
+    it("the old address of a chapter already read is reopened after the new slug was seen without starting a second title", async () => {
+        await captureChapter(n("old-name", 10))
+        await db.manga.update(id, { sourceUrl: n("new-name", 12) } as never)
+        await captureChapter(n("new-name", 11))
+        expect((await db.manga.get(id))?.sourceMangaId).toBe("new-name")
+        await captureChapter(n("old-name", 10))
+        expect(await view()).toEqual({ [id]: 11 })
+    })
+    it("the latest link after the id is corrected does not go to an early chapter", async () => {
+        await db.manga.update(id, { sourceUrl: n("old-name", 12), latestChapterId: "L12" } as never)
+        await db.chapters.put({
+            id: "L3",
+            mangaId: id,
+            sourceId: "reader.example",
+            title: "3",
+            url: n("new-name", 3),
+            sortKey: 3
+        })
+        await db.chapters.put({
+            id: "L12",
+            mangaId: id,
+            sourceId: "reader.example",
+            title: "12",
+            url: n("new-name", 12),
+            sortKey: 12
+        })
+        await captureChapter(n("new-name", 3))
+        const m = await db.manga.get(id)
+        expect([m?.sourceMangaId, m?.latestChapterNumber, m?.latestChapterId, m?.sourceUrl]).toEqual([
+            "new-name",
+            12,
+            "L12",
+            n("new-name", 12)
+        ])
+    })
+})
+
+describe("a stored id that is only the site's folder", () => {
+    it.each(["visit", "Mark read"])("finds the title by a series address the source cannot read (%s)", async how => {
+        addSite(novel)
+        const id = "reader.example:manga:novel"
+        await db.manga.put(
+            row({
+                id,
+                sourceMangaId: "novel",
+                mangaUrl: `${n("quiet-garden")}/all`,
+                sourceUrl: `${n("quiet-garden")}/all`,
+                lastReadChapterNumber: 10
+            })
+        )
+        await (how === "visit" ? captureChapter : track)(n("quiet-garden", 11))
+        expect(await view()).toEqual({ [id]: 11 })
+    })
+    it("finds the title by chapters under the series address the source cannot read", async () => {
+        addSite({
+            manga: "^/book/([^/]+)/?$",
+            chapter: "^/novel/([^/]+)/chapter-([0-9]+)/?$",
+            template: "/book/{slug}"
+        })
+        const id = "reader.example:manga:novel"
+        await db.manga.put(
+            row({
+                id,
+                sourceMangaId: "novel",
+                mangaUrl: n("quiet-garden"),
+                sourceUrl: n("quiet-garden"),
+                lastReadChapterNumber: 10
+            })
+        )
+        await track(n("quiet-garden", 11))
+        expect(await view()).toEqual({ [id]: 11 })
+    })
+    it("finds the title when only the latest link names the series, its hash changed", async () => {
+        addSite(novel)
+        const id = "reader.example:manga:novel"
+        await db.manga.put(
+            row({
+                id,
+                sourceMangaId: "novel",
+                mangaUrl: `${ORIGIN}/manga/novel/`,
+                sourceUrl: n("quiet-garden-1a2b3c4d", 10),
+                lastReadChapterNumber: 10
+            })
+        )
+        await captureChapter(n("quiet-garden-9f8e7d6c", 11))
+        expect(await view()).toEqual({ [id]: 11 })
+    })
+})
+
+describe("a guess from the path equal to another title's id", () => {
+    it.each(["elsewhere.example:manga:h", "reader.example:manga:4411"])(
+        "a chapter number that equals a series id is left unfiled (title %s)",
+        async id => {
+            addSite({ manga: "^/title/([0-9]+)-[^/]+/?$", chapter: "^/read/[0-9]+/?$", template: "/title/{slug}-x" })
+            await db.manga.put(
+                row({
+                    id,
+                    sourceMangaId: "4411",
+                    mangaUrl: `${ORIGIN}/title/4411-iron-harbor`,
+                    sourceUrl: `${ORIGIN}/read/90001`,
+                    lastReadChapterNumber: 10,
+                    lastReadChapterId: "x",
+                    notes: "n"
+                })
+            )
+            await captureChapter(`${ORIGIN}/read/4411`)
+            const m = await db.manga.get(id)
+            expect([m?.lastReadChapterNumber, m?.lastReadChapterId, m?.notes]).toEqual([10, "x", "n"])
+        }
+    )
+})
+
+describe("a reading address under the title's own site", () => {
+    const id = "reader.example:manga:quiet-garden"
+    beforeEach(async () => {
+        addSite(novel)
+        await db.manga.put(
+            row({
+                id,
+                sourceMangaId: "quiet-garden",
+                mangaUrl: n("quiet-garden"),
+                sourceUrl: n("quiet-garden", 3),
+                lastReadChapterNumber: 20,
+                lastReadChapterUrl: n("quiet-garden", 20, "https://read.reader.example")
+            })
+        )
+        for (const k of [1, 2, 3])
+            await db.chapters.put({
+                id: `c${k}`,
+                mangaId: id,
+                sourceId: "reader.example",
+                title: `${k}`,
+                url: n("quiet-garden", k),
+                sortKey: k
+            })
+    })
+    it("Resume keeps the read link another device brought from the site's reading address", async () => {
+        expect(await resume(id)).toBe(n("quiet-garden", 20, "https://read.reader.example"))
+    })
+    it("Prev counts rows on both hosts of one source", async () => {
+        await db.chapters.put({
+            id: "c19",
+            mangaId: id,
+            sourceId: "reader.example",
+            title: "19",
+            url: n("quiet-garden", 19, "https://read.reader.example"),
+            sortKey: 19
+        })
+        const r = (await libraryHandlers["chapter:adjacent"]!(
+            { type: "chapter:adjacent", mangaId: id } as never,
+            ctx
+        )) as { prev?: { number: number } }
+        expect(r.prev?.number).toBe(19)
+    })
+    it("Resume counts rows recorded under the detected reading address before the site was added", async () => {
+        await db.chapters.put({
+            id: "d19",
+            mangaId: id,
+            sourceId: "detected:read.reader.example",
+            title: "19",
+            url: n("quiet-garden", 19, "https://read.reader.example"),
+            sortKey: 19
+        })
+        await db.chapters.put({
+            id: "d20",
+            mangaId: id,
+            sourceId: "detected:read.reader.example",
+            title: "20",
+            url: n("quiet-garden", 20, "https://read.reader.example"),
+            sortKey: 20
+        })
+        await db.chapters.put({
+            id: "d21",
+            mangaId: id,
+            sourceId: "detected:read.reader.example",
+            title: "21",
+            url: n("quiet-garden", 21, "https://read.reader.example"),
+            sortKey: 21
+        })
+        expect(await resume(id)).toBe(n("quiet-garden", 21, "https://read.reader.example"))
+    })
+})
+
+it("the unread chapter is not filed on the unrelated title", async () => {
+    addSite({ manga: "^/title/([0-9]+)-[^/]+/?$", chapter: "^/read/[0-9]+/?$", template: "/title/{slug}-x" })
+    const id = "elsewhere.example:manga:h"
+    await db.manga.put(
+        row({
+            id,
+            sourceMangaId: "4411",
+            mangaUrl: `${ORIGIN}/title/4411-iron-harbor`,
+            sourceUrl: `${ORIGIN}/read/90001`,
+            lastReadChapterNumber: 10
+        })
+    )
+    await captureChapter(`${ORIGIN}/read/4411`)
+    expect((await db.chapters.where("mangaId").equals(id).toArray()).map(c => c.url)).toEqual([])
+})
