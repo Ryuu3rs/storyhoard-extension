@@ -25,12 +25,6 @@ vi.mock("../../core/repositories/progress", () => ({ saveProgress: mocks.savePro
 
 vi.mock("../../core/repositories/backups", () => ({ createBackup: vi.fn() }))
 
-vi.mock("../../core/chapter-urls", () => ({
-    chapterUrlWithoutPage: (url: string) => url,
-    isSiteWideUrl: () => false,
-    EXTERNAL_CHAPTER_TITLE: "External chapter"
-}))
-
 vi.mock("../../core/repositories/chapters", () => ({
     saveResolvedChapter: mocks.saveResolvedChapter,
     findSameSourceTitle: vi.fn(async () => undefined),

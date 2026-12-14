@@ -2,7 +2,7 @@ import type { ReadingProgress } from "@amr/contracts"
 import { db, isHttpUrl } from "../../core/db/database"
 import { isOnAnotherSite, setSeriesDetails, type SeriesDetails } from "../../core/repositories/titles"
 import { putChapters, saveReaderResolvedChapter, trackExternalChapter } from "../../core/repositories/chapters"
-import { humanizeSlug, isVisitRow } from "../../core/chapter-urls"
+import { humanizeSlug, isVisitRow, seriesMatchers } from "../../core/chapter-urls"
 import { listVersionsByWork } from "../../core/repositories/versions"
 import { listWorkOverrides } from "../../core/repositories/sources"
 import { saveProgress } from "../../core/repositories/progress"
@@ -33,7 +33,9 @@ import {
     renderedSelectorsOf,
     resolveChapterFromHtml,
     resolveChapterUrl,
-    tabOriginsForSource
+    tabOriginsForSource,
+    isReadSource,
+    visitTo
 } from "../sources"
 import {
     rankWorkVersions,
@@ -218,7 +220,8 @@ async function recordDetectedList(request: {
         const owner = chapter ? await db.manga.get(chapter.mangaId) : undefined
         manga = owner?.sourceId === page.sourceId ? owner : undefined
     }
-    if (!manga || isOnAnotherSite(manga, { sourceId: page.sourceId, url: request.url })) return none
+    if (!manga || isOnAnotherSite(manga, { sourceId: page.sourceId, url: request.url, isSource: isReadSource }))
+        return none
     const chapters = chaptersFromObservedList({
         sourceId: page.sourceId,
         match: page.match,
@@ -563,15 +566,11 @@ export const readerHandlers: HandlerMap = {
         // would have added it on the visit anyway.
         const createIfMissing = !fromContentScript(ctx) || (await getSettings()).autoAdd
         const tracked = await trackExternalChapter({
-            url: request.url,
-            sourceId: source.manifest.id,
-            domains: source.manifest.domains,
+            ...visitTo(source, request.url),
             ...(createIfMissing ? {} : { createIfMissing: false }),
             ...(number !== undefined ? { number } : {}),
             ...(mangaInfo ? { mangaInfo } : {}),
-            // Lets the matcher recognise the same series across a rotated slug hash (Asura),
-            // so an external mark-read attaches to the existing entry instead of duplicating it.
-            ...(source.normalizeSourceMangaId ? { normalizeSlug: source.normalizeSourceMangaId } : {})
+            matchers: seriesMatchers(source)
         })
         if (!tracked.tracked) {
             diag.warn("capture", "Mark read not recorded: the title could not be read and the address names none", {
@@ -660,6 +659,7 @@ export const readerHandlers: HandlerMap = {
                 trackExternalChapter({
                     url: request.url,
                     sourceId: page.sourceId,
+                    isSource: isReadSource,
                     completed: request.markRead === true ? true : settings.markReadOnVisit,
                     createIfMissing: mayAdd,
                     ...(mayAdd ? { autoAdded: true } : {}),
@@ -798,7 +798,7 @@ export const readerHandlers: HandlerMap = {
         }
         const sourceMangaId = manga?.sourceMangaId ?? info?.sourceMangaId
         if (!manga || !sourceMangaId) return none
-        if (isOnAnotherSite(manga, { sourceId, url: request.url, domains: source.manifest.domains })) return none
+        if (isOnAnotherSite(manga, visitTo(source, request.url))) return none
         const chapters = chaptersFromObservedList({
             ...observedTargetOf(source, origins),
             sourceMangaId,
