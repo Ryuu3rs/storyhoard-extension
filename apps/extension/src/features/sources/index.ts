@@ -28,6 +28,7 @@ export { inSlowLane, readProfileHealth, recordProfileRuns, type ProfileRunObserv
 export { runSourceMigrationSeed } from "./seed-register"
 export { onSiteApprovalsChanged } from "./site-approvals"
 export { recordChallengedSites } from "./site-session"
+export { isReadSource, visitTo } from "./site-visit"
 export {
     getRankedSourceOrder,
     labelForSource,
