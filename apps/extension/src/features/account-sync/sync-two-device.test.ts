@@ -2943,6 +2943,88 @@ describe("a restore or import over removals the account already took", () => {
         }
     )
 
+    const READ = { rating: 2, lastReadChapterNumber: 9, lastReadAt: 1_700_000_000_000 }
+    const heldBy = (devices: Device[]) =>
+        devices.map(d => {
+            const x = d.manga.find(m => m.id === "x")
+            return [x?.rating, x?.notes, x?.lastReadChapterNumber]
+        })
+    const editOnB = async () => {
+        await rateHere("x", 5)
+        tick()
+        await setMangaNote("x", "from B")
+        await readHere("x", 30)
+    }
+
+    it.each(SEEDS)(
+        "removed, added by hand and restored before a sync: what another device wrote meanwhile stays (seed %i)",
+        async seed => {
+            const random = rng(seed)
+            account.pageSize = 1 + (seed % 3)
+            const [a, b] = await startWith(title("x", READ), title("y"))
+            const restore = await on(a, async () => {
+                tick()
+                await createBackup("auto")
+                return newestPoint()
+            })
+            await on(b, editOnB)
+            if (random() < 0.7) await sync(b)
+            await on(a, () => removeHere("x"))
+            await on(a, () => addHere("x"))
+            await on(a, restore)
+            if (random() < 0.5) await on(a, restore)
+            await (random() < 0.5 ? converge(a, b) : converge(b, a))
+            await converge(a, b)
+            expect(heldBy([a, b])).toEqual([
+                [5, "from B", 30],
+                [5, "from B", 30]
+            ])
+            await quiet(a, b)
+        }
+    )
+
+    it("removed, added by hand and imported before a sync: another device's note and progress stay", async () => {
+        const [a, b] = await startWith(title("x", READ), title("y"))
+        const file = await on(a, () => exportDatabase())
+        await on(b, editOnB)
+        await sync(b)
+        await on(a, () => removeHere("x"))
+        await on(a, () => addHere("x"))
+        await on(a, () => importFile(file))
+        await converge(a, b)
+        for (const [, notes, read] of heldBy([a, b])) expect([notes, read]).toEqual(["from B", 30])
+        await quiet(a, b)
+    })
+
+    it("removed and added by hand, then restored to a point made after that: it still starts over", async () => {
+        const [a, b] = await startWith(title("x", { ...READ, notes: "old" }), title("y"))
+        await on(a, () => removeHere("x"))
+        await on(a, () => addHere("x"))
+        const restore = await on(a, async () => {
+            tick()
+            await createBackup("auto")
+            return newestPoint()
+        })
+        await on(a, restore)
+        await converge(a, b)
+        expect(heldBy([a, b])).toEqual([
+            [undefined, undefined, undefined],
+            [undefined, undefined, undefined]
+        ])
+        await quiet(a, b)
+    })
+
+    it("a title whose copy in the file is skipped still starts over", async () => {
+        const [a, b] = await startWith(title("x", { ...READ, notes: "old" }), title("y"))
+        const file = await on(a, () => exportDatabase())
+        await on(a, () => removeHere("x"))
+        await on(a, () => addHere("x"))
+        await on(a, () => importFile(file, { x: "skip" }))
+        await converge(a, b)
+        for (const [rating, notes] of heldBy([a, b])) expect([rating, notes]).toEqual([undefined, undefined])
+        await quiet(a, b)
+    })
+
     it.each(["the same device", "another device"] as const)(
         "a point from before a title moved to another site, restored on %s, does not leave it twice",
         async where => {

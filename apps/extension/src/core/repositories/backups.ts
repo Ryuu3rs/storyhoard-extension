@@ -636,16 +636,21 @@ function movesOf(mangaId: string, moved: Readonly<Record<string, string>>): Set<
 }
 
 // The removals still to be sent that a rewrite undoes: of a title it puts back, of one added again here that it takes
-// out, and of one moved or merged into a title it takes out or puts back to before the move. Sending the last kind
-// alone would leave neither title on the account.
+// out or puts back to before the removal, and of one moved or merged into a title it takes out or puts back to before
+// the move. Sending the last kind alone would leave neither title on the account.
 function undoneRemovals(
     { parked, parkedMoves }: AccountSide,
     held: ReadonlyMap<string, LibraryManga>,
     after: ReadonlySet<string>,
+    written: ReadonlyMap<string, LibraryManga>,
     since: number | undefined
 ): Set<string> {
     const undone = Object.entries(parked).filter(([mangaId, at]) => {
-        if (held.has(mangaId) || after.has(mangaId)) return held.has(mangaId) !== after.has(mangaId)
+        if (held.has(mangaId) !== after.has(mangaId)) return true
+        if (held.has(mangaId)) {
+            const copy = written.get(mangaId)
+            return copy !== undefined && copy.addedAt <= at && (since === undefined || since < at)
+        }
         return [...movesOf(mangaId, parkedMoves)].some(
             to => held.has(to) && (!after.has(to) || (since !== undefined && at > since))
         )
@@ -715,14 +720,17 @@ export async function importDatabase(
     const inFile = new Set(ids)
     const held = new Map((before?.titles ?? (await db.manga.toArray())).map(title => [title.id, title]))
     const after = before ? inFile : new Set([...held.keys(), ...ids])
-    const undone = undoneRemovals(account, held, after, before?.since)
+    const written = new Map(data.manga.filter(m => resolutions[m.id] !== "skip").map(m => [m.id, m]))
+    const undone = undoneRemovals(account, held, after, written, before?.since)
 
     if (data.manga.length > 0) {
         const existing = await db.manga.bulkGet(ids)
         const isFollowedElsewhere = await followedElsewhere(account, held, inFile, undone)
         const now = Date.now()
-        // An older add time from the file must not hide when the title was last put here.
+        // An older add time from the file must not hide when the title was last put here. One added again by hand that
+        // the file puts back to before its removal goes on from what it held instead of starting over.
         const keepPlacement = (row: LibraryManga, was: LibraryManga): LibraryManga => {
+            if (undone.has(row.id)) return { ...row, placedAt: now, restoredAt: now }
             const placedAt = Math.max(was.addedAt, was.placedAt ?? 0)
             if (placedAt <= row.addedAt) return row
             return { ...row, placedAt, ...(was.restoredAt !== undefined ? { restoredAt: was.restoredAt } : {}) }
@@ -1082,7 +1090,7 @@ export async function restoreTitleFromBackup(backupId: number, mangaId: string):
                 await db.sourceLinks.delete(mangaId)
                 if (link) await db.sourceLinks.put({ ...link, updatedAt: now })
                 if (!current) {
-                    await db.manga.put({ ...manga, updatedAt: now, placedAt: now, restoredAt: now })
+                    await db.manga.put({ ...manga, updatedAt: now })
                     return
                 }
                 const restored: Record<string, unknown> = { ...current, sourceRestoredAt: now }
