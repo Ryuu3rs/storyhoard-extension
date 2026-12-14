@@ -61,6 +61,7 @@ import { WORK_SOURCE_ID, isWorkId, workRowId, workRowUrl } from "../../core/work
 import { isChapterLink } from "../../core/chapter-link"
 import {
     dropPlaceholderChapter,
+    isOnAnotherSite,
     moveToManualSource,
     relinkTitle,
     setCategories,
@@ -504,6 +505,13 @@ function titleIsOnSenderSite(manga: LibraryManga, ctx: Parameters<typeof content
         }
     }
     return false
+}
+
+// A title's chapters on the site it is on. One read elsewhere, before a change of source or on the old site since,
+// only counts when its own site has none.
+function chaptersOfOwnSite(manga: LibraryManga, chapters: ChapterRecord[]): ChapterRecord[] {
+    const own = chapters.filter(({ sourceId, url }) => !isOnAnotherSite(manga, { sourceId, url }))
+    return own.length > 0 ? own : chapters
 }
 
 const QUICK_ADD_READ_CHAPTER = "quick-add:read"
@@ -1479,15 +1487,18 @@ export const libraryHandlers: HandlerMap = {
     // Which chapter to open when a title is launched from the library: the first chapter past the one
     // read when newer chapters are out, else the last-read chapter, else the furthest chapter at or below
     // the read number (a number typed past the stored list), else the first (lowest-numbered) chapter.
-    // Falls back to sourceUrl (the latest chapter) only when nothing else is known.
+    // Falls back to sourceUrl (the latest chapter) only when nothing else is known. A chapter on another site than
+    // the title's, read before a change of source or on another device, is only opened when the title's own site
+    // has none to offer.
     "chapter:resume": async request => {
         const manga = await db.manga.get(request.mangaId)
         if (!manga) return { url: undefined }
         // The caller opens this url in a tab, and stored urls can come from an imported file,
         // so only web urls are ever handed back.
-        const chapters = (await db.chapters.where("mangaId").equals(request.mangaId).sortBy("sortKey")).filter(c =>
+        const stored = (await db.chapters.where("mangaId").equals(request.mangaId).sortBy("sortKey")).filter(c =>
             isHttpUrl(c.url)
         )
+        const chapters = chaptersOfOwnSite(manga, stored)
         const numbered = chapters.filter(c => Number.isFinite(c.sortKey))
         const read = manga.lastReadChapterNumber
         const hasRead = read !== undefined && Number.isFinite(read)
@@ -1499,13 +1510,15 @@ export const libraryHandlers: HandlerMap = {
         // The read chapter by its row, unless that row names another number than the progress (a number
         // edited by hand before the row followed it, or a higher number pulled from another device); then
         // the row with the read number, then the read number's own link, which a pull brings with it.
-        const byId = manga.lastReadChapterId ? await db.chapters.get(manga.lastReadChapterId) : undefined
-        const byIdUsable = byId?.url !== undefined && isHttpUrl(byId.url)
-        const readRow =
-            byIdUsable && (!hasRead || byId!.sortKey === read) ? byId : numbered.find(c => c.sortKey === read)
+        const byId = chapters.find(c => c.id === manga.lastReadChapterId)
+        const readRow = byId && (!hasRead || byId.sortKey === read) ? byId : numbered.find(c => c.sortKey === read)
         if (readRow) return { url: readRow.url }
-        if (hasRead && isChapterLink(manga.lastReadChapterUrl)) return { url: manga.lastReadChapterUrl }
-        if (byIdUsable) return { url: byId!.url }
+        const link = hasRead && isChapterLink(manga.lastReadChapterUrl) ? manga.lastReadChapterUrl : undefined
+        if (link !== undefined) {
+            const sourceId = findSource(new URL(link))?.manifest.id ?? ""
+            if (!isOnAnotherSite(manga, { sourceId, url: link })) return { url: link }
+        }
+        if (byId) return { url: byId.url }
         if (hasRead) {
             const { language } = await getSettings()
             const reached = chaptersForLanguage(numbered, language)
@@ -1513,6 +1526,7 @@ export const libraryHandlers: HandlerMap = {
                 .at(-1)
             if (reached) return { url: reached.url }
         }
+        if (link !== undefined) return { url: link }
         const first = (numbered.length > 0 ? numbered : chapters)[0]
         const url = first?.url ?? manga.sourceUrl
         return { url: isHttpUrl(url) ? url : undefined }
@@ -1559,7 +1573,10 @@ export const libraryHandlers: HandlerMap = {
         // scheduleChapterListRefresh for almost every title, so most Prev/Next clicks can be
         // served without a network round trip (a full listChaptersForSource fetch, which is
         // slow on throttled sources and a total failure on Cloudflare-gated ones).
-        const cached = await db.chapters.where("mangaId").equals(request.mangaId).sortBy("sortKey")
+        const cached = chaptersOfOwnSite(
+            manga,
+            await db.chapters.where("mangaId").equals(request.mangaId).sortBy("sortKey")
+        )
         if (cached.length > 0) {
             const { next, prev, maxSortKey } = pickAdjacent(cached)
             // The cache might just be stale rather than genuinely exhaustive when it has

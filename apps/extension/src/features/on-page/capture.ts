@@ -8,7 +8,7 @@ import {
 } from "@amr/source-sdk"
 import { db, trackTitles, type LibraryManga } from "../../core/db/database"
 import { removeManga } from "../../core/repositories/library"
-import { setCover, setSeriesDetails, type SeriesDetails } from "../../core/repositories/titles"
+import { isOnAnotherSite, setCover, setSeriesDetails, type SeriesDetails } from "../../core/repositories/titles"
 import {
     findSameSourceTitle,
     foldVisitRows,
@@ -104,6 +104,7 @@ async function doCaptureChapter(url: string) {
                 await trackExternalChapter({
                     url,
                     sourceId: source.manifest.id,
+                    domains: source.manifest.domains,
                     completed: true,
                     createIfMissing: false,
                     ...(number !== undefined ? { number } : {}),
@@ -137,6 +138,7 @@ async function doCaptureChapter(url: string) {
             tracked = await trackExternalChapter({
                 url,
                 sourceId: source.manifest.id,
+                domains: source.manifest.domains,
                 completed: markRead,
                 ...(mangaInfo ? { mangaInfo } : {}),
                 ...(source.normalizeSourceMangaId ? { normalizeSlug: source.normalizeSourceMangaId } : {})
@@ -182,7 +184,11 @@ async function doCaptureChapter(url: string) {
         // manga page was also gated at mint time the title would otherwise stay a slug forever
         // (no periodic job re-derives title). scheduleChapterListRefresh stays created-gated to
         // avoid re-opening the tab-crawl on every revisit.
-        if (mangaInfo && (tracked.created || isPlaceholderTitle(tracked.title, mangaInfo.sourceMangaId))) {
+        if (
+            mangaInfo &&
+            !tracked.onAnotherSite &&
+            (tracked.created || isPlaceholderTitle(tracked.title, mangaInfo.sourceMangaId))
+        ) {
             void refreshExternalMangaMetadata(source.manifest.id, mangaInfo, tracked.mangaId)
         }
         await flashAddedBadge()
@@ -191,16 +197,20 @@ async function doCaptureChapter(url: string) {
 
     await adoptFormerSeriesEntries(resolved.manga)
 
+    const owned = await db.manga.get(resolved.manga.manga.id)
+    if (owned && isOnAnotherSite(owned, { sourceId: source.manifest.id, url, domains: source.manifest.domains })) {
+        return await recordOnTrackedTitle(source, resolved, url, markRead)
+    }
     // The chapter resolved to a series id the library has no title under, but a title of this source
     // already owns the address (the site moved the series to a new slug since it was added). The visit
     // is that title's: record it there, keeping its id, instead of starting a second title.
-    if (!(await db.manga.get(resolved.manga.manga.id))) {
+    if (!owned) {
         const owner = await findSameSourceTitle({
             sourceId: source.manifest.id,
             url,
             ...(source.normalizeSourceMangaId ? { normalizeSlug: source.normalizeSourceMangaId } : {})
         })
-        if (owner) return await recordOnTrackedTitle(source, resolved.manga, url, markRead)
+        if (owner) return await recordOnTrackedTitle(source, resolved, url, markRead)
     }
 
     void recordAnalyticsEvent({ event: "capture_ok", sourceId: source.manifest.id, ts: Date.now() })
@@ -297,12 +307,19 @@ async function doCaptureChapter(url: string) {
     return { supported: true as const, added: true as const, manga: resolved.manga.manga }
 }
 
-async function recordOnTrackedTitle(source: SourceAdapter, resolved: SourceManga, url: string, markRead: boolean) {
+async function recordOnTrackedTitle(
+    source: SourceAdapter,
+    { manga: resolved, chapter }: Awaited<ReturnType<typeof resolveChapterUrl>>,
+    url: string,
+    markRead: boolean
+) {
     const tracked = await trackExternalChapter({
         url,
         sourceId: source.manifest.id,
+        domains: source.manifest.domains,
         completed: markRead,
         createIfMissing: false,
+        ...(Number.isFinite(chapter.sortKey) ? { number: chapter.sortKey, numberFromSource: true } : {}),
         mangaInfo: { sourceMangaId: resolved.sourceMangaId, mangaUrl: resolved.url },
         ...(source.normalizeSourceMangaId ? { normalizeSlug: source.normalizeSourceMangaId } : {})
     })
@@ -314,7 +331,7 @@ async function recordOnTrackedTitle(source: SourceAdapter, resolved: SourceManga
         return { supported: true as const, added: false as const }
     }
     void recordAnalyticsEvent({ event: "capture_ok", sourceId: source.manifest.id, ts: Date.now() })
-    diag.info("capture", "Chapter recorded on the title whose series moved", {
+    diag.info("capture", "Chapter recorded on the title that already owns this series", {
         source: source.manifest.id,
         path: new URL(url).pathname,
         title: tracked.title,
@@ -602,6 +619,9 @@ export async function nameTitleFromTab(tabId: number, rawUrl: string, firstDelay
                 ...(source.normalizeSourceMangaId ? { normalizeSlug: source.normalizeSourceMangaId } : {})
             }))
         if (!manga) continue
+        if (isOnAnotherSite(manga, { sourceId: source.manifest.id, url: rawUrl, domains: source.manifest.domains })) {
+            return
+        }
         const sourceMangaId = manga.sourceMangaId ?? info?.sourceMangaId
         if (!sourceMangaId) return
         const { outcome } = await nameTitleFromPage({ tabId, pageUrl: rawUrl, mangaId: manga.id, sourceMangaId })

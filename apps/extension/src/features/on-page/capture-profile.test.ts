@@ -39,7 +39,11 @@ vi.mock("../../core/repositories/chapters", () => ({
 
 vi.mock("../../core/repositories/library", () => ({ removeManga: vi.fn() }))
 
-vi.mock("../../core/repositories/titles", () => ({ setSeriesDetails: mocks.setSeriesDetails, setCover: vi.fn() }))
+vi.mock("../../core/repositories/titles", async importOriginal => ({
+    ...(await importOriginal<typeof import("../../core/repositories/titles")>()),
+    setSeriesDetails: mocks.setSeriesDetails,
+    setCover: vi.fn()
+}))
 
 vi.mock("../../core/db/database", () => ({
     db: { manga: { get: mocks.mangaGet } }
