@@ -74,6 +74,7 @@
 </script>
 
 <script lang="ts">
+    import { OFFLINE_DOWNLOADS_ENABLED } from "../../../src/core/config"
     import { sources } from "../../../src/ui/stores/sources.svelte"
     import { sendRuntimeMessage } from "../../../src/runtime"
     import { nav } from "../../../src/ui/stores/nav.svelte"
@@ -153,7 +154,9 @@
 <div class="stat-row">
     <div class="stat-box"><strong>{stats?.completedSeries ?? 0}</strong><span>Series done</span></div>
     <div class="stat-box"><strong>{stats?.sourcesUsed ?? 0}</strong><span>Sources</span></div>
-    <div class="stat-box"><strong>{stats?.downloadedChapters ?? 0}</strong><span>Offline</span></div>
+    {#if OFFLINE_DOWNLOADS_ENABLED}
+        <div class="stat-box"><strong>{stats?.downloadedChapters ?? 0}</strong><span>Offline</span></div>
+    {/if}
     <div class="stat-box"><strong>{stats?.ratedCount ?? 0}</strong><span>Rated</span></div>
 </div>
 <div class="stat-row">
