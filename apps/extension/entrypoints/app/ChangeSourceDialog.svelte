@@ -1,6 +1,7 @@
 <script lang="ts">
     import { sendRuntimeMessage } from "../../src/runtime"
     import type { ChangePreview, SourceCandidate } from "../../src/features/titles/title-sources"
+    import { holdFocus } from "../../src/ui/focus-trap"
 
     // The one place a title's source is changed: from the title page's "Change source", a mirror's
     // "Switch", the "Find source" pick and "Make main" on a listed version. It shows what the other source
@@ -17,6 +18,9 @@
     }
 
     let { mangaId, title, candidate = null, onChanged, onClose }: Props = $props()
+
+    const opener = document.activeElement
+    const modal = (card: HTMLElement) => holdFocus(card, opener, () => onClose())
 
     const RAW_ERROR_PATTERN = /\[https?:\/\/|\brequest (failed|timed out)\b|\bstatus \d{3}\b/i
     function describeError(cause: unknown, fallback: string): string {
@@ -106,19 +110,17 @@
 
 <div
     class="detail-overlay change-source-overlay"
-    role="button"
-    tabindex="0"
-    onclick={onClose}
-    onkeydown={e => {
-        if (e.key === "Escape") onClose()
+    role="presentation"
+    onclick={e => {
+        if (e.target === e.currentTarget) onClose()
     }}>
     <div
         class="change-source-card"
         role="dialog"
+        aria-modal="true"
         aria-label="Change source for {title}"
-        tabindex="0"
-        onclick={e => e.stopPropagation()}
-        onkeydown={() => {}}>
+        tabindex="-1"
+        {@attach modal}>
         <h3>Change source</h3>
         <p class="muted">{title}</p>
 
