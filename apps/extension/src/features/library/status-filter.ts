@@ -2,7 +2,7 @@ import type { LibraryManga } from "../../core/db/database"
 // eslint-disable-next-line no-restricted-imports -- pages load this module; the titles index would pull background code into them
 import { hasNoSite } from "../titles/find-source"
 import { LIBRARY_STATUSES } from "./library-controls"
-import { effectiveReadingStatus, hasUpdates, isOngoing, type ReadingStatus } from "./reading-status"
+import { effectiveReadingStatus, hasUpdates, isOngoing, wantsUpdates, type ReadingStatus } from "./reading-status"
 
 // What the Library status chips need to know about one title, read once so every chip can use it.
 export interface StatusFacts {
@@ -47,9 +47,7 @@ export function statusMatches(f: string, facts: StatusFacts): boolean {
     if (f === "manual") return facts.manual && !facts.noSite
     if (f === "no-site") return facts.noSite
     const { effective } = facts
-    if (f === "updates") {
-        return facts.updates && effective !== "on-hold" && effective !== "dropped" && effective !== "completed"
-    }
+    if (f === "updates") return facts.updates && wantsUpdates(effective)
     if (f === "ongoing") return isOngoing(effective)
     // "unread" | "reading" | "completed" | "on-hold" | "dropped" map 1:1 to the effective status.
     return effective === f

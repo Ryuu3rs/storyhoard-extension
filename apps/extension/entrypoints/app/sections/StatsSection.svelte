@@ -68,7 +68,6 @@
     let stats = $state<Stats>()
     let statsLoadedVersion = 0
     let activity = $state<ActivityDay[]>([])
-    let activityLoaded = false
     let analyticsSummary = $state<AnalyticsSummary | null>(null)
     let analyticsLoaded = false
 </script>
@@ -98,7 +97,7 @@
 
     const settings = $derived(settingsStore.value)
 
-    // stats:get scans the progress and history tables, so it runs only while Stats is open. A load or refresh
+    // stats:get and activity:get scan the progress and history tables, so it runs only while Stats is open. A load or refresh
     // in the page bumps statsVersion to mark the numbers stale, and they are fetched again while Stats shows.
     $effect(() => {
         if (statsVersion !== statsLoadedVersion) {
@@ -106,15 +105,9 @@
             void sendRuntimeMessage<typeof stats>({ type: "stats:get" }).then(result => {
                 stats = result
             })
-        }
-    })
-
-    $effect(() => {
-        if (!activityLoaded) {
-            activityLoaded = true
             void sendRuntimeMessage<ActivityDay[]>({ type: "activity:get" })
                 .then(d => (activity = d))
-                .catch(() => (activity = []))
+                .catch(() => undefined)
         }
     })
 

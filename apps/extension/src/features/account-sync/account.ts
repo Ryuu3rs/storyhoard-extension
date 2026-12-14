@@ -7,6 +7,8 @@ import { getProtected, removeProtected, setProtected } from "../../core/protecte
 
 const TOMBSTONES_KEY = "accountTombstones"
 const TOMBSTONE_MOVES_KEY = "accountTombstoneMoves"
+const MOVED_TITLES_KEY = "accountMovedTitles"
+const MOVED_TITLES_MAX = 2000
 const LAST_ACCOUNT_KEY = "accountLastUserId"
 const REFUSED_ROWS_KEY = "accountRefusedRows"
 
@@ -140,7 +142,7 @@ export async function forgetPendingForOtherAccount(userId: string): Promise<bool
     const last = (stored[LAST_ACCOUNT_KEY] as string | undefined) ?? (await getAccountProfile()).userId
     if (last !== undefined && last !== userId) {
         await withTombstoneLock(() =>
-            browser.storage.local.remove([TOMBSTONES_KEY, TOMBSTONE_MOVES_KEY, REFUSED_ROWS_KEY])
+            browser.storage.local.remove([TOMBSTONES_KEY, TOMBSTONE_MOVES_KEY, MOVED_TITLES_KEY, REFUSED_ROWS_KEY])
         )
     }
     await browser.storage.local.remove(LAST_ACCOUNT_KEY)
@@ -186,23 +188,33 @@ export async function recordTombstones(
         const stored = await browser.storage.local.get(LAST_ACCOUNT_KEY)
         if (!stored[LAST_ACCOUNT_KEY]) return nothing
     }
-    const before = new Map<string, { at: number | undefined; move: string | undefined }>()
+    const before = new Map<string, { at: number | undefined; move: string | undefined; moved: string | undefined }>()
     await withTombstoneLock(async () => {
         const list = await getTombstones()
         const moves = await getTombstoneMoves()
+        const moved = await getMovedTitles()
         for (const mangaId of mangaIds) {
-            if (!before.has(mangaId)) before.set(mangaId, { at: list[mangaId], move: moves[mangaId] })
+            if (!before.has(mangaId)) {
+                before.set(mangaId, { at: list[mangaId], move: moves[mangaId], moved: moved[mangaId] })
+            }
             list[mangaId] = at
             if (replacedBy) moves[mangaId] = replacedBy
             else delete moves[mangaId]
         }
-        await browser.storage.local.set({ [TOMBSTONES_KEY]: list, [TOMBSTONE_MOVES_KEY]: moves })
+        await browser.storage.local.set({
+            [TOMBSTONES_KEY]: list,
+            [TOMBSTONE_MOVES_KEY]: moves,
+            [MOVED_TITLES_KEY]: movedTitlesWith(
+                moved,
+                mangaIds.map(mangaId => [mangaId, replacedBy])
+            )
+        })
     })
     return ids =>
         withTombstoneLock(async () => {
             const list = await getTombstones()
             const moves = await getTombstoneMoves()
-            let changed = false
+            const movedBefore: [string, string | undefined][] = []
             for (const mangaId of ids) {
                 const previous = before.get(mangaId)
                 if (!previous || list[mangaId] !== at) continue
@@ -210,9 +222,14 @@ export async function recordTombstones(
                 else list[mangaId] = previous.at
                 if (previous.move === undefined) delete moves[mangaId]
                 else moves[mangaId] = previous.move
-                changed = true
+                movedBefore.push([mangaId, previous.moved])
             }
-            if (changed) await browser.storage.local.set({ [TOMBSTONES_KEY]: list, [TOMBSTONE_MOVES_KEY]: moves })
+            if (movedBefore.length === 0) return
+            await browser.storage.local.set({
+                [TOMBSTONES_KEY]: list,
+                [TOMBSTONE_MOVES_KEY]: moves,
+                [MOVED_TITLES_KEY]: movedTitlesWith(await getMovedTitles(), movedBefore)
+            })
         })
 }
 
@@ -254,6 +271,40 @@ export async function getTombstoneMoves(): Promise<Record<string, string>> {
     return raw && typeof raw === "object" ? (raw as Record<string, string>) : {}
 }
 
+// Where each title went that moved to another id here, kept after its removal was sent: a restore point from before
+// the move still names the old id.
+export async function getMovedTitles(): Promise<Record<string, string>> {
+    const raw = (await browser.storage.local.get(MOVED_TITLES_KEY))[MOVED_TITLES_KEY]
+    return raw && typeof raw === "object" ? (raw as Record<string, string>) : {}
+}
+
+// A title removed without a move counts as moved no longer.
+function movedTitlesWith(
+    titles: Record<string, string>,
+    moves: readonly (readonly [mangaId: string, to: string | undefined])[]
+): Record<string, string> {
+    const moved = new Map(Object.entries(titles))
+    for (const [mangaId, to] of moves) {
+        moved.delete(mangaId)
+        if (to !== undefined) moved.set(mangaId, to)
+    }
+    return Object.fromEntries([...moved].slice(-MOVED_TITLES_MAX))
+}
+
+export async function forgetMovedTitles(mangaIds: readonly string[]): Promise<void> {
+    if (mangaIds.length === 0) return
+    await withTombstoneLock(async () => {
+        const moved = await getMovedTitles()
+        if (!mangaIds.some(mangaId => moved[mangaId] !== undefined)) return
+        await browser.storage.local.set({
+            [MOVED_TITLES_KEY]: movedTitlesWith(
+                moved,
+                mangaIds.map(mangaId => [mangaId, undefined])
+            )
+        })
+    })
+}
+
 // Builds before the merge rules kept a list of rows the server refused. A refused row now stays different
 // from its shadow, so it is sent again without one, and the old list is dropped.
 export async function forgetLegacyRefusedRows(): Promise<void> {
@@ -264,6 +315,14 @@ export async function getTombstones(): Promise<Record<string, number>> {
     const stored = await browser.storage.local.get(TOMBSTONES_KEY)
     const raw = stored[TOMBSTONES_KEY]
     return raw && typeof raw === "object" ? (raw as Record<string, number>) : {}
+}
+
+// Titles put back here before their removal went out: the account may still hold them, so nothing is removed.
+export async function forgetTombstones(mangaIds: readonly string[]): Promise<void> {
+    const list = await getTombstones()
+    await clearTombstones(
+        Object.fromEntries(mangaIds.flatMap(id => (list[id] === undefined ? [] : [[id, list[id]] as const])))
+    )
 }
 
 // Clear only the tombstones that were actually pushed, and only if their timestamp is still

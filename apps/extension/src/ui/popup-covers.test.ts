@@ -54,6 +54,14 @@ describe("popup covers", () => {
         expect(h.mint).toHaveBeenCalledTimes(2)
     })
 
+    it("reads the saved image of a title whose display cover did not load", async () => {
+        const h = harness(["b"])
+        const b = row("b", { displayCoverUrl: "https://cdn.example/b.jpg" })
+        expect(await h.covers.load([b])).toEqual({})
+        expect(await h.covers.loadSaved(b)).toEqual({ b: "blob:cover-1" })
+        expect(h.asked()).toEqual([["b"]])
+    })
+
     it("does not read again when every row was already asked for", async () => {
         const h = harness([])
         await h.covers.load([row("a")])
@@ -126,8 +134,12 @@ describe("popup covers", () => {
 
     it("remembers a failed cover by its address, not by the title", () => {
         const source = popup()
-        expect(source).toContain("{#if cover && !failedCovers.has(cover)}")
-        expect(source).toContain("onerror={() => (failedCovers = new Set(failedCovers).add(cover))}")
+        expect(source).toContain("const coverSrc = (m: LibraryManga) => coverAddress(m, coverSrcs, failedCovers)")
+        expect(source).toContain("{#if cover}")
+        expect(source).toContain("onerror={() => void coverFailed(m, cover)}")
+        expect(source).toMatch(
+            /async function coverFailed\(m: LibraryManga, cover: string\)[^{]*\{\s*failedCovers = new Set\(failedCovers\)\.add\(cover\)/
+        )
         expect(source).not.toMatch(/failedCovers\)?\.(has|add)\(m\.id\)/)
     })
 })

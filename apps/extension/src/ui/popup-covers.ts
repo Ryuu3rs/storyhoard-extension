@@ -36,6 +36,12 @@ export class PopupCovers {
         return { ...this.urls }
     }
 
+    // The saved image of a title whose cover on the account did not load, which load() leaves out.
+    loadSaved(m: LibraryManga): Promise<Record<string, string>> {
+        const { displayCoverUrl: _dead, ...row } = m
+        return this.load([row])
+    }
+
     // A fresh read for a reloaded list: the old URLs are revoked once the new ones are minted.
     async reload(rows: readonly LibraryManga[]): Promise<Record<string, string>> {
         const old = Object.values(this.urls)

@@ -2,7 +2,8 @@ import { ViewSummary, invalidateAllViews } from "../../core/views/keyed-view"
 import { titleRows } from "../../core/views/title-rows"
 import { db, type LibraryManga } from "../../core/db/database"
 import { isCatalogAdd } from "../titles"
-import { hasNewerChapters, neverRead } from "./reading-status"
+import { effectiveReadingStatus, hasNewerChapters, neverRead, wantsUpdates } from "./reading-status"
+import { getSettings } from "../../settings"
 
 // The library as one full read, newest change first. A page asks for it when it opens or after a change that
 // names no titles, so it is also where every view is read again from scratch: a write no event reported is
@@ -29,6 +30,7 @@ export function withDisplayValues(row: LibraryManga): LibraryManga {
 export type LibraryOverview = {
     // Titles with new chapters first, then the rest by their newest chapter, as pages show them.
     rows: LibraryManga[]
+    // How many rows, from the first, have new chapters to point out (see wantsUpdates).
     unreadCount: number
     // Every source a library title is filed under.
     sourceIds: string[]
@@ -42,17 +44,21 @@ const overview = new ViewSummary([titleRows], async (): Promise<LibraryOverview>
     const listed = [...(await titleRows.read()).values()]
         .filter(row => typeof row.updatedAt === "number")
         .sort((a, b) => b.updatedAt - a.updatedAt || (a.id < b.id ? 1 : a.id > b.id ? -1 : 0))
+    const { autoPauseDays } = await getSettings()
+    const now = Date.now()
+    const isNew = new Set(
+        listed.filter(m => hasNewerChapters(m) && wantsUpdates(effectiveReadingStatus(m, { autoPauseDays, now })))
+    )
     const rows = listed
         .filter(m => !(isCatalogAdd(m) && !neverRead(m)))
         .sort(
             (a, b) =>
-                Number(hasNewerChapters(b)) - Number(hasNewerChapters(a)) ||
+                Number(isNew.has(b)) - Number(isNew.has(a)) ||
                 (b.latestChapterAt ?? b.updatedAt ?? 0) - (a.latestChapterAt ?? a.updatedAt ?? 0)
         )
-        .map(withDisplayValues)
     return {
-        rows,
-        unreadCount: rows.filter(hasNewerChapters).length,
+        rows: rows.map(withDisplayValues),
+        unreadCount: rows.filter(m => isNew.has(m)).length,
         sourceIds: [...new Set(listed.map(row => row.sourceId))]
     }
 })

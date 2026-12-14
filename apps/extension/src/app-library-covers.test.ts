@@ -9,9 +9,7 @@ const library = readFileSync(
 
 describe("library cover images", () => {
     it("load lazily and decode off the main thread in the grid and the list", () => {
-        const tags = [...library.matchAll(/<img\s[^>]*onerror=\{\(\) => coverFailed\(manga\.id\)\}[^>]*>/g)].map(
-            m => m[0]
-        )
+        const tags = [...library.matchAll(/<img\s[^>]*onerror=\{\(\) => coverFailed\(cover\)\}[^>]*>/g)].map(m => m[0])
         expect(tags).toHaveLength(2)
         for (const tag of tags) {
             expect(tag).toContain('loading="lazy"')

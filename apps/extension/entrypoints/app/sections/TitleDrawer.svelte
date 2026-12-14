@@ -1,12 +1,15 @@
 <script module lang="ts">
-    import { onDestroy } from "svelte"
+    import { onDestroy, untrack } from "svelte"
     import type { LibraryManga } from "../../../src/ui/row-types"
-    import { effectiveReadingStatus } from "../../../src/features/library/reading-status"
+    import { caughtUpLine, effectiveReadingStatus, neverRead } from "../../../src/features/library/reading-status"
     import { sendRuntimeMessage } from "../../../src/runtime"
     import { isStillSample as isSeedData } from "../../../src/core/sample-rows"
-    import { proxiedCoverUrl } from "../../../src/features/library/cover-crossorigin"
+    import { blursCover } from "../../../src/ui/cover-view"
     import { createGenreLookup } from "../../../src/features/library/genre-lookup"
+    import { changedNote, followStoredNote, openNote } from "../../../src/features/library/note-draft"
     import { isOfficialUrl } from "../../../src/features/sources/official-sources"
+    import { titleCheckLine, type TitleCheckStatus } from "../../../src/features/sources/title-check-line"
+    import { holdFocus } from "../../../src/ui/focus-trap"
     import { openExternal } from "../../../src/ui/open-external"
     import { normTitle } from "../../../src/features/titles/reconcile-match"
     import { entryNeedsSource, hasNoSite, isFlaggedForRelink } from "../../../src/features/titles/find-source"
@@ -133,13 +136,6 @@
         Number.isFinite(manga.latestChapterNumber) &&
         (manga.lastReadChapterNumber === undefined || manga.lastReadChapterNumber < manga.latestChapterNumber)
 
-    // Per-manga freeform notes (saved from the detail overlay). $state, not a
-    // writable $derived: a writable derived resets on ANY detailManga
-    // reassignment, including a same-id reassignment from a live-triggered
-    // refresh(), which would clobber in-progress typing. Reset only via the
-    // previous-id-guard effect below, mirroring the communityStatsForId pattern.
-    let noteDraft = $state("")
-    let noteDraftForId = $state<string | null>(null)
     function applyNote<T extends { id: string; notes?: string }>(item: T, id: string, note: string): T {
         if (item.id !== id) return item
         const copy = { ...item }
@@ -157,8 +153,7 @@
         updateStatus,
         hasPermission,
         autoPauseDays,
-        coverSrcs,
-        failedCovers,
+        coverSrc,
         refreshingCovers,
         sourcesRefresh,
         trackingOnlySourceIds,
@@ -179,16 +174,15 @@
         library: LibraryManga[]
         detailManga: LibraryManga | null
         openSourceError: string
-        updateStatus: { relinkTitles?: Parameters<typeof isFlaggedForRelink>[0] } | null
+        updateStatus: (TitleCheckStatus & { checkedAt?: number }) | null
         hasPermission: boolean
         autoPauseDays: number
-        coverSrcs: Record<string, string>
-        failedCovers: Set<string>
+        coverSrc: (manga: LibraryManga) => string | undefined
         refreshingCovers: boolean
         sourcesRefresh: number
         trackingOnlySourceIds: string[]
         load: () => Promise<void>
-        coverFailed: (id: string) => void
+        coverFailed: (src: string) => void
         coverHue: (title: string) => number
         rate: (manga: LibraryManga, value: number) => Promise<void>
         markCaughtUp: (manga: LibraryManga) => Promise<void>
@@ -202,13 +196,18 @@
         openChangeSource: (manga: LibraryManga, candidate: SourceCandidate | null) => void
     } = $props()
 
-    // The drawer closes by unmounting, so the next title opened starts from its own note, as it did when the
-    // draft followed the open title to null.
+    let noteDraft = $state(openNote("", undefined))
+    let noteSaving: Promise<boolean> | null = null
+    let noteError = $state("")
+
     onDestroy(() => {
-        noteDraftForId = null
-        noteDraft = ""
+        void saveNote()
+        tagDraft = ""
         nav.dropFindSite()
     })
+
+    const opener = document.activeElement
+    const modal = (card: HTMLElement) => holdFocus(card, opener, () => void closeDetail())
 
     const mergeIntoCandidates = $derived.by(() => {
         const self = mergeIntoFor ? library.find(m => m.id === mergeIntoFor) : undefined
@@ -242,9 +241,14 @@
         }
     }
 
-    function closeDetail() {
+    async function closeDetail() {
         // A merge in flight finishes on the open title; closing now would let Remove or a reopen race it.
         if (mergeIntoBusy) return
+        // A note that could not be saved keeps the page open once, so it can be copied or tried again.
+        const warned = noteError !== ""
+        const closing = detailManga?.id
+        if (!(await saveNote()) && !warned) return
+        if (detailManga?.id !== closing) return
         detailManga = null
         mergeIntoFor = null
         mergeIntoQuery = ""
@@ -269,7 +273,7 @@
             .filter(Boolean)
         if (parts.length === 0) return
         await addTags(manga, parts)
-        tagDraft = ""
+        if (detailManga?.id === manga.id) tagDraft = ""
     }
 
     $effect(() => {
@@ -302,6 +306,21 @@
                 })
                 .catch(() => {})
         }
+    })
+
+    let lastCheckedAt = $state<number | null | undefined>()
+    let lastCheckedFor = ""
+    $effect(() => {
+        const id = detailManga?.id
+        void updateStatus?.checkedAt
+        if (!id) return
+        if (lastCheckedFor !== id) lastCheckedAt = undefined
+        lastCheckedFor = id
+        void sendRuntimeMessage<number | null>({ type: "updates:last-checked", mangaId: id })
+            .then(at => {
+                if (lastCheckedFor === id) lastCheckedAt = at
+            })
+            .catch(() => undefined)
     })
 
     // Effective status of the title open in the detail modal, for the Status button row.
@@ -443,23 +462,63 @@
     }
 
     $effect(() => {
-        const id = detailManga?.id ?? null
-        if (id === noteDraftForId) return
-        noteDraftForId = id
-        noteDraft = detailManga?.notes ?? ""
+        const id = detailManga?.id
+        const stored = detailManga?.notes
+        if (!id) return
+        untrack(() => {
+            if (noteDraft.mangaId === id) {
+                noteDraft = followStoredNote(noteDraft, stored)
+                return
+            }
+            void saveNote()
+            noteError = ""
+            noteDraft = openNote(id, stored)
+            tagDraft = ""
+        })
     })
 
-    async function saveNote(manga: LibraryManga) {
-        const note = noteDraft.trim()
-        await sendRuntimeMessage({ type: "library:note", mangaId: manga.id, note })
-        library = library.map(m => applyNote(m, manga.id, note))
-        if (detailManga && detailManga.id === manga.id) detailManga = applyNote(detailManga, manga.id, note)
+    // Saves the note for the title it was typed on, whichever title is open by then. False when it could not.
+    function saveNote(): Promise<boolean> {
+        const note = changedNote(noteDraft)
+        if (note === undefined) return noteSaving ?? Promise.resolve(true)
+        const { mangaId, base } = noteDraft
+        noteDraft = { ...noteDraft, base: note }
+        const saving = sendRuntimeMessage({ type: "library:note", mangaId, note })
+            .then(() => {
+                library = library.map(m => applyNote(m, mangaId, note))
+                if (detailManga?.id === mangaId) detailManga = applyNote(detailManga, mangaId, note)
+                if (noteDraft.mangaId === mangaId) noteError = ""
+                return true
+            })
+            .catch(() => {
+                if (noteDraft.mangaId === mangaId) {
+                    noteDraft = { ...noteDraft, base }
+                    noteError = "This note could not be saved. Try again, or close once more to leave without it."
+                }
+                return false
+            })
+            .finally(() => {
+                if (noteSaving === saving) noteSaving = null
+            })
+        noteSaving = saving
+        return saving
     }
 </script>
+
+<svelte:window onpagehide={() => void saveNote()} />
 
 {#if detailManga}
     {@const noSite = hasNoSite(detailManga)}
     {@const relink = isFlaggedForRelink(updateStatus?.relinkTitles, detailManga.id)}
+    {@const cover = coverSrc(detailManga)}
+    {@const checkLine = titleCheckLine(updateStatus, {
+        mangaId: detailManga.id,
+        sourceId: detailManga.sourceId,
+        manual: detailManga.manualTracking === true,
+        onHold: detailManga.onHold === true,
+        visitsOnly: trackingOnlySourceIds.includes(detailManga.sourceId),
+        lastCheckedAt
+    })}
     {@const readCh = detailManga.lastReadChapterNumber}
     {@const latestCh = detailManga.latestChapterNumber}
     {@const behindBy =
@@ -468,19 +527,17 @@
             : 0}
     <div
         class="detail-overlay"
-        role="button"
-        tabindex="0"
-        onclick={closeDetail}
-        onkeydown={e => {
-            if (e.key === "Escape" || e.key === "Enter") closeDetail()
+        role="presentation"
+        onclick={e => {
+            if (e.target === e.currentTarget) void closeDetail()
         }}>
         <div
             class="detail-card"
             role="dialog"
+            aria-modal="true"
             aria-label={detailManga.title}
-            tabindex="0"
-            onclick={e => e.stopPropagation()}
-            onkeydown={() => {}}>
+            tabindex="-1"
+            {@attach modal}>
             <button
                 type="button"
                 class="btn-icon detail-close"
@@ -490,11 +547,11 @@
             <aside class="detail-left">
                 <div class="detail-id">
                     <div class="detail-cover">
-                        {#if (coverSrcs[detailManga.id] ?? detailManga.coverUrl) && !failedCovers.has(detailManga.id)}<img
-                                src={proxiedCoverUrl(coverSrcs[detailManga.id] ?? detailManga.coverUrl)}
+                        {#if cover}<img
+                                src={cover}
                                 alt=""
-                                class:nsfw-blur={detailManga.nsfw && (settings?.blurNsfw ?? true)}
-                                onerror={() => detailManga && coverFailed(detailManga.id)} />{:else}<span
+                                class:nsfw-blur={blursCover(detailManga, settings)}
+                                onerror={() => coverFailed(cover)} />{:else}<span
                                 class="cover-initial"
                                 class:loading={refreshingCovers}
                                 style="--ph-hue:{coverHue(detailManga.title)}"
@@ -567,14 +624,10 @@
                             </div>
                         {/if}
                         <span class="detail-hint">
-                            {#if relink}
-                                Its site stopped answering. Your progress is kept.
-                            {:else if behindBy > 0 && readCh !== undefined}
+                            {#if behindBy > 0 && readCh !== undefined && !relink}
                                 Next: Ch {readCh + 1} of {latestCh}
-                            {:else if detailManga.manualTracking}
-                                Manual tracking
                             {:else}
-                                Up to date
+                                {checkLine ?? caughtUpLine(detailManga)}
                             {/if}
                         </span>
                     </div>
@@ -624,6 +677,8 @@
                             type="button"
                             class:active={detailEff === "planning"}
                             aria-pressed={detailEff === "planning"}
+                            disabled={!neverRead(detailManga)}
+                            title={neverRead(detailManga) ? undefined : "For titles you have not started yet"}
                             onclick={() => detailManga && void detailSetStatus(detailManga, "planning")}
                             >Planning</button>
                     </div>
@@ -642,7 +697,7 @@
                         onclick={() => {
                             if (detailManga) {
                                 const t = detailManga.title
-                                closeDetail()
+                                void closeDetail()
                                 discoverSimilarTo(t)
                             }
                         }}>
@@ -673,7 +728,7 @@
                             )
                                 return
                             void remove(detailManga.id)
-                            closeDetail()
+                            void closeDetail()
                         }}>Remove</button>
                     {#if mergeIntoFor === detailManga.id}
                         {@const self = detailManga}
@@ -864,7 +919,7 @@
                                             title={`Filter library by "${tag}"`}
                                             onclick={() => {
                                                 filterByTag(tag)
-                                                closeDetail()
+                                                void closeDetail()
                                             }}>{tag}</button>
                                         <button
                                             type="button"
@@ -928,8 +983,9 @@
                         class="detail-notes"
                         rows="3"
                         placeholder="Private notes about this title…"
-                        bind:value={noteDraft}
-                        onblur={() => detailManga && void saveNote(detailManga)}></textarea>
+                        bind:value={noteDraft.text}
+                        onblur={() => void saveNote()}></textarea>
+                    {#if noteError}<p class="detail-error" role="alert">{noteError}</p>{/if}
                 </section>
 
                 <section class="detail-sec">

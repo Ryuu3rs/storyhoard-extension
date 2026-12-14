@@ -69,6 +69,8 @@ function toCandidate(m: ImportedManga): LibraryManga {
         manualTracking: true,
         addedAt: plausibleTime(m.addedAt, now) ? m.addedAt : now,
         updatedAt: now,
+        // The file's own add time can be older than a removal the account holds.
+        placedAt: now,
         ...(hasAniList ? { anilistId: m.anilistId } : {}),
         ...(coverUrl ? { coverUrl } : {}),
         ...(m.genres.length > 0 ? { genres: m.genres } : {}),

@@ -1,4 +1,5 @@
 import { seriesNameFromSlug } from "@amr/source-engine"
+import type { SourceAdapter } from "@amr/source-sdk"
 
 const MANGA_PATH_MARKERS = ["manga", "comic", "comics", "series", "manhwa", "manhua", "title", "read"]
 // First path segments that name a chapter/reading context, never a title. Sites like
@@ -66,6 +67,30 @@ export function deriveSlug(u: URL): string | null {
     }
     const first = segments[0]
     return first && !NON_TITLE_SEGMENTS.has(first.toLowerCase()) ? first : null
+}
+
+// How a source reads a series out of an address. deriveSlug only guesses from the path, and on a site that keeps its
+// series under a folder of its own ("/novel/<series>/...", "/en/<series>/...") the guess is the folder, the same for
+// every series there.
+export type SeriesMatchers = {
+    // The series id an address carries, by the source's own rule.
+    seriesIdOf?: (url: string) => string | undefined
+    // The part of a series id that survives the site moving the series (see SourceAdapter.normalizeSourceMangaId).
+    normalizeSlug?: (slug: string) => string
+}
+
+export function seriesMatchers(source: SourceAdapter): SeriesMatchers {
+    return {
+        ...(source.parseMangaUrl
+            ? {
+                  seriesIdOf: (url: string) =>
+                      URL.canParse(url) ? source.parseMangaUrl!(new URL(url))?.sourceMangaId : undefined
+              }
+            : {}),
+        ...(source.normalizeSourceMangaId
+            ? { normalizeSlug: (slug: string) => source.normalizeSourceMangaId!(slug) }
+            : {})
+    }
 }
 
 // The adapter-normalized (rotation-stable) slug of a URL, or null when no slug can be

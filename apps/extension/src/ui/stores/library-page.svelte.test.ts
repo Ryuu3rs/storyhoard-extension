@@ -55,6 +55,17 @@ describe("remembered Filter tab", () => {
 })
 
 describe("library page store", () => {
+    it("lands on one tag or one source, once", async () => {
+        const page = await freshStore()
+        expect(page.takeLanding()).toBe(false)
+        page.showOnly({ source: "site-a" })
+        page.showOnly({ tag: "weekly" })
+        expect([page.categoryFilter, page.sourceFilter]).toEqual(["weekly", ""])
+        expect(page.takeLanding()).toBe(true)
+        expect(page.takeLanding()).toBe(false)
+        expect(page.categoryFilter).toBe("weekly")
+    })
+
     it("toggles a title in and out of the selection with a new set each time", async () => {
         const page = await freshStore()
         const before = page.selectedIds

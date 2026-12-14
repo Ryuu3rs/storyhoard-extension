@@ -11,6 +11,9 @@ import {
     SourceError,
     UNNUMBERED_SORT_KEY,
     createOriginAllowlist,
+    decodeHtmlEntities,
+    isOnSameSite,
+    isPublicHttpsUrl,
     matchesSourceDomain,
     parseChapterLabel,
     parseChapterNumber,
@@ -30,6 +33,7 @@ import {
     type SourceSearchResult
 } from "@amr/source-sdk"
 import { interpolate } from "./interpolate"
+import { OG_IMAGE_COVER_PATTERN, ogImageFrom } from "./page-cover"
 import { decodeSlug, seriesNameFromSlug, slugPattern, stripSlugHash } from "./slug"
 import type { SiteProfile } from "./profile-schema"
 
@@ -204,9 +208,10 @@ export function createAdapterFromProfile(profile: SiteProfile): SourceAdapter {
     const language = profile.languages[0]!
 
     // A cover URL comes out of a regex over untrusted page HTML, and the extension later fetches it.
-    // Only an https URL on one of the profile's own origins (or image hosts) is kept; anything else
-    // (another host, a loopback/private address, a non-https scheme) is dropped, so a page cannot
-    // aim the cover fetch somewhere the user never granted.
+    // Only an https URL on one of the profile's own origins (or image hosts), or on a public host under the
+    // site's own (cdn.reader.example for www.reader.example), is kept; anything else (another site, a
+    // loopback/private address, a non-https scheme) is dropped, so a page cannot aim the cover fetch at a
+    // site the user never added.
     const isOwnOrigin = (() => {
         try {
             return createOriginAllowlist([...profile.origins, ...(profile.imageOrigins ?? [])])
@@ -217,8 +222,10 @@ export function createAdapterFromProfile(profile: SiteProfile): SourceAdapter {
     function safeCoverUrl(raw: string | undefined): string | undefined {
         if (!raw) return undefined
         try {
-            const url = new URL(raw, ORIGIN)
-            return url.protocol === "https:" && isOwnOrigin(url.origin) ? url.toString() : undefined
+            const url = new URL(decodeHtmlEntities(raw), ORIGIN)
+            if (url.protocol !== "https:") return undefined
+            const sameSite = isPublicHttpsUrl(url) && isOnSameSite(url.hostname, new URL(ORIGIN).hostname)
+            return isOwnOrigin(url.origin) || sameSite ? url.toString() : undefined
         } catch {
             return undefined
         }
@@ -296,9 +303,8 @@ export function createAdapterFromProfile(profile: SiteProfile): SourceAdapter {
         const html = await context.request.getText(new URL(seriesUrl), { headers })
         const rawTitle = firstCapture(profile.series.titlePattern, html, "title")
         const title = seriesTitle(rawTitle) || slugTitle(slug)
-        const rawCover = profile.series.coverPattern
-            ? firstCapture(profile.series.coverPattern, html, "cover")
-            : undefined
+        const pattern = profile.series.coverPattern ?? OG_IMAGE_COVER_PATTERN
+        const rawCover = pattern === OG_IMAGE_COVER_PATTERN ? ogImageFrom(html) : firstCapture(pattern, html, "cover")
         return { title, coverUrl: safeCoverUrl(rawCover) }
     }
 
@@ -511,6 +517,10 @@ export function createAdapterFromProfile(profile: SiteProfile): SourceAdapter {
             if (!seriesUrl) throw new SourceError("invalid-input", "Cannot build a series URL for this id")
             const { title, coverUrl } = await fetchSeries(slug, seriesUrl, context)
             return makeManga(profile, slug, title, coverUrl, context.now(), seriesUrl)
+        },
+
+        async resolveCover(input: ResolveMangaInput, context: SourceContext): Promise<string | undefined> {
+            return (await this.resolveManga(input, context)).manga.coverUrl
         },
 
         async findSeriesBySlug(slug: string, context: SourceContext) {

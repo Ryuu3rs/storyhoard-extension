@@ -2,7 +2,7 @@ import type { ChapterRecord, MangaRecord, SourceLinkRecord, ReadingProgress } fr
 import { isNumberedChapter, sanitizePageText } from "@amr/source-sdk"
 import { trackTitles, db, type LibraryManga, trackKeys, TITLE_STORES } from "../db/database"
 import { rekeyManga } from "./library"
-import { captureTitle, applyLatest } from "./titles"
+import { captureTitle, applyLatest, isOnAnotherSite } from "./titles"
 import {
     isVisitRow,
     chapterUrlWithoutPage,
@@ -17,7 +17,8 @@ import {
     deriveMangaUrl,
     MAX_GAP,
     VOLATILE_PARAMS,
-    EXTERNAL_CHAPTER_TITLE
+    EXTERNAL_CHAPTER_TITLE,
+    type SeriesMatchers
 } from "../chapter-urls"
 import { chapterNumberInPath } from "../chapter-number"
 import { saveProgress } from "./progress"
@@ -606,45 +607,130 @@ export async function dropRenumberedRows(
     )
 }
 
+// The series a title is on: its series address as the source reads it, else the id stored with it, else what its
+// latest link names. A later one only speaks when the earlier ones are silent: an old latest link can name another
+// series. An older row can be stored under the folder its site keeps every series in, which names none.
+function seriesOf(title: LibraryManga, { seriesIdOf }: SeriesMatchers): string | undefined {
+    const addressed = title.mangaUrl ? seriesIdOf?.(title.mangaUrl) : undefined
+    if (addressed) return addressed
+    const linked = (title.sourceUrl && seriesIdOf?.(title.sourceUrl)) || undefined
+    const id = title.sourceMangaId
+    const isFolder =
+        id !== undefined &&
+        (isBefore(id, undefined, title.mangaUrl ?? title.sourceUrl) ||
+            (linked !== undefined && isBefore(id, linked, title.sourceUrl)))
+    return (isFolder ? undefined : id) || linked
+}
+
+// Whether a segment of the address comes before another one, or before its last.
+function isBefore(segment: string, next: string | undefined, address: string | undefined): boolean {
+    if (!address || !URL.canParse(address)) return false
+    const segments = new URL(address).pathname.split("/").filter(Boolean)
+    const at = segments.indexOf(segment)
+    return at >= 0 && at < (next === undefined ? segments.length - 1 : segments.indexOf(next))
+}
+
+// Whether a title of no known series may be on this one. An id that was taken for a folder can be the series itself, on
+// an address the source does not read, so the address has to name the series the visit is on, however it is written.
+function mayBeOn(title: LibraryManga, seriesId: string | undefined, { normalizeSlug }: SeriesMatchers): boolean {
+    if (seriesId === undefined || title.sourceMangaId === undefined) return true
+    const plain = (slug: string) => {
+        const decoded = decodeSegment(slug)
+        return (normalizeSlug?.(decoded) ?? decoded).toLocaleLowerCase("en")
+    }
+    const visited = plain(seriesId)
+    return [title.mangaUrl, title.sourceUrl].some(address => {
+        if (!address || !URL.canParse(address)) return false
+        const url = new URL(address)
+        return [...url.pathname.split("/"), deriveSlug(url) ?? ""].some(slug => plain(slug) === visited)
+    })
+}
+
+function decodeSegment(segment: string): string {
+    try {
+        return decodeURIComponent(segment)
+    } catch {
+        return segment
+    }
+}
+
+// The series the path alone suggests. On a source that reads series from its addresses, a path segment that is only a
+// number or an opaque id is the chapter's own; one cut from "86-chapter-11" names the series.
+function guessedSeriesOf(url: string, { seriesIdOf }: SeriesMatchers): string | undefined {
+    const { pathname } = new URL(url)
+    const slug = deriveSlug(new URL(url))
+    if (slug === null) return undefined
+    const isChapterId = (/^\d+$/.test(slug) || OPAQUE_ID.test(slug)) && pathname.split("/").includes(slug)
+    return seriesIdOf && isChapterId ? undefined : slug
+}
+
 // The library title of this source a chapter address belongs to, when the address may carry a different
 // series slug than the one the title was added under (a site that moves its series to a new address keeps
 // the title's own id on the old slug). In order: the one title whose chapter list already holds this exact
-// address, a title whose own addresses carry the same slug, then one whose slug normalizes the same (the
-// adapter's normalizeSourceMangaId, for a site that rotates a hash in its slugs).
-export async function findSameSourceTitle(input: {
-    sourceId: string
-    url: string
-    normalizeSlug?: (slug: string) => string
-}): Promise<LibraryManga | undefined> {
+// address, a title on the same series, then one whose series normalizes the same (for a site that rotates a hash
+// in its slugs). Which series an address or a title is on is the source's word wherever it has one. The guess from
+// the path speaks for an address the source reads no series from, and for a title it knows no series of.
+export async function findSameSourceTitle(
+    input: {
+        sourceId: string
+        url: string
+        // The series the caller already resolved the address to.
+        seriesId?: string
+    } & SeriesMatchers
+): Promise<LibraryManga | undefined> {
     const url = chapterUrlWithoutPage(input.url)
-    const listing = new Set(
-        (
-            await db.chapters
-                .where("url")
-                .anyOf([...new Set([url, input.url])])
-                .toArray()
-        )
-            .filter(chapter => chapter.sourceId === input.sourceId)
-            .map(chapter => chapter.mangaId)
+    const known = input.seriesId ?? input.seriesIdOf?.(url)
+    const seriesId = known ?? guessedSeriesOf(url, input)
+    const listing = await db.chapters
+        .where("url")
+        .anyOf([...new Set([url, input.url])])
+        .toArray()
+    const listed = new Map(
+        (await db.manga.bulkGet(listing.map(chapter => chapter.mangaId))).flatMap((title, i) => {
+            if (title?.sourceId !== input.sourceId || listing[i]!.sourceId !== input.sourceId) return []
+            return [[title.id, title]]
+        })
     )
-    if (listing.size === 1) {
-        const listed = await db.manga.get([...listing][0]!)
-        if (listed?.sourceId === input.sourceId) return listed
-    }
+    if (listed.size === 1) return [...listed.values()][0]
     const sameSource = await db.manga.where("sourceId").equals(input.sourceId).toArray()
-    const bySlug =
-        sameSource.find(m => m.mangaUrl && sameHostSlug(m.mangaUrl, url)) ??
-        sameSource.find(m => m.sourceUrl && sameHostSlug(m.sourceUrl, url))
-    if (bySlug || !input.normalizeSlug) return bySlug
+    const on = (address: string | undefined) => (address ? input.seriesIdOf?.(address) : undefined)
+    const knowsSeries = known !== undefined || input.seriesIdOf !== undefined
+    const guessed = knowsSeries
+        ? sameSource.filter(m => seriesOf(m, input) === undefined && mayBeOn(m, known, input))
+        : sameSource
+    const match =
+        (seriesId === undefined
+            ? undefined
+            : (sameSource.find(m => on(m.mangaUrl) === seriesId) ??
+              sameSource.find(m => m.sourceMangaId === seriesId) ??
+              sameSource.find(m => on(m.sourceUrl) === seriesId))) ??
+        guessed.find(m => m.mangaUrl && sameHostSlug(m.mangaUrl, url)) ??
+        guessed.find(m => m.sourceUrl && sameHostSlug(m.sourceUrl, url))
+    if (match || !input.normalizeSlug || seriesId === undefined) return match
     const normalize = input.normalizeSlug
-    const inputBase = normalizedSlugOf(url, normalize)
-    if (!inputBase) return undefined
+    const base = normalize(seriesId)
     const alike = sameSource.filter(m => {
+        const own = knowsSeries ? seriesOf(m, input) : undefined
+        if (own !== undefined) return normalize(own) === base
         const candidateUrl = m.mangaUrl ?? m.sourceUrl
-        return candidateUrl ? normalizedSlugOf(candidateUrl, normalize) === inputBase : false
+        return candidateUrl ? normalizedSlugOf(candidateUrl, normalize) === base : false
     })
     // Two tracked titles that share a base slug are two series; the address alone cannot say which one moved.
     return alike.length === 1 ? alike[0] : undefined
+}
+
+// Whether an earlier visit filed this address under the title, which is on another series by now. The address is from
+// before the site moved the series, or was filed here by mistake, so it does not say where the title is today.
+async function wasFiledEarlier(
+    title: LibraryManga,
+    url: string,
+    seriesId: string,
+    matchers: SeriesMatchers
+): Promise<boolean> {
+    const own = seriesOf(title, matchers)
+    if (own === undefined || own === seriesId) return false
+    const rows = await db.chapters.where("url").equals(url).toArray()
+    return rows.some(row => row.mangaId === title.id && isVisitRow(row.id))
 }
 
 // Track a chapter the user is reading on the source site directly (used when the
@@ -663,15 +749,17 @@ export async function findSameSourceTitle(input: {
 export async function trackExternalChapter(input: {
     url: string
     sourceId: string
+    // Every address the source is on, and which source ids are sites the extension reads (see isOnAnotherSite).
+    domains?: readonly string[]
+    isSource?: (sourceId: string) => boolean
     completed?: boolean
     // When the source adapter can parse series-level info from the chapter URL, pass it
     // here so we use a stable, correct ID and series prefix URL instead of deriveSlug/deriveMangaUrl.
     // Important for sites like Webtoons where the path alone carries no per-title slug.
     mangaInfo?: { sourceMangaId: string; mangaUrl: string }
-    // Optional per-adapter slug normalizer (SourceAdapter.normalizeSourceMangaId). Lets the
-    // matcher recognise the same series across a rotated slug hash (Asura) so a rotated
-    // chapter URL attaches to the existing entry instead of forking a duplicate.
-    normalizeSlug?: (slug: string) => string
+    // How the source reads a series out of an address, so a chapter attaches to the title already following that
+    // series instead of forking a duplicate, and never to another series of the site.
+    matchers?: SeriesMatchers
     // When false, only mark read if the title already exists in the library; never create a
     // new entry. Used by the mark-read-on-visit path when auto-add is off, so browsing a source
     // still advances progress on titles you already track without adding everything you glance at.
@@ -682,12 +770,16 @@ export async function trackExternalChapter(input: {
     // carries only an internal id. When given it replaces the URL parse, so a text-numbered source
     // records the right sortKey. A non-finite, negative or internal-id-sized value is ignored.
     number?: number
+    // The source itself gave that number for this chapter, so it counts however far past the known ones it is.
+    numberFromSource?: boolean
 }): Promise<{
     tracked: boolean
     title: string
     chapterNumber: number | null
     mangaId: string
     created: boolean
+    // The title was moved to another site, so this page's name, cover and list are not its own.
+    onAnotherSite?: boolean
     // Why nothing was recorded: the title is not in the library and this call may not add it, or the address
     // names no series to file the chapter under.
     reason?: "not-kept" | "unnamed"
@@ -749,22 +841,48 @@ export async function trackExternalChapter(input: {
                 manga = await findSameSourceTitle({
                     sourceId: input.sourceId,
                     url,
-                    ...(input.normalizeSlug ? { normalizeSlug: input.normalizeSlug } : {})
+                    ...(input.mangaInfo ? { seriesId: input.mangaInfo.sourceMangaId } : {}),
+                    ...input.matchers
                 })
 
                 if (!manga) {
+                    const matchers = input.matchers ?? {}
+                    const series = input.mangaInfo?.sourceMangaId ?? matchers.seriesIdOf?.(url)
+                    // An older title can be stored under a folder of the site, which every series there starts with.
+                    const isOtherSeries = (m: LibraryManga) => {
+                        const own = m.sourceId === input.sourceId ? seriesOf(m, matchers) : undefined
+                        return series !== undefined && own !== undefined && own !== series
+                    }
                     const all = await db.manga.toArray()
                     manga = all.find(
-                        m => m.mangaUrl && !isSiteWideUrl(m.mangaUrl) && startsWithUrlPrefix(url, m.mangaUrl)
+                        m =>
+                            m.mangaUrl &&
+                            !isSiteWideUrl(m.mangaUrl) &&
+                            startsWithUrlPrefix(url, m.mangaUrl) &&
+                            !isOtherSeries(m)
                     )
                 }
             }
+            const slug = manga ? null : deriveSlug(u)
+            // The title that has the id this address would be added under is this one, wherever it is read now, unless
+            // the id is only the chapter's own number.
+            const namesake =
+                !manga && !input.mangaInfo && slug ? await db.manga.get(`${input.sourceId}:manga:${slug}`) : undefined
+            const isNamed = namesake === undefined || guessedSeriesOf(url, input.matchers ?? {}) !== undefined
+            if (isNamed) manga ??= namesake
 
             const created = !manga
-            const slug = manga ? null : deriveSlug(u)
+            const otherSite =
+                manga !== undefined &&
+                isOnAnotherSite(manga, {
+                    sourceId: input.sourceId,
+                    url,
+                    domains: input.domains,
+                    isSource: input.isSource
+                })
             // Nothing here says which title this is, so it cannot be said whether the library keeps it. A
             // placeholder would be named after the site, and every later chapter on that site would land on it.
-            if (!manga && !input.mangaInfo && !slug) {
+            if (!manga && !input.mangaInfo && (!slug || !isNamed)) {
                 return {
                     tracked: false,
                     title: "",
@@ -831,7 +949,12 @@ export async function trackExternalChapter(input: {
                     },
                     ["sourceLinks"]
                 )
-            } else if (input.mangaInfo && manga.sourceMangaId !== input.mangaInfo.sourceMangaId) {
+            } else if (
+                !otherSite &&
+                input.mangaInfo &&
+                manga.sourceMangaId !== input.mangaInfo.sourceMangaId &&
+                !(await wasFiledEarlier(manga, url, input.mangaInfo.sourceMangaId, input.matchers ?? {}))
+            ) {
                 // Backfill a corrected/rotated source id (and series URL) onto a matched record.
                 // Two cases: (1) a legacy/fallback record that never stored a sourceMangaId, so the
                 // genre/cover resolvers' fast-path can start working; (2) a slug ROTATION (Asura) -
@@ -844,10 +967,19 @@ export async function trackExternalChapter(input: {
                         ? input.mangaInfo.mangaUrl
                         : undefined
                 const matched = manga
+                // A latest link to another series came with the id this corrects. The newest chapter's own address
+                // replaces it when that one is on the corrected series.
+                const seriesIdOf = (address: string | undefined) =>
+                    address ? input.matchers?.seriesIdOf?.(address) : undefined
+                const base = input.matchers?.normalizeSlug ?? ((slug: string) => slug)
+                const linked = seriesIdOf(matched.sourceUrl)
+                const newest = matched.latestChapterId ? await db.chapters.get(matched.latestChapterId) : undefined
+                const latestUrl = seriesIdOf(newest?.url) === sourceMangaId ? newest!.url : url
                 await trackTitles([matched.id], () =>
                     db.manga.update(matched.id, {
                         sourceMangaId,
                         ...(nextMangaUrl ? { mangaUrl: nextMangaUrl } : {}),
+                        ...(linked && base(linked) !== base(sourceMangaId) ? { sourceUrl: latestUrl } : {}),
                         updatedAt: now
                     } as Partial<LibraryManga>)
                 )
@@ -867,12 +999,29 @@ export async function trackExternalChapter(input: {
 
             // A number read from the page's text is the page's word, not the site's list: one far past everything
             // the title knows is a series name ("Mob Psycho 100") or a stray, not this chapter.
-            if (number !== undefined && number === given && number !== urlNumber && !created) {
+            if (
+                number !== undefined &&
+                number === given &&
+                number !== urlNumber &&
+                !created &&
+                !input.numberFromSource
+            ) {
                 const knownMax = Math.max(
                     ...[manga.latestChapterNumber, manga.lastReadChapterNumber].filter(isNumberedChapter)
                 )
                 if (Number.isFinite(knownMax) && number - knownMax > MAX_GAP) number = urlNumber
             }
+
+            const answer = {
+                tracked: true,
+                title: manga.title,
+                chapterNumber: number ?? null,
+                mangaId: manga.id,
+                created,
+                ...(otherSite ? { onAnotherSite: true } : {})
+            }
+            // All a visit to a site the title was moved away from can say is that the chapter was read.
+            if (otherSite && input.completed === false) return answer
 
             const lastSegment = u.pathname.split("/").filter(Boolean).pop() ?? "ext"
             let chapterKey: string
@@ -926,9 +1075,11 @@ export async function trackExternalChapter(input: {
             })
             // A chapter the user opened exists, even when the site's own list stops short of it. It raises a known
             // latest chapter, within the step a list is trusted with. A title with no latest yet is left alone so
-            // its first list stays the baseline and announces nothing.
+            // its first list stays the baseline and announces nothing. One on a site the title was moved away from
+            // says nothing about the site it is on now.
             const known = manga.latestChapterNumber
             if (
+                !otherSite &&
                 number !== undefined &&
                 known !== undefined &&
                 Number.isFinite(known) &&
@@ -939,7 +1090,7 @@ export async function trackExternalChapter(input: {
                 const raisedId = manga.id
                 await trackTitles([raisedId], () => db.manga.update(raisedId, raised))
             }
-            return { tracked: true, title: manga.title, chapterNumber: number ?? null, mangaId: manga.id, created }
+            return answer
         }
     )
     // Outside the transaction (storage is not a Dexie table, and touching it inside would commit the

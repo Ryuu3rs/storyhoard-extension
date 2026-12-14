@@ -10,6 +10,7 @@ export const FILTER_TAB_KEY = "libraryFilterTab"
 class LibraryPageStore {
     categoryFilter = $state("")
     sourceFilter = $state("")
+    #landing = $state(false)
     selectMode = $state(false)
     selectedIds = $state<Set<string>>(new Set())
     bulkMessage = $state("")
@@ -22,6 +23,20 @@ class LibraryPageStore {
     // The Filter sheet's last tab, kept on this device.
     filterTab = $state<FilterTab>("status")
     #filterTabPicked = false
+
+    // Sends the Library to every title with this tag or on this source. The page's own tab, search and filters
+    // could hide them, so it drops those when it sees the landing.
+    showOnly(filter: { tag: string } | { source: string }): void {
+        this.categoryFilter = "tag" in filter ? filter.tag : ""
+        this.sourceFilter = "source" in filter ? filter.source : ""
+        this.#landing = true
+    }
+
+    takeLanding(): boolean {
+        if (!this.#landing) return false
+        this.#landing = false
+        return true
+    }
 
     async loadFilterTab(): Promise<void> {
         const stored = await browser.storage.local.get(FILTER_TAB_KEY).catch(() => undefined)

@@ -13,10 +13,11 @@
     import { SITE_GRANT_INTENT_KEY, type SiteGrantIntent } from "../../src/features/sources/site-grant-intent"
     import { savedCoversFor } from "../../src/core/views/covers"
     import type { LibraryManga, LibraryOverview } from "../../src/ui/row-types"
-    import { hasNewerChapters } from "../../src/features/library/reading-status"
     import { rowSubtitle, visibleRows } from "../../src/features/library/popup-row"
     import { PopupCovers } from "../../src/ui/popup-covers"
-    import { libraryCoverMode, proxiedCoverUrl } from "../../src/features/library/cover-crossorigin"
+    import { libraryCoverMode } from "../../src/features/library/cover-crossorigin"
+    import { blursCover, coverAddress } from "../../src/ui/cover-view"
+    import type { AppSettings } from "../../src/settings"
     import UsageNotice from "../app/UsageNotice.svelte"
 
     type PageState = {
@@ -116,7 +117,12 @@
         shouldOfferFollowAll({ allSitesHeld, dismissed: followAllDismissed, detected, badge: badgeText })
     )
     const now = Date.now()
-    const coverSrc = (m: LibraryManga) => proxiedCoverUrl(coverSrcs[m.id] ?? m.coverUrl)
+    const coverSrc = (m: LibraryManga) => coverAddress(m, coverSrcs, failedCovers)
+    async function coverFailed(m: LibraryManga, cover: string) {
+        failedCovers = new Set(failedCovers).add(cover)
+        if (m.displayCoverUrl) coverSrcs = await covers.loadSaved(m)
+    }
+    let settings = $state.raw<Pick<AppSettings, "blurNsfw"> | undefined>()
 
     onMount(() => {
         void browser.permissions
@@ -131,6 +137,9 @@
             .get(FOLLOW_ALL_DISMISSED_KEY)
             .then(stored => (followAllDismissed = stored[FOLLOW_ALL_DISMISSED_KEY] === true))
             .catch(() => (followAllDismissed = false))
+        void sendRuntimeMessage<AppSettings>({ type: "settings:get" })
+            .then(next => (settings = next))
+            .catch(() => undefined)
         // Page detection and the library overview load in parallel; neither blocks the other.
         void loadCurrentPage()
         void detectCurrentPage()
@@ -332,6 +341,7 @@
     // Unread-first overview, built and kept by the background (see libraryOverview). Counts cover every title.
     const shown = $derived(visibleRows(overview.rows, showAll))
     const unreadCount = $derived(overview.unreadCount)
+    const newRows = $derived(new Set(overview.rows.slice(0, unreadCount)))
 
     // Count of unread chapters when both numbers are known, else null (show a plain "New" badge).
     function newCount(m: LibraryManga): number | null {
@@ -524,7 +534,7 @@
     {:else}
         <ul class="titles">
             {#each shown as m (m.id)}
-                {@const unread = hasNewerChapters(m)}
+                {@const unread = newRows.has(m)}
                 {@const count = newCount(m)}
                 {@const cover = coverSrc(m)}
                 <li>
@@ -533,14 +543,15 @@
                         class="row"
                         class:opening={opening === m.id}
                         onclick={() => void openTitle(m)}>
-                        {#if cover && !failedCovers.has(cover)}
+                        {#if cover}
                             <img
                                 class="cover"
+                                class:nsfw-blur={blursCover(m, settings)}
                                 crossorigin={libraryCoverMode(cover, permittedOrigins)}
                                 src={cover}
                                 alt=""
                                 loading="lazy"
-                                onerror={() => (failedCovers = new Set(failedCovers).add(cover))} />
+                                onerror={() => void coverFailed(m, cover)} />
                         {:else}
                             <span class="cover placeholder">{m.title.slice(0, 1)}</span>
                         {/if}

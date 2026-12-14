@@ -114,6 +114,19 @@ export function isOngoing(status: ReadingStatus): boolean {
     return status === "unread" || status === "reading" || status === "planning"
 }
 
+// Whether the app points out new chapters of a title with this status. A title put aside or finished with keeps
+// its chapters, and shows nothing new. The Updates tab, Activity and the popup all ask this.
+export function wantsUpdates(status: ReadingStatus): boolean {
+    return status !== "on-hold" && status !== "dropped" && status !== "completed"
+}
+
+// What a title's page says under its numbers when no newer chapter number is known and its checks work.
+export function caughtUpLine(m: LibraryManga): string {
+    if (!hasKnownLatest(m)) return "Latest chapter not known yet"
+    if (neverRead(m)) return "Not started"
+    return hasNewerChapters(m) ? "New chapter out" : "Up to date"
+}
+
 // Human read-progress text for a title. When a chapter number is known it reads
 // "Ch 12" (or "Read ch 12" in the detail panel via the prefix). When no number
 // exists it falls back to the id signal - a read-but-unnumbered title, such as a

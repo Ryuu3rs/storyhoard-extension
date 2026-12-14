@@ -8,14 +8,14 @@ import {
 } from "@amr/source-sdk"
 import { db, trackTitles, type LibraryManga } from "../../core/db/database"
 import { removeManga } from "../../core/repositories/library"
-import { setCover, setSeriesDetails, type SeriesDetails } from "../../core/repositories/titles"
+import { isOnAnotherSite, setSeriesDetails, type SeriesDetails } from "../../core/repositories/titles"
 import {
     findSameSourceTitle,
     foldVisitRows,
     saveResolvedChapter,
     trackExternalChapter
 } from "../../core/repositories/chapters"
-import { chapterUrlWithoutPage, EXTERNAL_CHAPTER_TITLE, isSiteWideUrl } from "../../core/chapter-urls"
+import { chapterUrlWithoutPage, EXTERNAL_CHAPTER_TITLE, isSiteWideUrl, seriesMatchers } from "../../core/chapter-urls"
 import { createBackup } from "../../core/repositories/backups"
 import { saveProgress } from "../../core/repositories/progress"
 import { cacheCover, hasFreshCover } from "../../core/repositories/covers"
@@ -28,12 +28,12 @@ import {
     isHostnameTitle,
     isProfileSource,
     resolveChapterUrl,
-    resolveCoverFor,
-    resolveMangaMetadata
+    resolveMangaMetadata,
+    visitTo
 } from "../sources"
 import { getSettings } from "../../settings"
 import { scheduleChapterListRefresh } from "../updates"
-import { fetchCoverBlob, proxiedCoverUrl } from "../library"
+import { fetchCoverBlob, findMissingCover, proxiedCoverUrl, takeSiteCover } from "../library"
 import { seriesNameFromPage, type PageNameSignals } from "./series-name"
 
 // URLs currently being captured - deduplicate concurrent calls for the same URL
@@ -102,13 +102,12 @@ async function doCaptureChapter(url: string) {
             }
             try {
                 await trackExternalChapter({
-                    url,
-                    sourceId: source.manifest.id,
+                    ...visitTo(source, url),
                     completed: true,
                     createIfMissing: false,
                     ...(number !== undefined ? { number } : {}),
                     ...(mangaInfo ? { mangaInfo } : {}),
-                    ...(source.normalizeSourceMangaId ? { normalizeSlug: source.normalizeSourceMangaId } : {})
+                    matchers: seriesMatchers(source)
                 })
             } catch (error) {
                 console.debug("[AMR] mark-read-on-visit (auto-add off) failed", { url, error })
@@ -135,11 +134,10 @@ async function doCaptureChapter(url: string) {
         let tracked
         try {
             tracked = await trackExternalChapter({
-                url,
-                sourceId: source.manifest.id,
+                ...visitTo(source, url),
                 completed: markRead,
                 ...(mangaInfo ? { mangaInfo } : {}),
-                ...(source.normalizeSourceMangaId ? { normalizeSlug: source.normalizeSourceMangaId } : {})
+                matchers: seriesMatchers(source)
             })
         } catch (trackError) {
             diag.error("capture", "Chapter not recorded: could not save it", {
@@ -182,7 +180,11 @@ async function doCaptureChapter(url: string) {
         // manga page was also gated at mint time the title would otherwise stay a slug forever
         // (no periodic job re-derives title). scheduleChapterListRefresh stays created-gated to
         // avoid re-opening the tab-crawl on every revisit.
-        if (mangaInfo && (tracked.created || isPlaceholderTitle(tracked.title, mangaInfo.sourceMangaId))) {
+        if (
+            mangaInfo &&
+            !tracked.onAnotherSite &&
+            (tracked.created || isPlaceholderTitle(tracked.title, mangaInfo.sourceMangaId))
+        ) {
             void refreshExternalMangaMetadata(source.manifest.id, mangaInfo, tracked.mangaId)
         }
         await flashAddedBadge()
@@ -191,16 +193,21 @@ async function doCaptureChapter(url: string) {
 
     await adoptFormerSeriesEntries(resolved.manga)
 
+    const owned = await db.manga.get(resolved.manga.manga.id)
+    if (owned && isOnAnotherSite(owned, visitTo(source, url))) {
+        return await recordOnTrackedTitle(source, resolved, url, markRead)
+    }
     // The chapter resolved to a series id the library has no title under, but a title of this source
     // already owns the address (the site moved the series to a new slug since it was added). The visit
     // is that title's: record it there, keeping its id, instead of starting a second title.
-    if (!(await db.manga.get(resolved.manga.manga.id))) {
+    if (!owned) {
         const owner = await findSameSourceTitle({
             sourceId: source.manifest.id,
             url,
-            ...(source.normalizeSourceMangaId ? { normalizeSlug: source.normalizeSourceMangaId } : {})
+            seriesId: resolved.manga.sourceMangaId,
+            ...seriesMatchers(source)
         })
-        if (owner) return await recordOnTrackedTitle(source, resolved.manga, url, markRead)
+        if (owner) return await recordOnTrackedTitle(source, resolved, url, markRead)
     }
 
     void recordAnalyticsEvent({ event: "capture_ok", sourceId: source.manifest.id, ts: Date.now() })
@@ -284,7 +291,7 @@ async function doCaptureChapter(url: string) {
                 console.warn("[AMR] Failed to cache cover", { url: coverUrl, error })
             }
         }
-    } else if (!profileSource) {
+    } else if (!needsMetadata) {
         void fillMissingCover(resolved.manga)
     }
 
@@ -297,14 +304,19 @@ async function doCaptureChapter(url: string) {
     return { supported: true as const, added: true as const, manga: resolved.manga.manga }
 }
 
-async function recordOnTrackedTitle(source: SourceAdapter, resolved: SourceManga, url: string, markRead: boolean) {
+async function recordOnTrackedTitle(
+    source: SourceAdapter,
+    { manga: resolved, chapter }: Awaited<ReturnType<typeof resolveChapterUrl>>,
+    url: string,
+    markRead: boolean
+) {
     const tracked = await trackExternalChapter({
-        url,
-        sourceId: source.manifest.id,
+        ...visitTo(source, url),
         completed: markRead,
         createIfMissing: false,
+        ...(Number.isFinite(chapter.sortKey) ? { number: chapter.sortKey, numberFromSource: true } : {}),
         mangaInfo: { sourceMangaId: resolved.sourceMangaId, mangaUrl: resolved.url },
-        ...(source.normalizeSourceMangaId ? { normalizeSlug: source.normalizeSourceMangaId } : {})
+        matchers: seriesMatchers(source)
     })
     if (!tracked.tracked) {
         diag.warn("capture", "Chapter not recorded: the title that lists it could not be matched", {
@@ -314,7 +326,7 @@ async function recordOnTrackedTitle(source: SourceAdapter, resolved: SourceManga
         return { supported: true as const, added: false as const }
     }
     void recordAnalyticsEvent({ event: "capture_ok", sourceId: source.manifest.id, ts: Date.now() })
-    diag.info("capture", "Chapter recorded on the title whose series moved", {
+    diag.info("capture", "Chapter recorded on the title that already owns this series", {
         source: source.manifest.id,
         path: new URL(url).pathname,
         title: tracked.title,
@@ -346,17 +358,11 @@ async function foldEarlierVisitRows(mangaId: string, chapter: SourceChapter, pag
 // The series page has one, so a new title does not have to wait.
 async function fillMissingCover(manga: SourceManga): Promise<void> {
     try {
-        const stored = await db.manga.get(manga.manga.id)
-        if (!stored || stored.coverUrl) return
-        const coverUrl = await resolveCoverFor({
+        await findMissingCover(manga.manga.id, {
             sourceId: manga.sourceId,
             sourceMangaId: manga.sourceMangaId,
             mangaUrl: manga.url
         })
-        if (!coverUrl) return
-        await setCover(manga.manga.id, coverUrl)
-        const blob = await fetchCoverBlob(proxiedCoverUrl(coverUrl))
-        if (blob) await cacheCover(manga.manga.id, blob, coverUrl)
     } catch (error) {
         console.debug("[AMR] Could not fill a missing cover", { mangaId: manga.manga.id, error })
     }
@@ -486,17 +492,9 @@ export async function refreshExternalMangaMetadata(
                 normalizedTitle: meta.title.toLocaleLowerCase("en").replace(/\s+/g, " ")
             }
         }
-        if (meta.coverUrl) details.coverUrl = meta.coverUrl
-        if (Object.keys(details).length === 0) return
-        await setSeriesDetails(mangaId, details)
-        if (meta.coverUrl) {
-            try {
-                const blob = await fetchCoverBlob(proxiedCoverUrl(meta.coverUrl))
-                if (blob) await cacheCover(mangaId, blob, meta.coverUrl)
-            } catch (error) {
-                console.warn("[AMR] Failed to cache external cover", { url: meta.coverUrl, error })
-            }
-        }
+        if (meta.coverUrl && !stored) details.coverUrl = meta.coverUrl
+        if (Object.keys(details).length > 0) await setSeriesDetails(mangaId, details)
+        if (stored) await takeSiteCover(mangaId, { sourceId, ...mangaInfo }, meta.coverUrl)
     } catch (error) {
         console.debug("[AMR] External metadata refresh failed", { mangaId, error })
     }
@@ -599,9 +597,12 @@ export async function nameTitleFromTab(tabId: number, rawUrl: string, firstDelay
             (await findSameSourceTitle({
                 sourceId: source.manifest.id,
                 url: rawUrl,
-                ...(source.normalizeSourceMangaId ? { normalizeSlug: source.normalizeSourceMangaId } : {})
+                ...seriesMatchers(source)
             }))
         if (!manga) continue
+        if (isOnAnotherSite(manga, visitTo(source, rawUrl))) {
+            return
+        }
         const sourceMangaId = manga.sourceMangaId ?? info?.sourceMangaId
         if (!sourceMangaId) return
         const { outcome } = await nameTitleFromPage({ tabId, pageUrl: rawUrl, mangaId: manga.id, sourceMangaId })

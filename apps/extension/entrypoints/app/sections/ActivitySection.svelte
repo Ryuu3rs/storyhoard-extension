@@ -34,22 +34,23 @@
 </script>
 
 <script lang="ts">
+    import { onMount } from "svelte"
     import { sources } from "../../../src/ui/stores/sources.svelte"
     import type { LibraryManga } from "../../../src/ui/row-types"
-    import { proxiedCoverUrl } from "../../../src/features/library/cover-crossorigin"
-    import {
-        effectiveReadingStatus,
-        hasUpdates,
-        neverRead,
-        unreadChapterCount
-    } from "../../../src/features/library/reading-status"
+    import { subscribeChangesWhenVisible } from "../../../src/core/events/pages"
+    import { PAGE_DEBOUNCE_MS, touchedTitles } from "../../../src/ui/page-refresh"
+    import { blursCover } from "../../../src/ui/cover-view"
+    import { effectiveReadingStatus, neverRead, unreadChapterCount } from "../../../src/features/library/reading-status"
+    import { rowStatusFacts, statusMatches } from "../../../src/features/library/status-filter"
     import { sendRuntimeMessage } from "../../../src/runtime"
     import { isStillSample } from "../../../src/core/sample-rows"
     import { nav } from "../../../src/ui/stores/nav.svelte"
+    import { settingsStore } from "../../../src/ui/stores/settings.svelte"
 
     let {
         library,
-        coverSrcs,
+        coverSrc,
+        coverFailed,
         autoPauseDays,
         checkingUpdates,
         updateProgress,
@@ -66,7 +67,8 @@
         readChapter
     }: {
         library: LibraryManga[]
-        coverSrcs: Record<string, string>
+        coverSrc: (manga: LibraryManga) => string | undefined
+        coverFailed: (src: string) => void
         autoPauseDays: number
         checkingUpdates: boolean
         updateProgress: UpdateProgress | null
@@ -83,6 +85,7 @@
         readChapter: (chapterUrl: string) => Promise<void>
     } = $props()
     const sourceName = sources.name
+    const settings = $derived(settingsStore.value)
 
     // What the Activity shelf offers to pick up: titles being read that have chapters past the read one,
     // most recently read first. A title the reader is caught up on has nothing to continue.
@@ -99,20 +102,18 @@
             .slice(0, 10)
     )
 
-    const updatedManga = $derived(library.filter(m => !isStillSample(m) && hasUpdates(m)))
+    const updatedManga = $derived(
+        library.filter(
+            m => !isStillSample(m) && statusMatches("updates", rowStatusFacts(m, { autoPauseDays, now: Date.now() }))
+        )
+    )
     const pagedUpdates = $derived(updatedManga.slice(0, updatesLimit))
 
     async function loadNewChapters(mangaId: string) {
-        if (updatesNewChapters[mangaId]) return
-        try {
-            const chapters = await sendRuntimeMessage<NewChapter[]>({
-                type: "updates:new-chapters",
-                mangaId
-            })
-            updatesNewChapters[mangaId] = chapters
-        } catch {
-            updatesNewChapters[mangaId] = []
-        }
+        const chapters = await sendRuntimeMessage<NewChapter[]>({ type: "updates:new-chapters", mangaId }).catch(
+            () => updatesNewChapters[mangaId] ?? []
+        )
+        if (expandedUpdates.has(mangaId)) updatesNewChapters[mangaId] = chapters
     }
 
     function toggleUpdate(mangaId: string) {
@@ -124,9 +125,9 @@
             updatesNewChapters = rest
         } else {
             next.add(mangaId)
-            void loadNewChapters(mangaId)
         }
         expandedUpdates = next
+        if (next.has(mangaId)) void loadNewChapters(mangaId)
     }
 
     function toggleHistoryGroup(mangaId: string) {
@@ -160,11 +161,28 @@
         try {
             history = await sendRuntimeMessage<HistoryEntry[]>({ type: "history:list" })
         } catch {
-            history = []
+            // What is on screen stays; with nothing loaded yet the list is empty.
         } finally {
             historyLoaded = true
         }
     }
+
+    // The groups and the history on screen are read when they open, so a chapter read or found since then has to
+    // be asked for again: when a change names them, and for groups left open when Activity was left.
+    onMount(() => {
+        for (const mangaId of expandedUpdates) void loadNewChapters(mangaId)
+        return subscribeChangesWhenVisible(
+            ["manga", "chapters", "progress", "historyEvents"],
+            batch => {
+                if (!batch) return
+                for (const id of touchedTitles(batch, ["manga", "chapters", "progress"], expandedUpdates)) {
+                    void loadNewChapters(id)
+                }
+                if (activityTab === "History") void loadHistory()
+            },
+            { debounceMs: PAGE_DEBOUNCE_MS }
+        )
+    })
 
     // Auto-refresh history every time the tab is opened.
     $effect(() => {
@@ -233,14 +251,19 @@
                     {@const latest = manga.latestChapterNumber}
                     {@const readTo = manga.lastReadChapterNumber}
                     {@const unread = unreadChapterCount(manga)}
+                    {@const cover = coverSrc(manga)}
                     <article class="continue-card">
                         <button
                             type="button"
                             class="continue-cover"
                             aria-label="Open {manga.title}"
                             onclick={() => nav.openTitle(manga.id)}>
-                            {#if coverSrcs[manga.id] ?? manga.coverUrl}
-                                <img src={proxiedCoverUrl(coverSrcs[manga.id] ?? manga.coverUrl)} alt="" />
+                            {#if cover}
+                                <img
+                                    src={cover}
+                                    alt=""
+                                    class:nsfw-blur={blursCover(manga, settings)}
+                                    onerror={() => coverFailed(cover)} />
                             {:else}
                                 <span class="cover-initial" style="--ph-hue:{coverHue(manga.title)}"
                                     >{manga.title[0]}</span>
@@ -282,11 +305,16 @@
                 {@const open = expandedUpdates.has(manga.id)}
                 {@const titleNeverRead = neverRead(manga)}
                 {@const chapters = updatesNewChapters[manga.id]}
+                {@const cover = coverSrc(manga)}
                 <div class="update-group" class:open>
                     <button type="button" class="update-group-head" onclick={() => toggleUpdate(manga.id)}>
                         <div class="update-cover">
-                            {#if coverSrcs[manga.id] ?? manga.coverUrl}
-                                <img src={proxiedCoverUrl(coverSrcs[manga.id] ?? manga.coverUrl)} alt={manga.title} />
+                            {#if cover}
+                                <img
+                                    src={cover}
+                                    alt={manga.title}
+                                    class:nsfw-blur={blursCover(manga, settings)}
+                                    onerror={() => coverFailed(cover)} />
                             {:else}
                                 <span class="cover-initial" style="--ph-hue:{coverHue(manga.title)}"
                                     >{manga.title[0]}</span>

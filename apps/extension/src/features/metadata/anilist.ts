@@ -179,7 +179,7 @@ export function namedMatch(results: readonly AniListMedia[], term: string): AniL
 export const anilistProvider: MetadataProvider = {
     name: "anilist",
 
-    async resolve(q: MetadataQuery): Promise<MetadataResult | null> {
+    async resolve(q: MetadataQuery, onFailure?: () => void): Promise<MetadataResult | null> {
         const title = q.title.trim()
         if (!title) return null
         try {
@@ -187,9 +187,11 @@ export const anilistProvider: MetadataProvider = {
                 `query ($search: String) { Page(perPage: 10) { media(search: $search, type: MANGA) { ${MEDIA_FIELDS} popularity } } }`,
                 { search: title }
             )
+            if (!data?.Page) onFailure?.()
             const match = namedMatch(data?.Page?.media ?? [], title)
             return match ? mapAniListMedia(match) : null
         } catch {
+            onFailure?.()
             return null
         }
     },

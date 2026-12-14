@@ -8,6 +8,7 @@ import {
     readChapterLabel,
     effectiveReadingStatus,
     isOngoing,
+    caughtUpLine,
     unreadChapterCount
 } from "./reading-status"
 
@@ -308,5 +309,14 @@ describe("isOngoing", () => {
         expect(isOngoing("on-hold")).toBe(false)
         expect(isOngoing("dropped")).toBe(false)
         expect(isOngoing("completed")).toBe(false)
+    })
+})
+
+describe("caughtUpLine", () => {
+    it("says up to date only for a title read to its latest chapter", () => {
+        expect(caughtUpLine(manga({ latestChapterNumber: 9, lastReadChapterNumber: 9 }))).toBe("Up to date")
+        expect(caughtUpLine(manga({ latestChapterNumber: 9 }))).toBe("Not started")
+        expect(caughtUpLine(manga({ lastReadChapterNumber: 9 }))).toBe("Latest chapter not known yet")
+        expect(caughtUpLine(manga({ latestChapterId: "b", lastReadChapterId: "a" }))).toBe("New chapter out")
     })
 })
