@@ -65,7 +65,14 @@ import {
     isSiteMirror,
     suspectCoverIds
 } from "./cover-fill"
-import { COVER_SETTLED_TIMES, pruneSiteCovers, refuseSiteCover, siteCoverOf, type CoverAsk } from "./cover-lookup"
+import {
+    COVER_SETTLED_TIMES,
+    pruneSiteCovers,
+    refuseSiteCover,
+    siteCoverOf,
+    tookSiteCover,
+    type CoverAsk
+} from "./cover-lookup"
 import {
     holdersOfImage,
     includesAnotherWork,
@@ -499,6 +506,11 @@ async function runCoverBackfill(ask: CoverAsk, mangaId?: string): Promise<CoverB
                             const answer = await siteCoverOf(m, { ask, gone: gone ? storedRemoteCover : undefined })
                             if (!answer || answer.noPage) unanswered = true
                             const named = answer?.refused ? undefined : answer?.url
+                            // This address was given to the title before and is not what it has now: another device,
+                            // which the site may name another one, changed it since. Left alone, or the two would
+                            // trade covers forever.
+                            const isTraded = named !== undefined && named === answer?.took && !canReadStored
+                            if (ask === "cooldown" && isTraded) continue
                             // Without access here the stored address may well still load. One that looks like the
                             // same picture takes its place once the site has kept naming it, or the reader asks.
                             const isSettled = ask !== "cooldown" || (answer?.times ?? 1) >= COVER_SETTLED_TIMES
@@ -582,6 +594,7 @@ async function runCoverBackfill(ask: CoverAsk, mangaId?: string): Promise<CoverB
                             })
                             continue
                         }
+                        if (via === "source") await tookSiteCover(m, url)
                         m.coverUrl = url
                         images = images.filter(({ title }) => title !== m)
                         if (blob && !isCatalogCoverUrl(url)) images.push({ title: m, blob })

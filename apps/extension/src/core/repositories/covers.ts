@@ -45,7 +45,8 @@ export async function hasFreshCover(mangaId: string, coverUrl: string, now = Dat
 // What the series page of a title last said about its cover, so it is not asked again on every visit and pass.
 // `failed` when it gave no answer; `url` when it named a cover, kept also when that cover was not taken, with
 // `refused` when its picture turned out to be one other titles have and `gone` when its host no longer had it.
-// `times` counts the answers in a row that named that cover, and `noPage` is a page that no longer exists.
+// `times` counts the answers in a row that named that cover, and `noPage` is a page that no longer exists. `took` is
+// the last address this device gave the title from such an answer.
 export type CoverAnswer = {
     at: number
     url?: string
@@ -54,6 +55,7 @@ export type CoverAnswer = {
     gone?: true
     times?: number
     noPage?: true
+    took?: string
 }
 // Failed requests in a row to a source, and until when it is left alone because of them.
 export type CoverSourceState = { failures: number; pausedUntil?: number }
