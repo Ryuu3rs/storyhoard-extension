@@ -283,6 +283,8 @@ describe("mapMediaListEntry", () => {
         )
         expect(mapMediaListEntry({ media: { id: 1, coverImage: { large: "l" } } }).coverUrl).toBe("l")
         expect(mapMediaListEntry({ media: { id: 1 } }).coverUrl).toBeUndefined()
+        const noImage = "https://s4.anilist.co/file/anilistcdn/media/manga/cover/medium/default.jpg"
+        expect(mapMediaListEntry({ media: { id: 1, coverImage: { large: noImage } } }).coverUrl).toBeUndefined()
     })
 
     it("maps the entry list status to our reading-status override (paused/dropped/planning only)", () => {

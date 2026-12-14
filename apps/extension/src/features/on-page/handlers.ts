@@ -1,5 +1,6 @@
 import type { ReadingProgress } from "@amr/contracts"
 import { db, isHttpUrl } from "../../core/db/database"
+import { isPublicCoverUrl } from "../../core/cover-url"
 import { isOnAnotherSite, setSeriesDetails, type SeriesDetails } from "../../core/repositories/titles"
 import { putChapters, saveReaderResolvedChapter, trackExternalChapter } from "../../core/repositories/chapters"
 import { humanizeSlug, isVisitRow, seriesMatchers } from "../../core/chapter-urls"
@@ -609,7 +610,8 @@ export const readerHandlers: HandlerMap = {
                         normalizedTitle: resolvedManga.manga.title.toLocaleLowerCase("en").replace(/\s+/g, " ")
                     }
                 }
-                if (resolvedManga.manga.coverUrl) details.coverUrl = resolvedManga.manga.coverUrl
+                const { coverUrl } = resolvedManga.manga
+                if (isPublicCoverUrl(coverUrl)) details.coverUrl = coverUrl
                 if (Object.keys(details).length > 0) await setSeriesDetails(tracked.mangaId, details)
             } else if (mangaInfo) {
                 void refreshExternalMangaMetadata(source.manifest.id, mangaInfo, tracked.mangaId)

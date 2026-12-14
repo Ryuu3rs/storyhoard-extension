@@ -7,6 +7,7 @@
 // health-check validates - it is not expected to be perfect, just close.
 
 import { OPAQUE_ID_MIN, parseChapterLabel, type ChapterLabelKind } from "@amr/source-sdk"
+import { OG_IMAGE_COVER_PATTERN } from "./page-cover"
 import { slugPattern } from "./slug"
 
 export type CaptureSignals = {
@@ -227,7 +228,6 @@ function baseDraft(signals: CaptureSignals, listPattern: string | undefined): Re
     const titlePattern = signals.ogTitle
         ? 'property="og:title" content="(?<title>[^"]+)"'
         : "<title>(?<title>[^<]+)</title>"
-    const coverPattern = signals.ogImage ? 'property="og:image" content="(?<cover>[^"]+)"' : undefined
 
     // Only a plain https origin on the default port widens to the apex/www pair; anything else keeps
     // exactly the host it was captured on.
@@ -257,7 +257,8 @@ function baseDraft(signals: CaptureSignals, listPattern: string | undefined): Re
         },
         series: {
             titlePattern,
-            ...(coverPattern ? { coverPattern } : {})
+            // Read from the series page, so a chapter page without one says nothing about it.
+            coverPattern: OG_IMAGE_COVER_PATTERN
         },
         list: { itemPattern: listPattern ?? 'href="(?<chapterUrl>REPLACE_(?<chapterNumber>[0-9.]+))"' }
     }

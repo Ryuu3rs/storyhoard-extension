@@ -1,0 +1,131 @@
+import { SourceError, SourceRequestError } from "@amr/source-sdk"
+import { sourceRegistry } from "@amr/sources"
+import {
+    readCoverLookups,
+    updateCoverLookups,
+    type CoverAnswer,
+    type CoverLookups
+} from "../../core/repositories/covers"
+import { resolveCoverFor } from "../sources"
+
+export const COVER_ANSWER_MS = 86_400_000
+export const COVER_RETRY_MS = 3_600_000
+export const COVER_MAX_FAILURES = 3
+// After this many answers in a row the site means the address it names, and is not just picking one of its hosts.
+export const COVER_SETTLED_TIMES = 3
+
+export type SiteTitle = { sourceId: string; sourceMangaId?: string; mangaUrl?: string }
+
+// What a title's answer is kept under, or undefined for a title no source can look up.
+function answerKey(title: SiteTitle): string | undefined {
+    const series = title.sourceMangaId ?? title.mangaUrl
+    return series === undefined ? undefined : `${title.sourceId}:${series}`
+}
+
+export function lastSiteCover({ answers }: CoverLookups, title: SiteTitle): CoverAnswer | undefined {
+    const key = answerKey(title)
+    return key === undefined ? undefined : answers[key]
+}
+
+const isRecent = (answer: CoverAnswer, now: number) =>
+    now >= answer.at && now - answer.at < (answer.failed ? COVER_RETRY_MS : COVER_ANSWER_MS)
+
+// A title whose source is not here, such as one pulled before its site was added: nothing was asked, so there is
+// nothing to remember.
+const canAsk = (title: SiteTitle) => sourceRegistry.get(title.sourceId)?.resolveCover !== undefined
+
+// "cooldown" follows every rule below, "refresh" skips the wait of a single title (the reader asked for covers), and
+// "insist" skips all of them (the reader is waiting on this one title).
+export type CoverAsk = "cooldown" | "refresh" | "insist"
+export type SiteCover = Pick<CoverAnswer, "url" | "refused" | "times" | "noPage" | "took">
+
+// The cover a title's series page names, or undefined when it gave no answer. The page is asked at most once a day
+// per title, and once an hour after a failure; in between, its last answer stands. A source that asks to slow down
+// (429) or fails several times in a row is left alone for an hour. `gone` is the title's cover address when its host
+// says it no longer exists, so an answer naming it is asked anew, once. A page that is gone itself names no cover.
+export async function siteCoverOf(
+    title: SiteTitle,
+    { ask = "cooldown", gone }: { ask?: CoverAsk; gone?: string | undefined } = {}
+): Promise<SiteCover | undefined> {
+    if (ask !== "insist") {
+        const now = Date.now()
+        const lookups = await readCoverLookups()
+        const last = lastSiteCover(lookups, title)
+        const stands = last && isRecent(last, now) && (last.url === undefined || last.url !== gone || last.gone)
+        if (ask === "cooldown" && stands) return last.failed ? undefined : last
+        const pausedUntil = lookups.sources[title.sourceId]?.pausedUntil ?? 0
+        if (pausedUntil > now && pausedUntil <= now + COVER_RETRY_MS) return undefined
+    }
+    try {
+        let noPage = false
+        const url = await resolveCoverFor(title).catch((error: unknown) => {
+            noPage = error instanceof SourceRequestError && (error.status === 404 || error.status === 410)
+            if (noPage) return undefined
+            throw error
+        })
+        return await noteSiteCover(title, url, { gone: url !== undefined && url === gone, noPage })
+    } catch (error) {
+        if (!canAsk(title)) return undefined
+        await updateCoverLookups(({ answers, sources }) => {
+            const now = Date.now()
+            const key = answerKey(title)
+            const took = key === undefined ? undefined : answers[key]?.took
+            if (key !== undefined) answers[key] = { at: now, failed: true, ...(took ? { took } : {}) }
+            if (!(error instanceof SourceError && error.code === "request-failed")) return
+            const failures = (sources[title.sourceId]?.failures ?? 0) + 1
+            const slowDown = error instanceof SourceRequestError && error.status === 429
+            const pause = slowDown || failures >= COVER_MAX_FAILURES
+            sources[title.sourceId] = pause ? { failures: 0, pausedUntil: now + COVER_RETRY_MS } : { failures }
+        })
+        return undefined
+    }
+}
+
+export async function noteSiteCover(
+    title: SiteTitle,
+    url: string | undefined,
+    { gone = false, noPage = false } = {}
+): Promise<SiteCover> {
+    const answer: SiteCover = { ...(url === undefined ? {} : { url }), ...(noPage ? { noPage: true } : {}) }
+    if (!canAsk(title)) return answer
+    await updateCoverLookups(lookups => {
+        const key = answerKey(title)
+        const last = lastSiteCover(lookups, title)
+        if (url !== undefined && last?.url === url) answer.times = (last.times ?? 1) + 1
+        if (last?.took !== undefined) answer.took = last.took
+        if (key !== undefined) lookups.answers[key] = { at: Date.now(), ...answer, ...(gone ? { gone: true } : {}) }
+        delete lookups.sources[title.sourceId]
+    })
+    return answer
+}
+
+// The picture at the address a title's series page named is one other titles have, so it is not downloaded again
+// until the page is next asked.
+export async function refuseSiteCover(title: SiteTitle, url: string): Promise<void> {
+    await updateCoverLookups(lookups => {
+        const answer = lastSiteCover(lookups, title)
+        if (answer?.url === url) answer.refused = true
+    })
+}
+
+export async function tookSiteCover(title: SiteTitle, url: string): Promise<void> {
+    await updateCoverLookups(lookups => {
+        const answer = lastSiteCover(lookups, title)
+        if (answer?.url === url) answer.took = url
+    })
+}
+
+export async function isRefusedSiteCover(title: SiteTitle, url: string): Promise<boolean> {
+    const answer = lastSiteCover(await readCoverLookups(), title)
+    return answer?.url === url && answer.refused === true && isRecent(answer, Date.now())
+}
+
+// Forgets the answers for titles no longer in the library.
+export async function pruneSiteCovers(library: readonly SiteTitle[]): Promise<void> {
+    const kept = new Set(library.map(answerKey))
+    const { answers } = await readCoverLookups()
+    if (Object.keys(answers).every(key => kept.has(key))) return
+    await updateCoverLookups(lookups => {
+        for (const key of Object.keys(lookups.answers)) if (!kept.has(key)) delete lookups.answers[key]
+    })
+}
