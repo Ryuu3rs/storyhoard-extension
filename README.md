@@ -8,7 +8,8 @@ A Firefox and Chromium extension that keeps one library for everything you read.
 your next title, shows where to read it or buy it, and remembers your place. Your library
 lives locally in your browser.
 
-**Website: [weeb.ltd](https://weeb.ltd)**. Install StoryHoard, find what to read next and join the community.
+**Website: [weeb.ltd](https://weeb.ltd)**, the home of StoryHoard: find what to read next, sync your
+library between devices and join the community. [What it adds](#weebltd)
 
 We collect anonymous usage stats. Turn them on or off in Settings. Every network request
 the extension makes is listed in the privacy policy in Settings and at
@@ -35,7 +36,7 @@ the extension makes is listed in the privacy policy in Settings and at
 
 **Library & tracking**
 
-- **Grid and list views** with paging (10 to 100 per page, or all), filters by status (updates, never opened, reading, completed, on hold, dropped, manual) and genre.
+- **Grid and list views** with paging (10 to 100 per page, or all), filters by status, tags, genre, rating and source.
 - **Title options in one two-pane dialog**: progress, status, chapters, where you read it, tags, genres, notes and per-title reader settings.
 - **Mark read up to the latest chapter** in one click, from the dialog or the grid.
 - **Reading statuses** (reading, on hold, dropped, planning, completed) with optional auto-pause after a set number of inactive days.
@@ -75,6 +76,30 @@ the extension makes is listed in the privacy policy in Settings and at
 - **Community features** (achievements, ratings, recommendations, trending, a weekly leaderboard) stay off until you choose **Turn on** in the community card. **No thanks** sends nothing and the card does not ask again.
 - Requests to weeb.ltd, GitHub, AniList and the community server are sent without cookies.
 
+## weeb.ltd
+
+StoryHoard works on its own, with no account. [weeb.ltd](https://weeb.ltd) is the website that goes
+with it. Like the extension, it hosts no manga and shows no ads.
+
+**Open to everyone**
+
+- **[Discover](https://weeb.ltd/discover)**: trending titles, featured picks and genre pages for manga, manhwa, webtoons and novels.
+- **A page for every title**, showing where to read it or buy it officially.
+- **[Weekly Top 10](https://weeb.ltd/top10)**, picked by readers.
+- **[Magazine](https://weeb.ltd/magazine)** and **[news](https://weeb.ltd/news)**: features, explainers and what is new in manga.
+- **[Bring your list](https://weeb.ltd/move)** from another tracker.
+
+**With a free account**
+
+- **Sync** your library and progress between devices.
+- **Recommendations built from your own library**: what you rate, what you finish and sequels you do not have yet.
+- **[Forum](https://weeb.ltd/forum)**, **[clubs](https://weeb.ltd/clubs)** and reviews, and votes in the weekly Top 10.
+
+To link the extension, create a link token at [weeb.ltd/account](https://weeb.ltd/account) and paste it
+on StoryHoard's **Data** page. Some buy links earn a commission, at no extra cost to you: see the
+[affiliate disclosure](https://weeb.ltd/legal/affiliate-disclosure). The site is a separate project
+and its code is not in this repository.
+
 ## Repository layout
 
 - `apps/extension/` - the WXT + Svelte 5 extension (MV3)
@@ -90,7 +115,7 @@ The easiest way is the [download page on weeb.ltd](https://weeb.ltd/download), w
 
 ### Firefox
 
-1. Download `storyhoard-X.X.X-firefox.xpi`
+1. Download `storyhoard-X.X.X.xpi`
 2. Open Firefox and go to `about:addons`
 3. Click the gear icon → **Install Add-on From File…**
 4. Select the `.xpi` file - Firefox will prompt you to confirm
@@ -176,7 +201,5 @@ See [docs/README.md](docs/README.md) for architecture and development guides.
 
 Licensed under the **Apache License, Version 2.0** (see [LICENSE](LICENSE) and [NOTICE](NOTICE)).
 
-StoryHoard is an original codebase. It shares the "All Mangas Reader" name with an earlier,
-unmaintained extension of that name but contains none of its code. You may use, modify and
-redistribute it under the Apache-2.0 terms; the StoryHoard name and logo are not part of that
-grant.
+StoryHoard is an original codebase. You may use, modify and redistribute it under the Apache-2.0
+terms; the StoryHoard name and logo are not part of that grant.
