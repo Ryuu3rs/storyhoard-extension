@@ -170,6 +170,20 @@ describe("source:add-from-tab", () => {
         expect(probeSourceMock.mock.calls[0]![2]).toEqual({ seriesUrl: "https://reader.example/manga/demo-title" })
     })
 
+    it("forgets what the site answered about covers before", async () => {
+        const { readCoverLookups, updateCoverLookups } = await import("../../core/repositories/covers")
+        const { fakeBrowser } = await import("wxt/testing")
+        vi.stubGlobal("browser", { ...browser, storage: fakeBrowser.storage })
+        await updateCoverLookups(({ answers, sources }) => {
+            answers[`${PROFILE_ID}:a`] = { at: Date.now(), failed: true }
+            answers["other:a"] = { at: Date.now() }
+            sources[PROFILE_ID] = { failures: 0, pausedUntil: Date.now() + 1000 }
+        })
+        expect(await addSourceFromTab({ url: CHAPTER_URL, tabId: 7 })).toMatchObject({ ok: true })
+        const { answers, sources } = await readCoverLookups()
+        expect([Object.keys(answers), sources]).toEqual([["other:a"], {}])
+    })
+
     it("leaves no live source and no access grant behind when the profile cannot be saved", async () => {
         const putFailure = vi.spyOn(db.archProfiles, "put").mockRejectedValue(new Error("quota"))
         vi.spyOn(console, "error").mockImplementation(() => undefined)

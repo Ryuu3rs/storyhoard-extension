@@ -843,10 +843,10 @@
         } catch {
             // storage read failed - fall through and attempt the backfill anyway
         }
-        void backfillCovers()
+        void backfillCovers(true)
     }
 
-    async function backfillCovers() {
+    async function backfillCovers(automatic = false) {
         if (refreshingCovers) return
         refreshingCovers = true
         // Reset at the start of THIS run - must not carry a stale done/total from a
@@ -862,7 +862,8 @@
             let maxTotal = 0
             for (;;) {
                 const res = await sendRuntimeMessage<{ updated: number; remaining: number; total: number }>({
-                    type: "library:covers:backfill"
+                    type: "library:covers:backfill",
+                    automatic
                 })
                 if (res.updated > 0) anyUpdated = true
                 if (typeof res.total === "number") {

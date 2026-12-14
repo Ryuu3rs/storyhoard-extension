@@ -2,7 +2,7 @@ import "fake-indexeddb/auto"
 import { fakeBrowser } from "wxt/testing"
 import { storageReturnsCopies } from "../../test-support/fake-storage"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
-import type { LibraryManga } from "../../core/db/database"
+import type { CoverCacheRecord, LibraryManga } from "../../core/db/database"
 import type { SyncShadow } from "../../core/repositories/shadows"
 import type { PushResult, SyncItem } from "./account"
 
@@ -12,12 +12,21 @@ import type { PushResult, SyncItem } from "./account"
 // decisions the real account makes. Each device is a snapshot of the library, its shadows, its account profile
 // and its parked removals, loaded into the one test database while that device acts.
 
-vi.mock("../sources/sources", async importOriginal => ({
-    ...(await importOriginal<typeof import("../sources/sources")>()),
-    resolveChapterUrl: vi.fn(),
-    findSource: vi.fn(),
-    listChaptersForSource: vi.fn()
-}))
+vi.mock("../sources/sources", async importOriginal => {
+    const original = await importOriginal<typeof import("../sources/sources")>()
+    return {
+        ...original,
+        resolveChapterUrl: vi.fn(),
+        findSource: vi.fn(),
+        listChaptersForSource: vi.fn(),
+        resolveCoverFor: vi.fn(original.resolveCoverFor),
+        resolveMangaMetadata: vi.fn(original.resolveMangaMetadata)
+    }
+})
+vi.mock("../metadata", async importOriginal => {
+    const original = await importOriginal<typeof import("../metadata")>()
+    return { ...original, resolveMetadata: vi.fn(original.resolveMetadata) }
+})
 vi.mock("../titles/source-resolver", () => ({ resolveSource: vi.fn() }))
 vi.mock("../library/covers", async importOriginal => ({
     ...(await importOriginal<typeof import("../library/covers")>()),
@@ -47,13 +56,18 @@ storageReturnsCopies()
 const fetchMock = vi.fn<typeof fetch>()
 vi.stubGlobal("fetch", fetchMock)
 
+const { sourceRegistry } = await import("@amr/sources")
 const { _resetProtectedStoreForTests, getProtected, setProtected } = await import("../../core/protected-store")
 const { db } = await import("../../core/db/database")
 const { getTombstones, toSyncItem } = await import("./account")
 const { accountHandlers, resetSyncBaseline, runAccountSync } = await import("./account-handlers")
 const { libraryHandlers } = await import("../library/handlers")
 const { buildPatch } = await import("./sync-merge")
-const { resolveChapterUrl, findSource, listChaptersForSource } = await import("../sources/sources")
+const { resolveChapterUrl, findSource, listChaptersForSource, resolveCoverFor, resolveMangaMetadata } =
+    await import("../sources/sources")
+const { fetchCoverBlob } = await import("../library/covers")
+const { resolveMetadata } = await import("../metadata")
+const { refreshExternalMangaMetadata } = await import("../on-page")
 const { resolveSource } = await import("../titles/source-resolver")
 const { importHandlers } = await import("../imports/handlers")
 const { applyUpdateCheckResult } = await import("../../core/repositories/library")
@@ -366,6 +380,7 @@ function serve() {
 type Device = {
     name: string
     manga: LibraryManga[]
+    covers: CoverCacheRecord[]
     shadows: SyncShadow[]
     profile: unknown
     storage: Record<string, unknown>
@@ -380,6 +395,7 @@ function newDevice(name: string): Device {
         name,
         test: currentTest,
         manga: [],
+        covers: [],
         shadows: [],
         profile: { token: TOKEN, userId: "u1", invalid: false, lastPushAt: 0, lastSyncAt: 0, autoSync: true },
         storage: {}
@@ -388,11 +404,19 @@ function newDevice(name: string): Device {
 
 async function load(device: Device) {
     await Promise.all(
-        [db.manga, db.syncShadow, db.sourceLinks, db.chapters, db.progress, db.historyEvents, db.backups].map(t =>
-            t.clear()
-        )
+        [
+            db.manga,
+            db.covers,
+            db.syncShadow,
+            db.sourceLinks,
+            db.chapters,
+            db.progress,
+            db.historyEvents,
+            db.backups
+        ].map(t => t.clear())
     )
     await db.manga.bulkPut(device.manga)
+    await db.covers.bulkPut(device.covers)
     await db.syncShadow.bulkPut(device.shadows)
     await setProtected("account", device.profile)
     await fakeBrowser.storage.local.clear()
@@ -401,6 +425,7 @@ async function load(device: Device) {
 
 async function save(device: Device) {
     device.manga = await db.manga.toArray()
+    device.covers = await db.covers.toArray()
     device.shadows = await db.syncShadow.toArray()
     device.profile = await getProtected("account")
     device.storage = await fakeBrowser.storage.local.get()
@@ -1004,6 +1029,252 @@ describe("two devices, shuffled orders", () => {
             }
         }
     )
+})
+
+// WEEB-90. A site that keeps its series under one folder must not have two of them land on one title, on any device.
+describe("a chapter page that cannot be read, and a series whose slug changed", () => {
+    const series = "https://demo.example/manga/quiet-garden/"
+    // /manga/<series>/ with chapters at /<series>-chapter-<n>/, which the source's rule reads no series from.
+    const rootSeries = (url: string) => /^\/manga\/([^/]+)\/?$/.exec(new URL(url).pathname)?.[1]
+    const visitUnreadable = (n: number) => {
+        tick()
+        return trackExternalChapter({
+            url: `https://demo.example/quiet-garden-chapter-${n}/`,
+            sourceId: "demo",
+            domains: ["demo.example"],
+            number: n,
+            matchers: { seriesIdOf: rootSeries, normalizeSlug: slug => slug.toLowerCase() }
+        })
+    }
+    it.each(SEEDS)("unreadable chapter page keeps notes, rating and position everywhere (seed %i)", async seed => {
+        const random = rng(seed)
+        const id = "demo:manga:quiet-garden"
+        const [a, b] = await startWith(
+            title(id, {
+                sourceMangaId: "quiet-garden",
+                mangaUrl: series,
+                sourceUrl: "https://demo.example/quiet-garden-chapter-10/",
+                lastReadChapterNumber: 10,
+                notes: "my note",
+                rating: 4
+            })
+        )
+        const steps = shuffle(
+            [
+                () => on(a, () => visitUnreadable(7)),
+                () => on(b, () => visitUnreadable(11)),
+                () => sync(a),
+                () => sync(b)
+            ],
+            random
+        )
+        for (const step of steps) await step()
+        await converge(a, b)
+        const want = { lastReadChapterNumber: 11, notes: "my note", rating: 4 }
+        const got = (r: unknown) => {
+            const row = r as Record<string, unknown>
+            return { lastReadChapterNumber: row["lastReadChapterNumber"], notes: row["notes"], rating: row["rating"] }
+        }
+        expect({ a: got(a.manga[0]), b: got(b.manga[0]), account: got(account.rows.get(id)) }).toEqual({
+            a: want,
+            b: want,
+            account: want
+        })
+    })
+
+    const novel = (slug: string) => `https://demo.example/novel/${slug}`
+    const visit = (slug: string, n: number) => {
+        tick()
+        return trackExternalChapter({
+            url: `${novel(slug)}/chapter-${n}`,
+            sourceId: "demo",
+            domains: ["demo.example"],
+            number: n,
+            mangaInfo: { sourceMangaId: slug, mangaUrl: novel(slug) },
+            matchers: {
+                seriesIdOf: (url: string) => /\/novel\/([^/]+)/.exec(url)?.[1],
+                normalizeSlug: (slug: string) => slug.replace(/-[0-9a-f]{8}$/, "").toLowerCase()
+            }
+        })
+    }
+    it.each(SEEDS)("a changed hash read on both devices stays one title (seed %i)", async seed => {
+        const random = rng(seed)
+        const id = "demo:manga:quiet-1a2b3c4d"
+        const [a, b] = await startWith(
+            title(id, {
+                sourceMangaId: "quiet-1a2b3c4d",
+                mangaUrl: novel("quiet-1a2b3c4d"),
+                lastReadChapterNumber: 10,
+                rating: 4
+            })
+        )
+        const steps = shuffle(
+            [
+                () => on(a, () => visit("quiet-9f8e7d6c", 12)),
+                () => on(b, () => visit("quiet-1a2b3c4d", 11)),
+                () => on(b, () => visit("quiet-9f8e7d6c", 13)),
+                () => on(a, () => visit("harbor-5a5b5c5d", 3)),
+                () => sync(a),
+                () => sync(b)
+            ],
+            random
+        )
+        for (const step of steps) await step()
+        await converge(a, b)
+        const read = (d: Device) => Object.fromEntries(d.manga.map(m => [m.id, m.lastReadChapterNumber]).sort())
+        const want = { "demo:manga:harbor-5a5b5c5d": 3, [id]: 13 }
+        expect([read(a), read(b)]).toEqual([want, want])
+        for (const device of [a, b]) await settled(device)
+    })
+})
+
+describe("a site read without adding it, on two devices", () => {
+    it.each(SEEDS)("two series under one folder of a site not added (seed %i)", async seed => {
+        const random = rng(seed)
+        const src = "detected:demo.example"
+        const url = (s: string) => `https://demo.example/novel/${s}`
+        const visit = (s: string, n: number) => {
+            tick()
+            return trackExternalChapter({
+                url: `${url(s)}/chapter-${n}`,
+                sourceId: src,
+                number: n,
+                mangaInfo: { sourceMangaId: s, mangaUrl: url(s) }
+            })
+        }
+        const id = `${src}:manga:quiet`
+        const [a, b] = await startWith(
+            title(id, { sourceId: src, sourceMangaId: "quiet", mangaUrl: url("quiet"), lastReadChapterNumber: 10 })
+        )
+        const steps = shuffle(
+            [
+                () => on(a, () => visit("quiet", 11)),
+                () => on(a, () => visit("harbor", 40)),
+                () => on(b, () => visit("harbor", 41)),
+                () => sync(a),
+                () => sync(b)
+            ],
+            random
+        )
+        for (const step of steps) await step()
+        await converge(a, b)
+        const read = (d: Device) => Object.fromEntries(d.manga.map(m => [m.id, m.lastReadChapterNumber]).sort())
+        const want = { [`${src}:manga:harbor`]: 41, [id]: 11 }
+        expect([read(a), read(b)]).toEqual([want, want])
+    })
+})
+
+describe("two series of one site opened on two devices", () => {
+    const seriesUrl = (slug: string) => `https://demo.example/novel/${slug}`
+    const seriesIdOf = (url: string) => /\/novel\/([^/]+)/.exec(url)?.[1]
+    const visit = (slug: string, n: number) => {
+        tick()
+        return trackExternalChapter({
+            url: `${seriesUrl(slug)}/chapter-${n}`,
+            sourceId: "demo",
+            number: n,
+            mangaInfo: { sourceMangaId: slug, mangaUrl: seriesUrl(slug) },
+            matchers: { seriesIdOf, normalizeSlug: slug => slug.toLowerCase() }
+        })
+    }
+
+    it.each(SEEDS)("keeps two titles with their own read position everywhere (seed %i)", async seed => {
+        const random = rng(seed)
+        const [a, b] = await startWith(
+            title("demo:manga:quiet", {
+                sourceMangaId: "quiet",
+                mangaUrl: seriesUrl("quiet"),
+                lastReadChapterNumber: 10,
+                rating: 4
+            })
+        )
+        const steps = shuffle(
+            [
+                () => on(a, () => visit("quiet", 11)),
+                () => on(a, () => visit("harbor", 40)),
+                () => on(b, () => visit("harbor", 41)),
+                () => sync(a),
+                () => sync(b)
+            ],
+            random
+        )
+        for (const step of steps) await step()
+        await converge(a, b)
+
+        const read = (rows: Partial<LibraryManga>[]) =>
+            Object.fromEntries(rows.map(row => [row.id, row.lastReadChapterNumber]).sort())
+        const expected = { "demo:manga:harbor": 41, "demo:manga:quiet": 11 }
+        expect(read(a.manga)).toEqual(expected)
+        expect(read(b.manga)).toEqual(expected)
+        expect(account.rows.get("demo:manga:quiet")).toMatchObject({ lastReadChapterNumber: 11, rating: 4 })
+        expect(account.rows.get("demo:manga:harbor")).toMatchObject({ lastReadChapterNumber: 41 })
+        for (const device of [a, b]) await settled(device)
+    })
+})
+
+// WEEB-89. A title moved with Change source keeps the id of its old site, so reading there once more, on either
+// device, must not move it back or mix the two sites' addresses.
+describe("a title moved to another site and read once more on the old one", () => {
+    const OTHER = { sourceId: "other", sourceMangaId: "s-two", mangaUrl: "https://other.example/manga/s-two" }
+    const address = (row: Partial<LibraryManga> | Row | undefined) => ({
+        sourceId: row?.sourceId,
+        sourceMangaId: row?.sourceMangaId,
+        mangaUrl: row?.mangaUrl
+    })
+    const readOld = (n: number) => {
+        tick()
+        return trackExternalChapter({
+            url: chapterUrl("demo:manga:s", n),
+            sourceId: "demo",
+            number: n,
+            mangaInfo: { sourceMangaId: "s", mangaUrl: "https://demo.example/manga/demo:manga:s" }
+        })
+    }
+
+    it.each(SEEDS)("stays on the site it was moved to, with the furthest read everywhere (seed %i)", async seed => {
+        const random = rng(seed)
+        const id = "demo:manga:s"
+        const [a, b] = await startWith(title(id, { sourceMangaId: "s", lastReadChapterNumber: 4, rating: 3 }))
+        const home = address(b.manga[0])
+        vi.mocked(listChaptersForSource).mockResolvedValue(
+            [1, 2, 3, 4, 5, 6].map(n => ({
+                id: `other:s:${n}`,
+                mangaId: id,
+                sourceId: "other",
+                title: `Chapter ${n}`,
+                url: `https://other.example/manga/s/ch-${n}`,
+                sortKey: n
+            })) as never
+        )
+        await on(a, async () => {
+            tick()
+            await libraryHandlers["library:switch"]!({ type: "library:switch", mangaId: id, ...OTHER } as never, ctx)
+        })
+        if (random() < 0.5) await sync(a)
+        const steps = shuffle(
+            [
+                () => on(a, () => readOld(7)),
+                () => on(b, () => readOld(8)),
+                () => on(b, () => rateHere(id, 5)),
+                () => sync(a),
+                () => sync(b)
+            ],
+            random
+        )
+        for (const step of steps) await step()
+        await converge(a, b)
+
+        expect(address(a.manga[0])).toEqual(OTHER)
+        expect(address(b.manga[0])).toEqual(home)
+        expect(address(account.rows.get(id))).toEqual(OTHER)
+        for (const row of [a.manga[0], b.manga[0], account.rows.get(id)]) {
+            expect(row).toMatchObject({ lastReadChapterNumber: 8, rating: 5 })
+        }
+        const sent = account.answers.length
+        await converge(a, b)
+        expect(account.answers.length, "pushes after both devices settled").toBe(sent)
+        for (const device of [a, b]) await settled(device)
+    })
 })
 
 describe("an AniList completion pulled on one device", () => {
@@ -1872,7 +2143,7 @@ describe("a title added on a device that has not pulled it yet", () => {
         await link(a)
     }
     const FORGETS: Record<string, (a: Device) => Promise<unknown>> = {
-        "a restore": a => on(a, () => resetSyncBaseline()),
+        "a restore": a => on(a, () => resetSyncBaseline(async () => ({ undone: [], placed: [] }))),
         "a new link to the same account": relink
     }
     it.each(Object.keys(FORGETS))("a clear made before %s still clears everywhere, and B's rating stays", async how => {
@@ -1975,7 +2246,7 @@ describe("a title added on a device that has not pulled it yet", () => {
             await on(b, () => setMangaNote("t", "from B"))
             await sync(b)
             tick()
-            if (how === "a restore") await on(a, () => resetSyncBaseline())
+            if (how === "a restore") await on(a, () => resetSyncBaseline(async () => ({ undone: [], placed: [] })))
             else await link(a)
             await converge(a, b)
             expect(everywhere("rating", "t", a, b)).toEqual([4, 4, 4])
@@ -2016,7 +2287,7 @@ describe("a title added on a device that has not pulled it yet", () => {
         const [a, b] = await startWith(title("t", { rating: 4 }))
         await on(b, () => rateHere("t", 0))
         await sync(b)
-        await on(a, () => resetSyncBaseline())
+        await on(a, () => resetSyncBaseline(async () => ({ undone: [], placed: [] })))
         await on(a, () => readHere("t", 3))
         await converge(a, b)
         expect(everywhere("rating", "t", a, b)).toEqual([undefined, undefined, undefined])
@@ -2549,7 +2820,7 @@ describe("a title added on a device that has not pulled it yet", () => {
         await sync(b)
         await on(a, async () => {
             await importDatabase(structuredClone(file))
-            await resetSyncBaseline()
+            await resetSyncBaseline(async () => ({ undone: [], placed: [] }))
         })
         await converge(a, b)
         expect(everywhere("rating", "t", a, b)).toEqual([undefined, undefined, undefined])
@@ -2696,6 +2967,1438 @@ describe("a title added on a device that has not pulled it yet", () => {
         for (const device of [a, b]) expect(only(device), device.name).toMatchObject(expected)
         await quiet(a, b)
     })
+})
+
+// Both devices look for covers by themselves, on visits and in the cover pass, and what each finds is synced. A cover
+// found is no edit of the reader's: it may never count as newer than one, and two devices that see different things
+// (another library, an image host only one of them may download from) must not undo each other forever.
+describe("covers found on two devices", () => {
+    const SITE = "https://demo.example"
+    const LOGO = `${SITE}/static/share-card.png`
+    const CDN = "https://cdn.demo.example"
+    const catalogCover = (id: string) => `https://s4.anilist.co/cover/${id}.jpg`
+
+    // What the site's series page names as the cover of each title, and the titles a catalog has.
+    let site: Record<string, string>
+    let catalog: string[]
+    let cdnReaders: string[]
+    let acted: Device
+
+    const clocks = async () => (await db.manga.toArray()).map(m => [m.id, m.updatedAt])
+    const keepsClocks = async (look: () => Promise<unknown>) => {
+        const before = await clocks()
+        await look()
+        expect(await clocks(), "clocks after looking for covers").toEqual(before)
+    }
+    const backfill = () =>
+        keepsClocks(() =>
+            libraryHandlers["library:covers:backfill"]!(
+                { type: "library:covers:backfill", automatic: true } as never,
+                ctx
+            )
+        )
+    const visit = (id: string) =>
+        keepsClocks(() =>
+            refreshExternalMangaMetadata("demo", { sourceMangaId: id, mangaUrl: `${SITE}/manga/${id}` }, id)
+        )
+    const act = async (device: Device, step: () => Promise<unknown>) => {
+        tick()
+        acted = device
+        await on(device, step)
+    }
+    const coversOf = (device: Device) => Object.fromEntries(device.manga.map(m => [m.id, m.coverUrl]).sort())
+
+    beforeEach(() => {
+        site = {}
+        catalog = []
+        cdnReaders = ["A", "B"]
+        sourceRegistry.upsert({ manifest: { id: "demo", domains: ["demo.example"] }, resolveCover: vi.fn() } as never)
+        vi.mocked(resolveCoverFor).mockImplementation(async m => site[m.sourceMangaId!])
+        vi.mocked(resolveMangaMetadata).mockImplementation(async m => ({
+            title: `Title ${m.sourceMangaId}`,
+            ...(site[m.sourceMangaId!] ? { coverUrl: site[m.sourceMangaId!]! } : {})
+        }))
+        vi.mocked(fetchCoverBlob).mockImplementation(async url =>
+            url.startsWith(CDN) && !cdnReaders.includes(acted.name) ? undefined : new Blob([`image of ${url}`])
+        )
+        vi.mocked(resolveMetadata).mockImplementation(async m =>
+            catalog.includes(m.sourceMangaId!) ? { coverUrl: catalogCover(m.sourceMangaId!) } : null
+        )
+        const sync = fetchMock.getMockImplementation()!
+        fetchMock.mockImplementation(async (input, init) => {
+            const url = String(input instanceof Request ? input.url : input)
+            if (url.includes("/api/sync/")) return await sync(input, init)
+            if (url.includes("/api/cover/find")) return json({ coverUrl: null })
+            return json({}, 404)
+        })
+    })
+
+    afterEach(() => sourceRegistry.unregister("demo"))
+
+    async function settle(devices: Device[]) {
+        for (let round = 0; round < 3; round++) {
+            for (const device of devices) {
+                await act(device, backfill)
+                await sync(device)
+            }
+        }
+    }
+
+    // Further visits, passes and syncs on both devices send nothing and change nothing.
+    async function staysSettled(a: Device, b: Device, random: () => number) {
+        const seq = account.seq
+        const before = [a, b].map(coversOf)
+        for (let round = 0; round < 2; round++) {
+            for (const device of shuffle([a, b], random)) {
+                for (const m of shuffle(device.manga, random)) await act(device, () => visit(m.id))
+                await act(device, backfill)
+                await sync(device)
+            }
+        }
+        expect([a, b].map(coversOf)).toEqual(before)
+        expect(account.seq, "rows the account took").toBe(seq)
+        expect(coversOf(a)).toEqual(coversOf(b))
+        for (const device of [a, b]) await settled(device)
+    }
+
+    it.each(SEEDS)("settle, without touching an edit made on the other device (seed %i)", async seed => {
+        const random = rng(seed)
+        // Two titles the site shows its logo for, one of them in the catalog; one with a cover of its own.
+        site = { x: LOGO, y: LOGO, z: `${SITE}/covers/z.jpg` }
+        catalog = ["y"]
+        const [a, b] = await startWith(title("x"), title("y"), title("z"))
+
+        const steps = shuffle(
+            [a, b].flatMap(device => [
+                ...["x", "y", "z"].map(id => () => act(device, () => visit(id))),
+                () => act(device, backfill),
+                () => sync(device),
+                () => sync(device)
+            ]),
+            random
+        )
+        steps.splice(Math.floor(random() * steps.length), 0, () => act(b, () => rateHere("z", 4)))
+        for (const step of steps) await step()
+        await settle(shuffle([a, b], random))
+
+        expect(coversOf(a)).toMatchObject({ y: catalogCover("y"), z: `${SITE}/covers/z.jpg` })
+        for (const device of [a, b]) {
+            expect(device.manga.find(m => m.id === "z")?.rating, device.name).toBe(4)
+        }
+        await staysSettled(a, b, random)
+    })
+
+    it.each(SEEDS)("settle when only one device may download from the image host (seed %i)", async seed => {
+        const random = rng(seed)
+        site = { x: `${CDN}/x.jpg`, y: `${CDN}/y.jpg` }
+        catalog = ["x", "y"]
+        cdnReaders = ["A"]
+        const contains = vi
+            .spyOn(fakeBrowser.permissions, "contains")
+            .mockImplementation(
+                (async ({ origins }: { origins: string[] }) =>
+                    cdnReaders.includes(acted.name) || !origins[0]!.startsWith(CDN)) as never
+            )
+        try {
+            const [a, b] = await startWith(title("x", { coverUrl: `${CDN}/x.jpg` }), title("y"))
+            const steps = shuffle(
+                [a, b].flatMap(device => [
+                    () => act(device, () => visit("y")),
+                    () => act(device, backfill),
+                    () => sync(device)
+                ]),
+                random
+            )
+            for (const step of steps) await step()
+            await settle(shuffle([a, b], random))
+            expect(coversOf(a)["x"]).toBe(`${CDN}/x.jpg`)
+            await staysSettled(a, b, random)
+        } finally {
+            contains.mockRestore()
+        }
+    })
+
+    it.each(SEEDS)("a cover changed on one device wins, and the other's image follows it (seed %i)", async seed => {
+        const random = rng(seed)
+        const wrong = `${SITE}/covers/other-series.jpg`
+        const right = `${SITE}/covers/x.jpg`
+        site = { x: wrong }
+        const [a, b] = await startWith(title("x", { coverUrl: wrong }))
+        await act(a, backfill)
+        await act(b, backfill)
+        await act(b, () => titles.setCover("x", right))
+        const steps = shuffle(
+            [
+                () => act(a, () => visit("x")),
+                () => act(a, backfill),
+                () => sync(a),
+                () => act(b, () => visit("x")),
+                () => act(b, backfill),
+                () => sync(b)
+            ],
+            random
+        )
+        for (const step of steps) await step()
+        await settle([b, a])
+        for (const device of [a, b]) {
+            expect(coversOf(device), device.name).toEqual({ x: right })
+            expect(await device.covers[0]?.blob.text(), device.name).toBe(`image of ${right}`)
+        }
+        await staysSettled(a, b, random)
+    })
+
+    const down = async () => {
+        const { SourceError } = await import("@amr/source-sdk")
+        return new SourceError("request-failed", "blocked")
+    }
+
+    it.each(SEEDS)(
+        "the site's cover survives a blocked series page on the device without access (seed %i)",
+        async seed => {
+            const random = rng(seed)
+            site = { x: `${CDN}/x.jpg` }
+            catalog = ["x"]
+            cdnReaders = ["A"]
+            const contains = vi
+                .spyOn(fakeBrowser.permissions, "contains")
+                .mockImplementation(
+                    (async ({ origins }: { origins: string[] }) =>
+                        cdnReaders.includes(acted.name) || !origins[0]!.startsWith(CDN)) as never
+                )
+            try {
+                const [a, b] = await startWith(title("x", { coverUrl: `${CDN}/x.jpg` }))
+                const error = await down()
+                vi.mocked(resolveCoverFor).mockImplementation(async m => {
+                    if (acted.name === "B") throw error
+                    return site[m.sourceMangaId!]
+                })
+                const steps = shuffle(
+                    [a, b].flatMap(device => [() => act(device, backfill), () => sync(device), () => sync(device)]),
+                    random
+                )
+                for (const step of steps) await step()
+                await settle([b, a])
+                expect([coversOf(a), coversOf(b)]).toEqual([{ x: `${CDN}/x.jpg` }, { x: `${CDN}/x.jpg` }])
+            } finally {
+                contains.mockRestore()
+            }
+        }
+    )
+
+    it.each(SEEDS)("random failures: settle, keep a rating, no endless sync (seed %i)", async seed => {
+        const random = rng(seed)
+        site = { x: LOGO, y: LOGO, z: `${SITE}/covers/z.jpg` }
+        catalog = ["y", "z"]
+        const [a, b] = await startWith(title("x"), title("y"), title("z"))
+        const error = await down()
+        const normal = vi.mocked(resolveCoverFor).getMockImplementation()!
+        vi.mocked(resolveCoverFor).mockImplementation(async m => {
+            if (random() < 0.5) throw error
+            return site[m.sourceMangaId!]
+        })
+        const steps = shuffle(
+            [a, b].flatMap(device => [
+                ...["x", "y", "z"].map(id => () => act(device, () => visit(id))),
+                () => act(device, backfill),
+                () => act(device, backfill),
+                () => sync(device),
+                () => sync(device)
+            ]),
+            random
+        )
+        steps.splice(Math.floor(random() * steps.length), 0, () => act(b, () => rateHere("z", 4)))
+        for (const step of steps) await step()
+        vi.mocked(resolveCoverFor).mockImplementation(normal)
+        await settle(shuffle([a, b], random))
+        for (const device of [a, b]) expect(device.manga.find(m => m.id === "z")?.rating, device.name).toBe(4)
+        await staysSettled(a, b, random)
+    })
+
+    it.each(SEEDS)(
+        "a title removed on one device is not brought back by a cover found on the other (seed %i)",
+        async seed => {
+            const random = rng(seed)
+            site = { x: `${SITE}/covers/x.jpg` }
+            const [a, b] = await startWith(title("x"), title("k"))
+            await act(a, () => removeHere("x"))
+            const steps = shuffle(
+                [
+                    () => act(b, () => visit("x")),
+                    () => act(b, backfill),
+                    () => sync(b),
+                    () => sync(b),
+                    () => sync(a),
+                    () => sync(a)
+                ],
+                random
+            )
+            for (const step of steps) await step()
+            await sync(a)
+            await sync(b)
+            await sync(a)
+            for (const device of [a, b])
+                expect(
+                    device.manga.map(m => m.id),
+                    device.name
+                ).toEqual(["k"])
+        }
+    )
+
+    it("a cover pass on B does not undo a removal made earlier on A", async () => {
+        site = { x: `${SITE}/covers/x.jpg` }
+        const [a, b] = await startWith(title("x"), title("k"))
+        await act(a, () => removeHere("x"))
+        await act(b, backfill)
+        await sync(b)
+        await sync(a)
+        await sync(b)
+        for (const device of [a, b])
+            expect(
+                device.manga.map(m => m.id),
+                device.name
+            ).toEqual(["k"])
+    })
+
+    it("without the cover pass the removal holds", async () => {
+        const [a, b] = await startWith(title("x"), title("k"))
+        await act(a, () => removeHere("x"))
+        await sync(b)
+        await sync(a)
+        await sync(b)
+        for (const device of [a, b])
+            expect(
+                device.manga.map(m => m.id),
+                device.name
+            ).toEqual(["k"])
+    })
+
+    it.each(SEEDS)("a cover survives on both devices when one cannot reach the site at all (seed %i)", async seed => {
+        const random = rng(seed)
+        site = { x: `${SITE}/covers/x.jpg` }
+        catalog = ["x"]
+        const [a, b] = await startWith(title("x", { coverUrl: site["x"]! }))
+        const error = await down()
+        vi.mocked(resolveCoverFor).mockImplementation(async m => {
+            if (acted.name === "B") throw error
+            return site[m.sourceMangaId!]
+        })
+        const fetchGood = vi.mocked(fetchCoverBlob).getMockImplementation()!
+        vi.mocked(fetchCoverBlob).mockImplementation(async url =>
+            acted.name === "B" && url.startsWith(SITE) ? undefined : fetchGood(url)
+        )
+        const steps = shuffle(
+            [a, b].flatMap(device => [() => act(device, backfill), () => sync(device), () => sync(device)]),
+            random
+        )
+        for (const step of steps) await step()
+        await settle([b, a])
+        expect([coversOf(a), coversOf(b)]).toEqual([{ x: site["x"] }, { x: site["x"] }])
+    })
+
+    it.each(SEEDS)("a found cover reaches the other device, whatever its clock says (seed %i)", async seed => {
+        const random = rng(seed)
+        site = { x: `${SITE}/covers/x.jpg`, y: `${SITE}/covers/y.jpg` }
+        const [a, b] = await startWith(title("x"), title("y"))
+        const skewed = (ms: number, step: () => Promise<unknown>) => async () => {
+            vi.setSystemTime(Date.now() + ms)
+            await step()
+            vi.setSystemTime(Date.now() - ms)
+        }
+        const skew = [0, 7_200_000, -7_200_000][seed % 3]!
+        const steps = shuffle(
+            [
+                () => act(a, () => visit("x")),
+                () => act(a, backfill),
+                () => sync(a),
+                () => sync(a),
+                skewed(skew, () => act(b, () => rateHere("x", 4))),
+                skewed(skew, () => act(b, () => rateHere("y", 3))),
+                skewed(skew, () => sync(b)),
+                skewed(skew, () => sync(b)),
+                skewed(skew, () => act(b, () => visit("y")))
+            ],
+            random
+        )
+        for (const step of steps) await step()
+        for (let i = 0; i < 3; i++) {
+            await act(a, backfill)
+            await sync(a)
+            await skewed(skew, () => sync(b))()
+        }
+        vi.setSystemTime(Date.now() + 8_000_000)
+        for (let i = 0; i < 2; i++) for (const d of [a, b]) await sync(d)
+        for (const d of [a, b]) {
+            expect(coversOf(d), d.name).toEqual(site)
+            expect(d.manga.map(m => [m.id, m.rating]).sort(), d.name).toEqual([
+                ["x", 4],
+                ["y", 3]
+            ])
+        }
+        await staysSettled(a, b, random)
+    })
+
+    it("a removal holds against a cover found together with genres", async () => {
+        site = { x: `${SITE}/covers/x.jpg` }
+        const [a, b] = await startWith(title("x"), title("k"))
+        await act(a, () => removeHere("x"))
+        await act(b, backfill)
+        await act(b, () => titles.setGenres("x", ["Drama"]))
+        await sync(b)
+        await sync(a)
+        await sync(b)
+        for (const device of [a, b])
+            expect(
+                device.manga.map(m => m.id),
+                device.name
+            ).toEqual(["k"])
+    })
+
+    it.each([...SEEDS, 11, 12, 13, 14, 15, 16])(
+        "settle whatever the order of visits, passes, failures and syncs (seed %i)",
+        async seed => {
+            const random = rng(seed)
+            site = { w: `${SITE}/covers/s.jpg`, x: `${SITE}/covers/s.jpg`, y: LOGO, v: LOGO, z: `${CDN}/z.jpg` }
+            catalog = random() < 0.5 ? ["v"] : ["v", "z"]
+            const list = random() < 0.5 ? ["A"] : ["A", "B"]
+            cdnReaders = list
+            const contains = vi
+                .spyOn(fakeBrowser.permissions, "contains")
+                .mockImplementation(
+                    (async ({ origins }: { origins: string[] }) =>
+                        cdnReaders.includes(acted.name) || !origins[0]!.startsWith(CDN)) as never
+                )
+            try {
+                const [a, b] = await startWith(...["v", "w", "x", "y", "z"].map(id => title(id)))
+                const error = await down()
+                const normal = vi.mocked(resolveCoverFor).getMockImplementation()!
+                vi.mocked(resolveCoverFor).mockImplementation(async m => {
+                    if (random() < 0.3) throw error
+                    return site[m.sourceMangaId!]
+                })
+                const steps = shuffle(
+                    [a, b].flatMap(d => [
+                        ...["v", "w", "x", "y", "z"].map(id => () => act(d, () => visit(id))),
+                        () => act(d, backfill),
+                        () => act(d, backfill),
+                        () => sync(d),
+                        () => sync(d),
+                        () => sync(d)
+                    ]),
+                    random
+                )
+                steps.splice(Math.floor(random() * steps.length), 0, () => act(b, () => rateHere("z", 4)))
+                for (const step of steps) await step()
+                vi.mocked(resolveCoverFor).mockImplementation(normal)
+                for (let i = 0; i < 3; i++) {
+                    vi.setSystemTime(Date.now() + 86_400_000)
+                    await settle(shuffle([a, b], random))
+                }
+                for (const d of [a, b])
+                    expect(
+                        d.manga.find(m => m.id === "z"),
+                        d.name
+                    ).toMatchObject({
+                        rating: 4,
+                        coverUrl: expect.stringMatching(catalog.includes("z") ? /z.jpg$/ : /demo.example.z.jpg$/)
+                    })
+                await staysSettled(a, b, random)
+            } finally {
+                contains.mockRestore()
+            }
+        }
+    )
+
+    it.each(SEEDS)("a removal holds against everything a lookup finds (seed %i)", async seed => {
+        const random = rng(seed)
+        site = { x: `${SITE}/covers/x.jpg` }
+        const [a, b] = await startWith(title("x"), title("k"))
+        await act(a, () => removeHere("x"))
+        const steps = shuffle(
+            [
+                () => act(b, backfill),
+                () => act(b, () => titles.setGenres("x", ["Drama"])),
+                () => act(b, () => titles.setAnilistId("x", 77)),
+                () => act(b, () => titles.recordMetadataLookup("x", { status: "completed" }, Date.now())),
+                () => sync(b),
+                () => sync(b),
+                () => sync(a),
+                () => sync(a)
+            ],
+            random
+        )
+        for (const step of steps) await step()
+        for (const device of [a, b, a]) await sync(device)
+        for (const device of [a, b]) {
+            expect(
+                device.manga.map(m => m.id),
+                device.name
+            ).toEqual(["k"])
+        }
+    })
+
+    it.each(SEEDS)("a later edit of the reader's still outranks a removal (seed %i)", async seed => {
+        const random = rng(seed)
+        site = { x: `${SITE}/covers/x.jpg` }
+        const [a, b] = await startWith(title("x"), title("k"))
+        await act(a, () => removeHere("x"))
+        const steps = shuffle([() => act(b, backfill), () => act(b, () => rateHere("x", 4))], random)
+        for (const step of steps) await step()
+        for (const device of [b, a, b]) await sync(device)
+        for (const device of [a, b]) {
+            expect(device.manga.find(m => m.id === "x")?.rating, device.name).toBe(4)
+        }
+    })
+
+    it("a real cover comes back once the other name of the series is gone", async () => {
+        site = { x: `${SITE}/covers/s.jpg`, y: `${SITE}/covers/s.jpg` }
+        const [a] = await startWith(title("x", { coverUrl: site["x"]! }), title("y", { coverUrl: site["y"]! }))
+        await act(a, backfill)
+        await act(a, () => removeHere("y"))
+        await act(a, backfill)
+        await act(a, backfill)
+        expect(coversOf(a)).toEqual({ x: site["x"] })
+    })
+
+    it("leave the cover the reader chose on the account alone", async () => {
+        const chosen = "https://weeb.example/covers/chosen.jpg"
+        site = { x: `${SITE}/covers/x.jpg` }
+        const [a, b] = await startWith(title("x"))
+        const row = account.rows.get("x")!
+        account.rows.set("x", { ...row, displayCoverUrl: chosen, seq: ++account.seq })
+        for (const device of [a, b]) await act(device, () => visit("x"))
+        await settle([a, b])
+        for (const device of [a, b]) {
+            expect(device.manga[0], device.name).toMatchObject({ displayCoverUrl: chosen, coverUrl: site["x"] })
+        }
+        expect(account.rows.get("x")).toMatchObject({ displayCoverUrl: chosen })
+        await staysSettled(a, b, rng(1))
+    })
+})
+
+// WEEB-88. A restore or import puts titles back here after the account took their removal. They come back on the
+// account and on every device with what the restore put back, a removal made after the restore still wins, and a
+// restore never takes a title off the account (invariants 5 and 7).
+describe("a restore or import over removals the account already took", () => {
+    const ids = (device: Device) => device.manga.map(m => m.id).sort()
+    const live = () => [...account.live().keys()].sort()
+    const everywhere = (a: Device, b: Device) => ({ a: ids(a), b: ids(b), account: live() })
+    const held = (...titleIds: string[]) => ({ a: titleIds, b: titleIds, account: titleIds })
+    async function quiet(a: Device, b: Device) {
+        const sent = account.answers.length
+        await converge(a, b)
+        expect(account.answers.length, "pushes after both devices settled").toBe(sent)
+        for (const device of [a, b]) await settled(device)
+    }
+
+    type Act = () => Promise<unknown>
+    const addHere = async (id: string, extra: Partial<LibraryManga> = {}) => {
+        tick()
+        await db.manga.put(title(id, { addedAt: Date.now(), updatedAt: Date.now(), ...extra }))
+    }
+    const fileOf = async (...rows: LibraryManga[]) => {
+        const envelope = await exportDatabase()
+        return { ...envelope, data: { ...envelope.data, manga: rows } }
+    }
+
+    // The newest restore point, kept outside the harness, which does not carry them between steps.
+    async function newestPoint(): Promise<Act> {
+        const backup = structuredClone((await db.backups.toArray()).at(-1)!)
+        return async () => {
+            tick()
+            await db.backups.put(structuredClone(backup))
+            return dataSyncSettingsHandlers["data:backup:restore"]!(
+                { type: "data:backup:restore", id: backup.id! } as never,
+                ctx
+            )
+        }
+    }
+    const importFile = (file: unknown, resolutions: Record<string, string> = {}) => {
+        tick()
+        return dataSyncSettingsHandlers["data:import"]!(
+            { type: "data:import", envelope: structuredClone(file), resolutions } as never,
+            ctx
+        )
+    }
+    // A backup from another app, naming one title added there long ago.
+    function readerFile(name: string): string {
+        const varint = (n: number): number[] => (n < 128 ? [n] : [(n % 128) + 128, ...varint(Math.floor(n / 128))])
+        const bytes = (field: number, body: number[]) => [...varint(field * 8 + 2), ...varint(body.length), ...body]
+        const text = (field: number, value: string) => bytes(field, [...new TextEncoder().encode(value)])
+        const onAniList = bytes(18, [8, 2, ...varint(2 * 8), ...varint(555), ...varint(100 * 8), ...varint(555)])
+        const entry = [
+            ...varint(8),
+            1,
+            ...text(2, "/d"),
+            ...text(3, name),
+            ...varint(13 * 8),
+            ...varint(1.6e12),
+            ...onAniList
+        ]
+        return btoa(String.fromCharCode(...bytes(1, entry)))
+    }
+    const importReader = (name: string) => {
+        tick()
+        return importHandlers["import:reader"]!(
+            { type: "import:reader", format: "mihon", dataB64: readerFile(name) } as never,
+            ctx
+        )
+    }
+    const IMPORTED = "anilist:manga:555"
+
+    const REMOVALS = {
+        "Clear library": { gone: ["x", "y"], act: () => clearHere() },
+        "removing one title": { gone: ["x"], act: () => removeHere("x") },
+        "a merge": {
+            gone: ["x"],
+            act: () => {
+                tick()
+                return libraryHandlers["library:merge"]!(
+                    { type: "library:merge", primaryId: "y", loserIds: ["x"] } as never,
+                    ctx
+                )
+            }
+        }
+    }
+    const removals = (Object.keys(REMOVALS) as (keyof typeof REMOVALS)[]).flatMap(how =>
+        SEEDS.map(seed => ({ how, seed }))
+    )
+
+    it.each(removals)("$how, synced, then restored: every title stays (seed $seed)", async ({ how, seed }) => {
+        const random = rng(seed)
+        const [a, b] = await startWith(
+            title("x", { notes: "mine", rating: 5, lastReadChapterNumber: 9, lastReadAt: Date.now() }),
+            title("y")
+        )
+        let restore = async (): Promise<unknown> => undefined
+        await on(a, async () => {
+            tick()
+            await createBackup("auto")
+            restore = await newestPoint()
+            await REMOVALS[how].act()
+        })
+        await sync(a)
+        for (const gone of REMOVALS[how].gone) expect(live()).not.toContain(gone)
+        if (random() < 0.5) await sync(b)
+        await on(a, async () => {
+            expect(await restore()).toEqual({ manga: 2, chapters: 0, skipped: [] })
+            if (random() < 0.5) await restore()
+        })
+        for (const device of shuffle([a, b, a, b], random)) await sync(device)
+        await converge(a, b)
+        expect(everywhere(a, b)).toEqual(held("x", "y"))
+        for (const device of [a, b]) {
+            expect(
+                device.manga.find(m => m.id === "x"),
+                device.name
+            ).toMatchObject({
+                notes: "mine",
+                rating: 5,
+                lastReadChapterNumber: 9
+            })
+        }
+        await quiet(a, b)
+    })
+
+    it.each(["before", "after"] as const)(
+        "a removed title imported from a file %s another device saw the removal stays",
+        async when => {
+            const [a, b] = await startWith(title("x", { notes: "mine" }), title("y"))
+            const file = await on(a, () => exportDatabase())
+            await on(a, () => removeHere("x"))
+            await sync(a)
+            if (when === "after") await sync(b)
+            await on(a, () => importFile(file))
+            await converge(a, b)
+            expect(everywhere(a, b)).toEqual(held("x", "y"))
+            expect(b.manga.find(m => m.id === "x")).toMatchObject({ notes: "mine" })
+            await quiet(a, b)
+        }
+    )
+
+    it("a title removed and imported again from another app's backup stays, however old its date there", async () => {
+        const [a, b] = await startWith(title("y"))
+        await on(a, () => importReader("Imported Title"))
+        await converge(a, b)
+        await on(a, () => removeHere(IMPORTED))
+        await converge(a, b)
+        expect(everywhere(a, b)).toEqual(held("y"))
+        await on(a, () => importReader("Imported Title"))
+        await converge(a, b)
+        expect(everywhere(a, b)).toEqual(held(IMPORTED, "y"))
+        await quiet(a, b)
+    })
+
+    it("restored before the removal went out: another device's edit made meanwhile is kept", async () => {
+        const [a, b] = await startWith(title("x", { rating: 2 }), title("y"))
+        await on(b, () => rateHere("x", 5))
+        await sync(b)
+        await on(a, async () => {
+            await clearHere()
+            const restore = await newestPoint()
+            await restore()
+            expect(await getTombstones()).toEqual({})
+        })
+        await converge(a, b)
+        expect(everywhere(a, b)).toEqual(held("x", "y"))
+        for (const device of [a, b]) expect(device.manga.find(m => m.id === "x")?.rating, device.name).toBe(5)
+        await quiet(a, b)
+    })
+
+    it("restored while the removal's answer is still missing: the titles stay", async () => {
+        const [a, b] = await startWith(title("x", { notes: "mine" }), title("y"))
+        let restore = async (): Promise<unknown> => undefined
+        await on(a, async () => {
+            await clearHere()
+            restore = await newestPoint()
+        })
+        account.loseNextAnswer = true
+        tick()
+        expect((await on(a, () => runAccountSync())).syncProblem).toBe("failed")
+        expect(live()).toEqual([])
+        await on(a, restore)
+        await converge(a, b)
+        expect(everywhere(a, b)).toEqual(held("x", "y"))
+        await quiet(a, b)
+    })
+
+    it("a title removed on another device after the restore stays removed", async () => {
+        const [a, b] = await startWith(title("x"), title("y"))
+        let restore = async (): Promise<unknown> => undefined
+        await on(a, async () => {
+            await clearHere()
+            restore = await newestPoint()
+        })
+        await converge(a, b)
+        await on(a, restore)
+        await converge(a, b)
+        await on(b, () => removeHere("x"))
+        for (const device of [b, a, b]) await sync(device)
+        expect(everywhere(a, b)).toEqual(held("y"))
+        await quiet(a, b)
+    })
+
+    // What another device added is never taken off the account by a restore here.
+    it.each(["undone before a sync", "undone after a sync"] as const)(
+        "undoing an import leaves a title another device had added itself (%s)",
+        async when => {
+            const [a, b] = await startWith(title("t"))
+            await on(b, () => addHere("n1", { notes: "B's own", rating: 5 }))
+            await sync(b)
+            let undo: Act = async () => undefined
+            await on(a, async () => {
+                await importFile(await fileOf(title("t"), title("n1")))
+                undo = await newestPoint()
+            })
+            if (when === "undone after a sync") await converge(a, b)
+            await on(a, undo)
+            await converge(a, b)
+            expect(b.manga.find(m => m.id === "n1")).toMatchObject({ notes: "B's own" })
+            expect(everywhere(a, b)).toEqual(held("n1", "t"))
+        }
+    )
+
+    it.each(["restore", "import merge", "import overwrite"] as const)(
+        "a removed title added by hand again survives a %s before the next sync",
+        async how => {
+            const [a, b] = await startWith(title("x", { notes: "mine" }), title("y"))
+            let restore: Act = async () => undefined
+            let file: unknown
+            await on(a, async () => {
+                tick()
+                await createBackup("auto")
+                restore = await newestPoint()
+                file = await exportDatabase()
+            })
+            await on(a, () => clearHere())
+            await converge(a, b)
+            expect(live()).toEqual([])
+            await on(a, () => addHere("x"))
+            if (how === "restore") await on(a, restore)
+            else await on(a, () => importFile(file, how === "import overwrite" ? { x: "overwrite" } : {}))
+            await converge(a, b)
+            expect(everywhere(a, b)).toEqual(held("x", "y"))
+        }
+    )
+
+    const READ = { rating: 2, lastReadChapterNumber: 9, lastReadAt: 1_700_000_000_000 }
+    const heldBy = (devices: Device[]) =>
+        devices.map(d => {
+            const x = d.manga.find(m => m.id === "x")
+            return [x?.rating, x?.notes, x?.lastReadChapterNumber]
+        })
+    const editOnB = async () => {
+        await rateHere("x", 5)
+        tick()
+        await setMangaNote("x", "from B")
+        await readHere("x", 30)
+    }
+
+    it.each(SEEDS)(
+        "removed, added by hand and restored before a sync: what another device wrote meanwhile stays (seed %i)",
+        async seed => {
+            const random = rng(seed)
+            account.pageSize = 1 + (seed % 3)
+            const [a, b] = await startWith(title("x", READ), title("y"))
+            const restore = await on(a, async () => {
+                tick()
+                await createBackup("auto")
+                return newestPoint()
+            })
+            await on(b, editOnB)
+            if (random() < 0.7) await sync(b)
+            await on(a, () => removeHere("x"))
+            await on(a, () => addHere("x"))
+            await on(a, restore)
+            if (random() < 0.5) await on(a, restore)
+            await (random() < 0.5 ? converge(a, b) : converge(b, a))
+            await converge(a, b)
+            expect(heldBy([a, b])).toEqual([
+                [5, "from B", 30],
+                [5, "from B", 30]
+            ])
+            await quiet(a, b)
+        }
+    )
+
+    it("removed, added by hand and imported before a sync: another device's note and progress stay", async () => {
+        const [a, b] = await startWith(title("x", READ), title("y"))
+        const file = await on(a, () => exportDatabase())
+        await on(b, editOnB)
+        await sync(b)
+        await on(a, () => removeHere("x"))
+        await on(a, () => addHere("x"))
+        await on(a, () => importFile(file))
+        await converge(a, b)
+        for (const [, notes, read] of heldBy([a, b])) expect([notes, read]).toEqual(["from B", 30])
+        await quiet(a, b)
+    })
+
+    it("removed and added by hand, then restored to a point made after that: it still starts over", async () => {
+        const [a, b] = await startWith(title("x", { ...READ, notes: "old" }), title("y"))
+        await on(a, () => removeHere("x"))
+        await on(a, () => addHere("x"))
+        const restore = await on(a, async () => {
+            tick()
+            await createBackup("auto")
+            return newestPoint()
+        })
+        await on(a, restore)
+        await converge(a, b)
+        expect(heldBy([a, b])).toEqual([
+            [undefined, undefined, undefined],
+            [undefined, undefined, undefined]
+        ])
+        await quiet(a, b)
+    })
+
+    it("a title whose copy in the file is skipped still starts over", async () => {
+        const [a, b] = await startWith(title("x", { ...READ, notes: "old" }), title("y"))
+        const file = await on(a, () => exportDatabase())
+        await on(a, () => removeHere("x"))
+        await on(a, () => addHere("x"))
+        await on(a, () => importFile(file, { x: "skip" }))
+        await converge(a, b)
+        for (const [rating, notes] of heldBy([a, b])) expect([rating, notes]).toEqual([undefined, undefined])
+        await quiet(a, b)
+    })
+
+    it.each(["the same device", "another device"] as const)(
+        "a point from before a title moved to another site, restored on %s, does not leave it twice",
+        async where => {
+            const [a, b] = await startWith(title("x"), title("y"))
+            const device = where === "the same device" ? a : b
+            let restore: Act = async () => undefined
+            await on(device, async () => {
+                tick()
+                await createBackup("auto")
+                restore = await newestPoint()
+            })
+            await on(a, async () => {
+                tick()
+                await relinkHere("x")
+                // The site's own name for it; the other device only has the name to go by.
+                if (device === b) await db.manga.update("other:manga:n", { normalizedTitle: "title x" })
+            })
+            await converge(a, b)
+            expect(live()).toEqual(["other:manga:n", "y"])
+            for (let again = 0; again < 2; again++) {
+                await on(device, restore)
+                await converge(a, b)
+                expect(everywhere(a, b)).toEqual(held("other:manga:n", "y"))
+            }
+            await quiet(a, b)
+        }
+    )
+
+    it("restoring over an unsent move does not lose a title the point never held", async () => {
+        const [a, b] = await startWith(title("t"))
+        let restore: Act = async () => undefined
+        await on(a, async () => {
+            tick()
+            await createBackup("auto")
+            restore = await newestPoint()
+        })
+        await on(a, () => addHere("n1", { notes: "mine" }))
+        await converge(a, b)
+        await on(a, async () => {
+            tick()
+            await relinkHere("n1")
+        })
+        await on(a, restore)
+        await converge(a, b)
+        expect(live()).toHaveLength(2)
+    })
+
+    it("a point from before a site was added does not leave its title twice", async () => {
+        const { promoteDetectedManga } = await import("../../core/repositories/library")
+        const { recordTombstone } = await import("./account")
+        const at = (source: string) => ({
+            sourceId: source,
+            sourceMangaId: "s",
+            mangaUrl: "https://reader.example/manga/s",
+            sourceUrl: "https://reader.example/manga/s/chapter-1"
+        })
+        const FROM = "detected:reader.example:manga:s"
+        const TO = "reader.example:manga:s"
+        const [a, b] = await startWith(title(FROM, at("detected:reader.example")), title("y"))
+        let restore: Act = async () => undefined
+        await on(a, async () => {
+            tick()
+            await createBackup("auto")
+            restore = await newestPoint()
+            tick()
+            const moves: [string, string][] = []
+            await promoteDetectedManga("detected:reader.example", "reader.example", undefined, (f, t) =>
+                moves.push([f, t])
+            )
+            for (const [f, t] of moves) await recordTombstone(f, t)
+        })
+        await converge(a, b)
+        expect(everywhere(a, b)).toEqual(held(TO, "y"))
+        await on(a, restore)
+        await converge(a, b)
+        await converge(a, b)
+        expect(live()).toHaveLength(2)
+    })
+
+    it("a title removed and added again, then restored after the removal's answer was lost, stays", async () => {
+        const [a, b] = await startWith(title("x"), title("y"))
+        let restore: Act = async () => undefined
+        await on(a, async () => {
+            tick()
+            await createBackup("auto")
+            restore = await newestPoint()
+        })
+        await on(a, () => removeHere("x"))
+        await on(a, () => addHere("x"))
+        account.loseNextAnswer = true
+        tick()
+        expect((await on(a, () => runAccountSync())).syncProblem).toBe("failed")
+        await on(a, restore)
+        await converge(a, b)
+        expect(everywhere(a, b)).toEqual(held("x", "y"))
+    })
+
+    async function pointOf(device: Device): Promise<Act> {
+        let restore: Act = async () => undefined
+        await on(device, async () => {
+            tick()
+            await createBackup("auto")
+            restore = await newestPoint()
+        })
+        return restore
+    }
+    const N = "other:manga:n"
+    const moveHere = async (id: string) => {
+        tick()
+        await relinkHere(id)
+    }
+    const mergeHere = async (primaryId: string, ...loserIds: string[]) => {
+        tick()
+        await libraryHandlers["library:merge"]!({ type: "library:merge", primaryId, loserIds } as never, ctx)
+    }
+
+    it("keeps a restored title whose name another AniList work in the library shares", async () => {
+        const same = { title: "Monster", normalizedTitle: "monster" }
+        const [a, b] = await startWith(title("x", { ...same, anilistId: 1, notes: "mine" }), title("y"))
+        const restore = await pointOf(a)
+        await on(a, () => removeHere("x"))
+        await converge(a, b)
+        await on(a, () => addHere("z", { ...same, anilistId: 2 }))
+        await converge(a, b)
+        await on(a, restore)
+        await converge(a, b)
+        expect(everywhere(a, b)).toEqual(held("x", "y", "z"))
+    })
+
+    it("keeps an imported title whose name another AniList work in the library shares", async () => {
+        const same = { title: "Monster", normalizedTitle: "monster" }
+        const [a, b] = await startWith(title("x", { ...same, anilistId: 1 }), title("y"))
+        const file = await on(a, () => exportDatabase())
+        await on(a, () => removeHere("x"))
+        await on(a, () => addHere("z", { ...same, anilistId: 2 }))
+        await converge(a, b)
+        await on(a, () => importFile(file))
+        expect(ids(a)).toEqual(["x", "y", "z"])
+        await converge(a, b)
+        expect(everywhere(a, b)).toEqual(held("x", "y", "z"))
+    })
+
+    it("does not bring back a title moved and then removed here when an unrelated file is imported", async () => {
+        const [a, b] = await startWith(title("x"), title("y"))
+        await on(a, () => moveHere("x"))
+        await on(a, () => removeHere(N))
+        await on(a, async () => importFile(await fileOf(title("unrelated"))))
+        await converge(a, b)
+        expect(everywhere(a, b)).toEqual(held("unrelated", "y"))
+    })
+
+    it("does not bring back titles merged and then cleared here when an unrelated file is imported", async () => {
+        const [a, b] = await startWith(title("x"), title("y"))
+        await on(a, () => mergeHere("y", "x"))
+        await on(a, () => clearHere())
+        await on(a, async () => importFile(await fileOf(title("unrelated"))))
+        await converge(a, b)
+        expect(everywhere(a, b)).toEqual(held("unrelated"))
+    })
+
+    it("has the series once when its second move was never sent", async () => {
+        const [a, b] = await startWith(title("x"), title("y"))
+        const restore = await pointOf(a)
+        await on(a, () => moveHere("x"))
+        await converge(a, b)
+        expect(live()).toEqual([N, "y"])
+        await on(a, async () => {
+            await addHere("m")
+            await mergeHere("m", N)
+        })
+        await on(a, restore)
+        await converge(a, b)
+        const series = live().filter(i => i !== "y")
+        expect(series, JSON.stringify(everywhere(a, b))).toHaveLength(1)
+    })
+
+    it("has a moved series once after two restores in a row before a sync", async () => {
+        const [a, b] = await startWith(title("y"))
+        const older = await pointOf(a)
+        await on(a, () => addHere("x"))
+        const newer = await pointOf(a)
+        await converge(a, b)
+        await on(a, () => moveHere("x"))
+        await converge(a, b)
+        expect(live()).toEqual([N, "y"])
+        await on(a, older)
+        await on(a, newer)
+        await converge(a, b)
+        expect(everywhere(a, b)).toEqual(held(N, "y"))
+    })
+
+    it("has the series once when another device moved it to a site that spells the name differently", async () => {
+        const [a, b] = await startWith(title("x", { workId: "W1" }), title("y"))
+        const restore = await pointOf(b)
+        await on(a, () => moveHere("x"))
+        await converge(a, b)
+        expect(everywhere(a, b)).toEqual(held(N, "y"))
+        const onB = b.manga.find(m => m.id === N)!
+        expect(onB.title).toBe("Title x")
+        await on(b, restore)
+        await converge(a, b)
+        expect(everywhere(a, b), `N on B: ${onB.title} / ${onB.normalizedTitle}`).toEqual(held(N, "y"))
+    })
+
+    it("keeps the series when its replacement was removed and added again before the restore", async () => {
+        const [a, b] = await startWith(title("x"), title("y"))
+        const restore = await pointOf(a)
+        await on(a, () => moveHere("x"))
+        await converge(a, b)
+        await on(a, () => removeHere(N))
+        await on(a, () => addHere(N))
+        await on(a, restore)
+        await converge(a, b)
+        expect(
+            live().filter(i => i !== "y"),
+            JSON.stringify(everywhere(a, b))
+        ).toHaveLength(1)
+    })
+
+    it("leaves a title removed and added again on the account when the point does not hold it", async () => {
+        const [a, b] = await startWith(title("t"))
+        const restore = await pointOf(a)
+        await on(a, () => addHere("n1", { notes: "mine" }))
+        await converge(a, b)
+        await on(a, () => removeHere("n1"))
+        await on(a, () => addHere("n1"))
+        await on(a, restore)
+        await converge(a, b)
+        expect(live()).toEqual(["n1", "t"])
+    })
+
+    it("keeps a title, notes included, whose unsent merge the restore undoes", async () => {
+        const [a, b] = await startWith(title("y"))
+        const restore = await pointOf(a)
+        await on(a, () => addHere("x", { notes: "mine", rating: 5 }))
+        await converge(a, b)
+        await on(a, () => mergeHere("y", "x"))
+        await on(a, restore)
+        await converge(a, b)
+        const notes = [...account.live().values()].map(row => row["notes"])
+        expect({ live: live(), notes }).toEqual({ live: ["x", "y"], notes: expect.arrayContaining(["mine"]) })
+    })
+
+    it("keeps a removed title when the one with its name never reached the account", async () => {
+        const [a, b] = await startWith(title("x"), title("y"))
+        const restore = await pointOf(a)
+        await on(a, () => removeHere("x"))
+        await converge(a, b)
+        await on(a, () => addHere("z", { title: "Title x", normalizedTitle: "title x" }))
+        account.duringNextPush = async () => {
+            throw new Error("network")
+        }
+        tick()
+        expect((await on(a, () => runAccountSync())).syncProblem).toBe("failed")
+        expect(live()).toEqual(["y"])
+        await on(a, restore)
+        await converge(a, b)
+        expect(
+            live().filter(i => i !== "y"),
+            JSON.stringify(everywhere(a, b))
+        ).toHaveLength(1)
+    })
+
+    it("keeps when a restored title was last read", async () => {
+        const at = Date.now() - 1e9
+        const [a, b] = await startWith(title("x", { lastReadChapterNumber: 9, lastReadAt: at }), title("y"))
+        const restore = await pointOf(a)
+        await on(a, () => clearHere())
+        await converge(a, b)
+        await on(a, restore)
+        await converge(a, b)
+        expect([a, b].map(d => d.manga.find(m => m.id === "x")?.lastReadAt)).toEqual([at, at])
+    })
+
+    it("forgets a merge once a restore has undone it", async () => {
+        const [a, b] = await startWith(title("x"))
+        const old = await pointOf(a)
+        await on(a, () => addHere("y"))
+        const both = await pointOf(a)
+        await converge(a, b)
+        await on(a, () => mergeHere("y", "x"))
+        await converge(a, b)
+        await on(a, both)
+        await converge(a, b)
+        expect(everywhere(a, b)).toEqual(held("x", "y"))
+        await on(a, () => removeHere("x"))
+        await converge(a, b)
+        await on(a, old)
+        await converge(a, b)
+        expect(everywhere(a, b)).toEqual(held("x", "y"))
+    })
+
+    it("a removal taken back after a failed merge leaves no moved record", async () => {
+        const [a] = await startWith(title("x"), title("y"))
+        await on(a, async () => {
+            const { removeEverywhere } = await import("./account")
+            await removeEverywhere(
+                async () => ["x"],
+                "y",
+                async () => {
+                    throw new Error("no")
+                }
+            ).catch(() => undefined)
+            expect((await fakeBrowser.storage.local.get())["accountMovedTitles"] ?? {}).toEqual({})
+        })
+    })
+
+    const X = (device: Device, id = "x") => device.manga.find(m => m.id === id)
+    const libAdd = (id: string) => {
+        tick()
+        vi.mocked(listChaptersForSource).mockResolvedValue([] as never)
+        return libraryHandlers["library:add"]!(
+            {
+                type: "library:add",
+                sourceId: "demo",
+                sourceMangaId: id,
+                title: `Title ${id}`,
+                mangaUrl: `https://demo.example/manga/${id}`
+            } as never,
+            ctx
+        )
+    }
+
+    it.each(["library:add", "another app's file"] as const)(
+        "a title a restore took out, added again by %s before the sync, keeps its notes, rating and progress",
+        async how => {
+            const id = how === "library:add" ? "demo:manga:x" : "anilist:manga:555"
+            const at = Date.now() - 1e8
+            const [a, b] = await startWith(title("y"))
+            const restore = await pointOf(a)
+            await on(a, () =>
+                addHere(id, {
+                    notes: "mine",
+                    rating: 5,
+                    lastReadChapterNumber: 9,
+                    lastReadAt: at,
+                    categories: ["fav"],
+                    ...(how === "library:add" ? {} : { anilistId: 555 })
+                })
+            )
+            await converge(a, b)
+            await on(a, restore)
+            expect(ids(a)).toEqual(["y"])
+            await on(a, () => (how === "library:add" ? libAdd("x") : importReader("Imported Title")))
+            expect(ids(a)).toContain(id)
+            await converge(a, b)
+            for (const d of [a, b])
+                expect(X(d, id), d.name).toMatchObject({
+                    notes: "mine",
+                    rating: 5,
+                    lastReadChapterNumber: 9,
+                    categories: ["fav"]
+                })
+        }
+    )
+
+    it.each(["bad file", "missing backup"] as const)("a failed %s does not lose an edit not sent yet", async how => {
+        const [a, b] = await startWith(title("x", { rating: 2 }), title("y"))
+        await on(a, () => rateHere("x", 5))
+        await on(b, async () => {
+            tick()
+            await setMangaNote("x", "from B")
+        })
+        await sync(b)
+        tick()
+        await on(a, async () => {
+            const run =
+                how === "bad file"
+                    ? importFile({ nope: 1 })
+                    : dataSyncSettingsHandlers["data:backup:restore"]!(
+                          { type: "data:backup:restore", id: 999 } as never,
+                          ctx
+                      )
+            await expect(run).rejects.toThrow()
+        })
+        await converge(a, b)
+        expect([X(a)?.rating, X(b)?.rating, X(a)?.notes]).toEqual([5, 5, "from B"])
+    })
+
+    it.each([true, false])(
+        "removed to start over, then a series moved onto its id: 9 everywhere (B synced first: %s)",
+        async seen => {
+            const t = Date.now()
+            const [a, b] = await startWith(
+                title(N, { lastReadChapterNumber: 50, lastReadAt: t - 1e6, sourceId: "other", sourceMangaId: "n" }),
+                title("x", { lastReadChapterNumber: 9, lastReadAt: t - 1e9 })
+            )
+            await on(a, () => removeHere(N))
+            await sync(a)
+            if (seen) await sync(b)
+            await on(a, () => moveHere("x"))
+            await converge(a, b)
+            expect([X(a, N), X(b, N)].map(row => row?.lastReadChapterNumber)).toEqual([9, 9])
+        }
+    )
+
+    it.each([true, false])(
+        "removed and added again to start over, then an old copy merged in (B synced first: %s)",
+        async seen => {
+            const t = Date.now()
+            const [a, b] = await startWith(
+                title("n", { lastReadChapterNumber: 50, lastReadAt: t - 1e6 }),
+                title("x", { lastReadChapterNumber: 9, lastReadAt: t - 1e9 })
+            )
+            await on(a, () => removeHere("n"))
+            await sync(a)
+            if (seen) await sync(b)
+            await on(a, () => addHere("n"))
+            await on(a, () => mergeHere("n", "x"))
+            await converge(a, b)
+            expect([a, b].map(d => X(d, "n")?.lastReadChapterNumber)).toEqual([9, 9])
+        }
+    )
+
+    it.each(["none", "paused", "planning"] as const)(
+        "a status set on B after the removal, unsent, survives A's restore (status at the point: %s)",
+        async was => {
+            const t = Date.now()
+            const [a, b] = await startWith(
+                title("x", {
+                    rating: 1,
+                    ...(was === "none" ? {} : { readingStatus: was }),
+                    ...(was === "paused" ? { readingStatusUpdatedAt: t - 1e9 } : {})
+                }),
+                title("y")
+            )
+            const restore = await pointOf(a)
+            await on(a, () => removeHere("x"))
+            await sync(a)
+            await on(b, async () => {
+                tick()
+                await titles.setReadingStatus("x", "dropped")
+                await rateHere("x", 5)
+            })
+            await on(a, restore)
+            await converge(a, b)
+            expect([a, b].map(d => [X(d)?.rating, X(d)?.readingStatus])).toEqual([
+                [5, "dropped"],
+                [5, "dropped"]
+            ])
+        }
+    )
+
+    it("a chapter read on B after the removal, unsent, survives A's restore", async () => {
+        const t = Date.now()
+        const [a, b] = await startWith(title("x", { lastReadChapterNumber: 9, lastReadAt: t - 1e9 }), title("y"))
+        const restore = await pointOf(a)
+        await on(a, () => removeHere("x"))
+        await sync(a)
+        await on(b, () => readHere("x", 12))
+        const at = X(b)!.lastReadAt
+        await on(a, restore)
+        await converge(a, b)
+        expect([a, b].map(d => [X(d)?.lastReadChapterNumber, X(d)?.lastReadAt])).toEqual([
+            [12, at],
+            [12, at]
+        ])
+    })
+
+    it("progress lowered on B after the removal, unsent, survives A's restore", async () => {
+        const t = Date.now()
+        const [a, b] = await startWith(title("x", { lastReadChapterNumber: 9, lastReadAt: t - 1e9 }), title("y"))
+        const restore = await pointOf(a)
+        await on(a, () => removeHere("x"))
+        await sync(a)
+        await on(b, async () => {
+            tick()
+            await titles.setChapterNumbers("x", { lastReadChapterNumber: 3 })
+        })
+        await on(a, restore)
+        await converge(a, b)
+        expect([a, b].map(d => X(d)?.lastReadChapterNumber)).toEqual([3, 3])
+    })
+
+    it("a moved series is there once after two restores with a sync cut off between them", async () => {
+        const [a, b] = await startWith(title("y"))
+        const older = await pointOf(a)
+        await on(a, () => addHere("x", { notes: "mine" }))
+        const newer = await pointOf(a)
+        await converge(a, b)
+        await on(a, () => moveHere("x"))
+        await converge(a, b)
+        await on(a, older)
+        const real = fetchMock.getMockImplementation()!
+        fetchMock.mockImplementation(async (u, init) =>
+            String(u).includes("/v2") ? json({ error: "x" }, 502) : real(u, init)
+        )
+        tick()
+        expect((await on(a, () => runAccountSync())).syncProblem).toBe("failed")
+        fetchMock.mockImplementation(real)
+        await on(a, newer)
+        await converge(a, b)
+        expect(everywhere(a, b)).toEqual(held(N, "y"))
+    })
+
+    // x and its copy N on another site are one series, y another. Device B only syncs.
+    it.each(Array.from({ length: 24 }, (_, i) => i + 1))(
+        "moved, merged, removed and restored in any order keeps the series the last step left (seed %i)",
+        async seed => {
+            const random = rng(seed)
+            const [a, b] = await startWith(title("x", { notes: "mine" }), title("y"))
+            const withX = await pointOf(a)
+            const file = await on(a, () => exportDatabase())
+            const log: string[] = []
+            let followed = true
+            let moves = 0
+            for (let i = 0; i < 12; i++) {
+                const series = ids(a).find(id => id !== "y")
+                const roll = random()
+                if (roll < 0.4) {
+                    await sync(random() < 0.7 ? a : b)
+                    log.push("sync")
+                } else if (series === "x" && roll < 0.6) {
+                    await on(a, () => moveHere("x"))
+                    moves++
+                    log.push("move")
+                } else if (series && roll < 0.75) {
+                    await on(a, () => removeHere(series))
+                    followed = false
+                    log.push(`remove ${series}`)
+                } else {
+                    const restores = roll < 0.9
+                    await on(a, restores ? withX : () => importFile(file))
+                    followed = true
+                    log.push(restores ? "restore" : "import")
+                }
+            }
+            await converge(a, b)
+            await converge(a, b)
+            const left = live().filter(id => id !== "y")
+            expect(live(), log.join(", ")).toContain("y")
+            if (followed) expect(left.length, log.join(", ")).toBeGreaterThan(0)
+            else expect(left, log.join(", ")).toEqual([])
+            if (moves === 0) expect(left.length, log.join(", ")).toBeLessThan(2)
+            expect(everywhere(a, b), log.join(", ")).toEqual(held(...live()))
+        }
+    )
+
+    // Whatever was done to x last decides.
+    it.each(Array.from({ length: 24 }, (_, i) => i + 1))(
+        "removed, restored, imported and rated in any order on both devices (seed %i)",
+        async seed => {
+            const random = rng(seed)
+            account.pageSize = 1 + (seed % 3)
+            const [a, b] = await startWith(title("x", { notes: "mine" }), title("y"))
+            const points = new Map<Device, { restore: Act; file: unknown }>()
+            for (const d of [a, b])
+                await on(d, async () => {
+                    tick()
+                    await createBackup("auto")
+                    points.set(d, { restore: await newestPoint(), file: await exportDatabase() })
+                })
+            let here = true
+            const log: string[] = []
+            for (let i = 0; i < 14; i++) {
+                const d = random() < 0.5 ? a : b
+                const has = d.manga.some(m => m.id === "x")
+                const roll = random()
+                if (roll < 0.35) {
+                    if (random() < 0.2) {
+                        account.loseNextAnswer = true
+                        tick()
+                        await on(d, () => runAccountSync())
+                        account.loseNextAnswer = false
+                        log.push(`${d.name} sync lost`)
+                    } else {
+                        await sync(d)
+                        log.push(`${d.name} sync`)
+                    }
+                } else if (has) {
+                    if (roll < 0.75) {
+                        await on(d, () => removeHere("x"))
+                        here = false
+                        log.push(`${d.name} remove`)
+                    } else {
+                        await on(d, () => rateHere("x", 1 + Math.floor(random() * 5)))
+                        log.push(`${d.name} rate`)
+                    }
+                } else {
+                    here = true
+                    if (roll < 0.7) {
+                        await on(d, points.get(d)!.restore)
+                        log.push(`${d.name} restore`)
+                    } else {
+                        await on(d, () => importFile(points.get(d)!.file))
+                        log.push(`${d.name} import`)
+                    }
+                }
+            }
+            await converge(a, b)
+            await converge(a, b)
+            expect(everywhere(a, b), log.join(", ")).toEqual(here ? held("x", "y") : held("y"))
+            const sent = account.answers.length
+            await converge(a, b)
+            expect(account.answers.length, log.join(", ")).toBe(sent)
+        }
+    )
 })
 
 describe("the two-device harness", () => {

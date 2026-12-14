@@ -42,6 +42,63 @@ export async function hasFreshCover(mangaId: string, coverUrl: string, now = Dat
     return age >= 0 && age < COVER_REFRESH_MS
 }
 
+// What the series page of a title last said about its cover, so it is not asked again on every visit and pass.
+// `failed` when it gave no answer; `url` when it named a cover, kept also when that cover was not taken, with
+// `refused` when its picture turned out to be one other titles have and `gone` when its host no longer had it.
+// `times` counts the answers in a row that named that cover, and `noPage` is a page that no longer exists.
+export type CoverAnswer = {
+    at: number
+    url?: string
+    failed?: true
+    refused?: true
+    gone?: true
+    times?: number
+    noPage?: true
+}
+// Failed requests in a row to a source, and until when it is left alone because of them.
+export type CoverSourceState = { failures: number; pausedUntil?: number }
+export type CoverLookups = { answers: Record<string, CoverAnswer>; sources: Record<string, CoverSourceState> }
+
+const COVER_LOOKUPS_KEY = "coverLookups"
+
+const isRecord = (value: unknown): value is Record<string, unknown> => typeof value === "object" && value !== null
+
+// Kept on this device only. Losing it costs one more request per title.
+export async function readCoverLookups(): Promise<CoverLookups> {
+    try {
+        const stored: unknown = (await browser.storage.local.get(COVER_LOOKUPS_KEY))[COVER_LOOKUPS_KEY]
+        if (isRecord(stored) && isRecord(stored["answers"]) && isRecord(stored["sources"])) {
+            return stored as CoverLookups
+        }
+    } catch {
+        // No storage: nothing is known yet.
+    }
+    return { answers: {}, sources: {} }
+}
+
+let lookupWrites: Promise<void> = Promise.resolve()
+
+export function updateCoverLookups(change: (lookups: CoverLookups) => void): Promise<void> {
+    lookupWrites = lookupWrites.then(async () => {
+        const lookups = await readCoverLookups()
+        change(lookups)
+        try {
+            await browser.storage.local.set({ [COVER_LOOKUPS_KEY]: lookups })
+        } catch {
+            // Asked again at the next look.
+        }
+    })
+    return lookupWrites
+}
+
+// A source that was added, changed or removed may answer differently from now on.
+export async function forgetCoverLookups(sourceId: string): Promise<void> {
+    await updateCoverLookups(({ answers, sources }) => {
+        delete sources[sourceId]
+        for (const key of Object.keys(answers)) if (key.startsWith(`${sourceId}:`)) delete answers[key]
+    })
+}
+
 export async function getCachedCover(mangaId: string): Promise<Blob | undefined> {
     return (await db.covers.get(mangaId))?.blob
 }

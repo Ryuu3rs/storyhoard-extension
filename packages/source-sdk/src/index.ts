@@ -7,6 +7,7 @@ export * from "./page-text"
 export * from "./registry"
 export * from "./request"
 export * from "./sanitize"
+export * from "./site-domain"
 export * from "./types"
 
 export function matchesSourceDomain(hostname: string, domains: readonly string[]): boolean {

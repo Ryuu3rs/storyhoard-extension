@@ -26,6 +26,7 @@ import {
     storeDerivedSeedList,
     storeReprobedSiteProfile
 } from "../../core/repositories/sources"
+import { forgetCoverLookups } from "../../core/repositories/covers"
 import { canonical, isCommittedSeedProfile, seedIsBundled } from "./seed-profiles"
 import { getSettings } from "../../settings"
 import { forgetSiteOrigins, holdsChosenAccess } from "./site-approvals"
@@ -365,7 +366,11 @@ export async function registerStoredArchProfiles(options: { onlyUnresolved?: boo
 // the checks above) would stay registered in memory, invisible to the source list and unremovable,
 // until the worker restarted. Anything this module registered that is not re-registered is dropped.
 export async function resyncStoredArchProfiles(): Promise<void> {
+    const before = new Set(profileAdapters.keys())
     const registered = await registerStoredRows({ onlyUnresolved: true })
+    for (const id of new Set([...before, ...registered])) {
+        if (before.has(id) !== registered.has(id)) await forgetCoverLookups(id)
+    }
     for (const [id, adapter] of [...profileAdapters]) {
         if (registered.has(id)) continue
         if (getSourceById(id) === adapter) sourceRegistry.unregister(id)

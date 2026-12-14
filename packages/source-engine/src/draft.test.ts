@@ -34,6 +34,12 @@ describe("draftProfileFromSignals", () => {
         expect((draft.series as { coverPattern?: string }).coverPattern).toContain("og:image")
     })
 
+    it("looks for a cover on the series page also when the captured page names none", () => {
+        const { ogImage: _none, ...bare } = signals
+        const draft = draftProfileFromSignals(bare) as { series: { coverPattern?: string } }
+        expect(draft.series.coverPattern).toContain("og:image")
+    })
+
     it("guesses a list pattern with a chapter-number capture", () => {
         const draft = draftProfileFromSignals(signals) as Record<string, unknown>
         const list = draft.list as { itemPattern: string }

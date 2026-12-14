@@ -53,6 +53,7 @@ import { db } from "../../core/db/database"
 import { promoteDetectedManga } from "../../core/repositories/library"
 import { chapterUrlWithoutPage } from "../../core/chapter-urls"
 import { deleteArchProfile, putArchProfile } from "../../core/repositories/sources"
+import { forgetCoverLookups } from "../../core/repositories/covers"
 import { recordHealAttempt } from "./profile-health"
 import { approveSiteOrigins } from "./site-approvals"
 import { isAddableUrl, validateProfileScope } from "./source-scope"
@@ -680,6 +681,7 @@ export async function addSourceFromTab(request: {
         await deleteArchProfile(profile.id).catch(() => undefined)
         return abort(fail("unsupported", "This site is already supported."))
     }
+    await forgetCoverLookups(profile.id)
     // The user added this site, so it stays theirs to read even when its access came from the
     // "Detect on all sites" grant (see site-approvals.ts).
     await approveSiteOrigins([...profile.origins, ...(profile.imageOrigins ?? [])]).catch(() => undefined)
@@ -719,6 +721,7 @@ export async function turnOnSiteFromTab(request: {
     }
     await approveSiteOrigins(off.patterns)
     await registerStoredArchProfiles({ onlyUnresolved: true })
+    await forgetCoverLookups(off.id)
     if (!isProfileSource(off.id) || (await lacksSiteAccess(off.id))) {
         return { ok: false, reason: "failed", message: "This site couldn't be turned on. Try again." }
     }

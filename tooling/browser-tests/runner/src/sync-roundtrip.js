@@ -296,6 +296,16 @@ try {
     check("7 B keeps the newer value", b[0]?.rating === 1, pick(b[0]))
     for (const r of await rows(A, `${title} x`)) await A.send({ type: "library:remove", mangaId: r.id })
 
+    // 7b. a title whose removal already reached the account comes back everywhere with a restore
+    await sync(A)
+    await sync(B)
+    check("7b the title is gone from B first", (await rows(B, `${title} x`)).length === 0)
+    await A.send({ type: "data:backup:restore", id: backup.id })
+    for (const device of [A, B, A]) await sync(device)
+    const backOn = { A: (await rows(A, `${title} x`)).length, B: (await rows(B, `${title} x`)).length }
+    check("7b the restored title stays on A and reaches B", backOn.A === 1 && backOn.B === 1, backOn)
+    for (const r of await rows(A, `${title} x`)) await A.send({ type: "library:remove", mangaId: r.id })
+
     // 8. remove and add again before a sync: one fresh row on B
     await A.send({ type: "library:remove", mangaId: aId })
     await addOn(A)

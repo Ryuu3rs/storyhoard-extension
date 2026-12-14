@@ -366,6 +366,27 @@ describe("recognition-only profile (migration seed: match + series, no list)", (
     })
 })
 
+describe("the cover of a site the reader added", () => {
+    const fixtures = { [`/manga/${SLUG}`]: seriesHtml }
+
+    it("can be asked for by itself", async () => {
+        const adapter = createAdapterFromProfile(profile())
+        const url = new URL(`${ORIGIN}/manga/${SLUG}`)
+        expect(await adapter.resolveCover?.({ url }, createContext(fixtures))).toBe(`${ORIGIN}/covers/demo.jpg`)
+    })
+
+    it("is read from the series page when the profile has no cover pattern", async () => {
+        const { coverPattern: _none, ...series } = rawProfile.series
+        const bare = parseProfile({ ...rawProfile, series })
+        if (!bare.ok) throw new Error(bare.error)
+        const res = await createAdapterFromProfile(bare.profile).resolveManga(
+            { url: new URL(`${ORIGIN}/manga/${SLUG}`) },
+            createContext(fixtures)
+        )
+        expect(res.manga.coverUrl).toBe(`${ORIGIN}/covers/demo.jpg`)
+    })
+})
+
 describe("hardening against hostile page content", () => {
     function coverFor(cover: string) {
         const html = `<meta property="og:title" content="Demo Title" /><meta property="og:image" content="${cover}" />`
@@ -388,6 +409,67 @@ describe("hardening against hostile page content", () => {
         "https://example-scans.test.evil.net/c.jpg"
     ])("drops a cover that points at %s", async cover => {
         expect((await coverFor(cover)).manga.coverUrl).toBeUndefined()
+    })
+
+    async function coverOn(origin: string, cover: string) {
+        const host = new URL(origin).hostname
+        const onHost = parseProfile({ ...rawProfile, origin, domains: [host], origins: [`${origin}/*`] })
+        if (!onHost.ok) throw new Error(onHost.error)
+        const context = createContext({
+            [`/manga/${SLUG}`]: `<meta property="og:title" content="T" /><meta property="og:image" content="${cover}" />`
+        })
+        const adapter = createAdapterFromProfile(onHost.profile)
+        const request = createBoundedRequestClient({
+            fetch: async () => ({
+                ok: true,
+                status: 200,
+                text: () => context.request.getText(new URL(`${ORIGIN}/manga/${SLUG}`))
+            }),
+            allowedOrigins: [origin],
+            maxRequests: 20,
+            maxResponseBytes: 1_000_000,
+            timeoutMs: 1000
+        })
+        return (await adapter.resolveManga({ url: new URL(`${origin}/manga/${SLUG}`) }, { ...context, request })).manga
+            .coverUrl
+    }
+
+    it.each([
+        ["https://reader.example", "https://cdn.reader.example/c.jpg"],
+        ["https://www.reader.example", "https://cdn.reader.example/c.jpg"],
+        ["https://www.reader.example", "https://reader.example/c.jpg"],
+        ["https://read.example.co.uk", "https://img.read.example.co.uk/c.jpg"],
+        ["https://my-reader.github.io", "https://img.my-reader.github.io/c.jpg"]
+    ])("a site at %s may keep its covers at %s", async (origin, cover) => {
+        expect(await coverOn(origin, cover)).toBe(cover)
+    })
+
+    it.each([
+        ["https://reader.example", "https://cdn.other.example/c.jpg"],
+        ["https://reader.example", "https://notreader.example/c.jpg"],
+        ["https://reader.example", "https://reader.example.evil.net/c.jpg"],
+        ["https://example.co.uk", "https://other.co.uk/c.jpg"],
+        ["https://read.example.com", "https://img.example.com/c.jpg"],
+        ["https://my-reader.github.io", "https://other.github.io/c.jpg"],
+        ["https://reader.example", "http://cdn.reader.example/c.jpg"],
+        ["https://reader.example", "https://cdn.reader.example:8443/c.jpg"],
+        ["https://reader.example", "https://user:pw@cdn.reader.example/c.jpg"],
+        ["https://reader.example", "https://cdn.reader.example@evil.net/c.jpg"],
+        ["https://reader.example", "https://10.0.0.1/c.jpg"],
+        ["https://reader.example", "https://[::1]/c.jpg"]
+    ])("a site at %s may not name a cover at %s", async (origin, cover) => {
+        expect(await coverOn(origin, cover)).toBeUndefined()
+    })
+
+    it("reads the cover address as HTML", async () => {
+        const base = "https://example-scans.test/image?url=%2Fx.jpg"
+        for (const amp of ["&amp;", "&#38;", "&#x26;", "&"]) {
+            expect((await coverFor(`${base}${amp}w=1200`)).manga.coverUrl).toBe(`${base}&w=1200`)
+        }
+    })
+
+    it("drops another site's address hidden behind entities", async () => {
+        expect((await coverFor("https&#58;//evil.net/c.jpg")).manga.coverUrl).toBeUndefined()
     })
 
     it("allows a cover on a declared imageOrigins host", async () => {

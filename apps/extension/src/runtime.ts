@@ -112,7 +112,12 @@ const requestSchemas = {
             })
             .refine(r => r.anilistId !== undefined || r.workId !== undefined, "needs an AniList id or a Work id"),
     "library:covers:backfill": () =>
-        z.object({ type: z.literal("library:covers:backfill"), mangaId: z.string().optional() }),
+        z.object({
+            type: z.literal("library:covers:backfill"),
+            mangaId: z.string().optional(),
+            // Not started by the reader, so titles asked about lately are not asked about again.
+            automatic: z.boolean().optional()
+        }),
     "library:metadata:backfill": () => z.object({ type: z.literal("library:metadata:backfill") }),
     "stats:get": () => z.object({ type: z.literal("stats:get") }),
     "history:list": () => z.object({ type: z.literal("history:list") }),

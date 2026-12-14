@@ -40,6 +40,7 @@ import {
     moveToManualSource,
     recordMetadataLookup,
     setAnilistId,
+    fillCover,
     setCategories,
     setChapterNumbers,
     setCover,
@@ -248,6 +249,18 @@ const singleTitleCases: TitleCase[] = [
         name: "covers:backfill with the cover already stored (setCover)",
         seed: () => seedTitle(TITLE, { coverUrl: "https://covers.example.invalid/c.jpg" }),
         write: () => setCover(TITLE, "https://covers.example.invalid/c.jpg"),
+        changes: false
+    },
+    {
+        name: "a visit finds a missing cover (fillCover)",
+        seed: () => seedTitle(TITLE, { coverUrl: undefined }),
+        write: () => fillCover(TITLE, "https://covers.example.invalid/c.jpg"),
+        changes: true
+    },
+    {
+        name: "a visit finds another cover for a title with one (fillCover)",
+        seed: () => seedTitle(TITLE, { coverUrl: "https://covers.example.invalid/c.jpg" }),
+        write: () => fillCover(TITLE, "https://covers.example.invalid/d.jpg"),
         changes: false
     },
     {

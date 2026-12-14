@@ -2278,7 +2278,7 @@ describe("trackExternalChapter", () => {
                 sourceMangaId: "dungeon-odyssey-bbbb2222",
                 mangaUrl: "https://asuracomic.net/series/dungeon-odyssey-bbbb2222/"
             },
-            normalizeSlug: base
+            matchers: { normalizeSlug: base }
         })
 
         expect(res.created).toBe(false)

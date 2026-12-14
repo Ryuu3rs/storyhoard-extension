@@ -25,12 +25,6 @@ vi.mock("../../core/repositories/progress", () => ({ saveProgress: mocks.savePro
 
 vi.mock("../../core/repositories/backups", () => ({ createBackup: vi.fn() }))
 
-vi.mock("../../core/chapter-urls", () => ({
-    chapterUrlWithoutPage: (url: string) => url,
-    isSiteWideUrl: () => false,
-    EXTERNAL_CHAPTER_TITLE: "External chapter"
-}))
-
 vi.mock("../../core/repositories/chapters", () => ({
     saveResolvedChapter: mocks.saveResolvedChapter,
     findSameSourceTitle: vi.fn(async () => undefined),
@@ -39,7 +33,11 @@ vi.mock("../../core/repositories/chapters", () => ({
 
 vi.mock("../../core/repositories/library", () => ({ removeManga: vi.fn() }))
 
-vi.mock("../../core/repositories/titles", () => ({ setSeriesDetails: mocks.setSeriesDetails, setCover: vi.fn() }))
+vi.mock("../../core/repositories/titles", async importOriginal => ({
+    ...(await importOriginal<typeof import("../../core/repositories/titles")>()),
+    setSeriesDetails: mocks.setSeriesDetails,
+    setCover: vi.fn()
+}))
 
 vi.mock("../../core/db/database", () => ({
     db: { manga: { get: mocks.mangaGet } }

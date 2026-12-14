@@ -221,7 +221,12 @@ export async function resolveCoverFor(manga: {
         }
     }
     if (input.sourceMangaId === undefined && input.url === undefined) return undefined
-    return source.resolveCover(input, createSourceContext(source.manifest.id, source.manifest.requestRateLimit))
+    // Only ever asked in the background, so a site that fails or asks to slow down is not pressed: the caller
+    // decides when to ask again.
+    return source.resolveCover(
+        input,
+        createSourceContext(source.manifest.id, source.manifest.requestRateLimit, { maxRetries: 0 })
+    )
 }
 
 // Fetch series-level metadata (title, cover) from the manga page. Used by the external-

@@ -5,6 +5,7 @@
 // metadata/anilist.ts and need no token.
 
 import type { MangaStatus } from "../metadata"
+import { isPlaceholderCoverUrl } from "../../core/cover-url"
 import { getProtected, setProtected } from "../../core/protected-store"
 
 const GRAPHQL = "https://graphql.anilist.co"
@@ -419,7 +420,7 @@ export function mapMediaListEntry(raw: RawMediaListEntry): AniListListEntry {
     return {
         anilistId: media.id ?? 0,
         title,
-        ...(coverUrl ? { coverUrl } : {}),
+        ...(coverUrl && !isPlaceholderCoverUrl(coverUrl) ? { coverUrl } : {}),
         status: mapMediaStatus(media.status),
         genres,
         progress: typeof raw.progress === "number" && Number.isFinite(raw.progress) ? raw.progress : 0,

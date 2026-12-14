@@ -15,11 +15,38 @@ export function keepFocusIn(box: HTMLElement, event: KeyboardEvent): void {
         if (active?.closest(DIALOG)) return
         event.preventDefault()
         ;(event.shiftKey ? last : first).focus()
-    } else if (event.shiftKey && active === first) {
+    } else if (event.shiftKey && (active === first || active === box)) {
         event.preventDefault()
         last.focus()
     } else if (!event.shiftKey && active === last) {
         event.preventDefault()
         first.focus()
+    }
+}
+
+const openDialogs: HTMLElement[] = []
+
+// Makes an overlay behave as a modal dialog: focus moves into it, Tab stays inside, Escape asks to close it,
+// and focus goes back to `opener` when it is taken down. Only the dialog opened last listens, so one opened
+// over another is closed first. Escape works wherever focus has fallen, also when the focused button was
+// replaced and the page body holds it.
+export function holdFocus(box: HTMLElement, opener: Element | null, onEscape: () => void): () => void {
+    openDialogs.push(box)
+    if (!box.contains(document.activeElement)) box.focus({ preventScroll: true })
+    const onKey = (event: KeyboardEvent) => {
+        if (event.isComposing || (event.key !== "Escape" && event.key !== "Tab")) return
+        if (openDialogs.at(-1) !== box) return
+        const active = document.activeElement
+        const inOther = active && !openDialogs.some(dialog => dialog.contains(active)) && active.closest(DIALOG)
+        if (inOther) return
+        if (event.key === "Tab") return keepFocusIn(box, event)
+        event.stopPropagation()
+        onEscape()
+    }
+    window.addEventListener("keydown", onKey, true)
+    return () => {
+        window.removeEventListener("keydown", onKey, true)
+        openDialogs.splice(openDialogs.indexOf(box), 1)
+        if (opener instanceof HTMLElement && opener.isConnected) opener.focus({ preventScroll: true })
     }
 }

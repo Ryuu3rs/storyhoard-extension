@@ -46,6 +46,39 @@ function firstAdded(rows: Dated[], otherwise?: number): number {
     return isTime(otherwise) ? otherwise : Date.now()
 }
 
+const hostOf = (url: string | undefined): string | undefined =>
+    url !== undefined && /^https?:/i.test(url) && URL.canParse(url)
+        ? new URL(url).hostname.replace(/^www\./, "")
+        : undefined
+
+const isUnder = (host: string, site: string): boolean => host.endsWith(`.${site}`)
+
+// The title keeps the id of the site it was added on, so a page there still finds it after Change source moved it.
+// Then the site it was moved to is the reader's choice: a visit to the old one counts as reading and nothing else. A
+// row that names another source but no other site (an older row named after its host, or a dismissed one) is not
+// moved. `domains` are all the addresses the visited source is on. A host under the other's ("read.<site>") is the
+// same site too, unless `isSource` says the extension reads both by themselves, or reads only the title's, which is
+// the one under the other.
+export function isOnAnotherSite(
+    manga: Pick<LibraryManga, "sourceId" | "mangaUrl" | "sourceUrl">,
+    visited: {
+        sourceId: string
+        url: string
+        domains?: readonly string[] | undefined
+        isSource?: ((sourceId: string) => boolean) | undefined
+    }
+): boolean {
+    if (manga.sourceId === visited.sourceId) return false
+    const own = hostOf(manga.mangaUrl) ?? hostOf(manga.sourceUrl)
+    const there = hostOf(visited.url)
+    if (own === undefined || there === undefined) return false
+    const readsOwn = visited.isSource?.(manga.sourceId) ?? false
+    const readsBoth = readsOwn && (visited.isSource?.(visited.sourceId) ?? false)
+    return ![there, ...(visited.domains ?? [])].some(
+        host => own === host || (!readsBoth && isUnder(host, own)) || (!readsOwn && isUnder(own, host))
+    )
+}
+
 export type CaptureInput = {
     manga: MangaRecord
     chapter: ChapterRecord
@@ -532,6 +565,20 @@ export async function setChapterNumbers(mangaId: string, typed: TypedNumbers): P
 // The series' cover address. The cached image is the covers repository's.
 export async function setCover(mangaId: string, coverUrl: string): Promise<void> {
     await writeTitle(mangaId, { coverUrl })
+}
+
+// A cover found for a title that has none. One that got a cover meanwhile (a sync pull, a visit) keeps it. The row
+// clock stays: a found cover is no edit of the reader's, so it never makes this row look newer than another
+// device's. Tells whether the cover was written.
+export async function fillCover(mangaId: string, coverUrl: string): Promise<boolean> {
+    return await trackTitles([mangaId], () =>
+        db.transaction("rw", db.manga, async () => {
+            const row = await db.manga.get(mangaId)
+            if (!row || row.coverUrl) return false
+            await db.manga.update(mangaId, { coverUrl })
+            return true
+        })
+    )
 }
 
 // A title added while its chapter list could not be read was saved through a placeholder chapter: the latest

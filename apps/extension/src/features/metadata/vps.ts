@@ -49,7 +49,7 @@ async function getJson(url: string): Promise<unknown | null> {
 export const vpsProvider: MetadataProvider = {
     name: "vps",
 
-    async resolve(q: MetadataQuery): Promise<MetadataResult | null> {
+    async resolve(q: MetadataQuery, onFailure?: () => void): Promise<MetadataResult | null> {
         const origin = metadataOrigin()
         if (!origin) return null
         const title = q.title.trim()
@@ -58,6 +58,7 @@ export const vpsProvider: MetadataProvider = {
         if (q.sourceId) params.set("sourceId", q.sourceId)
         if (q.sourceMangaId) params.set("sourceMangaId", q.sourceMangaId)
         const body = await getJson(`${origin}/metadata/resolve?${params.toString()}`)
+        if (body === null) onFailure?.()
         return isMetadataResult(body) ? body : null
     },
 

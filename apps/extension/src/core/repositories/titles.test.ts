@@ -872,6 +872,17 @@ describe("series fields the extension fills in", () => {
         expect(await row()).toEqual(title("t", { coverUrl: "https://covers.example.invalid/new.jpg" }))
     })
 
+    it("fillCover writes a cover only to a title without one, and leaves its clock", async () => {
+        const found = "https://covers.example.invalid/found.jpg"
+        await db.manga.put(title("t"))
+        expect(await intents.fillCover("t", found)).toBe(true)
+        expect(await row()).toEqual(title("t", { coverUrl: found }))
+        expect(await intents.fillCover("t", "https://covers.example.invalid/other.jpg")).toBe(false)
+        expect(await row()).toEqual(title("t", { coverUrl: found }))
+        expect(await intents.fillCover("gone", found)).toBe(false)
+        expect(await db.manga.get("gone")).toBeUndefined()
+    })
+
     it("setSeriesDetails writes the name with its match key, and the cover, only as given", async () => {
         await db.manga.put(title("t", { title: "night-walker", normalizedTitle: "night-walker" }))
         await intents.setSeriesDetails("t", { name: { title: "Night Walker", normalizedTitle: "night walker" } })
