@@ -3413,6 +3413,32 @@ describe("a restore or import over removals the account already took", () => {
         expect(everywhere(a, b)).toEqual(held("x", "y", "z"))
     })
 
+    it.each(["moved onto it", "added by hand, then merged into it"] as const)(
+        "a title %s after its removal still starts over when a file made after that is imported",
+        async how => {
+            const now = Date.now()
+            const old = { sourceId: "other", sourceMangaId: "n", notes: "old", lastReadChapterNumber: 50 }
+            const [a, b] = await startWith(
+                title(N, { ...old, lastReadAt: now - 1e6 }),
+                title("x", { notes: "x", lastReadChapterNumber: 9, lastReadAt: now - 1e9, addedAt: now - 1e9 })
+            )
+            await on(a, () => removeHere(N))
+            if (how === "moved onto it") await on(a, () => moveHere("x"))
+            else {
+                await on(a, () => addHere(N, { sourceId: "other", sourceMangaId: "n" }))
+                await on(a, () => mergeHere(N, "x"))
+            }
+            const file = await on(a, () => exportDatabase())
+            await on(a, () => importFile(file))
+            await converge(a, b)
+            expect(everywhere(a, b)).toEqual(held(N))
+            for (const device of [a, b]) {
+                const read = device.manga.find(m => m.id === N)
+                expect([read?.lastReadChapterNumber, read?.notes]).toEqual([9, "x"])
+            }
+        }
+    )
+
     it("does not bring back a title moved and then removed here when an unrelated file is imported", async () => {
         const [a, b] = await startWith(title("x"), title("y"))
         await on(a, () => moveHere("x"))
