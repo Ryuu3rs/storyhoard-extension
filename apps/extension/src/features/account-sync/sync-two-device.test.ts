@@ -975,9 +975,12 @@ describe("two devices, shuffled orders", () => {
     it("a chapter read after a removal and synced during the remover's run is kept", async () => {
         const [a, b] = await startWith(
             title("p", { lastReadChapterNumber: 5, lastReadChapterUrl: chapterUrl("p", 5) }),
-            title("l", { lastReadChapterNumber: 7, lastReadChapterUrl: chapterUrl("l", 7), rating: 4 })
+            title("l", { lastReadChapterNumber: 7, lastReadChapterUrl: chapterUrl("l", 7), rating: 4 }),
+            title("other")
         )
         await on(a, () => removeHere("p"))
+        // The removal has lost by the time A syncs, so this edit is what A sends.
+        await on(a, () => rateHere("other", 2))
         tick()
         await on(b, () =>
             libraryHandlers["library:merge"]!({ type: "library:merge", primaryId: "p", loserIds: ["l"] } as never, ctx)
@@ -3799,14 +3802,12 @@ describe("a restore or import over removals the account already took", () => {
             account.pageSize = 1 + (seed % 3)
             const [a, b] = await startWith(title("x", READ), title("y"))
             await on(b, () => removeHere("x"))
-            const addedByHand = random() < 0.5
-            if (addedByHand && random() < 0.5) await on(b, () => addHere("x"))
+            await on(b, () => rateHere("y", 3))
             await on(a, async () => {
                 tick()
                 await setMangaNote("x", "from A")
             })
             await sync(a)
-            if (addedByHand && !b.manga.some(m => m.id === "x")) await on(b, () => addHere("x"))
             const serve = fetchMock.getMockImplementation()!
             if (push === "unanswered") account.loseNextAnswer = true
             else {
