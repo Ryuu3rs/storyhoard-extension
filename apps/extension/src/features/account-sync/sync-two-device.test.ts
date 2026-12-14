@@ -970,7 +970,7 @@ describe("two devices, shuffled orders", () => {
         30_000
     )
 
-    // A device puts a removed title back (a merge) and syncs; the remover pulls it, and while the remover's removal
+    // A device puts a removed title back (a merge) and syncs; the remover pulls it, and while the remover's push
     // is on the network the other device reads chapter 70 and its patch reaches the account. That reading is kept.
     it("a chapter read after a removal and synced during the remover's run is kept", async () => {
         const [a, b] = await startWith(
