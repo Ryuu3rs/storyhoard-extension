@@ -37,7 +37,7 @@ const canAsk = (title: SiteTitle) => sourceRegistry.get(title.sourceId)?.resolve
 // "cooldown" follows every rule below, "refresh" skips the wait of a single title (the reader asked for covers), and
 // "insist" skips all of them (the reader is waiting on this one title).
 export type CoverAsk = "cooldown" | "refresh" | "insist"
-export type SiteCover = Pick<CoverAnswer, "url" | "refused" | "times" | "noPage">
+export type SiteCover = Pick<CoverAnswer, "url" | "refused" | "times" | "noPage" | "took">
 
 // The cover a title's series page names, or undefined when it gave no answer. The page is asked at most once a day
 // per title, and once an hour after a failure; in between, its last answer stands. A source that asks to slow down
@@ -69,7 +69,8 @@ export async function siteCoverOf(
         await updateCoverLookups(({ answers, sources }) => {
             const now = Date.now()
             const key = answerKey(title)
-            if (key !== undefined) answers[key] = { at: now, failed: true }
+            const took = key === undefined ? undefined : answers[key]?.took
+            if (key !== undefined) answers[key] = { at: now, failed: true, ...(took ? { took } : {}) }
             if (!(error instanceof SourceError && error.code === "request-failed")) return
             const failures = (sources[title.sourceId]?.failures ?? 0) + 1
             const slowDown = error instanceof SourceRequestError && error.status === 429
@@ -91,6 +92,7 @@ export async function noteSiteCover(
         const key = answerKey(title)
         const last = lastSiteCover(lookups, title)
         if (url !== undefined && last?.url === url) answer.times = (last.times ?? 1) + 1
+        if (last?.took !== undefined) answer.took = last.took
         if (key !== undefined) lookups.answers[key] = { at: Date.now(), ...answer, ...(gone ? { gone: true } : {}) }
         delete lookups.sources[title.sourceId]
     })
@@ -103,6 +105,13 @@ export async function refuseSiteCover(title: SiteTitle, url: string): Promise<vo
     await updateCoverLookups(lookups => {
         const answer = lastSiteCover(lookups, title)
         if (answer?.url === url) answer.refused = true
+    })
+}
+
+export async function tookSiteCover(title: SiteTitle, url: string): Promise<void> {
+    await updateCoverLookups(lookups => {
+        const answer = lastSiteCover(lookups, title)
+        if (answer?.url === url) answer.took = url
     })
 }
 

@@ -3473,6 +3473,38 @@ describe("covers found on two devices", () => {
         expect(account.rows.get("x")).toMatchObject({ displayCoverUrl: chosen })
         await staysSettled(a, b, rng(1))
     })
+
+    it.each([
+        ["another image host", "https://cdn1.demo.example/c/x.jpg", "https://cdn2.demo.example/c/x.jpg"],
+        ["another size", `${CDN}/c/x.jpg?w=300`, `${CDN}/c/x.jpg?w=600`],
+        ["another file", `${CDN}/c/x-small.jpg`, `${CDN}/c/x.jpg`]
+    ])("settle when the site names %s to each device", async (_name, forA, forB) => {
+        const contains = vi
+            .spyOn(fakeBrowser.permissions, "contains")
+            .mockImplementation((async ({ origins }: { origins: string[] }) => !origins[0]!.includes("//cdn")) as never)
+        vi.mocked(fetchCoverBlob).mockImplementation(async () => undefined)
+        vi.mocked(resolveCoverFor).mockImplementation(async () => (acted.name === "A" ? forA : forB))
+        const days = async (count: number) => {
+            for (let day = 0; day < count; day++) {
+                for (const device of [a, b]) {
+                    await act(device, backfill)
+                    await sync(device)
+                }
+                vi.setSystemTime(Date.now() + 86_400_000)
+            }
+        }
+        const [a, b] = await startWith(title("x"))
+        try {
+            await days(10)
+            const seq = account.seq
+            await days(20)
+            expect(account.seq, "rows the account took").toBe(seq)
+            expect(coversOf(a)).toEqual(coversOf(b))
+            expect([forA, forB]).toContain(coversOf(a)["x"])
+        } finally {
+            contains.mockRestore()
+        }
+    })
 })
 
 // WEEB-88. A restore or import puts titles back here after the account took their removal. They come back on the
