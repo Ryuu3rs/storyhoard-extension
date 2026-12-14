@@ -1,0 +1,44 @@
+import { isDetectedSourceId } from "./detected-site"
+import { errorDetail, relinkDetail, type UpdateStatusLike } from "./fix-it-groups"
+import { UPDATE_MODE_LABEL } from "./update-mode"
+
+export type TitleCheckStatus = UpdateStatusLike & {
+    failedTitleIds?: Record<string, string[]>
+    skippedSources?: Record<string, number>
+    listTitles?: Array<{ mangaId: string; sourceId: string; kind: "empty" | "short" }>
+}
+
+export type TitleCheckFacts = {
+    mangaId: string
+    sourceId: string
+    manual: boolean
+    onHold: boolean
+    // The site cannot be read in the background at all.
+    visitsOnly: boolean
+    // When the title was last checked: null for never, undefined while it is being asked.
+    lastCheckedAt: number | null | undefined
+}
+
+// Why the app cannot say a title is up to date, in words for its own page. Undefined when its last check worked.
+export function titleCheckLine(
+    status: TitleCheckStatus | null | undefined,
+    title: TitleCheckFacts
+): string | undefined {
+    const { mangaId, sourceId } = title
+    const relink = status?.relinkTitles?.find(row => row.mangaId === mangaId)
+    if (relink) return `${relinkDetail(relink)}. Your progress is kept.`
+    if (title.manual) return "Manual tracking"
+    if (title.onHold) return "On hold, not checked for new chapters"
+    if (title.visitsOnly || isDetectedSourceId(sourceId)) return UPDATE_MODE_LABEL["on-visit"]
+    const error = status?.errors?.find(row => row.mangaId === mangaId)
+    if (error) return `Last check failed: ${errorDetail(error)}`
+    if (Object.values(status?.failedTitleIds ?? {}).some(ids => ids.includes(mangaId))) return "Last check failed"
+    if (status?.needsVerify?.some(row => row.sourceId === sourceId)) {
+        return "Not checked: the site wants a quick browser check"
+    }
+    if ((status?.skippedSources?.[sourceId] ?? 0) > 0) return "Not checked: the site blocks automated checks"
+    const list = status?.listTitles?.find(row => row.mangaId === mangaId)
+    if (list) return list.kind === "empty" ? "Last check found no chapter list" : "Chapter list stops short"
+    if (title.lastCheckedAt === null) return "Not checked for new chapters yet"
+    return undefined
+}

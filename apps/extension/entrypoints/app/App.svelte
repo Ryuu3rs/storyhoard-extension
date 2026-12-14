@@ -32,6 +32,8 @@
     } from "../../src/features/sources/profile-health"
     import type { Suggestion } from "../../src/features/discover/suggestions"
     import { coverCrossOrigin, proxiedCoverUrl } from "../../src/features/library/cover-crossorigin"
+    import { coverAddress, savedCoverQuery } from "../../src/ui/cover-view"
+    import { hasNoSite } from "../../src/features/titles/find-source"
     import { formatUpdateFailureLog } from "../../src/features/updates/updates-failure-log"
     import {
         COMMUNITY_DATA_PERMISSION,
@@ -156,6 +158,7 @@
         return h % 360
     }
 
+    // Cover addresses that did not load.
     let failedCovers = $state<Set<string>>(new Set())
     let coverSrcs = $state.raw<Record<string, string>>({})
     // cachedAt of the covers-table row each entry in coverSrcs was created from -
@@ -172,10 +175,16 @@
 
     let restoreBannerDismissed = $state(false)
 
-    function coverFailed(id: string) {
-        const next = new Set(failedCovers)
-        next.add(id)
-        failedCovers = next
+    const coverSrc = (manga: LibraryManga) => coverAddress(manga, coverSrcs, failedCovers)
+    let savedCoversTimer: ReturnType<typeof setTimeout> | undefined
+    function coverFailed(src: string) {
+        if (failedCovers.has(src)) return
+        failedCovers = new Set(failedCovers).add(src)
+        if (libraryStore.rows.some(row => row.displayCoverUrl && proxiedCoverUrl(row.displayCoverUrl) === src)) {
+            // Covers fail in bursts (a host down, no connection), and one read covers them all.
+            clearTimeout(savedCoversTimer)
+            savedCoversTimer = setTimeout(() => void loadCachedCovers(), 200)
+        }
     }
     // The Stats section loads when first opened. A load or refresh bumps statsVersion, which tells it its numbers
     // are stale; it fetches them again only while it shows.
@@ -378,6 +387,8 @@
         trackingOnly?: Record<string, number>
         emptyLists?: Record<string, number>
         shortLists?: Record<string, number>
+        failedTitleIds?: Record<string, string[]>
+        listTitles?: Array<{ mangaId: string; sourceId: string; kind: "empty" | "short" }>
     } | null>(null)
     // Added sites that keep a title tracked but cannot list chapters. Their titles are flagged
     // "tracking only" in the title detail, because new chapters are never auto-detected for them.
@@ -765,7 +776,7 @@
     // existing object URL is revoked and recreated from the fresh blob; ids whose
     // cachedAt is unchanged keep their existing URL untouched, same as before.
     async function loadCachedCovers() {
-        const records = await savedCoversFor(libraryStore.rows)
+        const records = await savedCoversFor(savedCoverQuery(libraryStore.rows, failedCovers))
         const next: Record<string, string> = {}
         const nextCachedAt: Record<string, number> = {}
         // Revoke only after coverSrcs points at the replacement URLs, so no
@@ -787,18 +798,6 @@
         coverSrcs = next
         coverCachedAt = nextCachedAt
         for (const url of toRevoke) URL.revokeObjectURL(url)
-        // A cached blob now exists for these ids - clear any stale "failed to load"
-        // flag so a previously-broken remote cover doesn't stay permanently blanked
-        // once a cached blob has been backfilled (or, now, re-cached with a working
-        // image after previously failing).
-        if (failedCovers.size > 0) {
-            const cleared = new Set(failedCovers)
-            let changed = false
-            for (const mangaId of Object.keys(next)) {
-                if (cleared.delete(mangaId)) changed = true
-            }
-            if (changed) failedCovers = cleared
-        }
     }
 
     // The wallet chip re-fetches whenever the link state flips (link/unlink/sync).
@@ -995,20 +994,27 @@
         return isValidUrl(homepage) ? homepage : undefined
     }
 
+    // Shown on the page of the title that could not be opened, and gone once another title shows.
     let openSourceError = $state("")
+    let openSourceErrorFor = ""
+    $effect(() => {
+        if (detailManga?.id !== openSourceErrorFor) openSourceError = ""
+    })
+    // Nothing to open: the title's own page says so, and a title with no site finds its "Find a site" there.
+    function couldNotOpen(manga: LibraryManga) {
+        openSourceErrorFor = manga.id
+        if (detailManga?.id !== manga.id) detailManga = manga
+        openSourceError = hasNoSite(manga) ? "" : "Couldn't open - no working link found for this source."
+    }
 
     function openInBrowser(manga: LibraryManga, active = true, opts: { fallback?: boolean } = {}) {
         openSourceError = ""
         if (!opts.fallback) {
-            if (!openExternal(manga.sourceUrl, active)) {
-                openSourceError = "Couldn't open - no working link found for this source."
-            }
+            if (!openExternal(manga.sourceUrl, active)) couldNotOpen(manga)
             return
         }
         const url = resolveSourceLink(manga)
-        if (!openExternal(url, active)) {
-            openSourceError = "Couldn't open - no working link found for this source."
-        }
+        if (!openExternal(url, active)) couldNotOpen(manga)
     }
 
     function openSeriesPage(manga: LibraryManga, e?: MouseEvent) {
@@ -1018,7 +1024,7 @@
             libraryPage.toggleSelect(manga.id)
             return
         }
-        openExternal(manga.mangaUrl ?? manga.sourceUrl, e?.button !== 1)
+        if (!openExternal(manga.mangaUrl ?? manga.sourceUrl, e?.button !== 1)) couldNotOpen(manga)
     }
 
     async function openInReader(manga: LibraryManga) {
@@ -1039,9 +1045,7 @@
         // Imported rows can carry a non-web sourceUrl (amr:import placeholder or worse), so this goes
         // through the http(s) gate and falls back to the series link.
         openSourceError = ""
-        if (!openExternal(target) && !openExternal(resolveSourceLink(manga))) {
-            openSourceError = "Couldn't open - no working link found for this source."
-        }
+        if (!openExternal(target) && !openExternal(resolveSourceLink(manga))) couldNotOpen(manga)
     }
 
     // Primary click honors the openChapterIn setting. Ctrl/middle-click always
@@ -1379,7 +1383,7 @@
     }
 
     function filterByTag(tag: string) {
-        libraryPage.categoryFilter = tag
+        libraryPage.showOnly({ tag })
         nav.section = "Library"
     }
 
@@ -2064,8 +2068,7 @@
                     {windowWidth}
                     {unresolvedIds}
                     {librarySources}
-                    {coverSrcs}
-                    {failedCovers}
+                    {coverSrc}
                     {refreshingCovers}
                     {coverProgress}
                     {libraryAccessShown}
@@ -2096,7 +2099,8 @@
             {#if ActivitySection}
                 <ActivitySection
                     library={libraryStore.rows}
-                    {coverSrcs}
+                    {coverSrc}
+                    {coverFailed}
                     {autoPauseDays}
                     {checkingUpdates}
                     {updateProgress}
@@ -2140,7 +2144,7 @@
                     findOn={sourcesFindOn}
                     onfindstarted={() => (sourcesFindOn = null)}
                     showLibraryFor={id => {
-                        libraryPage.sourceFilter = id
+                        libraryPage.showOnly({ source: id })
                         nav.section = "Library"
                     }} />
             {/if}
@@ -2208,8 +2212,7 @@
             {updateStatus}
             {hasPermission}
             {autoPauseDays}
-            {coverSrcs}
-            {failedCovers}
+            {coverSrc}
             {refreshingCovers}
             {sourcesRefresh}
             {trackingOnlySourceIds}

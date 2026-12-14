@@ -1607,7 +1607,7 @@ export const libraryHandlers: HandlerMap = {
         const events = await db.historyEvents.orderBy("occurredAt").reverse().limit(60).toArray()
         const ids = [...new Set(events.map(e => e.mangaId))]
         const mangas = await db.manga.bulkGet(ids)
-        const titleById = new Map(ids.map((id, i) => [id, mangas[i]?.title ?? id]))
+        const titleById = new Map(ids.map((id, i) => [id, mangas[i]?.displayTitle ?? mangas[i]?.title ?? id]))
         const mangaById = new Map(ids.map((id, i) => [id, mangas[i]]))
         const chapterIds = [...new Set(events.map(e => e.chapterId).filter((c): c is string => Boolean(c)))]
         const chapters = await db.chapters.bulkGet(chapterIds)

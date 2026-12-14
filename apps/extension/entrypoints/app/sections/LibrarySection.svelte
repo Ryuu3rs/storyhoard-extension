@@ -11,7 +11,7 @@
     } from "../../../src/features/library/reading-status"
     import { onDestroy, onMount, tick, type Snippet } from "svelte"
     import type { Suggestion } from "../../../src/features/discover/suggestions"
-    import { proxiedCoverUrl } from "../../../src/features/library/cover-crossorigin"
+    import { blursCover } from "../../../src/ui/cover-view"
     import { hasNoSite } from "../../../src/features/titles/find-source"
     import { sendRuntimeMessage } from "../../../src/runtime"
     import { runSettled } from "../../../src/features/library/bulk"
@@ -159,8 +159,7 @@
         windowWidth,
         unresolvedIds,
         librarySources,
-        coverSrcs,
-        failedCovers,
+        coverSrc,
         refreshingCovers,
         coverProgress,
         libraryAccessShown,
@@ -195,8 +194,7 @@
         windowWidth: number
         unresolvedIds: Set<string>
         librarySources: string[]
-        coverSrcs: Record<string, string>
-        failedCovers: Set<string>
+        coverSrc: (manga: LibraryManga) => string | undefined
         refreshingCovers: boolean
         coverProgress: { done: number; total: number } | undefined
         libraryAccessShown: boolean
@@ -209,7 +207,7 @@
         refreshAllSites: () => Promise<void>
         allowLibraryAccess: () => Promise<void>
         backfillCovers: () => Promise<void>
-        coverFailed: (id: string) => void
+        coverFailed: (src: string) => void
         coverHue: (title: string) => number
         read: (manga: LibraryManga, event?: MouseEvent) => void
         rate: (manga: LibraryManga, value: number) => Promise<void>
@@ -430,7 +428,10 @@
     // Bulk-set a reading status (or On Hold, or clear both) across the selection - the multi-
     // select equivalent of the detail modal's status buttons.
     async function bulkStatus(kind: "on-hold" | "planning" | "dropped" | "clear") {
-        const ids = selectedVisibleIds()
+        const selected = selectedVisibleIds()
+        const started = new Set(kind === "planning" ? libraryStore.rows.filter(m => !neverRead(m)).map(m => m.id) : [])
+        const ids = selected.filter(id => !started.has(id))
+        const skipped = selected.length - ids.length
         libraryPage.bulkMessage = ""
         bulkWorking = true
         let succeeded: string[] = []
@@ -443,6 +444,7 @@
                     await sendRuntimeMessage({ type: "library:status", mangaId: id, status: null })
                     await sendRuntimeMessage({ type: "library:hold", mangaId: id, onHold: false })
                 } else {
+                    await sendRuntimeMessage({ type: "library:hold", mangaId: id, onHold: false })
                     await sendRuntimeMessage({ type: "library:status", mangaId: id, status: kind })
                 }
             }))
@@ -457,11 +459,14 @@
                 const { readingStatus: _drop, ...rest } = m
                 return { ...rest, onHold: false }
             }
-            return { ...m, readingStatus: kind }
+            return { ...m, readingStatus: kind, onHold: false }
         })
         if (failed.length > 0) {
             libraryPage.selectedIds = new Set([...libraryPage.selectedIds].filter(id => !done.has(id)))
             libraryPage.bulkMessage = `Updated ${done.size}. ${failed.length} failed - still selected, try again.`
+        } else if (skipped > 0) {
+            libraryPage.selectedIds = new Set(selected.filter(id => started.has(id)))
+            libraryPage.bulkMessage = `Updated ${done.size}. ${skipped} already started, left unchanged.`
         } else {
             libraryPage.clearSelection()
         }
@@ -795,10 +800,7 @@
             : visibleLibrary.filter(m => !m.manualTracking).map(m => m.id)
     )
 
-    const missingCoverCount = $derived(
-        libraryStore.rows.filter(m => !isSeedData(m) && ((!coverSrcs[m.id] && !m.coverUrl) || failedCovers.has(m.id)))
-            .length
-    )
+    const missingCoverCount = $derived(libraryStore.rows.filter(m => !isSeedData(m) && !coverSrc(m)).length)
 
     // Per-chip counts shown next to each status. Counted over the library narrowed by the
     // search + tag/genre + advanced filters (but NOT the active status chip), so each number is
@@ -1044,6 +1046,16 @@
         if (libraryPage.selectMode) libraryPage.clearSelection()
         if (pick) read(pick)
     }
+
+    $effect(() => {
+        if (!libraryPage.takeLanding()) return
+        libraryFilterSettled = true
+        libraryFilter = "all"
+        query = ""
+        genreFilter = ""
+        ratingFilter = 0
+        updatedSinceFilter = 0
+    })
 
     $effect(() => {
         if (libraryFilterSettled || libraryStore.rows.length === 0) return
@@ -1842,7 +1854,7 @@
 {/if}
 {#if visibleLibrary.length === 0}
     <p class="muted" style="margin-top:16px">
-        {query || libraryFilter !== "all" ? "No titles match." : "Your library is empty."}
+        {libraryStore.rows.length === 0 ? "Your library is empty." : "No titles match."}
     </p>
     {#if query.trim()}
         <button type="button" class="btn-sm" style="margin-top:8px" onclick={() => searchSourcesFor(query)}>
@@ -1852,6 +1864,7 @@
 {:else if libraryView === "grid"}
     <div class="poster-grid">
         {#each pagedLibrary as manga (manga.id)}
+            {@const cover = coverSrc(manga)}
             <article class:selected={libraryPage.selectMode && libraryPage.selectedIds.has(manga.id)}>
                 <div class="poster-wrap">
                     <button
@@ -1860,14 +1873,14 @@
                         class:sample={isSeedData(manga)}
                         onclick={e => read(manga, e)}
                         onauxclick={e => read(manga, e)}>
-                        {#if (coverSrcs[manga.id] ?? manga.coverUrl) && !failedCovers.has(manga.id)}<img
-                                src={proxiedCoverUrl(coverSrcs[manga.id] ?? manga.coverUrl)}
+                        {#if cover}<img
+                                src={cover}
                                 alt={manga.title}
                                 loading="lazy"
                                 decoding="async"
                                 data-source={manga.sourceId}
-                                class:nsfw-blur={manga.nsfw && (settings?.blurNsfw ?? true)}
-                                onerror={() => coverFailed(manga.id)} />{:else}<span
+                                class:nsfw-blur={blursCover(manga, settings)}
+                                onerror={() => coverFailed(cover)} />{:else}<span
                                 class="cover-initial"
                                 class:loading={refreshingCovers}
                                 style="--ph-hue:{coverHue(manga.title)}"
@@ -1935,6 +1948,7 @@
     <div class="list-view">
         {#each pagedLibrary as manga (manga.id)}
             {@const status = effectiveReadingStatus(manga, { autoPauseDays, now: Date.now() })}
+            {@const cover = coverSrc(manga)}
             <div class="list-row" class:selected={libraryPage.selectMode && libraryPage.selectedIds.has(manga.id)}>
                 {#if libraryPage.selectMode}
                     <span
@@ -1949,14 +1963,14 @@
                     onclick={e => openSeriesPage(manga, e)}
                     onauxclick={e => openSeriesPage(manga, e)}
                     aria-label={`Open ${manga.title}`}>
-                    {#if (coverSrcs[manga.id] ?? manga.coverUrl) && !failedCovers.has(manga.id)}<img
-                            src={proxiedCoverUrl(coverSrcs[manga.id] ?? manga.coverUrl)}
+                    {#if cover}<img
+                            src={cover}
                             alt=""
                             loading="lazy"
                             decoding="async"
                             data-source={manga.sourceId}
-                            class:nsfw-blur={manga.nsfw && (settings?.blurNsfw ?? true)}
-                            onerror={() => coverFailed(manga.id)} />{:else}<span
+                            class:nsfw-blur={blursCover(manga, settings)}
+                            onerror={() => coverFailed(cover)} />{:else}<span
                             class="cover-initial"
                             class:loading={refreshingCovers}
                             style="--ph-hue:{coverHue(manga.title)}"

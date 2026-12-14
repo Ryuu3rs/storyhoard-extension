@@ -64,7 +64,8 @@ import {
     abortLongRunningTasks,
     markUpdatePending,
     clearUpdatePending,
-    siteAccessChanged
+    siteAccessChanged,
+    watchSettledTitles
 } from "../src/features/updates/handlers"
 import { runCommunitySync } from "../src/features/community/handlers"
 import { runAccountSync } from "../src/features/account-sync/account-handlers"
@@ -82,6 +83,7 @@ import { installWorkerPerf, markGateOpen, perfMark, recordHandler } from "../src
 export default defineBackground(() => {
     if (import.meta.env.PERF_HARNESS) installWorkerPerf(db, browser)
     forwardChangesToPages(changeBus)
+    watchSettledTitles()
     void lockStorageToExtension()
     void protectedStoreReady().catch(error => console.error("[AMR] Could not open the protected store", error))
     // The in-memory registry is rebuilt on every worker start (including an idle wake), so profile

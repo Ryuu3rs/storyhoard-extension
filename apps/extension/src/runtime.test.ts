@@ -267,7 +267,7 @@ describe("library:quick-add schema", () => {
 
 describe("per-type request schemas", () => {
     it("lists every request type once", () => {
-        expect(RUNTIME_REQUEST_TYPES.length).toBe(152)
+        expect(RUNTIME_REQUEST_TYPES.length).toBe(153)
         expect(new Set(RUNTIME_REQUEST_TYPES).size).toBe(RUNTIME_REQUEST_TYPES.length)
     })
 

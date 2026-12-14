@@ -52,13 +52,13 @@ const mainNav = page => page.getByRole("navigation", { name: "Main navigation" }
 const sourcesPages = page => page.getByRole("navigation", { name: "Sources pages" })
 const badge = page => mainNav(page).locator("[data-sources-badge]")
 
-// Titles the update check skips keep the seeded status as it is; a checked title on a site the app does not
-// know would be rewritten as a site to turn back on.
-const notChecked = { manualTracking: true }
+// Titles on a site the app always has: problems of titles that are no longer checked are cleared, and a title on
+// a site the app does not know would be rewritten as a site to turn back on.
+const onKnownSite = { sourceId: "webtoons" }
 const manga = [
-    row("retry-1", "Busy Site Title", notChecked),
-    row("retry-2", "Slow Site Title", notChecked),
-    row("lost", "Lost Link Title", notChecked)
+    row("retry-1", "Busy Site Title", onKnownSite),
+    row("retry-2", "Slow Site Title", onKnownSite),
+    row("lost", "Lost Link Title", onKnownSite)
 ]
 const problemStatus = () => ({
     checkedAt: Date.now(),
@@ -66,11 +66,11 @@ const problemStatus = () => ({
     updated: 0,
     failed: 2,
     errors: [
-        { mangaId: "retry-1", title: "Busy Site Title", message: "Request failed", sourceId: "demo", cause: "network" },
-        { mangaId: "retry-2", title: "Slow Site Title", message: "Timed out", sourceId: "demo", cause: "timeout" }
+        { mangaId: "retry-1", title: "Busy Site Title", message: "Request failed", ...onKnownSite, cause: "network" },
+        { mangaId: "retry-2", title: "Slow Site Title", message: "Timed out", ...onKnownSite, cause: "timeout" }
     ],
-    needsRelink: { demo: 1 },
-    relinkTitles: [{ mangaId: "lost", title: "Lost Link Title", sourceId: "demo", reason: "no-link" }]
+    needsRelink: { webtoons: 1 },
+    relinkTitles: [{ mangaId: "lost", title: "Lost Link Title", ...onKnownSite, reason: "no-link" }]
 })
 
 test("Sources counts the titles that need a fix and opens Fix updates and Relink from its rail", async () => {

@@ -43,6 +43,23 @@ export function changedRows(batch: ChangeBatch | undefined): "none" | "all" | re
     return titles.ids
 }
 
+// Which of the titles open on a page a batch touched, through these stores. A change that names no titles may
+// touch any of them.
+export function touchedTitles(
+    batch: ChangeBatch,
+    tables: readonly ChangeTable[],
+    open: ReadonlySet<string>
+): readonly string[] {
+    const named = new Set<string>()
+    for (const event of batch) {
+        if (!tables.includes(event.table)) continue
+        const ids = event.table === "manga" ? event.ids : event.titleIds
+        if (!ids) return [...open]
+        for (const id of ids) named.add(id)
+    }
+    return [...open].filter(id => named.has(id))
+}
+
 // Whether a batch changed the chapter list of the reader's title. A change that names no titles may touch any.
 export function wakesReaderChapters(batch: ChangeBatch, mangaId: string): boolean {
     return batch.some(event => event.table === "chapters" && (!event.titleIds || event.titleIds.includes(mangaId)))

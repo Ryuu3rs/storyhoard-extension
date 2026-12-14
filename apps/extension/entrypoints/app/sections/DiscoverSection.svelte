@@ -176,7 +176,8 @@
             selectedTitleOffer = null
             titleNameQueue = []
             const query = browseQuery.trim()
-            if (query && siteResultsFor !== query) siteSearch(query)
+            if (query.length >= SEARCH_MIN_LENGTH && catalogFor !== query) doSearch()
+            else if (query && siteResultsFor !== query) siteSearch(query)
             else tryNextOtherName()
         }
         restoreFocus(opener)
@@ -197,6 +198,8 @@
     }
 
     function openTitle(title: CatalogTitle, opener: string | null = null) {
+        // A search still waiting on the last keystroke would close this title when it starts.
+        cancelPendingSearch()
         selectedTitle = title
         titleOpener = opener
         void tick().then(() => titleBack?.focus())
@@ -323,13 +326,15 @@
         doSearch()
     }
 
+    function cancelPendingSearch() {
+        if (searchDebounceHandle) clearTimeout(searchDebounceHandle)
+        searchDebounceHandle = null
+    }
+
     function doSearch() {
         const query = browseQuery.trim()
         if (!query) return
-        if (searchDebounceHandle) {
-            clearTimeout(searchDebounceHandle)
-            searchDebounceHandle = null
-        }
+        cancelPendingSearch()
         if (otherNamesFor !== query) {
             otherNames = []
             otherNamesFor = ""
@@ -408,10 +413,7 @@
     // Close the search popover and return to the normal Discover page: stop any in-flight
     // search, drop the query and every result, so nothing lingers underneath the suggestions.
     function clearSearch() {
-        if (searchDebounceHandle) {
-            clearTimeout(searchDebounceHandle)
-            searchDebounceHandle = null
-        }
+        cancelPendingSearch()
         if (searchPort) {
             searchPort.disconnect()
             searchPort = null
@@ -459,7 +461,7 @@
     // fires immediately regardless of this timer or the minimum length. Emptying the
     // field closes the popover straight away rather than leaving stale results behind.
     function scheduleAutoSearch() {
-        if (searchDebounceHandle) clearTimeout(searchDebounceHandle)
+        cancelPendingSearch()
         if (browseQuery.trim().length === 0) {
             clearSearch()
             return
