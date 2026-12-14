@@ -21,6 +21,7 @@ import { normalizeTitle } from "@amr/normalize"
 import { sanitizeMangaRow } from "./backups"
 import { libraryMangaSchema } from "../validate"
 import { isDistinctiveName } from "../name-key"
+import { isDifferentWork } from "../work-identity"
 import { matchReadChapterId } from "../chapter-number"
 
 // Merges two optional numbers, keeping the larger; returns undefined only when
@@ -779,14 +780,6 @@ function importPatch(
     return { patch }
 }
 
-// Both rows carry an AniList id or a Work id and they differ: two works that share a name.
-function differentWork(a: LibraryManga, b: LibraryManga): boolean {
-    return (
-        (a.anilistId !== undefined && b.anilistId !== undefined && a.anilistId !== b.anilistId) ||
-        (a.workId !== undefined && b.workId !== undefined && a.workId !== b.workId)
-    )
-}
-
 // Merge a later copy of a title from the same file into the row about to be written.
 function foldIntoPending(pending: LibraryManga, copy: LibraryManga): void {
     const read = copy.lastReadChapterNumber
@@ -881,7 +874,7 @@ export async function mergeImportedManga(
             if (titleMatch) {
                 // A short shared name, or the same name on two different AniList works / Works, is not
                 // enough to call it the same title.
-                if (!isDistinctiveName(candidate.title) || differentWork(titleMatch, candidate)) {
+                if (!isDistinctiveName(candidate.title) || isDifferentWork(titleMatch, candidate)) {
                     rows.push({ title: candidate.title, group: "possible" })
                     continue
                 }
@@ -899,7 +892,7 @@ export async function mergeImportedManga(
             // title: fold the later copy into the pending row instead of writing two.
             const pending = batchByTitle.get(titleKey)
             // Two different works that share a name in one file (a manga and its novel) both import.
-            if (pending && isDistinctiveName(candidate.title) && !differentWork(pending, candidate)) {
+            if (pending && isDistinctiveName(candidate.title) && !isDifferentWork(pending, candidate)) {
                 foldIntoPending(pending, candidate)
                 if (pending.anilistId !== undefined) batchAnilistIds.add(pending.anilistId)
                 rows.push({ title: candidate.title, group: "unchanged", mangaId: pending.id })

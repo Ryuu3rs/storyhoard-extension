@@ -16,6 +16,16 @@ export function titleKey(title: string | undefined): string {
     return normalizeTitle((title ?? "").normalize("NFC").replace(/[^\p{L}\p{N}]+/gu, " "))
 }
 
+type WorkIds = { anilistId?: number | undefined; workId?: string | undefined }
+
+// Both rows carry an AniList id or a Work id and they differ: two works that share a name.
+export function isDifferentWork(a: WorkIds, b: WorkIds): boolean {
+    return (
+        (a.anilistId !== undefined && b.anilistId !== undefined && a.anilistId !== b.anilistId) ||
+        (a.workId !== undefined && b.workId !== undefined && a.workId !== b.workId)
+    )
+}
+
 // The grouping key for a library/search row. workId > anilistId > titleKey. When the row has no
 // anchor and no usable title, falls back to a per-row key built from fallbackId so unrelated
 // title-less rows never collapse into one work.

@@ -491,8 +491,7 @@ describe("removals the account and the library agree on", () => {
         await libraryHandlers["library:clear"]!({ type: "library:clear" } as never, ctx)
         tick()
         const backup = (await db.backups.toArray()).find(row => row.reason === "pre-clear")!
-        await restoreBackup(backup.id!)
-        await resetSyncBaseline()
+        await resetSyncBaseline(side => restoreBackup(backup.id!, side))
         await sync()
         expect((await db.manga.toArray()).map(m => m.id).sort()).toEqual(["demo:manga:p", "demo:manga:q"])
         expect(account.live("demo:manga:p") && account.live("demo:manga:q")).toBe(true)
