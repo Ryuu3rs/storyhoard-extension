@@ -477,7 +477,7 @@
         // One untargeted, fire-and-forget backfill at the end of the sweep -
         // preserves the incidental full-batch dead-cover drain that used to happen
         // on every single per-link backfill, without paying for it per-link.
-        void sendRuntimeMessage({ type: "library:covers:backfill" }).catch(() => {})
+        void sendRuntimeMessage({ type: "library:covers:backfill", automatic: true }).catch(() => {})
         // Read stopRequested (the stop flag) BEFORE resetting it below, so a
         // user-stopped sweep is recorded as such rather than always reading false.
         if (sweepMeta) sweepMeta = { ...sweepMeta, finishedAt: Date.now(), stopped: stopRequested }

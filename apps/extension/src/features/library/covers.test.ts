@@ -91,6 +91,14 @@ describe("fetchCoverBlob", () => {
         expect(await fetchCoverBlob("https://cdn.reader.example/c.jpg")).toBeUndefined()
     })
 
+    it.each([404, 410])("tells a cover that is gone (%i) from one that could not be read", async status => {
+        vi.stubGlobal(
+            "fetch",
+            vi.fn(async () => new Response("", { status }))
+        )
+        expect(await fetchCoverBlob("https://cdn.reader.example/c.jpg")).toBeNull()
+    })
+
     it("refuses an over-cap declared Content-Length without reading the body", async () => {
         const blobSpy = vi.fn(async () => new Blob(["x"], { type: "image/png" }))
         const cancel = vi.fn(async () => undefined)

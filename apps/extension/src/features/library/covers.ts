@@ -40,7 +40,8 @@ async function readBoundedBlob(res: Response): Promise<Blob | undefined> {
 // are cached as Blobs now, never inlined as data: URIs into coverUrl.
 // Returns undefined on any failure so callers can treat this as best-effort.
 // The body is read under a size cap and a timeout, never as one unbounded blob().
-export async function fetchCoverBlob(url: string): Promise<Blob | undefined> {
+// null when the host says the address is gone for good, which no other failure tells.
+export async function fetchCoverBlob(url: string): Promise<Blob | null | undefined> {
     // A cover URL can come out of a regex over untrusted page HTML. Only a public https URL is ever
     // fetched (never http, loopback, a private-network address or an IP literal), and the host it
     // finally lands on after redirects must pass the same test. The browser fetch API hides the
@@ -54,6 +55,7 @@ export async function fetchCoverBlob(url: string): Promise<Blob | undefined> {
         // serves Webtoons covers) has been verified to serve images fine without
         // one, so no header is needed here.
         const res = await fetch(url, { credentials: "omit", signal: controller.signal })
+        if (res.status === 404 || res.status === 410) return null
         if (!res.ok) return undefined
         if (res.url && !isPublicImageUrl(res.url)) return undefined
         const blob = await readBoundedBlob(res)

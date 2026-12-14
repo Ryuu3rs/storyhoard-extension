@@ -25,6 +25,7 @@ const net = {
     aniList: [] as unknown[],
     aniListStatus: 200,
     page: undefined as undefined | ((url: string) => Response),
+    images: { answer: (_url: string): Response | undefined => undefined },
     calls: [] as string[]
 }
 const image = (text: string) =>
@@ -37,6 +38,8 @@ const answer = (url: string): Response => {
     if (url.startsWith("https://graphql.anilist.co")) return Response.json({ data: { Page: { media: net.aniList } } })
     if (url.includes("/api/cover/find")) return Response.json({ coverUrl: null })
     if (net.blockedHost && url.includes(net.blockedHost)) throw new TypeError("Failed to fetch")
+    const special = net.images.answer(url)
+    if (special) return special
     if (/\.(jpg|png)|_next\/image/.test(url))
         return net.coverUp ? image(`img:${url}`) : new Response("no", { status: 403 })
     if (url.startsWith("https://reader.example/comics/")) {
@@ -98,9 +101,11 @@ const title = (slug: string, name: string, extra: Partial<LibraryManga> = {}): L
 })
 const backfill = (mangaId?: string) =>
     libraryHandlers["library:covers:backfill"]!(
-        { type: "library:covers:backfill", ...(mangaId ? { mangaId } : {}) } as never,
+        { type: "library:covers:backfill", ...(mangaId ? { mangaId } : { automatic: true }) } as never,
         { sender: {} } as never
     )
+const refreshCovers = () =>
+    libraryHandlers["library:covers:backfill"]!({ type: "library:covers:backfill" } as never, { sender: {} } as never)
 // Ages what the site last answered, as if that much time had passed.
 const later = (ms: number) =>
     updateCoverLookups(({ answers, sources }) => {
@@ -138,6 +143,7 @@ beforeEach(async () => {
         aniList: [],
         aniListStatus: 200,
         page: undefined,
+        images: { answer: () => undefined },
         calls: []
     })
     registerProfile(parsed.profile)
@@ -616,7 +622,7 @@ describe("how often a site is asked for covers", () => {
         expect(new Set(net.calls.filter(u => u.startsWith(`${ORIGIN}/comics/`))).size).toBeLessThanOrEqual(3)
     }, 60_000)
 
-    it("not at all for covers on an image host without access", async () => {
+    it("once a day for covers on an image host without access, and never the host itself", async () => {
         net.blockedHost = "cdn.reader.example"
         holdsAccess.mockImplementation(async ({ origins }) => !origins.some(o => o.includes("cdn.")))
         net.page = url =>
@@ -631,7 +637,7 @@ describe("how often a site is asked for covers", () => {
             await backfill()
         }
         expect({ series: seriesAsks(), cdn: net.calls.filter(u => u.includes("cdn.reader")).length }).toEqual({
-            series: 0,
+            series: 10,
             cdn: 0
         })
     }, 60_000)
@@ -786,4 +792,195 @@ describe("storage failures and races", () => {
         },
         20_000
     )
+})
+
+const byPage = (f: (slug: string) => string, names: Record<string, string> = {}) => {
+    net.page = url => {
+        const slug = url.split("/").pop()!
+        return page(`<meta property="og:image" content="${f(slug)}"/>`, names[slug] ?? slug)
+    }
+}
+
+describe("a cover the site is asked about", () => {
+    const cover = `${ORIGIN}/covers/old.jpg`
+    const catalog = "https://s4.anilist.co/cover/bx1.jpg"
+    const goneImage = (status: number) => {
+        net.aniList = [media(1, "The Lantern Keeper's Oath")]
+        vi.spyOn(net.images, "answer").mockImplementation(url =>
+            url === cover ? new Response("gone", { status }) : undefined
+        )
+    }
+
+    it.each([404, 410])(
+        "gives way to the catalog's when its address is gone (%i) and the site has none",
+        async status => {
+            goneImage(status)
+            net.page = () => page("")
+            await db.manga.put(title("lantern-keeper", "The Lantern Keeper's Oath", { coverUrl: cover }))
+            await backfill()
+            expect(await coverOf("lantern-keeper")).toBe(catalog)
+        }
+    )
+
+    it.each([403, 429, 500])("is kept when its host answers %i and the site has none", async status => {
+        goneImage(status)
+        net.page = () => page("")
+        await db.manga.put(title("lantern-keeper", "The Lantern Keeper's Oath", { coverUrl: cover }))
+        await backfill()
+        expect(await coverOf("lantern-keeper")).toBe(cover)
+    })
+
+    it("is kept when its address is gone but the site gives no answer", async () => {
+        goneImage(404)
+        net.seriesUp = false
+        await db.manga.put(title("lantern-keeper", "The Lantern Keeper's Oath", { coverUrl: cover }))
+        await backfill()
+        expect(await coverOf("lantern-keeper")).toBe(cover)
+    })
+
+    it("gives way to another one the site names when its address is gone", async () => {
+        goneImage(404)
+        await db.manga.put(title("lantern-keeper", "The Lantern Keeper's Oath", { coverUrl: cover }))
+        await backfill()
+        expect(await coverOf("lantern-keeper")).toBe(net.cover)
+    })
+
+    it("is kept when it is a catalog's and only that host is down", async () => {
+        net.blockedHost = "anilist.co/cover"
+        await db.manga.put(title("lantern-keeper", "The Lantern Keeper's Oath", { coverUrl: catalog }))
+        await refreshCovers()
+        expect(await coverOf("lantern-keeper")).toBe(catalog)
+    })
+
+    it("is kept while the whole site is down, also when its image is not saved here", async () => {
+        const good = `${ORIGIN}/covers/lantern.jpg`
+        net.blockedHost = "reader.example"
+        net.aniList = [media(1, "The Lantern Keeper's Oath")]
+        await db.manga.put(title("lantern-keeper", "The Lantern Keeper's Oath", { coverUrl: good }))
+        await backfill()
+        expect(await coverOf("lantern-keeper")).toBe(good)
+    })
+})
+
+describe("a dead cover on a host without access", () => {
+    beforeEach(() => {
+        net.blockedHost = "cdn.reader.example"
+        holdsAccess.mockImplementation(
+            async ({ origins }) => !origins.some(o => o.includes("cdn.") || o.includes("dead."))
+        )
+    })
+
+    it("gives way to the new cover the site names", async () => {
+        await db.manga.put(
+            title("lantern-keeper", "The Lantern Keeper's Oath", {
+                coverUrl: "https://cdn.reader.example/covers/old.jpg"
+            })
+        )
+        for (let i = 0; i < 4; i++) {
+            await backfill()
+            await later(COVER_ANSWER_MS)
+            clearSourceResponseCaches()
+        }
+        expect(await coverOf("lantern-keeper")).toBe(net.cover)
+    })
+
+    it("gives way to a new address on that host too", async () => {
+        net.cover = "https://cdn.reader.example/covers/new.jpg"
+        await db.manga.put(
+            title("lantern-keeper", "The Lantern Keeper's Oath", {
+                coverUrl: "https://cdn.reader.example/covers/old.jpg"
+            })
+        )
+        await backfill()
+        expect(await coverOf("lantern-keeper")).toBe(net.cover)
+    })
+
+    it("gives way to the catalog's when its host is not the site's, as in an imported list", async () => {
+        net.blockedHost = "dead.example"
+        net.seriesUp = false
+        net.aniList = [media(1, "The Lantern Keeper's Oath")]
+        await db.manga.put(
+            title("lantern-keeper", "The Lantern Keeper's Oath", { coverUrl: "https://dead.example/covers/old.jpg" })
+        )
+        for (let i = 0; i < 4; i++) {
+            await backfill()
+            await later(COVER_ANSWER_MS)
+        }
+        expect(await coverOf("lantern-keeper")).toBe("https://s4.anilist.co/cover/bx1.jpg")
+    })
+})
+
+describe("a site that can be read again", () => {
+    it("gives covers to titles that were here before the site was added", async () => {
+        const { sourceRegistry } = await import("@amr/sources")
+        sourceRegistry.unregister(SOURCE)
+        await db.manga.put(title("lantern-keeper", "The Lantern Keeper's Oath"))
+        await backfill()
+        registerProfile(parsed.profile)
+        await captureChapter(chapterUrl("lantern-keeper", 2))
+        await settle()
+        await backfill()
+        expect(await coverOf("lantern-keeper")).toBe(net.cover)
+    })
+
+    it("is asked at once when the reader refreshes the covers", async () => {
+        await db.manga.put(title("lantern-keeper", "The Lantern Keeper's Oath"))
+        net.page = () => page("", "The Lantern Keeper's Oath")
+        await backfill()
+        net.page = undefined
+        clearSourceResponseCaches()
+        await backfill()
+        expect(await coverOf("lantern-keeper")).toBeUndefined()
+        await refreshCovers()
+        expect(await coverOf("lantern-keeper")).toBe(net.cover)
+    })
+})
+
+describe("a picture refused because other titles have it", () => {
+    it("is not downloaded again on every visit", async () => {
+        const real = globalThis.fetch
+        let downloads = 0
+        vi.stubGlobal("fetch", async (input: unknown) => {
+            const url = String(input)
+            if (!url.includes("/og/")) return real(input as never)
+            downloads++
+            const r = image("same logo bytes")
+            Object.defineProperty(r, "url", { value: url })
+            return r
+        })
+        byPage(slug => `${ORIGIN}/og/${slug}.png`, { one: "Aaa Real", two: "Bbb Real" })
+        try {
+            await db.manga.bulkPut([title("one", "Aaa Real"), title("two", "Bbb Real")])
+            await captureChapter(chapterUrl("one", 1))
+            await settle()
+            downloads = 0
+            for (let i = 1; i <= 10; i++) {
+                await captureChapter(chapterUrl("two", i))
+                await settle()
+            }
+        } finally {
+            vi.stubGlobal("fetch", real)
+        }
+        expect(await coverOf("two")).toBeUndefined()
+        expect(downloads).toBeLessThanOrEqual(2)
+    }, 30_000)
+})
+
+describe("a large library", () => {
+    it("is judged quickly when half of it has one logo", async () => {
+        const logo = `${ORIGIN}/static/share-card.png`
+        const { suspectCoverIds } = await import("./cover-fill")
+        const rows = Array.from({ length: 2000 }, (_, i) =>
+            title(`n-${i}`, `Story number ${i} of the long shelf`, i < 1000 ? { coverUrl: logo } : {})
+        )
+        await updateCoverLookups(({ answers }) => {
+            for (const r of rows.slice(0, 1000)) answers[`${SOURCE}:${r.sourceMangaId}`] = { at: Date.now(), url: logo }
+        })
+        const { coverAddresses } = await import("./cover-fill")
+        const start = performance.now()
+        expect((await suspectCoverIds(rows)).size).toBe(1000)
+        const addresses = await coverAddresses(rows)
+        for (const row of rows) expect(addresses.isShared(row, logo)).toBe(true)
+        expect(performance.now() - start).toBeLessThan(1000)
+    }, 120_000)
 })

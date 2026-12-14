@@ -4,10 +4,23 @@ import { beforeEach, describe, expect, it, vi } from "vitest"
 
 const resolveCoverFor = vi.fn<(title: unknown) => Promise<string | undefined>>()
 vi.mock("../sources", () => ({ resolveCoverFor }))
+const added = ["reader", "other"]
+vi.mock("@amr/sources", () => ({
+    sourceRegistry: { get: (id: string) => (added.includes(id) ? { resolveCover: resolveCoverFor } : undefined) }
+}))
 vi.stubGlobal("browser", fakeBrowser)
 
 const lookups = () => import("./cover-lookup")
-const { COVER_ANSWER_MS, COVER_RETRY_MS, noteSiteCover, siteCoverOf } = await lookups()
+const {
+    COVER_ANSWER_MS,
+    COVER_RETRY_MS,
+    isRefusedSiteCover,
+    noteSiteCover,
+    pruneSiteCovers,
+    refuseSiteCover,
+    siteCoverOf
+} = await lookups()
+const { forgetCoverLookups, readCoverLookups, updateCoverLookups } = await import("../../core/repositories/covers")
 
 const title = (n = 1, sourceId = "reader") => ({ sourceId, sourceMangaId: `t-${n}` })
 const down = () => new SourceError("request-failed", "blocked")
@@ -77,16 +90,16 @@ describe("siteCoverOf", () => {
     it("asks regardless for a title the reader is waiting on", async () => {
         resolveCoverFor.mockRejectedValue(down())
         for (let n = 0; n < 4; n++) await siteCoverOf(title(n))
-        await siteCoverOf(title(0), { ask: true })
+        await siteCoverOf(title(0), { ask: "insist" })
         expect(resolveCoverFor).toHaveBeenCalledTimes(4)
     })
 
-    it("asks again when the cover it was told does not load", async () => {
+    it("asks again when the cover it was told is gone", async () => {
         resolveCoverFor.mockResolvedValue(COVER)
         await siteCoverOf(title())
-        await siteCoverOf(title(), { broken: "https://reader.example/covers/older.jpg" })
+        await siteCoverOf(title(), { gone: "https://reader.example/covers/older.jpg" })
         expect(resolveCoverFor).toHaveBeenCalledTimes(1)
-        await siteCoverOf(title(), { broken: COVER })
+        await siteCoverOf(title(), { gone: COVER })
         expect(resolveCoverFor).toHaveBeenCalledTimes(2)
     })
 
@@ -113,14 +126,54 @@ describe("siteCoverOf", () => {
         vi.restoreAllMocks()
     })
 
-    it("keeps the newest thousand answers", async () => {
-        for (let n = 0; n < 1005; n++) {
-            vi.setSystemTime(Date.now() + 1)
-            await noteSiteCover(title(n), COVER)
-        }
-        await siteCoverOf(title(1004))
+    it("remembers nothing for a title whose source is not here", async () => {
+        resolveCoverFor.mockResolvedValue(undefined)
+        expect(await siteCoverOf(title(1, "not-added"))).toEqual({})
+        resolveCoverFor.mockRejectedValue(down())
+        await siteCoverOf(title(2, "not-added"))
+        expect(await readCoverLookups()).toEqual({ answers: {}, sources: {} })
+    })
+
+    it("asks again at once when the reader refreshes the covers, but never a source that is paused", async () => {
+        resolveCoverFor.mockResolvedValue(undefined)
+        await siteCoverOf(title())
+        await siteCoverOf(title(), { ask: "refresh" })
+        expect(resolveCoverFor).toHaveBeenCalledTimes(2)
+        resolveCoverFor.mockRejectedValue(new SourceRequestError("slow down", 429))
+        await siteCoverOf(title(2))
+        await siteCoverOf(title(), { ask: "refresh" })
+        expect(resolveCoverFor).toHaveBeenCalledTimes(3)
+    })
+
+    it("forgets the answers of a source that changed, and no other's", async () => {
+        resolveCoverFor.mockRejectedValue(down())
+        for (let n = 0; n < 3; n++) await siteCoverOf(title(n))
+        await noteSiteCover(title(1, "other"), COVER)
+        await forgetCoverLookups("reader")
+        expect(await readCoverLookups()).toMatchObject({ answers: { "other:t-1": { url: COVER } }, sources: {} })
+        expect(Object.keys((await readCoverLookups()).answers)).toEqual(["other:t-1"])
+    })
+
+    it("remembers a refused picture as long as the answer that named it", async () => {
+        await noteSiteCover(title(), COVER)
+        await refuseSiteCover(title(), "https://reader.example/covers/other.jpg")
+        expect(await isRefusedSiteCover(title(), COVER)).toBe(false)
+        await refuseSiteCover(title(), COVER)
+        expect(await siteCoverOf(title())).toMatchObject({ url: COVER, refused: true })
+        vi.setSystemTime(Date.now() + COVER_ANSWER_MS)
+        expect(await isRefusedSiteCover(title(), COVER)).toBe(false)
+    })
+
+    it("keeps the answers of every title in the library, however many, and forgets the others", async () => {
+        const library = Array.from({ length: 1300 }, (_, n) => title(n))
+        await updateCoverLookups(({ answers }) => {
+            for (const row of [...library, title(9999)]) answers[`reader:${row.sourceMangaId}`] = { at: Date.now() }
+        })
+        await pruneSiteCovers(library)
+        expect(Object.keys((await readCoverLookups()).answers)).toHaveLength(1300)
+        for (const row of library.slice(0, 50)) await siteCoverOf(row)
         expect(resolveCoverFor).not.toHaveBeenCalled()
-        await siteCoverOf(title(0))
+        await siteCoverOf(title(9999))
         expect(resolveCoverFor).toHaveBeenCalledTimes(1)
     })
 })

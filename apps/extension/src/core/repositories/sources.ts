@@ -6,6 +6,7 @@ import {
     type StoredArchProfile,
     type WorkOverride
 } from "../db/database"
+import { forgetCoverLookups } from "./covers"
 
 // The next list each title of this source gets is its baseline, not new chapters. Runs inside the caller's
 // transaction over archProfiles and manga.
@@ -17,6 +18,7 @@ async function holdBackFirstLists(sourceId: string): Promise<void> {
 // ARCH TRACK A (experimental): CRUD for user-imported source profiles.
 export async function putArchProfile(id: string, profile: unknown, origin: ArchProfileOrigin = "user"): Promise<void> {
     await trackKeys("archProfiles", [id], () => db.archProfiles.put({ id, profile, importedAt: Date.now(), origin }))
+    await forgetCoverLookups(id)
 }
 
 // An imported or pulled row must never replace a local one with less: a seed (recognition-only) row
@@ -44,7 +46,7 @@ export async function storeDerivedSeedList(
     derivedList: unknown,
     isStillSeed: (row: StoredArchProfile) => boolean
 ): Promise<boolean> {
-    return trackKeys("archProfiles", [id], () =>
+    const stored = await trackKeys("archProfiles", [id], () =>
         db.transaction("rw", db.archProfiles, db.manga, async () => {
             const row = await db.archProfiles.get(id)
             if (!row || !isStillSeed(row)) return false
@@ -53,6 +55,8 @@ export async function storeDerivedSeedList(
             return true
         })
     )
+    if (stored) await forgetCoverLookups(id)
+    return stored
 }
 
 // Replace a user-added site's profile with the one a re-read of its list produced, holding back each title's
@@ -62,7 +66,7 @@ export async function storeReprobedSiteProfile(
     profile: unknown,
     isUnchanged: (row: StoredArchProfile) => boolean
 ): Promise<boolean> {
-    return trackKeys("archProfiles", [id], () =>
+    const stored = await trackKeys("archProfiles", [id], () =>
         db.transaction("rw", db.archProfiles, db.manga, async () => {
             const row = await db.archProfiles.get(id)
             if (!row || !isUnchanged(row)) return false
@@ -71,6 +75,8 @@ export async function storeReprobedSiteProfile(
             return true
         })
     )
+    if (stored) await forgetCoverLookups(id)
+    return stored
 }
 
 // Rewrite a profile row's chapter-list recipe, holding back each title's first list from counting as new
@@ -80,7 +86,7 @@ export async function replaceArchProfileRecipe(
     id: string,
     change: (row: StoredArchProfile) => StoredArchProfile | undefined
 ): Promise<boolean> {
-    return trackKeys("archProfiles", [id], () =>
+    const stored = await trackKeys("archProfiles", [id], () =>
         db.transaction("rw", db.archProfiles, db.manga, async () => {
             const row = await db.archProfiles.get(id)
             const next = row ? change(row) : undefined
@@ -90,6 +96,8 @@ export async function replaceArchProfileRecipe(
             return true
         })
     )
+    if (stored) await forgetCoverLookups(id)
+    return stored
 }
 
 export async function listArchProfiles(): Promise<unknown[]> {
@@ -102,6 +110,7 @@ export async function listArchProfileRows(): Promise<StoredArchProfile[]> {
 
 export async function deleteArchProfile(id: string): Promise<void> {
     await trackKeys("archProfiles", [id], () => db.archProfiles.delete(id))
+    await forgetCoverLookups(id)
 }
 
 export async function putWorkOverride(override: WorkOverride): Promise<void> {

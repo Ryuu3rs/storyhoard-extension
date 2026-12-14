@@ -76,7 +76,8 @@ const disagree = <T>(a: Set<T>, b: Set<T>) => a.size > 0 && b.size > 0 && ![...a
 // romaji title on different sites), so rows sharing an AniList id or a work id, directly or through
 // another row, count once. A shared name joins them too, editions and seasons included, unless their ids say
 // they are different works.
-function distinctWorks(rows: readonly CoverRow[]): number {
+// Returns the group each row is in.
+function groupByWork(rows: readonly CoverRow[]): number[] {
     const parent = rows.map((_, i) => i)
     const ids: Ids[] = rows.map(row => ({
         anilist: new Set(row.anilistId !== undefined ? [row.anilistId] : []),
@@ -113,8 +114,10 @@ function distinctWorks(rows: readonly CoverRow[]): number {
         },
         (a, b) => !disagree(ids[a]!.anilist, ids[b]!.anilist) && !disagree(ids[a]!.work, ids[b]!.work)
     )
-    return new Set(rows.map((_, i) => find(i))).size
+    return rows.map((_, i) => find(i))
 }
+
+const distinctWorks = (rows: readonly CoverRow[]): number => new Set(groupByWork(rows)).size
 
 // Ids whose key is shared by more than one work. Entries of one work share art legitimately and keep it.
 function sharedAcrossWorks<T extends CoverRow>(rows: readonly T[], keyOf: (row: T) => string | undefined): Set<string> {
@@ -139,6 +142,63 @@ export function includesAnotherWork(title: CoverRow, others: readonly CoverRow[]
     return others.length > 0 && distinctWorks([title, ...others]) > 1
 }
 
+// Which titles have each cover address, as their cover or as what their series page named. Built once for many
+// questions, so a picture a thousand titles have costs no more to judge than any other.
+export class CoverAddresses {
+    private readonly byUrl = new Map<string, { titles: Map<string, CoverRow>; works?: number }>()
+
+    constructor(titles: readonly CoverRow[], namedFor: (title: CoverRow) => string | undefined) {
+        for (const title of titles) {
+            this.add(title, title.coverUrl)
+            this.add(title, namedFor(title))
+        }
+    }
+
+    private add(title: CoverRow, url: string | undefined): { works?: number; titles: Map<string, CoverRow> } {
+        if (!url) return { titles: new Map() }
+        let entry = this.byUrl.get(url)
+        if (!entry) this.byUrl.set(url, (entry = { titles: new Map() }))
+        if (!entry.titles.has(title.id)) {
+            entry.titles.set(title.id, title)
+            if ((entry.works ?? 0) < 2) delete entry.works
+        }
+        return entry
+    }
+
+    // Whether an address a site names for `title` is a picture it shows for any title (a logo, a share card):
+    // another work has it too.
+    isShared(title: CoverRow, url: string): boolean {
+        if (isCatalogCoverUrl(url)) return false
+        const entry = this.add(title, url)
+        entry.works ??= distinctWorks([...entry.titles.values()])
+        return entry.works > 1
+    }
+}
+
+// The titles of `rows` whose cover the series page of another work names too.
+export function coversNamedForOthers<T extends CoverRow>(
+    rows: readonly T[],
+    namedFor: (row: T) => string | undefined
+): T[] {
+    const byUrl = new Map<string, { holders: T[]; named: T[] }>()
+    const at = (url: string) => {
+        let entry = byUrl.get(url)
+        if (!entry) byUrl.set(url, (entry = { holders: [], named: [] }))
+        return entry
+    }
+    for (const row of rows) {
+        if (row.coverUrl && !isCatalogCoverUrl(row.coverUrl)) at(row.coverUrl).holders.push(row)
+        const url = namedFor(row)
+        if (url) at(url).named.push(row)
+    }
+    return [...byUrl.values()].flatMap(({ holders, named }) => {
+        if (holders.length === 0 || named.length === 0) return []
+        const works = groupByWork([...holders, ...named])
+        const namedWorks = new Set(works.slice(holders.length))
+        return holders.filter((_, i) => namedWorks.size > 1 || !namedWorks.has(works[i]!))
+    })
+}
+
 export function placeholderCoverIds(rows: readonly CoverRow[]): Set<string> {
     const out = sharedAcrossWorks(rows, row =>
         row.coverUrl && !isCatalogCoverUrl(row.coverUrl) ? row.coverUrl : undefined
@@ -152,13 +212,21 @@ export async function holdersOfImage<T extends { blob: Blob }>(blob: Blob, rows:
     const sameSize = rows.filter(row => row.blob.size === blob.size)
     if (sameSize.length === 0) return []
     const digest = await digestOf(blob)
-    const digests = await Promise.all(sameSize.map(row => digestOf(row.blob)))
-    return sameSize.filter((_, i) => digests[i] === digest)
+    const theirs = await Promise.all(sameSize.map(row => digestOf(row.blob)))
+    return sameSize.filter((_, i) => theirs[i] === digest)
 }
 
-async function digestOf(blob: Blob): Promise<string> {
-    const hash = await crypto.subtle.digest("SHA-256", await blob.arrayBuffer())
-    return Array.from(new Uint8Array(hash), byte => byte.toString(16).padStart(2, "0")).join("")
+const digests = new WeakMap<Blob, Promise<string>>()
+
+function digestOf(blob: Blob): Promise<string> {
+    const known = digests.get(blob)
+    if (known) return known
+    const digest = (async () => {
+        const hash = await crypto.subtle.digest("SHA-256", await blob.arrayBuffer())
+        return Array.from(new Uint8Array(hash), byte => byte.toString(16).padStart(2, "0")).join("")
+    })()
+    digests.set(blob, digest)
+    return digest
 }
 
 // The same check over cached images, for a placeholder whose address differed per title. Only blobs

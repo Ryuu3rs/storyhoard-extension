@@ -43,14 +43,14 @@ export async function hasFreshCover(mangaId: string, coverUrl: string, now = Dat
 }
 
 // What the series page of a title last said about its cover, so it is not asked again on every visit and pass.
-// `failed` when it gave no answer; `url` when it named a cover, kept also when that cover was not taken.
-export type CoverAnswer = { at: number; url?: string; failed?: true }
+// `failed` when it gave no answer; `url` when it named a cover, kept also when that cover was not taken, with
+// `refused` when its picture turned out to be one other titles have.
+export type CoverAnswer = { at: number; url?: string; failed?: true; refused?: true }
 // Failed requests in a row to a source, and until when it is left alone because of them.
 export type CoverSourceState = { failures: number; pausedUntil?: number }
 export type CoverLookups = { answers: Record<string, CoverAnswer>; sources: Record<string, CoverSourceState> }
 
 const COVER_LOOKUPS_KEY = "coverLookups"
-const COVER_ANSWERS_MAX = 1000
 
 const isRecord = (value: unknown): value is Record<string, unknown> => typeof value === "object" && value !== null
 
@@ -73,11 +73,6 @@ export function updateCoverLookups(change: (lookups: CoverLookups) => void): Pro
     lookupWrites = lookupWrites.then(async () => {
         const lookups = await readCoverLookups()
         change(lookups)
-        const answers = Object.entries(lookups.answers)
-        if (answers.length > COVER_ANSWERS_MAX) {
-            answers.sort(([, a], [, b]) => b.at - a.at)
-            lookups.answers = Object.fromEntries(answers.slice(0, COVER_ANSWERS_MAX))
-        }
         try {
             await browser.storage.local.set({ [COVER_LOOKUPS_KEY]: lookups })
         } catch {
@@ -85,6 +80,14 @@ export function updateCoverLookups(change: (lookups: CoverLookups) => void): Pro
         }
     })
     return lookupWrites
+}
+
+// A source that was added, changed or removed may answer differently from now on.
+export async function forgetCoverLookups(sourceId: string): Promise<void> {
+    await updateCoverLookups(({ answers, sources }) => {
+        delete sources[sourceId]
+        for (const key of Object.keys(answers)) if (key.startsWith(`${sourceId}:`)) delete answers[key]
+    })
 }
 
 export async function getCachedCover(mangaId: string): Promise<Blob | undefined> {

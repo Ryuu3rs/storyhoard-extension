@@ -55,8 +55,8 @@ import { matchReadChapterId } from "../../core/chapter-number"
 import { removeFromAniList } from "../anilist"
 import { contentScriptPage, fromContentScript, type HandlerMap } from "../../background/handler-types"
 import type { RuntimeRequest } from "../../runtime"
-import { canReadCoverHost, downloadCover, isSharedCover, suspectCoverIds } from "./cover-fill"
-import { siteCoverOf } from "./cover-lookup"
+import { canReadCoverHost, coverAddresses, downloadCover, isOnTitleSite, suspectCoverIds } from "./cover-fill"
+import { pruneSiteCovers, refuseSiteCover, siteCoverOf, type CoverAsk } from "./cover-lookup"
 import {
     holdersOfImage,
     includesAnotherWork,
@@ -346,14 +346,13 @@ async function writeCoverIfUnchanged(mangaId: string, seen: CoverSnapshot, write
     })
 }
 
-async function runCoverBackfill(mangaId?: string): Promise<CoverBackfillResult> {
+async function runCoverBackfill(ask: CoverAsk, mangaId?: string): Promise<CoverBackfillResult> {
     const targeted = mangaId !== undefined
     let targets: LibraryManga[]
-    let library: LibraryManga[] | undefined
-    const allTitles = async () => library ?? (await db.manga.toArray())
     let images: Array<{ title: LibraryManga; blob: Blob }> = []
     let placeholders = new Set<string>()
     let suspects = new Set<string>()
+    let addresses: ReturnType<typeof coverAddresses> | undefined
     const cachedAt = new Map<string, number>()
     const savedFrom = new Map<string, string>()
     // The saved image came from another address than the cover the title has now (a sync pull changed it).
@@ -364,10 +363,13 @@ async function runCoverBackfill(mangaId?: string): Promise<CoverBackfillResult> 
         const cover = await db.covers.get(mangaId)
         targets = target ? [target] : []
         if (cover) cachedAt.set(mangaId, cover.cachedAt)
+        addresses = coverAddresses(await db.manga.toArray())
     } else {
         // A lab sample keeps its bundled cover; one whose sample cover was cleared gets a real one like any title.
-        const all = (await db.manga.toArray()).filter(m => !isStillSample(m))
-        library = all
+        const library = await db.manga.toArray()
+        await pruneSiteCovers(library)
+        const all = library.filter(m => !isStillSample(m))
+        addresses = coverAddresses(all)
         const covers = await db.covers.bulkGet(all.map(m => m.id))
         const cachedBlobs = all.flatMap((m, i) => {
             const cover = covers[i]
@@ -423,15 +425,16 @@ async function runCoverBackfill(mangaId?: string): Promise<CoverBackfillResult> 
                         // is left alone also when the image cannot be downloaded, or two devices that can read
                         // different hosts would trade covers forever. Where this one has no access the pages show
                         // the cover by its address, so an older image must not stand in front of it.
-                        if (!targeted && storedRemoteCover && (isImageOutdated(m) || !canReadStored)) {
+                        if (!targeted && storedRemoteCover && isImageOutdated(m)) {
                             const image = await downloadCover(storedRemoteCover)
                             if (image) {
                                 const write = { image: { blob: image, fetchedFrom: storedRemoteCover } }
                                 if (await writeCoverIfUnchanged(m.id, seen, write)) updated += 1
-                            } else if (!canReadStored && isImageOutdated(m)) {
-                                if (await writeCoverIfUnchanged(m.id, seen, { image: null })) updated += 1
                             }
-                            continue
+                            if (canReadStored) continue
+                            if (!(await writeCoverIfUnchanged(m.id, seen, { image: null }))) continue
+                            updated += 1
+                            seen.cachedAt = undefined
                         }
 
                         // Try cover sources in order of trust: the stored remote URL, then a
@@ -446,25 +449,34 @@ async function runCoverBackfill(mangaId?: string): Promise<CoverBackfillResult> 
                         let blob: Blob | undefined
                         let via = ""
                         const tried = new Set<string>()
-                        const tryUrl = async (url: string | undefined, from: string) => {
+                        let gone = false
+                        const tryUrl = async (url: string | undefined, from: "stored" | "source" | "catalog") => {
                             if (!url || chosen || tried.has(url)) return
                             tried.add(url)
                             if (!isPublicCoverUrl(url) || isPlaceholderCoverUrl(url)) return
                             if (replaces && url === m.coverUrl) return
                             const isNew = url !== m.coverUrl && !isCatalogCoverUrl(url)
-                            if (isNew && (await isSharedCover(m, url, allTitles))) return
+                            if (isNew && (await addresses)!.isShared(m, url)) return
                             const b = await downloadCover(url)
+                            if (from === "stored" && b === null) gone = true
                             if (b && isNew) {
                                 // A logo whose address changes on every page is told by its image.
                                 const holders = (await holdersOfImage(b, images)).map(image => image.title)
                                 const others = holders.filter(title => title.id !== m.id)
-                                if (includesAnotherWork(m, others) || (isPlaceholder && others.length < holders.length))
+                                if (
+                                    includesAnotherWork(m, others) ||
+                                    (isPlaceholder && others.length < holders.length)
+                                ) {
+                                    await refuseSiteCover(m, url)
                                     return
+                                }
                             }
-                            firstResolved ??= url
-                            if (!b) return
+                            if (!gone || from !== "stored") firstResolved ??= url
+                            // The site's own cover on a host without access is shown by its address.
+                            const isShown = from === "source" && !suspects.has(m.id) && !(await canReadCoverHost(url))
+                            if (!b && !isShown) return
                             chosen = url
-                            blob = b
+                            blob = b ?? undefined
                             via = from
                         }
 
@@ -472,15 +484,21 @@ async function runCoverBackfill(mangaId?: string): Promise<CoverBackfillResult> 
                         let unanswered = false
                         await tryUrl(storedRemoteCover, "stored")
                         if (!chosen) {
-                            const answer = await siteCoverOf(m, { ask: targeted, broken: storedRemoteCover })
+                            // Catalog covers come from one place, and it being down is not news about this one.
+                            if (storedRemoteCover && isCatalogCoverUrl(storedRemoteCover) && !gone) continue
+                            const answer = await siteCoverOf(m, { ask, gone: gone ? storedRemoteCover : undefined })
                             if (!answer) unanswered = true
-                            await tryUrl(answer?.url, "source")
-                            // The site's own cover on a host without access is shown by its address.
-                            if (firstResolved && !suspects.has(m.id) && !(await canReadCoverHost(firstResolved))) {
-                                chosen ??= firstResolved
+                            if (!answer?.refused) await tryUrl(answer?.url, "source")
+                            // A cover the title has is given up for a catalog's only when nothing speaks for it: its
+                            // host says it is gone and the site names none, or its host is one this device cannot
+                            // read and not the site's own (a list imported from elsewhere).
+                            if (!chosen && storedRemoteCover) {
+                                const given = canReadStored
+                                    ? gone && answer !== undefined
+                                    : !isOnTitleSite(m, storedRemoteCover)
+                                if (!given) continue
                             }
                         }
-                        if (!chosen && !canReadStored) continue
                         if (!chosen) {
                             const meta = await resolveMetadata(
                                 {
@@ -493,7 +511,7 @@ async function runCoverBackfill(mangaId?: string): Promise<CoverBackfillResult> 
                                 unanswered = true
                                 return null
                             })
-                            await tryUrl(meta?.coverUrl, "metadata")
+                            await tryUrl(meta?.coverUrl, "catalog")
                         }
                         if (!chosen) {
                             const askWeeb = async (...args: Parameters<typeof fetch>) => {
@@ -508,7 +526,7 @@ async function runCoverBackfill(mangaId?: string): Promise<CoverBackfillResult> 
                                 { siteBase: SITE_BASE, fetch: askWeeb },
                                 { title: m.title, ...(m.anilistId ? { anilistId: m.anilistId } : {}) }
                             )
-                            await tryUrl(found, "weeb.ltd")
+                            await tryUrl(found, "catalog")
                         }
 
                         // Fall back to the first URL that at least resolved, so a hotlink can
@@ -1527,8 +1545,8 @@ export const libraryHandlers: HandlerMap = {
         // A targeted call (right after a relink) forces a retry of exactly one manga id, so it
         // always runs. Full passes overlap (the dashboard loop, an import finishing, a second tab);
         // they share one run so no cover is fetched twice and no pass clears another's attempts.
-        if (request.mangaId !== undefined) return runCoverBackfill(request.mangaId)
-        fullCoverBackfill ??= runCoverBackfill().finally(() => {
+        if (request.mangaId !== undefined) return runCoverBackfill("insist", request.mangaId)
+        fullCoverBackfill ??= runCoverBackfill(request.automatic ? "cooldown" : "refresh").finally(() => {
             fullCoverBackfill = undefined
         })
         return fullCoverBackfill

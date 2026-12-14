@@ -133,18 +133,31 @@ describe("buildPatch", () => {
         expect(buildPatch({ ...base, rating: 4 }, base, 100)?.clientUpdatedAt).toBe(5001)
     })
 
-    it("sends a cover on its own as no newer than what the account last showed, so a removal made since wins", () => {
-        const cover = "https://reader.example/covers/a.jpg"
-        expect(buildPatch({ ...base, coverUrl: cover }, base, 9000)).toEqual({
-            clientId: "a",
-            patch: true,
-            clientUpdatedAt: 5001,
-            coverUrl: cover
-        })
-        expect(buildPatch({ ...base, coverUrl: cover, rating: 4 }, base, 9000)?.clientUpdatedAt).toBe(9000)
+    const found = [
+        { coverUrl: "https://reader.example/covers/a.jpg" },
+        { genres: ["Drama"] },
+        { status: "completed" as const },
+        { anilistId: 7 }
+    ]
+
+    it.each([...found, Object.assign({}, ...found)])(
+        "sends what a lookup found as no newer than what the account last showed, so a removal made since wins (%o)",
+        change => {
+            expect(buildPatch({ ...base, ...change }, base, 9000)).toEqual({
+                clientId: "a",
+                patch: true,
+                clientUpdatedAt: 5001,
+                ...change
+            })
+        }
+    )
+
+    it.each(found)("keeps the device's clock when the reader also edited the title (%o)", change => {
+        expect(buildPatch({ ...base, ...change, rating: 4 }, base, 9000)?.clientUpdatedAt).toBe(9000)
+        expect(buildPatch({ ...base, ...change, clientUpdatedAt: 6000 }, base, 9000)?.clientUpdatedAt).toBe(9000)
     })
 
-    it.each([{ genres: ["Drama"] }, { status: "completed" as const }, { latestChapterNumber: 99 }, { notes: "x" }])(
+    it.each([{ latestChapterNumber: 99 }, { notes: "x" }, { title: "Other" }, { sourceId: "other" }])(
         "keeps the device's clock on every other change (%o)",
         change => {
             expect(buildPatch({ ...base, ...change }, base, 9000)?.clientUpdatedAt).toBe(9000)
