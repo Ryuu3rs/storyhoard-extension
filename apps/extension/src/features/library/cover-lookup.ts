@@ -40,7 +40,7 @@ export type SiteCover = { url?: string; refused?: true }
 // The cover a title's series page names, or undefined when it gave no answer. The page is asked at most once a day
 // per title, and once an hour after a failure; in between, its last answer stands. A source that asks to slow down
 // (429) or fails several times in a row is left alone for an hour. `gone` is the title's cover address when its host
-// says it no longer exists, so an answer naming it is asked anew.
+// says it no longer exists, so an answer naming it is asked anew, once. A page that is gone itself names no cover.
 export async function siteCoverOf(
     title: SiteTitle,
     { ask = "cooldown", gone }: { ask?: CoverAsk; gone?: string | undefined } = {}
@@ -49,14 +49,17 @@ export async function siteCoverOf(
         const now = Date.now()
         const lookups = await readCoverLookups()
         const last = lastSiteCover(lookups, title)
-        const stands = last && isRecent(last, now) && (last.url === undefined || last.url !== gone)
+        const stands = last && isRecent(last, now) && (last.url === undefined || last.url !== gone || last.gone)
         if (ask === "cooldown" && stands) return last.failed ? undefined : last
         const pausedUntil = lookups.sources[title.sourceId]?.pausedUntil ?? 0
         if (pausedUntil > now && pausedUntil <= now + COVER_RETRY_MS) return undefined
     }
     try {
-        const url = await resolveCoverFor(title)
-        await noteSiteCover(title, url)
+        const url = await resolveCoverFor(title).catch((error: unknown) => {
+            if (error instanceof SourceRequestError && (error.status === 404 || error.status === 410)) return undefined
+            throw error
+        })
+        await noteSiteCover(title, url, url !== undefined && url === gone)
         return url === undefined ? {} : { url }
     } catch (error) {
         if (!canAsk(title)) return undefined
@@ -74,11 +77,17 @@ export async function siteCoverOf(
     }
 }
 
-export async function noteSiteCover(title: SiteTitle, url: string | undefined): Promise<void> {
+export async function noteSiteCover(title: SiteTitle, url: string | undefined, gone = false): Promise<void> {
     if (!canAsk(title)) return
     await updateCoverLookups(({ answers, sources }) => {
         const key = answerKey(title)
-        if (key !== undefined) answers[key] = { at: Date.now(), ...(url === undefined ? {} : { url }) }
+        if (key !== undefined) {
+            answers[key] = {
+                at: Date.now(),
+                ...(url === undefined ? {} : { url }),
+                ...(gone ? { gone: true as const } : {})
+            }
+        }
         delete sources[title.sourceId]
     })
 }

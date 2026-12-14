@@ -55,7 +55,15 @@ import { matchReadChapterId } from "../../core/chapter-number"
 import { removeFromAniList } from "../anilist"
 import { contentScriptPage, fromContentScript, type HandlerMap } from "../../background/handler-types"
 import type { RuntimeRequest } from "../../runtime"
-import { canReadCoverHost, coverAddresses, downloadCover, isOnTitleSite, suspectCoverIds } from "./cover-fill"
+import {
+    canReadCoverHost,
+    coverAddresses,
+    downloadCover,
+    isOnTitleSite,
+    isRoutedCover,
+    isSiteMirror,
+    suspectCoverIds
+} from "./cover-fill"
 import { pruneSiteCovers, refuseSiteCover, siteCoverOf, type CoverAsk } from "./cover-lookup"
 import {
     holdersOfImage,
@@ -488,13 +496,24 @@ async function runCoverBackfill(ask: CoverAsk, mangaId?: string): Promise<CoverB
                             if (storedRemoteCover && isCatalogCoverUrl(storedRemoteCover) && !gone) continue
                             const answer = await siteCoverOf(m, { ask, gone: gone ? storedRemoteCover : undefined })
                             if (!answer) unanswered = true
-                            if (!answer?.refused) await tryUrl(answer?.url, "source")
+                            // A routed cover may only be out of reach, so it gives way to a newer one on its own
+                            // host and to no other.
+                            const isRouted = storedRemoteCover !== undefined && isRoutedCover(storedRemoteCover)
+                            const named = answer?.refused ? undefined : answer?.url
+                            const isKept =
+                                named !== undefined &&
+                                storedRemoteCover !== undefined &&
+                                isPublicCoverUrl(named) &&
+                                (isRouted
+                                    ? !isRoutedCover(named)
+                                    : ask === "cooldown" && !canReadStored && isSiteMirror(m, storedRemoteCover, named))
+                            if (!isKept) await tryUrl(named, "source")
                             // A cover the title has is given up for a catalog's only when nothing speaks for it: its
                             // host says it is gone and the site names none, or its host is one this device cannot
                             // read and not the site's own (a list imported from elsewhere).
                             if (!chosen && storedRemoteCover) {
                                 const given = canReadStored
-                                    ? gone && answer !== undefined
+                                    ? gone && !isRouted && answer !== undefined
                                     : !isOnTitleSite(m, storedRemoteCover)
                                 if (!given) continue
                             }

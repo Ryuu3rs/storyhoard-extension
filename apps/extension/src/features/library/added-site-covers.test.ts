@@ -830,6 +830,58 @@ describe("a cover the site is asked about", () => {
         expect(await coverOf("lantern-keeper")).toBe(cover)
     })
 
+    it.each([404, 410])("gives way to the catalog's when the series page is gone too (%i)", async status => {
+        goneImage(404)
+        net.page = () => new Response("gone", { status })
+        await db.manga.put(title("lantern-keeper", "The Lantern Keeper's Oath", { coverUrl: cover }))
+        await backfill()
+        expect(await coverOf("lantern-keeper")).toBe(catalog)
+    })
+
+    it("is asked about once a day when its address is gone and the site still names it", async () => {
+        goneImage(404)
+        net.aniList = []
+        net.cover = cover
+        await db.manga.put(title("lantern-keeper", "The Lantern Keeper's Oath", { coverUrl: cover }))
+        for (let pass = 0; pass < 6; pass++) {
+            await backfill()
+            await later(3_600_000)
+            clearSourceResponseCaches()
+        }
+        expect(net.calls.filter(url => url.startsWith(`${ORIGIN}/comics/`)).length).toBeLessThanOrEqual(2)
+    })
+
+    // weeb.ltd's cover route answers 404 for a cover that is gone and for one it cannot reach.
+    it.each([
+        ["the same one", "/covers/a/b.jpg", "/covers/a/b.jpg"],
+        ["none", undefined, "/covers/a/b.jpg"],
+        ["one on its own site", `${ORIGIN}/covers/lantern.jpg`, "/covers/a/b.jpg"],
+        ["a newer one on the same host", "/covers/a/new.jpg", "/covers/a/new.jpg"]
+    ])(
+        "that loads through weeb.ltd and gets a 404 there, with the source naming %s",
+        async (_name, named, expected) => {
+            const { PROXIED_COVER_HOSTS } = await import("./cover-crossorigin")
+            const { sourceRegistry } = await import("@amr/sources")
+            const address = (path: string | undefined) =>
+                path && new URL(path, `https://${PROXIED_COVER_HOSTS[0]}`).href
+            net.aniList = [media(1, "The Lantern Keeper's Oath")]
+            vi.spyOn(net.images, "answer").mockImplementation(url =>
+                url.includes("/api/cover?u=") && !url.includes("new.jpg")
+                    ? new Response("no", { status: 404 })
+                    : undefined
+            )
+            sourceRegistry.upsert({
+                manifest: { id: "official", domains: [], requestRateLimit: { requests: 50, intervalMs: 1000 } },
+                resolveCover: async () => address(named)
+            } as never)
+            const coverUrl = address("/covers/a/b.jpg")!
+            await db.manga.put(title("lantern-keeper", "The Lantern Keeper's Oath", { coverUrl, sourceId: "official" }))
+            await backfill()
+            sourceRegistry.unregister("official")
+            expect(await coverOf("lantern-keeper")).toBe(address(expected))
+        }
+    )
+
     it("is kept when its address is gone but the site gives no answer", async () => {
         goneImage(404)
         net.seriesUp = false
@@ -893,6 +945,24 @@ describe("a dead cover on a host without access", () => {
         )
         await backfill()
         expect(await coverOf("lantern-keeper")).toBe(net.cover)
+    })
+
+    it("stays when the site names the same picture on another of its image hosts, until the reader asks", async () => {
+        holdsAccess.mockImplementation(async ({ origins }) => !origins.some(o => o.includes("cdn")))
+        const on = (host: number) => `https://cdn${host}.reader.example/covers/a.jpg`
+        let host = 1
+        net.page = () => page(`<meta property="og:image" content="${on(host)}"/>`, "The Lantern Keeper's Oath")
+        await db.manga.put(title("lantern-keeper", "The Lantern Keeper's Oath"))
+        for (let day = 0; day < 4; day++) {
+            await backfill()
+            expect(await coverOf("lantern-keeper")).toBe(on(1))
+            host = 3 - host
+            await later(COVER_ANSWER_MS)
+            clearSourceResponseCaches()
+        }
+        host = 2
+        await refreshCovers()
+        expect(await coverOf("lantern-keeper")).toBe(on(2))
     })
 
     it("gives way to the catalog's when its host is not the site's, as in an imported list", async () => {

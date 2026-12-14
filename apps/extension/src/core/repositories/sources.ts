@@ -15,10 +15,10 @@ async function holdBackFirstLists(sourceId: string): Promise<void> {
     await trackTitles(ids, () => db.manga.where("sourceId").equals(sourceId).modify({ listBaselinePending: true }))
 }
 
-// ARCH TRACK A (experimental): CRUD for user-imported source profiles.
+// ARCH TRACK A (experimental): CRUD for user-imported source profiles. This one also runs inside its caller's
+// transaction, so it must wait for nothing but the database.
 export async function putArchProfile(id: string, profile: unknown, origin: ArchProfileOrigin = "user"): Promise<void> {
     await trackKeys("archProfiles", [id], () => db.archProfiles.put({ id, profile, importedAt: Date.now(), origin }))
-    await forgetCoverLookups(id)
 }
 
 // An imported or pulled row must never replace a local one with less: a seed (recognition-only) row

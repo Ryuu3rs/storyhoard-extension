@@ -6,7 +6,7 @@ vi.stubGlobal("browser", fakeBrowser)
 
 const { db } = await import("../db/database")
 const { readCoverLookups, updateCoverLookups } = await import("./covers")
-const { deleteArchProfile, putArchProfile, replaceArchProfileRecipe, storeDerivedSeedList, storeReprobedSiteProfile } =
+const { deleteArchProfile, replaceArchProfileRecipe, storeDerivedSeedList, storeReprobedSiteProfile } =
     await import("./sources")
 
 const answered = async () => Object.keys((await readCoverLookups()).answers)
@@ -24,7 +24,6 @@ beforeEach(async () => {
 
 describe("what a site answered about covers", () => {
     it.each<[string, () => Promise<unknown>]>([
-        ["added", () => putArchProfile("reader", {})],
         ["given a chapter list", () => storeDerivedSeedList("reader", {}, () => true)],
         ["read again", () => storeReprobedSiteProfile("reader", {}, () => true)],
         ["repaired", () => replaceArchProfileRecipe("reader", row => row)],

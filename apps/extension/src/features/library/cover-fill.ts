@@ -49,6 +49,17 @@ export function isOnTitleSite(title: LibraryManga, coverUrl: string): boolean {
     return hosts.some(host => isOnSameSite(hostname, host))
 }
 
+// Whether two addresses are one picture on two image hosts of the title's site. Some sites name another of their
+// hosts each time the page is read.
+export function isSiteMirror(title: LibraryManga, coverUrl: string, other: string): boolean {
+    const file = ({ pathname, search }: URL) => pathname + search
+    return (
+        file(new URL(coverUrl)) === file(new URL(other)) &&
+        isOnTitleSite(title, coverUrl) &&
+        isOnTitleSite(title, other)
+    )
+}
+
 // Whether a cover found for a title may be written to it: only a title without a cover takes one, so a cover
 // already there, from a catalog or another device, is never traded for the page's picture.
 export async function mayFillCover(mangaId: string, coverUrl: string): Promise<boolean> {
@@ -117,6 +128,11 @@ export async function canReadCoverHost(coverUrl: string): Promise<boolean> {
     } catch {
         return true
     }
+}
+
+// Loaded through weeb.ltd, which answers 404 also when the cover's own host is only down.
+export function isRoutedCover(coverUrl: string): boolean {
+    return proxiedCoverUrl(coverUrl) !== coverUrl
 }
 
 // null when its host says the cover is gone.
