@@ -21,11 +21,20 @@ function attributesOf(tag: string): Map<string, string> | undefined {
     return /^[\s/]*>/.test(tag.slice(end)) ? attributes : undefined
 }
 
-// The og:image of a page. The page is hostile input, so each tag is read once, up to a fixed length, and only so
-// many of them.
+// The og:image of a page, comments left out. The page is hostile input, so each tag is read once, up to a fixed
+// length, and only so many of them.
 export function ogImageFrom(html: string): string | undefined {
-    const opening = /<meta(?=[\s/])/gi
-    for (let count = 0; count < MAX_TAGS && opening.exec(html); count++) {
+    const opening = /<!--|<meta(?=[\s/])/gi
+    let tags = 0
+    for (let m = opening.exec(html); m && tags < MAX_TAGS; m = opening.exec(html)) {
+        if (m[0] === "<!--") {
+            // "<!-->" is a whole comment.
+            const end = html.indexOf("-->", m.index + 2)
+            if (end < 0) return undefined
+            opening.lastIndex = end + 3
+            continue
+        }
+        tags++
         const attributes = attributesOf(html.slice(opening.lastIndex, opening.lastIndex + MAX_TAG_LENGTH))
         const names = [attributes?.get("property"), attributes?.get("name")]
         const content = attributes?.get("content")?.trim()

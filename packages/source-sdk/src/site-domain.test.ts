@@ -29,6 +29,8 @@ describe("isOnSameSite", () => {
         ["cdn.example.com", "read.example.com"],
         ["cdn.example.com", "www.read.example.com"],
         ["other.com", "www.com"],
+        ["1.2.3.4", "2.3.4"],
+        ["", "reader.example"],
         ["other.localhost", "localhost"]
     ])("%s is not on the site %s", (host, site) => {
         expect(isOnSameSite(host, site)).toBe(false)

@@ -4,5 +4,7 @@
 export function isOnSameSite(host: string, siteHost: string): boolean {
     const base = siteHost.toLowerCase().replace(/^www\.(?=[^.]+\.)/, "")
     const name = host.toLowerCase()
-    return name === base || (base.includes(".") && name.endsWith(`.${base}`))
+    // A name whose last part is a number is an IP address, which has no hosts under it.
+    const isDomain = base.includes(".") && !/\.\d+$/.test(base)
+    return name === base || (isDomain && name.endsWith(`.${base}`))
 }

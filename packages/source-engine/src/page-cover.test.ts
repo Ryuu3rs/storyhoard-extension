@@ -35,6 +35,15 @@ describe("ogImageFrom", () => {
     })
 
     it.each([
+        ["a comment with another", `<!-- <meta property="og:image" content="/old.jpg"> -->`],
+        ["a comment over several lines", `<!--\n<meta property="og:image" content="/old.jpg">\n-->`],
+        ["empty comments", `<!----><!-->`]
+    ])("reads the tag after %s", (_name, comment) => {
+        expect(ogImageFrom(`${comment}<meta property="og:image" content="${COVER}">`)).toBe(COVER)
+    })
+
+    it.each([
+        ["a tag in a comment that never ends", `<!-- <meta property="og:image" content="${COVER}">`],
         ["og:image:width", `<meta property="og:image:width" content="1200">`],
         ["twitter:image", `<meta name="twitter:image" content="${COVER}">`],
         ["an attribute that only ends in content", `<meta property="og:image" data-content="${COVER}">`],
@@ -52,7 +61,10 @@ describe("ogImageFrom", () => {
         ["bare attributes", `<meta ${"a ".repeat(2000)}`],
         ["spaces", `<meta ${" ".repeat(4000)}`],
         ["equals signs", `<meta a${"=".repeat(4000)}`],
-        ["tag openings", `<meta `]
+        ["tag openings", `<meta `],
+        ["slashes", `<meta/`],
+        ["comments", `<!---->`],
+        ["comment openings", `<!--`]
     ])("takes little time on a page full of %s", (_name, part) => {
         const html = part.repeat(Math.ceil(3_000_000 / part.length))
         const start = performance.now()
