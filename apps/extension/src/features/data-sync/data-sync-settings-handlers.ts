@@ -1,6 +1,7 @@
 import { db } from "../../core/db/database"
 import { seedDatabase } from "../../core/repositories/library"
 import {
+    type AccountSide,
     createBackup,
     exportDatabase,
     importDatabase,
@@ -22,21 +23,31 @@ import { sampleEntries } from "../../lab/sample-library"
 
 const autoBackupSigKey = "autoBackupSig"
 
-// Library rows and source profiles were just replaced wholesale by an import, restore or sync pull. The account
-// sync starts over from a full pull, so restored values are weighed against the account instead of all being
-// sent as new edits.
+// An import, restore or sync pull replaces library rows and source profiles wholesale. The account sync starts over
+// from a full pull, so restored values are weighed against the account instead of all being sent as new edits.
 // Samples it brought back with their sample covers go first (store builds), then the sources the new
 // library uses are seeded (a restore may have wiped the profile rows) and the live registry is brought in
 // line with the stored rows, dropping sources the restore removed. A sync that was running starts over at once, so
 // anything that needs the library's sites waits for them as it does when the worker starts.
-async function reapplyStoredSources(): Promise<void> {
+async function rewriteLibrary(rewrite: (account: AccountSide) => ReturnType<typeof importDatabase>) {
+    let sources: Promise<void> | undefined
+    const { manga, chapters, skipped } = await resetSyncBaseline(async account => {
+        const result = await rewrite(account)
+        sources = reapplyStoredSources()
+        return result
+    })
+    await sources
+    return { manga, chapters, skipped }
+}
+
+function reapplyStoredSources(): Promise<void> {
     const sources = (async () => {
         await removeReturnedSamples().catch(error => console.error("[AMR] Removing returned samples failed", error))
         await runSourceMigrationSeed().catch(error => console.error("[AMR] Source migration seed failed", error))
         await resyncStoredArchProfiles()
     })()
     void beginUserSourcesInit(() => sources)
-    await Promise.all([resetSyncBaseline(), sources])
+    return sources
 }
 
 export const dataSyncSettingsHandlers: HandlerMap = {
@@ -50,10 +61,7 @@ export const dataSyncSettingsHandlers: HandlerMap = {
         // Pre-import safety net: snapshot the current library before applying any
         // mutation, so a bad import/merge can always be undone via data:backup:restore.
         await createBackup("pre-import")
-        const result = await importDatabase(request.envelope, request.resolutions)
-        // Re-register any imported source profiles the restore just wrote.
-        await reapplyStoredSources()
-        return result
+        return rewriteLibrary(account => importDatabase(request.envelope, request.resolutions, { account }))
     },
     ...(LAB_BUILD ? { "data:seed": () => seedDatabase(sampleEntries(Date.now())) } : {}),
     // Response: BackupSummary[] = { id, createdAt, reason }[] - small and safe to
@@ -63,9 +71,7 @@ export const dataSyncSettingsHandlers: HandlerMap = {
         return await listBackups()
     },
     "data:backup:restore": async request => {
-        const result = await restoreBackup(request.id)
-        await reapplyStoredSources()
-        return result
+        return rewriteLibrary(account => restoreBackup(request.id, account))
     },
     "sync:status": async () => {
         return await getSyncStatus()
@@ -89,9 +95,7 @@ export const dataSyncSettingsHandlers: HandlerMap = {
         // Same pre-mutation safety net as data:import - a pull overwrites/merges local
         // data too, so it deserves the same undo-via-backup guarantee.
         await createBackup("pre-sync-pull")
-        const result = await importDatabase(envelope)
-        await reapplyStoredSources()
-        return result
+        return rewriteLibrary(account => importDatabase(envelope, {}, { account }))
     },
     "settings:get": async () => {
         return await getSettings()
