@@ -238,7 +238,8 @@ describe("app section loading", () => {
             expect(app).not.toContain(`type: "${type}"`)
             expect(titleDrawer).toContain(`type: "${type}"`)
         }
-        expect(titleDrawer).toMatch(/onDestroy\(\(\) => \{\s*noteDraftForId = null\s*noteDraft = ""/)
+        expect(titleDrawer).toMatch(/onDestroy\(\(\) => \{\s*void saveNote\(\)\s*tagDraft = ""/)
+        expect(titleDrawer).toMatch(/<script lang="ts">[\s\S]*let noteDraft = \$state\(openNote\("", undefined\)\)/)
     })
 
     // "Find a site" once only scrolled to the sources section. On a title with no site that section is already
