@@ -40,7 +40,8 @@ import {
     resolveChapterUrl,
     resolveCoverFor,
     resolveMangaUrl,
-    tabOriginsForSource
+    tabOriginsForSource,
+    isReadSource
 } from "../sources"
 import { getSettings } from "../../settings"
 import { isBotBlocked } from "../on-page"
@@ -510,7 +511,9 @@ function titleIsOnSenderSite(manga: LibraryManga, ctx: Parameters<typeof content
 // A title's chapters on the site it is on. One read elsewhere, before a change of source or on the old site since,
 // only counts when its own site has none.
 function chaptersOfOwnSite(manga: LibraryManga, chapters: ChapterRecord[]): ChapterRecord[] {
-    const own = chapters.filter(({ sourceId, url }) => !isOnAnotherSite(manga, { sourceId, url }))
+    const own = chapters.filter(
+        ({ sourceId, url }) => !isOnAnotherSite(manga, { sourceId, url, isSource: isReadSource })
+    )
     return own.length > 0 ? own : chapters
 }
 
@@ -1516,7 +1519,7 @@ export const libraryHandlers: HandlerMap = {
         const link = hasRead && isChapterLink(manga.lastReadChapterUrl) ? manga.lastReadChapterUrl : undefined
         if (link !== undefined) {
             const sourceId = findSource(new URL(link))?.manifest.id ?? ""
-            if (!isOnAnotherSite(manga, { sourceId, url: link })) return { url: link }
+            if (!isOnAnotherSite(manga, { sourceId, url: link, isSource: isReadSource })) return { url: link }
         }
         if (byId) return { url: byId.url }
         if (hasRead) {
