@@ -11,6 +11,8 @@ import { resolveCoverFor } from "../sources"
 export const COVER_ANSWER_MS = 86_400_000
 export const COVER_RETRY_MS = 3_600_000
 export const COVER_MAX_FAILURES = 3
+// After this many answers in a row the site means the address it names, and is not just picking one of its hosts.
+export const COVER_SETTLED_TIMES = 3
 
 export type SiteTitle = { sourceId: string; sourceMangaId?: string; mangaUrl?: string }
 
@@ -35,7 +37,7 @@ const canAsk = (title: SiteTitle) => sourceRegistry.get(title.sourceId)?.resolve
 // "cooldown" follows every rule below, "refresh" skips the wait of a single title (the reader asked for covers), and
 // "insist" skips all of them (the reader is waiting on this one title).
 export type CoverAsk = "cooldown" | "refresh" | "insist"
-export type SiteCover = { url?: string; refused?: true }
+export type SiteCover = Pick<CoverAnswer, "url" | "refused" | "times" | "noPage">
 
 // The cover a title's series page names, or undefined when it gave no answer. The page is asked at most once a day
 // per title, and once an hour after a failure; in between, its last answer stands. A source that asks to slow down
@@ -55,12 +57,13 @@ export async function siteCoverOf(
         if (pausedUntil > now && pausedUntil <= now + COVER_RETRY_MS) return undefined
     }
     try {
+        let noPage = false
         const url = await resolveCoverFor(title).catch((error: unknown) => {
-            if (error instanceof SourceRequestError && (error.status === 404 || error.status === 410)) return undefined
+            noPage = error instanceof SourceRequestError && (error.status === 404 || error.status === 410)
+            if (noPage) return undefined
             throw error
         })
-        await noteSiteCover(title, url, url !== undefined && url === gone)
-        return url === undefined ? {} : { url }
+        return await noteSiteCover(title, url, { gone: url !== undefined && url === gone, noPage })
     } catch (error) {
         if (!canAsk(title)) return undefined
         await updateCoverLookups(({ answers, sources }) => {
@@ -77,19 +80,21 @@ export async function siteCoverOf(
     }
 }
 
-export async function noteSiteCover(title: SiteTitle, url: string | undefined, gone = false): Promise<void> {
-    if (!canAsk(title)) return
-    await updateCoverLookups(({ answers, sources }) => {
+export async function noteSiteCover(
+    title: SiteTitle,
+    url: string | undefined,
+    { gone = false, noPage = false } = {}
+): Promise<SiteCover> {
+    const answer: SiteCover = { ...(url === undefined ? {} : { url }), ...(noPage ? { noPage: true } : {}) }
+    if (!canAsk(title)) return answer
+    await updateCoverLookups(lookups => {
         const key = answerKey(title)
-        if (key !== undefined) {
-            answers[key] = {
-                at: Date.now(),
-                ...(url === undefined ? {} : { url }),
-                ...(gone ? { gone: true as const } : {})
-            }
-        }
-        delete sources[title.sourceId]
+        const last = lastSiteCover(lookups, title)
+        if (url !== undefined && last?.url === url) answer.times = (last.times ?? 1) + 1
+        if (key !== undefined) lookups.answers[key] = { at: Date.now(), ...answer, ...(gone ? { gone: true } : {}) }
+        delete lookups.sources[title.sourceId]
     })
+    return answer
 }
 
 // The picture at the address a title's series page named is one other titles have, so it is not downloaded again

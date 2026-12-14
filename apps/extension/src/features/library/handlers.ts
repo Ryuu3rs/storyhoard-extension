@@ -64,7 +64,7 @@ import {
     isSiteMirror,
     suspectCoverIds
 } from "./cover-fill"
-import { pruneSiteCovers, refuseSiteCover, siteCoverOf, type CoverAsk } from "./cover-lookup"
+import { COVER_SETTLED_TIMES, pruneSiteCovers, refuseSiteCover, siteCoverOf, type CoverAsk } from "./cover-lookup"
 import {
     holdersOfImage,
     includesAnotherWork,
@@ -495,25 +495,29 @@ async function runCoverBackfill(ask: CoverAsk, mangaId?: string): Promise<CoverB
                             // Catalog covers come from one place, and it being down is not news about this one.
                             if (storedRemoteCover && isCatalogCoverUrl(storedRemoteCover) && !gone) continue
                             const answer = await siteCoverOf(m, { ask, gone: gone ? storedRemoteCover : undefined })
-                            if (!answer) unanswered = true
-                            // A routed cover may only be out of reach, so it gives way to a newer one on its own
-                            // host and to no other.
-                            const isRouted = storedRemoteCover !== undefined && isRoutedCover(storedRemoteCover)
+                            if (!answer || answer.noPage) unanswered = true
                             const named = answer?.refused ? undefined : answer?.url
+                            // Without access here the stored address may well still load. One that looks like the
+                            // same picture takes its place once the site has kept naming it, or the reader asks.
+                            const isSettled = ask !== "cooldown" || (answer?.times ?? 1) >= COVER_SETTLED_TIMES
                             const isKept =
                                 named !== undefined &&
                                 storedRemoteCover !== undefined &&
+                                !canReadStored &&
+                                !isSettled &&
                                 isPublicCoverUrl(named) &&
-                                (isRouted
-                                    ? !isRoutedCover(named)
-                                    : ask === "cooldown" && !canReadStored && isSiteMirror(m, storedRemoteCover, named))
+                                isSiteMirror(m, storedRemoteCover, named)
                             if (!isKept) await tryUrl(named, "source")
                             // A cover the title has is given up for a catalog's only when nothing speaks for it: its
                             // host says it is gone and the site names none, or its host is one this device cannot
-                            // read and not the site's own (a list imported from elsewhere).
+                            // read and not the site's own (a list imported from elsewhere). A routed cover may only
+                            // be out of reach, so that takes the reader asking and the site no longer naming it.
                             if (!chosen && storedRemoteCover) {
+                                const mayOnlyBeDown =
+                                    isRoutedCover(storedRemoteCover) &&
+                                    (ask === "cooldown" || named === storedRemoteCover)
                                 const given = canReadStored
-                                    ? gone && !isRouted && answer !== undefined
+                                    ? gone && !mayOnlyBeDown && answer !== undefined
                                     : !isOnTitleSite(m, storedRemoteCover)
                                 if (!given) continue
                             }

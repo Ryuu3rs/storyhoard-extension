@@ -49,12 +49,11 @@ export function isOnTitleSite(title: LibraryManga, coverUrl: string): boolean {
     return hosts.some(host => isOnSameSite(hostname, host))
 }
 
-// Whether two addresses are one picture on two image hosts of the title's site. Some sites name another of their
-// hosts each time the page is read.
+// Whether two addresses look like one picture of the title's site. Some sites name another of their image hosts, or
+// another query, each time the page is read.
 export function isSiteMirror(title: LibraryManga, coverUrl: string, other: string): boolean {
-    const file = ({ pathname, search }: URL) => pathname + search
     return (
-        file(new URL(coverUrl)) === file(new URL(other)) &&
+        new URL(coverUrl).pathname === new URL(other).pathname &&
         isOnTitleSite(title, coverUrl) &&
         isOnTitleSite(title, other)
     )

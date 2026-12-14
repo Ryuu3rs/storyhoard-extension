@@ -855,7 +855,7 @@ describe("a cover the site is asked about", () => {
     it.each([
         ["the same one", "/covers/a/b.jpg", "/covers/a/b.jpg"],
         ["none", undefined, "/covers/a/b.jpg"],
-        ["one on its own site", `${ORIGIN}/covers/lantern.jpg`, "/covers/a/b.jpg"],
+        ["one on its own site", `${ORIGIN}/covers/lantern.jpg`, `${ORIGIN}/covers/lantern.jpg`],
         ["a newer one on the same host", "/covers/a/new.jpg", "/covers/a/new.jpg"]
     ])(
         "that loads through weeb.ltd and gets a 404 there, with the source naming %s",
@@ -881,6 +881,32 @@ describe("a cover the site is asked about", () => {
             expect(await coverOf("lantern-keeper")).toBe(address(expected))
         }
     )
+
+    it("that loads through weeb.ltd and is gone gives way to the catalog's when the reader asks", async () => {
+        const { PROXIED_COVER_HOSTS } = await import("./cover-crossorigin")
+        const coverUrl = `https://${PROXIED_COVER_HOSTS[0]}/covers/a/b.jpg`
+        net.aniList = [media(1, "The Lantern Keeper's Oath")]
+        net.page = () => page("", "The Lantern Keeper's Oath")
+        vi.spyOn(net.images, "answer").mockImplementation(url =>
+            url.includes("/api/cover?u=") ? new Response("no", { status: 404 }) : undefined
+        )
+        await db.manga.put(title("lantern-keeper", "The Lantern Keeper's Oath", { coverUrl }))
+        await backfill()
+        expect(await coverOf("lantern-keeper")).toBe(coverUrl)
+        await refreshCovers()
+        expect(await coverOf("lantern-keeper")).toBe(catalog)
+    })
+
+    it.each([404, 410])("that two names of one series share stays when the series page is gone (%i)", async status => {
+        net.page = () => new Response("gone", { status })
+        const shared = `${ORIGIN}/covers/shared.jpg`
+        await db.manga.bulkPut([
+            title("night-walker", "Night Walker", { coverUrl: shared }),
+            title("yoru-no-tabi", "Yoru no Tabi", { coverUrl: shared })
+        ])
+        await backfill()
+        expect([await coverOf("night-walker"), await coverOf("yoru-no-tabi")]).toEqual([shared, shared])
+    })
 
     it("is kept when its address is gone but the site gives no answer", async () => {
         goneImage(404)
@@ -963,6 +989,37 @@ describe("a dead cover on a host without access", () => {
         host = 2
         await refreshCovers()
         expect(await coverOf("lantern-keeper")).toBe(on(2))
+    })
+
+    const daily = async (count: number) => {
+        const seen: unknown[] = []
+        for (let day = 0; day < count; day++) {
+            await backfill()
+            seen.push(await coverOf("lantern-keeper"))
+            await later(COVER_ANSWER_MS)
+            clearSourceResponseCaches()
+        }
+        return seen
+    }
+
+    it("gives way to the same path on another image host once the site has kept naming it", async () => {
+        holdsAccess.mockImplementation(async ({ origins }) => !origins.some(o => o.includes("cdn")))
+        const old = "https://cdn1.reader.example/covers/a.jpg"
+        net.cover = "https://cdn2.reader.example/covers/a.jpg"
+        await db.manga.put(title("lantern-keeper", "The Lantern Keeper's Oath", { coverUrl: old }))
+        expect(await daily(4)).toEqual([old, old, net.cover, net.cover])
+    })
+
+    it("stays when only the query of the address changes each time", async () => {
+        let asks = 0
+        net.page = () =>
+            page(
+                `<meta property="og:image" content="https://cdn.reader.example/covers/a.jpg?t=${++asks}"/>`,
+                "The Lantern Keeper's Oath"
+            )
+        await db.manga.put(title("lantern-keeper", "The Lantern Keeper's Oath"))
+        expect(new Set(await daily(5)).size).toBe(1)
+        expect(asks).toBe(5)
     })
 
     it("gives way to the catalog's when its host is not the site's, as in an imported list", async () => {
