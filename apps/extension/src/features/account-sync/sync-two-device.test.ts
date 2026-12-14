@@ -3792,6 +3792,43 @@ describe("a restore or import over removals the account already took", () => {
         }
     )
 
+    it.each(SEEDS.flatMap(seed => (["cut off", "unanswered"] as const).map(push => [push, seed] as const)))(
+        "a removal that lost to another device's edit and a push that was %s: later edits still arrive (seed %i)",
+        async (push, seed) => {
+            const random = rng(seed)
+            account.pageSize = 1 + (seed % 3)
+            const [a, b] = await startWith(title("x", READ), title("y"))
+            await on(b, () => removeHere("x"))
+            const addedByHand = random() < 0.5
+            if (addedByHand && random() < 0.5) await on(b, () => addHere("x"))
+            await on(a, async () => {
+                tick()
+                await setMangaNote("x", "from A")
+            })
+            await sync(a)
+            if (addedByHand && !b.manga.some(m => m.id === "x")) await on(b, () => addHere("x"))
+            const serve = fetchMock.getMockImplementation()!
+            if (push === "unanswered") account.loseNextAnswer = true
+            else {
+                fetchMock.mockImplementation(async (url, init) =>
+                    init?.method === "POST" ? json({ error: "bad gateway" }, 502) : serve(url, init)
+                )
+            }
+            tick()
+            expect((await on(b, () => runAccountSync())).syncProblem).toBe("failed")
+            fetchMock.mockImplementation(serve)
+            account.loseNextAnswer = false
+            await on(a, () => readHere("x", 30))
+            await (random() < 0.5 ? converge(a, b) : converge(b, a))
+            await converge(a, b)
+            expect(heldBy([a, b]).map(([, notes, read]) => [notes, read])).toEqual([
+                ["from A", 30],
+                ["from A", 30]
+            ])
+            await quiet(a, b)
+        }
+    )
+
     it("removed, added by hand and imported before a sync: another device's note and progress stay", async () => {
         const [a, b] = await startWith(title("x", READ), title("y"))
         const file = await on(a, () => exportDatabase())

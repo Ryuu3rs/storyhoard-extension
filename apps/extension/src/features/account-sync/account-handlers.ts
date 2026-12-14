@@ -386,9 +386,12 @@ export async function applyRemoteItem(raw: SyncItem): Promise<boolean> {
         if (followed) pendingPromotions.set(item.sourceId, followed)
     }
     // Removed and added again here before a sync: the account's copy is of the old title, which the re-add
-    // replaces, so it must not be merged into the new one.
+    // replaces, so it must not be merged into the new one. A copy edited since the removal outlives it, so it is
+    // merged: the account refuses that removal, and the pull moves on past this row either way.
     const parkedRemoval = (await getTombstones())[item.clientId]
-    if (parkedRemoval !== undefined && placedHereAt(present) > parkedRemoval) return false
+    if (parkedRemoval !== undefined && parkedRemoval >= item.clientUpdatedAt && placedHereAt(present) > parkedRemoval) {
+        return false
+    }
     const stored = await db.syncShadow.get(item.clientId)
     const held = stored?.gone ? undefined : stored
     const shadow = liveShadow(held)
