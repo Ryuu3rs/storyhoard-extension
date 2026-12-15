@@ -12,6 +12,15 @@ vi.mock("../sources/sources", () => ({
     resolveChapterUrl: vi.fn()
 }))
 
+// Off in the shipped code for now. The tests of saving a chapter run with it on.
+const config = vi.hoisted(() => ({ offlineDownloads: true }))
+vi.mock("../../core/config", async importOriginal => ({
+    ...(await importOriginal<typeof import("../../core/config")>()),
+    get OFFLINE_DOWNLOADS_ENABLED() {
+        return config.offlineDownloads
+    }
+}))
+
 import { resolveChapterUrl } from "../sources/sources"
 import { downloadsBookmarksAnalyticsHandlers } from "./downloads-bookmarks-analytics-handlers"
 
@@ -93,6 +102,36 @@ describe("chapter:download library guard", () => {
         expect(resolveChapterUrl).toHaveBeenCalledTimes(1) // shared promise, not 2
 
         vi.unstubAllGlobals()
+    })
+})
+
+describe("offline downloads turned off", () => {
+    beforeEach(() => {
+        config.offlineDownloads = false
+        return () => {
+            config.offlineDownloads = true
+        }
+    })
+
+    it("saves nothing and asks no site", async () => {
+        await expect(
+            downloadsBookmarksAnalyticsHandlers["chapter:download"]!(
+                { type: "chapter:download", url: "https://demo.example/chapter/1" },
+                ctx
+            )
+        ).rejects.toThrow("turned off")
+        expect(resolveChapterUrl).not.toHaveBeenCalled()
+        expect(await db.downloads.count()).toBe(0)
+    })
+
+    it("keeps a chapter saved before readable and removable", async () => {
+        const saved = { chapterId: chapter.id, mangaId: manga.id, pageCount: 1, pageBlobs: [], downloadedAt: 1 }
+        await db.downloads.put(saved)
+        const read = downloadsBookmarksAnalyticsHandlers["chapter:download:get"]!
+        expect(await read({ type: "chapter:download:get", chapterId: chapter.id }, ctx)).toMatchObject(saved)
+        const remove = downloadsBookmarksAnalyticsHandlers["chapter:download:remove"]!
+        await remove({ type: "chapter:download:remove", chapterId: chapter.id }, ctx)
+        expect(await db.downloads.count()).toBe(0)
     })
 })
 

@@ -9,6 +9,7 @@ import {
     registerStoredArchProfiles,
     storedRowAccessPatterns
 } from "./arch-sources"
+import { forgetCoverLookups } from "../../core/repositories/covers"
 import { db, type LibraryManga } from "../../core/db/database"
 import { isSiteWideUrl } from "../../core/chapter-urls"
 import { buildAdoptRequest, resolveSource } from "../titles"
@@ -139,6 +140,7 @@ export const fixItHandlers: HandlerMap = {
         // The user turned this site on from the fix-it page, which counts as choosing it.
         await approveSiteOrigins(patterns)
         await registerStoredArchProfiles({ onlyUnresolved: true })
+        await forgetCoverLookups(request.sourceId)
         return { enabled: getSourceById(request.sourceId) !== undefined && !(await lacksSiteAccess(request.sourceId)) }
     },
 

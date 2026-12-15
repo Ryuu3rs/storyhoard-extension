@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest"
 import type { LibraryManga } from "../../core/db/database"
 import { hasNoSite } from "../titles/find-source"
 import { LIBRARY_STATUSES } from "./library-controls"
-import { effectiveReadingStatus, hasNewerChapters, isOngoing, neverRead } from "./reading-status"
+import { effectiveReadingStatus, hasNewerChapters, isOngoing, neverRead, wantsUpdates } from "./reading-status"
 import { countStatuses, rowStatusFacts, statusFacts, statusMatches } from "./status-filter"
 
 const DAY = 86_400_000
@@ -157,5 +157,12 @@ describe("rowStatusFacts", () => {
         expect(before).toEqual(statusFacts(m, { ...opts, now: NOW + 2 * DAY }))
         expect(after.effective).toBe("on-hold")
         expect(after).toEqual(statusFacts(m, { ...opts, now: NOW + 2 * DAY + 1 }))
+    })
+})
+
+describe("wantsUpdates", () => {
+    it("is off for titles put aside or finished with", () => {
+        expect((["unread", "reading", "planning"] as const).every(wantsUpdates)).toBe(true)
+        expect((["on-hold", "dropped", "completed"] as const).some(wantsUpdates)).toBe(false)
     })
 })

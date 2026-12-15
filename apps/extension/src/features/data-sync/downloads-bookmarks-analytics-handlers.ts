@@ -1,4 +1,5 @@
 import { SourceError } from "@amr/source-sdk"
+import { OFFLINE_DOWNLOADS_ENABLED } from "../../core/config"
 import { db } from "../../core/db/database"
 import { getDownload, listDownloads, removeDownload, saveDownload } from "../../core/repositories/downloads"
 import {
@@ -200,7 +201,10 @@ async function runChapterDownload(url: string): Promise<{ chapterId: string; pag
 }
 
 export const downloadsBookmarksAnalyticsHandlers: HandlerMap = {
-    "chapter:download": request => {
+    "chapter:download": async request => {
+        if (!OFFLINE_DOWNLOADS_ENABLED) {
+            throw new SourceError("invalid-input", "Saving chapters for offline reading is turned off for now.")
+        }
         const existing = inFlightDownloads.get(request.url)
         if (existing) return existing
         const run = runChapterDownload(request.url)

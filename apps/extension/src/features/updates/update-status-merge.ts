@@ -15,6 +15,8 @@ export type MergeableStatus = {
     checkedAt: number
     errors?: Row[]
     relinkTitles?: Row[]
+    // Titles whose last list came back empty or stopped short, behind the counts by site.
+    listTitles?: Row[]
     needsVerify?: Row[]
     failedTitleIds?: TitleIds
     relinkTitleIds?: TitleIds
@@ -135,6 +137,7 @@ export function mergeSourceStatus<T extends MergeableStatus>(
         failed: Math.max(0, previous.failed - sum(previous.failuresBySource, ids)) + sum(run.failuresBySource, ids),
         errors: replaceRows(previous.errors, ids, run.errors),
         relinkTitles: replaceRows(previous.relinkTitles, ids, run.relinkTitles),
+        listTitles: replaceRows(previous.listTitles, ids, run.listTitles),
         failedTitleIds: replaceKeys(
             titleIds(previous.failedTitleIds, previous.errors),
             ids,
@@ -250,6 +253,7 @@ export function mergeTitleStatus<T extends MergeableStatus>(
         failed: totalCounts(failuresBySource),
         errors: [...(run.errors ?? []), ...dropChecked(previous.errors, checkedIds)],
         relinkTitles: [...(run.relinkTitles ?? []), ...dropChecked(previous.relinkTitles, checkedIds)],
+        listTitles: [...(run.listTitles ?? []), ...dropChecked(previous.listTitles, checkedIds)],
         failedTitleIds,
         relinkTitleIds,
         failedUnlisted,
@@ -257,5 +261,106 @@ export function mergeTitleStatus<T extends MergeableStatus>(
         failuresBySource,
         needsRelink: countIds(relinkTitleIds, relinkUnlisted),
         ...replaceNotices(previous, run, reachedSources)
+    }
+}
+
+const without = (counts: Counts | undefined, gone: Counts): Counts =>
+    Object.fromEntries(
+        Object.entries(counts ?? {})
+            .map(([sourceId, count]) => [sourceId, count - (gone[sourceId] ?? 0)] as const)
+            .filter(([, count]) => count > 0)
+    )
+
+// What the library holds now, as far as the stored problems are concerned.
+export type CheckedLibrary = {
+    // The sites a title is checked on. Undefined for a title that is gone, on hold or tracked by hand.
+    sitesOf(mangaId: string): readonly string[] | undefined
+    // How many titles are checked on a site.
+    titlesOn(sourceId: string): number
+}
+
+// Problems are written by a check and stay until the next one that reaches the title. A title the reader removed,
+// moved to another source, put on hold or tracks by hand is never reached there again, so its part of the status
+// is taken out here. The same status comes back when nothing in it is out of date.
+export function dropSettledTitles<T extends MergeableStatus>(status: T, library: CheckedLibrary): T {
+    let changed = false
+    const settled = (mangaId: string, sourceId: string | undefined) => {
+        if (!mangaId) return false
+        const sites = library.sitesOf(mangaId)
+        return !sites || (sourceId !== undefined && !sites.includes(sourceId))
+    }
+    const keepRows = (rows: Row[] | undefined) =>
+        rows?.filter(row => row.mangaId === undefined || !settled(row.mangaId, row.sourceId))
+    const prune = (stored: TitleIds | undefined, rows: Row[] | undefined, unlisted: Counts) => {
+        const ids: TitleIds = {}
+        const gone: Counts = {}
+        for (const [sourceId, list] of Object.entries(titleIds(stored, rows))) {
+            const kept = list.filter(id => !settled(id, sourceId))
+            if (kept.length > 0) ids[sourceId] = kept
+            if (kept.length < list.length) gone[sourceId] = list.length - kept.length
+        }
+        if (Object.keys(gone).length > 0) changed = true
+        return { ids, gone, unlisted }
+    }
+    const failed = prune(
+        status.failedTitleIds,
+        status.errors,
+        unlistedCounts(status.failedTitleIds, status.errors, status.failuresBySource, status.failedUnlisted)
+    )
+    const relink = prune(
+        status.relinkTitleIds,
+        status.relinkTitles,
+        unlistedCounts(status.relinkTitleIds, status.relinkTitles, status.needsRelink, status.relinkUnlisted)
+    )
+    const errors = keepRows(status.errors)
+    const relinkTitles = keepRows(status.relinkTitles)
+    const listTitles = keepRows(status.listTitles)
+    if (
+        errors?.length !== status.errors?.length ||
+        relinkTitles?.length !== status.relinkTitles?.length ||
+        listTitles?.length !== status.listTitles?.length
+    ) {
+        changed = true
+    }
+
+    // These name no titles, only how many a site had, which is never more than it has now.
+    const atMost = (counts: Counts | undefined): Counts | undefined => {
+        if (!counts) return undefined
+        const out: Counts = {}
+        for (const [sourceId, count] of Object.entries(counts)) {
+            const left = Math.min(count, library.titlesOn(sourceId))
+            if (left > 0) out[sourceId] = left
+            if (left !== count) changed = true
+        }
+        return out
+    }
+    const notices = {
+        skippedSources: atMost(status.skippedSources),
+        trackingOnly: atMost(status.trackingOnly),
+        emptyLists: atMost(status.emptyLists),
+        shortLists: atMost(status.shortLists)
+    }
+    const needsVerify = status.needsVerify?.flatMap(row => {
+        const count = typeof row["count"] === "number" ? row["count"] : 1
+        const left = row.sourceId === undefined ? count : Math.min(count, library.titlesOn(row.sourceId))
+        if (left === count) return [row]
+        changed = true
+        return left > 0 ? [{ ...row, count: left }] : []
+    })
+    if (!changed) return status
+    return {
+        ...status,
+        ...(errors ? { errors } : {}),
+        ...(relinkTitles ? { relinkTitles } : {}),
+        ...(listTitles ? { listTitles } : {}),
+        failedTitleIds: failed.ids,
+        relinkTitleIds: relink.ids,
+        failedUnlisted: failed.unlisted,
+        relinkUnlisted: relink.unlisted,
+        failuresBySource: without(status.failuresBySource, failed.gone),
+        needsRelink: without(status.needsRelink, relink.gone),
+        failed: Math.max(0, status.failed - totalCounts(failed.gone)),
+        ...Object.fromEntries(Object.entries(notices).filter(([, counts]) => counts !== undefined)),
+        ...(needsVerify ? { needsVerify } : {})
     }
 }

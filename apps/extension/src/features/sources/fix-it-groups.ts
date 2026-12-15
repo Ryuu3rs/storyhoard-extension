@@ -76,6 +76,9 @@ const ERROR_DETAIL: Record<string, string> = {
     "http-429": "Too many requests"
 }
 
+export const errorDetail = (row: ErrorRow): string => ERROR_DETAIL[causeOf(row)] ?? row.message
+export const relinkDetail = (row: RelinkRow): string => RELINK_DETAIL[row.reason ?? "no-link"]
+
 const titleCount = (counts: Record<string, number> | undefined, sourceId: string): number => {
     const n = counts?.[sourceId]
     return typeof n === "number" && Number.isFinite(n) && n > 0 ? n : 0
@@ -105,7 +108,7 @@ export function groupUpdateProblems(
             mangaId: row.mangaId,
             title: row.title,
             sourceId: row.sourceId,
-            detail: RELINK_DETAIL[reason]
+            detail: relinkDetail(row)
         }
         if (reason === "site-off") {
             const list = bySite.get(row.sourceId) ?? []
@@ -126,7 +129,7 @@ export function groupUpdateProblems(
             mangaId: row.mangaId,
             title: row.title,
             sourceId: row.sourceId ?? "",
-            detail: ERROR_DETAIL[cause] ?? row.message
+            detail: errorDetail(row)
         }
         if (LOST_CAUSES.has(cause)) groups.lost.push(title)
         else if (cause === "request-limit") groups.tooLong.push(title)

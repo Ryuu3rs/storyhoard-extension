@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest"
-import { ROW_PATCH_LIMIT, changedRows, wakesLibrary, wakesReaderChapters } from "./page-refresh"
+import { ROW_PATCH_LIMIT, changedRows, touchedTitles, wakesLibrary, wakesReaderChapters } from "./page-refresh"
 
 describe("wakesLibrary", () => {
     it("wakes for a change to any store the library shows", () => {
@@ -64,5 +64,21 @@ describe("changedRows", () => {
         expect(changedRows([{ table: "manga" }])).toBe("all")
         const many = Array.from({ length: ROW_PATCH_LIMIT + 1 }, (_, i) => `t${i}`)
         expect(changedRows([{ table: "manga", ids: many }])).toBe("all")
+    })
+})
+
+describe("touchedTitles", () => {
+    const open = new Set(["t1", "t2"])
+    const tables = ["manga", "chapters"] as const
+
+    it("names the open titles a change to these stores touched", () => {
+        expect(touchedTitles([{ table: "manga", ids: ["t2", "t9"] }], tables, open)).toEqual(["t2"])
+        expect(touchedTitles([{ table: "chapters", ids: ["c1"], titleIds: ["t1"] }], tables, open)).toEqual(["t1"])
+        expect(touchedTitles([{ table: "progress", titleIds: ["t1"] }], tables, open)).toEqual([])
+    })
+
+    it("names every open title after a change that names none", () => {
+        expect(touchedTitles([{ table: "chapters", ids: ["c1"] }], tables, open)).toEqual(["t1", "t2"])
+        expect(touchedTitles([{ table: "manga" }], tables, open)).toEqual(["t1", "t2"])
     })
 })

@@ -68,12 +68,12 @@
     let stats = $state<Stats>()
     let statsLoadedVersion = 0
     let activity = $state<ActivityDay[]>([])
-    let activityLoaded = false
     let analyticsSummary = $state<AnalyticsSummary | null>(null)
     let analyticsLoaded = false
 </script>
 
 <script lang="ts">
+    import { OFFLINE_DOWNLOADS_ENABLED } from "../../../src/core/config"
     import { sources } from "../../../src/ui/stores/sources.svelte"
     import { sendRuntimeMessage } from "../../../src/runtime"
     import { nav } from "../../../src/ui/stores/nav.svelte"
@@ -97,7 +97,7 @@
 
     const settings = $derived(settingsStore.value)
 
-    // stats:get scans the progress and history tables, so it runs only while Stats is open. A load or refresh
+    // stats:get and activity:get scan the progress and history tables, so it runs only while Stats is open. A load or refresh
     // in the page bumps statsVersion to mark the numbers stale, and they are fetched again while Stats shows.
     $effect(() => {
         if (statsVersion !== statsLoadedVersion) {
@@ -105,15 +105,9 @@
             void sendRuntimeMessage<typeof stats>({ type: "stats:get" }).then(result => {
                 stats = result
             })
-        }
-    })
-
-    $effect(() => {
-        if (!activityLoaded) {
-            activityLoaded = true
             void sendRuntimeMessage<ActivityDay[]>({ type: "activity:get" })
                 .then(d => (activity = d))
-                .catch(() => (activity = []))
+                .catch(() => undefined)
         }
     })
 
@@ -153,7 +147,9 @@
 <div class="stat-row">
     <div class="stat-box"><strong>{stats?.completedSeries ?? 0}</strong><span>Series done</span></div>
     <div class="stat-box"><strong>{stats?.sourcesUsed ?? 0}</strong><span>Sources</span></div>
-    <div class="stat-box"><strong>{stats?.downloadedChapters ?? 0}</strong><span>Offline</span></div>
+    {#if OFFLINE_DOWNLOADS_ENABLED}
+        <div class="stat-box"><strong>{stats?.downloadedChapters ?? 0}</strong><span>Offline</span></div>
+    {/if}
     <div class="stat-box"><strong>{stats?.ratedCount ?? 0}</strong><span>Rated</span></div>
 </div>
 <div class="stat-row">

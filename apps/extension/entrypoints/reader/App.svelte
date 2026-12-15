@@ -2,6 +2,7 @@
     import type { ReadingProgress } from "@amr/contracts"
     import type { ResolvedChapter } from "@amr/source-sdk"
     import { onDestroy, onMount } from "svelte"
+    import { OFFLINE_DOWNLOADS_ENABLED } from "../../src/core/config"
     import { sendRuntimeMessage } from "../../src/runtime"
     import { sources } from "../../src/ui/stores/sources.svelte"
     import { AMR_KOFI_URL, AMR_SUPPORT_LABEL, supportPlatform } from "../../src/support"
@@ -1324,7 +1325,7 @@
                     onclick={() => void removeChapterDownload()}>
                     {removingDownload ? "…" : "✓ Offline"}
                 </button>
-            {:else}
+            {:else if OFFLINE_DOWNLOADS_ENABLED}
                 <button
                     type="button"
                     class="btn-sm"

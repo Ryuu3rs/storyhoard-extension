@@ -1,13 +1,14 @@
 <script module lang="ts">
     import { onDestroy, untrack } from "svelte"
     import type { LibraryManga } from "../../../src/ui/row-types"
-    import { effectiveReadingStatus } from "../../../src/features/library/reading-status"
+    import { caughtUpLine, effectiveReadingStatus, neverRead } from "../../../src/features/library/reading-status"
     import { sendRuntimeMessage } from "../../../src/runtime"
     import { isStillSample as isSeedData } from "../../../src/core/sample-rows"
-    import { proxiedCoverUrl } from "../../../src/features/library/cover-crossorigin"
+    import { blursCover } from "../../../src/ui/cover-view"
     import { createGenreLookup } from "../../../src/features/library/genre-lookup"
     import { changedNote, followStoredNote, openNote } from "../../../src/features/library/note-draft"
     import { isOfficialUrl } from "../../../src/features/sources/official-sources"
+    import { titleCheckLine, type TitleCheckStatus } from "../../../src/features/sources/title-check-line"
     import { holdFocus } from "../../../src/ui/focus-trap"
     import { openExternal } from "../../../src/ui/open-external"
     import { normTitle } from "../../../src/features/titles/reconcile-match"
@@ -152,8 +153,7 @@
         updateStatus,
         hasPermission,
         autoPauseDays,
-        coverSrcs,
-        failedCovers,
+        coverSrc,
         refreshingCovers,
         sourcesRefresh,
         trackingOnlySourceIds,
@@ -174,16 +174,15 @@
         library: LibraryManga[]
         detailManga: LibraryManga | null
         openSourceError: string
-        updateStatus: { relinkTitles?: Parameters<typeof isFlaggedForRelink>[0] } | null
+        updateStatus: (TitleCheckStatus & { checkedAt?: number }) | null
         hasPermission: boolean
         autoPauseDays: number
-        coverSrcs: Record<string, string>
-        failedCovers: Set<string>
+        coverSrc: (manga: LibraryManga) => string | undefined
         refreshingCovers: boolean
         sourcesRefresh: number
         trackingOnlySourceIds: string[]
         load: () => Promise<void>
-        coverFailed: (id: string) => void
+        coverFailed: (src: string) => void
         coverHue: (title: string) => number
         rate: (manga: LibraryManga, value: number) => Promise<void>
         markCaughtUp: (manga: LibraryManga) => Promise<void>
@@ -307,6 +306,21 @@
                 })
                 .catch(() => {})
         }
+    })
+
+    let lastCheckedAt = $state<number | null | undefined>()
+    let lastCheckedFor = ""
+    $effect(() => {
+        const id = detailManga?.id
+        void updateStatus?.checkedAt
+        if (!id) return
+        if (lastCheckedFor !== id) lastCheckedAt = undefined
+        lastCheckedFor = id
+        void sendRuntimeMessage<number | null>({ type: "updates:last-checked", mangaId: id })
+            .then(at => {
+                if (lastCheckedFor === id) lastCheckedAt = at
+            })
+            .catch(() => undefined)
     })
 
     // Effective status of the title open in the detail modal, for the Status button row.
@@ -496,6 +510,15 @@
 {#if detailManga}
     {@const noSite = hasNoSite(detailManga)}
     {@const relink = isFlaggedForRelink(updateStatus?.relinkTitles, detailManga.id)}
+    {@const cover = coverSrc(detailManga)}
+    {@const checkLine = titleCheckLine(updateStatus, {
+        mangaId: detailManga.id,
+        sourceId: detailManga.sourceId,
+        manual: detailManga.manualTracking === true,
+        onHold: detailManga.onHold === true,
+        visitsOnly: trackingOnlySourceIds.includes(detailManga.sourceId),
+        lastCheckedAt
+    })}
     {@const readCh = detailManga.lastReadChapterNumber}
     {@const latestCh = detailManga.latestChapterNumber}
     {@const behindBy =
@@ -524,11 +547,11 @@
             <aside class="detail-left">
                 <div class="detail-id">
                     <div class="detail-cover">
-                        {#if (coverSrcs[detailManga.id] ?? detailManga.coverUrl) && !failedCovers.has(detailManga.id)}<img
-                                src={proxiedCoverUrl(coverSrcs[detailManga.id] ?? detailManga.coverUrl)}
+                        {#if cover}<img
+                                src={cover}
                                 alt=""
-                                class:nsfw-blur={detailManga.nsfw && (settings?.blurNsfw ?? true)}
-                                onerror={() => detailManga && coverFailed(detailManga.id)} />{:else}<span
+                                class:nsfw-blur={blursCover(detailManga, settings)}
+                                onerror={() => coverFailed(cover)} />{:else}<span
                                 class="cover-initial"
                                 class:loading={refreshingCovers}
                                 style="--ph-hue:{coverHue(detailManga.title)}"
@@ -601,14 +624,10 @@
                             </div>
                         {/if}
                         <span class="detail-hint">
-                            {#if relink}
-                                Its site stopped answering. Your progress is kept.
-                            {:else if behindBy > 0 && readCh !== undefined}
+                            {#if behindBy > 0 && readCh !== undefined && !relink}
                                 Next: Ch {readCh + 1} of {latestCh}
-                            {:else if detailManga.manualTracking}
-                                Manual tracking
                             {:else}
-                                Up to date
+                                {checkLine ?? caughtUpLine(detailManga)}
                             {/if}
                         </span>
                     </div>
@@ -658,6 +677,8 @@
                             type="button"
                             class:active={detailEff === "planning"}
                             aria-pressed={detailEff === "planning"}
+                            disabled={!neverRead(detailManga)}
+                            title={neverRead(detailManga) ? undefined : "For titles you have not started yet"}
                             onclick={() => detailManga && void detailSetStatus(detailManga, "planning")}
                             >Planning</button>
                     </div>

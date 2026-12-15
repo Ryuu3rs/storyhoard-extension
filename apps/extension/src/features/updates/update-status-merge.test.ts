@@ -1,5 +1,11 @@
 import { describe, expect, it } from "vitest"
-import { mergeSiteOffTitles, mergeSourceStatus, mergeTitleStatus, type MergeableStatus } from "./update-status-merge"
+import {
+    dropSettledTitles,
+    mergeSiteOffTitles,
+    mergeSourceStatus,
+    mergeTitleStatus,
+    type MergeableStatus
+} from "./update-status-merge"
 
 const ERROR_ROWS_CAP = 200
 
@@ -90,6 +96,27 @@ describe("mergeTitleStatus", () => {
         needsRelink: {},
         causesBySource: {},
         ...extra
+    })
+
+    it("replaces the short and empty list notes of the titles it checked, and keeps the others", () => {
+        const before = {
+            ...previous,
+            listTitles: [
+                { mangaId: "a", sourceId: "s1", kind: "short" },
+                { mangaId: "b", sourceId: "s2", kind: "empty" }
+            ]
+        } as MergeableStatus
+        const run = scheduledRun({ listTitles: [{ mangaId: "d", sourceId: "s1" }] })
+
+        const merged = mergeTitleStatus(before, run, new Set(["a", "d"]), new Set(["s1"]))
+
+        expect(merged.listTitles?.map(row => row.mangaId)).toEqual(["d", "b"])
+        expect(
+            dropSettledTitles(merged, {
+                sitesOf: id => (id === "d" ? undefined : ["s1", "s2"]),
+                titlesOn: () => 5
+            }).listTitles?.map(row => row.mangaId)
+        ).toEqual(["b"])
     })
 
     it("keeps the problems of titles the run did not check", () => {
@@ -273,5 +300,56 @@ describe("mergeSiteOffTitles", () => {
         expect(merged.relinkTitles?.map(row => row.mangaId).sort()).toEqual(["a", "b", "c"])
         expect(merged.needsRelink).toEqual({ s1: 2, s2: 1 })
         expect(merged.checkedAt).toBe(5)
+    })
+})
+
+describe("dropSettledTitles", () => {
+    const library = (sites: Record<string, string[]>) => ({
+        sitesOf: (id: string) => sites[id],
+        titlesOn: (sourceId: string) => Object.values(sites).filter(list => list.includes(sourceId)).length
+    })
+    const everyTitle = { a: ["s1"], b: ["s2"], c: ["s2"], d: ["s1"] }
+
+    it("hands back the same status when every title is still checked where it failed", () => {
+        expect(dropSettledTitles(previous, library(everyTitle))).toBe(previous)
+    })
+
+    it("takes a title that is gone out of the rows and the counts", () => {
+        const { b: _gone, ...left } = everyTitle
+        const next = dropSettledTitles(previous, library(left))
+
+        expect(next.errors?.map(row => row.mangaId)).toEqual(["a", "c"])
+        expect(next).toMatchObject({ failed: 2, failuresBySource: { s1: 1, s2: 1 }, needsRelink: { s1: 1 } })
+    })
+
+    it("takes out a title that moved to another site, and keeps one whose link names the failing site", () => {
+        const next = dropSettledTitles(previous, library({ ...everyTitle, a: ["s3"], d: ["s4", "s1"] }))
+
+        expect(next.failuresBySource).toEqual({ s2: 2 })
+        expect(next.relinkTitles?.map(row => row.mangaId)).toEqual(["d"])
+    })
+
+    it("keeps the part of a count no row names", () => {
+        const { a: _gone, ...left } = everyTitle
+        const next = dropSettledTitles({ ...previous, failed: 12, failuresBySource: { s1: 10, s2: 2 } }, library(left))
+
+        expect(next).toMatchObject({ failed: 11, failuresBySource: { s1: 9, s2: 2 }, failedUnlisted: { s1: 9 } })
+    })
+
+    it("never shows more titles waiting on a site than the site has", () => {
+        const notices = {
+            ...previous,
+            needsVerify: [{ origin: "https://s2.example", sourceId: "s2", count: 4 }],
+            shortLists: { s1: 2, s9: 1 }
+        }
+        const next = dropSettledTitles(notices, library(everyTitle))
+
+        expect(next.needsVerify).toEqual([{ origin: "https://s2.example", sourceId: "s2", count: 2 }])
+        expect(next.shortLists).toEqual({ s1: 2 })
+    })
+
+    it("keeps the row of a check that could not start", () => {
+        const failed = { ...previous, errors: [{ mangaId: "", title: "Update check" }], failuresBySource: {} }
+        expect(dropSettledTitles(failed, library(everyTitle)).errors).toHaveLength(1)
     })
 })

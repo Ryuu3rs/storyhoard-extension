@@ -359,9 +359,12 @@ export async function applyRemoteItem(raw: SyncItem): Promise<boolean> {
     if (!present) {
         // A removal still waiting to reach the server must not be undone by the row it is about to delete.
         const parked = (await getTombstones())[item.clientId]
-        if (parked !== undefined && parked >= item.clientUpdatedAt) return false
+        if (parked !== undefined && parked > item.clientUpdatedAt) return false
         const followed = await followedSiteOf(item.sourceId)
         const created = await createFromRemote(item, values)
+        // The removal lost to this newer copy. Left parked, it would make the title look like one the reader added
+        // again here, and the next sync would skip what other devices do to it.
+        if (created === true && parked !== undefined) await clearTombstones({ [item.clientId]: parked })
         if (created !== "present") {
             // A title read on a site before it was added comes back under its detected id. On a device that has
             // added the site it is moved, or merged, under that site as the add would have done here.

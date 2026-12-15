@@ -1,4 +1,5 @@
 import type { ChapterRecord } from "@amr/contracts"
+import { OFFLINE_DOWNLOADS_ENABLED } from "../../core/config"
 import { KeyedView, ViewSummary, titleKeys } from "../../core/views/keyed-view"
 import { db, type HistoryEvent } from "../../core/db/database"
 import { titleRows } from "../../core/views/title-rows"
@@ -446,7 +447,9 @@ export async function getLocalStats() {
         completedSeries,
         estimatedMinutes: completedChapters * 5,
         minutesThisWeek: chaptersThisWeek * 5,
-        achievements: ACHIEVEMENT_DEFS.map(def => ({
+        achievements: ACHIEVEMENT_DEFS.filter(
+            def => OFFLINE_DOWNLOADS_ENABLED || def.category !== "Offline" || def.metric >= def.target
+        ).map(def => ({
             id: def.id,
             title: def.title,
             description: def.description,

@@ -178,6 +178,10 @@ button.primary {
     border-radius: 5px;
     background: #222c38;
 }
+.cover.nsfw-blur {
+    filter: blur(8px);
+    clip-path: inset(0 round 5px);
+}
 .cover.placeholder {
     display: grid;
     place-items: center;

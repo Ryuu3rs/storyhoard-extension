@@ -30,6 +30,19 @@ async function openApp() {
 
 const base = { authors: [], status: "ongoing", addedAt: 1, updatedAt: 1 }
 
+// The problems below are only kept for titles the library still has on those sites, and a title on a site the app
+// does not know waits for it to be turned back on instead, so these are on the two it always has.
+const onSite = (sourceId, id, title) => ({
+    ...base,
+    id: `${sourceId}:manga:${id}`,
+    title,
+    normalizedTitle: title.toLowerCase(),
+    sourceId,
+    sourceMangaId: id,
+    mangaUrl: `https://${sourceId}/series/${id}`,
+    sourceUrl: `https://${sourceId}/series/${id}/chapter-9`
+})
+
 const manga = [
     {
         ...base,
@@ -39,7 +52,10 @@ const manga = [
         sourceId: "stub-site.example",
         mangaUrl: "https://stub-site.example",
         sourceUrl: "https://stub-site.example/chapter/9"
-    }
+    },
+    onSite("webtoons", "long-title", "Long Running Title"),
+    ...["one", "two", "three"].map(id => onSite("webtoons", id, `Short ${id}`)),
+    ...["one", "two"].map(id => onSite("mangadex", id, `Stopped ${id}`))
 ]
 
 const status = {
@@ -49,19 +65,19 @@ const status = {
     failed: 1,
     errors: [
         {
-            mangaId: "alpha-site.example:manga:long-title",
+            mangaId: "webtoons:manga:long-title",
             title: "Long Running Title",
             message: "Request limit of 20 exceeded",
-            sourceId: "alpha-site.example",
+            sourceId: "webtoons",
             cause: "request-limit"
         }
     ],
-    shortLists: { "beta-site.example": 3 },
-    emptyLists: { "gamma-site.example": 2 }
+    shortLists: { webtoons: 3 },
+    emptyLists: { mangadex: 2 }
 }
 
 const health = {
-    "gamma-site.example": {
+    mangadex: {
         state: "degraded",
         badRuns: 2,
         degradedSince: Date.now() - 60_000,

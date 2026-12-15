@@ -112,7 +112,12 @@ const requestSchemas = {
             })
             .refine(r => r.anilistId !== undefined || r.workId !== undefined, "needs an AniList id or a Work id"),
     "library:covers:backfill": () =>
-        z.object({ type: z.literal("library:covers:backfill"), mangaId: z.string().optional() }),
+        z.object({
+            type: z.literal("library:covers:backfill"),
+            mangaId: z.string().optional(),
+            // Not started by the reader, so titles asked about lately are not asked about again.
+            automatic: z.boolean().optional()
+        }),
     "library:metadata:backfill": () => z.object({ type: z.literal("library:metadata:backfill") }),
     "stats:get": () => z.object({ type: z.literal("stats:get") }),
     "history:list": () => z.object({ type: z.literal("history:list") }),
@@ -194,6 +199,7 @@ const requestSchemas = {
     "extension-update:check": () =>
         z.object({ type: z.literal("extension-update:check"), force: z.boolean().optional() }),
     "extension-update:download": () => z.object({ type: z.literal("extension-update:download") }),
+    "updates:last-checked": () => z.object({ type: z.literal("updates:last-checked"), mangaId: z.string().min(1) }),
     "updates:new-chapters": () => z.object({ type: z.literal("updates:new-chapters"), mangaId: z.string().min(1) }),
     "page:current": () => z.object({ type: z.literal("page:current") }),
     "page:capture": () => z.object({ type: z.literal("page:capture"), url: z.url() }),

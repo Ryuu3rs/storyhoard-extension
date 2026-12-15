@@ -4,14 +4,13 @@ import { isNumberedChapter, latestNumberedChapter, SourceChallengeError, SourceR
 import { normalizeTitle } from "@amr/normalize"
 import { db, type LibraryManga } from "../../core/db/database"
 import { applyUpdateCheckResult } from "../../core/repositories/library"
-import { recordMetadataLookup, setCover, setGenres, type MetadataFound } from "../../core/repositories/titles"
+import { recordMetadataLookup, setGenres, type MetadataFound } from "../../core/repositories/titles"
 import {
     chaptersForUpdateCheck,
     clampIdSizedChapterNumbers,
     repairMangahubChapters
 } from "../../core/repositories/chapters"
 import { restoreSourceLink } from "../../core/repositories/shadows"
-import { cacheCover } from "../../core/repositories/covers"
 import {
     chaptersForLanguage,
     checkSourcePermission,
@@ -33,19 +32,24 @@ import {
     readProfileHealth,
     recordChallengedSites,
     recordProfileRuns,
-    resolveCoverFor,
     resolveGenresFor,
     rollBackHealedRecipe,
     searchManga,
     type ProfileRunObservation
 } from "../sources"
-import { fetchCoverBlob, proxiedCoverUrl } from "../library"
-import { isPublicCoverUrl } from "../../core/cover-url"
+import { findMissingCover, mayFillCover, saveCoverImage } from "../library"
 import { resolveMetadata } from "../metadata"
 import { diag } from "../../core/log"
 import { getSettings } from "../../settings"
 import { updateCheckCause, type RelinkReason } from "./update-check-cause"
-import { mergeSiteOffTitles, mergeSourceStatus, mergeTitleStatus, type MergeableStatus } from "./update-status-merge"
+import {
+    dropSettledTitles,
+    mergeSiteOffTitles,
+    mergeSourceStatus,
+    mergeTitleStatus,
+    type CheckedLibrary,
+    type MergeableStatus
+} from "./update-status-merge"
 import {
     AMO_ADDON_API_URL,
     amoListingUrl,
@@ -78,6 +82,7 @@ import { delay, type HandlerMap } from "../../background/handler-types"
 import { userSourcesReady } from "../../background/user-sources-ready"
 import { KeyedView, ViewSummary, titleKeys } from "../../core/views/keyed-view"
 import { titleRows } from "../../core/views/title-rows"
+import { changeBus } from "../../core/events"
 import { UNLISTED_SOURCE_LABEL } from "../../core/source-labels"
 import { notifyNewChapters } from "./notifications"
 
@@ -85,6 +90,8 @@ import { notifyNewChapters } from "./notifications"
 const ERROR_ROWS_CAP = 200
 // Titles to relink kept in the stored status. A whole retired site behind a library must not make it unbounded.
 const RELINK_TITLES_CAP = 200
+// Titles with an empty or short list kept in the stored status, so each title's page can say so.
+const LIST_TITLES_CAP = 200
 
 let updateCheckRunning = false
 let updateCheckAborted = false
@@ -355,19 +362,79 @@ async function siteOffRows(): Promise<SiteOffRow[]> {
     return siteOffTitles.read()
 }
 
+// Titles moved to another page on the same site since the last look at the status. Their stored problem is about
+// the old page, which the site's id alone cannot tell.
+const movedTitles = new Set<string>()
+
+async function checkedLibrary(moved: ReadonlySet<string> = new Set()): Promise<CheckedLibrary> {
+    const [titles, links] = await Promise.all([titleRows.read(), linkRows.read()])
+    const sitesOf = (id: string) => {
+        const item = titles.get(id)
+        if (!item || !isCheckable(item)) return undefined
+        const linked = links.get(id)?.sourceId
+        return linked && linked !== item.sourceId ? [item.sourceId, linked] : [item.sourceId]
+    }
+    let perSite: Map<string, number> | undefined
+    return {
+        sitesOf: id => (moved.has(id) ? undefined : sitesOf(id)),
+        titlesOn: sourceId => {
+            if (!perSite) {
+                perSite = new Map()
+                for (const id of titles.keys()) {
+                    for (const site of sitesOf(id) ?? []) perSite.set(site, (perSite.get(site) ?? 0) + 1)
+                }
+            }
+            return perSite.get(sourceId) ?? 0
+        }
+    }
+}
+
+const SETTLING_FIELDS = ["sourceId", "sourceMangaId", "manualTracking", "onHold"]
+const SETTLE_DELAY_MS = 250
+
+// Keeps the stored problems to titles that are still checked, while the app is open on them.
+export function watchSettledTitles(): () => void {
+    let timer: ReturnType<typeof setTimeout> | undefined
+    return changeBus.subscribe(
+        batch => {
+            const touching = batch.filter(
+                event => !event.fields || event.fields.some(field => SETTLING_FIELDS.includes(field))
+            )
+            if (touching.length === 0) return
+            for (const { ids, fields } of touching) {
+                if (ids?.length === 1 && fields?.includes("sourceMangaId")) movedTitles.add(ids[0]!)
+            }
+            clearTimeout(timer)
+            timer = setTimeout(() => {
+                void statusWithSiteOffTitles().catch(error =>
+                    diag.warn("update-check", "clearing settled titles failed", { error })
+                )
+            }, SETTLE_DELAY_MS)
+        },
+        ["manga"]
+    )
+}
+
 // The stored status with its site-off titles worked out from the library, without a request, so the app shows
-// which sites to turn back on the first time it opens after an update instead of after the next check.
+// which sites to turn back on the first time it opens after an update instead of after the next check. Problems of
+// titles that are no longer checked are taken out at the same time.
 export async function statusWithSiteOffTitles(): Promise<MergeableStatus | null> {
     await userSourcesReady()
     const read = async () =>
         (await browser.storage.local.get("updateStatus"))["updateStatus"] as MergeableStatus | undefined
-    if (updateCheckRunning) return (await read()) ?? null
+    if (updateCheckRunning) {
+        const stored = await read()
+        return stored ? dropSettledTitles(stored, await checkedLibrary()) : null
+    }
     const rows = await siteOffRows()
+    const moved = new Set(movedTitles)
+    const library = await checkedLibrary(moved)
     const previous = await read()
     if (updateCheckRunning || (!previous && rows.length === 0)) return previous ?? null
-    const merged = mergeSiteOffTitles(previous, rows)
+    const merged = mergeSiteOffTitles(previous && dropSettledTitles(previous, library), rows)
     const next = { ...merged, relinkTitles: (merged.relinkTitles ?? []).slice(0, RELINK_TITLES_CAP) }
     if (JSON.stringify(next) !== JSON.stringify(previous)) await browser.storage.local.set({ updateStatus: next })
+    for (const id of moved) movedTitles.delete(id)
     return next
 }
 
@@ -564,6 +631,7 @@ async function runUpdateCheck(sourceIds: string[] | undefined, scheduled: boolea
         // already has (a list that only shows its first page, say). New chapters past that point cannot be
         // seen from it, so it is surfaced too, and the title keeps the latest chapter it knew.
         const shortListCounts = new Map<string, number>()
+        const listTitles: Array<{ mangaId: string; sourceId: string; kind: "empty" | "short" }> = []
         // Per profile source: titles whose list was read this run, and how many came back empty or short.
         const profileRuns = new Map<string, ProfileRunObservation>()
         const noteProfileRun = (sourceId: string, outcome: "ok" | "empty" | "short") => {
@@ -764,6 +832,7 @@ async function runUpdateCheck(sourceIds: string[] | undefined, scheduled: boolea
                     if (chapters.length === 0 && profileListed) {
                         emptyListCounts.set(item.sourceId, (emptyListCounts.get(item.sourceId) ?? 0) + 1)
                         bumpCause(item.sourceId, "empty")
+                        listTitles.push({ mangaId: item.id, sourceId: item.sourceId, kind: "empty" })
                         noteProfileRun(link.sourceId, "empty")
                         diag.warn("update-check", `empty chapter list from ${item.sourceId}`, { mangaId: item.id })
                         done += 1
@@ -828,6 +897,7 @@ async function runUpdateCheck(sourceIds: string[] | undefined, scheduled: boolea
                     else noteProfileRun(link.sourceId, stoppedShort ? "short" : "ok")
                     if (stoppedShort) {
                         shortListCounts.set(item.sourceId, (shortListCounts.get(item.sourceId) ?? 0) + 1)
+                        listTitles.push({ mangaId: item.id, sourceId: item.sourceId, kind: "short" })
                         diag.warn("update-check", `chapter list stops short for ${item.sourceId}`, {
                             mangaId: item.id
                         })
@@ -951,6 +1021,7 @@ async function runUpdateCheck(sourceIds: string[] | undefined, scheduled: boolea
             // The specific titles behind the needs-relink counts, so the UI can list them and link
             // each into its relink flow, and the exported log can name them (title only, no host).
             relinkTitles,
+            listTitles: listTitles.slice(0, LIST_TITLES_CAP),
             failedTitleIds: Object.fromEntries(failedTitleIds),
             relinkTitleIds: Object.fromEntries(relinkTitleIds),
             // Profile sources that cannot list chapters at all: tracked, but new chapters are never
@@ -972,22 +1043,35 @@ async function runUpdateCheck(sourceIds: string[] | undefined, scheduled: boolea
         // counts as a completed library-wide status: 3/500 titles checked would show on
         // the Updates page as a fresh, finished check. Leave the previous status intact.
         if (!updateCheckAborted) {
-            if (!sourceIds && !scheduled) finalWrite["updateStatus"] = status
+            const moved = new Set(movedTitles)
+            const library = await checkedLibrary()
+            if (!sourceIds && !scheduled) finalWrite["updateStatus"] = dropSettledTitles(status, library)
             else {
                 const stored = await browser.storage.local.get("updateStatus")
-                const previous = stored["updateStatus"] as typeof status | undefined
+                const storedStatus = stored["updateStatus"] as typeof status | undefined
+                const previous = storedStatus && dropSettledTitles(storedStatus, await checkedLibrary(moved))
                 if (sourceIds) {
                     // A check of some sites only refreshes their part of the last full check, never stands in for it.
-                    if (previous) finalWrite["updateStatus"] = mergeSourceStatus(previous, status, sourceIds)
+                    if (previous) {
+                        finalWrite["updateStatus"] = dropSettledTitles(
+                            mergeSourceStatus(previous, status, sourceIds),
+                            library
+                        )
+                    }
                 } else {
-                    const merged = mergeTitleStatus(previous, status, checkedIds, reachedSources)
+                    const merged = dropSettledTitles(
+                        mergeTitleStatus(previous, status, checkedIds, reachedSources),
+                        library
+                    )
                     finalWrite["updateStatus"] = {
                         ...merged,
                         errors: merged.errors.slice(0, ERROR_ROWS_CAP),
-                        relinkTitles: merged.relinkTitles.slice(0, RELINK_TITLES_CAP)
+                        relinkTitles: merged.relinkTitles.slice(0, RELINK_TITLES_CAP),
+                        listTitles: merged.listTitles.slice(0, LIST_TITLES_CAP)
                     }
                 }
             }
+            for (const id of moved) movedTitles.delete(id)
         }
         await browser.storage.local.set(finalWrite)
         await recordProfileRuns(profileRuns, Date.now(), rollBackHealedRecipe).catch(error =>
@@ -1311,18 +1395,9 @@ export async function backfillMangaGenres(): Promise<void> {
             if (genreBackfillAborted) break
             if (!manga.coverUrl) {
                 try {
-                    const coverUrl = await resolveCoverFor(source)
-                    if (isPublicCoverUrl(coverUrl)) {
-                        await setCover(manga.id, coverUrl)
-                        try {
-                            const blob = await fetchCoverBlob(proxiedCoverUrl(coverUrl))
-                            if (blob) await cacheCover(manga.id, blob, coverUrl)
-                        } catch {
-                            // Non-fatal - the remote coverUrl still renders via hotlink
-                        }
-                    }
+                    await findMissingCover(manga.id, source)
                 } catch {
-                    // Skip - source may not support covers or fetch failed transiently
+                    // Skip - the cover pass tries again
                 }
             }
             // Metadata catalog: fill the publication status (and any genres/cover the
@@ -1381,7 +1456,9 @@ export async function backfillMangaGenres(): Promise<void> {
                         if (meta.anilistId && titleMatchesMeta && fresh.anilistId === undefined) {
                             found.anilistId = meta.anilistId
                         }
-                        if (!fresh.coverUrl && isPublicCoverUrl(meta.coverUrl)) found.coverUrl = meta.coverUrl
+                        if (meta.coverUrl && (await mayFillCover(manga.id, meta.coverUrl))) {
+                            found.coverUrl = meta.coverUrl
+                        }
                     }
                 } catch {
                     // Provider unavailable - keep the stamped metadataUpdatedAt so the
@@ -1390,8 +1467,7 @@ export async function backfillMangaGenres(): Promise<void> {
                 await recordMetadataLookup(manga.id, found, lookedUpAt)
                 if (found.coverUrl) {
                     try {
-                        const blob = await fetchCoverBlob(proxiedCoverUrl(found.coverUrl))
-                        if (blob) await cacheCover(manga.id, blob, found.coverUrl)
+                        await saveCoverImage(manga.id, found.coverUrl)
                     } catch {
                         // Non-fatal - the remote coverUrl still renders via hotlink
                     }
@@ -1556,6 +1632,11 @@ export const updatesSourcesHandlers: HandlerMap = {
     "updates:repair-chapter-numbers": async () => await repairMangahubChapterNumbers(),
     "updates:new-chapters": async request => {
         return await newChaptersFor(request.mangaId)
+    },
+    // When a title was last checked, or null for never.
+    "updates:last-checked": async request => {
+        const at = (await readSchedule()).lastChecked[request.mangaId]
+        return at !== undefined && at <= Date.now() ? at : null
     },
     "extension-update:check": async request => {
         await checkExtensionUpdate(request.force ?? false)

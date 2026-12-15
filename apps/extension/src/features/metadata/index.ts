@@ -1,4 +1,4 @@
-import { isPublicCoverUrl } from "../../core/cover-url"
+import { isPlaceholderCoverUrl, isPublicCoverUrl } from "../../core/cover-url"
 import { anilistProvider } from "./anilist"
 import { vpsProvider } from "./vps"
 import type { MangaStatus, MetadataProvider, MetadataQuery, MetadataResult } from "./provider"
@@ -14,7 +14,7 @@ const stringList = (v: unknown): string[] | undefined => {
 }
 
 // A provider answer is network input (the VPS body is cast, not parsed), so only well-typed fields
-// are passed on, and only a cover address the cover fetch would accept.
+// are passed on, and only a cover address the cover fetch would accept. A catalog's "no image" picture is no cover.
 export function sanitizeMetadataResult(raw: MetadataResult): MetadataResult {
     const r = raw as Record<string, unknown>
     const anilistId = positiveInt(r["anilistId"])
@@ -26,7 +26,9 @@ export function sanitizeMetadataResult(raw: MetadataResult): MetadataResult {
         ...(malId !== undefined ? { malId } : {}),
         ...(typeof r["title"] === "string" ? { title: r["title"] } : {}),
         ...(STATUSES.has(r["status"]) ? { status: r["status"] as MangaStatus } : {}),
-        ...(isPublicCoverUrl(r["coverUrl"]) ? { coverUrl: r["coverUrl"] } : {}),
+        ...(isPublicCoverUrl(r["coverUrl"]) && !isPlaceholderCoverUrl(r["coverUrl"])
+            ? { coverUrl: r["coverUrl"] }
+            : {}),
         ...(genres ? { genres } : {}),
         ...(tags ? { tags } : {}),
         ...(typeof r["isOneshot"] === "boolean" ? { isOneshot: r["isOneshot"] } : {})
@@ -41,15 +43,17 @@ const providers: MetadataProvider[] = import.meta.env.VITE_METADATA_API_ORIGIN
     ? [vpsProvider, anilistProvider]
     : [anilistProvider]
 
-export async function resolveMetadata(query: MetadataQuery): Promise<MetadataResult | null> {
+// null when no catalog has the title. `onFailure` is called when one could not be asked, so the caller can tell
+// "not found" from "no answer".
+export async function resolveMetadata(query: MetadataQuery, onFailure?: () => void): Promise<MetadataResult | null> {
     const title = query.title?.trim()
     if (!title) return null
     for (const provider of providers) {
         try {
-            const result = await provider.resolve(query)
+            const result = await provider.resolve(query, onFailure)
             if (result) return sanitizeMetadataResult(result)
         } catch {
-            // Provider unavailable - fall through to the next.
+            onFailure?.()
         }
     }
     return null
