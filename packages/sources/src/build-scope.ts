@@ -4,8 +4,8 @@ import type { SourceAdapter } from "@amr/source-sdk"
 // users add every other site themselves. VITE_BUNDLED=1 keeps every adapter, for local testing only,
 // and VITE_EXCLUDE_SOURCES=a,b drops named ids from either kind.
 
-// The bundled adapters on official partner sites, which stay in every build. Kept equal to what
-// OFFICIAL_SITES_DEFAULT matches by a test in the extension, which owns that list.
+// The bundled adapters on the sites OFFICIAL_SITES_DEFAULT lists (official or overlay-only), which stay in
+// every build. Kept equal to what that list matches by a test in the extension, which owns the list.
 export const OFFICIAL_SOURCE_IDS: readonly string[] = ["mangadex", "webtoons"]
 
 export type BuildScope = {

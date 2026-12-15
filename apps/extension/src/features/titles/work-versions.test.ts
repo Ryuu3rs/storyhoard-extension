@@ -17,6 +17,7 @@ const { listAllVersions } = await import("../../core/repositories/versions")
 const { putWorkOverride, listWorkOverrides } = await import("../../core/repositories/sources")
 const { ensureOwnSourceVersions, versionIdFor, ownSourceVersion, recordMirrorVersions } =
     await import("./work-versions")
+const { OFFICIAL_SITES_DEFAULT } = await import("../sources/official-sources")
 import type { LibraryManga } from "../../core/db/database"
 
 function row(over: Partial<LibraryManga> = {}): LibraryManga {
@@ -75,6 +76,58 @@ describe("ownSourceVersion", () => {
     it("omits a non-finite latest chapter number", () => {
         const v = ownSourceVersion(row({ latestChapterNumber: Infinity }), [], 1)
         expect(v.latestChapterNumber).toBeUndefined()
+    })
+
+    it("does not flag a listed site that is not verified as official", () => {
+        const v = ownSourceVersion(row(), [{ domain: "webtoons.com", verified: false }], 1)
+        expect(v.isOfficialAtObservation).toBe(false)
+    })
+})
+
+describe("ensureOwnSourceVersions and a site whose officialness changed", () => {
+    const overlayOnly = OFFICIAL_SITES_DEFAULT.find(site => site.verified !== true)!.domain
+    const verified = OFFICIAL_SITES_DEFAULT.find(site => site.verified === true)!.domain
+
+    function mirrorOn(domain: string, official: boolean) {
+        const m = row({
+            id: `other:manga:${domain}`,
+            sourceId: "other",
+            sourceMangaId: domain,
+            sourceUrl: `https://${domain}/title/${domain}`
+        })
+        return {
+            ...ownSourceVersion(m, [{ domain, verified: official }], 1),
+            workKey: "title:tower of god",
+            observedVia: "mirror-check" as const
+        }
+    }
+
+    it("corrects another source's row recorded as official on a site that no longer is, and the reverse", async () => {
+        await db.versions.bulkPut([mirrorOn(overlayOnly, true), mirrorOn(verified, false)])
+
+        await syncLibrary([row()])
+
+        expect((await db.versions.get(`other:${overlayOnly}`))?.isOfficialAtObservation).toBe(false)
+        expect((await db.versions.get(`other:${verified}`))?.isOfficialAtObservation).toBe(true)
+        expect((await db.versions.get(`other:${overlayOnly}`))?.observedVia).toBe("mirror-check")
+    })
+
+    it("leaves rows that are already right untouched", async () => {
+        await db.versions.bulkPut([mirrorOn(overlayOnly, false), mirrorOn(verified, true)])
+        await syncLibrary([row()])
+        const before = await listAllVersions()
+
+        await ensureOwnSourceVersions([row()])
+
+        expect(await listAllVersions()).toEqual(before)
+    })
+
+    it("corrects them even with an empty library", async () => {
+        await db.versions.put(mirrorOn(overlayOnly, true))
+
+        await ensureOwnSourceVersions([])
+
+        expect((await db.versions.get(`other:${overlayOnly}`))?.isOfficialAtObservation).toBe(false)
     })
 })
 

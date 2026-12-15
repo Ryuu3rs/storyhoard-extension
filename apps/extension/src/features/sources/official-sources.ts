@@ -8,15 +8,17 @@ import { SITE_BASE } from "../../core/config"
 // NOT eligible for the user-facing "Read on <name>" credit until it is baked/reviewed (verified).
 export type OfficialSite = {
     domain: string
-    // true = baked (trusted to be offered as a destination).
-    // false = introduced only by the remote feed (overlay treatment yes, offered as a destination no).
+    // true = an official site: labelled Official, ranked as official and offered as a destination.
+    // false = overlay treatment only, never called official: a baked site that is not a publisher's own,
+    // or one introduced only by the remote feed.
     verified?: boolean
 }
 
 // Domains only. These sites are never named in the product or its copy, the UI says "the official site".
 export const OFFICIAL_SITES_DEFAULT: readonly OfficialSite[] = [
     { domain: "webtoons.com", verified: true },
-    { domain: "mangadex.org", verified: true },
+    // Mostly fan translations, so it keeps the overlay-only panel but is not labelled or offered as official.
+    { domain: "mangadex.org", verified: false },
     { domain: "mangaplus.shueisha.co.jp", verified: true },
     { domain: "tapas.io", verified: true },
     { domain: "comikey.com", verified: true },
@@ -46,7 +48,7 @@ export function isOfficialHost(host: string, sites: readonly OfficialSite[]): bo
     return officialSiteForHost(host, sites) !== undefined
 }
 
-// The matching entry (carries name + verified), or undefined. Callers that render the named credit
+// The matching entry (carries domain + verified), or undefined. Callers that render the named credit
 // line must additionally check `verified`; overlay treatment applies to any match.
 export function officialSiteForHost(host: string, sites: readonly OfficialSite[]): OfficialSite | undefined {
     // Strip a trailing dot (absolute FQDN form, e.g. "webtoons.com.") and a leading www before matching.
@@ -77,13 +79,13 @@ export function isOfficialUrl(url: string): boolean {
 }
 
 // Union by normalized domain. Baked is the floor and is never dropped. A feed entry whose domain
-// matches a baked one stays verified; a feed entry with a new domain is added as unverified (overlay
-// yes, offered as a destination no).
+// matches a baked one keeps the baked flag; a feed entry with a new domain is added as unverified
+// (overlay yes, offered as a destination no). The feed can never verify a site.
 export function mergeOfficialSites(baked: readonly OfficialSite[], remote: readonly OfficialSite[]): OfficialSite[] {
     const byDomain = new Map<string, OfficialSite>()
     for (const s of baked) {
         const d = normalizeDomain(s.domain)
-        if (d) byDomain.set(d, { domain: d, verified: true })
+        if (d) byDomain.set(d, { domain: d, verified: s.verified === true })
     }
     for (const s of remote) {
         const d = normalizeDomain(s.domain)
