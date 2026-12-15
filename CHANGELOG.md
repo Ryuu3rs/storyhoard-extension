@@ -1,5 +1,50 @@
 # Changelog
 
+## [0.35.2](https://github.com/Ryuu3rs/storyhoard-extension/compare/v0.35.1...v0.35.2) (2026-12-15)
+
+
+### Features
+
+* **library:** split the filter sheet into tabs ([#271](https://github.com/Ryuu3rs/storyhoard-extension/issues/271)) ([1d2c2b7](https://github.com/Ryuu3rs/storyhoard-extension/commit/1d2c2b7bfde109d0086a9936f89528299dc2a894))
+* **library:** turn offline chapter downloads off for now ([#283](https://github.com/Ryuu3rs/storyhoard-extension/issues/283)) ([fc6d57a](https://github.com/Ryuu3rs/storyhoard-extension/commit/fc6d57a507cd05f7746f2522e5b5f4c11dba225f))
+* **sync:** sync the read chapter's link, guard account changes ([#241](https://github.com/Ryuu3rs/storyhoard-extension/issues/241)) ([5ec4cea](https://github.com/Ryuu3rs/storyhoard-extension/commit/5ec4cea1520a447e35832da37be15dd381b3b71e))
+
+
+### Bug Fixes
+
+* **app:** show the right state on the library, activity and popup screens ([#281](https://github.com/Ryuu3rs/storyhoard-extension/issues/281)) ([dca387e](https://github.com/Ryuu3rs/storyhoard-extension/commit/dca387ec54028307270144f7ee91ac2854d0ad06))
+* **covers:** look for missing covers again and keep good ones ([#280](https://github.com/Ryuu3rs/storyhoard-extension/issues/280)) ([226d0aa](https://github.com/Ryuu3rs/storyhoard-extension/commit/226d0aaa1cd4cb3a1de1334078e89332e4442f8f))
+* **data:** name downloaded backups and logs after StoryHoard ([#270](https://github.com/Ryuu3rs/storyhoard-extension/issues/270)) ([64e8f13](https://github.com/Ryuu3rs/storyhoard-extension/commit/64e8f13293343f6a1f1fe4d9b5ac196ee1d0e273))
+* **discover:** offer the title's name to copy where the browser has no search ([#240](https://github.com/Ryuu3rs/storyhoard-extension/issues/240)) ([06d5506](https://github.com/Ryuu3rs/storyhoard-extension/commit/06d55066136e9012880909bd90f32cd68b782f5c))
+* **library:** add a pasted chapter link as an explicit add, asking only for its site ([#239](https://github.com/Ryuu3rs/storyhoard-extension/issues/239)) ([ae0e822](https://github.com/Ryuu3rs/storyhoard-extension/commit/ae0e822e305fccebffafa0d773198c102f753878))
+* **library:** keep a title on the site it was moved to ([#277](https://github.com/Ryuu3rs/storyhoard-extension/issues/277)) ([c15071e](https://github.com/Ryuu3rs/storyhoard-extension/commit/c15071ec29a8b71505a1d288c9bbdecc59168bff))
+* **library:** keep two series from one site as two titles ([#278](https://github.com/Ryuu3rs/storyhoard-extension/issues/278)) ([34bf4b8](https://github.com/Ryuu3rs/storyhoard-extension/commit/34bf4b830fbf1ee1a9a3153dc21020dd5d3d891e))
+* **library:** keep typed notes and keyboard focus on the title page ([#275](https://github.com/Ryuu3rs/storyhoard-extension/issues/275)) ([53ecd13](https://github.com/Ryuu3rs/storyhoard-extension/commit/53ecd132a65d589979cde32417c339c4431df8da))
+* **library:** open the source search from the title drawer buttons ([#268](https://github.com/Ryuu3rs/storyhoard-extension/issues/268)) ([9141acd](https://github.com/Ryuu3rs/storyhoard-extension/commit/9141acdd5cabb5be134ce1a6c4e3bb764508d563))
+* **library:** open titles from weeb.ltd on their own page at once ([#273](https://github.com/Ryuu3rs/storyhoard-extension/issues/273)) ([a1bdc17](https://github.com/Ryuu3rs/storyhoard-extension/commit/a1bdc17fbf492680a33b08650c8e66db45898571))
+* **metadata:** match AniList only on the title's own name, never a fuzzy top hit ([#235](https://github.com/Ryuu3rs/storyhoard-extension/issues/235)) ([4864aa3](https://github.com/Ryuu3rs/storyhoard-extension/commit/4864aa3d4cce845af5054b2b7283ffe589333e50))
+* **panel:** say Not in library only when it is true, and add from the toolbar ([#238](https://github.com/Ryuu3rs/storyhoard-extension/issues/238)) ([c9e3389](https://github.com/Ryuu3rs/storyhoard-extension/commit/c9e33894159dca6f4b74158fe2a90ff46d384793))
+* **search:** say what was searched and show titles listed under other names ([#272](https://github.com/Ryuu3rs/storyhoard-extension/issues/272)) ([bdb082f](https://github.com/Ryuu3rs/storyhoard-extension/commit/bdb082fb8b2e8d69d3589fcfee34efb1c79ab664))
+* **sources:** keep the old source when another one is made main ([#237](https://github.com/Ryuu3rs/storyhoard-extension/issues/237)) ([2f82af4](https://github.com/Ryuu3rs/storyhoard-extension/commit/2f82af4073da086e8173bf653700cad18d8d9c36))
+* **sync:** close the removal, merge and same-moment write gaps from the sync bug hunt ([#245](https://github.com/Ryuu3rs/storyhoard-extension/issues/245)) ([3828ea1](https://github.com/Ryuu3rs/storyhoard-extension/commit/3828ea174c2f931069de510445ca756f6006b4d8))
+* **sync:** keep a title merged onto an id another device removed ([#257](https://github.com/Ryuu3rs/storyhoard-extension/issues/257)) ([9fc7e35](https://github.com/Ryuu3rs/storyhoard-extension/commit/9fc7e35abea32db3d4a26ef3a9750c7a835ad6b8))
+* **sync:** keep later edits when a removal loses to a newer copy ([#282](https://github.com/Ryuu3rs/storyhoard-extension/issues/282)) ([e654e9d](https://github.com/Ryuu3rs/storyhoard-extension/commit/e654e9de63a76531c310b4b691a9cfbe66b0c957))
+* **sync:** keep ratings and notes when a title is added before it is pulled ([#274](https://github.com/Ryuu3rs/storyhoard-extension/issues/274)) ([92c86c1](https://github.com/Ryuu3rs/storyhoard-extension/commit/92c86c12785ef42d61524ac5307db173f67370c2))
+* **sync:** keep titles a restore or import brings back ([#276](https://github.com/Ryuu3rs/storyhoard-extension/issues/276)) ([acc8a91](https://github.com/Ryuu3rs/storyhoard-extension/commit/acc8a91face7c46a5e81f1a7df113487daeb4ea3))
+
+
+### Performance Improvements
+
+* **app:** hold library rows raw, load covers lazily and count statuses in one pass ([#250](https://github.com/Ryuu3rs/storyhoard-extension/issues/250)) ([ff3bb0d](https://github.com/Ryuu3rs/storyhoard-extension/commit/ff3bb0d36f569ce969aeee9e943e481cbc57159c))
+* **app:** refresh less and lighter, and skip refreshes while hidden ([#243](https://github.com/Ryuu3rs/storyhoard-extension/issues/243)) ([6054849](https://github.com/Ryuu3rs/storyhoard-extension/commit/60548498f035bb8b3aca781f3571ef732cf57745))
+* **background:** do less work each time the service worker wakes ([#246](https://github.com/Ryuu3rs/storyhoard-extension/issues/246)) ([9e5ddd5](https://github.com/Ryuu3rs/storyhoard-extension/commit/9e5ddd528e785e20723c9ba9d2a1539b6e5fc55b))
+* **core:** keep library, stats, labels and popup views current from change events ([#261](https://github.com/Ryuu3rs/storyhoard-extension/issues/261)) ([2bd98f1](https://github.com/Ryuu3rs/storyhoard-extension/commit/2bd98f1be8def3f2737c754b7918b235c08097aa))
+* **import:** read short varints without BigInt and reuse the preview parse ([#249](https://github.com/Ryuu3rs/storyhoard-extension/issues/249)) ([4fb395b](https://github.com/Ryuu3rs/storyhoard-extension/commit/4fb395b6a5d7e9e536e270ba755f1fa0450f6031))
+* **panel:** do less work on reader pages while the panel shows ([#247](https://github.com/Ryuu3rs/storyhoard-extension/issues/247)) ([a1b745c](https://github.com/Ryuu3rs/storyhoard-extension/commit/a1b745cb52ba41f6a9a53da6206dffb74efcedd2))
+* **popup:** draw the first 40 titles and load covers through one loader ([#244](https://github.com/Ryuu3rs/storyhoard-extension/issues/244)) ([e4815ec](https://github.com/Ryuu3rs/storyhoard-extension/commit/e4815ec7d5512deb1e9295bd88b8af0c97b999c8))
+* **storage:** lighter backups, cover and response caches, and update-run writes ([#252](https://github.com/Ryuu3rs/storyhoard-extension/issues/252)) ([68873f7](https://github.com/Ryuu3rs/storyhoard-extension/commit/68873f7bcc4659382437ff3d4762cd6758691cc1))
+* **tooling:** add bundle budgets to the gate and a 1000-title perf harness ([#248](https://github.com/Ryuu3rs/storyhoard-extension/issues/248)) ([003d196](https://github.com/Ryuu3rs/storyhoard-extension/commit/003d1960d855eeaa93f60bc511792bb10e653308))
+
 ## [0.35.1](https://github.com/Ryuu3rs/storyhoard-extension/compare/v0.35.0...v0.35.1) (2026-12-03)
 
 
