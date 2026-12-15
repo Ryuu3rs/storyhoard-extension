@@ -46,6 +46,22 @@ const PAGE_TURN_WAIT_MS = 10 * 60_000
 const FAILED_PAGE_TURN_WAIT_MS = 60_000
 const pageTurnWaitUntil = new Map<string, number>()
 
+// Series page reads a visit starts without waiting for them, for the title and cover.
+const backgroundWork = new Set<Promise<void>>()
+
+export function inBackground(work: Promise<void>): void {
+    backgroundWork.add(work)
+    const done = () => {
+        backgroundWork.delete(work)
+    }
+    void work.then(done, done)
+}
+
+// Resolves once that work has finished, including work it started in turn.
+export async function backgroundWorkSettled(): Promise<void> {
+    while (backgroundWork.size > 0) await Promise.allSettled([...backgroundWork])
+}
+
 function isPageTurnWaiting(chapterUrl: string): boolean {
     const until = pageTurnWaitUntil.get(chapterUrl)
     if (until === undefined) return false
@@ -185,7 +201,7 @@ async function doCaptureChapter(url: string) {
             !tracked.onAnotherSite &&
             (tracked.created || isPlaceholderTitle(tracked.title, mangaInfo.sourceMangaId))
         ) {
-            void refreshExternalMangaMetadata(source.manifest.id, mangaInfo, tracked.mangaId)
+            inBackground(refreshExternalMangaMetadata(source.manifest.id, mangaInfo, tracked.mangaId))
         }
         await flashAddedBadge()
         return { supported: true as const, added: true as const, external: true as const, title: tracked.title }
@@ -271,10 +287,12 @@ async function doCaptureChapter(url: string) {
     // Fire-and-forget: a gated or failing series page just leaves the placeholder, retried on the
     // next visit because the stored title still equals it.
     if (needsMetadata) {
-        void refreshExternalMangaMetadata(
-            source.manifest.id,
-            { sourceMangaId: resolved.manga.sourceMangaId, mangaUrl: resolved.manga.url },
-            resolved.manga.manga.id
+        inBackground(
+            refreshExternalMangaMetadata(
+                source.manifest.id,
+                { sourceMangaId: resolved.manga.sourceMangaId, mangaUrl: resolved.manga.url },
+                resolved.manga.manga.id
+            )
         )
     }
 
@@ -292,7 +310,7 @@ async function doCaptureChapter(url: string) {
             }
         }
     } else if (!needsMetadata) {
-        void fillMissingCover(resolved.manga)
+        inBackground(fillMissingCover(resolved.manga))
     }
 
     // Fire-and-forget: cache the full chapter list so the on-page panel can
