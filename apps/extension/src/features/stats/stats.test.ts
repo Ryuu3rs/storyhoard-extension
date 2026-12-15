@@ -50,6 +50,21 @@ describe("getLocalStats", () => {
         expect(stats.longestStreak).toBe(3)
     })
 
+    it("offers no offline achievement while downloads are off, and keeps one already earned", async () => {
+        const offline = async () => (await getLocalStats()).achievements.filter(a => a.category === "Offline")
+        expect(await offline()).toEqual([])
+        await db.downloads.bulkAdd(
+            [1, 2, 3, 4, 5].map(n => ({
+                chapterId: `c${n}`,
+                mangaId: "m1",
+                pageCount: 1,
+                pageBlobs: [],
+                downloadedAt: n
+            }))
+        )
+        expect((await offline()).map(a => [a.id, a.unlocked])).toEqual([["offline-5", true]])
+    })
+
     it("counts a logical chapter once even across duplicate/placeholder completed rows (S6)", async () => {
         await db.chapters.bulkPut([
             {
