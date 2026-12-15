@@ -970,14 +970,17 @@ describe("two devices, shuffled orders", () => {
         30_000
     )
 
-    // A device puts a removed title back (a merge) and syncs; the remover pulls it, and while the remover's removal
+    // A device puts a removed title back (a merge) and syncs; the remover pulls it, and while the remover's push
     // is on the network the other device reads chapter 70 and its patch reaches the account. That reading is kept.
     it("a chapter read after a removal and synced during the remover's run is kept", async () => {
         const [a, b] = await startWith(
             title("p", { lastReadChapterNumber: 5, lastReadChapterUrl: chapterUrl("p", 5) }),
-            title("l", { lastReadChapterNumber: 7, lastReadChapterUrl: chapterUrl("l", 7), rating: 4 })
+            title("l", { lastReadChapterNumber: 7, lastReadChapterUrl: chapterUrl("l", 7), rating: 4 }),
+            title("other")
         )
         await on(a, () => removeHere("p"))
+        // The removal has lost by the time A syncs, so this edit is what A sends.
+        await on(a, () => rateHere("other", 2))
         tick()
         await on(b, () =>
             libraryHandlers["library:merge"]!({ type: "library:merge", primaryId: "p", loserIds: ["l"] } as never, ctx)
@@ -3787,6 +3790,41 @@ describe("a restore or import over removals the account already took", () => {
             expect(heldBy([a, b])).toEqual([
                 [5, "from B", 30],
                 [5, "from B", 30]
+            ])
+            await quiet(a, b)
+        }
+    )
+
+    it.each(SEEDS.flatMap(seed => (["cut off", "unanswered"] as const).map(push => [push, seed] as const)))(
+        "a removal that lost to another device's edit and a push that was %s: later edits still arrive (seed %i)",
+        async (push, seed) => {
+            const random = rng(seed)
+            account.pageSize = 1 + (seed % 3)
+            const [a, b] = await startWith(title("x", READ), title("y"))
+            await on(b, () => removeHere("x"))
+            await on(b, () => rateHere("y", 3))
+            await on(a, async () => {
+                tick()
+                await setMangaNote("x", "from A")
+            })
+            await sync(a)
+            const serve = fetchMock.getMockImplementation()!
+            if (push === "unanswered") account.loseNextAnswer = true
+            else {
+                fetchMock.mockImplementation(async (url, init) =>
+                    init?.method === "POST" ? json({ error: "bad gateway" }, 502) : serve(url, init)
+                )
+            }
+            tick()
+            expect((await on(b, () => runAccountSync())).syncProblem).toBe("failed")
+            fetchMock.mockImplementation(serve)
+            account.loseNextAnswer = false
+            await on(a, () => readHere("x", 30))
+            await (random() < 0.5 ? converge(a, b) : converge(b, a))
+            await converge(a, b)
+            expect(heldBy([a, b]).map(([, notes, read]) => [notes, read])).toEqual([
+                ["from A", 30],
+                ["from A", 30]
             ])
             await quiet(a, b)
         }
