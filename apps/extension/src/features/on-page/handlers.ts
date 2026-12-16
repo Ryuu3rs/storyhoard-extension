@@ -59,6 +59,7 @@ import {
 } from "../updates"
 import {
     captureChapter,
+    inBackground,
     isBotBlocked,
     isPlaceholderTitle,
     isSlugLikeTitle,
@@ -614,13 +615,13 @@ export const readerHandlers: HandlerMap = {
                 if (isPublicCoverUrl(coverUrl)) details.coverUrl = coverUrl
                 if (Object.keys(details).length > 0) await setSeriesDetails(tracked.mangaId, details)
             } else if (mangaInfo) {
-                void refreshExternalMangaMetadata(source.manifest.id, mangaInfo, tracked.mangaId)
+                inBackground(refreshExternalMangaMetadata(source.manifest.id, mangaInfo, tracked.mangaId))
             }
         } else if (mangaInfo && !tracked.onAnotherSite && isPlaceholderTitle(tracked.title, mangaInfo.sourceMangaId)) {
             // Not first creation, but the title is still a slug placeholder - the manga page was
             // gated when the entry was minted and no periodic job re-derives title. Retry the
             // recovery on this visit so it doesn't stay a slug forever (mirrors capture.ts).
-            void refreshExternalMangaMetadata(source.manifest.id, mangaInfo, tracked.mangaId)
+            inBackground(refreshExternalMangaMetadata(source.manifest.id, mangaInfo, tracked.mangaId))
         }
         return { supported: true as const, ...tracked }
     },

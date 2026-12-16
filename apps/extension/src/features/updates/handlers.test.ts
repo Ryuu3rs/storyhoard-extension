@@ -3946,16 +3946,19 @@ describe("scheduled run status counts and link-less titles", () => {
         // runBudget(5) => wallMs 150_000, maxTitles 150. Titles synced before addSyncedManga wrote links
         // have a manga row only.
         const TITLES = 200
-        for (let i = 0; i < TITLES; i++) {
-            const id = `nolink-${String(i).padStart(3, "0")}`
-            await db.manga.put(makeManga({ id, sourceId: "mangadex", mangaUrl: `https://mangadex.org/title/${id}` }))
-        }
+        await db.manga.bulkPut(
+            Array.from({ length: TITLES }, (_, i) => {
+                const id = `nolink-${String(i).padStart(3, "0")}`
+                return makeManga({ id, sourceId: "mangadex", mangaUrl: `https://mangadex.org/title/${id}` })
+            })
+        )
 
         await checkScheduledUpdates()
 
         expect(listMangaChaptersMock.mock.calls.length).toBeGreaterThan(0)
         expect(listMangaChaptersMock.mock.calls.length).toBeLessThanOrEqual(150)
-    })
+        // A full run over 150 titles takes 1-2.5 s on an idle machine, so the 5 s default fails on a busy one.
+    }, 30_000)
 
     it("spaces and backs off a title without a stored link on its real host", async () => {
         const { checkScheduledUpdates } = await import("./handlers")

@@ -25,7 +25,7 @@ vi.stubGlobal("browser", {
 
 const { db } = await import("../../core/db/database")
 const { readerHandlers } = await import("./handlers")
-const { captureChapter } = await import("./capture")
+const { backgroundWorkSettled, captureChapter } = await import("./capture")
 const { libraryHandlers } = await import("../library/handlers")
 const ctx = { sender: {} } as never
 
@@ -157,7 +157,7 @@ async function moved(over: Record<string, unknown> = {}, id = ID) {
 const resume = async (mangaId: string) =>
     ((await libraryHandlers["chapter:resume"]!({ type: "chapter:resume", mangaId } as never, ctx)) as { url?: string })
         .url
-const settle = () => new Promise(r => setTimeout(r, 100))
+const settle = backgroundWorkSettled
 
 beforeEach(async () => {
     settings.autoAdd = true
