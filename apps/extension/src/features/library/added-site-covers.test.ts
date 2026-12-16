@@ -63,7 +63,7 @@ const { db } = await import("../../core/db/database")
 const { draftProfileFromChapterPage, parseProfile } = await import("@amr/source-engine")
 const { registerProfile } = await import("../sources/arch-sources")
 const { clearSourceResponseCaches, resolveCoverFor, resolveMangaMetadata } = await import("../sources/sources")
-const { captureChapter, nameTitleFromTab } = await import("../on-page/capture")
+const { backgroundWorkSettled, captureChapter, nameTitleFromTab } = await import("../on-page/capture")
 const { libraryHandlers } = await import("./handlers")
 const { backfillMangaGenres } = await import("../updates/handlers")
 const { applyRemoteItem } = await import("../account-sync/account-handlers")
@@ -123,7 +123,7 @@ const page = (tags: string, name = "Some Name") =>
     new Response(`<html><head><meta property="og:title" content="${name}"/>${tags}</head></html>`, {
         headers: { "content-type": "text/html" }
     })
-const settle = () => new Promise(r => setTimeout(r, 60))
+const settle = backgroundWorkSettled
 const imageOf = async (id: string) => (await db.covers.get(id))?.blob.text()
 
 beforeEach(async () => {
