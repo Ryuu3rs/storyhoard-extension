@@ -179,7 +179,21 @@ describe("listenForTabUpdates", () => {
 
         listenForTabUpdates(listener)
 
+        expect(addListener).toHaveBeenCalledTimes(1)
         expect(addListener).toHaveBeenCalledWith(listener, { properties: ["status", "url"] })
+    })
+
+    it("listens unfiltered on Firefox for Android, which throws on a filter, instead of throwing", () => {
+        vi.stubEnv("BROWSER", "firefox")
+        const addListener = vi.fn((_listener: unknown, filter?: unknown) => {
+            if (filter !== undefined) throw new Error("Incorrect argument types for tabs.onUpdated.addListener.")
+        })
+        vi.stubGlobal("browser", { tabs: { onUpdated: { addListener } } })
+
+        expect(() => listenForTabUpdates(listener)).not.toThrow()
+
+        expect(addListener).toHaveBeenCalledTimes(2)
+        expect(addListener.mock.calls[1]).toEqual([listener])
     })
 
     it("passes no filter on Chromium, which takes none", () => {
