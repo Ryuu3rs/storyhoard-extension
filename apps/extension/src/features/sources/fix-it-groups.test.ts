@@ -1,7 +1,6 @@
 import { describe, expect, it } from "vitest"
 import {
     brokenHealLine,
-    brokenTitleNames,
     countFixProblems,
     fixBrokenKey,
     fixShortKey,
@@ -10,7 +9,9 @@ import {
     groupUpdateProblems,
     hasFixItWork,
     isHostnameTitle,
-    relinkCandidates
+    relinkCandidates,
+    siteProblemCount,
+    siteTitleNames
 } from "./fix-it-groups"
 
 describe("groupUpdateProblems", () => {
@@ -98,8 +99,8 @@ describe("groupUpdateProblems", () => {
     it("lists each site whose chapter list stops short, worst first, so its list can be read again", () => {
         const groups = groupUpdateProblems({ shortLists: { small: 1, big: 9, none: 0 } })
         expect(groups.short).toEqual([
-            { sourceId: "big", count: 9 },
-            { sourceId: "small", count: 1 }
+            { sourceId: "big", count: 9, mangaIds: [] },
+            { sourceId: "small", count: 1, mangaIds: [] }
         ])
         expect(hasFixItWork(groups)).toBe(true)
     })
@@ -157,9 +158,9 @@ describe("groupUpdateProblems", () => {
                 state: "degraded",
                 heal: { at: 5, ok: false, message: "No list" }
             },
-            { sourceId: "d", count: 1, mangaIds: [], state: "degraded" }
+            { sourceId: "d", count: 0, mangaIds: [], state: "degraded" }
         ])
-        expect(groups.short).toEqual([{ sourceId: "c", count: 1 }])
+        expect(groups.short).toEqual([{ sourceId: "c", count: 1, mangaIds: [] }])
         expect(hasFixItWork(groupUpdateProblems(null, { d: { state: "degraded", badRuns: 2, lastRunAt: 1 } }))).toBe(
             true
         )
@@ -224,7 +225,7 @@ describe("titles a stopped-listing site is about", () => {
     })
 
     it("names a single title by its library name", () => {
-        expect(brokenTitleNames(brokenRow(["a"], { empty: 1 }), titleOf, true)).toEqual({
+        expect(siteTitleNames(brokenRow(["a"], { empty: 1 }), titleOf, true)).toEqual({
             names: [{ mangaId: "a", name: "Alpha Story" }],
             more: 0,
             canShowAll: false,
@@ -234,17 +235,17 @@ describe("titles a stopped-listing site is about", () => {
 
     it("names the first few of several and counts the rest, which can be shown in full", () => {
         const row = brokenRow(["a", "b", "c", "d", "e"], { empty: 3, short: 2 })
-        const preview = brokenTitleNames(row, titleOf, true)
+        const preview = siteTitleNames(row, titleOf, true)
         expect(preview.names.map(title => title.name)).toEqual(["Alpha Story", "Beta Story", "Gamma Story"])
         expect(preview).toMatchObject({ more: 2, canShowAll: true, allRemoved: false })
-        const all = brokenTitleNames(row, titleOf, true, Infinity)
+        const all = siteTitleNames(row, titleOf, true, Infinity)
         expect(all.names).toHaveLength(5)
         expect(all).toMatchObject({ more: 0, canShowAll: false })
     })
 
     it("counts titles the check did not name in the rest, without offering to show them", () => {
         const row = brokenRow(["a"], { empty: 4 })
-        expect(brokenTitleNames(row, titleOf, true)).toMatchObject({
+        expect(siteTitleNames(row, titleOf, true)).toMatchObject({
             names: [{ mangaId: "a", name: "Alpha Story" }],
             more: 3,
             canShowAll: false
@@ -252,29 +253,59 @@ describe("titles a stopped-listing site is about", () => {
     })
 
     it("shows a title with no name as Untitled", () => {
-        expect(brokenTitleNames(brokenRow(["blank"], { empty: 1 }), titleOf, true).names).toEqual([
+        expect(siteTitleNames(brokenRow(["blank"], { empty: 1 }), titleOf, true).names).toEqual([
             { mangaId: "blank", name: "Untitled" }
         ])
     })
 
     it("leaves out titles no longer in the library, and says when all of them are gone", () => {
-        const some = brokenTitleNames(brokenRow(["gone-1", "a", "gone-2"], { empty: 3 }), titleOf, true)
+        const some = siteTitleNames(brokenRow(["gone-1", "a", "gone-2"], { empty: 3 }), titleOf, true)
         expect(some).toMatchObject({ names: [{ mangaId: "a", name: "Alpha Story" }], more: 0, allRemoved: false })
 
-        const none = brokenTitleNames(brokenRow(["gone-1", "gone-2"], { empty: 2 }), titleOf, true)
+        const none = siteTitleNames(brokenRow(["gone-1", "gone-2"], { empty: 2 }), titleOf, true)
         expect(none).toEqual({ names: [], more: 0, canShowAll: false, allRemoved: true })
     })
 
     it("names nothing and calls nothing gone before the library has loaded", () => {
         const nothing = { names: [], more: 0, canShowAll: false, allRemoved: false }
         const unloaded = () => undefined
-        expect(brokenTitleNames(brokenRow(["gone-1", "gone-2"], { empty: 2 }), unloaded, false)).toEqual(nothing)
-        expect(brokenTitleNames(brokenRow(["a", "b", "c", "d"], { empty: 4 }), titleOf, false)).toEqual(nothing)
-        expect(brokenTitleNames(brokenRow(["gone-1", "gone-2"], { empty: 2 }), unloaded, true).allRemoved).toBe(true)
+        expect(siteTitleNames(brokenRow(["gone-1", "gone-2"], { empty: 2 }), unloaded, false)).toEqual(nothing)
+        expect(siteTitleNames(brokenRow(["a", "b", "c", "d"], { empty: 4 }), titleOf, false)).toEqual(nothing)
+        expect(siteTitleNames(brokenRow(["gone-1", "gone-2"], { empty: 2 }), unloaded, true).allRemoved).toBe(true)
+    })
+
+    it("names the titles on a list that stops short, and only those", () => {
+        const [short] = groupUpdateProblems({
+            listTitles: [
+                { mangaId: "a", sourceId: "short-site", kind: "empty" },
+                { mangaId: "b", sourceId: "short-site", kind: "short" },
+                { mangaId: "c", sourceId: "short-site", kind: "short" },
+                { mangaId: "d", sourceId: "elsewhere", kind: "short" }
+            ],
+            shortLists: { "short-site": 2 }
+        }).short
+        expect(short).toEqual({ sourceId: "short-site", count: 2, mangaIds: ["b", "c"] })
+        expect(siteTitleNames(short!, titleOf, true).names.map(title => title.name)).toEqual([
+            "Beta Story",
+            "Gamma Story"
+        ])
+    })
+
+    it("gives a stopped site no title count when the checks counted none, but still counts it as one problem", () => {
+        const groups = groupUpdateProblems({}, degraded)
+        expect(groups.broken).toEqual([{ sourceId: "s", count: 0, mangaIds: [], state: "degraded" }])
+        expect(siteProblemCount(groups.broken[0]!)).toBe(1)
+        expect(countFixProblems(groups)).toBe(1)
+        expect(siteTitleNames(groups.broken[0]!, titleOf, true)).toEqual({
+            names: [],
+            more: 0,
+            canShowAll: false,
+            allRemoved: false
+        })
     })
 
     it("names nothing and claims nothing for a site whose check named no titles", () => {
-        expect(brokenTitleNames(brokenRow([], { empty: 2 }), titleOf, true)).toEqual({
+        expect(siteTitleNames(brokenRow([], { empty: 2 }), titleOf, true)).toEqual({
             names: [],
             more: 2,
             canShowAll: false,

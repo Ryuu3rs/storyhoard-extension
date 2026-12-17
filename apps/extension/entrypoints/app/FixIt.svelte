@@ -5,14 +5,16 @@
     import {
         FIXIT_HIDDEN_KEY,
         brokenHealLine,
-        brokenTitleNames,
         fixBrokenKey,
         fixRowKey,
         fixShortKey,
         fixVisitKey,
         groupUpdateProblems,
         hasFixItWork,
+        siteProblemCount,
+        siteTitleNames,
         type FixTitle,
+        type SiteTitles,
         type UpdateStatusLike
     } from "../../src/features/sources/fix-it-groups"
 
@@ -221,7 +223,7 @@
             groups.retry.length +
             groups.tooLong.length +
             groups.short.reduce((n, row) => n + row.count, 0) +
-            groups.broken.reduce((n, row) => n + row.count, 0) +
+            groups.broken.reduce((n, row) => n + siteProblemCount(row), 0) +
             groups.other.length +
             names.length +
             stubs.length
@@ -402,6 +404,26 @@
         document.getElementById(id)?.scrollIntoView({ behavior: "smooth", block: "start" })
     }
 </script>
+
+{#snippet siteTitleLine(row: SiteTitles, key: string)}
+    {@const about = siteTitleNames(row, titleOf, libraryLoaded, expanded[key] ? Infinity : undefined)}
+    {#if about.names.length > 0}
+        <p class="muted fixit-note" data-fixit-site-titles>
+            {about.names.length + about.more === 1 ? "Title:" : "Titles:"}
+            {#each about.names as title, i (title.mangaId)}{i > 0 ? ", " : ""}<button
+                    type="button"
+                    class="link-btn"
+                    onclick={() => onOpenTitle(title.mangaId)}>{title.name}</button
+                >{/each}{about.more > 0 ? " and " : ""}{#if about.canShowAll}<button
+                    type="button"
+                    class="link-btn"
+                    onclick={() => (expanded = { ...expanded, [key]: true })}>{about.more} more</button
+                >{:else if about.more > 0}{about.more} more{/if}
+        </p>
+    {:else if about.allRemoved}
+        <p class="muted fixit-note" data-fixit-site-titles>Its titles are no longer in your library.</p>
+    {/if}
+{/snippet}
 
 {#snippet titleRows(titles: FixTitle[], key: string)}
     {@const shown = expanded[key] ? titles : titles.slice(0, LIST_PREVIEW)}
@@ -757,7 +779,7 @@
                     {@const key = shortKey(row.sourceId)}
                     <div class="fixit-site">
                         <span class="fixit-site-name">{sourceName(row.sourceId)}</span>
-                        <span class="muted">{plural(row.count, "title")}</span>
+                        {#if row.count > 0}<span class="muted">{plural(row.count, "title")}</span>{/if}
                         {#if busy[key]}
                             <span class="muted">{busy[key]}</span>
                         {:else}
@@ -775,6 +797,7 @@
                             aria-label="Hide this site here"
                             onclick={() => hide([key])}>×</button>
                     </div>
+                    {@render siteTitleLine(row, key)}
                     {#if notes[key]}<p class="muted fixit-note">{notes[key]}</p>{/if}
                 {/each}
             </section>
@@ -793,10 +816,9 @@
                 {#each groups.broken as row (row.sourceId)}
                     {@const key = brokenKey(row.sourceId)}
                     {@const tried = brokenHealLine(row, Date.now())}
-                    {@const about = brokenTitleNames(row, titleOf, libraryLoaded, expanded[key] ? Infinity : undefined)}
                     <div class="fixit-site" data-fixit-broken-site>
                         <span class="fixit-site-name">{sourceName(row.sourceId)}</span>
-                        <span class="muted">{plural(row.count, "title")}</span>
+                        {#if row.count > 0}<span class="muted">{plural(row.count, "title")}</span>{/if}
                         {#if busy[key]}
                             <span class="muted">{busy[key]}</span>
                         {:else}
@@ -814,24 +836,7 @@
                             aria-label="Hide this site here"
                             onclick={() => hide([key])}>×</button>
                     </div>
-                    {#if about.names.length > 0}
-                        <p class="muted fixit-note" data-fixit-broken-titles>
-                            {about.names.length + about.more === 1 ? "Title:" : "Titles:"}
-                            {#each about.names as title, i (title.mangaId)}{i > 0 ? ", " : ""}<button
-                                    type="button"
-                                    class="link-btn"
-                                    onclick={() => onOpenTitle(title.mangaId)}>{title.name}</button
-                                >{/each}{about.more > 0 ? " and " : ""}{#if about.canShowAll}<button
-                                    type="button"
-                                    class="link-btn"
-                                    onclick={() => (expanded = { ...expanded, [key]: true })}>{about.more} more</button
-                                >{:else if about.more > 0}{about.more} more{/if}
-                        </p>
-                    {:else if about.allRemoved}
-                        <p class="muted fixit-note" data-fixit-broken-titles>
-                            Its titles are no longer in your library.
-                        </p>
-                    {/if}
+                    {@render siteTitleLine(row, key)}
                     {#if tried}<p class="muted fixit-note" data-fixit-heal>{tried}</p>{/if}
                     {#if notes[key]}<p class="muted fixit-note">{notes[key]}</p>{/if}
                 {/each}
