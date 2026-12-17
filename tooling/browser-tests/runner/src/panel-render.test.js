@@ -37,10 +37,11 @@ const CASES = [
         fixture: DARK
     },
     {
-        name: "mangadex-official",
+        // Overlay-only like an official site, but not labelled Official.
+        name: "mangadex-overlay",
         url: "https://mangadex.org/chapter/a96676e5-8ae2-425e-b549-7f15dd34a6d8",
         host: "mangadex.org",
-        badge: "Official",
+        badge: null,
         expectReaderControls: true,
         fixture: DARK
     },
@@ -116,8 +117,14 @@ for (const c of CASES) {
             await page.waitForTimeout(400)
             await page.screenshot({ path: path.join(SHOTS, `${c.name}-panel.png`) })
 
-            // Correct variant badge.
-            await expect.poll(() => panelText(page), { timeout: 5000 }).toContain(c.badge)
+            // Correct variant badge, or none.
+            if (c.badge) {
+                await expect.poll(() => panelText(page), { timeout: 5000 }).toContain(c.badge)
+            } else {
+                await expect.poll(() => panelText(page), { timeout: 5000 }).toContain("StoryHoard")
+                for (const label of ["Official", "Enhanced", "Detected"])
+                    expect(await panelText(page)).not.toContain(label)
+            }
 
             // Reader controls are uniform now (shown on every recognized site).
             if (c.expectReaderControls) {

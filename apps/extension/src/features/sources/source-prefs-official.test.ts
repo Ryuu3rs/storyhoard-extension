@@ -44,15 +44,40 @@ beforeEach(async () => {
 })
 
 describe("official sites are never named on the Sources page", () => {
-    it("hides the address and name of an official site the weeb.ltd feed added", async () => {
+    it("hides the address and name of an official site the weeb.ltd feed added, without labelling it Official", async () => {
         await feedOfficial("fresh-official.example")
         await db.manga.put(title("t1", "gone", "https://fresh-official.example/series/1"))
 
         const info = (await listSourceLabels()).find(i => i.id === "gone")!
 
-        expect(info.official).toBe(true)
+        // The feed cannot make a site official (R4), matching the Discover and title page labels.
+        expect(info.official).toBe(false)
         expect(info.host).toBeUndefined()
         expect(info.suggestion).toBeUndefined()
+    })
+
+    it("labels a verified baked site Official and only hides a baked site that is not verified", async () => {
+        const verified = OFFICIAL_SITES_DEFAULT.find(site => site.verified === true)!.domain
+        const overlayOnly = OFFICIAL_SITES_DEFAULT.find(site => site.verified !== true)!.domain
+        vi.mocked(sourceRegistry.list).mockReturnValue([
+            adapter("first", "First", [verified]),
+            adapter("second", "Second", [overlayOnly])
+        ])
+        await db.manga.bulkPut([
+            title("t1", "first", `https://${verified}/series/1`),
+            title("t2", "second", `https://${overlayOnly}/title/2`)
+        ])
+
+        const infos = await listSourceLabels()
+        const first = infos.find(i => i.id === "first")!
+        const second = infos.find(i => i.id === "second")!
+
+        expect(first.official).toBe(true)
+        expect(second.official).toBe(false)
+        for (const info of [first, second]) {
+            expect(info.host).toBeUndefined()
+            expect(info.suggestion).toBeUndefined()
+        }
     })
 
     it("does not show an official address saved on a title of a source that is not official", async () => {

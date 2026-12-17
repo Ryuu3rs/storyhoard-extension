@@ -13,7 +13,7 @@ import {
 import { listArchProfileRows } from "../../core/repositories/sources"
 import { KeyedView, ViewSummary, rowKeys } from "../../core/views/keyed-view"
 import { titleRows } from "../../core/views/title-rows"
-import { getCachedOfficialSites, isOfficialHost } from "./official-sources"
+import { getCachedOfficialSites, isOfficialHost, isVerifiedOfficialHost, type OfficialSite } from "./official-sources"
 import {
     appendNewSources,
     buildLabelMap,
@@ -310,13 +310,15 @@ async function buildSourceLabels(): Promise<SourceLabelInfo[]> {
     return prefs.map((pref, index) => {
         const source = known.get(pref.sourceId)!
         const candidate = shownHost(source)
-        // An official site is never named in the app (D6), so it shows no address and suggests no name. Any
-        // match counts, a site the weeb.ltd feed added included: hiding is the safe side.
-        const official =
-            source.domains.some(domain => isOfficialHost(domain, sites)) ||
-            (candidate !== undefined && isOfficialHost(candidate, sites))
-        const host = official ? undefined : candidate
-        const suggestion = official ? undefined : (source.suggestion ?? host)
+        // A site on the official list is never named in the app (D6), so it shows no address and suggests no
+        // name. Any match counts, a site the weeb.ltd feed added included: hiding is the safe side. Only a
+        // verified one is labelled Official.
+        const listedHost = (test: (host: string, list: readonly OfficialSite[]) => boolean) =>
+            source.domains.some(domain => test(domain, sites)) || (candidate !== undefined && test(candidate, sites))
+        const hidden = listedHost(isOfficialHost)
+        const official = listedHost(isVerifiedOfficialHost)
+        const host = hidden ? undefined : candidate
+        const suggestion = hidden ? undefined : (source.suggestion ?? host)
         return {
             id: pref.sourceId,
             position: index + 1,

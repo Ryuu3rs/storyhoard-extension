@@ -121,6 +121,21 @@ export function injectChapterPrompt(
     const isOfficial = mode === "official"
     const isFollowed = mode === "followed"
     const isDetected = mode === "detected"
+    // Only a verified official site is labelled Official; a listed site that is not verified keeps the
+    // overlay-only panel with no label. Inline copy of isVerifiedOfficialHost (this function cannot import).
+    const labelledOfficial = (() => {
+        try {
+            const host = new URL(pageUrl).hostname
+                .replace(/\.$/, "")
+                .replace(/^www\./, "")
+                .toLowerCase()
+            return officialSites.some(
+                site => site.verified === true && (host === site.domain || host.endsWith(`.${site.domain}`))
+            )
+        } catch {
+            return false
+        }
+    })()
 
     function parseLuminance(css: string): number {
         const m = css.match(/rgba?\((\d+),\s*(\d+),\s*(\d+)/)
@@ -477,7 +492,7 @@ export function injectChapterPrompt(
     const minBtn = el("button", "mini")
     minBtn.setAttribute("aria-label", "Minimize")
     sp.append(minBtn)
-    hd.append(brand, badge, sp)
+    hd.append(brand, ...(isOfficial && !labelledOfficial ? [] : [badge]), sp)
 
     const CHEV_L =
         '<svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><polyline points="15 18 9 12 15 6"/></svg>'

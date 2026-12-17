@@ -69,10 +69,15 @@ describe("listSourceLabels", () => {
         expect(infos.find(i => i.id === "alpha")?.suggestion).toBe("Alpha Scans")
     })
 
-    it("flags an official site by its domain and not a normal one", async () => {
-        await db.manga.bulkPut([row("t1", "mangadex"), row("t2", "alpha")])
+    it("flags a verified official site by its domain, and neither an overlay-only listed site nor a normal one", async () => {
+        vi.mocked(sourceRegistry.list).mockReturnValue([
+            ...REGISTRY,
+            adapter("webtoons", "Official Comics", ["webtoons.com"])
+        ])
+        await db.manga.bulkPut([row("t1", "mangadex"), row("t2", "alpha"), row("t3", "webtoons")])
         const infos = await listSourceLabels()
-        expect(infos.find(i => i.id === "mangadex")?.official).toBe(true)
+        expect(infos.find(i => i.id === "webtoons")?.official).toBe(true)
+        expect(infos.find(i => i.id === "mangadex")?.official).toBe(false)
         expect(infos.find(i => i.id === "alpha")?.official).toBe(false)
     })
 

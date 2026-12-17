@@ -1,5 +1,5 @@
 import { sourceRegistry } from "@amr/sources"
-import { getCachedOfficialSites, isOfficialHost, type OfficialSite } from "../sources"
+import { getCachedOfficialSites, isVerifiedOfficialHost, type OfficialSite } from "../sources"
 import { hasNoSite } from "./find-source"
 import { workKeyOf } from "../../core/work-identity"
 import { db, isHttpUrl, trackKeys, type LibraryManga, type VersionRecord } from "../../core/db/database"
@@ -42,7 +42,7 @@ export function ownSourceVersion(m: LibraryManga, officialSites: readonly Offici
         languages: [...languages],
         ...(latest !== undefined ? { latestChapterNumber: latest } : {}),
         ...(m.latestChapterAt !== undefined ? { latestChapterAt: m.latestChapterAt } : {}),
-        isOfficialAtObservation: isOfficialHost(hostOf(m.sourceUrl), officialSites),
+        isOfficialAtObservation: isVerifiedOfficialHost(hostOf(m.sourceUrl), officialSites),
         health: "unknown",
         numberingKind: m.chapterNumberingUnreliable ? "unreliable" : "chapter",
         lastSeenAt: now,
@@ -72,7 +72,13 @@ export function keptSourceVersion(
 // ever touches own-source rows; cross-source pool rows are left untouched.
 export async function ensureOwnSourceVersions(rows: LibraryManga[]): Promise<void> {
     const existing = new Map((await listAllVersions()).map(v => [v.id, v]))
-    const officialSites = rows.length > 0 ? await getCachedOfficialSites() : []
+    const officialSites = rows.length > 0 || existing.size > 0 ? await getCachedOfficialSites() : []
+    const officialNow = (v: VersionRecord) => isVerifiedOfficialHost(hostOf(v.url), officialSites)
+    // Another source's row keeps the officialness it was recorded with until its next mirror check, so a
+    // site that stopped being official would go on ranking as official. Those rows are corrected here.
+    const relabelled = [...existing.values()].filter(
+        v => v.observedVia !== "own-source" && (v.isOfficialAtObservation === true) !== officialNow(v)
+    )
     const now = Date.now()
     const toWrite: { mangaId: string; version: VersionRecord }[] = []
     const ownIds = new Set<string>()
@@ -91,7 +97,7 @@ export async function ensureOwnSourceVersions(rows: LibraryManga[]): Promise<voi
         if (changed) toWrite.push({ mangaId: m.id, version: desired })
     }
     const orphans = [...existing.values()].filter(v => v.observedVia === "own-source" && !ownIds.has(v.id))
-    if (toWrite.length === 0 && orphans.length === 0) return
+    if (toWrite.length === 0 && orphans.length === 0 && relabelled.length === 0) return
     // `rows` and the pool were read a moment before this ran, so both are checked again where it matters: a
     // title removed or moved to another source since then gets no row back, a title added since then keeps
     // the row another call wrote, and a row kept as one of a title's other sources since then stays.
@@ -110,6 +116,14 @@ export async function ensureOwnSourceVersions(rows: LibraryManga[]): Promise<voi
             const owners = await db.manga.where("sourceId").equals(orphan.sourceId).toArray()
             if (owners.some(m => versionIdFor(m.sourceId, m.sourceMangaId, m.id) === orphan.id)) continue
             await trackKeys("versions", [orphan.id], () => db.versions.delete(orphan.id))
+        }
+        for (const row of relabelled) {
+            const current = await db.versions.get(row.id)
+            if (!current || current.observedVia === "own-source") continue
+            const official = officialNow(current)
+            if ((current.isOfficialAtObservation === true) !== official) {
+                await putVersions([{ ...current, isOfficialAtObservation: official }])
+            }
         }
     })
 }
@@ -146,7 +160,7 @@ export async function recordMirrorVersions(mangaId: string, mirrors: readonly Mi
             url: m.url,
             languages: [...languages],
             ...(Number.isFinite(n) ? { latestChapterNumber: n } : {}),
-            isOfficialAtObservation: isOfficialHost(hostOf(m.url), officialSites),
+            isOfficialAtObservation: isVerifiedOfficialHost(hostOf(m.url), officialSites),
             health: "unknown",
             numberingKind: "chapter",
             lastSeenAt: now,

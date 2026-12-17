@@ -47,11 +47,21 @@ describe("isOfficialUrl", () => {
 })
 
 describe("mergeOfficialSites", () => {
-    it("keeps every baked site even when the remote list omits it (floor, never subtract)", () => {
+    it("keeps every baked site with its own flag even when the remote list omits it (floor, never subtract)", () => {
         const merged = mergeOfficialSites(OFFICIAL_SITES_DEFAULT, [])
         for (const baked of OFFICIAL_SITES_DEFAULT) {
-            expect(merged.some(m => m.domain === baked.domain && m.verified === true)).toBe(true)
+            expect(merged.some(m => m.domain === baked.domain && m.verified === (baked.verified === true))).toBe(true)
         }
+    })
+
+    it("never lets the feed verify a baked site that is not official", () => {
+        const merged = mergeOfficialSites(
+            [{ domain: "partner.example", verified: false }],
+            [{ domain: "partner.example" }, { domain: "www.partner.example" }]
+        )
+        expect(merged).toEqual([{ domain: "partner.example", verified: false }])
+        expect(isOfficialHost("partner.example", merged)).toBe(true)
+        expect(isVerifiedOfficialHost("partner.example", merged)).toBe(false)
     })
 
     it("keeps a baked domain verified when the feed lists it too", () => {
@@ -81,6 +91,23 @@ describe("isVerifiedOfficialHost", () => {
         expect(isVerifiedOfficialHost(`www.${OFFICIAL_SITES_DEFAULT[0]!.domain}`, OFFICIAL_SITES_DEFAULT)).toBe(true)
         expect(isVerifiedOfficialHost("example.org", OFFICIAL_SITES_DEFAULT)).toBe(false)
     })
+})
+
+describe("a baked site that is not a publisher's own", () => {
+    const overlayOnly = OFFICIAL_SITES_DEFAULT.filter(site => site.verified !== true)
+
+    it("exists, so a bundled source can keep the overlay-only panel without the Official label", () => {
+        expect(overlayOnly.length).toBeGreaterThan(0)
+    })
+
+    it.each(overlayOnly.map(site => site.domain))(
+        "%s keeps the panel treatment but is never labelled Official",
+        domain => {
+            expect(isOfficialHost(`www.${domain}`, OFFICIAL_SITES_DEFAULT)).toBe(true)
+            expect(isVerifiedOfficialHost(domain, OFFICIAL_SITES_DEFAULT)).toBe(false)
+            expect(isOfficialUrl(`https://${domain}/title/1`)).toBe(false)
+        }
+    )
 })
 
 // The owner's rule: official sites are supported but never named to users or in public copy.
