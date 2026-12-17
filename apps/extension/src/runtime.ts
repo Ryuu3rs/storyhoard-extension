@@ -633,8 +633,54 @@ export type RuntimeResponse<T = unknown> =
     | { ok: true; data: T }
     | { ok: false; error: { code: string; message: string } }
 
+// What the browser says when no background listener answered: the worker failed to start or died before it
+// registered (Chromium and Firefox), or only another open page heard the message (Chromium).
+const UNREACHABLE = /receiving end does not exist|could not establish connection|message port closed/i
+
+// The background did not answer at all. A page that gets this must not show its empty defaults (an empty
+// library, no backups, no account): nothing was read, so nothing is known to be empty.
+export class BackgroundUnreachableError extends Error {
+    constructor(message: string) {
+        super(message)
+        this.name = "BackgroundUnreachableError"
+    }
+}
+
+function errorMessage(error: unknown): string {
+    if (error instanceof Error) return error.message
+    const message = (error as { message?: unknown } | null)?.message
+    return typeof message === "string" ? message : String(error)
+}
+
+type ReachListener = (reached: boolean) => void
+const reachListeners = new Set<ReachListener>()
+
+// Told after every message whether the background answered it.
+export function onBackgroundReach(listener: ReachListener): () => void {
+    reachListeners.add(listener)
+    return () => reachListeners.delete(listener)
+}
+
+function reached(answered: boolean): void {
+    for (const listener of reachListeners) listener(answered)
+}
+
 export async function sendRuntimeMessage<T>(request: RuntimeRequest): Promise<T> {
-    const response = (await browser.runtime.sendMessage(request)) as RuntimeResponse<T>
+    let response: RuntimeResponse<T> | undefined
+    try {
+        response = (await browser.runtime.sendMessage(request)) as RuntimeResponse<T> | undefined
+    } catch (error) {
+        const message = errorMessage(error)
+        if (!UNREACHABLE.test(message)) throw error
+        reached(false)
+        throw new BackgroundUnreachableError(message)
+    }
+    // Firefox answers undefined when only another open page, never the background, heard the message.
+    if (typeof response !== "object" || response === null || typeof response.ok !== "boolean") {
+        reached(false)
+        throw new BackgroundUnreachableError("The background did not answer")
+    }
+    reached(true)
 
     if (!response.ok) {
         throw new Error(response.error.message)

@@ -1,0 +1,118 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
+
+const sendMessage = vi.fn()
+vi.stubGlobal("browser", { runtime: { sendMessage } })
+
+async function fresh() {
+    vi.resetModules()
+    const runtime = await import("../../runtime")
+    const { backgroundStatus, BACKGROUND_DOWN_NOTICE } = await import("./background-status.svelte")
+    return { ...runtime, backgroundStatus, BACKGROUND_DOWN_NOTICE }
+}
+
+const NO_LISTENER = "Could not establish connection. Receiving end does not exist."
+
+beforeEach(() => {
+    sendMessage.mockReset()
+})
+afterEach(() => vi.useRealTimers())
+
+describe("a page that cannot reach the background", () => {
+    it.each([
+        ["Chromium and Firefox with no background listener", new Error(NO_LISTENER)],
+        ["Firefox's plain error object", { message: NO_LISTENER }],
+        [
+            "Chromium when only another page heard it",
+            new Error("The message port closed before a response was received.")
+        ]
+    ])("is down after %s", async (_name, error) => {
+        const { sendRuntimeMessage, BackgroundUnreachableError, backgroundStatus } = await fresh()
+        sendMessage.mockImplementation(async () => {
+            throw error
+        })
+
+        await expect(sendRuntimeMessage({ type: "library:list" })).rejects.toBeInstanceOf(BackgroundUnreachableError)
+        expect(backgroundStatus.down).toBe(true)
+    })
+
+    it("is down when nothing but another page answered (Firefox resolves undefined)", async () => {
+        const { sendRuntimeMessage, BackgroundUnreachableError, backgroundStatus } = await fresh()
+        sendMessage.mockResolvedValue(undefined)
+
+        await expect(sendRuntimeMessage({ type: "library:list" })).rejects.toBeInstanceOf(BackgroundUnreachableError)
+        expect(backgroundStatus.down).toBe(true)
+    })
+
+    it("stays down after a later answer, so empty defaults loaded meanwhile are never shown", async () => {
+        const { sendRuntimeMessage, backgroundStatus } = await fresh()
+        sendMessage.mockRejectedValueOnce(new Error(NO_LISTENER)).mockResolvedValue({ ok: true, data: [] })
+
+        await sendRuntimeMessage({ type: "library:list" }).catch(() => undefined)
+        await sendRuntimeMessage({ type: "library:list" })
+        expect(backgroundStatus.down).toBe(true)
+    })
+
+    it("is down when the startup probe has no answer in time, and up again once it answers", async () => {
+        vi.useFakeTimers()
+        const { backgroundStatus } = await fresh()
+        let answer: (value: unknown) => void = () => {}
+        sendMessage.mockReturnValue(new Promise(resolve => (answer = resolve)))
+
+        const checked = backgroundStatus.check(15_000)
+        await vi.advanceTimersByTimeAsync(15_000)
+        await checked
+        expect(backgroundStatus.down).toBe(true)
+        expect(sendMessage).toHaveBeenCalledWith({ type: "settings:get" })
+
+        answer({ ok: true, data: {} })
+        await vi.advanceTimersByTimeAsync(0)
+        expect(backgroundStatus.down).toBe(false)
+    })
+
+    it("says the library is safe in plain words, with no long dashes", async () => {
+        const { BACKGROUND_DOWN_NOTICE } = await fresh()
+        expect(BACKGROUND_DOWN_NOTICE).toContain("Your library is safe")
+        expect(BACKGROUND_DOWN_NOTICE).toContain("do not remove the extension")
+        expect([...BACKGROUND_DOWN_NOTICE].some(char => char === "\u2013" || char === "\u2014")).toBe(false)
+    })
+})
+
+describe("a page whose background answers", () => {
+    it("is not down, and passes the answer through", async () => {
+        const { sendRuntimeMessage, backgroundStatus } = await fresh()
+        sendMessage.mockResolvedValue({ ok: true, data: ["a"] })
+
+        await expect(sendRuntimeMessage({ type: "library:list" })).resolves.toEqual(["a"])
+        expect(backgroundStatus.down).toBe(false)
+    })
+
+    it("is not down when a handler fails, and throws the handler's message", async () => {
+        const { sendRuntimeMessage, BackgroundUnreachableError, backgroundStatus } = await fresh()
+        sendMessage.mockResolvedValue({ ok: false, error: { code: "x", message: "nope" } })
+
+        const error = await sendRuntimeMessage({ type: "library:list" }).catch((e: unknown) => e)
+        expect(error).toBeInstanceOf(Error)
+        expect(error).not.toBeInstanceOf(BackgroundUnreachableError)
+        expect((error as Error).message).toBe("nope")
+        expect(backgroundStatus.down).toBe(false)
+    })
+
+    it("is not down for an unrelated send error, which is rethrown as it was", async () => {
+        const { sendRuntimeMessage, backgroundStatus } = await fresh()
+        const other = new Error("Extension context invalidated.")
+        sendMessage.mockImplementation(async () => {
+            throw other
+        })
+
+        await expect(sendRuntimeMessage({ type: "library:list" })).rejects.toBe(other)
+        expect(backgroundStatus.down).toBe(false)
+    })
+
+    it("is not down when the startup probe answers in time", async () => {
+        const { backgroundStatus } = await fresh()
+        sendMessage.mockResolvedValue({ ok: true, data: {} })
+
+        await backgroundStatus.check(15_000)
+        expect(backgroundStatus.down).toBe(false)
+    })
+})

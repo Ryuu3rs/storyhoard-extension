@@ -65,6 +65,7 @@
     import type { SettingsSectionId } from "./sections/SettingsSection.svelte"
     import type StatsSectionComponent from "./sections/StatsSection.svelte"
     import type TitleDrawerComponent from "./sections/TitleDrawer.svelte"
+    import BackgroundGate from "./BackgroundGate.svelte"
     import UsageNotice from "./UsageNotice.svelte"
     import NavIcon from "./NavIcon.svelte"
     import {
@@ -1720,488 +1721,498 @@
     </div>
 {/if}
 
-<div class="shell" class:sidebar-collapsed={sidebarCollapsed}>
-    <aside class="app-sidebar">
-        <div class="brand">
-            <img src="/icons/icon_48.png" alt="" />
-            <span class="brand-name">Story<strong>Hoard</strong></span>
-            <button
-                type="button"
-                class="sidebar-toggle"
-                aria-expanded={!sidebarCollapsed}
-                aria-label={sidebarCollapsed ? "Expand sidebar" : "Collapse sidebar"}
-                title={sidebarCollapsed ? "Expand sidebar" : "Collapse sidebar"}
-                onclick={onSidebarToggle}>
-                <NavIcon name={sidebarCollapsed ? "Expand" : "Collapse"} />
-            </button>
-        </div>
-        <nav aria-label="Main navigation" bind:this={mainNav}>
-            {#each sections as section}
+<BackgroundGate>
+    <div class="shell" class:sidebar-collapsed={sidebarCollapsed}>
+        <aside class="app-sidebar">
+            <div class="brand">
+                <img src="/icons/icon_48.png" alt="" />
+                <span class="brand-name">Story<strong>Hoard</strong></span>
                 <button
                     type="button"
-                    class:active={nav.section === section}
-                    aria-current={nav.section === section ? "page" : undefined}
-                    onclick={() => (nav.section = section)}>
-                    <NavIcon name={section} />
-                    <span class="rail-label">{section}</span>
-                    {#if section === "Sources" && sourcesProblemCount > 0}
-                        <span
-                            class="nav-badge"
-                            data-sources-badge
-                            title={sourcesProblemCount === 1
-                                ? "1 title needs a fix"
-                                : `${sourcesProblemCount} titles need a fix`}
-                            >{sourcesProblemCount > 99 ? "99+" : sourcesProblemCount}</span>
-                    {/if}
+                    class="sidebar-toggle"
+                    aria-expanded={!sidebarCollapsed}
+                    aria-label={sidebarCollapsed ? "Expand sidebar" : "Collapse sidebar"}
+                    title={sidebarCollapsed ? "Expand sidebar" : "Collapse sidebar"}
+                    onclick={onSidebarToggle}>
+                    <NavIcon name={sidebarCollapsed ? "Expand" : "Collapse"} />
                 </button>
-                {#if section === "Activity" && showCommunityLink}
+            </div>
+            <nav aria-label="Main navigation" bind:this={mainNav}>
+                {#each sections as section}
                     <button
                         type="button"
-                        class="nav-external"
-                        onclick={openWeebSite}
-                        title={sidebarCollapsed ? undefined : "Open weeb.ltd"}>
-                        <NavIcon name="Community" />
-                        <span class="rail-label">Community</span>
-                        <span class="nav-ext-arrow" aria-hidden="true">↗</span>
-                    </button>
-                {/if}
-            {/each}
-        </nav>
-        <div class="sidebar-footer">
-            <div class="scales-indicator" class:unlinked={!account.linked}>
-                <svg
-                    width="14"
-                    height="14"
-                    viewBox="0 0 24 24"
-                    fill="none"
-                    stroke="currentColor"
-                    stroke-width="2"
-                    stroke-linecap="round"
-                    stroke-linejoin="round"
-                    aria-hidden="true"
-                    style="flex-shrink:0"
-                    ><circle cx="8" cy="8" r="6" /><path d="M18.09 10.37A6 6 0 1 1 10.34 18" /><path
-                        d="M7 6h1v4" /><path d="m16.71 13.88.7.71-2.82 2.82" /></svg>
-                <span class="scales-count">{account.linked ? account.walletBalance : 0}</span>
-                {#if !account.linked}<span class="scales-state">not linked</span>{/if}
-                <span class="scales-tip" role="tooltip">
-                    <strong>Scales</strong> are weeb.ltd reward coins. Earn them by reading and tracking your manga,
-                    then spend them in the Scales shop.
-                    {#if !account.linked}
-                        Join weeb.ltd and link your account below to collect and see your balance.
-                    {/if}
-                </span>
-            </div>
-            <span class="sidebar-version">v{currentVersion}{buildId ? ` · ${buildId}` : ""}</span>
-            <button
-                type="button"
-                class="signin-btn signin-footer"
-                class:linked={account.linked}
-                onclick={() => (account.linked ? void openAccount() : startSignIn())}>
-                <NavIcon name={account.linked ? "Account" : "SignIn"} size={16} />
-                <span class="rail-label"
-                    >{#if account.linked}{account.profile?.name ?? "Account"}{:else}Sign in{/if}</span>
-            </button>
-            <button
-                type="button"
-                class="discord-btn"
-                onclick={() => void browser.tabs.create({ url: "https://discord.gg/VKTvvg2sVJ" })}>
-                <svg
-                    width="16"
-                    height="16"
-                    viewBox="0 0 24 24"
-                    fill="currentColor"
-                    aria-hidden="true"
-                    style="flex-shrink:0"
-                    ><path
-                        d="M20.317 4.37a19.791 19.791 0 0 0-4.885-1.515.074.074 0 0 0-.079.037c-.21.375-.444.864-.608 1.25a18.27 18.27 0 0 0-5.487 0 12.64 12.64 0 0 0-.617-1.25.077.077 0 0 0-.079-.037A19.736 19.736 0 0 0 3.677 4.37a.07.07 0 0 0-.032.027C.533 9.046-.32 13.58.099 18.057a.082.082 0 0 0 .031.057 19.9 19.9 0 0 0 5.993 3.03.078.078 0 0 0 .084-.028 14.09 14.09 0 0 0 1.226-1.994.076.076 0 0 0-.041-.106 13.107 13.107 0 0 1-1.872-.892.077.077 0 0 1-.008-.128 10.2 10.2 0 0 0 .372-.292.074.074 0 0 1 .077-.01c3.928 1.793 8.18 1.793 12.062 0a.074.074 0 0 1 .078.01c.12.098.246.198.373.292a.077.077 0 0 1-.006.127 12.299 12.299 0 0 1-1.873.892.077.077 0 0 0-.041.107c.36.698.772 1.362 1.225 1.993a.076.076 0 0 0 .084.028 19.839 19.839 0 0 0 6.002-3.03.077.077 0 0 0 .032-.054c.5-5.177-.838-9.674-3.549-13.66a.061.061 0 0 0-.031-.03z" /></svg>
-                <span class="rail-label">Join Discord</span>
-            </button>
-            <button type="button" class="kofi-btn" onclick={() => void browser.tabs.create({ url: AMR_KOFI_URL })}>
-                <span aria-hidden="true">☕</span>
-                <span class="rail-label">Support on Ko-fi</span>
-            </button>
-            {#if showCommunityLink}
-                <button type="button" class="weeb-btn" onclick={openWeebSite}>
-                    <span aria-hidden="true">🌐</span>
-                    <span class="rail-label">weeb.ltd</span>
-                </button>
-            {/if}
-        </div>
-    </aside>
-
-    <main class:full={nav.section === "Discover" || nav.section === "Settings"}>
-        {#if !onFixUpdates && siteGateNotice.length > 0}
-            {@const waiting = siteGateNotice.reduce((n, row) => n + row.count, 0)}
-            <div class="slim-notice" role="status" data-site-gate-notice>
-                <span class="slim-notice-dot" aria-hidden="true"></span>
-                <span class="slim-notice-text"
-                    >{waiting} title{waiting === 1 ? "" : "s"} update once you open {siteGateNotice.length === 1
-                        ? "their site"
-                        : "their sites"}.</span>
-                {#if siteGateNotice.length === 1}
-                    <button type="button" class="btn-sm" onclick={() => openExternal(siteGateNotice[0]!.openUrl)}
-                        >Open site</button>
-                {/if}
-                <button type="button" class="btn-sm btn-outline" onclick={() => openSourcesPage("fix")}>Details</button>
-                <button
-                    type="button"
-                    class="slim-notice-close"
-                    aria-label="Close this notice"
-                    onclick={() => hideSiteGateNotice(siteGateNotice.map(row => row.origin))}>×</button>
-            </div>
-        {/if}
-        {#if !onFixUpdates && reconnectTitleCount > 0 && !reconnectNoticeDismissed && !libraryAccessShown}
-            <div class="announce announce-info" role="status" data-reconnect-notice>
-                <div class="announce-body">
-                    <strong>Turn your sites back on</strong>
-                    <span
-                        >{reconnectTitleCount} title{reconnectTitleCount === 1 ? " is" : "s are"} waiting for {reconnectTitleCount ===
-                        1
-                            ? "its"
-                            : "their"} site. One click on the next page turns each site back on.</span>
-                </div>
-                <div class="announce-actions">
-                    <button type="button" class="btn-sm" onclick={() => openSourcesPage("fix")}>Show me</button>
-                    <button type="button" class="btn-sm btn-outline" onclick={() => (reconnectNoticeDismissed = true)}
-                        >Later</button>
-                </div>
-            </div>
-        {/if}
-        {#if account.showSyncDataPrompt}
-            <div class="announce announce-warning" role="status">
-                <div class="announce-body">
-                    <strong>Firefox needs your permission to sync</strong>
-                    <span
-                        >Your weeb.ltd account sync, GitHub backup and AniList list sync send your reading history
-                        (titles, chapter links and progress). Nothing is sent until you allow it.</span>
-                </div>
-                <button type="button" class="btn-sm" onclick={() => void account.allowSyncData()}>Allow</button>
-            </div>
-        {/if}
-        <UsageNotice onsettings={next => settingsStore.set(next)} onsettled={shown => (usageNoticeShown = shown)} />
-        {#if showConsentCard}
-            <div class="consent-card" role="region" aria-label="Community features" bind:this={consentCard}>
-                <div class="consent-body">
-                    <p class="consent-title">Community features</p>
-                    <p class="muted">{CONSENT_SUMMARY}</p>
-                    <button type="button" class="link-btn" onclick={() => (consentExpand = !consentExpand)}>
-                        {consentExpand ? "Hide details" : "Details"}
-                    </button>
-                    {#if consentExpand}
-                        <ul class="policy-list">
-                            {#each DATA_COLLECTED as item}<li>{item}</li>{/each}
-                        </ul>
-                        <p class="muted">
-                            Full policy in Settings, or at
-                            <a href={POLICY_URL} target="_blank" rel="noopener noreferrer">{POLICY_URL}</a>.
-                        </p>
-                    {/if}
-                </div>
-                <div class="consent-actions">
-                    <button type="button" class="consent-accept" onclick={() => void acceptConsent()}>Turn on</button>
-                    <button type="button" class="btn-sm btn-outline" onclick={() => void declineConsent()}
-                        >No thanks</button>
-                </div>
-            </div>
-        {/if}
-        {#each visibleAnnouncements as a (a.id)}
-            <div class="announce announce-{a.level}" role="status">
-                <div class="announce-body">
-                    <strong>{a.title}</strong>
-                    <span>{a.body}</span>
-                </div>
-                <button
-                    type="button"
-                    class="announce-dismiss"
-                    aria-label="Dismiss"
-                    onclick={() => void dismissAnnouncement(a.id)}>✕</button>
-            </div>
-        {/each}
-        {#if canSelfUpdate && extensionUpdate?.available && !updateBannerDismissed}
-            <div class="update-banner" role="alert">
-                <span>StoryHoard <strong>v{extensionUpdate.latestVersion}</strong> is available.</span>
-                {#if extensionUpdate.downloadUrl}
-                    <button type="button" class="btn-sm" onclick={() => void downloadUpdate()}>
-                        Download Chrome build
-                    </button>
-                {/if}
-                <button
-                    type="button"
-                    class="btn-outline btn-sm"
-                    onclick={() => openExternal(extensionUpdate!.releaseUrl)}>
-                    View release ↗
-                </button>
-                <button type="button" class="btn-outline btn-sm" onclick={() => (updateBannerDismissed = true)}>
-                    Dismiss
-                </button>
-                {#if updateDownloadHint}
-                    <span class="update-hint">{updateDownloadHint}</span>
-                {/if}
-            </div>
-        {/if}
-        {#if firefoxUpdateNudge && extensionUpdate}
-            <div class="update-banner" role="alert" data-testid="firefox-update-nudge">
-                <span>
-                    StoryHoard <strong>v{extensionUpdate.latestVersion}</strong> is ready, but Firefox is waiting for you
-                    to approve it.
-                </span>
-                <button type="button" class="btn-sm" onclick={() => openExternal(extensionUpdate!.releaseUrl)}>
-                    Finish update
-                </button>
-                <button type="button" class="btn-outline btn-sm" onclick={dismissFirefoxUpdate}>Not now</button>
-                <span class="update-hint">
-                    Firefox shows what the new version needs and asks you to approve it. On a computer you can also
-                    accept it from the Firefox menu (≡).
-                </span>
-            </div>
-        {/if}
-
-        {#if showRestoreBanner}
-            <div class="restore-banner" role="alert">
-                <span>
-                    <strong>Your library appears empty.</strong> You have a Gist backup configured - restore it now?
-                    {#if account.gistMessage && !account.gistBusy}<br /><span class="muted">{account.gistMessage}</span
-                        >{/if}
-                </span>
-                <button type="button" class="btn-sm" disabled={account.gistBusy} onclick={() => void pullSync()}>
-                    {account.gistBusy ? "Restoring…" : "Restore from Gist"}
-                </button>
-                <button type="button" class="btn-outline btn-sm" onclick={() => (restoreBannerDismissed = true)}>
-                    Dismiss
-                </button>
-            </div>
-        {/if}
-
-        {#snippet sugActions(s: Suggestion)}
-            <div class="sug-actions">
-                <button
-                    type="button"
-                    class="btn-sm sug-find-btn"
-                    onclick={() => findSuggestion(s.title, s.searchTitles)}>Find</button>
-                <button
-                    type="button"
-                    class="btn-sm sug-more-btn"
-                    aria-haspopup="menu"
-                    aria-expanded={suggestionsStore.menuFor === s.anilistId}
-                    onclick={() =>
-                        (suggestionsStore.menuFor = suggestionsStore.menuFor === s.anilistId ? null : s.anilistId)}
-                    >More ▾</button>
-                {#if suggestionsStore.menuFor === s.anilistId}
-                    <div class="sug-menu" role="menu">
-                        <button
-                            type="button"
-                            role="menuitem"
-                            onclick={() => {
-                                suggestionsStore.menuFor = null
-                                findSuggestion(s.title, s.searchTitles)
-                            }}>Find on a source</button>
-                        <button type="button" role="menuitem" onclick={() => void suggestionsStore.quickAdd(s, "read")}
-                            >Mark as already read</button>
-                        <button
-                            type="button"
-                            role="menuitem"
-                            onclick={() => void suggestionsStore.quickAdd(s, "planning")}>Add to plan-to-read</button>
-                        <button
-                            type="button"
-                            role="menuitem"
-                            class="sug-menu-danger"
-                            onclick={() => void suggestionsStore.hide(s)}>Not interested</button>
-                    </div>
-                {/if}
-            </div>
-        {/snippet}
-        {#snippet sugCard(s: Suggestion)}
-            <article class="disc-card">
-                <div class="poster-wrap">
-                    <button type="button" class="poster" onclick={() => findSuggestion(s.title, s.searchTitles)}>
-                        {#if s.coverUrl}<img
-                                src={proxiedCoverUrl(s.coverUrl)}
-                                alt={s.title}
-                                loading="lazy"
-                                decoding="async" />{:else}<span
-                                class="cover-initial"
-                                style="--ph-hue:{coverHue(s.title)}">{s.title[0]}</span
-                            >{/if}
-                        {#if s.community}
-                            <div class="poster-badges"><span class="updated-chip">Readers also read</span></div>
+                        class:active={nav.section === section}
+                        aria-current={nav.section === section ? "page" : undefined}
+                        onclick={() => (nav.section = section)}>
+                        <NavIcon name={section} />
+                        <span class="rail-label">{section}</span>
+                        {#if section === "Sources" && sourcesProblemCount > 0}
+                            <span
+                                class="nav-badge"
+                                data-sources-badge
+                                title={sourcesProblemCount === 1
+                                    ? "1 title needs a fix"
+                                    : `${sourcesProblemCount} titles need a fix`}
+                                >{sourcesProblemCount > 99 ? "99+" : sourcesProblemCount}</span>
                         {/if}
                     </button>
+                    {#if section === "Activity" && showCommunityLink}
+                        <button
+                            type="button"
+                            class="nav-external"
+                            onclick={openWeebSite}
+                            title={sidebarCollapsed ? undefined : "Open weeb.ltd"}>
+                            <NavIcon name="Community" />
+                            <span class="rail-label">Community</span>
+                            <span class="nav-ext-arrow" aria-hidden="true">↗</span>
+                        </button>
+                    {/if}
+                {/each}
+            </nav>
+            <div class="sidebar-footer">
+                <div class="scales-indicator" class:unlinked={!account.linked}>
+                    <svg
+                        width="14"
+                        height="14"
+                        viewBox="0 0 24 24"
+                        fill="none"
+                        stroke="currentColor"
+                        stroke-width="2"
+                        stroke-linecap="round"
+                        stroke-linejoin="round"
+                        aria-hidden="true"
+                        style="flex-shrink:0"
+                        ><circle cx="8" cy="8" r="6" /><path d="M18.09 10.37A6 6 0 1 1 10.34 18" /><path
+                            d="M7 6h1v4" /><path d="m16.71 13.88.7.71-2.82 2.82" /></svg>
+                    <span class="scales-count">{account.linked ? account.walletBalance : 0}</span>
+                    {#if !account.linked}<span class="scales-state">not linked</span>{/if}
+                    <span class="scales-tip" role="tooltip">
+                        <strong>Scales</strong> are weeb.ltd reward coins. Earn them by reading and tracking your manga,
+                        then spend them in the Scales shop.
+                        {#if !account.linked}
+                            Join weeb.ltd and link your account below to collect and see your balance.
+                        {/if}
+                    </span>
                 </div>
-                <p class="poster-title">{s.title}</p>
-                <p class="poster-sub muted">{suggestionWhy(s)}</p>
-                {@render sugActions(s)}
-            </article>
-        {/snippet}
-        {#if nav.section === "Discover"}
-            {#if DiscoverSection}
-                <DiscoverSection
-                    library={libraryStore.rows}
-                    libraryLoaded={libraryStore.loaded}
-                    {hasPermission}
-                    {onboardingDismissed}
-                    {dismissOnboarding}
-                    {onboardGrant}
-                    {load}
-                    reloadLibraryList={() => libraryStore.reload()}
-                    {read}
-                    {readChapter}
-                    {coverHue}
-                    {coverMode}
-                    {openWeebSite}
+                <span class="sidebar-version">v{currentVersion}{buildId ? ` · ${buildId}` : ""}</span>
+                <button
+                    type="button"
+                    class="signin-btn signin-footer"
+                    class:linked={account.linked}
+                    onclick={() => (account.linked ? void openAccount() : startSignIn())}>
+                    <NavIcon name={account.linked ? "Account" : "SignIn"} size={16} />
+                    <span class="rail-label"
+                        >{#if account.linked}{account.profile?.name ?? "Account"}{:else}Sign in{/if}</span>
+                </button>
+                <button
+                    type="button"
+                    class="discord-btn"
+                    onclick={() => void browser.tabs.create({ url: "https://discord.gg/VKTvvg2sVJ" })}>
+                    <svg
+                        width="16"
+                        height="16"
+                        viewBox="0 0 24 24"
+                        fill="currentColor"
+                        aria-hidden="true"
+                        style="flex-shrink:0"
+                        ><path
+                            d="M20.317 4.37a19.791 19.791 0 0 0-4.885-1.515.074.074 0 0 0-.079.037c-.21.375-.444.864-.608 1.25a18.27 18.27 0 0 0-5.487 0 12.64 12.64 0 0 0-.617-1.25.077.077 0 0 0-.079-.037A19.736 19.736 0 0 0 3.677 4.37a.07.07 0 0 0-.032.027C.533 9.046-.32 13.58.099 18.057a.082.082 0 0 0 .031.057 19.9 19.9 0 0 0 5.993 3.03.078.078 0 0 0 .084-.028 14.09 14.09 0 0 0 1.226-1.994.076.076 0 0 0-.041-.106 13.107 13.107 0 0 1-1.872-.892.077.077 0 0 1-.008-.128 10.2 10.2 0 0 0 .372-.292.074.074 0 0 1 .077-.01c3.928 1.793 8.18 1.793 12.062 0a.074.074 0 0 1 .078.01c.12.098.246.198.373.292a.077.077 0 0 1-.006.127 12.299 12.299 0 0 1-1.873.892.077.077 0 0 0-.041.107c.36.698.772 1.362 1.225 1.993a.076.076 0 0 0 .084.028 19.839 19.839 0 0 0 6.002-3.03.077.077 0 0 0 .032-.054c.5-5.177-.838-9.674-3.549-13.66a.061.061 0 0 0-.031-.03z" /></svg>
+                    <span class="rail-label">Join Discord</span>
+                </button>
+                <button type="button" class="kofi-btn" onclick={() => void browser.tabs.create({ url: AMR_KOFI_URL })}>
+                    <span aria-hidden="true">☕</span>
+                    <span class="rail-label">Support on Ko-fi</span>
+                </button>
+                {#if showCommunityLink}
+                    <button type="button" class="weeb-btn" onclick={openWeebSite}>
+                        <span aria-hidden="true">🌐</span>
+                        <span class="rail-label">weeb.ltd</span>
+                    </button>
+                {/if}
+            </div>
+        </aside>
+
+        <main class:full={nav.section === "Discover" || nav.section === "Settings"}>
+            {#if !onFixUpdates && siteGateNotice.length > 0}
+                {@const waiting = siteGateNotice.reduce((n, row) => n + row.count, 0)}
+                <div class="slim-notice" role="status" data-site-gate-notice>
+                    <span class="slim-notice-dot" aria-hidden="true"></span>
+                    <span class="slim-notice-text"
+                        >{waiting} title{waiting === 1 ? "" : "s"} update once you open {siteGateNotice.length === 1
+                            ? "their site"
+                            : "their sites"}.</span>
+                    {#if siteGateNotice.length === 1}
+                        <button type="button" class="btn-sm" onclick={() => openExternal(siteGateNotice[0]!.openUrl)}
+                            >Open site</button>
+                    {/if}
+                    <button type="button" class="btn-sm btn-outline" onclick={() => openSourcesPage("fix")}
+                        >Details</button>
+                    <button
+                        type="button"
+                        class="slim-notice-close"
+                        aria-label="Close this notice"
+                        onclick={() => hideSiteGateNotice(siteGateNotice.map(row => row.origin))}>×</button>
+                </div>
+            {/if}
+            {#if !onFixUpdates && reconnectTitleCount > 0 && !reconnectNoticeDismissed && !libraryAccessShown}
+                <div class="announce announce-info" role="status" data-reconnect-notice>
+                    <div class="announce-body">
+                        <strong>Turn your sites back on</strong>
+                        <span
+                            >{reconnectTitleCount} title{reconnectTitleCount === 1 ? " is" : "s are"} waiting for {reconnectTitleCount ===
+                            1
+                                ? "its"
+                                : "their"} site. One click on the next page turns each site back on.</span>
+                    </div>
+                    <div class="announce-actions">
+                        <button type="button" class="btn-sm" onclick={() => openSourcesPage("fix")}>Show me</button>
+                        <button
+                            type="button"
+                            class="btn-sm btn-outline"
+                            onclick={() => (reconnectNoticeDismissed = true)}>Later</button>
+                    </div>
+                </div>
+            {/if}
+            {#if account.showSyncDataPrompt}
+                <div class="announce announce-warning" role="status">
+                    <div class="announce-body">
+                        <strong>Firefox needs your permission to sync</strong>
+                        <span
+                            >Your weeb.ltd account sync, GitHub backup and AniList list sync send your reading history
+                            (titles, chapter links and progress). Nothing is sent until you allow it.</span>
+                    </div>
+                    <button type="button" class="btn-sm" onclick={() => void account.allowSyncData()}>Allow</button>
+                </div>
+            {/if}
+            <UsageNotice onsettings={next => settingsStore.set(next)} onsettled={shown => (usageNoticeShown = shown)} />
+            {#if showConsentCard}
+                <div class="consent-card" role="region" aria-label="Community features" bind:this={consentCard}>
+                    <div class="consent-body">
+                        <p class="consent-title">Community features</p>
+                        <p class="muted">{CONSENT_SUMMARY}</p>
+                        <button type="button" class="link-btn" onclick={() => (consentExpand = !consentExpand)}>
+                            {consentExpand ? "Hide details" : "Details"}
+                        </button>
+                        {#if consentExpand}
+                            <ul class="policy-list">
+                                {#each DATA_COLLECTED as item}<li>{item}</li>{/each}
+                            </ul>
+                            <p class="muted">
+                                Full policy in Settings, or at
+                                <a href={POLICY_URL} target="_blank" rel="noopener noreferrer">{POLICY_URL}</a>.
+                            </p>
+                        {/if}
+                    </div>
+                    <div class="consent-actions">
+                        <button type="button" class="consent-accept" onclick={() => void acceptConsent()}
+                            >Turn on</button>
+                        <button type="button" class="btn-sm btn-outline" onclick={() => void declineConsent()}
+                            >No thanks</button>
+                    </div>
+                </div>
+            {/if}
+            {#each visibleAnnouncements as a (a.id)}
+                <div class="announce announce-{a.level}" role="status">
+                    <div class="announce-body">
+                        <strong>{a.title}</strong>
+                        <span>{a.body}</span>
+                    </div>
+                    <button
+                        type="button"
+                        class="announce-dismiss"
+                        aria-label="Dismiss"
+                        onclick={() => void dismissAnnouncement(a.id)}>✕</button>
+                </div>
+            {/each}
+            {#if canSelfUpdate && extensionUpdate?.available && !updateBannerDismissed}
+                <div class="update-banner" role="alert">
+                    <span>StoryHoard <strong>v{extensionUpdate.latestVersion}</strong> is available.</span>
+                    {#if extensionUpdate.downloadUrl}
+                        <button type="button" class="btn-sm" onclick={() => void downloadUpdate()}>
+                            Download Chrome build
+                        </button>
+                    {/if}
+                    <button
+                        type="button"
+                        class="btn-outline btn-sm"
+                        onclick={() => openExternal(extensionUpdate!.releaseUrl)}>
+                        View release ↗
+                    </button>
+                    <button type="button" class="btn-outline btn-sm" onclick={() => (updateBannerDismissed = true)}>
+                        Dismiss
+                    </button>
+                    {#if updateDownloadHint}
+                        <span class="update-hint">{updateDownloadHint}</span>
+                    {/if}
+                </div>
+            {/if}
+            {#if firefoxUpdateNudge && extensionUpdate}
+                <div class="update-banner" role="alert" data-testid="firefox-update-nudge">
+                    <span>
+                        StoryHoard <strong>v{extensionUpdate.latestVersion}</strong> is ready, but Firefox is waiting for
+                        you to approve it.
+                    </span>
+                    <button type="button" class="btn-sm" onclick={() => openExternal(extensionUpdate!.releaseUrl)}>
+                        Finish update
+                    </button>
+                    <button type="button" class="btn-outline btn-sm" onclick={dismissFirefoxUpdate}>Not now</button>
+                    <span class="update-hint">
+                        Firefox shows what the new version needs and asks you to approve it. On a computer you can also
+                        accept it from the Firefox menu (≡).
+                    </span>
+                </div>
+            {/if}
+
+            {#if showRestoreBanner}
+                <div class="restore-banner" role="alert">
+                    <span>
+                        <strong>Your library appears empty.</strong> You have a Gist backup configured - restore it now?
+                        {#if account.gistMessage && !account.gistBusy}<br /><span class="muted"
+                                >{account.gistMessage}</span
+                            >{/if}
+                    </span>
+                    <button type="button" class="btn-sm" disabled={account.gistBusy} onclick={() => void pullSync()}>
+                        {account.gistBusy ? "Restoring…" : "Restore from Gist"}
+                    </button>
+                    <button type="button" class="btn-outline btn-sm" onclick={() => (restoreBannerDismissed = true)}>
+                        Dismiss
+                    </button>
+                </div>
+            {/if}
+
+            {#snippet sugActions(s: Suggestion)}
+                <div class="sug-actions">
+                    <button
+                        type="button"
+                        class="btn-sm sug-find-btn"
+                        onclick={() => findSuggestion(s.title, s.searchTitles)}>Find</button>
+                    <button
+                        type="button"
+                        class="btn-sm sug-more-btn"
+                        aria-haspopup="menu"
+                        aria-expanded={suggestionsStore.menuFor === s.anilistId}
+                        onclick={() =>
+                            (suggestionsStore.menuFor = suggestionsStore.menuFor === s.anilistId ? null : s.anilistId)}
+                        >More ▾</button>
+                    {#if suggestionsStore.menuFor === s.anilistId}
+                        <div class="sug-menu" role="menu">
+                            <button
+                                type="button"
+                                role="menuitem"
+                                onclick={() => {
+                                    suggestionsStore.menuFor = null
+                                    findSuggestion(s.title, s.searchTitles)
+                                }}>Find on a source</button>
+                            <button
+                                type="button"
+                                role="menuitem"
+                                onclick={() => void suggestionsStore.quickAdd(s, "read")}>Mark as already read</button>
+                            <button
+                                type="button"
+                                role="menuitem"
+                                onclick={() => void suggestionsStore.quickAdd(s, "planning")}
+                                >Add to plan-to-read</button>
+                            <button
+                                type="button"
+                                role="menuitem"
+                                class="sug-menu-danger"
+                                onclick={() => void suggestionsStore.hide(s)}>Not interested</button>
+                        </div>
+                    {/if}
+                </div>
+            {/snippet}
+            {#snippet sugCard(s: Suggestion)}
+                <article class="disc-card">
+                    <div class="poster-wrap">
+                        <button type="button" class="poster" onclick={() => findSuggestion(s.title, s.searchTitles)}>
+                            {#if s.coverUrl}<img
+                                    src={proxiedCoverUrl(s.coverUrl)}
+                                    alt={s.title}
+                                    loading="lazy"
+                                    decoding="async" />{:else}<span
+                                    class="cover-initial"
+                                    style="--ph-hue:{coverHue(s.title)}">{s.title[0]}</span
+                                >{/if}
+                            {#if s.community}
+                                <div class="poster-badges"><span class="updated-chip">Readers also read</span></div>
+                            {/if}
+                        </button>
+                    </div>
+                    <p class="poster-title">{s.title}</p>
+                    <p class="poster-sub muted">{suggestionWhy(s)}</p>
+                    {@render sugActions(s)}
+                </article>
+            {/snippet}
+            {#if nav.section === "Discover"}
+                {#if DiscoverSection}
+                    <DiscoverSection
+                        library={libraryStore.rows}
+                        libraryLoaded={libraryStore.loaded}
+                        {hasPermission}
+                        {onboardingDismissed}
+                        {dismissOnboarding}
+                        {onboardGrant}
+                        {load}
+                        reloadLibraryList={() => libraryStore.reload()}
+                        {read}
+                        {readChapter}
+                        {coverHue}
+                        {coverMode}
+                        {openWeebSite}
+                        {startSignIn}
+                        {genreBreakdown}
+                        {sugCard}
+                        {sugActions}
+                        overlayOpen={paletteOpen || confirmLinkHandle !== null}
+                        request={discoverRequest}
+                        onrequestdone={() => (discoverRequest = null)} />
+                {/if}
+            {:else if nav.section === "Library"}
+                {#if LibrarySection}
+                    <LibrarySection
+                        bind:detailManga
+                        bind:libScanIds
+                        bind:libraryAccessHidden
+                        {hasPermission}
+                        {autoPauseDays}
+                        {windowWidth}
+                        {unresolvedIds}
+                        {librarySources}
+                        {coverSrc}
+                        {refreshingCovers}
+                        {coverProgress}
+                        {libraryAccessShown}
+                        {libraryAccessText}
+                        {libraryAccessBusy}
+                        {libraryAccessNote}
+                        getFollowedSiteOrigins={() => followedSiteOrigins}
+                        {load}
+                        {refresh}
+                        {refreshAllSites}
+                        {allowLibraryAccess}
+                        {backfillCovers}
+                        {coverFailed}
+                        {coverHue}
+                        {read}
+                        {rate}
+                        {markCaughtUp}
+                        {openSeriesPage}
+                        {applyCategories}
+                        {commitCategories}
+                        {removeTag}
+                        {filterByTag}
+                        {searchSourcesFor}
+                        {discoverSimilarTo}
+                        {sugCard} />
+                {/if}
+            {:else if nav.section === "Activity"}
+                {#if ActivitySection}
+                    <ActivitySection
+                        library={libraryStore.rows}
+                        {coverSrc}
+                        {coverFailed}
+                        {autoPauseDays}
+                        {checkingUpdates}
+                        {updateProgress}
+                        {updateProgressPct}
+                        {librarySources}
+                        {lastCheckLine}
+                        {updateStatus}
+                        {updatesNeedFixing}
+                        {fixProblemCount}
+                        {checkForUpdates}
+                        {openSourcesPage}
+                        {coverHue}
+                        {read}
+                        {readChapter} />
+                {/if}
+            {:else if nav.section === "Stats"}
+                {#if StatsSection}
+                    <StatsSection {statsVersion} {genreBreakdown} {communityProfile} {communitySyncing} {syncNow} />
+                {/if}
+            {:else if nav.section === "Sources"}
+                {#if SourcesSection}
+                    <SourcesSection
+                        bind:sourcesPage
+                        bind:searchDisabledSourceIds
+                        library={libraryStore.rows}
+                        {remove}
+                        {stopChecking}
+                        {hasPermission}
+                        {grantPermission}
+                        {updateStatus}
+                        {profileHealth}
+                        {fixProblemCount}
+                        {lastCheckLine}
+                        {relinkBySource}
+                        {relinkTitleRows}
+                        {relinkCount}
+                        {relinkTotal}
+                        {updateIntervalSelection}
+                        {updateLogCopyState}
+                        {copyUpdateFailureLog}
+                        findOn={sourcesFindOn}
+                        onfindstarted={() => (sourcesFindOn = null)}
+                        showLibraryFor={id => {
+                            libraryPage.showOnly({ source: id })
+                            nav.section = "Library"
+                        }} />
+                {/if}
+            {:else if nav.section === "Data"}
+                {#if DataSection}
+                    <DataSection
+                        library={libraryStore.rows}
+                        {load}
+                        {refresh}
+                        {backfillCovers}
+                        {scheduleLoad}
+                        {startSignIn}
+                        {openAccount}
+                        {pullSync}
+                        {openSourcesPage}
+                        {backupsVersion}
+                        bind:importWorking
+                        bind:reconcileIds
+                        bind:libScanIds />
+                {/if}
+            {:else if SettingsSection}
+                <SettingsSection
+                    jumpTo={settingsJump}
+                    onjumped={() => (settingsJump = null)}
+                    onlibrarycleared={() => (libraryStore.rows = [])}
                     {startSignIn}
-                    {genreBreakdown}
-                    {sugCard}
-                    {sugActions}
-                    overlayOpen={paletteOpen || confirmLinkHandle !== null}
-                    request={discoverRequest}
-                    onrequestdone={() => (discoverRequest = null)} />
-            {/if}
-        {:else if nav.section === "Library"}
-            {#if LibrarySection}
-                <LibrarySection
-                    bind:detailManga
-                    bind:libScanIds
-                    bind:libraryAccessHidden
-                    {hasPermission}
-                    {autoPauseDays}
-                    {windowWidth}
-                    {unresolvedIds}
-                    {librarySources}
-                    {coverSrc}
-                    {refreshingCovers}
-                    {coverProgress}
-                    {libraryAccessShown}
-                    {libraryAccessText}
-                    {libraryAccessBusy}
-                    {libraryAccessNote}
-                    getFollowedSiteOrigins={() => followedSiteOrigins}
-                    {load}
-                    {refresh}
-                    {refreshAllSites}
-                    {allowLibraryAccess}
-                    {backfillCovers}
-                    {coverFailed}
-                    {coverHue}
-                    {read}
-                    {rate}
-                    {markCaughtUp}
-                    {openSeriesPage}
-                    {applyCategories}
-                    {commitCategories}
-                    {removeTag}
-                    {filterByTag}
-                    {searchSourcesFor}
-                    {discoverSimilarTo}
-                    {sugCard} />
-            {/if}
-        {:else if nav.section === "Activity"}
-            {#if ActivitySection}
-                <ActivitySection
-                    library={libraryStore.rows}
-                    {coverSrc}
-                    {coverFailed}
-                    {autoPauseDays}
-                    {checkingUpdates}
-                    {updateProgress}
-                    {updateProgressPct}
-                    {librarySources}
-                    {lastCheckLine}
-                    {updateStatus}
-                    {updatesNeedFixing}
-                    {fixProblemCount}
-                    {checkForUpdates}
-                    {openSourcesPage}
-                    {coverHue}
-                    {read}
-                    {readChapter} />
-            {/if}
-        {:else if nav.section === "Stats"}
-            {#if StatsSection}
-                <StatsSection {statsVersion} {genreBreakdown} {communityProfile} {communitySyncing} {syncNow} />
-            {/if}
-        {:else if nav.section === "Sources"}
-            {#if SourcesSection}
-                <SourcesSection
-                    bind:sourcesPage
-                    bind:searchDisabledSourceIds
-                    library={libraryStore.rows}
-                    {remove}
-                    {stopChecking}
-                    {hasPermission}
-                    {grantPermission}
-                    {updateStatus}
-                    {profileHealth}
-                    {fixProblemCount}
-                    {lastCheckLine}
-                    {relinkBySource}
-                    {relinkTitleRows}
-                    {relinkCount}
-                    {relinkTotal}
+                    {allSitesGranted}
+                    {followedSitesLost}
+                    {setDetectAllSites}
+                    {regrantFollowedSites}
                     {updateIntervalSelection}
-                    {updateLogCopyState}
-                    {copyUpdateFailureLog}
-                    findOn={sourcesFindOn}
-                    onfindstarted={() => (sourcesFindOn = null)}
-                    showLibraryFor={id => {
-                        libraryPage.showOnly({ source: id })
-                        nav.section = "Library"
-                    }} />
+                    {updateIntervalSaved}
+                    {changeUpdateInterval}
+                    {noGapSelection}
+                    {noGapSelectionSaved}
+                    {changeNoGapContinuous}
+                    {autoPauseDays}
+                    {changeAutoPauseDays}
+                    {canSelfUpdate}
+                    {extensionUpdate}
+                    {checkingExtUpdate}
+                    {checkForExtensionUpdate}
+                    {usageDataGranted}
+                    {setUsageAnalytics}
+                    reloadLibrary={load}
+                    {communityProfile}
+                    bind:communityUsernameInput
+                    {communityRegisterError}
+                    {registerCommunity}
+                    {toggleCommunity}
+                    {requestCommunityConsent}
+                    bind:deleteDataConfirm
+                    {deleteDataWorking}
+                    {deleteCommunityData} />
             {/if}
-        {:else if nav.section === "Data"}
-            {#if DataSection}
-                <DataSection
-                    library={libraryStore.rows}
-                    {load}
-                    {refresh}
-                    {backfillCovers}
-                    {scheduleLoad}
-                    {startSignIn}
-                    {openAccount}
-                    {pullSync}
-                    {openSourcesPage}
-                    {backupsVersion}
-                    bind:importWorking
-                    bind:reconcileIds
-                    bind:libScanIds />
-            {/if}
-        {:else if SettingsSection}
-            <SettingsSection
-                jumpTo={settingsJump}
-                onjumped={() => (settingsJump = null)}
-                onlibrarycleared={() => (libraryStore.rows = [])}
-                {startSignIn}
-                {allSitesGranted}
-                {followedSitesLost}
-                {setDetectAllSites}
-                {regrantFollowedSites}
-                {updateIntervalSelection}
-                {updateIntervalSaved}
-                {changeUpdateInterval}
-                {noGapSelection}
-                {noGapSelectionSaved}
-                {changeNoGapContinuous}
-                {autoPauseDays}
-                {changeAutoPauseDays}
-                {canSelfUpdate}
-                {extensionUpdate}
-                {checkingExtUpdate}
-                {checkForExtensionUpdate}
-                {usageDataGranted}
-                {setUsageAnalytics}
-                reloadLibrary={load}
-                {communityProfile}
-                bind:communityUsernameInput
-                {communityRegisterError}
-                {registerCommunity}
-                {toggleCommunity}
-                {requestCommunityConsent}
-                bind:deleteDataConfirm
-                {deleteDataWorking}
-                {deleteCommunityData} />
-        {/if}
-    </main>
-</div>
+        </main>
+    </div>
+</BackgroundGate>
 
 {#if detailManga}
     {#if TitleDrawer}

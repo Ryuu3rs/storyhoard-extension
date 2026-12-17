@@ -1,11 +1,12 @@
 import { createRequire } from "node:module"
 import { dirname, join } from "node:path"
-import { compileModule } from "svelte/compiler"
+import { compile, compileModule } from "svelte/compiler"
 import type { Plugin } from "vite"
 import { defineConfig } from "vitest/config"
 
 // UI stores are `.svelte.ts` modules: once the TypeScript is stripped, Svelte compiles their runes for the
-// client, and tests get the client runtime too, so a store's reactivity is what the tests exercise.
+// client, and tests get the client runtime too, so a store's reactivity is what the tests exercise. A
+// `.svelte` component compiles for the client as well, for a test that mounts it in a parsed document.
 export function svelteModules(): Plugin {
     const clientEntry = join(dirname(createRequire(import.meta.url).resolve("svelte")), "index-client.js")
     return {
@@ -13,7 +14,12 @@ export function svelteModules(): Plugin {
         enforce: "post",
         config: () => ({ resolve: { alias: [{ find: /^svelte$/, replacement: clientEntry }] } }),
         transform(code, id) {
-            if (!/\.svelte(\.test)?\.[jt]s$/.test(id.split("?")[0] ?? "")) return null
+            const path = id.split("?")[0] ?? ""
+            if (path.endsWith(".svelte")) {
+                const { js } = compile(code, { filename: id, generate: "client", css: "injected" })
+                return { code: js.code, map: js.map }
+            }
+            if (!/\.svelte(\.test)?\.[jt]s$/.test(path)) return null
             const { js } = compileModule(code, { filename: id, generate: "client" })
             return { code: js.code, map: js.map }
         }
