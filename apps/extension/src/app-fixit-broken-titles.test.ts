@@ -4,10 +4,22 @@ import { describe, expect, it } from "vitest"
 
 const fixIt = readFileSync(fileURLToPath(new URL("../entrypoints/app/FixIt.svelte", import.meta.url)), "utf8")
 const brokenCard = fixIt.slice(fixIt.indexOf('id="fixit-broken"'), fixIt.indexOf('id="fixit-names"'))
+const read = (path: string) => readFileSync(fileURLToPath(new URL(path, import.meta.url)), "utf8")
+const sourcesSection = read("../entrypoints/app/sections/SourcesSection.svelte")
+const app = read("../entrypoints/app/App.svelte")
+const tag = (source: string, open: string) => {
+    const start = source.indexOf(open)
+    return start < 0 ? "" : source.slice(start, source.indexOf("/>", start))
+}
 
 describe("stopped-listing card names its titles", () => {
-    it("reads each site's titles by their library name", () => {
-        expect(brokenCard).toContain("brokenTitleNames(row, titleOf, expanded[key] ? Infinity : undefined)")
+    it("reads each site's titles by their library name, once the library has loaded", () => {
+        expect(brokenCard).toContain(
+            "brokenTitleNames(row, titleOf, libraryLoaded, expanded[key] ? Infinity : undefined)"
+        )
+        expect(fixIt).toMatch(/^\s*libraryLoaded: boolean$/m)
+        expect(tag(sourcesSection, "<FixIt")).toContain("{libraryLoaded}")
+        expect(tag(app, "<SourcesSection")).toContain("libraryLoaded={libraryStore.loaded}")
     })
 
     it("opens a named title's page from a button", () => {

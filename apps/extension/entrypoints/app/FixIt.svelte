@@ -37,6 +37,8 @@
         copyLabel: string
         // The title's name in the library now; the status keeps the name it had when the check ran.
         titleOf: (mangaId: string) => string | undefined
+        // False until the library's first list has answered: before that titleOf knows no title at all.
+        libraryLoaded: boolean
         onStopChecking: (mangaId: string) => Promise<void>
         onRemove: (mangaId: string) => Promise<void>
     }
@@ -50,6 +52,7 @@
         onCopyLog,
         copyLabel,
         titleOf,
+        libraryLoaded,
         onStopChecking,
         onRemove
     }: Props = $props()
@@ -790,7 +793,7 @@
                 {#each groups.broken as row (row.sourceId)}
                     {@const key = brokenKey(row.sourceId)}
                     {@const tried = brokenHealLine(row, Date.now())}
-                    {@const about = brokenTitleNames(row, titleOf, expanded[key] ? Infinity : undefined)}
+                    {@const about = brokenTitleNames(row, titleOf, libraryLoaded, expanded[key] ? Infinity : undefined)}
                     <div class="fixit-site" data-fixit-broken-site>
                         <span class="fixit-site-name">{sourceName(row.sourceId)}</span>
                         <span class="muted">{plural(row.count, "title")}</span>

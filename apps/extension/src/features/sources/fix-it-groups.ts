@@ -189,12 +189,15 @@ export type BrokenTitleNames = {
 }
 
 // The titles a site that stopped listing chapters is about, by the name the library shows now (undefined from
-// titleOf means the title is no longer in the library).
+// titleOf means the title is no longer in the library). Until the library has loaded nothing is named or
+// called gone, since every title would look missing.
 export function brokenTitleNames(
     row: Pick<FixGroups["broken"][number], "count" | "mangaIds">,
     titleOf: (mangaId: string) => string | undefined,
+    libraryLoaded: boolean,
     limit = BROKEN_NAME_PREVIEW
 ): BrokenTitleNames {
+    if (!libraryLoaded) return { names: [], more: 0, canShowAll: false, allRemoved: false }
     const kept = row.mangaIds.flatMap(mangaId => {
         const title = titleOf(mangaId)
         return title === undefined ? [] : [{ mangaId, name: title.trim() || "Untitled" }]
