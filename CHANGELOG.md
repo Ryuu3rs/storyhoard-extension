@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.35.3](https://github.com/Ryuu3rs/storyhoard-extension/compare/v0.35.2...v0.35.3) (2026-12-17)
+
+
+### Bug Fixes
+
+* **background:** start on Firefox for Android, which rejects a tab update filter ([#287](https://github.com/Ryuu3rs/storyhoard-extension/issues/287)) ([4013e1c](https://github.com/Ryuu3rs/storyhoard-extension/commit/4013e1c4cdfe3fb1f43b7a189a1fba2aa12e83ef))
+* **sources:** stop labelling a fan-translation site as official ([#285](https://github.com/Ryuu3rs/storyhoard-extension/issues/285)) ([fa84289](https://github.com/Ryuu3rs/storyhoard-extension/commit/fa84289f9cc76fbd9df73f0ee982d9d95a63ba99))
+
 ## [0.35.2](https://github.com/Ryuu3rs/storyhoard-extension/compare/v0.35.1...v0.35.2) (2026-12-15)
 
 
