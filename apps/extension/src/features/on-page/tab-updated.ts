@@ -221,18 +221,24 @@ export async function handleTabUpdated(
 
 type TabUpdatedListener = Parameters<typeof browser.tabs.onUpdated.addListener>[0]
 
-// handleTabUpdated acts only on a page's status and address. Firefox drops every other change before it
-// wakes the event page; Chromium takes no filter here. No URL filter: a user-added site's origin is not in
+// handleTabUpdated acts only on a page's status and address. Firefox on desktop drops every other change before
+// it wakes the event page; Chromium takes no filter here. No URL filter: a user-added site's origin is not in
 // SOURCE_ORIGINS, so it would never fire for one.
+// Firefox for Android takes no filter either and throws when given one. This runs while the background starts,
+// before it listens for messages, so a throw here leaves every page without a background.
 export function listenForTabUpdates(listener: TabUpdatedListener): void {
     if (import.meta.env.BROWSER === "firefox") {
         const event = browser.tabs.onUpdated as unknown as {
             addListener(listener: TabUpdatedListener, filter: { properties: string[] }): void
         }
-        event.addListener(listener, { properties: ["status", "url"] })
-    } else {
-        browser.tabs.onUpdated.addListener(listener)
+        try {
+            event.addListener(listener, { properties: ["status", "url"] })
+            return
+        } catch {
+            // Firefox for Android: listen unfiltered below.
+        }
     }
+    browser.tabs.onUpdated.addListener(listener)
 }
 
 export function forgetTab(tabId: number): void {
