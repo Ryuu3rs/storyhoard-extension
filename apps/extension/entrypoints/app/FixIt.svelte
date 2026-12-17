@@ -5,6 +5,7 @@
     import {
         FIXIT_HIDDEN_KEY,
         brokenHealLine,
+        brokenTitleNames,
         fixBrokenKey,
         fixRowKey,
         fixShortKey,
@@ -789,6 +790,7 @@
                 {#each groups.broken as row (row.sourceId)}
                     {@const key = brokenKey(row.sourceId)}
                     {@const tried = brokenHealLine(row, Date.now())}
+                    {@const about = brokenTitleNames(row, titleOf, expanded[key] ? Infinity : undefined)}
                     <div class="fixit-site" data-fixit-broken-site>
                         <span class="fixit-site-name">{sourceName(row.sourceId)}</span>
                         <span class="muted">{plural(row.count, "title")}</span>
@@ -809,6 +811,24 @@
                             aria-label="Hide this site here"
                             onclick={() => hide([key])}>×</button>
                     </div>
+                    {#if about.names.length > 0}
+                        <p class="muted fixit-note" data-fixit-broken-titles>
+                            {about.names.length + about.more === 1 ? "Title:" : "Titles:"}
+                            {#each about.names as title, i (title.mangaId)}{i > 0 ? ", " : ""}<button
+                                    type="button"
+                                    class="link-btn"
+                                    onclick={() => onOpenTitle(title.mangaId)}>{title.name}</button
+                                >{/each}{about.more > 0 ? " and " : ""}{#if about.canShowAll}<button
+                                    type="button"
+                                    class="link-btn"
+                                    onclick={() => (expanded = { ...expanded, [key]: true })}>{about.more} more</button
+                                >{:else if about.more > 0}{about.more} more{/if}
+                        </p>
+                    {:else if about.allRemoved}
+                        <p class="muted fixit-note" data-fixit-broken-titles>
+                            Its titles are no longer in your library.
+                        </p>
+                    {/if}
                     {#if tried}<p class="muted fixit-note" data-fixit-heal>{tried}</p>{/if}
                     {#if notes[key]}<p class="muted fixit-note">{notes[key]}</p>{/if}
                 {/each}

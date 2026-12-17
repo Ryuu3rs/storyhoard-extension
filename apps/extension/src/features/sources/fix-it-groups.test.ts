@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest"
 import {
     brokenHealLine,
+    brokenTitleNames,
     countFixProblems,
     fixBrokenKey,
     fixShortKey,
@@ -141,9 +142,22 @@ describe("groupUpdateProblems", () => {
             }
         )
         expect(groups.broken).toEqual([
-            { sourceId: "b", count: 3, state: "broken", heal: { at: 4, ok: true, rolledBack: true }, healedAt: 4 },
-            { sourceId: "a", count: 2, state: "degraded", heal: { at: 5, ok: false, message: "No list" } },
-            { sourceId: "d", count: 1, state: "degraded" }
+            {
+                sourceId: "b",
+                count: 3,
+                mangaIds: [],
+                state: "broken",
+                heal: { at: 4, ok: true, rolledBack: true },
+                healedAt: 4
+            },
+            {
+                sourceId: "a",
+                count: 2,
+                mangaIds: [],
+                state: "degraded",
+                heal: { at: 5, ok: false, message: "No list" }
+            },
+            { sourceId: "d", count: 1, mangaIds: [], state: "degraded" }
         ])
         expect(groups.short).toEqual([{ sourceId: "c", count: 1 }])
         expect(hasFixItWork(groupUpdateProblems(null, { d: { state: "degraded", badRuns: 2, lastRunAt: 1 } }))).toBe(
@@ -154,7 +168,7 @@ describe("groupUpdateProblems", () => {
 
 describe("brokenHealLine", () => {
     const now = Date.parse("2026-01-10T12:00:00")
-    const row = { sourceId: "s", count: 1, state: "degraded" as const }
+    const row = { sourceId: "s", count: 1, mangaIds: [], state: "degraded" as const }
 
     it("says what the last repair from a visit came to", () => {
         expect(brokenHealLine(row, now)).toBe("")
@@ -167,6 +181,97 @@ describe("brokenHealLine", () => {
         expect(
             brokenHealLine({ ...row, heal: { at: 1, ok: true, rolledBack: true }, healedAt: now - 3 * 86_400_000 }, now)
         ).toBe("Went back to the earlier list.")
+    })
+})
+
+describe("titles a stopped-listing site is about", () => {
+    const degraded = { s: { state: "degraded" as const, badRuns: 2, lastRunAt: 1 } }
+    const library = new Map([
+        ["a", "Alpha Story"],
+        ["b", "Beta Story"],
+        ["c", "Gamma Story"],
+        ["d", "Delta Story"],
+        ["e", "Epsilon Story"],
+        ["blank", "   "]
+    ])
+    const titleOf = (id: string) => library.get(id)
+    const brokenRow = (ids: string[], counts: { empty?: number; short?: number } = {}) => {
+        const [row] = groupUpdateProblems(
+            {
+                listTitles: ids.map((mangaId, i) => ({ mangaId, sourceId: "s", kind: i % 2 ? "short" : "empty" })),
+                emptyLists: { s: counts.empty ?? 0 },
+                shortLists: { s: counts.short ?? 0 }
+            },
+            degraded
+        ).broken
+        return row!
+    }
+
+    it("keeps the named titles on the site's row, once each, and not another site's", () => {
+        const [row] = groupUpdateProblems(
+            {
+                listTitles: [
+                    { mangaId: "a", sourceId: "s", kind: "empty" },
+                    { mangaId: "x", sourceId: "other", kind: "empty" },
+                    { mangaId: "a", sourceId: "s", kind: "short" },
+                    { mangaId: "b", sourceId: "s", kind: "short" }
+                ],
+                emptyLists: { s: 1 }
+            },
+            degraded
+        ).broken
+        expect(row).toMatchObject({ sourceId: "s", mangaIds: ["a", "b"], count: 2 })
+    })
+
+    it("names a single title by its library name", () => {
+        expect(brokenTitleNames(brokenRow(["a"], { empty: 1 }), titleOf)).toEqual({
+            names: [{ mangaId: "a", name: "Alpha Story" }],
+            more: 0,
+            canShowAll: false,
+            allRemoved: false
+        })
+    })
+
+    it("names the first few of several and counts the rest, which can be shown in full", () => {
+        const row = brokenRow(["a", "b", "c", "d", "e"], { empty: 3, short: 2 })
+        const preview = brokenTitleNames(row, titleOf)
+        expect(preview.names.map(title => title.name)).toEqual(["Alpha Story", "Beta Story", "Gamma Story"])
+        expect(preview).toMatchObject({ more: 2, canShowAll: true, allRemoved: false })
+        const all = brokenTitleNames(row, titleOf, Infinity)
+        expect(all.names).toHaveLength(5)
+        expect(all).toMatchObject({ more: 0, canShowAll: false })
+    })
+
+    it("counts titles the check did not name in the rest, without offering to show them", () => {
+        const row = brokenRow(["a"], { empty: 4 })
+        expect(brokenTitleNames(row, titleOf)).toMatchObject({
+            names: [{ mangaId: "a", name: "Alpha Story" }],
+            more: 3,
+            canShowAll: false
+        })
+    })
+
+    it("shows a title with no name as Untitled", () => {
+        expect(brokenTitleNames(brokenRow(["blank"], { empty: 1 }), titleOf).names).toEqual([
+            { mangaId: "blank", name: "Untitled" }
+        ])
+    })
+
+    it("leaves out titles no longer in the library, and says when all of them are gone", () => {
+        const some = brokenTitleNames(brokenRow(["gone-1", "a", "gone-2"], { empty: 3 }), titleOf)
+        expect(some).toMatchObject({ names: [{ mangaId: "a", name: "Alpha Story" }], more: 0, allRemoved: false })
+
+        const none = brokenTitleNames(brokenRow(["gone-1", "gone-2"], { empty: 2 }), titleOf)
+        expect(none).toEqual({ names: [], more: 0, canShowAll: false, allRemoved: true })
+    })
+
+    it("names nothing and claims nothing for a site whose check named no titles", () => {
+        expect(brokenTitleNames(brokenRow([], { empty: 2 }), titleOf)).toEqual({
+            names: [],
+            more: 2,
+            canShowAll: false,
+            allRemoved: false
+        })
     })
 })
 
