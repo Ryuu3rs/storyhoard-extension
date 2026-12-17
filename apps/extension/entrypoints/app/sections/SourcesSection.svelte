@@ -1,5 +1,5 @@
 <script module lang="ts">
-    import { sendRuntimeMessage } from "../../../src/runtime"
+    import { readableError, sendRuntimeMessage } from "../../../src/runtime"
     let renamingSourceId = $state<string | null>(null)
     let renameDraft = $state("")
     let sourceOrderNote = $state("")
@@ -47,22 +47,6 @@
     // choice: the UI identifies a site by one of the user's own titles and never shows the origin.
     let siteSessions = $state<Array<{ origin: string; enabled: boolean; sampleTitle: string; openUrl: string }>>([])
     let siteSessionError = $state("")
-    // sendRuntimeMessage() rejects with whatever message the background dispatcher
-    // forwarded verbatim (see src/background/handler-types.ts's failure()) - for
-    // network-layer failures (a source timing out, 403ing, etc.) that's raw debug
-    // text like "Request failed with status 403 [https://kagane.to/series/…]",
-    // never meant for a user to read as-is. Curated SourceError messages have no
-    // such bracketed/status-coded suffix and pass through unchanged; only the raw,
-    // technical-looking ones get swapped for a friendly fallback. The raw message
-    // is still logged for our own debugging.
-    const RAW_ERROR_PATTERN = /\[https?:\/\/|\brequest (failed|timed out)\b|\bstatus \d{3}\b/i
-    function describeError(cause: unknown, fallback: string): string {
-        console.warn("[AMR] mirror action failed:", cause)
-        const raw = cause instanceof Error ? cause.message : ""
-        if (!raw || RAW_ERROR_PATTERN.test(raw)) return fallback
-        return raw
-    }
-
     type SourcePing = "live" | "gated" | "dead" | "moved" | "unknown"
     let pingState = $state<Map<string, SourcePing>>(new Map())
     let pinging = $state(false)
@@ -195,7 +179,7 @@
             const moved = sources.infos.find(i => i.id === id)
             sourceOrderNote = `${moved?.label ?? "Source"} is now number ${moved?.position ?? ""} in your order.`
         } catch (cause) {
-            sourceOrderNote = describeError(cause, "Could not change the order.")
+            sourceOrderNote = readableError(cause, "Could not change the order.")
         }
     }
 
@@ -245,7 +229,7 @@
             renamingSourceId = null
             sourceOrderNote = name === null || name.trim() === "" ? "Name cleared." : "Name saved."
         } catch (cause) {
-            sourceOrderNote = describeError(cause, "Could not save the name.")
+            sourceOrderNote = readableError(cause, "Could not save the name.")
         }
     }
 
@@ -273,7 +257,7 @@
                 findPanel = {
                     ...findPanel,
                     phase: "unavailable",
-                    message: describeError(cause, "Could not look through this site.")
+                    message: readableError(cause, "Could not look through this site.")
                 }
             }
         }
@@ -310,7 +294,7 @@
             await runFind(sourceId, next, token)
         } catch (cause) {
             if (isCurrentRun(token, sourceId)) {
-                findPanel = { ...findPanel, phase: "done", note: describeError(cause, "Could not look any further.") }
+                findPanel = { ...findPanel, phase: "done", note: readableError(cause, "Could not look any further.") }
             }
         }
     }
@@ -359,7 +343,7 @@
             }
         } catch (cause) {
             if (isCurrentRun(token, panel.sourceId)) {
-                findPanel = { ...panel, note: describeError(cause, "Could not add those titles.") }
+                findPanel = { ...panel, note: readableError(cause, "Could not add those titles.") }
             }
         } finally {
             addingFound = false

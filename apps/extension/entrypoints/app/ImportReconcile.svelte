@@ -1,6 +1,6 @@
 <script lang="ts">
     import type { LibraryManga } from "../../src/ui/row-types"
-    import { sendRuntimeMessage } from "../../src/runtime"
+    import { errorDebugText, readableError, sendRuntimeMessage } from "../../src/runtime"
     import { sources } from "../../src/ui/stores/sources.svelte"
     import { runSettled } from "../../src/features/library/bulk"
     import { openExternal } from "../../src/ui/open-external"
@@ -146,10 +146,6 @@
         return debugLog[manga.id]!
     }
 
-    function rawErrorMessage(cause: unknown): string {
-        return cause instanceof Error ? cause.message : String(cause)
-    }
-
     // Sources whose adapter manifest declares the "pages" capability, fetched once
     // from sources:list rather than plumbed through the search response schema.
     // Used purely as a rankCandidates tie-breaker (see reconcile-match.ts) - the
@@ -174,22 +170,6 @@
         void sources.loadLabels()
     })
 
-    // sendRuntimeMessage() rejects with whatever message the background dispatcher
-    // forwarded verbatim (see src/background/handler-types.ts's failure()) - for
-    // network-layer failures (a source timing out, 403ing, etc.) that's raw debug
-    // text like "Request failed with status 403 [https://kagane.to/series/…]",
-    // never meant for a user to read as-is. Curated SourceError messages (e.g.
-    // "No chapters on that mirror") have no such bracketed/status-coded suffix and
-    // pass through unchanged; only the raw, technical-looking ones get swapped for
-    // a friendly fallback. The raw message is still logged for our own debugging.
-    const RAW_ERROR_PATTERN = /\[https?:\/\/|\brequest (failed|timed out)\b|\bstatus \d{3}\b/i
-    function describeError(cause: unknown, fallback: string): string {
-        console.warn("[AMR] reconcile action failed:", cause)
-        const raw = cause instanceof Error ? cause.message : ""
-        if (!raw || RAW_ERROR_PATTERN.test(raw)) return fallback
-        return raw
-    }
-
     // Asked right before a title is removed, dismissed, searched for or linked without the user picking the source. One that
     // got a source since the list was drawn only leaves the list. The library scan lists titles that have one.
     async function stillListed(manga: LibraryManga): Promise<boolean> {
@@ -212,7 +192,7 @@
             onLinked(manga.id)
         } catch (cause) {
             card.error = true
-            card.message = cause instanceof Error ? cause.message : "Failed to dismiss."
+            card.message = readableError(cause, "Failed to dismiss.")
         } finally {
             card.searching = false
         }
@@ -229,7 +209,7 @@
             onLinked(manga.id)
         } catch (cause) {
             card.error = true
-            card.message = cause instanceof Error ? cause.message : "Failed to remove."
+            card.message = readableError(cause, "Failed to remove.")
         } finally {
             card.searching = false
         }
@@ -307,7 +287,7 @@
             try {
                 all = await sendRuntimeMessage<SearchResult[]>({ type: "manga:search", query: cleanedQuery })
             } catch (cause) {
-                entry.searchErrors.push(rawErrorMessage(cause))
+                entry.searchErrors.push(errorDebugText(cause))
                 await new Promise(r => setTimeout(r, 500))
                 all = await sendRuntimeMessage<SearchResult[]>({ type: "manga:search", query: cleanedQuery })
             }
@@ -318,7 +298,7 @@
                 try {
                     all = await sendRuntimeMessage<SearchResult[]>({ type: "manga:search", query: manga.title })
                 } catch (cause) {
-                    entry.searchErrors.push(rawErrorMessage(cause))
+                    entry.searchErrors.push(errorDebugText(cause))
                     all = []
                 }
             }
@@ -346,9 +326,9 @@
             entry.finalMessage =
                 card.message || (card.results.length > 0 ? `${card.results.length} candidate(s) found.` : "")
         } catch (cause) {
-            entry.searchErrors.push(rawErrorMessage(cause))
+            entry.searchErrors.push(errorDebugText(cause))
             card.error = true
-            card.message = describeError(cause, "Search failed - try again in a moment.")
+            card.message = readableError(cause, "Search failed - try again in a moment.")
             entry.finalOutcome = "search-failed"
             entry.finalMessage = card.message
         } finally {
@@ -540,12 +520,12 @@
                 resultTitle: result.title,
                 latestChapter: result.latestChapter ?? null,
                 outcome: "failed",
-                failureReason: rawErrorMessage(cause),
+                failureReason: errorDebugText(cause),
                 trigger
             }
             entry.autoLink?.attempts.push(attempt)
             card.error = true
-            card.message = describeError(cause, "Link failed - the source may be unreachable.")
+            card.message = readableError(cause, "Link failed - the source may be unreachable.")
             card.linking = null
             return false
         }
@@ -565,7 +545,7 @@
             onLinked(manga.id)
         } catch (cause) {
             card.error = true
-            card.message = describeError(cause, "Could not link that URL - the source may be unavailable.")
+            card.message = readableError(cause, "Could not link that URL - the source may be unavailable.")
             card.urlLinking = false
         }
     }

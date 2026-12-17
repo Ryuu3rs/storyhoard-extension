@@ -1,5 +1,5 @@
 <script lang="ts">
-    import { sendRuntimeMessage } from "../../src/runtime"
+    import { readableError, sendRuntimeMessage } from "../../src/runtime"
     import type { SourceCandidate, TitleSourceRow, TitleSources } from "../../src/features/titles/title-sources"
 
     // The "Sources" section of a title: the current (main) source and every other known version of the
@@ -21,18 +21,11 @@
     let linkUrl = $state("")
     let busy = $state(false)
 
-    const RAW_ERROR_PATTERN = /\[https?:\/\/|\brequest (failed|timed out)\b|\bstatus \d{3}\b/i
-    function describeError(cause: unknown, fallback: string): string {
-        const raw = cause instanceof Error ? cause.message : ""
-        if (!raw || RAW_ERROR_PATTERN.test(raw)) return fallback
-        return raw
-    }
-
     async function load() {
         try {
             data = await sendRuntimeMessage<TitleSources>({ type: "title:sources", mangaId })
         } catch (cause) {
-            message = describeError(cause, "Could not load this title's sources.")
+            message = readableError(cause, "Could not load this title's sources.")
         }
     }
 
@@ -51,7 +44,7 @@
             onChanged()
             return true
         } catch (cause) {
-            message = describeError(cause, "That did not work.")
+            message = readableError(cause, "That did not work.")
             return false
         } finally {
             busy = false

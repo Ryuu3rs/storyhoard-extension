@@ -4,7 +4,10 @@ import type { AccountProfile } from "../../features/account-sync/account"
 
 const sendRuntimeMessage = vi.hoisted(() => vi.fn())
 const requestSyncData = vi.hoisted(() => vi.fn())
-vi.mock("../../runtime", () => ({ sendRuntimeMessage }))
+vi.mock("../../runtime", async importOriginal => ({
+    ...(await importOriginal<typeof import("../../runtime")>()),
+    sendRuntimeMessage
+}))
 vi.mock("../../features/account-sync/sync-data-permission", () => ({ requestSyncData }))
 vi.stubGlobal("browser", fakeBrowser)
 
@@ -126,12 +129,83 @@ describe("account store", () => {
         await store.link()
         expect(sendRuntimeMessage).not.toHaveBeenCalled()
 
-        store.linkToken = "bad"
+        store.linkToken = "weeb_full_length_token"
         sendRuntimeMessage.mockRejectedValue(new Error("Token rejected"))
         await store.link()
         expect(store.message).toBe("Token rejected")
-        expect(store.linkToken).toBe("bad")
+        expect(store.linkToken).toBe("weeb_full_length_token")
         expect(store.busy).toBe(false)
+    })
+
+    describe("link failure wording", () => {
+        const MALFORMED = "That doesn't look like a full link token. Copy it again from weeb.ltd/account."
+        const noRawText = (message: string) => {
+            expect(message).not.toMatch(/[[{]"|too_small|too_big|invalid_format|"code"|TypeError|Failed to fetch/)
+            expect(message).not.toMatch(/[--]/)
+        }
+
+        it("stops a token cut short when copied before asking for any permission or sending it", async () => {
+            const store = await freshStore()
+            store.linkToken = "weeb_ab"
+            await store.link()
+            expect(store.message).toBe(MALFORMED)
+            expect(requestSyncData).not.toHaveBeenCalled()
+            expect(sendRuntimeMessage).not.toHaveBeenCalled()
+            expect(store.linkToken).toBe("weeb_ab")
+        })
+
+        it("words the background refusing a malformed token the same way", async () => {
+            const store = await freshStore()
+            const { RuntimeRequestError } = await import("../../runtime")
+            store.linkToken = "weeb_full_length_token"
+            sendRuntimeMessage.mockRejectedValue(
+                new RuntimeRequestError({
+                    code: "INVALID_REQUEST",
+                    message: "The token is too short.",
+                    field: "token",
+                    reason: "too_short"
+                })
+            )
+            await store.link()
+            expect(store.message).toBe(MALFORMED)
+        })
+
+        it("says a token the site refused is no longer valid", async () => {
+            const store = await freshStore()
+            const { RuntimeRequestError } = await import("../../runtime")
+            store.linkToken = "weeb_revoked_token_123"
+            sendRuntimeMessage.mockRejectedValue(
+                new RuntimeRequestError({ code: "ACCOUNT_AUTH", message: "This link token is no longer valid." })
+            )
+            await store.link()
+            expect(store.message).toBe("This link token is no longer valid.")
+        })
+
+        it("says the site could not be reached, never the browser's fetch error", async () => {
+            const store = await freshStore()
+            const { RuntimeRequestError } = await import("../../runtime")
+            store.linkToken = "weeb_full_length_token"
+            sendRuntimeMessage.mockRejectedValue(
+                new RuntimeRequestError({
+                    code: "NETWORK",
+                    message: "Could not reach weeb.ltd. Check your connection and try again."
+                })
+            )
+            await store.link()
+            expect(store.message).toBe("Could not reach weeb.ltd. Check your connection and try again.")
+
+            vi.spyOn(console, "warn").mockImplementation(() => {})
+            for (const raw of [
+                new RuntimeRequestError({ code: "REQUEST_FAILED", message: "TypeError: Failed to fetch" }),
+                new Error("NetworkError when attempting to fetch resource."),
+                new Error("Could not establish connection. Receiving end does not exist.")
+            ]) {
+                sendRuntimeMessage.mockRejectedValueOnce(raw)
+                await store.link()
+                expect(store.message).toBe("Could not link this device. Try again in a moment.")
+                noRawText(store.message)
+            }
+        })
     })
 
     it("reloads after a sync while still busy, and words each sync problem", async () => {

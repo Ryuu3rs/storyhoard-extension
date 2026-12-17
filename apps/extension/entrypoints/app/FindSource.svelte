@@ -1,7 +1,7 @@
 <script lang="ts">
     import type { LibraryManga } from "../../src/ui/row-types"
     import type { ResolveResult } from "../../src/features/titles/source-resolver"
-    import { sendRuntimeMessage } from "../../src/runtime"
+    import { readableError, sendRuntimeMessage } from "../../src/runtime"
     import { sources } from "../../src/ui/stores/sources.svelte"
     import { nav } from "../../src/ui/stores/nav.svelte"
     import { onMount, tick, untrack } from "svelte"
@@ -35,16 +35,6 @@
         void sources.loadLabels()
     })
 
-    // sendRuntimeMessage rejects with raw network text for source/timeout failures
-    // ("Request failed with status 403 [https://…]") that isn't meant to be read as-is.
-    // Swap those for a friendly line; curated messages pass through unchanged.
-    const RAW_ERROR_PATTERN = /\[https?:\/\/|\brequest (failed|timed out)\b|\bstatus \d{3}\b/i
-    function describeError(cause: unknown, fallback: string): string {
-        const raw = cause instanceof Error ? cause.message : ""
-        if (!raw || RAW_ERROR_PATTERN.test(raw)) return fallback
-        return raw
-    }
-
     async function findSource() {
         resolving = true
         error = false
@@ -67,7 +57,7 @@
             }
         } catch (cause) {
             error = true
-            message = describeError(cause, "Search failed - you may be offline. Try again in a moment.")
+            message = readableError(cause, "Search failed - you may be offline. Try again in a moment.")
         } finally {
             resolving = false
         }

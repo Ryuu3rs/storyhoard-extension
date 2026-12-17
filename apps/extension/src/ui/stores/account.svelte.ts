@@ -1,6 +1,21 @@
 import type { AccountProfile } from "../../features/account-sync/account"
-import { sendRuntimeMessage } from "../../runtime"
+import {
+    INVALID_REQUEST,
+    readableError,
+    RuntimeRequestError,
+    safeParseRuntimeRequest,
+    sendRuntimeMessage
+} from "../../runtime"
 import { requestSyncData } from "../../features/account-sync/sync-data-permission"
+
+export const MALFORMED_LINK_TOKEN = "That doesn't look like a full link token. Copy it again from weeb.ltd/account."
+
+// What the Link button says when linking fails: a token cut short when copied, one the site refused, or no
+// answer from the site.
+export function linkErrorMessage(cause: unknown): string {
+    if (cause instanceof RuntimeRequestError && cause.code === INVALID_REQUEST) return MALFORMED_LINK_TOKEN
+    return readableError(cause, "Could not link this device. Try again in a moment.")
+}
 
 export type SyncStatus = {
     hasToken: boolean
@@ -81,7 +96,7 @@ class AccountStore {
             this.gistMessage = `Pushed to gist ${res.gistId}.`
             await this.loadSync()
         } catch (cause) {
-            this.gistMessage = cause instanceof Error ? cause.message : "Push failed."
+            this.gistMessage = readableError(cause, "Push failed.")
         } finally {
             this.gistBusy = false
         }
@@ -97,7 +112,7 @@ class AccountStore {
             await afterPull()
             await this.loadSync()
         } catch (cause) {
-            this.gistMessage = cause instanceof Error ? cause.message : "Pull failed."
+            this.gistMessage = readableError(cause, "Pull failed.")
         } finally {
             this.gistBusy = false
         }
@@ -142,6 +157,10 @@ class AccountStore {
     async link(): Promise<void> {
         const token = this.linkToken.trim()
         if (!token) return
+        if (!safeParseRuntimeRequest({ type: "account:link", token }).success) {
+            this.message = MALFORMED_LINK_TOKEN
+            return
+        }
         this.syncDataGranted = await requestSyncData()
         this.busy = true
         this.message = ""
@@ -154,7 +173,7 @@ class AccountStore {
                     ? `Linked as ${profile.name ?? "your account"}. Sync waits until Firefox allows it.`
                     : `Linked as ${profile.name ?? "your account"}. First sync done.`
         } catch (cause) {
-            this.message = cause instanceof Error ? cause.message : "Link failed."
+            this.message = linkErrorMessage(cause)
         } finally {
             this.busy = false
         }
@@ -185,7 +204,7 @@ class AccountStore {
                       : `Synced ${profile.itemCount ?? 0} titles.`
             await afterSync()
         } catch (cause) {
-            this.message = cause instanceof Error ? cause.message : "Sync failed."
+            this.message = readableError(cause, "Sync failed.")
         } finally {
             this.busy = false
         }
