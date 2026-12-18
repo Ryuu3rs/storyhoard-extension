@@ -513,6 +513,7 @@ const requestSchemas = {
     "suggestions:hide": () => z.object({ type: z.literal("suggestions:hide"), anilistId: z.number().int().positive() }),
     "suggestions:unhide": () =>
         z.object({ type: z.literal("suggestions:unhide"), anilistId: z.number().int().positive() }),
+    "health:ping": () => z.object({ type: z.literal("health:ping") }),
     "settings:get": () => z.object({ type: z.literal("settings:get") }),
     "settings:update": () =>
         z.object({
@@ -768,8 +769,56 @@ export function errorDebugText(cause: unknown): string {
     return detail ? `${cause.message} [${detail}]` : cause.message
 }
 
+// What the browser says when no background listener answered: the worker failed to start or died before it
+// registered (Chromium and Firefox), or only another open page heard the message (Chromium).
+const UNREACHABLE = /receiving end does not exist|could not establish connection|message port closed/i
+
+// The background did not answer at all. A page that gets this must not show its empty defaults (an empty
+// library, no backups, no account): nothing was read, so nothing is known to be empty.
+export class BackgroundUnreachableError extends Error {
+    constructor(message: string) {
+        super(message)
+        this.name = "BackgroundUnreachableError"
+    }
+}
+
+function errorMessage(error: unknown): string {
+    if (error instanceof Error) return error.message
+    const message = (error as { message?: unknown } | null)?.message
+    return typeof message === "string" ? message : String(error)
+}
+
+// What the background said to a message it answered: which request it was, and whether its handler succeeded.
+export type BackgroundAnswer = { type: RuntimeRequest["type"]; ok: boolean }
+type ReachListener = (reached: boolean, answer?: BackgroundAnswer) => void
+const reachListeners = new Set<ReachListener>()
+
+// Told after every message whether the background answered it, and if it did, what it answered.
+export function onBackgroundReach(listener: ReachListener): () => void {
+    reachListeners.add(listener)
+    return () => reachListeners.delete(listener)
+}
+
+function reached(answered: boolean, answer?: BackgroundAnswer): void {
+    for (const listener of reachListeners) listener(answered, answer)
+}
+
 export async function sendRuntimeMessage<T>(request: RuntimeRequest): Promise<T> {
-    const response = (await browser.runtime.sendMessage(request)) as RuntimeResponse<T>
+    let response: RuntimeResponse<T> | undefined
+    try {
+        response = (await browser.runtime.sendMessage(request)) as RuntimeResponse<T> | undefined
+    } catch (error) {
+        const message = errorMessage(error)
+        if (!UNREACHABLE.test(message)) throw error
+        reached(false)
+        throw new BackgroundUnreachableError(message)
+    }
+    // Firefox answers undefined when only another open page, never the background, heard the message.
+    if (typeof response !== "object" || response === null || typeof response.ok !== "boolean") {
+        reached(false)
+        throw new BackgroundUnreachableError("The background did not answer")
+    }
+    reached(true, { type: request.type, ok: response.ok })
 
     if (!response.ok) {
         throw new RuntimeRequestError(response.error)

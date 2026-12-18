@@ -43,6 +43,7 @@
     import { settingsStore } from "../../../src/ui/stores/settings.svelte"
     import { sources } from "../../../src/ui/stores/sources.svelte"
     import { libraryStore } from "../../../src/ui/stores/library.svelte"
+    import { LIBRARY_READ_FAILED, libraryShelf } from "../../../src/ui/library-shelf"
     import { libraryPage } from "../../../src/ui/stores/library-page.svelte"
     import { suggestions as suggestionsStore } from "../../../src/ui/stores/suggestions.svelte"
     import { keepFocusIn } from "../../../src/ui/focus-trap"
@@ -1854,7 +1855,18 @@
 {/if}
 {#if visibleLibrary.length === 0}
     <p class="muted" style="margin-top:16px">
-        {libraryStore.rows.length === 0 ? "Your library is empty." : "No titles match."}
+        {{
+            titles: "No titles match.",
+            empty: "Your library is empty.",
+            unread: LIBRARY_READ_FAILED,
+            loading: "Loading your library…"
+        }[
+            libraryShelf({
+                loaded: libraryStore.loaded,
+                failed: libraryStore.failed,
+                count: libraryStore.rows.length
+            })
+        ]}
     </p>
     {#if query.trim()}
         <button type="button" class="btn-sm" style="margin-top:8px" onclick={() => searchSourcesFor(query)}>

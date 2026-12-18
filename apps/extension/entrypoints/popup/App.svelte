@@ -17,7 +17,9 @@
     import { PopupCovers } from "../../src/ui/popup-covers"
     import { libraryCoverMode } from "../../src/features/library/cover-crossorigin"
     import { blursCover, coverAddress } from "../../src/ui/cover-view"
+    import { LIBRARY_READ_FAILED, libraryShelf } from "../../src/ui/library-shelf"
     import type { AppSettings } from "../../src/settings"
+    import BackgroundGate from "../app/BackgroundGate.svelte"
     import UsageNotice from "../app/UsageNotice.svelte"
 
     type PageState = {
@@ -100,6 +102,7 @@
     let busy = $state(false)
     let overview = $state.raw<LibraryOverview>({ rows: [], unreadCount: 0, sourceIds: [] })
     let libraryLoaded = $state(false)
+    let libraryReadFailed = $state(false)
     let showAll = $state(false)
     let opening = $state<string | null>(null)
     // The cached cover blobs the app renders from (read straight out of IndexedDB), falling back to the
@@ -144,10 +147,14 @@
         void loadCurrentPage()
         void detectCurrentPage()
         void sendRuntimeMessage<LibraryOverview>({ type: "library:overview" })
-            .then(next => showOverview(next))
-            .catch(() => undefined)
+            .then(
+                async next => {
+                    await showOverview(next)
+                    libraryLoaded = true
+                },
+                () => (libraryReadFailed = true)
+            )
             .finally(() => {
-                libraryLoaded = true
                 if (import.meta.env.PERF_HARNESS) {
                     void tick().then(() => markWhenQuiet("amr:popup-list-rendered", "amr:popup-interactive"))
                 }
@@ -341,6 +348,9 @@
     // Unread-first overview, built and kept by the background (see libraryOverview). Counts cover every title.
     const shown = $derived(visibleRows(overview.rows, showAll))
     const unreadCount = $derived(overview.unreadCount)
+    const shelf = $derived(
+        libraryShelf({ loaded: libraryLoaded, failed: libraryReadFailed, count: overview.rows.length })
+    )
     const newRows = $derived(new Set(overview.rows.slice(0, unreadCount)))
 
     // Count of unread chapters when both numbers are known, else null (show a plain "New" badge).
@@ -442,132 +452,138 @@
         <button class="icon" type="button" onclick={openApp} title="Open the full library">Library</button>
     </header>
 
-    <UsageNotice />
+    <BackgroundGate>
+        <UsageNotice />
 
-    {#if page?.supported && page.pageType === "chapter"}
-        <section class="card">
-            <span class="source">{page.sourceName ?? "Supported source"} · chapter</span>
-            <button type="button" class="primary" onclick={addChapterTitle} disabled={busy}>
-                {busy ? "Adding…" : "Add to library"}
-            </button>
-        </section>
-    {/if}
-    {#if detected.status === "known" && detected.updateMode && !message}
-        <section class="card">
-            <span class="source">{detected.name}</span>
-            <p class="muted">{UPDATE_MODE_LABEL[detected.updateMode]}</p>
-        </section>
-    {/if}
-    {#if detected.status === "off"}
-        <section class="card">
-            <span class="source">{detected.name} · turned off</span>
-            <p class="muted">
-                This site is in your library but turned off, so its chapters aren't tracked and the tracker doesn't show
-                on its pages. Turn it on to carry on where you left off.
-            </p>
-            <button type="button" class="primary" onclick={turnOnSite} disabled={busy}>
-                {busy ? "Turning on…" : "Turn this site on"}
-            </button>
-        </section>
-    {/if}
-    {#if detected.status === "found" && !detected.matchOk}
-        <section class="card">
-            <span class="source">Can't add this site automatically</span>
-            <p class="muted">
-                This page looks like a reader, but its chapter links don't follow a pattern StoryHoard can use, so the
-                site can't be added automatically. Try again from a chapter page of a series with several chapters.
-            </p>
-        </section>
-    {/if}
-    {#if detected.status === "found" && detected.matchOk}
-        <section class="card">
-            {#if confirmingAdd}
-                <span class="source">{detected.upgrade ? "Upgrade this site" : "Add this page's site"}</span>
-                <p class="muted site-domain">{detected.domain}</p>
-                <div class="actions">
-                    <button type="button" class="primary" onclick={addSite} disabled={busy}>
-                        {busy ? "Adding…" : detected.upgrade ? "Upgrade site" : "Add site"}
-                    </button>
-                    <button type="button" onclick={() => (confirmingAdd = false)} disabled={busy}>Cancel</button>
-                </div>
-            {:else}
-                <span class="source">{detected.upgrade ? "Tracking only" : "New site"}</span>
-                {#if detected.upgrade}
-                    <p class="muted">
-                        This site is tracked, but its new chapters aren't detected automatically. Upgrade it from this
-                        chapter page to turn update checks on.
-                    </p>
-                {/if}
-                <button type="button" class="primary" onclick={() => (confirmingAdd = true)}>
-                    {detected.upgrade ? "Upgrade this site" : "Add this site"}
+        {#if page?.supported && page.pageType === "chapter"}
+            <section class="card">
+                <span class="source">{page.sourceName ?? "Supported source"} · chapter</span>
+                <button type="button" class="primary" onclick={addChapterTitle} disabled={busy}>
+                    {busy ? "Adding…" : "Add to library"}
                 </button>
-            {/if}
-        </section>
-    {/if}
-    {#if offerFollowAll}
-        <div class="follow-all">
-            <p>Track every reader site you visit?</p>
-            <div class="actions">
-                <button type="button" class="primary" onclick={followAll} disabled={busy}>Turn on</button>
-                <button type="button" onclick={dismissFollowAll} disabled={busy}>Not now</button>
-            </div>
-        </div>
-    {/if}
-    {#if message}<p class="notice">{message}</p>{/if}
-    {#if findOnSourceId}
-        <div class="find-offer">
-            <p>This site may have more of your titles.</p>
-            <button type="button" class="primary" onclick={() => findOnSourceId && findMyTitles(findOnSourceId)}>
-                Find my other titles here
-            </button>
-        </div>
-    {/if}
-
-    {#if !libraryLoaded}
-        <p class="muted pad">Loading your library…</p>
-    {:else if overview.rows.length === 0}
-        <div class="empty">
-            <p>Your library is empty.</p>
-            <p class="muted">Open a chapter on a supported source, or browse Discover in the library.</p>
-            <button type="button" class="primary" onclick={openApp}>Open library</button>
-        </div>
-    {:else}
-        <ul class="titles">
-            {#each shown as m (m.id)}
-                {@const unread = newRows.has(m)}
-                {@const count = newCount(m)}
-                {@const cover = coverSrc(m)}
-                <li>
-                    <button
-                        type="button"
-                        class="row"
-                        class:opening={opening === m.id}
-                        onclick={() => void openTitle(m)}>
-                        {#if cover}
-                            <img
-                                class="cover"
-                                class:nsfw-blur={blursCover(m, settings)}
-                                crossorigin={libraryCoverMode(cover, permittedOrigins)}
-                                src={cover}
-                                alt=""
-                                loading="lazy"
-                                onerror={() => void coverFailed(m, cover)} />
-                        {:else}
-                            <span class="cover placeholder">{m.title.slice(0, 1)}</span>
-                        {/if}
-                        <span class="meta">
-                            <span class="title">{m.title}</span>
-                            <span class="sub">{rowSubtitle(m, now)}</span>
-                        </span>
-                        {#if unread}
-                            <span class="badge">{count ?? "new"}{count ? " new" : ""}</span>
-                        {/if}
-                    </button>
-                </li>
-            {/each}
-        </ul>
-        {#if shown.length < overview.rows.length}
-            <button type="button" class="icon show-all" onclick={showAllRows}>Show all {overview.rows.length}</button>
+            </section>
         {/if}
-    {/if}
+        {#if detected.status === "known" && detected.updateMode && !message}
+            <section class="card">
+                <span class="source">{detected.name}</span>
+                <p class="muted">{UPDATE_MODE_LABEL[detected.updateMode]}</p>
+            </section>
+        {/if}
+        {#if detected.status === "off"}
+            <section class="card">
+                <span class="source">{detected.name} · turned off</span>
+                <p class="muted">
+                    This site is in your library but turned off, so its chapters aren't tracked and the tracker doesn't
+                    show on its pages. Turn it on to carry on where you left off.
+                </p>
+                <button type="button" class="primary" onclick={turnOnSite} disabled={busy}>
+                    {busy ? "Turning on…" : "Turn this site on"}
+                </button>
+            </section>
+        {/if}
+        {#if detected.status === "found" && !detected.matchOk}
+            <section class="card">
+                <span class="source">Can't add this site automatically</span>
+                <p class="muted">
+                    This page looks like a reader, but its chapter links don't follow a pattern StoryHoard can use, so
+                    the site can't be added automatically. Try again from a chapter page of a series with several
+                    chapters.
+                </p>
+            </section>
+        {/if}
+        {#if detected.status === "found" && detected.matchOk}
+            <section class="card">
+                {#if confirmingAdd}
+                    <span class="source">{detected.upgrade ? "Upgrade this site" : "Add this page's site"}</span>
+                    <p class="muted site-domain">{detected.domain}</p>
+                    <div class="actions">
+                        <button type="button" class="primary" onclick={addSite} disabled={busy}>
+                            {busy ? "Adding…" : detected.upgrade ? "Upgrade site" : "Add site"}
+                        </button>
+                        <button type="button" onclick={() => (confirmingAdd = false)} disabled={busy}>Cancel</button>
+                    </div>
+                {:else}
+                    <span class="source">{detected.upgrade ? "Tracking only" : "New site"}</span>
+                    {#if detected.upgrade}
+                        <p class="muted">
+                            This site is tracked, but its new chapters aren't detected automatically. Upgrade it from
+                            this chapter page to turn update checks on.
+                        </p>
+                    {/if}
+                    <button type="button" class="primary" onclick={() => (confirmingAdd = true)}>
+                        {detected.upgrade ? "Upgrade this site" : "Add this site"}
+                    </button>
+                {/if}
+            </section>
+        {/if}
+        {#if offerFollowAll}
+            <div class="follow-all">
+                <p>Track every reader site you visit?</p>
+                <div class="actions">
+                    <button type="button" class="primary" onclick={followAll} disabled={busy}>Turn on</button>
+                    <button type="button" onclick={dismissFollowAll} disabled={busy}>Not now</button>
+                </div>
+            </div>
+        {/if}
+        {#if message}<p class="notice">{message}</p>{/if}
+        {#if findOnSourceId}
+            <div class="find-offer">
+                <p>This site may have more of your titles.</p>
+                <button type="button" class="primary" onclick={() => findOnSourceId && findMyTitles(findOnSourceId)}>
+                    Find my other titles here
+                </button>
+            </div>
+        {/if}
+
+        {#if shelf === "loading"}
+            <p class="muted pad">Loading your library…</p>
+        {:else if shelf === "unread"}
+            <p class="pad" role="alert">{LIBRARY_READ_FAILED}</p>
+        {:else if shelf === "empty"}
+            <div class="empty">
+                <p>Your library is empty.</p>
+                <p class="muted">Open a chapter on a supported source, or browse Discover in the library.</p>
+                <button type="button" class="primary" onclick={openApp}>Open library</button>
+            </div>
+        {:else}
+            <ul class="titles">
+                {#each shown as m (m.id)}
+                    {@const unread = newRows.has(m)}
+                    {@const count = newCount(m)}
+                    {@const cover = coverSrc(m)}
+                    <li>
+                        <button
+                            type="button"
+                            class="row"
+                            class:opening={opening === m.id}
+                            onclick={() => void openTitle(m)}>
+                            {#if cover}
+                                <img
+                                    class="cover"
+                                    class:nsfw-blur={blursCover(m, settings)}
+                                    crossorigin={libraryCoverMode(cover, permittedOrigins)}
+                                    src={cover}
+                                    alt=""
+                                    loading="lazy"
+                                    onerror={() => void coverFailed(m, cover)} />
+                            {:else}
+                                <span class="cover placeholder">{m.title.slice(0, 1)}</span>
+                            {/if}
+                            <span class="meta">
+                                <span class="title">{m.title}</span>
+                                <span class="sub">{rowSubtitle(m, now)}</span>
+                            </span>
+                            {#if unread}
+                                <span class="badge">{count ?? "new"}{count ? " new" : ""}</span>
+                            {/if}
+                        </button>
+                    </li>
+                {/each}
+            </ul>
+            {#if shown.length < overview.rows.length}
+                <button type="button" class="icon show-all" onclick={showAllRows}
+                    >Show all {overview.rows.length}</button>
+            {/if}
+        {/if}
+    </BackgroundGate>
 </main>

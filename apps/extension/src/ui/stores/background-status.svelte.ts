@@ -1,0 +1,138 @@
+import { onBackgroundReach, RuntimeRequestError, sendRuntimeMessage } from "../../runtime"
+
+export const BACKGROUND_DOWN_NOTICE =
+    "StoryHoard did not start properly. Your library is safe - do not remove the extension. Close and reopen the browser. If this keeps happening, report it."
+
+export const LIBRARY_UNREADABLE_NOTICE =
+    "StoryHoard could not open your library. Your library is safe - do not remove the extension. Close and reopen the browser. If this keeps happening, report it."
+
+// Worker startup opens its source gate after at most 5 s, so a page that has heard nothing by then is not
+// waiting on a slow start.
+export const BACKGROUND_PROBE_TIMEOUT_MS = 15_000
+
+// After a missed message on a page that had answers, or a probe that found the library unreadable, how long
+// until the store asks again by itself, doubling up to the last value while the background stays away.
+const RECHECK_MS = [2_000, 4_000, 8_000, 16_000, 32_000, 60_000]
+
+// Reads that answer only once the library database opened, so one that succeeds proves the library readable.
+const LIBRARY_READS: ReadonlySet<string> = new Set(["library:list", "library:overview", "library:rows", "library:get"])
+
+// Whether the background answers this page. While it does not, a page shows one notice: a library that could
+// not be read must never look like an empty library, or a user may remove the extension and with it the data
+// that was there all along.
+class BackgroundStatusStore {
+    // Some message on this page was answered. Before that, the page holds only its empty defaults.
+    #answered = false
+    // Messages answered so far, so a probe that ran out of time can tell a slow background from a gone one.
+    #answers = 0
+    // A library read on this page succeeded, so what the page shows is the user's library, not empty defaults.
+    #libraryRead = $state(false)
+    // The browser said nobody is listening before any answer came. Kept until the page is reloaded: what the
+    // page loaded before is its empty defaults, not the user's data.
+    #unreachable = $state(false)
+    // The startup probe had no answer in time. Any later answer clears it.
+    #silent = $state(false)
+    // A message missed after the page had answers, as when the worker restarts. The next answer clears it.
+    #missed = $state(false)
+    // The background answered, but its library database did not open. A later probe or library read that
+    // succeeds clears it.
+    #unreadable = $state(false)
+    // Probes started, and the newest one whose result is known. A result older than what is known is dropped,
+    // so a slow failing probe never lands over a newer success.
+    #probes = 0
+    #known = 0
+    #recheck: ReturnType<typeof setTimeout> | undefined
+    #rechecks = 0
+
+    readonly down = $derived(this.#unreachable || this.#silent || this.#missed || this.#unreadable)
+    // The page's content is replaced by the notice. A miss after answers, or a library that stopped opening
+    // after the page read it, leaves it mounted under the notice, so open drawers and half-typed forms survive
+    // a worker restart.
+    readonly blocking = $derived(this.#unreachable || this.#silent || (this.#unreadable && !this.#libraryRead))
+    readonly notice = $derived(
+        this.#unreadable && !(this.#unreachable || this.#silent || this.#missed)
+            ? LIBRARY_UNREADABLE_NOTICE
+            : BACKGROUND_DOWN_NOTICE
+    )
+
+    constructor() {
+        onBackgroundReach((answered, answer) => {
+            if (answered) {
+                this.#answered = true
+                this.#answers += 1
+                this.#silent = false
+                this.#missed = false
+                if (answer?.ok && LIBRARY_READS.has(answer.type)) {
+                    this.#libraryRead = true
+                    this.#unreadable = false
+                    this.#known = this.#probes
+                }
+                if (!this.#unreadable) this.#stopRechecks()
+            } else if (this.#answered) {
+                this.#missed = true
+                this.#scheduleRecheck()
+            } else {
+                this.#unreachable = true
+            }
+        })
+    }
+
+    #stopRechecks(): void {
+        this.#rechecks = 0
+        clearTimeout(this.#recheck)
+        this.#recheck = undefined
+    }
+
+    #scheduleRecheck(): void {
+        if (this.#recheck !== undefined) return
+        const wait = RECHECK_MS[Math.min(this.#rechecks, RECHECK_MS.length - 1)]
+        this.#rechecks += 1
+        this.#recheck = setTimeout(() => {
+            this.#recheck = undefined
+            void this.check()
+        }, wait)
+    }
+
+    // One small request that opens the library database. Resolves once it is answered, refused, or out of time.
+    async check(timeoutMs = BACKGROUND_PROBE_TIMEOUT_MS): Promise<void> {
+        const probe = ++this.#probes
+        const answersBefore = this.#answers
+        let timer: ReturnType<typeof setTimeout> | undefined
+        let settled = false
+        const result = (unreadable: boolean) => {
+            if (probe <= this.#known) return
+            this.#known = probe
+            this.#unreadable = unreadable
+            if (unreadable) this.#scheduleRecheck()
+            else this.#stopRechecks()
+        }
+        const asked = sendRuntimeMessage({ type: "health:ping" }).then(
+            () => {
+                settled = true
+                result(false)
+            },
+            (error: unknown) => {
+                settled = true
+                if (error instanceof RuntimeRequestError) result(true)
+            }
+        )
+        const timeout = new Promise<void>(resolve => {
+            timer = setTimeout(() => {
+                // Out of time while a newer probe is on its way, or while other messages were answered: the
+                // background is there and busy, not gone, so it is asked again without a notice.
+                if (!settled && probe === this.#probes) {
+                    if (this.#answers > answersBefore) this.#scheduleRecheck()
+                    else if (this.#answered) {
+                        this.#missed = true
+                        this.#scheduleRecheck()
+                    } else this.#silent = true
+                }
+                resolve()
+            }, timeoutMs)
+        })
+        await Promise.race([asked, timeout])
+        clearTimeout(timer)
+    }
+}
+
+export const backgroundStatus = new BackgroundStatusStore()

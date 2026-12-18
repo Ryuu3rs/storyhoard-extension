@@ -72,7 +72,7 @@ describe("popup row cap", () => {
         expect(source).toContain("const unreadCount = $derived(overview.unreadCount)")
         expect(source).toContain("const rows = visibleRows(next.rows, showAll)")
         expect(source).toMatch(
-            /\{#if shown\.length < overview\.rows\.length\}\s*<button type="button"[^>]*onclick=\{showAllRows\}>Show all \{overview\.rows\.length\}<\/button>/
+            /\{#if shown\.length < overview\.rows\.length\}\s*<button type="button"[^>]*onclick=\{showAllRows\}\s*>Show all \{overview\.rows\.length\}<\/button>/
         )
     })
 })
