@@ -12,6 +12,7 @@ import {
 import { sourceRegistry } from "@amr/sources"
 import {
     createAdapterFromProfile,
+    deriveChapterShape,
     profileListsChapters,
     parseProfile,
     type CaptureSignals,
@@ -24,6 +25,7 @@ import {
     listArchProfileRows,
     replaceArchProfileRecipe,
     storeDerivedSeedList,
+    storeLearnedSiteAddress,
     storeReprobedSiteProfile
 } from "../../core/repositories/sources"
 import { forgetCoverLookups } from "../../core/repositories/covers"
@@ -418,6 +420,56 @@ export async function findUpgradeableSeed(url: URL): Promise<SiteProfile | undef
         return seed
     }
     return undefined
+}
+
+// A recognition-only site turned on from rows that named only series pages (titles pulled by account sync) was
+// stored with no chapter address, so none of its chapter pages is recognised: nothing on the site can be
+// tracked, and the popup offers to add the site again. The first chapter page of it the user opens or pastes
+// gives it the chapter pattern that page's own address shows. Its id, domains, origins and series pattern stay
+// as they were, and a page its series pattern already claims teaches nothing. Returns whether it learned.
+// One learning run per page at a time: the popup asks about the same page twice at once, and the second must see
+// the first one's result rather than a row it is no longer allowed to change.
+const learningRuns = new Map<string, Promise<boolean>>()
+
+export function learnSiteChapterAddress(url: URL): Promise<boolean> {
+    const key = url.origin + url.pathname
+    let run = learningRuns.get(key)
+    if (!run) {
+        run = learnFrom(url).finally(() => learningRuns.delete(key))
+        learningRuns.set(key, run)
+    }
+    return run
+}
+
+async function learnFrom(url: URL): Promise<boolean> {
+    if (findSource(url)?.match(url) === "chapter") return false
+    for (const [id, adapter] of profileAdapters) {
+        if (!isTrackingOnlySource(id) || !matchesSourceDomain(url.hostname, adapter.manifest.domains)) continue
+        const row = await db.archProfiles.get(id)
+        if (!row || rowOrigin(row) !== "seed" || vouchedBySeed(row)) continue
+        const live = storedRowProfile(row)
+        const parsed = parseProfile(row.profile)
+        if (!live || !parsed.ok || live.match.chapter !== undefined) continue
+        if (new RegExp(live.match.manga).test(url.pathname)) continue
+        const shape = deriveChapterShape(url.pathname)
+        if (!shape || shape.opaqueId) continue
+        const taught = parseProfile({
+            ...parsed.profile,
+            match: { ...parsed.profile.match, chapter: shape.chapterMatch }
+        })
+        if (!taught.ok) continue
+        const before = canonical(row.profile)
+        const stored = await storeLearnedSiteAddress(
+            id,
+            taught.profile,
+            current => canonical(current.profile) === before
+        )
+        const next = stored ? storedRowProfile(stored) : undefined
+        if (!stored || !next) return false
+        diag.info("add-site", `chapter address learned for ${id}`)
+        return registerProfile(await seedRowProfile(next, stored))
+    }
+    return false
 }
 
 // A site the user added that was saved as on-visit because its first live check found no list it could read

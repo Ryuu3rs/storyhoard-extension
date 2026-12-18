@@ -63,35 +63,56 @@ function recognitionProfile(sourceId: string, origin: string, fields: Record<str
     }
 }
 
-// Address patterns read from the row's own chapter address when it has a recognisable chapter shape,
-// otherwise from its series address. No chapter list: the row stays recognition-only.
-function profileFromRow(sourceId: string, manga: LibraryManga, host: string): SiteProfile | undefined {
-    const candidates: unknown[] = []
-    const chapterUrl = addableUrl(manga.sourceUrl)
-    if (chapterUrl && bareHostOf(chapterUrl) === host) {
-        const draft = draftProfileFromChapterPage({ url: chapterUrl.toString(), links: [], images: [] })
-        const draftProfile = draft?.profile as
-            | { match?: unknown; series?: { urlTemplate?: unknown; titlePattern?: unknown } }
+const SERIES_TITLE_PATTERN = 'property="og:title" content="(?<title>[^"]+)"'
+
+// The chapter address patterns of the first of these addresses that has a recognisable chapter shape.
+function chapterPatternsOf(
+    addresses: Array<string | undefined>,
+    host: string
+): { origin: string; chapter: string; manga: string; series: Record<string, unknown> } | undefined {
+    for (const address of addresses) {
+        const url = addableUrl(address)
+        if (!url || bareHostOf(url) !== host) continue
+        const draft = draftProfileFromChapterPage({ url: url.toString(), links: [], images: [] })
+        const drafted = draft?.profile as
+            | { match?: { manga?: unknown; chapter?: unknown }; series?: Record<string, unknown> }
             | undefined
-        if (draftProfile?.match && draftProfile.series) {
-            candidates.push(
-                recognitionProfile(sourceId, chapterUrl.origin, {
-                    match: draftProfile.match,
-                    series: draftProfile.series
-                })
-            )
+        const { manga, chapter } = drafted?.match ?? {}
+        if (typeof manga === "string" && typeof chapter === "string" && drafted?.series) {
+            return { origin: url.origin, chapter, manga, series: drafted.series }
         }
     }
+    return undefined
+}
+
+// Address patterns read from the row: the chapter pattern from a chapter address it holds (a title pulled by
+// account sync names only its series page as its source, and its read chapter apart), the series pattern from
+// its series address. With no chapter address the row is still recognised by its series pages. No chapter
+// list: the row stays recognition-only.
+function profileFromRow(
+    sourceId: string,
+    manga: LibraryManga,
+    host: string,
+    needChapter: boolean
+): SiteProfile | undefined {
+    const candidates: unknown[] = []
+    const chapter = chapterPatternsOf([manga.sourceUrl, manga.lastReadChapterUrl], host)
     const mangaUrl = addableUrl(manga.mangaUrl)
     const shape = mangaUrl && bareHostOf(mangaUrl) === host ? seriesShape(mangaUrl) : undefined
-    if (mangaUrl && shape) {
+    const seriesFromUrl = shape ? { urlTemplate: shape.urlTemplate, titlePattern: SERIES_TITLE_PATTERN } : undefined
+    if (chapter) {
+        candidates.push(
+            recognitionProfile(sourceId, chapter.origin, {
+                match: { manga: shape?.manga ?? chapter.manga, chapter: chapter.chapter },
+                series: seriesFromUrl ?? chapter.series
+            })
+        )
+    }
+    if (mangaUrl && shape && !needChapter) {
         candidates.push(
             recognitionProfile(sourceId, mangaUrl.origin, {
                 match: { manga: shape.manga },
-                series: {
-                    urlTemplate: shape.urlTemplate,
-                    titlePattern: 'property="og:title" content="(?<title>[^"]+)"'
-                }
+                series: seriesFromUrl
             })
         )
     }
@@ -120,9 +141,11 @@ export async function librarySiteProfile(sourceId: string): Promise<SiteProfile 
         }
     }
     if (!host) return undefined
-    for (const manga of rows) {
-        const profile = profileFromRow(sourceId, manga, host)
-        if (profile) return profile
+    for (const needChapter of [true, false]) {
+        for (const manga of rows) {
+            const profile = profileFromRow(sourceId, manga, host, needChapter)
+            if (profile) return profile
+        }
     }
     return undefined
 }
