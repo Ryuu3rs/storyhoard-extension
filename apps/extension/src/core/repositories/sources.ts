@@ -45,10 +45,10 @@ const partsOf = (row: StoredArchProfile): ProfileParts | undefined =>
 // The chapter shapes a seed row learned, oldest first, its own chapter address last: a row an older build
 // turned on holds one with no learned mark, and it counts the same.
 export function seedRowShapes(row: StoredArchProfile): string[] {
-    const own = partsOf(row)?.match?.chapter
+    const own = chapterOf(row)
     const listed = Array.isArray(row.learnedChapters) ? row.learnedChapters.slice(-MAX_LEARNED_CHAPTERS) : []
     const shapes = listed.filter((shape): shape is string => typeof shape === "string" && shape !== own)
-    return [...new Set(typeof own === "string" ? [...shapes, own] : shapes)].slice(-MAX_LEARNED_CHAPTERS)
+    return [...new Set(own === undefined ? shapes : [...shapes, own])].slice(-MAX_LEARNED_CHAPTERS)
 }
 
 // An imported or pulled row must never replace a local one with less: a seed (recognition-only) row
@@ -66,8 +66,9 @@ export function wouldDowngradeArchProfile(
 }
 
 // The row an imported or pulled site row leaves behind, or undefined to keep the local one. A seed row over a
-// seed row merges, so two devices end up with the same site: the chapter shapes both learned (this device's
-// first, at most MAX_LEARNED_CHAPTERS), a derived list from either (the arriving one when both have one), and
+// seed row merges, so two devices end up with the same site: the chapter shapes both learned (at most
+// MAX_LEARNED_CHAPTERS: each side's own chapter address, then the newest others, this device's first), a derived
+// list from either (the arriving one when both have one), and
 // the arriving row for the rest, unless only the local profile carries a list. The same row arriving again
 // changes nothing, and a merge that leaves a profile this build cannot read never replaces a local one it can.
 export function incomingArchProfileRow(
@@ -81,19 +82,24 @@ export function incomingArchProfileRow(
     const base = keepProfile ? current : incoming
     const derivedList = incoming.derivedList ?? current.derivedList
     const merged: StoredArchProfile = { ...incoming, profile: base.profile, ...(derivedList ? { derivedList } : {}) }
-    const shapes = [...new Set([...seedRowShapes(current), ...seedRowShapes(incoming)])].slice(0, MAX_LEARNED_CHAPTERS)
+    const active = [...new Set([chapterOf(current), chapterOf(incoming)].filter(shape => shape !== undefined))]
+    const newestFirst = [...seedRowShapes(current).reverse(), ...seedRowShapes(incoming).reverse()]
+    const others = [...new Set(newestFirst)].filter(shape => !active.includes(shape))
+    const shapes = [...others.slice(0, MAX_LEARNED_CHAPTERS - active.length).reverse(), ...active]
     const parts = partsOf(base)
     const keepReadable = (row: StoredArchProfile) =>
         parseProfile(row.profile).ok || !parseProfile(current.profile).ok ? row : undefined
     if (shapes.length === 0 || !parts) return keepReadable(merged)
-    const kept = parts.match?.chapter
-    const own =
-        [kept, partsOf(current)?.match?.chapter].find(
-            (shape): shape is string => typeof shape === "string" && shapes.includes(shape)
-        ) ?? shapes[shapes.length - 1]
+    const kept = chapterOf(base)
+    const own = kept ?? chapterOf(current) ?? shapes[shapes.length - 1]!
     const profile = own === kept ? base.profile : { ...parts, match: { ...parts.match, chapter: own } }
     const learnedChapters = [...shapes.filter(shape => shape !== own), own]
     return keepReadable({ ...merged, profile, learnedChapter: true, learnedChapters })
+}
+
+function chapterOf(row: StoredArchProfile): string | undefined {
+    const chapter = partsOf(row)?.match?.chapter
+    return typeof chapter === "string" ? chapter : undefined
 }
 
 // Give a seed row the chapter list derived for it, and hold back the first list of each of its titles from

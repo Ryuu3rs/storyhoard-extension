@@ -543,7 +543,7 @@ async function namesLibraryTitle(
     pathname: string,
     chapterMatch: string
 ): Promise<boolean> {
-    const series = seriesKeyOfChapterAddress(chapterMatch, pathname)
+    const series = seriesKeyOfChapterAddress(chapterMatch, pathname, "learn")
     if (series === undefined) return false
     for (const title of await db.manga.where("sourceId").equals(id).toArray()) {
         for (const address of [title.mangaUrl, title.sourceUrl]) {

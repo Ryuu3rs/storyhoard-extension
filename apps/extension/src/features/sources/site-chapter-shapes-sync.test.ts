@@ -325,7 +325,7 @@ describe("learning one shape after another", () => {
 
 const keyOf = (pathname: string): string | undefined => {
     const shape = deriveChapterShape(pathname)
-    return shape ? seriesKeyOfChapterAddress(shape.chapterMatch, pathname) : undefined
+    return shape ? seriesKeyOfChapterAddress(shape.chapterMatch, pathname, "learn") : undefined
 }
 
 async function importRows(rows: StoredArchProfile[]): Promise<void> {

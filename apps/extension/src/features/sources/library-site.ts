@@ -86,7 +86,7 @@ function chapterPatternsOf(
             | undefined
         const { manga, chapter } = drafted?.match ?? {}
         if (typeof manga !== "string" || typeof chapter !== "string" || !drafted?.series) continue
-        const read = seriesKeyOfChapterAddress(chapter, url.pathname)
+        const read = seriesKeyOfChapterAddress(chapter, url.pathname, "turn-on")
         if (read === undefined || (series !== undefined && read !== series)) continue
         return { origin: url.origin, chapter, manga, series: drafted.series }
     }

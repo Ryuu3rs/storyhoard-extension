@@ -327,6 +327,22 @@ describe("an incoming copy of a site row with fewer chapter addresses", () => {
         ).toEqual(theirs)
     })
 
+    it("keeps each side's own chapter address and the newest others when both are full", () => {
+        const shape = (word: string) => `^/manga/([^/]+)/${word}-([0-9]+)/?$`
+        const here = row(withChapter(shape("a4")), {
+            learnedChapter: true,
+            learnedChapters: [shape("a1"), shape("a2"), shape("a3"), shape("a4")]
+        })
+        const there = row(withChapter(shape("b4")), {
+            learnedChapter: true,
+            learnedChapters: [shape("b1"), shape("b2"), shape("b3"), shape("b4")]
+        })
+        const merged = incomingArchProfileRow(here, there)!
+        expect(merged.learnedChapters).toEqual([shape("a2"), shape("a3"), shape("a4"), shape("b4")])
+        expect(chapterOf(merged)).toBe(shape("b4"))
+        expect(incomingArchProfileRow(merged, there)).toEqual(merged)
+    })
+
     it("still never lets a seed row replace a site the user added", () => {
         const added = { ...row(seriesOnlyRow()), origin: "user" as const }
         expect(incomingArchProfileRow(added, row(withChapter(CHAPTER)))).toBeUndefined()
