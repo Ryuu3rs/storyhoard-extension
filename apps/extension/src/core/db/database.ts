@@ -223,8 +223,9 @@ export type ArchProfileOrigin = "seed" | "user"
 // previousDerivedList / previousProfile: the list a heal on visit replaced, kept so a heal that goes bad soon
 // after can be undone. Beside `profile` because the engine's profile schema is strict. Untrusted on read like
 // the rest of the row: a restore can write anything there.
-// learnedChapter: the profile's chapter address was learned from one visited page, not written by the user or
-// the seed, so a later chapter page of a known title that it does not match may replace it.
+// learnedChapter: the profile's chapter address was learned from visited pages, not written by the user or the
+// seed. learnedChapters: every chapter address shape learned for the site, oldest first, the profile's own among
+// them; a site whose titles use more than one shape is recognised by all of them. Untrusted on read.
 export type StoredArchProfile = {
     id: string
     profile: unknown
@@ -234,6 +235,7 @@ export type StoredArchProfile = {
     previousDerivedList?: unknown
     previousProfile?: unknown
     learnedChapter?: boolean
+    learnedChapters?: unknown
 }
 
 // ARCH TRACK A: the best-version ranking system's version pool. A logical "work" (a title the user

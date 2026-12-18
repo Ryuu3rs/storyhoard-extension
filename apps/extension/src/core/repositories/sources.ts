@@ -16,13 +16,13 @@ async function holdBackFirstLists(sourceId: string): Promise<void> {
 }
 
 // ARCH TRACK A (experimental): CRUD for user-imported source profiles. This one also runs inside its caller's
-// transaction, so it must wait for nothing but the database. learnedChapter marks a chapter address worked out
-// from one address rather than written by the user or the seed.
+// transaction, so it must wait for nothing but the database. learnedChapters: the chapter address shapes worked
+// out from addresses rather than written by the user or the seed (see StoredArchProfile).
 export async function putArchProfile(
     id: string,
     profile: unknown,
     origin: ArchProfileOrigin = "user",
-    learnedChapter = false
+    learnedChapters: readonly string[] = []
 ): Promise<void> {
     await trackKeys("archProfiles", [id], () =>
         db.archProfiles.put({
@@ -30,15 +30,27 @@ export async function putArchProfile(
             profile,
             importedAt: Date.now(),
             origin,
-            ...(learnedChapter ? { learnedChapter: true } : {})
+            ...(learnedChapters.length > 0 ? { learnedChapter: true, learnedChapters: [...learnedChapters] } : {})
         })
     )
+}
+
+function chapterPatternOf(row: StoredArchProfile): unknown {
+    return typeof row.profile === "object" && row.profile !== null
+        ? (row.profile as { match?: { chapter?: unknown } }).match?.chapter
+        : undefined
+}
+
+function learnedShapeCount(row: StoredArchProfile): number {
+    if (row.learnedChapter !== true) return 0
+    return Array.isArray(row.learnedChapters) ? Math.max(1, row.learnedChapters.length) : 1
 }
 
 // An imported or pulled row must never replace a local one with less: a seed (recognition-only) row
 // does not overwrite a source the user added, and a row without a chapter list does not overwrite one
 // that has a list. Without this a pull from a device that only has the seed would silently downgrade
-// a working added site to tracking-only.
+// a working added site to tracking-only. Nor does a seed row replace a seed row that has learned chapter
+// addresses with one that has none, or fewer of them.
 export function wouldDowngradeArchProfile(
     current: StoredArchProfile | undefined,
     incoming: StoredArchProfile
@@ -48,7 +60,10 @@ export function wouldDowngradeArchProfile(
     const hasList = (row: StoredArchProfile): boolean =>
         row.derivedList != null ||
         (typeof row.profile === "object" && row.profile !== null && (row.profile as { list?: unknown }).list != null)
-    return hasList(current) && !hasList(incoming)
+    if (hasList(current) && !hasList(incoming)) return true
+    if (current.origin !== "seed" || incoming.origin !== "seed") return false
+    if (typeof chapterPatternOf(current) === "string" && typeof chapterPatternOf(incoming) !== "string") return true
+    return incoming.learnedChapter === true && learnedShapeCount(incoming) < learnedShapeCount(current)
 }
 
 // Give a seed row the chapter list derived for it, and hold back the first list of each of its titles from
@@ -115,18 +130,19 @@ export async function replaceArchProfileRecipe(
 }
 
 // Replace a recognition-only row's profile with the same site's profile plus the address patterns a visit
-// taught it, marked as learned. No list changes, so its titles' next lists are not held back. Refused when the
-// row changed since the caller read it.
+// taught it, and every chapter address shape learned for it so far. No list changes, so its titles' next lists
+// are not held back. Refused when the row changed since the caller read it.
 export async function storeLearnedSiteAddress(
     id: string,
     profile: unknown,
+    learnedChapters: readonly string[],
     isUnchanged: (row: StoredArchProfile) => boolean
 ): Promise<StoredArchProfile | undefined> {
     return trackKeys("archProfiles", [id], () =>
         db.transaction("rw", db.archProfiles, async () => {
             const row = await db.archProfiles.get(id)
             if (!row || !isUnchanged(row)) return undefined
-            const next = { ...row, profile, learnedChapter: true }
+            const next = { ...row, profile, learnedChapter: true, learnedChapters: [...learnedChapters] }
             await db.archProfiles.put(next)
             return next
         })

@@ -47,6 +47,7 @@ import { scheduleChapterListRefresh } from "../updates"
 import { fetchChapterHtmlViaTab } from "./tab-fetch"
 import { diag } from "../../core/log"
 import { seriesKeyOfChapterAddress, seriesKeyOfSeriesAddress } from "./chapter-address"
+import { withChapterShapes } from "./chapter-shapes"
 import { forgetProfileHealth, isDegradedHealth, readProfileHealth, type ProfileHealth } from "./profile-health"
 
 // The adapters this module registered from a profile (as opposed to bundled ones), by source id.
@@ -127,14 +128,21 @@ export async function lacksSiteAccess(id: string): Promise<boolean> {
     return !(await holdsChosenAccess(patterns))
 }
 
-export function registerProfile(profile: SiteProfile): boolean {
+// otherChapterShapes: chapter patterns the site learned besides the profile's own; its pages of every shape are
+// recognised.
+export function registerProfile(profile: SiteProfile, otherChapterShapes: readonly string[] = []): boolean {
     if (resolvesToBundledAdapter(profile.id)) {
         console.warn(`[AMR] Not registering profile "${profile.id}": it collides with a bundled source`)
         return false
     }
     const base = isArchBuild() ? profile : withoutImageExtraction(profile)
     const effective = { ...base, origin: bareOrigin(base.origin) }
-    const adapter = createAdapterFromProfile(effective)
+    const adapter = withChapterShapes(
+        createAdapterFromProfile(effective),
+        otherChapterShapes.map(chapter =>
+            createAdapterFromProfile({ ...effective, match: { ...effective.match, chapter } })
+        )
+    )
     sourceRegistry.upsert(adapter)
     setExtraSourceOrigins(effective.id, [...effective.origins, ...(effective.imageOrigins ?? [])])
     profileAdapters.set(effective.id, adapter)
@@ -295,7 +303,9 @@ export async function saveDerivedSeedList(seed: SiteProfile, derived: DerivedSee
         const current = rowOrigin(row) === "seed" ? storedRowProfile(row) : undefined
         return current !== undefined && canonical(current) === canonical(seed)
     })
-    return stored && registerProfile(merged)
+    if (!stored) return false
+    const row = await db.archProfiles.get(seed.id)
+    return registerProfile(merged, row ? otherLearnedShapes(row, merged) : [])
 }
 
 // The profile a seed row registers as: the seed itself, plus its derived list when that is valid and the
@@ -309,6 +319,32 @@ async function seedRowProfile(seed: SiteProfile, row: StoredArchProfile): Promis
         return seed
     }
     return (await holdsChosenAccess([`${bareOrigin(seed.origin)}/*`])) ? merged : seed
+}
+
+const MAX_LEARNED_CHAPTERS = 4
+
+// Every chapter shape a row learned, oldest first, ending with the profile's own, at most MAX_LEARNED_CHAPTERS.
+// Each one is re-checked as a chapter pattern of that profile, because a restore or pull can write anything
+// there. None when the profile's chapter address was not learned.
+function learnedShapesOf(row: StoredArchProfile, profile: SiteProfile): string[] {
+    const own = profile.match.chapter
+    if (row.learnedChapter !== true || own === undefined) return []
+    const listed = Array.isArray(row.learnedChapters)
+        ? row.learnedChapters.filter((shape): shape is string => typeof shape === "string" && shape !== own)
+        : []
+    const others = [...new Set(listed)].filter(
+        chapter => parseProfile({ ...profile, match: { ...profile.match, chapter } }).ok
+    )
+    return [...others, own].slice(-MAX_LEARNED_CHAPTERS)
+}
+
+function otherLearnedShapes(row: StoredArchProfile, profile: SiteProfile): string[] {
+    return learnedShapesOf(row, profile).filter(shape => shape !== profile.match.chapter)
+}
+
+// Register a seed row's profile with every chapter shape it learned.
+async function registerSeedRow(profile: SiteProfile, row: StoredArchProfile): Promise<boolean> {
+    return registerProfile(await seedRowProfile(profile, row), otherLearnedShapes(row, profile))
 }
 
 // Register every persisted profile into the live registry. Exported so a backup restore or sync
@@ -354,13 +390,16 @@ async function registerStoredRows(options: { onlyUnresolved?: boolean }): Promis
             console.warn(`[AMR] Skipping stored profile "${row.id}": host access for its origins was never granted`)
             continue
         }
-        // A visit may have taught the row its chapter address while access was checked: register what is stored
-        // now, not the profile read before. A row whose origins changed meanwhile waits for the next pass.
+        // A visit may have taught the row a chapter address while access was checked: register what is stored now,
+        // not the profile read before. A row whose origins changed meanwhile registers as it was checked, and the
+        // next pass reads the change.
         const current = await db.archProfiles.get(row.id)
-        const fresh = current ? storedRowProfile(current) : undefined
-        if (!current || !fresh || canonical(fresh.origins) !== canonical(profile.origins)) continue
-        const live = rowOrigin(current) === "seed" ? await seedRowProfile(fresh, current) : fresh
-        if (registerProfile(live)) registered.add(fresh.id)
+        if (!current) continue
+        const fresh = storedRowProfile(current)
+        const [use, useProfile] =
+            fresh && canonical(fresh.origins) === canonical(profile.origins) ? [current, fresh] : [row, profile]
+        const live = rowOrigin(use) === "seed" ? registerSeedRow(useProfile, use) : registerProfile(useProfile)
+        if (await live) registered.add(useProfile.id)
     }
     return registered
 }
@@ -434,8 +473,9 @@ export async function findUpgradeableSeed(url: URL): Promise<SiteProfile | undef
 // gives it the chapter pattern that page's own address shows. Its id, domains, origins and series pattern stay
 // as they were, and a page its series pattern already claims teaches nothing. An address alone proves nothing
 // (a paged title list, a comments page, a second page of a chapter all carry numbers), so only a page whose
-// address names a title of that site already in the library, and ends at the chapter, teaches. A learned
-// pattern is marked so a later such page it does not match replaces it. Returns whether it learned.
+// address names a title of that site already in the library, and ends at the chapter, teaches. A site whose
+// titles use more than one chapter shape keeps each shape it learned (the oldest goes past MAX_LEARNED_CHAPTERS),
+// and is written only when a shape is new. Returns whether it learned.
 // One learning run per page at a time: the popup asks about the same page twice at once, and the second must see
 // the first one's result rather than a row it is no longer allowed to change.
 const learningRuns = new Map<string, Promise<boolean>>()
@@ -450,7 +490,17 @@ export function learnSiteChapterAddress(url: URL): Promise<boolean> {
     return run
 }
 
+// Two tabs can learn two shapes of one site at once. The one refused because the row changed under it reads the
+// row again and adds its shape beside the other's.
 async function learnFrom(url: URL): Promise<boolean> {
+    for (let attempt = 0; attempt < 2; attempt++) {
+        const learned = await learnOnce(url)
+        if (learned !== "row changed") return learned
+    }
+    return false
+}
+
+async function learnOnce(url: URL): Promise<boolean | "row changed"> {
     if (findSource(url)?.match(url) === "chapter") return false
     for (const [id, adapter] of profileAdapters) {
         if (!isTrackingOnlySource(id) || !matchesSourceDomain(url.hostname, adapter.manifest.domains)) continue
@@ -469,16 +519,19 @@ async function learnFrom(url: URL): Promise<boolean> {
             match: { ...parsed.profile.match, chapter: shape.chapterMatch }
         })
         if (!taught.ok) continue
-        const before = canonical(row.profile)
+        const shapes = [...learnedShapesOf(row, live), shape.chapterMatch].slice(-MAX_LEARNED_CHAPTERS)
+        const before = canonical([row.profile, row.learnedChapters])
         const stored = await storeLearnedSiteAddress(
             id,
             taught.profile,
-            current => canonical(current.profile) === before
+            shapes,
+            current => canonical([current.profile, current.learnedChapters]) === before
         )
-        const next = stored ? storedRowProfile(stored) : undefined
-        if (!stored || !next) return false
+        if (!stored) return "row changed"
+        const next = storedRowProfile(stored)
+        if (!next) return false
         diag.info("add-site", `chapter address learned for ${id}`)
-        return registerProfile(await seedRowProfile(next, stored))
+        return registerSeedRow(next, stored)
     }
     return false
 }
@@ -591,7 +644,7 @@ export async function saveHealedRecipe(
         }
         return { ...row, profile: next, previousProfile: row.profile }
     })
-    return stored && registerProfile(next)
+    return stored && registerProfile(next, target.kind === "seed" ? otherLearnedShapes(target.row, next) : [])
 }
 
 // Put back the list a heal on visit replaced. The kept list is re-checked first, as a stored one is on every
@@ -618,7 +671,7 @@ export async function rollBackHealedRecipe(id: string): Promise<boolean> {
         return site ? candidate : undefined
     })
     if (!stored) return false
-    if (seed && rewritten) return registerProfile(await seedRowProfile(seed, rewritten))
+    if (seed && rewritten) return registerSeedRow(seed, rewritten)
     return site !== undefined && (await holdsHostAccess(site)) && registerProfile(site)
 }
 

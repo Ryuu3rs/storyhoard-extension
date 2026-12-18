@@ -179,6 +179,7 @@ export function accessPatternsOf(profile: SiteProfile): string[] {
 export async function saveLibrarySiteProfile(profile: SiteProfile): Promise<void> {
     await db.transaction("rw", db.archProfiles, async () => {
         if (await db.archProfiles.get(profile.id)) return
-        await putArchProfile(profile.id, profile, "seed", profile.match.chapter !== undefined)
+        const chapter = profile.match.chapter
+        await putArchProfile(profile.id, profile, "seed", chapter === undefined ? [] : [chapter])
     })
 }

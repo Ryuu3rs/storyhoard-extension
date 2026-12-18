@@ -76,7 +76,8 @@ export function stripSlugCode(slug: string): string {
 }
 
 // The series a slug names across what a site changes on its own: percent-encoding, a trailing per-series hash
-// and a leading code. Lower-cased.
+// and a leading code. Lower-cased. Loose by design: it can say a page belongs to some known series, never which
+// title a chapter is filed under.
 export function seriesSlugKey(slug: string): string {
     return stripSlugCode(stripSlugHash(decodeSlug(slug))).toLocaleLowerCase("en")
 }

@@ -25,6 +25,19 @@ describe("stripSlugCode", () => {
     })
 })
 
+describe("seriesSlugKey never strips an opaque or numeric id", () => {
+    it.each([
+        "a1b2c3d4-e5f6-7a8b-9c0d-e1f2a3b4c5d6",
+        "0f3a4b2c9d8e7f6a",
+        "12345-demo-title",
+        "1234-demo-title",
+        "a1b2-c3d4-e5f6-a7b8",
+        "a1b2-c3d4-e5f6-a7b8-c9d0e1f2a3b4"
+    ])("%s", slug => {
+        expect(seriesSlugKey(slug)).toBe(slug.toLowerCase())
+    })
+})
+
 describe("seriesSlugKey", () => {
     it("names one series across a code, a hash, encoding and case", () => {
         expect(seriesSlugKey("7kqz-Quiet-Demo-Garden")).toBe("quiet-demo-garden")

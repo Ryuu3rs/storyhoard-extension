@@ -350,14 +350,16 @@ describe("a site that puts a short code in front of some series", () => {
             mangaId?: string
         }
 
-    it("files a coded chapter of a known title under that title once the site knows its chapters", async () => {
+    it("files a coded chapter of a known title as its own title and leaves the known one untouched", async () => {
         await siteACoded()
         await handleTabUpdated(7, { url: coded("solo-demo-tower", 157) }, { url: coded("solo-demo-tower", 157) })
 
         const result = await track(coded("7kqz-quiet-demo-garden", 12))
 
-        expect(result).toMatchObject({ supported: true, tracked: true, mangaId: "a3" })
-        expect(await db.manga.count()).toBe(3)
+        expect(result).toMatchObject({ supported: true, tracked: true })
+        expect(result.mangaId).not.toBe("a3")
+        expect((await db.manga.get("a3"))!.mangaUrl).toBe(`https://${A_HOST}/manga/quiet-demo-garden/`)
+        expect(await db.manga.count()).toBe(4)
     })
 
     it("learns from a coded chapter of a known title as the very first page", async () => {
@@ -365,8 +367,9 @@ describe("a site that puts a short code in front of some series", () => {
 
         const result = await track(coded("7kqz-quiet-demo-garden", 12))
 
-        expect(result).toMatchObject({ supported: true, tracked: true, mangaId: "a3" })
-        expect(await db.manga.count()).toBe(3)
+        expect(result).toMatchObject({ supported: true, tracked: true })
+        expect(result.mangaId).not.toBe("a3")
+        expect((await db.manga.get("a3"))!.mangaUrl).toBe(`https://${A_HOST}/manga/quiet-demo-garden/`)
     })
 
     it("never files a coded chapter under a title whose slug only starts the same", async () => {
