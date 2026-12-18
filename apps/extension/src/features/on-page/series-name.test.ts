@@ -182,4 +182,91 @@ describe("seriesNameFromPage", () => {
         expect(seriesNameFromPage({ ogTitle: "Reader Demo", docTitle: "Just a moment..." }, at)).toBeUndefined()
         expect(seriesNameFromPage({}, at)).toBeUndefined()
     })
+
+    describe("a share title padded with a type tag and reading words", () => {
+        const padded = {
+            ogTitle: "[Manga]: Manga The Shepherd Wizard Read",
+            docTitle: "Read The Shepherd Wizard Manga Online for Free",
+            heading: "The Shepherd Wizard",
+            siteName: "Paper Lamp Comics"
+        }
+        const reader = { slug: "the-shepherd-wizard", host: "reader.example" }
+
+        it("takes the heading the padded titles wrap", () => {
+            expect(seriesNameFromPage(padded, reader)).toBe("The Shepherd Wizard")
+            expect(seriesNameFromPage({ ...padded, ogTitle: "[Manga] Manga: The Shepherd Wizard Read" }, reader)).toBe(
+                "The Shepherd Wizard"
+            )
+            expect(seriesNameFromPage({ ...padded, ogTitle: undefined }, reader)).toBe("The Shepherd Wizard")
+        })
+
+        it("takes the heading for a slug that is only an id or carries a long hash", () => {
+            expect(seriesNameFromPage(padded, { ...reader, slug: "48213" })).toBe("The Shepherd Wizard")
+            expect(seriesNameFromPage(padded, { ...reader, slug: "the-shepherd-wizard-3f9c2b71e4d0a8b6" })).toBe(
+                "The Shepherd Wizard"
+            )
+        })
+
+        it("does not let a long opaque slug confirm or name anything", () => {
+            expect(seriesNameFromPage(padded, { ...reader, slug: "01HZX4N8Q2W6E9R3T7Y5U1I0PA" })).toBeUndefined()
+            expect(
+                seriesNameFromTitle("Manga 3f9c2b71e4d0 Read", { slug: "manga-3f9c2b71e4d0", host: "reader.example" })
+            ).toBe("Manga 3f9c2b71e4d0 Read")
+        })
+
+        it("reads the series name out of a chapter page heading", () => {
+            expect(seriesNameFromPage({ ...padded, heading: "The Shepherd Wizard Chapter 3" }, reader)).toBe(
+                "The Shepherd Wizard"
+            )
+        })
+
+        it("drops the padding the slug shows is not part of the name when there is no heading", () => {
+            expect(seriesNameFromPage({ ...padded, heading: undefined }, reader)).toBe("The Shepherd Wizard")
+            expect(seriesNameFromTitle(padded.ogTitle, reader)).toBe("The Shepherd Wizard")
+        })
+
+        it("keeps the padding when neither the heading nor the slug shows it is padding", () => {
+            expect(seriesNameFromPage({ ...padded, heading: undefined }, { ...reader, slug: "48213" })).toBe(
+                "Manga The Shepherd Wizard Read"
+            )
+        })
+
+        it("does not take a tag alone as the name", () => {
+            expect(
+                seriesNameFromPage(
+                    {
+                        ogTitle: "[Manga] | Paper Lamp Comics",
+                        docTitle: "The Shepherd Wizard Chapter 3",
+                        siteName: "Paper Lamp Comics"
+                    },
+                    { ...reader, slug: "48213" }
+                )
+            ).toBe("The Shepherd Wizard")
+        })
+
+        it("keeps a name that starts with a type word when the heading says so", () => {
+            const fair = { slug: "manga-fair-trade", host: "reader.example" }
+            expect(
+                seriesNameFromPage(
+                    { ogTitle: "Manga Fair Trade Chapter 3 - Paper Lamp Comics", heading: "Manga Fair Trade" },
+                    fair
+                )
+            ).toBe("Manga Fair Trade")
+            expect(
+                seriesNameFromPage({ ogTitle: "[Manga] Manga Fair Trade Read", heading: "Manga Fair Trade" }, fair)
+            ).toBe("Manga Fair Trade")
+            expect(
+                seriesNameFromPage(
+                    { ogTitle: "[Manga] Manga Fair Trade Read", heading: "Manga Fair Trade" },
+                    { ...fair, slug: "48213" }
+                )
+            ).toBe("Manga Fair Trade")
+            expect(seriesNameFromTitle("Manga Fair Trade Chapter 3", fair)).toBe("Manga Fair Trade")
+        })
+
+        it("drops a leading type tag from any title", () => {
+            expect(seriesNameFromTitle("[Manhwa] Lantern Keeper Chapter 3 - Reader Demo", at)).toBe("Lantern Keeper")
+            expect(seriesNameFromTitle("(Webtoon) Re:Lantern Keeper Chapter 3", at)).toBe("Re:Lantern Keeper")
+        })
+    })
 })

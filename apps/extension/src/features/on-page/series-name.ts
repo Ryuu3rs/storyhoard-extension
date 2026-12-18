@@ -4,7 +4,7 @@
 // in the address, which is what stops a site-wide title ("Read comics online") or a challenge page ("Just a
 // moment...") being taken for the series.
 
-import { stripSlugHash } from "@amr/source-engine"
+import { isTitlePadding, stripSlugHash, tidySeriesTitle, type SeriesTitleHints } from "@amr/source-engine"
 import { sanitizePageText } from "../../core/page-text"
 
 export type PageNameSignals = {
@@ -173,8 +173,15 @@ function slugWords(slug: string): string[] {
 type NameContext = { slug: string; host: string; siteName?: string | undefined }
 
 // The series name in one page title, or undefined when no part of it names this series. A part sharing a
-// word with the slug wins; the CJK name in front of a chapter label is only taken when no part does.
-function nameFromTitle(raw: string | undefined, context: NameContext, cjk: boolean): string | undefined {
+// word with the slug wins; the CJK name in front of a chapter label is only taken when no part does. A type
+// tag and the padding the hints show is not part of the name are taken off, and a part that is nothing but
+// that padding ("[Manga]") names nothing.
+function nameFromTitle(
+    raw: string | undefined,
+    context: NameContext,
+    cjk: boolean,
+    hints: SeriesTitleHints
+): string | undefined {
     const text = sanitizePageText(raw ?? "", 400)
     if (!text) return undefined
     const site = siteKeys(context.host, context.siteName)
@@ -192,8 +199,8 @@ function nameFromTitle(raw: string | undefined, context: NameContext, cjk: boole
             const words = new Set(wordsOf(name))
             if (wanted.length > 0 && !wanted.some(word => words.has(word))) continue
         }
-        const clean = sanitizePageText(name, MAX_SERIES_NAME_LENGTH)
-        if (clean) return clean
+        const clean = sanitizePageText(tidySeriesTitle(name, hints), MAX_SERIES_NAME_LENGTH)
+        if (clean && !isTitlePadding(clean)) return clean
     }
     return undefined
 }
@@ -204,24 +211,32 @@ function romanizedSlug(slug: string): boolean {
 }
 
 export function seriesNameFromTitle(raw: string | undefined, context: NameContext): string | undefined {
+    const hints = { slug: context.slug }
     return (
-        nameFromTitle(raw, context, false) ??
-        (romanizedSlug(context.slug) ? nameFromTitle(raw, context, true) : undefined)
+        nameFromTitle(raw, context, false, hints) ??
+        (romanizedSlug(context.slug) ? nameFromTitle(raw, context, true, hints) : undefined)
     )
 }
 
 // The series name the page shows: og:title first, then the document title, then the main heading. A title
-// sharing a word with the slug is preferred over a CJK name read from any of them.
+// sharing a word with the slug is preferred over a CJK name read from any of them. The series name the heading
+// shows, read as written, is what tells a share title's padding ("[Manga]: Manga <name> Read") from its name.
 export function seriesNameFromPage(
     signals: PageNameSignals,
     context: { slug: string; host: string }
 ): string | undefined {
-    const titles = [signals.ogTitle, signals.docTitle, signals.heading]
     const named = { ...context, siteName: signals.siteName }
+    const heading = nameFromTitle(signals.heading, named, false, {})
+    const hints = { heading, slug: context.slug }
+    const titles: Array<[string | undefined, SeriesTitleHints]> = [
+        [signals.ogTitle, hints],
+        [signals.docTitle, hints],
+        [signals.heading, {}]
+    ]
     for (const cjk of [false, true]) {
         if (cjk && !romanizedSlug(context.slug)) break
-        for (const raw of titles) {
-            const name = nameFromTitle(raw, named, cjk)
+        for (const [raw, titleHints] of titles) {
+            const name = nameFromTitle(raw, named, cjk, titleHints)
             if (name) return name
         }
     }

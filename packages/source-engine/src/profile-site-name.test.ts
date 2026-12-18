@@ -89,6 +89,52 @@ describe("a series title read from the series page", () => {
         expect(await adapter.findSeriesBySlug!(SERIES_ID, ctx)).toMatchObject({ title: "Solo Leveling" })
     })
 
+    it("takes the page heading over a share title that pads it with a type tag and reading words", async () => {
+        const page =
+            `<html><head><meta property="og:title" content="[Manga]: Manga The Shepherd Wizard Read" /></head>` +
+            `<body><h1 class="series-name"><span>The Shepherd Wizard</span></h1></body></html>`
+        const ctx = createContext({ [`/series/${SERIES_ID}`]: page })
+        const adapter = createAdapterFromProfile(profile())
+        const manga = await adapter.resolveManga({ url: new URL(`${ORIGIN}/series/${SERIES_ID}`) }, ctx)
+        expect(manga.manga.title).toBe("The Shepherd Wizard")
+        expect(await adapter.findSeriesBySlug!(SERIES_ID, ctx)).toMatchObject({ title: "The Shepherd Wizard" })
+    })
+
+    it("drops a leading type tag even when the page has no heading", async () => {
+        const ctx = createContext({ [`/series/${SERIES_ID}`]: seriesPage("[Manhwa] Lantern Keeper | Ulid Reader") })
+        const adapter = createAdapterFromProfile(profile())
+        const manga = await adapter.resolveManga({ url: new URL(`${ORIGIN}/series/${SERIES_ID}`) }, ctx)
+        expect(manga.manga.title).toBe("Lantern Keeper")
+    })
+
+    it("keeps the share title when the heading is the site's logo or leaves part of the name out", async () => {
+        const adapter = createAdapterFromProfile(profile())
+        const logo = createContext({
+            [`/series/${SERIES_ID}`]:
+                `<html><head><meta property="og:title" content="Lantern Keeper: Embers | Ulid Reader" /></head>` +
+                `<body><h1>Ulid Reader</h1></body></html>`
+        })
+        const short = createContext({
+            [`/series/${SERIES_ID}`]:
+                `<html><head><meta property="og:title" content="Lantern Keeper: Embers" /></head>` +
+                `<body><h1>Lantern Keeper</h1></body></html>`
+        })
+        const url = new URL(`${ORIGIN}/series/${SERIES_ID}`)
+        expect((await adapter.resolveManga({ url }, logo)).manga.title).toBe("Lantern Keeper: Embers")
+        expect((await adapter.resolveManga({ url }, short)).manga.title).toBe("Lantern Keeper: Embers")
+    })
+
+    it("keeps a name that starts with a type word when the heading says so", async () => {
+        const ctx = createContext({
+            [`/series/${SERIES_ID}`]:
+                `<html><head><meta property="og:title" content="[Manga] Manga Fair Trade Read" /></head>` +
+                `<body><h1>Manga Fair Trade</h1></body></html>`
+        })
+        const adapter = createAdapterFromProfile(profile())
+        const manga = await adapter.resolveManga({ url: new URL(`${ORIGIN}/series/${SERIES_ID}`) }, ctx)
+        expect(manga.manga.title).toBe("Manga Fair Trade")
+    })
+
     it("files a chapter under its series and the series under its own name", async () => {
         const ctx = createContext({
             [`/chapters/${CHAPTER_ID}`]:
