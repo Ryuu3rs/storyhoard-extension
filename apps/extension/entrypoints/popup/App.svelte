@@ -17,6 +17,7 @@
     import { PopupCovers } from "../../src/ui/popup-covers"
     import { libraryCoverMode } from "../../src/features/library/cover-crossorigin"
     import { blursCover, coverAddress } from "../../src/ui/cover-view"
+    import { LIBRARY_READ_FAILED, libraryShelf } from "../../src/ui/library-shelf"
     import type { AppSettings } from "../../src/settings"
     import BackgroundGate from "../app/BackgroundGate.svelte"
     import UsageNotice from "../app/UsageNotice.svelte"
@@ -101,6 +102,7 @@
     let busy = $state(false)
     let overview = $state.raw<LibraryOverview>({ rows: [], unreadCount: 0, sourceIds: [] })
     let libraryLoaded = $state(false)
+    let libraryReadFailed = $state(false)
     let showAll = $state(false)
     let opening = $state<string | null>(null)
     // The cached cover blobs the app renders from (read straight out of IndexedDB), falling back to the
@@ -145,10 +147,14 @@
         void loadCurrentPage()
         void detectCurrentPage()
         void sendRuntimeMessage<LibraryOverview>({ type: "library:overview" })
-            .then(next => showOverview(next))
-            .catch(() => undefined)
+            .then(
+                async next => {
+                    await showOverview(next)
+                    libraryLoaded = true
+                },
+                () => (libraryReadFailed = true)
+            )
             .finally(() => {
-                libraryLoaded = true
                 if (import.meta.env.PERF_HARNESS) {
                     void tick().then(() => markWhenQuiet("amr:popup-list-rendered", "amr:popup-interactive"))
                 }
@@ -342,6 +348,9 @@
     // Unread-first overview, built and kept by the background (see libraryOverview). Counts cover every title.
     const shown = $derived(visibleRows(overview.rows, showAll))
     const unreadCount = $derived(overview.unreadCount)
+    const shelf = $derived(
+        libraryShelf({ loaded: libraryLoaded, failed: libraryReadFailed, count: overview.rows.length })
+    )
     const newRows = $derived(new Set(overview.rows.slice(0, unreadCount)))
 
     // Count of unread chapters when both numbers are known, else null (show a plain "New" badge).
@@ -526,9 +535,11 @@
             </div>
         {/if}
 
-        {#if !libraryLoaded}
+        {#if shelf === "loading"}
             <p class="muted pad">Loading your library…</p>
-        {:else if overview.rows.length === 0}
+        {:else if shelf === "unread"}
+            <p class="pad" role="alert">{LIBRARY_READ_FAILED}</p>
+        {:else if shelf === "empty"}
             <div class="empty">
                 <p>Your library is empty.</p>
                 <p class="muted">Open a chapter on a supported source, or browse Discover in the library.</p>

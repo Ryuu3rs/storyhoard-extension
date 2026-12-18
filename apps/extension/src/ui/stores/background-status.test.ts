@@ -62,7 +62,7 @@ describe("a page that cannot reach the background", () => {
         await vi.advanceTimersByTimeAsync(15_000)
         await checked
         expect(backgroundStatus.down).toBe(true)
-        expect(sendMessage).toHaveBeenCalledWith({ type: "settings:get" })
+        expect(sendMessage).toHaveBeenCalledWith({ type: "health:ping" })
 
         answer({ ok: true, data: {} })
         await vi.advanceTimersByTimeAsync(0)

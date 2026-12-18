@@ -262,6 +262,8 @@
     const showRestoreBanner = $derived(
         !loading &&
             !restoreBannerDismissed &&
+            libraryStore.loaded &&
+            !libraryStore.failed &&
             libraryStore.rows.length === 0 &&
             Boolean(account.syncStatus?.hasToken) &&
             !importWorking
@@ -911,11 +913,10 @@
     async function load() {
         loading = true
         try {
-            const [nextLibrary, nextSettings] = await Promise.all([
-                libraryStore.list(),
+            const [, nextSettings] = await Promise.all([
+                libraryStore.list().then(rows => libraryStore.set(rows)),
                 sendRuntimeMessage<AppSettings>({ type: "settings:get" })
             ])
-            libraryStore.rows = nextLibrary
             settingsStore.set(nextSettings)
             updateIntervalSelection = nextSettings.updateIntervalMinutes
             noGapSelection = nextSettings.noGapContinuous
@@ -939,7 +940,6 @@
             reconcileIds = libraryStore.rows.filter(needsLiveSource).map(m => m.id)
         } finally {
             loading = false
-            libraryStore.loaded = true
         }
         reconcileDetailManga()
         void loadCachedCovers()

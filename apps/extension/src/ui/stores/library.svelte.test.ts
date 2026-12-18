@@ -28,6 +28,24 @@ describe("library store", () => {
         expect(libraryStore.loaded).toBe(true)
     })
 
+    it("is not loaded but failed after a full read that failed, and keeps the rows it had", async () => {
+        const { libraryStore } = await freshStore()
+        sendRuntimeMessage.mockRejectedValueOnce(new Error("Internal error opening backing store"))
+        await expect(libraryStore.reload()).rejects.toThrow("backing store")
+        expect(libraryStore.loaded).toBe(false)
+        expect(libraryStore.failed).toBe(true)
+        expect(libraryStore.rows).toEqual([])
+    })
+
+    it("is no longer failed once a read answers", async () => {
+        const { libraryStore } = await freshStore()
+        sendRuntimeMessage.mockRejectedValueOnce(new Error("nope")).mockResolvedValue([row("a")])
+        await libraryStore.reload().catch(() => undefined)
+        await libraryStore.reload()
+        expect(libraryStore.failed).toBe(false)
+        expect(libraryStore.loaded).toBe(true)
+    })
+
     it("reloads every row from the background", async () => {
         const { libraryStore } = await freshStore()
         sendRuntimeMessage.mockResolvedValue([row("a"), row("b")])

@@ -144,6 +144,26 @@ describe("history:list", () => {
     })
 })
 
+describe("health:ping", () => {
+    it("answers once the library database has opened", async () => {
+        await expect(libraryHandlers["health:ping"]!({ type: "health:ping" }, ctx)).resolves.toBe(true)
+    })
+
+    it("fails when the library database cannot be read, so a page can tell", async () => {
+        const read = vi
+            .spyOn(db.manga, "limit")
+            .mockImplementation(
+                () =>
+                    ({ primaryKeys: () => Promise.reject(new Error("Internal error opening backing store")) }) as never
+            )
+        try {
+            await expect(libraryHandlers["health:ping"]!({ type: "health:ping" }, ctx)).rejects.toThrow("backing store")
+        } finally {
+            read.mockRestore()
+        }
+    })
+})
+
 describe("library:rows", () => {
     it("hands back just the named titles, in the order asked, with what people see", async () => {
         await db.manga.bulkPut([

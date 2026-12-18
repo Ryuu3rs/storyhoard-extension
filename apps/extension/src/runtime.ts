@@ -513,6 +513,7 @@ const requestSchemas = {
     "suggestions:hide": () => z.object({ type: z.literal("suggestions:hide"), anilistId: z.number().int().positive() }),
     "suggestions:unhide": () =>
         z.object({ type: z.literal("suggestions:unhide"), anilistId: z.number().int().positive() }),
+    "health:ping": () => z.object({ type: z.literal("health:ping") }),
     "settings:get": () => z.object({ type: z.literal("settings:get") }),
     "settings:update": () =>
         z.object({
@@ -646,6 +647,15 @@ export class BackgroundUnreachableError extends Error {
     }
 }
 
+// The background answered, and its handler failed. Not a missing background: the page did reach it.
+export class BackgroundRequestError extends Error {
+    readonly code: string
+    constructor(code: string, message: string) {
+        super(message)
+        this.code = code
+    }
+}
+
 function errorMessage(error: unknown): string {
     if (error instanceof Error) return error.message
     const message = (error as { message?: unknown } | null)?.message
@@ -683,7 +693,7 @@ export async function sendRuntimeMessage<T>(request: RuntimeRequest): Promise<T>
     reached(true)
 
     if (!response.ok) {
-        throw new Error(response.error.message)
+        throw new BackgroundRequestError(response.error.code, response.error.message)
     }
 
     return response.data

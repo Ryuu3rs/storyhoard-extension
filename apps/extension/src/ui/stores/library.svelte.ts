@@ -17,6 +17,8 @@ class LibraryStore {
     rows = $state.raw<LibraryManga[]>([])
     // Set once the first list has answered, so nothing that depends on the library's size paints a guess first.
     loaded = $state(false)
+    // The last full read failed: the rows are not known, so an empty list then is not an empty library.
+    failed = $state(false)
     #generation = 0
     // Full reads started, and the ones still waiting for an answer.
     #fullReads = 0
@@ -32,6 +34,9 @@ class LibraryStore {
         this.#fullReadsWaiting += 1
         try {
             return await sendRuntimeMessage<LibraryManga[]>({ type: "library:list" })
+        } catch (error) {
+            this.failed = true
+            throw error
         } finally {
             this.#fullReadsWaiting -= 1
         }
@@ -49,6 +54,7 @@ class LibraryStore {
     set(rows: LibraryManga[]): void {
         this.rows = rows
         this.loaded = true
+        this.failed = false
     }
 
     async reload(): Promise<void> {
