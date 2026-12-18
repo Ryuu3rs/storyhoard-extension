@@ -29,7 +29,8 @@ export function seriesKeyOfChapterAddress(
     const numberEnd = read?.indices?.[2]?.[1]
     if (!slug || numberEnd === undefined) return undefined
     const tail = pathname.slice(numberEnd).split("/").slice(1).filter(Boolean)
-    const ends = (word: string) => CHAPTER_TAIL[use].test(word) && !NOT_THE_CHAPTER.test(word)
+    const ends = (word: string) =>
+        CHAPTER_TAIL[use].test(word) && !word.split(/[-_]/).some(part => NOT_THE_CHAPTER.test(part))
     return tail.length <= 2 && tail.every(ends) ? seriesSlugKey(slug) : undefined
 }
 
