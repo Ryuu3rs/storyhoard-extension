@@ -387,6 +387,7 @@ async function fillMissingCover(manga: SourceManga): Promise<void> {
 }
 
 const SITE_WIDE_STUB_REPAIR_FLAG = "siteWideStubRepairDone1"
+const SITE_WIDE_STUB_KEPT_IDS = "siteWideStubRepairKept1"
 const SITE_WIDE_STUB_MAX_CHAPTERS = 10
 
 function isSiteWideStub(manga: LibraryManga, chapters: readonly { title: string; sortKey: number }[]): boolean {
@@ -401,25 +402,42 @@ function isSiteWideStub(manga: LibraryManga, chapters: readonly { title: string;
 // One-time clean-up for the placeholder older versions made when a chapter's title could not be read: an entry
 // named after the site, with one row per page turn, that every later chapter on the site landed on. Each real
 // chapter in it is recorded again the normal way, then the placeholder and its history go. A renamed entry, or
-// one holding a numbered chapter, is left alone.
+// one holding a numbered chapter, is left alone. A placeholder of a site no source recognises is kept, and the
+// repair runs again on the next start, looking only at the placeholders it kept. The backup is taken only on a run
+// that removes one, so a start with nothing to remove does not push the user's own safety backups out.
 export async function repairSiteWideStubs(): Promise<void> {
-    const stored = await browser.storage.local.get(SITE_WIDE_STUB_REPAIR_FLAG)
+    const stored = await browser.storage.local.get([SITE_WIDE_STUB_REPAIR_FLAG, SITE_WIDE_STUB_KEPT_IDS])
     if (stored[SITE_WIDE_STUB_REPAIR_FLAG]) return
-    let stubs: { manga: LibraryManga; urls: string[]; rows: number }[]
+    const keptIds = stored[SITE_WIDE_STUB_KEPT_IDS] as string[] | undefined
+    const removable: { manga: LibraryManga; urls: string[]; rows: number }[] = []
+    const kept: LibraryManga[] = []
     try {
-        stubs = []
-        for (const manga of await db.manga.toArray()) {
+        const candidates = keptIds
+            ? (await db.manga.bulkGet(keptIds)).filter(manga => manga !== undefined)
+            : await db.manga.toArray()
+        for (const manga of candidates) {
             const chapters = await db.chapters.where("mangaId").equals(manga.id).toArray()
             if (!isSiteWideStub(manga, chapters)) continue
             const urls = [...new Set(chapters.map(chapter => chapterUrlWithoutPage(chapter.url)))]
-            stubs.push({ manga, urls: urls.slice(0, SITE_WIDE_STUB_MAX_CHAPTERS), rows: chapters.length })
+            // With no source for the site, no chapter can be recorded again, so removing it would lose them.
+            if (urls.every(isRecognisedUrl)) {
+                removable.push({ manga, urls: urls.slice(0, SITE_WIDE_STUB_MAX_CHAPTERS), rows: chapters.length })
+            } else {
+                kept.push(manga)
+            }
         }
-        if (stubs.length > 0) await createBackup("pre-cleanup")
+        if (removable.length > 0) await createBackup("pre-cleanup")
     } catch (error) {
         diag.warn("repair", "Site-wide placeholder check did not run, will retry", error)
         return
     }
-    for (const { manga, urls, rows } of stubs) {
+    for (const manga of kept) {
+        diag.warn("repair", "Kept a placeholder named after the site: the site is not recognised yet", {
+            source: manga.sourceId,
+            host: manga.title
+        })
+    }
+    for (const { manga, urls, rows } of removable) {
         let recorded = 0
         for (const url of urls) {
             const result = await captureChapter(url).catch(() => undefined)
@@ -438,7 +456,19 @@ export async function repairSiteWideStubs(): Promise<void> {
             diag.error("repair", "Could not remove a placeholder named after the site", error)
         }
     }
-    await browser.storage.local.set({ [SITE_WIDE_STUB_REPAIR_FLAG]: true })
+    const progress: Record<string, unknown> =
+        kept.length === 0
+            ? { [SITE_WIDE_STUB_REPAIR_FLAG]: true, [SITE_WIDE_STUB_KEPT_IDS]: [] }
+            : { [SITE_WIDE_STUB_KEPT_IDS]: kept.map(manga => manga.id) }
+    await browser.storage.local.set(progress)
+}
+
+function isRecognisedUrl(url: string): boolean {
+    try {
+        return findSource(new URL(url)) !== undefined
+    } catch {
+        return false
+    }
 }
 
 // Best-effort metadata recovery for an externally-tracked title (added while the chapter

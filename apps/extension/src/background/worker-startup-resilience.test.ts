@@ -1,0 +1,197 @@
+import "fake-indexeddb/auto"
+import { fakeBrowser } from "wxt/testing"
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
+
+vi.stubEnv("VITE_ANALYTICS_API_URL", "")
+vi.stubGlobal("defineBackground", (main: () => void) => main)
+vi.stubGlobal("fetch", async () => new Response(null, { status: 503 }))
+
+type Listener = (...args: unknown[]) => unknown
+
+const BASE = "chrome-extension://test/"
+const PAGE = { url: `${BASE}app.html` }
+
+// Storage is real. Every other browser API accepts any call and answers with nothing, and every listener a
+// startup step adds is kept by event name ("runtime.onMessage"). An override replaces one path: undefined
+// for an API this browser lacks, or a function that throws for one it rejects.
+function installBrowser(overrides: Record<string, unknown> = {}): Map<string, Listener[]> {
+    const listeners = new Map<string, Listener[]>()
+    const node = (path: string): unknown => {
+        if (path in overrides) return overrides[path]
+        if (path === "storage.local") return fakeBrowser.storage.local
+        return new Proxy(function () {}, {
+            get: (_target, key) =>
+                key === "then" || typeof key === "symbol" ? undefined : node(path ? `${path}.${key}` : key),
+            apply: (_target, _this, args: unknown[]) => {
+                if (path.endsWith(".addListener")) {
+                    const event = path.slice(0, -".addListener".length)
+                    listeners.set(event, [...(listeners.get(event) ?? []), args[0] as Listener])
+                    return undefined
+                }
+                if (path === "runtime.getURL") return BASE + String(args[0] ?? "").replace(/^\//, "")
+                return Promise.resolve(undefined)
+            }
+        })
+    }
+    vi.stubGlobal("browser", node(""))
+    return listeners
+}
+
+const broke = () => {
+    throw new Error("step broke")
+}
+
+// Runs the real entry point with fresh modules, as a browser does each time it starts the worker.
+async function startWorker(overrides: Record<string, unknown> = {}) {
+    const listeners = installBrowser(overrides)
+    const { default: main } = (await import("../../entrypoints/background")) as unknown as { default: () => void }
+    main()
+    return listeners
+}
+
+async function ask(listeners: Map<string, Listener[]>, message: unknown) {
+    const answer = listeners.get("runtime.onMessage")?.[0]
+    expect(answer, "runtime.onMessage listener").toBeTypeOf("function")
+    return (await answer!(message, PAGE)) as { ok: boolean; data?: unknown; error?: string }
+}
+
+function loggedFailure(step: string): boolean {
+    return vi
+        .mocked(console.error)
+        .mock.calls.some(([line]) => typeof line === "string" && line.includes(`[AMR:startup] ${step} failed`))
+}
+
+let mocked: string[] = []
+function breakExport(path: string, name: string, replacement: unknown = broke) {
+    mocked.push(path)
+    vi.doMock(path, async (importOriginal: () => Promise<Record<string, unknown>>) => ({
+        ...(await importOriginal()),
+        [name]: replacement
+    }))
+}
+
+beforeEach(() => {
+    vi.resetModules()
+    vi.restoreAllMocks()
+    vi.spyOn(console, "debug").mockImplementation(() => {})
+    vi.spyOn(console, "warn").mockImplementation(() => {})
+    vi.spyOn(console, "error").mockImplementation(() => {})
+    fakeBrowser.reset()
+})
+
+afterEach(() => {
+    for (const path of mocked) vi.doUnmock(path)
+    mocked = []
+})
+
+// [step name as logged, module the step comes from, export that throws]
+const MODULE_STEPS: [string, string, string][] = [
+    ["change notices to pages", "../core/events", "forwardChangesToPages"],
+    ["settled-title watch", "../features/updates/handlers", "watchSettledTitles"],
+    ["storage lock", "./storage-access", "lockStorageToExtension"],
+    ["protected store", "../core/protected-store", "protectedStoreReady"],
+    ["source registration gate", "./user-sources-ready", "beginUserSourcesInit"],
+    ["added sources", "../features/sources/arch-sources", "initUserSources"],
+    ["client identity rule", "./client-identity", "applyClientIdentityRule"],
+    ["image referer rule", "./image-referer", "applyImageRefererRule"],
+    ["cover cookie rules", "./cover-cookies", "applyCoverCookieRules"],
+    ["site sessions", "../features/sources/site-session", "loadSiteSessions"],
+    ["leftover fetch tabs", "../features/sources/tab-fetch", "closeLeftoverInternalTabs"],
+    ["analytics prune", "../features/stats/analytics-flush", "pruneAnalyticsIfOverdue"],
+    ["site-wide placeholder repair", "../features/on-page/capture", "repairSiteWideStubs"],
+    ["tab update listener", "../features/on-page/tab-updated", "listenForTabUpdates"]
+]
+
+// [step name as logged, browser API whose addListener throws, event that step registers]
+const LISTENER_STEPS: [string, string][] = [
+    ["update-available listener", "runtime.onUpdateAvailable"],
+    ["install listener", "runtime.onInstalled"],
+    ["data permission listener", "permissions.onAdded"],
+    ["site access removed listener", "permissions.onRemoved"],
+    ["browser startup listener", "runtime.onStartup"],
+    ["alarm listener", "alarms.onAlarm"],
+    ["notification click listener", "notifications.onClicked"],
+    ["tab update listener", "tabs.onUpdated"],
+    ["tab close listener", "tabs.onRemoved"]
+]
+
+// Events added by steps late in startup: still registered after an earlier step failed.
+const LATE_EVENTS = ["alarms.onAlarm", "tabs.onRemoved", "runtime.onStartup"]
+
+describe("worker startup survives a failing step", { timeout: 60_000 }, () => {
+    it.each(MODULE_STEPS)("%s throwing still answers pages", async (step, path, name) => {
+        breakExport(path, name)
+
+        const listeners = await startWorker()
+
+        expect(listeners.get("runtime.onConnect")).toHaveLength(1)
+        expect(await ask(listeners, { type: "settings:get" })).toMatchObject({ ok: true })
+        for (const event of LATE_EVENTS) expect(listeners.get(event), event).toBeDefined()
+        await vi.waitFor(() => expect(loggedFailure(step)).toBe(true))
+    })
+
+    it.each(LISTENER_STEPS)("%s rejected by the browser still answers pages", async (step, event) => {
+        const listeners = await startWorker({ [`${event}.addListener`]: broke })
+
+        expect(await ask(listeners, { type: "settings:get" })).toMatchObject({ ok: true })
+        for (const late of LATE_EVENTS.filter(late => late !== event)) expect(listeners.get(late), late).toBeDefined()
+        expect(loggedFailure(step)).toBe(true)
+    })
+
+    it("starts on a browser without context menus, commands, notifications, session rules or update events", async () => {
+        const listeners = await startWorker({
+            contextMenus: undefined,
+            commands: undefined,
+            notifications: undefined,
+            declarativeNetRequest: undefined,
+            "runtime.onUpdateAvailable": undefined,
+            "tabs.onUpdated.addListener": broke
+        })
+
+        expect(await ask(listeners, { type: "settings:get" })).toMatchObject({ ok: true })
+        for (const event of LATE_EVENTS) expect(listeners.get(event), event).toBeDefined()
+        expect(loggedFailure("notification click listener")).toBe(true)
+        expect(loggedFailure("update-available listener")).toBe(true)
+        expect(loggedFailure("tab update listener")).toBe(true)
+    })
+
+    it("answers when source registration rejects", async () => {
+        breakExport("../features/sources/arch-sources", "initUserSources", () => Promise.reject(new Error("no db")))
+
+        const listeners = await startWorker()
+
+        expect(await ask(listeners, { type: "settings:get" })).toMatchObject({ ok: true })
+        expect(loggedFailure("added sources")).toBe(true)
+    })
+
+    it("answers when source registration never settles, once the gate times out", async () => {
+        breakExport("../features/sources/arch-sources", "initUserSources", () => new Promise(() => {}))
+
+        const listeners = await startWorker()
+
+        expect(await ask(listeners, { type: "settings:get" })).toMatchObject({ ok: true })
+    })
+
+    it("answers an unknown request with an error result instead of hanging", async () => {
+        const listeners = await startWorker()
+
+        expect(await ask(listeners, { type: "no-such-request" })).toMatchObject({ ok: false })
+    })
+
+    it("one alarm that cannot be armed on browser start does not stop the others", async () => {
+        const configureSyncAlarm = vi.fn(async () => {})
+        mocked.push("./alarms")
+        vi.doMock("./alarms", async (importOriginal: () => Promise<Record<string, unknown>>) => ({
+            ...(await importOriginal()),
+            configureUpdateAlarm: broke,
+            configureSyncAlarm
+        }))
+
+        const listeners = await startWorker()
+        const onStartup = listeners.get("runtime.onStartup")?.[0]
+        onStartup!()
+
+        expect(configureSyncAlarm).toHaveBeenCalledTimes(1)
+        expect(loggedFailure("update alarm")).toBe(true)
+    })
+})
