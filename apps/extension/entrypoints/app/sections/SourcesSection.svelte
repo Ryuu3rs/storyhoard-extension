@@ -93,6 +93,7 @@
         sourcesPage = $bindable(),
         searchDisabledSourceIds = $bindable(),
         library,
+        libraryLoaded,
         remove,
         stopChecking,
         hasPermission,
@@ -115,6 +116,7 @@
         sourcesPage: "sites" | "fix" | "relink"
         searchDisabledSourceIds: string[]
         library: LibraryManga[]
+        libraryLoaded: boolean
         remove: (mangaId: string) => Promise<void>
         stopChecking: (mangaId: string) => Promise<void>
         hasPermission: boolean
@@ -557,6 +559,7 @@
                               ? "Copy failed"
                               : "Copy for support"}
                         titleOf={id => libraryTitleById.get(id)}
+                        {libraryLoaded}
                         onStopChecking={stopChecking}
                         onRemove={removeFromFixIt} />
                     {#if siteSessionError}<p class="muted">{siteSessionError}</p>{/if}

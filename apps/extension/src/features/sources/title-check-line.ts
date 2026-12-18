@@ -5,7 +5,6 @@ import { UPDATE_MODE_LABEL } from "./update-mode"
 export type TitleCheckStatus = UpdateStatusLike & {
     failedTitleIds?: Record<string, string[]>
     skippedSources?: Record<string, number>
-    listTitles?: Array<{ mangaId: string; sourceId: string; kind: "empty" | "short" }>
 }
 
 export type TitleCheckFacts = {

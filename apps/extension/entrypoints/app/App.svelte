@@ -2126,6 +2126,7 @@
                     bind:sourcesPage
                     bind:searchDisabledSourceIds
                     library={libraryStore.rows}
+                    libraryLoaded={libraryStore.loaded}
                     {remove}
                     {stopChecking}
                     {hasPermission}
