@@ -1,5 +1,6 @@
 import { SourceError } from "@amr/source-sdk"
-import type { RuntimeRequest, RuntimeResponse } from "../runtime"
+import { z } from "zod"
+import { describeInvalidRequest, type RuntimeRequest, type RuntimeResponse } from "../runtime"
 
 // Threaded to every handler so the few that need sender info (e.g. page:current,
 // which classifies the sending tab's URL) don't need a bespoke signature. Derived
@@ -73,17 +74,27 @@ export function success<T>(data: T): RuntimeResponse<T> {
     return { ok: true, data }
 }
 
+const ERROR_CODE = /^[A-Z][A-Z_]*$/
+
+function codeOf(error: unknown): string {
+    const code = (error as { code?: unknown } | null)?.code
+    return typeof code === "string" && ERROR_CODE.test(code) ? code : "REQUEST_FAILED"
+}
+
 export function failure(error: unknown): RuntimeResponse {
-    let message = error instanceof Error ? error.message : "The request failed"
+    // A schema's own message is its issue list as JSON, so a refused request is worded here instead.
+    if (error instanceof z.ZodError) return { ok: false, error: describeInvalidRequest(error.issues) }
+    const message = error instanceof Error ? error.message : "The request failed"
+    // Where a source request went and what it hit is for logs and debug copies, kept apart from the message.
+    let detail: string | undefined
     if (error instanceof SourceError && error.details) {
         const cause = error.details["cause"]
         const url = error.details["url"]
-        const extra = [url ? String(url) : null, cause ? String(cause) : null].filter(Boolean).join(" - ")
-        if (extra) message += ` [${extra}]`
+        detail = [url ? String(url) : null, cause ? String(cause) : null].filter(Boolean).join(" - ") || undefined
     }
     return {
         ok: false,
-        error: { code: "REQUEST_FAILED", message }
+        error: { code: codeOf(error), message, ...(detail ? { detail } : {}) }
     }
 }
 

@@ -630,9 +630,144 @@ export function safeParseRuntimeRequest(message: unknown): z.ZodSafeParseResult<
     return schemaForMessage(message).safeParse(message) as z.ZodSafeParseResult<RuntimeRequest>
 }
 
-export type RuntimeResponse<T = unknown> =
-    | { ok: true; data: T }
-    | { ok: false; error: { code: string; message: string } }
+export const INVALID_REQUEST = "INVALID_REQUEST"
+
+export type InvalidRequestReason = "empty" | "too_short" | "too_long" | "missing" | "format" | "invalid"
+
+export type RuntimeErrorInfo = {
+    code: string
+    message: string
+    // Set for INVALID_REQUEST: the request field that was refused (dotted path) and why.
+    field?: string
+    reason?: InvalidRequestReason
+    // Where a failed source request went and what it hit, for logs and debug copies only.
+    detail?: string
+}
+
+export type RuntimeResponse<T = unknown> = { ok: true; data: T } | { ok: false; error: RuntimeErrorInfo }
+
+// Request fields a person types or picks, named the way the page names them.
+const TYPED_FIELD_LABELS: Record<string, string> = {
+    token: "token",
+    username: "username",
+    gistId: "Gist ID",
+    note: "note",
+    categories: "tag",
+    term: "search",
+    query: "search",
+    name: "name",
+    title: "title",
+    url: "link",
+    mangaUrl: "link",
+    dataB64: "file"
+}
+
+function invalidReason(issue: z.core.$ZodIssue): InvalidRequestReason {
+    switch (issue.code) {
+        case "too_small":
+            if (issue.origin !== "string") return "invalid"
+            return Number(issue.minimum) <= 1 ? "empty" : "too_short"
+        case "too_big":
+            return issue.origin === "string" ? "too_long" : "invalid"
+        case "invalid_format":
+            return "format"
+        case "invalid_type":
+            return /received undefined$/.test(issue.message) ? "missing" : "invalid"
+        default:
+            return "invalid"
+    }
+}
+
+function wordedProblem(label: string, reason: InvalidRequestReason): string {
+    switch (reason) {
+        case "empty":
+            return `The ${label} is empty.`
+        case "too_short":
+            return `The ${label} is too short.`
+        case "too_long":
+            return `The ${label} is too long.`
+        case "missing":
+            return `The ${label} is missing.`
+        case "format":
+            return label === "link"
+                ? "That does not look like a full web address."
+                : `The ${label} is not in the right form.`
+        case "invalid":
+            return `The ${label} was not accepted.`
+    }
+}
+
+// A request a schema refused, as a page shows it: one short sentence, never the schema's own issue list.
+export function describeInvalidRequest(issues: readonly z.core.$ZodIssue[]): RuntimeErrorInfo {
+    const issue = issues[0]
+    const path = (issue?.path ?? []).filter((key): key is string => typeof key === "string")
+    const field = path.join(".")
+    const reason = issue ? invalidReason(issue) : "invalid"
+    const label = [...path]
+        .reverse()
+        .map(key => TYPED_FIELD_LABELS[key])
+        .find(Boolean)
+    const message = label
+        ? wordedProblem(label, reason)
+        : "That request was not accepted, so nothing changed. Reload the page and try again."
+    return { code: INVALID_REQUEST, message, ...(field ? { field } : {}), reason }
+}
+
+// What sendRuntimeMessage throws when the background answers with a failure. The message is already worded for
+// the page; code, field and reason let a page word a known failure its own way.
+export class RuntimeRequestError extends Error {
+    readonly code: string
+    readonly field: string | undefined
+    readonly reason: InvalidRequestReason | undefined
+    readonly detail: string | undefined
+
+    constructor(info: RuntimeErrorInfo) {
+        super(info.message)
+        this.name = "RuntimeRequestError"
+        this.code = info.code
+        this.field = info.field
+        this.reason = info.reason
+        this.detail = info.detail
+    }
+}
+
+// Text written for a log rather than a person: a status code, a bracketed address, JSON, an error class name,
+// or the browser's own words for a fetch or a message that never arrived.
+const TECHNICAL_TEXT = new RegExp(
+    [
+        String.raw`\[https?:\/\/`,
+        String.raw`\brequest (failed|timed out)\b`,
+        String.raw`\bstatus \d{3}\b`,
+        String.raw`^\s*[[{]`,
+        String.raw`\b(TypeError|SyntaxError|NetworkError|AbortError|ZodError)\b`,
+        "Failed to fetch",
+        "Could not establish connection",
+        "Receiving end does not exist",
+        "message port closed",
+        "Extension context invalidated"
+    ].join("|"),
+    "i"
+)
+
+// The one way a page turns a failed request into words: a refused request's own sentence, a message the
+// background wrote for people, or the page's fallback when the message was written for a log. The raw failure
+// still goes to the console.
+export function readableError(cause: unknown, fallback: string): string {
+    if (cause instanceof RuntimeRequestError && cause.code === INVALID_REQUEST) return cause.message
+    const raw = cause instanceof Error ? cause.message.trim() : ""
+    if (!raw || TECHNICAL_TEXT.test(raw)) {
+        console.warn("[StoryHoard] request failed:", cause, cause instanceof RuntimeRequestError ? cause.detail : "")
+        return fallback
+    }
+    return raw
+}
+
+// The full failure for a debug copy the user can paste to us: the message plus where the request went.
+export function errorDebugText(cause: unknown): string {
+    if (!(cause instanceof Error)) return String(cause)
+    const detail = cause instanceof RuntimeRequestError ? cause.detail : undefined
+    return detail ? `${cause.message} [${detail}]` : cause.message
+}
 
 // What the browser says when no background listener answered: the worker failed to start or died before it
 // registered (Chromium and Firefox), or only another open page heard the message (Chromium).
@@ -644,15 +779,6 @@ export class BackgroundUnreachableError extends Error {
     constructor(message: string) {
         super(message)
         this.name = "BackgroundUnreachableError"
-    }
-}
-
-// The background answered, and its handler failed. Not a missing background: the page did reach it.
-export class BackgroundRequestError extends Error {
-    readonly code: string
-    constructor(code: string, message: string) {
-        super(message)
-        this.code = code
     }
 }
 
@@ -693,7 +819,7 @@ export async function sendRuntimeMessage<T>(request: RuntimeRequest): Promise<T>
     reached(true)
 
     if (!response.ok) {
-        throw new BackgroundRequestError(response.error.code, response.error.message)
+        throw new RuntimeRequestError(response.error)
     }
 
     return response.data

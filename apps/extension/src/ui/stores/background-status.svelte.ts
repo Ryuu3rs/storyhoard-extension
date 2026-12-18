@@ -1,4 +1,4 @@
-import { BackgroundRequestError, onBackgroundReach, sendRuntimeMessage } from "../../runtime"
+import { onBackgroundReach, RuntimeRequestError, sendRuntimeMessage } from "../../runtime"
 
 export const BACKGROUND_DOWN_NOTICE =
     "StoryHoard did not start properly. Your library is safe - do not remove the extension. Close and reopen the browser. If this keeps happening, report it."
@@ -81,7 +81,7 @@ class BackgroundStatusStore {
             },
             (error: unknown) => {
                 settled = true
-                if (error instanceof BackgroundRequestError) this.#unreadable = true
+                if (error instanceof RuntimeRequestError) this.#unreadable = true
             }
         )
         const timeout = new Promise<void>(resolve => {

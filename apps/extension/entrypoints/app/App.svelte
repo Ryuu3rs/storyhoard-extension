@@ -9,7 +9,7 @@
     import type { AppSettings } from "../../src/settings"
     import { account } from "../../src/ui/stores/account.svelte"
     import { onDestroy, onMount, tick, untrack } from "svelte"
-    import { sendRuntimeMessage } from "../../src/runtime"
+    import { readableError, sendRuntimeMessage } from "../../src/runtime"
     import { allSitesPermission, sourceOrigins } from "../../src/features/sources/permissions"
     import {
         libraryAccessGap,
@@ -1651,7 +1651,7 @@
             // Sync fires immediately on registration; re-fetch after a short delay to pick up stats
             setTimeout(() => void reloadCommunityProfile(), 4000)
         } catch (e) {
-            communityRegisterError = e instanceof Error ? e.message : "Registration failed"
+            communityRegisterError = readableError(e, "Registration failed")
         }
     }
 
