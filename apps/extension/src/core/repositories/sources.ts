@@ -16,9 +16,23 @@ async function holdBackFirstLists(sourceId: string): Promise<void> {
 }
 
 // ARCH TRACK A (experimental): CRUD for user-imported source profiles. This one also runs inside its caller's
-// transaction, so it must wait for nothing but the database.
-export async function putArchProfile(id: string, profile: unknown, origin: ArchProfileOrigin = "user"): Promise<void> {
-    await trackKeys("archProfiles", [id], () => db.archProfiles.put({ id, profile, importedAt: Date.now(), origin }))
+// transaction, so it must wait for nothing but the database. learnedChapter marks a chapter address worked out
+// from one address rather than written by the user or the seed.
+export async function putArchProfile(
+    id: string,
+    profile: unknown,
+    origin: ArchProfileOrigin = "user",
+    learnedChapter = false
+): Promise<void> {
+    await trackKeys("archProfiles", [id], () =>
+        db.archProfiles.put({
+            id,
+            profile,
+            importedAt: Date.now(),
+            origin,
+            ...(learnedChapter ? { learnedChapter: true } : {})
+        })
+    )
 }
 
 // An imported or pulled row must never replace a local one with less: a seed (recognition-only) row

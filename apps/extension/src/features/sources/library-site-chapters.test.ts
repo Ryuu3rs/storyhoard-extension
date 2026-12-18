@@ -281,6 +281,115 @@ describe("a site turned on before its chapter addresses were known", () => {
     })
 })
 
+describe("turning a site on from its titles' read chapters", () => {
+    it.each(["/chapter/other-demo-title/chapter-7/2", "/chapter/other-demo-title/chapter-7/comments"])(
+        "learns no chapter address from a read address that goes on past the chapter (%s)",
+        async path => {
+            await db.manga.put(
+                pulled("d1", B_ID, `https://${B_HOST}/manga/other-demo-title`, {
+                    lastReadChapterNumber: 7,
+                    lastReadChapterUrl: `https://${B_HOST}${path}`
+                })
+            )
+            const profile = (await librarySiteProfile(B_ID))!
+            expect(profile.match.chapter).toBeUndefined()
+            expect(createAdapterFromProfile(profile).match(new URL(`https://${B_HOST}/manga/demo`))).toBe("manga")
+        }
+    )
+
+    it("prefers the read chapter of a title that is on its own series", async () => {
+        await db.manga.bulkPut([
+            pulled("e1", B_ID, `https://${B_HOST}/manga/demo-one`, {
+                updatedAt: 9,
+                lastReadChapterNumber: 3,
+                lastReadChapterUrl: `https://${B_HOST}/read/someone-else/ep-3`
+            }),
+            pulled("e2", B_ID, `https://${B_HOST}/manga/demo-two`, {
+                updatedAt: 4,
+                lastReadChapterNumber: 5,
+                lastReadChapterUrl: `https://${B_HOST}/chapter/demo-two/chapter-5`
+            })
+        ])
+        const adapter = createAdapterFromProfile((await librarySiteProfile(B_ID))!)
+        expect(adapter.match(new URL(`https://${B_HOST}/chapter/demo-one/chapter-9`))).toBe("chapter")
+        expect(adapter.match(new URL(`https://${B_HOST}/read/demo-one/ep-9`))).not.toBe("chapter")
+    })
+
+    it("stores the chapter address as learned, so a later chapter page it misses replaces it", async () => {
+        await siteB()
+        await saveLibrarySiteProfile((await librarySiteProfile(B_ID))!)
+        await resyncStoredArchProfiles()
+        expect((await db.archProfiles.get(B_ID))!.learnedChapter).toBe(true)
+
+        const moved = `https://${B_HOST}/manga/other-demo-title/ep-9`
+        await handleTabUpdated(7, { url: moved }, { url: moved })
+
+        const next = new URL(`https://${B_HOST}/manga/${LONG_SLUG}/ep-10`)
+        expect(findSource(next)?.match(next)).toBe("chapter")
+    })
+})
+
+// The site puts a short code in front of some series ("7kqz-") and changes it on its own, on series and
+// chapter pages alike, so a title pulled before the code appeared has none on its series address.
+describe("a site that puts a short code in front of some series", () => {
+    const coded = (slug: string, n: number) => `https://${A_HOST}/reader/en/${slug}-chapter-${n}-eng-li/`
+
+    async function siteACoded(): Promise<void> {
+        await db.manga.bulkPut([
+            pulled("a1", A_ID, `https://${A_HOST}/manga/solo-demo-tower/`, { updatedAt: 5 }),
+            pulled("a3", A_ID, `https://${A_HOST}/manga/quiet-demo-garden/`, { updatedAt: 3 }),
+            pulled("a4", A_ID, `https://${A_HOST}/manga/demo-hero-life/`, { updatedAt: 2 })
+        ])
+        await turnedOn(A_ID, A_HOST)
+    }
+
+    const track = async (url: string) =>
+        (await readerHandlers["chapter:track"]!({ type: "chapter:track", url }, fromPopup)) as {
+            supported: boolean
+            tracked?: boolean
+            mangaId?: string
+        }
+
+    it("files a coded chapter of a known title under that title once the site knows its chapters", async () => {
+        await siteACoded()
+        await handleTabUpdated(7, { url: coded("solo-demo-tower", 157) }, { url: coded("solo-demo-tower", 157) })
+
+        const result = await track(coded("7kqz-quiet-demo-garden", 12))
+
+        expect(result).toMatchObject({ supported: true, tracked: true, mangaId: "a3" })
+        expect(await db.manga.count()).toBe(3)
+    })
+
+    it("learns from a coded chapter of a known title as the very first page", async () => {
+        await siteACoded()
+
+        const result = await track(coded("7kqz-quiet-demo-garden", 12))
+
+        expect(result).toMatchObject({ supported: true, tracked: true, mangaId: "a3" })
+        expect(await db.manga.count()).toBe(3)
+    })
+
+    it("never files a coded chapter under a title whose slug only starts the same", async () => {
+        await siteACoded()
+        await handleTabUpdated(7, { url: coded("solo-demo-tower", 157) }, { url: coded("solo-demo-tower", 157) })
+
+        const longer = await track(coded("7kqz-quiet-demo-gardens", 1))
+        const ordinal = await track(coded("21st-demo-hero-life", 1))
+
+        expect(longer.mangaId).not.toBe("a3")
+        expect(ordinal.mangaId).not.toBe("a4")
+    })
+
+    it("learns nothing from a coded chapter whose rest names no title in the library", async () => {
+        await siteACoded()
+        const before = (await db.archProfiles.get(A_ID))!.profile
+
+        await track(coded("7kqz-unknown-demo-title", 1))
+
+        expect((await db.archProfiles.get(A_ID))!.profile).toEqual(before)
+    })
+})
+
 describe("a site already turned on with a chapter address", () => {
     it("is written with that address once and keeps it", async () => {
         await siteB()

@@ -35,7 +35,7 @@ import {
 import { interpolate } from "./interpolate"
 import { OG_IMAGE_COVER_PATTERN, ogImageFrom } from "./page-cover"
 import { tidySeriesTitle } from "./series-title"
-import { decodeSlug, seriesNameFromSlug, slugPattern, stripSlugHash } from "./slug"
+import { seriesNameFromSlug, seriesSlugKey, slugPattern } from "./slug"
 import type { SiteProfile } from "./profile-schema"
 
 // Upper bound on raw regex matches examined per fetched page, so a hostile or oversized page cannot
@@ -489,10 +489,10 @@ export function createAdapterFromProfile(profile: SiteProfile): SourceAdapter {
             return "none"
         },
 
-        // A site that appends a per-series hash to its slugs can change that hash, moving the series to a
-        // new address. The slug without the hash names the series across that move.
+        // A site that appends a per-series hash to its slugs, or puts a short code in front of them, can change
+        // either, moving the series to a new address. The slug without them names the series across that move.
         normalizeSourceMangaId(sourceMangaId: string): string {
-            return stripSlugHash(decodeSlug(sourceMangaId)).toLocaleLowerCase("en")
+            return seriesSlugKey(sourceMangaId)
         },
 
         parseMangaUrl(url: URL): { sourceMangaId: string; mangaUrl: string } | null {

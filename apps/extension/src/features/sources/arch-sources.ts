@@ -46,6 +46,7 @@ import {
 import { scheduleChapterListRefresh } from "../updates"
 import { fetchChapterHtmlViaTab } from "./tab-fetch"
 import { diag } from "../../core/log"
+import { seriesKeyOfChapterAddress, seriesKeyOfSeriesAddress } from "./chapter-address"
 import { forgetProfileHealth, isDegradedHealth, readProfileHealth, type ProfileHealth } from "./profile-health"
 
 // The adapters this module registered from a profile (as opposed to bundled ones), by source id.
@@ -482,24 +483,18 @@ async function learnFrom(url: URL): Promise<boolean> {
     return false
 }
 
-// True when the chapter pattern reads from this address the series slug of a title of the site already in the
-// library, and nothing but the chapter's own suffix follows its number.
+// True when this address ends at the chapter and names the series of a title of the site already in the library.
 async function namesLibraryTitle(
     id: string,
     site: SiteProfile,
     pathname: string,
     chapterMatch: string
 ): Promise<boolean> {
-    const read = new RegExp(chapterMatch, "d").exec(pathname)
-    const slug = read?.[1]?.toLowerCase()
-    const numberEnd = read?.indices?.[2]?.[1]
-    if (!slug || numberEnd === undefined) return false
-    if (pathname.slice(numberEnd).replace(/\/$/, "").includes("/")) return false
-    const seriesMatch = new RegExp(site.match.manga)
+    const series = seriesKeyOfChapterAddress(chapterMatch, pathname)
+    if (series === undefined) return false
     for (const title of await db.manga.where("sourceId").equals(id).toArray()) {
         for (const address of [title.mangaUrl, title.sourceUrl]) {
-            if (!address || !URL.canParse(address)) continue
-            if (seriesMatch.exec(new URL(address).pathname)?.[1]?.toLowerCase() === slug) return true
+            if (seriesKeyOfSeriesAddress(site.match.manga, address) === series) return true
         }
     }
     return false
