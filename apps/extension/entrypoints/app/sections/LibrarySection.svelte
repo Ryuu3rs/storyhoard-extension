@@ -13,7 +13,7 @@
     import type { Suggestion } from "../../../src/features/discover/suggestions"
     import { blursCover } from "../../../src/ui/cover-view"
     import { hasNoSite } from "../../../src/features/titles/find-source"
-    import { sendRuntimeMessage } from "../../../src/runtime"
+    import { readableError, sendRuntimeMessage } from "../../../src/runtime"
     import { runSettled } from "../../../src/features/library/bulk"
     import { patternCoversUrl, sourceOrigins } from "../../../src/features/sources/permissions"
     import { pruneSelectionToVisible } from "../../../src/features/library/library-selection"
@@ -566,7 +566,7 @@
             libraryStore.rows = libraryStore.rows.filter(m => !gone.has(m.id))
             libraryPage.clearSelection()
         } catch (error) {
-            suggestionsStore.showToast(`Merge failed: ${error instanceof Error ? error.message : String(error)}`)
+            suggestionsStore.showToast(`Merge failed: ${readableError(error, "try again in a moment.")}`)
         } finally {
             mergingGroups = new Set([...mergingGroups].filter(k => k !== key))
         }
@@ -665,7 +665,7 @@
             addUrl = ""
             await load()
         } catch (cause) {
-            addMessage = cause instanceof Error ? cause.message : "The link could not be added."
+            addMessage = readableError(cause, "The link could not be added.")
         } finally {
             adding = false
         }

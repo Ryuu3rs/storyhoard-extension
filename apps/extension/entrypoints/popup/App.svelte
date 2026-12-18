@@ -1,7 +1,7 @@
 <script lang="ts">
     import { onMount, tick } from "svelte"
     import { markWhenQuiet } from "../../src/dev/perf/harness"
-    import { sendRuntimeMessage } from "../../src/runtime"
+    import { readableError, sendRuntimeMessage } from "../../src/runtime"
     import { UPDATE_MODE_LABEL, type UpdateMode } from "../../src/features/sources/update-mode"
     import { allSitesPermission } from "../../src/features/sources/permissions"
     import {
@@ -247,7 +247,7 @@
             }).catch(() => undefined)
             if (find?.availability === "ok" && hasOtherTitles(result.id)) findOnSourceId = result.id
         } catch (cause) {
-            message = cause instanceof Error ? cause.message : "The site could not be added."
+            message = readableError(cause, "The site could not be added.")
         } finally {
             busy = false
         }
@@ -289,7 +289,7 @@
             }).catch(() => undefined)
             if (find?.availability === "ok" && hasOtherTitles(result.id)) findOnSourceId = result.id
         } catch (cause) {
-            message = cause instanceof Error ? cause.message : "The site could not be turned on."
+            message = readableError(cause, "The site could not be turned on.")
         } finally {
             busy = false
         }
@@ -425,7 +425,7 @@
                 if (next) void showOverview(next, true)
             }
         } catch (cause) {
-            message = cause instanceof Error ? cause.message : "This title could not be added."
+            message = readableError(cause, "This title could not be added.")
         } finally {
             busy = false
         }
