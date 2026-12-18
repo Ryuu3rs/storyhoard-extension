@@ -819,6 +819,13 @@ export const libraryHandlers: HandlerMap = {
     // The toolbar popup's overview, kept by the background between opens instead of built from the full list.
     "library:overview": () => libraryOverview(),
 
+    // A page's check that the library database opens, not only that the worker is alive: a worker whose
+    // database will not open still answers anything kept in extension storage.
+    "health:ping": async () => {
+        await db.manga.limit(1).primaryKeys()
+        return true
+    },
+
     // The on-page panel reads a title only to restore its reading view, so a content script gets just those
     // fields, and only for a title of the site it runs on: never the notes, history or another site's row.
     "library:get": async (request, ctx) => {
