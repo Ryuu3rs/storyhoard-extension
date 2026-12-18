@@ -1,3 +1,4 @@
+import { parseProfile } from "@amr/source-engine"
 import {
     db,
     trackTitles,
@@ -67,7 +68,8 @@ export function wouldDowngradeArchProfile(
 // The row an imported or pulled site row leaves behind, or undefined to keep the local one. A seed row over a
 // seed row merges, so two devices end up with the same site: the chapter shapes both learned (this device's
 // first, at most MAX_LEARNED_CHAPTERS), a derived list from either (the arriving one when both have one), and
-// the arriving row for the rest, unless only the local profile carries a list.
+// the arriving row for the rest, unless only the local profile carries a list. The same row arriving again
+// changes nothing, and a merge that leaves a profile this build cannot read never replaces a local one it can.
 export function incomingArchProfileRow(
     current: StoredArchProfile | undefined,
     incoming: StoredArchProfile
@@ -81,14 +83,17 @@ export function incomingArchProfileRow(
     const merged: StoredArchProfile = { ...incoming, profile: base.profile, ...(derivedList ? { derivedList } : {}) }
     const shapes = [...new Set([...seedRowShapes(current), ...seedRowShapes(incoming)])].slice(0, MAX_LEARNED_CHAPTERS)
     const parts = partsOf(base)
-    if (shapes.length === 0 || !parts) return merged
+    const keepReadable = (row: StoredArchProfile) =>
+        parseProfile(row.profile).ok || !parseProfile(current.profile).ok ? row : undefined
+    if (shapes.length === 0 || !parts) return keepReadable(merged)
     const kept = parts.match?.chapter
     const own =
         [kept, partsOf(current)?.match?.chapter].find(
             (shape): shape is string => typeof shape === "string" && shapes.includes(shape)
         ) ?? shapes[shapes.length - 1]
     const profile = own === kept ? base.profile : { ...parts, match: { ...parts.match, chapter: own } }
-    return { ...merged, profile, learnedChapter: true, learnedChapters: shapes }
+    const learnedChapters = [...shapes.filter(shape => shape !== own), own]
+    return keepReadable({ ...merged, profile, learnedChapter: true, learnedChapters })
 }
 
 // Give a seed row the chapter list derived for it, and hold back the first list of each of its titles from

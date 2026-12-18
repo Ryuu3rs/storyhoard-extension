@@ -1,11 +1,11 @@
 import "fake-indexeddb/auto"
 import { sourceRegistry } from "@amr/sources"
-import { createAdapterFromProfile, parseProfile, type SiteProfile } from "@amr/source-engine"
+import { createAdapterFromProfile, deriveChapterShape, parseProfile, type SiteProfile } from "@amr/source-engine"
 import { beforeEach, describe, expect, it, vi } from "vitest"
 import { fakeBrowser } from "wxt/testing"
 import type { HandlerContext } from "../../background/handler-types"
 import { db, type LibraryManga, type StoredArchProfile } from "../../core/db/database"
-import { putArchProfile, wouldDowngradeArchProfile } from "../../core/repositories/sources"
+import { incomingArchProfileRow, putArchProfile, wouldDowngradeArchProfile } from "../../core/repositories/sources"
 import { _resetProtectedStoreForTests } from "../../core/protected-store"
 import { storageReturnsCopies } from "../../test-support/fake-storage"
 
@@ -61,6 +61,7 @@ const { handleTabUpdated } = await import("../on-page/tab-updated")
 const { beginUserSourcesInit } = await import("../../background/user-sources-ready")
 const { exportDatabase, importDatabase } = await import("../../core/repositories/backups")
 const { librarySiteProfile } = await import("./library-site")
+const { seriesKeyOfChapterAddress } = await import("./chapter-address")
 
 const HOST = "reader-h.example"
 const ID = "seed-h"
@@ -319,5 +320,117 @@ describe("learning one shape after another", () => {
         await putArchProfile(ID, moved, "seed")
         await resyncStoredArchProfiles()
         expect(findSource(new URL("https://reader-h2.example/manga/demo-title"))?.manifest.id).toBe(ID)
+    })
+})
+
+const keyOf = (pathname: string): string | undefined => {
+    const shape = deriveChapterShape(pathname)
+    return shape ? seriesKeyOfChapterAddress(shape.chapterMatch, pathname) : undefined
+}
+
+async function importRows(rows: StoredArchProfile[]): Promise<void> {
+    const envelope = (await exportDatabase()) as unknown as { data: { archProfiles: StoredArchProfile[] } }
+    envelope.data.archProfiles = rows
+    await importDatabase(envelope as never)
+    await resyncStoredArchProfiles()
+}
+
+describe("words after a chapter number", () => {
+    it("a page about a chapter does not teach the site a shape", async () => {
+        await setUp()
+        await visit(DEMO_4)
+        await visit(`https://${HOST}/manga/demo-title/chapter-4/download`)
+        const stored = (await db.archProfiles.get(ID))!
+        expect(JSON.stringify(stored.learnedChapters)).not.toContain("download")
+    })
+
+    it("pages about a chapter never push the real chapter shape out", async () => {
+        await setUp()
+        await visit(DEMO_4)
+        for (const word of ["download", "report", "print", "share"]) {
+            await visit(`https://${HOST}/manga/demo-title/chapter-4/${word}`)
+        }
+        expect(isChapter(DEMO_5)).toBe(true)
+    }, 20000) // each visit to a page no source reads waits out the 1.2 s single-page settle before offering to add
+
+    it("comment-like words are refused", () => {
+        expect(keyOf("/manga/demo-title/chapter-4/discuss")).toBeUndefined()
+        expect(keyOf("/manga/demo-title/chapter-4/comments-section")).toBeUndefined()
+        expect(keyOf("/manga/demo-title/chapter-4/replies")).toBeUndefined()
+    })
+
+    it("words that still show the chapter itself count", () => {
+        expect(keyOf("/manga/demo-title/chapter-4/raw")).toBe("demo-title")
+        expect(keyOf("/manga/demo-title/chapter-4/en")).toBe("demo-title")
+        expect(keyOf("/manga/demo-title/chapter-4/amp")).toBe("demo-title")
+        expect(keyOf("/manga/demo-title/chapters/all")).toBeUndefined()
+        expect(keyOf("/manga/demo-title/chapter-list")).toBeUndefined()
+    })
+})
+
+describe("merging an arriving site row", () => {
+    it("importing the same rows twice leaves the row as the first import left it", () => {
+        const local = row(seriesOnlyRow(SHAPE_CHAPTER), {
+            learnedChapter: true,
+            learnedChapters: [SHAPE_EP, SHAPE_CHAPTER]
+        })
+        const incoming = row(seriesOnlyRow(SHAPE_EP))
+        const once = incomingArchProfileRow(local, incoming)!
+        const twice = incomingArchProfileRow(once, incoming)!
+        expect(twice).toEqual(once)
+    })
+
+    it("a pulled seed row whose profile is unreadable does not replace a working learned site", async () => {
+        await setUp()
+        await visit(DEMO_4)
+        expect(isChapter(DEMO_5)).toBe(true)
+        await importRows([row({ profileFormat: 99, id: ID })])
+        expect(isChapter(DEMO_5)).toBe(true)
+    })
+
+    it("a user row never takes local seed shapes and a seed row never replaces a user row", () => {
+        const localSeed = row(seriesOnlyRow(SHAPE_CHAPTER), { learnedChapter: true, learnedChapters: [SHAPE_CHAPTER] })
+        const incomingUser = row(seriesOnlyRow(SHAPE_EP), { origin: "user" })
+        expect(incomingArchProfileRow(localSeed, incomingUser)).toEqual(incomingUser)
+        const localUser = row(seriesOnlyRow(SHAPE_EP), { origin: "user" })
+        const incomingSeed = row(seriesOnlyRow(SHAPE_CHAPTER), { learnedChapter: true, learnedChapters: [SHAPE_ISSUE] })
+        expect(incomingArchProfileRow(localUser, incomingSeed)).toBeUndefined()
+        const incomingUser2 = row(seriesOnlyRow(SHAPE_ISSUE), { origin: "user" })
+        expect(incomingArchProfileRow(localUser, incomingUser2)).toEqual(incomingUser2)
+    })
+
+    it("takes the arriving row's origins, never a union", () => {
+        const local = row(seriesOnlyRow(SHAPE_CHAPTER), { learnedChapter: true, learnedChapters: [SHAPE_CHAPTER] })
+        const moved = {
+            ...seriesOnlyRow(),
+            origin: "https://reader-h2.example",
+            domains: ["reader-h2.example"],
+            origins: ["https://reader-h2.example/*"]
+        }
+        const merged = incomingArchProfileRow(local, row(moved))!
+        const profile = merged.profile as SiteProfile
+        expect(profile.origins).toEqual(["https://reader-h2.example/*"])
+        expect(profile.domains).toEqual(["reader-h2.example"])
+        expect(profile.match.chapter).toBe(SHAPE_CHAPTER)
+    })
+})
+
+describe("who learns", () => {
+    it("a user row with a chapter address never learns a second shape", async () => {
+        await db.manga.bulkPut([pulled("demo-title", 5), pulled("other-title", 4)])
+        await putArchProfile(ID, seriesOnlyRow(SHAPE_CHAPTER), "user")
+        await resyncStoredArchProfiles()
+        expect(await learnSiteChapterAddress(new URL(OTHER_3))).toBe(false)
+        expect((await db.archProfiles.get(ID))!.learnedChapters).toBeUndefined()
+    })
+
+    it("a learn that throws does not stop the next one", async () => {
+        await setUp()
+        const spy = vi.spyOn(db.archProfiles, "get").mockRejectedValueOnce(new Error("boom"))
+        const first = learnSiteChapterAddress(new URL(OTHER_3))
+        const second = learnSiteChapterAddress(new URL(DEMO_4))
+        await expect(first).rejects.toThrow("boom")
+        expect(await second).toBe(true)
+        spy.mockRestore()
     })
 })
