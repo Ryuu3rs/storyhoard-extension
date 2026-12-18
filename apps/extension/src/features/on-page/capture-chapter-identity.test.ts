@@ -261,6 +261,29 @@ describe("repairing a placeholder named after the site", () => {
         expect(await db.backups.count()).toBe(0)
     })
 
+    it("keeps the placeholder of a site it does not recognise and tries again on the next start", async () => {
+        mocks.findSource.mockReturnValue(undefined)
+        const stub = stubManga()
+        await seedStub(stub, 17, 3)
+
+        await repairSiteWideStubs()
+
+        expect(await db.manga.get(stub.id)).toBeDefined()
+        expect(await db.chapters.where("mangaId").equals(stub.id).count()).toBe(3)
+        expect(await db.historyEvents.where("mangaId").equals(stub.id).count()).toBe(6)
+        expect(storage.get("siteWideStubRepairDone1")).toBeUndefined()
+
+        mocks.findSource.mockReturnValue({
+            manifest: { id: SOURCE_ID, name: "Reader" },
+            match: () => "chapter",
+            parseMangaUrl: () => null
+        })
+        await repairSiteWideStubs()
+
+        expect(await db.manga.get(stub.id)).toBeUndefined()
+        expect(storage.get("siteWideStubRepairDone1")).toBe(true)
+    })
+
     it("does not mark itself done when the library cannot be read", async () => {
         const spy = vi.spyOn(db.manga, "toArray").mockRejectedValueOnce(new Error("closing"))
         await repairSiteWideStubs()

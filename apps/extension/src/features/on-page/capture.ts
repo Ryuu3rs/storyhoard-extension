@@ -401,7 +401,8 @@ function isSiteWideStub(manga: LibraryManga, chapters: readonly { title: string;
 // One-time clean-up for the placeholder older versions made when a chapter's title could not be read: an entry
 // named after the site, with one row per page turn, that every later chapter on the site landed on. Each real
 // chapter in it is recorded again the normal way, then the placeholder and its history go. A renamed entry, or
-// one holding a numbered chapter, is left alone.
+// one holding a numbered chapter, is left alone. A placeholder of a site no source recognises is kept, and the
+// repair runs again on the next start.
 export async function repairSiteWideStubs(): Promise<void> {
     const stored = await browser.storage.local.get(SITE_WIDE_STUB_REPAIR_FLAG)
     if (stored[SITE_WIDE_STUB_REPAIR_FLAG]) return
@@ -419,7 +420,17 @@ export async function repairSiteWideStubs(): Promise<void> {
         diag.warn("repair", "Site-wide placeholder check did not run, will retry", error)
         return
     }
+    let skipped = 0
     for (const { manga, urls, rows } of stubs) {
+        // With no source for the site, no chapter can be recorded again, so removing it would lose them.
+        if (!urls.every(isRecognisedUrl)) {
+            skipped += 1
+            diag.warn("repair", "Kept a placeholder named after the site: the site is not recognised yet", {
+                source: manga.sourceId,
+                host: manga.title
+            })
+            continue
+        }
         let recorded = 0
         for (const url of urls) {
             const result = await captureChapter(url).catch(() => undefined)
@@ -438,7 +449,15 @@ export async function repairSiteWideStubs(): Promise<void> {
             diag.error("repair", "Could not remove a placeholder named after the site", error)
         }
     }
-    await browser.storage.local.set({ [SITE_WIDE_STUB_REPAIR_FLAG]: true })
+    if (skipped === 0) await browser.storage.local.set({ [SITE_WIDE_STUB_REPAIR_FLAG]: true })
+}
+
+function isRecognisedUrl(url: string): boolean {
+    try {
+        return findSource(new URL(url)) !== undefined
+    } catch {
+        return false
+    }
 }
 
 // Best-effort metadata recovery for an externally-tracked title (added while the chapter

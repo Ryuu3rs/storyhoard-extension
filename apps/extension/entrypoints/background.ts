@@ -20,7 +20,7 @@ import { onSiteGrantAdded } from "../src/features/sources/site-grant"
 import { applyClientIdentityRule } from "../src/background/client-identity"
 import { applyImageRefererRule } from "../src/background/image-referer"
 import { applyCoverCookieRules } from "../src/background/cover-cookies"
-import { beginUserSourcesInit, userSourcesReady } from "../src/background/user-sources-ready"
+import { beginUserSourcesInit, userSourcesReady, userSourcesRegistered } from "../src/background/user-sources-ready"
 import { NEW_CHAPTERS_NOTIFICATION_ID } from "../src/features/updates/notifications"
 import { db } from "../src/core/db/database"
 import { createBackup } from "../src/core/repositories/backups"
@@ -84,15 +84,19 @@ import { installWorkerPerf, markGateOpen, perfMark, recordHandler } from "../src
 // One startup step. A step that throws (an API this browser does not have, a listener it rejects) or whose
 // promise rejects is logged by name and skipped, so it costs only its own feature and the rest of startup
 // still runs. The step runs synchronously, so a listener it adds is still added at the worker's top level.
-function startStep(name: string, run: () => unknown): Promise<void> {
+// Resolves with whether the step succeeded.
+function startStep(name: string, run: () => unknown): Promise<boolean> {
     try {
         return Promise.resolve(run()).then(
-            () => undefined,
-            error => diag.error("startup", `${name} failed`, error)
+            () => true,
+            error => {
+                diag.error("startup", `${name} failed`, error)
+                return false
+            }
         )
     } catch (error) {
         diag.error("startup", `${name} failed`, error)
-        return Promise.resolve()
+        return Promise.resolve(false)
     }
 }
 
@@ -199,7 +203,7 @@ function armAlarms(): void {
 
 // One-time, additive seed of generic-engine profiles for the sources in THIS library (see
 // src/features/sources/seed-register.ts). A failure must never break install/update housekeeping.
-const migrationSeed = (): Promise<void> => startStep("source migration seed", runSourceMigrationSeed)
+const migrationSeed = (): Promise<boolean> => startStep("source migration seed", runSourceMigrationSeed)
 
 export default defineBackground(() => {
     if (import.meta.env.PERF_HARNESS) void startStep("perf harness", () => installWorkerPerf(db, browser))
@@ -218,23 +222,28 @@ export default defineBackground(() => {
     // registry. Without the wait, a worker woken by a navigation sees an already-added site as unknown.
     // initUserSources re-registers every stored profile, seeded ones included; a bundled adapter is never
     // displaced. Each piece settles on its own, so one failing piece neither stops the others nor opens
-    // the gate before they finish.
+    // the gate before they finish. The gate counts as registered only when the added sources did.
     void startStep("source registration gate", () =>
-        beginUserSourcesInit(() =>
-            Promise.all([
+        beginUserSourcesInit(async () => {
+            const [added] = await Promise.all([
                 startStep("added sources", initUserSources),
                 startStep("client identity rule", applyClientIdentityRule),
                 startStep("image referer rule", applyImageRefererRule),
                 startStep("cover cookie rules", applyCoverCookieRules),
                 startStep("site sessions", loadSiteSessions)
             ])
-        )
+            return added
+        })
     )
     if (import.meta.env.PERF_HARNESS) void userSourcesReady().then(() => markGateOpen("amr:gate-open"))
     // A worker killed mid-fetch never closed its hidden fetch tabs; this worker closes them.
     void startStep("leftover fetch tabs", closeLeftoverInternalTabs)
     void startStep("analytics prune", pruneAnalyticsIfOverdue)
-    void startStep("site-wide placeholder repair", () => userSourcesReady().then(repairSiteWideStubs))
+    // The repair removes placeholders of sites it recognises, so with the added sources missing it waits for a
+    // later start.
+    void startStep("site-wide placeholder repair", async () => {
+        if (await userSourcesRegistered()) await repairSiteWideStubs()
+    })
 
     // When an extension update is downloaded and waiting, the browser holds it back
     // until the worker goes idle. A long rate-limited update check keeps the worker
