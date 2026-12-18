@@ -34,6 +34,7 @@ import {
 } from "@amr/source-sdk"
 import { interpolate } from "./interpolate"
 import { OG_IMAGE_COVER_PATTERN, ogImageFrom } from "./page-cover"
+import { tidySeriesTitle } from "./series-title"
 import { decodeSlug, seriesNameFromSlug, slugPattern, stripSlugHash } from "./slug"
 import type { SiteProfile } from "./profile-schema"
 
@@ -294,15 +295,17 @@ export function createAdapterFromProfile(profile: SiteProfile): SourceAdapter {
     }
 
     const ownNameKeys = siteNameKeys(profile)
-    const seriesTitle = (raw: string | undefined): string => {
-        const title = scrapedTitle(raw)
-        return title ? withoutSiteName(title, ownNameKeys) : ""
+    // The series page's own heading, when it has one, says which words of a padded share title are the name.
+    const seriesTitle = (html: string, slug: string): string => {
+        const title = scrapedTitle(firstCapture(profile.series.titlePattern, html, "title"))
+        if (!title) return ""
+        const heading = scrapedTitle(firstCapture(String.raw`<h1\b[^>]*>([\s\S]{0,2000}?)</h1>`, html))
+        return tidySeriesTitle(withoutSiteName(title, ownNameKeys), { heading, slug })
     }
 
     async function fetchSeries(slug: string, seriesUrl: string, context: SourceContext) {
         const html = await context.request.getText(new URL(seriesUrl), { headers })
-        const rawTitle = firstCapture(profile.series.titlePattern, html, "title")
-        const title = seriesTitle(rawTitle) || slugTitle(slug)
+        const title = seriesTitle(html, slug) || slugTitle(slug)
         const pattern = profile.series.coverPattern ?? OG_IMAGE_COVER_PATTERN
         const rawCover = pattern === OG_IMAGE_COVER_PATTERN ? ogImageFrom(html) : firstCapture(pattern, html, "cover")
         return { title, coverUrl: safeCoverUrl(rawCover) }
@@ -538,7 +541,7 @@ export function createAdapterFromProfile(profile: SiteProfile): SourceAdapter {
                 if (error instanceof SourceError && error.code === "not-found") return null
                 throw error
             }
-            const title = seriesTitle(firstCapture(profile.series.titlePattern, html, "title"))
+            const title = seriesTitle(html, slug)
             return title ? { sourceMangaId: slug, url: seriesUrl, title } : null
         },
 
