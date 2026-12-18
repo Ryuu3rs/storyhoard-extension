@@ -20,22 +20,32 @@ export type FixGroups = {
     // A chapter list longer than one check may read. Waiting does not help: every check stops at the same place.
     tooLong: FixTitle[]
     // Sites whose chapter list ends below a chapter their titles already have, worst first.
-    short: Array<{ sourceId: string; count: number }>
+    short: SiteTitles[]
     // Added sites whose list has stopped working over several checks, one row per site, with the last try to
     // repair it from a visit. A site listed here is not listed again under short.
-    broken: Array<{
-        sourceId: string
-        count: number
-        state: "degraded" | "broken"
-        heal?: ProfileHeal
-        healedAt?: number
-    }>
+    broken: Array<
+        SiteTitles & {
+            state: "degraded" | "broken"
+            heal?: ProfileHeal
+            healedAt?: number
+        }
+    >
     // Anything else, shown with its message.
     other: FixTitle[]
 }
 
+// One site's row on a card about its chapter list.
+export type SiteTitles = {
+    sourceId: string
+    // How many titles the last checks counted for the site: 0 when they counted none, so the number is unknown.
+    count: number
+    // The titles the last checks named for the site, in the order they were checked.
+    mangaIds: string[]
+}
+
 type ErrorRow = { mangaId: string; title: string; message: string; sourceId?: string; cause?: string }
 type RelinkRow = { mangaId: string; title: string; sourceId: string; reason?: RelinkReason }
+type ListRow = { mangaId: string; sourceId: string; kind: "empty" | "short" }
 
 export type UpdateStatusLike = {
     errors?: ErrorRow[]
@@ -43,6 +53,7 @@ export type UpdateStatusLike = {
     needsVerify?: FixGroups["visit"]
     shortLists?: Record<string, number>
     emptyLists?: Record<string, number>
+    listTitles?: ListRow[]
 }
 
 const LOST_CAUSES = new Set(["http-404", "http-410", "parse"])
@@ -136,29 +147,83 @@ export function groupUpdateProblems(
         else if (RETRY_CAUSES.has(cause) || /^http-5\d\d$/.test(cause)) groups.retry.push(title)
         else groups.other.push(title)
     }
+    const listedIds = (sourceId: string, kinds: ReadonlyArray<ListRow["kind"]>): string[] => [
+        ...new Set(
+            (status?.listTitles ?? [])
+                .filter(row => row.sourceId === sourceId && kinds.includes(row.kind))
+                .map(row => row.mangaId)
+        )
+    ]
     groups.broken = Object.entries(health)
         .filter(([, record]) => record.state === "degraded" || record.state === "broken")
-        .map(([sourceId, record]) => ({
-            sourceId,
-            count: Math.max(1, titleCount(status?.emptyLists, sourceId) + titleCount(status?.shortLists, sourceId)),
-            state: record.state as "degraded" | "broken",
-            ...(record.heal ? { heal: record.heal } : {}),
-            ...(record.healedAt !== undefined ? { healedAt: record.healedAt } : {})
-        }))
+        .map(([sourceId, record]) => {
+            const mangaIds = listedIds(sourceId, ["empty", "short"])
+            const counted = titleCount(status?.emptyLists, sourceId) + titleCount(status?.shortLists, sourceId)
+            return {
+                sourceId,
+                count: Math.max(counted, mangaIds.length),
+                mangaIds,
+                state: record.state as "degraded" | "broken",
+                ...(record.heal ? { heal: record.heal } : {}),
+                ...(record.healedAt !== undefined ? { healedAt: record.healedAt } : {})
+            }
+        })
         .sort((a, b) => b.count - a.count || (a.sourceId < b.sourceId ? -1 : 1))
     const brokenIds = new Set(groups.broken.map(row => row.sourceId))
     groups.short = Object.keys(status?.shortLists ?? {})
-        .map(sourceId => ({ sourceId, count: titleCount(status?.shortLists, sourceId) }))
-        .filter(row => row.count > 0 && !brokenIds.has(row.sourceId))
+        .filter(sourceId => titleCount(status?.shortLists, sourceId) > 0 && !brokenIds.has(sourceId))
+        .map(sourceId => {
+            const mangaIds = listedIds(sourceId, ["short"])
+            return { sourceId, count: Math.max(titleCount(status?.shortLists, sourceId), mangaIds.length), mangaIds }
+        })
         .sort((a, b) => b.count - a.count)
     return groups
 }
+
+// A site row counts in the page's totals by its titles, and as one problem when how many is unknown.
+export const siteProblemCount = (row: SiteTitles): number => Math.max(1, row.count)
 
 // The line under a site that stopped listing chapters: what the last repair from a visit came to.
 export function brokenHealLine(row: FixGroups["broken"][number], now: number): string {
     if (row.heal?.rolledBack) return "Went back to the earlier list."
     if (row.heal && !row.heal.ok) return row.heal.message ? `Last try: ${row.heal.message}` : ""
     return row.healedAt !== undefined ? `Repaired ${whenText(row.healedAt, now)}.` : ""
+}
+
+export const SITE_TITLE_PREVIEW = 3
+
+export type SiteTitleNames = {
+    names: Array<{ mangaId: string; name: string }>
+    // Titles not named above: the rest of the library's titles, and any the check counted without naming.
+    more: number
+    // Some of the "more" are library titles, so the list can be opened in full.
+    canShowAll: boolean
+    // The check named titles, and none of them is in the library any more.
+    allRemoved: boolean
+}
+
+// The titles a site's chapter-list warning is about, by the name the library shows now (undefined from titleOf
+// means the title is no longer in the library). Until the library has loaded nothing is named or
+// called gone, since every title would look missing.
+export function siteTitleNames(
+    row: Pick<SiteTitles, "count" | "mangaIds">,
+    titleOf: (mangaId: string) => string | undefined,
+    libraryLoaded: boolean,
+    limit = SITE_TITLE_PREVIEW
+): SiteTitleNames {
+    if (!libraryLoaded) return { names: [], more: 0, canShowAll: false, allRemoved: false }
+    const kept = row.mangaIds.flatMap(mangaId => {
+        const title = titleOf(mangaId)
+        return title === undefined ? [] : [{ mangaId, name: title.trim() || "Untitled" }]
+    })
+    const names = kept.slice(0, limit)
+    const unnamed = Math.max(0, row.count - row.mangaIds.length)
+    return {
+        names,
+        more: kept.length - names.length + unnamed,
+        canShowAll: kept.length > names.length,
+        allRemoved: row.mangaIds.length > 0 && kept.length === 0
+    }
 }
 
 // The Fix updates page keeps the rows a user closed under this storage key, by these row keys.
@@ -177,8 +242,12 @@ export function countFixProblems(groups: FixGroups, hidden: Readonly<Record<stri
         shown(groups.lost) +
         shown(groups.retry) +
         shown(groups.tooLong) +
-        groups.short.filter(row => !hidden[fixShortKey(row.sourceId)]).reduce((n, row) => n + row.count, 0) +
-        groups.broken.filter(row => !hidden[fixBrokenKey(row.sourceId)]).reduce((n, row) => n + row.count, 0) +
+        groups.short
+            .filter(row => !hidden[fixShortKey(row.sourceId)])
+            .reduce((n, row) => n + siteProblemCount(row), 0) +
+        groups.broken
+            .filter(row => !hidden[fixBrokenKey(row.sourceId)])
+            .reduce((n, row) => n + siteProblemCount(row), 0) +
         shown(groups.other)
     )
 }
