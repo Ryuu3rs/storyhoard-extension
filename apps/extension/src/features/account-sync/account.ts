@@ -443,8 +443,16 @@ export function toSyncItem(m: LibraryManga): SyncItem {
 // Says which sync rules this build follows. The server applies per-field rules only to clients that send it.
 export const SYNC_RULES = "ext/1"
 
-export class AccountAuthError extends Error {}
-export class AccountSuspendedError extends Error {}
+export class AccountAuthError extends Error {
+    readonly code = "ACCOUNT_AUTH"
+}
+export class AccountSuspendedError extends Error {
+    readonly code = "ACCOUNT_SUSPENDED"
+}
+// fetch rejects with a TypeError when the site cannot be reached at all.
+export class AccountNetworkError extends Error {
+    readonly code = "NETWORK"
+}
 
 async function request<T>(token: string, path: string, init: RequestInit = {}): Promise<T> {
     const res = await fetch(`${SITE_BASE}${path}`, {
@@ -456,6 +464,11 @@ async function request<T>(token: string, path: string, init: RequestInit = {}): 
             "X-SH-Sync": SYNC_RULES,
             ...(init.headers ?? {})
         }
+    }).catch((cause: unknown) => {
+        if (cause instanceof TypeError) {
+            throw new AccountNetworkError("Could not reach weeb.ltd. Check your connection and try again.", { cause })
+        }
+        throw cause
     })
     if (res.status === 401) throw new AccountAuthError("This link token is no longer valid.")
     if (!res.ok) {

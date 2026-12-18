@@ -2,7 +2,10 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import type { Suggestion } from "../../features/discover/suggestions"
 
 const sendRuntimeMessage = vi.hoisted(() => vi.fn())
-vi.mock("../../runtime", () => ({ sendRuntimeMessage }))
+vi.mock("../../runtime", async importOriginal => ({
+    ...(await importOriginal<typeof import("../../runtime")>()),
+    sendRuntimeMessage
+}))
 
 async function freshStore() {
     vi.resetModules()
