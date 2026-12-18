@@ -1,5 +1,15 @@
 # Changelog
 
+## [0.35.4](https://github.com/Ryuu3rs/storyhoard-extension/compare/v0.35.3...v0.35.4) (2026-12-18)
+
+
+### Bug Fixes
+
+* **runtime:** show a readable message when a request is refused ([#291](https://github.com/Ryuu3rs/storyhoard-extension/issues/291)) ([80ca03b](https://github.com/Ryuu3rs/storyhoard-extension/commit/80ca03b5629a77152dd5390212c69e4eefde2702))
+* **sources:** name the titles a stopped-listing warning is about ([#288](https://github.com/Ryuu3rs/storyhoard-extension/issues/288)) ([076503b](https://github.com/Ryuu3rs/storyhoard-extension/commit/076503b573b1479a5b613bdf6ba39097f85907b3))
+* **titles:** ignore a site's padded share title when the page heading names the series ([#290](https://github.com/Ryuu3rs/storyhoard-extension/issues/290)) ([8d93dad](https://github.com/Ryuu3rs/storyhoard-extension/commit/8d93dadce6ee524d101064b7b3c93cb8ca625471))
+* **ui:** say the background is down instead of showing an empty library ([#293](https://github.com/Ryuu3rs/storyhoard-extension/issues/293)) ([de65a4f](https://github.com/Ryuu3rs/storyhoard-extension/commit/de65a4f40dabb448099208fdd518423fa7de5cbf))
+
 ## [0.35.3](https://github.com/Ryuu3rs/storyhoard-extension/compare/v0.35.2...v0.35.3) (2026-12-17)
 
 
