@@ -120,7 +120,10 @@ beforeEach(async () => {
         alarms: { create: vi.fn() },
         storage: {
             local: {
-                get: async (key: string) => (storage.has(key) ? { [key]: storage.get(key) } : {}),
+                get: async (keys: string | string[]) =>
+                    Object.fromEntries(
+                        [keys].flat().flatMap(key => (storage.has(key) ? [[key, storage.get(key)]] : []))
+                    ),
                 set: async (items: Record<string, unknown>) => {
                     for (const [key, value] of Object.entries(items)) storage.set(key, value)
                 }
@@ -294,6 +297,126 @@ describe("repairing a placeholder named after the site", () => {
         await repairSiteWideStubs()
 
         expect(await db.manga.get(stub.id)).toBeUndefined()
+    })
+})
+
+describe("a placeholder of a site that is never recognised, across many worker starts", () => {
+    const ORPHAN_ORIGIN = "https://orphan-reader.example"
+    const WORKER_STARTS = 6
+
+    async function seedOrphanStub(n: number, pages: number): Promise<LibraryManga> {
+        const manga = stubManga({
+            id: `orphan:manga:/chapter/${uuid(n)}/1`,
+            title: "orphan-reader.example",
+            normalizedTitle: "orphan-reader.example",
+            sourceId: "orphan",
+            sourceUrl: `${ORPHAN_ORIGIN}/chapter/${uuid(n)}/1`,
+            mangaUrl: ORPHAN_ORIGIN
+        })
+        await db.manga.put(manga)
+        for (let page = 1; page <= pages; page += 1) {
+            const id = `${manga.id}:ext:${page}`
+            await db.chapters.put({
+                id,
+                mangaId: manga.id,
+                sourceId: "orphan",
+                title: "External chapter",
+                url: `${ORPHAN_ORIGIN}/chapter/${uuid(n)}/${page}`,
+                sortKey: Number.POSITIVE_INFINITY
+            })
+            await db.historyEvents.add({ mangaId: manga.id, chapterId: id, type: "completed", occurredAt: page })
+        }
+        return manga
+    }
+
+    async function seedSafetyBackup(reason: "pre-import" | "pre-update"): Promise<number> {
+        return (await db.backups.add({
+            createdAt: 1,
+            reason,
+            envelope: { format: "all-mangas-reader", version: 1, exportedAt: 1, data: {} } as never
+        })) as number
+    }
+
+    async function startRepeatedly() {
+        for (let start = 0; start < WORKER_STARTS; start += 1) await repairSiteWideStubs()
+    }
+
+    beforeEach(() => {
+        mocks.findSource.mockImplementation((url: URL) =>
+            url.origin === ORIGIN
+                ? { manifest: { id: SOURCE_ID, name: "Reader" }, match: () => "chapter", parseMangaUrl: () => null }
+                : undefined
+        )
+        mocks.resolveChapterUrl.mockRejectedValue(new Error("offline"))
+    })
+
+    it("does not take a new full-library backup on every worker start", async () => {
+        await seedOrphanStub(1, 3)
+
+        await startRepeatedly()
+
+        expect(await db.backups.where("reason").equals("pre-cleanup").count()).toBe(0)
+    })
+
+    it("does not evict the user's earlier safety backups (pre-import, pre-update)", async () => {
+        const preImport = await seedSafetyBackup("pre-import")
+        const preUpdate = await seedSafetyBackup("pre-update")
+        await seedOrphanStub(2, 3)
+
+        await startRepeatedly()
+
+        expect(await db.backups.get(preImport)).toBeDefined()
+        expect(await db.backups.get(preUpdate)).toBeDefined()
+    })
+
+    it("keeps the only copy of a removed placeholder's reading history", async () => {
+        const removed = stubManga()
+        await seedStub(removed, 3, 4)
+        const kept = await seedOrphanStub(4, 2)
+
+        await startRepeatedly()
+
+        expect(await db.manga.get(removed.id)).toBeUndefined()
+        expect(await db.manga.get(kept.id)).toBeDefined()
+        const holders = (await db.backups.toArray()).filter(backup =>
+            (backup.envelope.data.historyEvents ?? []).some(event => event.mangaId === removed.id)
+        )
+        expect(holders).toHaveLength(1)
+        expect(storage.get("siteWideStubRepairDone1")).toBeUndefined()
+    })
+
+    it("keeps a placeholder when only some of its chapter addresses are recognised", async () => {
+        const manga = await seedOrphanStub(5, 2)
+        await db.chapters.put({
+            id: `${manga.id}:ext:other`,
+            mangaId: manga.id,
+            sourceId: manga.sourceId,
+            title: "External chapter",
+            url: pageUrl(6, 1),
+            sortKey: Number.POSITIVE_INFINITY
+        })
+
+        await startRepeatedly()
+
+        expect(await db.manga.get(manga.id)).toBeDefined()
+        expect(await db.backups.count()).toBe(0)
+        expect(storage.get("siteWideStubRepairDone1")).toBeUndefined()
+    })
+
+    it("repairs a kept placeholder on a later start once its site is recognised", async () => {
+        const manga = await seedOrphanStub(7, 2)
+        await startRepeatedly()
+        mocks.findSource.mockReturnValue({
+            manifest: { id: "orphan", name: "Orphan" },
+            match: () => "chapter",
+            parseMangaUrl: () => null
+        })
+
+        await repairSiteWideStubs()
+
+        expect(await db.manga.get(manga.id)).toBeUndefined()
+        expect(await db.backups.where("reason").equals("pre-cleanup").count()).toBe(1)
+        expect(storage.get("siteWideStubRepairDone1")).toBe(true)
     })
 })
 
