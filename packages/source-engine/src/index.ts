@@ -25,7 +25,7 @@ export {
     type ProfileParseResult
 } from "./profile-schema"
 export { interpolate, InterpolationError, type InterpolationScope } from "./interpolate"
-export { seriesNameFromSlug, seriesSlugKey, stripSlugCode, stripSlugHash } from "./slug"
+export { seriesNameFromSlug, seriesSlugKey, stripSlugHash } from "./slug"
 export { isTitlePadding, tidySeriesTitle, type SeriesTitleHints } from "./series-title"
 export { probeSource, type ProbeReport, type ProbeStage } from "./probe"
 export {

@@ -4,8 +4,8 @@ import { parseProfile, type SiteProfile } from "@amr/source-engine"
 import { beforeEach, describe, expect, it, vi } from "vitest"
 import { fakeBrowser } from "wxt/testing"
 import type { HandlerContext } from "../../background/handler-types"
-import { db, type LibraryManga } from "../../core/db/database"
-import { putArchProfile, wouldDowngradeArchProfile } from "../../core/repositories/sources"
+import { db, type LibraryManga, type StoredArchProfile } from "../../core/db/database"
+import { incomingArchProfileRow, putArchProfile, wouldDowngradeArchProfile } from "../../core/repositories/sources"
 import { _resetProtectedStoreForTests } from "../../core/protected-store"
 import { storageReturnsCopies } from "../../test-support/fake-storage"
 
@@ -281,30 +281,56 @@ describe("how many chapter shapes a site keeps", () => {
 })
 
 describe("an incoming copy of a site row with fewer chapter addresses", () => {
-    const row = (profile: unknown, extra: Record<string, unknown> = {}) =>
-        ({ id: ID, profile, importedAt: 1, origin: "seed" as const, ...extra }) as never
+    const row = (profile: unknown, extra: Record<string, unknown> = {}): StoredArchProfile =>
+        ({ id: ID, profile, importedAt: 1, origin: "seed" as const, ...extra }) as StoredArchProfile
+    const CHAPTER = "^/manga/([^/]+)/chapter-([0-9]+)/?$"
+    const EP = "^/manga/([^/]+)/ep-([0-9]+)/?$"
+    const ISSUE = "^/manga/([^/]+)/issue-([0-9]+)/?$"
+    const withChapter = (chapter: string) => ({ ...seriesOnlyRow(), match: { ...seriesOnlyRow().match, chapter } })
+    const chapterOf = (stored: StoredArchProfile | undefined) =>
+        (stored?.profile as { match: { chapter?: string } }).match.chapter
 
-    it("never replaces a row that learned a chapter address with one that has none", () => {
-        const learned = {
-            ...seriesOnlyRow(),
-            match: { manga: "^/manga/([^/]+)/?$", chapter: "^/manga/([^/]+)/chapter-([0-9]+)/?$" }
-        }
-        const current = row(learned, { learnedChapter: true, learnedChapters: [learned.match.chapter] })
-        expect(wouldDowngradeArchProfile(current, row(seriesOnlyRow()))).toBe(true)
+    it("keeps a learned chapter address when the arriving row has none", () => {
+        const current = row(withChapter(CHAPTER), { learnedChapter: true, learnedChapters: [CHAPTER] })
+        const merged = incomingArchProfileRow(current, row(seriesOnlyRow()))
+        expect(chapterOf(merged)).toBe(CHAPTER)
+        expect(merged?.learnedChapters).toEqual([CHAPTER])
     })
 
-    it("never replaces a row with more learned shapes by one with fewer", () => {
-        const learned = {
-            ...seriesOnlyRow(),
-            match: { manga: "^/manga/([^/]+)/?$", chapter: "^/manga/([^/]+)/ep-([0-9]+)/?$" }
-        }
-        const two = row(learned, {
-            learnedChapter: true,
-            learnedChapters: ["^/manga/([^/]+)/chapter-([0-9]+)/?$", learned.match.chapter]
-        })
-        const one = row(learned, { learnedChapter: true, learnedChapters: [learned.match.chapter] })
-        expect(wouldDowngradeArchProfile(two, one)).toBe(true)
-        expect(wouldDowngradeArchProfile(one, two)).toBe(false)
+    it("two devices that learned different shapes both end up with every shape", () => {
+        const here = row(withChapter(EP), { learnedChapter: true, learnedChapters: [CHAPTER, EP] })
+        const there = row(withChapter(ISSUE), { learnedChapter: true, learnedChapters: [ISSUE] })
+        const onHere = incomingArchProfileRow(here, there)
+        const onThere = incomingArchProfileRow(there, here)
+        expect(onHere?.learnedChapters).toEqual([CHAPTER, EP, ISSUE])
+        expect(new Set(onThere?.learnedChapters as string[])).toEqual(new Set([CHAPTER, EP, ISSUE]))
+    })
+
+    it("counts an unflagged chapter address on either side as a learned shape", () => {
+        const older = row(withChapter(CHAPTER))
+        const newer = row(withChapter(EP), { learnedChapter: true, learnedChapters: [EP] })
+        expect(incomingArchProfileRow(newer, older)?.learnedChapters).toEqual([EP, CHAPTER])
+        expect(incomingArchProfileRow(older, newer)?.learnedChapters).toEqual([CHAPTER, EP])
+    })
+
+    it("takes a derived list from either side, the arriving one when both have one", () => {
+        const mine = { list: { itemPattern: "mine" } }
+        const theirs = { list: { itemPattern: "theirs" } }
+        expect(
+            incomingArchProfileRow(row(seriesOnlyRow(), { derivedList: mine }), row(seriesOnlyRow()))?.derivedList
+        ).toEqual(mine)
+        expect(
+            incomingArchProfileRow(
+                row(seriesOnlyRow(), { derivedList: mine }),
+                row(seriesOnlyRow(), { derivedList: theirs })
+            )?.derivedList
+        ).toEqual(theirs)
+    })
+
+    it("still never lets a seed row replace a site the user added", () => {
+        const added = { ...row(seriesOnlyRow()), origin: "user" as const }
+        expect(incomingArchProfileRow(added, row(withChapter(CHAPTER)))).toBeUndefined()
+        expect(wouldDowngradeArchProfile(added, row(withChapter(CHAPTER)))).toBe(true)
     })
 })
 

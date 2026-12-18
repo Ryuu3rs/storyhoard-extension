@@ -179,7 +179,7 @@ describe("replacing a learned chapter address", () => {
         expect((await db.archProfiles.get(C_ID))!.learnedChapter).toBe(true)
     })
 
-    it("a chapter address the site was saved with is never replaced", async () => {
+    it("a chapter address the site was saved with stays beside a newly learned one", async () => {
         await db.manga.put({
             normalizedTitle: "x",
             authors: [],
@@ -200,7 +200,9 @@ describe("replacing a learned chapter address", () => {
         await putArchProfile(C_ID, saved.profile, "seed")
         await resyncStoredArchProfiles()
         await visit(REAL_CHAPTER)
-        expect((await db.archProfiles.get(C_ID))!.profile).toEqual(saved.profile)
+        const stored = (await db.archProfiles.get(C_ID))!
+        expect(stored.learnedChapters).toHaveLength(2)
+        expect((stored.learnedChapters as string[])[0]).toBe(saved.profile.match.chapter)
     })
 })
 

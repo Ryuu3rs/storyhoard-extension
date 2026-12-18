@@ -23,7 +23,9 @@ import { db, type ArchProfileOrigin, type StoredArchProfile } from "../../core/d
 import {
     deleteArchProfile,
     listArchProfileRows,
+    MAX_LEARNED_CHAPTERS,
     replaceArchProfileRecipe,
+    seedRowShapes,
     storeDerivedSeedList,
     storeLearnedSiteAddress,
     storeReprobedSiteProfile
@@ -321,19 +323,14 @@ async function seedRowProfile(seed: SiteProfile, row: StoredArchProfile): Promis
     return (await holdsChosenAccess([`${bareOrigin(seed.origin)}/*`])) ? merged : seed
 }
 
-const MAX_LEARNED_CHAPTERS = 4
-
-// Every chapter shape a row learned, oldest first, ending with the profile's own, at most MAX_LEARNED_CHAPTERS.
-// Each one is re-checked as a chapter pattern of that profile, because a restore or pull can write anything
-// there. None when the profile's chapter address was not learned.
+// Every chapter shape a seed row learned, oldest first, ending with the profile's own, at most
+// MAX_LEARNED_CHAPTERS. Each one is re-checked as a chapter pattern of that profile, because a restore or pull can
+// write anything there.
 function learnedShapesOf(row: StoredArchProfile, profile: SiteProfile): string[] {
     const own = profile.match.chapter
-    if (row.learnedChapter !== true || own === undefined) return []
-    const listed = Array.isArray(row.learnedChapters)
-        ? row.learnedChapters.filter((shape): shape is string => typeof shape === "string" && shape !== own)
-        : []
-    const others = [...new Set(listed)].filter(
-        chapter => parseProfile({ ...profile, match: { ...profile.match, chapter } }).ok
+    if (own === undefined) return []
+    const others = seedRowShapes(row).filter(
+        chapter => chapter !== own && parseProfile({ ...profile, match: { ...profile.match, chapter } }).ok
     )
     return [...others, own].slice(-MAX_LEARNED_CHAPTERS)
 }
@@ -391,15 +388,18 @@ async function registerStoredRows(options: { onlyUnresolved?: boolean }): Promis
             continue
         }
         // A visit may have taught the row a chapter address while access was checked: register what is stored now,
-        // not the profile read before. A row whose origins changed meanwhile registers as it was checked, and the
-        // next pass reads the change.
+        // not the profile read before. A row whose origins changed meanwhile is left as it is live (a newer pass may
+        // already have registered the change, and this one must not put the old origins back); the next pass
+        // checks the new origins.
         const current = await db.archProfiles.get(row.id)
         if (!current) continue
         const fresh = storedRowProfile(current)
-        const [use, useProfile] =
-            fresh && canonical(fresh.origins) === canonical(profile.origins) ? [current, fresh] : [row, profile]
-        const live = rowOrigin(use) === "seed" ? registerSeedRow(useProfile, use) : registerProfile(useProfile)
-        if (await live) registered.add(useProfile.id)
+        if (!fresh || canonical(fresh.origins) !== canonical(profile.origins)) {
+            if (profileAdapters.has(row.id)) registered.add(row.id)
+            continue
+        }
+        const live = rowOrigin(current) === "seed" ? registerSeedRow(fresh, current) : registerProfile(fresh)
+        if (await live) registered.add(fresh.id)
     }
     return registered
 }
@@ -476,22 +476,23 @@ export async function findUpgradeableSeed(url: URL): Promise<SiteProfile | undef
 // address names a title of that site already in the library, and ends at the chapter, teaches. A site whose
 // titles use more than one chapter shape keeps each shape it learned (the oldest goes past MAX_LEARNED_CHAPTERS),
 // and is written only when a shape is new. Returns whether it learned.
-// One learning run per page at a time: the popup asks about the same page twice at once, and the second must see
-// the first one's result rather than a row it is no longer allowed to change.
+// One learning run per page, and one at a time: the popup asks about the same page twice at once, and the second
+// must see the first one's result; tabs of several titles of one site each add their shape beside the others'.
 const learningRuns = new Map<string, Promise<boolean>>()
+let learningQueue: Promise<unknown> = Promise.resolve()
 
 export function learnSiteChapterAddress(url: URL): Promise<boolean> {
     const key = url.origin + url.pathname
     let run = learningRuns.get(key)
     if (!run) {
-        run = learnFrom(url).finally(() => learningRuns.delete(key))
+        run = learningQueue.then(() => learnFrom(url)).finally(() => learningRuns.delete(key))
+        learningQueue = run.catch(() => undefined)
         learningRuns.set(key, run)
     }
     return run
 }
 
-// Two tabs can learn two shapes of one site at once. The one refused because the row changed under it reads the
-// row again and adds its shape beside the other's.
+// A row an import or restore changed under a run is read again once.
 async function learnFrom(url: URL): Promise<boolean> {
     for (let attempt = 0; attempt < 2; attempt++) {
         const learned = await learnOnce(url)
@@ -509,7 +510,6 @@ async function learnOnce(url: URL): Promise<boolean | "row changed"> {
         const live = storedRowProfile(row)
         const parsed = parseProfile(row.profile)
         if (!live || !parsed.ok) continue
-        if (live.match.chapter !== undefined && row.learnedChapter !== true) continue
         if (new RegExp(live.match.manga).test(url.pathname)) continue
         if (await lacksSiteAccess(id)) continue
         const shape = deriveChapterShape(url.pathname)
