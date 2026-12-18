@@ -101,8 +101,8 @@ export async function replaceArchProfileRecipe(
 }
 
 // Replace a recognition-only row's profile with the same site's profile plus the address patterns a visit
-// taught it. No list changes, so its titles' next lists are not held back. Refused when the row changed since
-// the caller read it.
+// taught it, marked as learned. No list changes, so its titles' next lists are not held back. Refused when the
+// row changed since the caller read it.
 export async function storeLearnedSiteAddress(
     id: string,
     profile: unknown,
@@ -112,7 +112,7 @@ export async function storeLearnedSiteAddress(
         db.transaction("rw", db.archProfiles, async () => {
             const row = await db.archProfiles.get(id)
             if (!row || !isUnchanged(row)) return undefined
-            const next = { ...row, profile }
+            const next = { ...row, profile, learnedChapter: true }
             await db.archProfiles.put(next)
             return next
         })

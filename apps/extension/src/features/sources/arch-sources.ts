@@ -353,8 +353,13 @@ async function registerStoredRows(options: { onlyUnresolved?: boolean }): Promis
             console.warn(`[AMR] Skipping stored profile "${row.id}": host access for its origins was never granted`)
             continue
         }
-        const live = rowOrigin(row) === "seed" ? await seedRowProfile(profile, row) : profile
-        if (registerProfile(live)) registered.add(profile.id)
+        // A visit may have taught the row its chapter address while access was checked: register what is stored
+        // now, not the profile read before. A row whose origins changed meanwhile waits for the next pass.
+        const current = await db.archProfiles.get(row.id)
+        const fresh = current ? storedRowProfile(current) : undefined
+        if (!current || !fresh || canonical(fresh.origins) !== canonical(profile.origins)) continue
+        const live = rowOrigin(current) === "seed" ? await seedRowProfile(fresh, current) : fresh
+        if (registerProfile(live)) registered.add(fresh.id)
     }
     return registered
 }
@@ -426,7 +431,10 @@ export async function findUpgradeableSeed(url: URL): Promise<SiteProfile | undef
 // stored with no chapter address, so none of its chapter pages is recognised: nothing on the site can be
 // tracked, and the popup offers to add the site again. The first chapter page of it the user opens or pastes
 // gives it the chapter pattern that page's own address shows. Its id, domains, origins and series pattern stay
-// as they were, and a page its series pattern already claims teaches nothing. Returns whether it learned.
+// as they were, and a page its series pattern already claims teaches nothing. An address alone proves nothing
+// (a paged title list, a comments page, a second page of a chapter all carry numbers), so only a page whose
+// address names a title of that site already in the library, and ends at the chapter, teaches. A learned
+// pattern is marked so a later such page it does not match replaces it. Returns whether it learned.
 // One learning run per page at a time: the popup asks about the same page twice at once, and the second must see
 // the first one's result rather than a row it is no longer allowed to change.
 const learningRuns = new Map<string, Promise<boolean>>()
@@ -449,10 +457,12 @@ async function learnFrom(url: URL): Promise<boolean> {
         if (!row || rowOrigin(row) !== "seed" || vouchedBySeed(row)) continue
         const live = storedRowProfile(row)
         const parsed = parseProfile(row.profile)
-        if (!live || !parsed.ok || live.match.chapter !== undefined) continue
+        if (!live || !parsed.ok) continue
+        if (live.match.chapter !== undefined && row.learnedChapter !== true) continue
         if (new RegExp(live.match.manga).test(url.pathname)) continue
+        if (await lacksSiteAccess(id)) continue
         const shape = deriveChapterShape(url.pathname)
-        if (!shape || shape.opaqueId) continue
+        if (!shape || shape.opaqueId || !(await namesLibraryTitle(id, live, url.pathname, shape.chapterMatch))) continue
         const taught = parseProfile({
             ...parsed.profile,
             match: { ...parsed.profile.match, chapter: shape.chapterMatch }
@@ -468,6 +478,29 @@ async function learnFrom(url: URL): Promise<boolean> {
         if (!stored || !next) return false
         diag.info("add-site", `chapter address learned for ${id}`)
         return registerProfile(await seedRowProfile(next, stored))
+    }
+    return false
+}
+
+// True when the chapter pattern reads from this address the series slug of a title of the site already in the
+// library, and nothing but the chapter's own suffix follows its number.
+async function namesLibraryTitle(
+    id: string,
+    site: SiteProfile,
+    pathname: string,
+    chapterMatch: string
+): Promise<boolean> {
+    const read = new RegExp(chapterMatch, "d").exec(pathname)
+    const slug = read?.[1]?.toLowerCase()
+    const numberEnd = read?.indices?.[2]?.[1]
+    if (!slug || numberEnd === undefined) return false
+    if (pathname.slice(numberEnd).replace(/\/$/, "").includes("/")) return false
+    const seriesMatch = new RegExp(site.match.manga)
+    for (const title of await db.manga.where("sourceId").equals(id).toArray()) {
+        for (const address of [title.mangaUrl, title.sourceUrl]) {
+            if (!address || !URL.canParse(address)) continue
+            if (seriesMatch.exec(new URL(address).pathname)?.[1]?.toLowerCase() === slug) return true
+        }
     }
     return false
 }
