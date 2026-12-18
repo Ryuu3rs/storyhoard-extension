@@ -662,17 +662,19 @@ function errorMessage(error: unknown): string {
     return typeof message === "string" ? message : String(error)
 }
 
-type ReachListener = (reached: boolean) => void
+// What the background said to a message it answered: which request it was, and whether its handler succeeded.
+export type BackgroundAnswer = { type: RuntimeRequest["type"]; ok: boolean }
+type ReachListener = (reached: boolean, answer?: BackgroundAnswer) => void
 const reachListeners = new Set<ReachListener>()
 
-// Told after every message whether the background answered it.
+// Told after every message whether the background answered it, and if it did, what it answered.
 export function onBackgroundReach(listener: ReachListener): () => void {
     reachListeners.add(listener)
     return () => reachListeners.delete(listener)
 }
 
-function reached(answered: boolean): void {
-    for (const listener of reachListeners) listener(answered)
+function reached(answered: boolean, answer?: BackgroundAnswer): void {
+    for (const listener of reachListeners) listener(answered, answer)
 }
 
 export async function sendRuntimeMessage<T>(request: RuntimeRequest): Promise<T> {
@@ -690,7 +692,7 @@ export async function sendRuntimeMessage<T>(request: RuntimeRequest): Promise<T>
         reached(false)
         throw new BackgroundUnreachableError("The background did not answer")
     }
-    reached(true)
+    reached(true, { type: request.type, ok: response.ok })
 
     if (!response.ok) {
         throw new BackgroundRequestError(response.error.code, response.error.message)

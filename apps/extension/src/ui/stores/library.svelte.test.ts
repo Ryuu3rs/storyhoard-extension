@@ -46,6 +46,23 @@ describe("library store", () => {
         expect(libraryStore.loaded).toBe(true)
     })
 
+    it("stays a known empty library when an older full read fails after a newer one answered", async () => {
+        const { libraryStore } = await freshStore()
+        let failOld: (error: unknown) => void = () => {}
+        sendRuntimeMessage.mockReturnValueOnce(new Promise((_, reject) => (failOld = reject))).mockResolvedValueOnce([])
+
+        const older = libraryStore.reload().catch(() => undefined)
+        await libraryStore.reload()
+        failOld(new Error("Promised response from onMessage listener went out of scope"))
+        await older
+
+        const { libraryShelf } = await import("../library-shelf")
+        expect(libraryStore.failed).toBe(false)
+        expect(
+            libraryShelf({ loaded: libraryStore.loaded, failed: libraryStore.failed, count: libraryStore.rows.length })
+        ).toBe("empty")
+    })
+
     it("reloads every row from the background", async () => {
         const { libraryStore } = await freshStore()
         sendRuntimeMessage.mockResolvedValue([row("a"), row("b")])

@@ -30,12 +30,14 @@ class LibraryStore {
     // A full read of every row. Callers that apply the answer later take a ticket first and check it is still
     // current, so a slower older answer never lands over a newer one.
     async list(): Promise<LibraryManga[]> {
+        const generation = this.#generation
         this.#fullReads += 1
         this.#fullReadsWaiting += 1
         try {
             return await sendRuntimeMessage<LibraryManga[]>({ type: "library:list" })
         } catch (error) {
-            this.failed = true
+            // A read that a newer one replaced says nothing about the rows the newer one brought.
+            if (generation === this.#generation) this.failed = true
             throw error
         } finally {
             this.#fullReadsWaiting -= 1

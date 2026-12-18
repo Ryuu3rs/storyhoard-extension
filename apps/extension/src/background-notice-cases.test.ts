@@ -187,6 +187,78 @@ describe("a background that answers but cannot open its database", () => {
     })
 })
 
+describe("a library that could not be opened once and then opens", () => {
+    it("is readable again once the library itself was read", async () => {
+        const { sendRuntimeMessage, backgroundStatus } = await fresh()
+        sendMessage
+            .mockResolvedValueOnce({ ok: false, error: { code: "REQUEST_FAILED", message: DB_DOWN } })
+            .mockResolvedValue({ ok: true, data: [{ id: "t1" }] })
+
+        await backgroundStatus.check(15_000)
+        expect(backgroundStatus.blocking).toBe(true)
+
+        await expect(sendRuntimeMessage({ type: "library:list" })).resolves.toEqual([{ id: "t1" }])
+        expect(backgroundStatus.blocking).toBe(false)
+        expect(backgroundStatus.down).toBe(false)
+    })
+
+    it("asks the background again by itself after a probe found it unreadable", async () => {
+        vi.useFakeTimers()
+        const { backgroundStatus } = await fresh()
+        sendMessage
+            .mockResolvedValueOnce({ ok: false, error: { code: "REQUEST_FAILED", message: DB_DOWN } })
+            .mockResolvedValue({ ok: true, data: true })
+
+        await backgroundStatus.check(15_000)
+        expect(backgroundStatus.blocking).toBe(true)
+
+        await vi.advanceTimersByTimeAsync(5 * 60_000)
+
+        expect(sendMessage.mock.calls.filter(([r]) => (r as Request).type === "health:ping").length).toBe(2)
+        expect(backgroundStatus.blocking).toBe(false)
+    })
+
+    it("keeps a page that had read the library mounted when a probe after a worker restart finds it unreadable", async () => {
+        vi.useFakeTimers()
+        const { sendRuntimeMessage, backgroundStatus } = await fresh()
+        sendMessage
+            .mockResolvedValueOnce({ ok: true, data: [] })
+            .mockRejectedValueOnce(new Error(NO_LISTENER))
+            .mockResolvedValueOnce({ ok: false, error: { code: "REQUEST_FAILED", message: DB_DOWN } })
+            .mockResolvedValue({ ok: true, data: [] })
+
+        await sendRuntimeMessage({ type: "library:list" })
+        await sendRuntimeMessage({ type: "library:list" }).catch(() => undefined)
+        expect(backgroundStatus.blocking).toBe(false)
+
+        await vi.advanceTimersByTimeAsync(2_000)
+        expect(backgroundStatus.down).toBe(true)
+        expect(backgroundStatus.blocking).toBe(false)
+
+        await sendRuntimeMessage({ type: "library:list" })
+        expect(backgroundStatus.down).toBe(false)
+    })
+})
+
+describe("a startup probe that waits while the background answers other messages", () => {
+    it("is not down, since the background answered meanwhile", async () => {
+        vi.useFakeTimers()
+        const { sendRuntimeMessage, backgroundStatus } = await fresh()
+        sendMessage.mockImplementation(async (request?: Request) => {
+            if (request?.type === "health:ping")
+                return new Promise(resolve => setTimeout(() => resolve({ ok: true, data: true }), 20_000))
+            return { ok: true, data: { rows: [{ id: "t1" }], unreadCount: 0, sourceIds: [] } }
+        })
+
+        const checked = backgroundStatus.check(15_000)
+        await sendRuntimeMessage({ type: "library:overview" })
+        await vi.advanceTimersByTimeAsync(15_000)
+        await checked
+
+        expect(backgroundStatus.down).toBe(false)
+    })
+})
+
 describe("the popup when its library read fails", () => {
     async function openPopup(answer: (request: Request) => Promise<unknown>) {
         vi.resetModules()

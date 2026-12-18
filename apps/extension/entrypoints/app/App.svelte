@@ -66,6 +66,7 @@
     import type StatsSectionComponent from "./sections/StatsSection.svelte"
     import type TitleDrawerComponent from "./sections/TitleDrawer.svelte"
     import BackgroundGate from "./BackgroundGate.svelte"
+    import { backgroundStatus } from "../../src/ui/stores/background-status.svelte"
     import UsageNotice from "./UsageNotice.svelte"
     import NavIcon from "./NavIcon.svelte"
     import {
@@ -2215,96 +2216,99 @@
     </div>
 </BackgroundGate>
 
-{#if detailManga}
-    {#if TitleDrawer}
-        <TitleDrawer
-            bind:library={libraryStore.rows}
-            bind:detailManga
-            bind:openSourceError
-            {updateStatus}
-            {hasPermission}
-            {autoPauseDays}
-            {coverSrc}
-            {refreshingCovers}
-            {sourcesRefresh}
-            {trackingOnlySourceIds}
-            {load}
-            {coverFailed}
-            {coverHue}
-            {rate}
-            {markCaughtUp}
-            {remove}
-            {addTags}
-            {removeTag}
-            {filterByTag}
-            {discoverSimilarTo}
-            {openInReader}
-            {openInBrowser}
-            {openChangeSource} />
-    {/if}
-{/if}
-
-{#if suggestionsStore.toast}
-    <div class="sug-toast" role="status" aria-live="polite">
-        <span>{suggestionsStore.toast}</span>
-        {#if suggestionsStore.toastAction}
-            <button
-                type="button"
-                class="sug-toast-action"
-                onclick={() => {
-                    suggestionsStore.toastAction?.run()
-                    suggestionsStore.toast = ""
-                    suggestionsStore.toastAction = null
-                }}>{suggestionsStore.toastAction.label}</button>
+<!-- Drawers, dialogs and toasts sit outside the gate, so they wait with the page while it is blocked. -->
+{#if !backgroundStatus.blocking}
+    {#if detailManga}
+        {#if TitleDrawer}
+            <TitleDrawer
+                bind:library={libraryStore.rows}
+                bind:detailManga
+                bind:openSourceError
+                {updateStatus}
+                {hasPermission}
+                {autoPauseDays}
+                {coverSrc}
+                {refreshingCovers}
+                {sourcesRefresh}
+                {trackingOnlySourceIds}
+                {load}
+                {coverFailed}
+                {coverHue}
+                {rate}
+                {markCaughtUp}
+                {remove}
+                {addTags}
+                {removeTag}
+                {filterByTag}
+                {discoverSimilarTo}
+                {openInReader}
+                {openInBrowser}
+                {openChangeSource} />
         {/if}
-    </div>
-{/if}
+    {/if}
 
-{#if paletteOpen}
-    <div
-        class="palette-overlay"
-        role="button"
-        tabindex="0"
-        onclick={() => (paletteOpen = false)}
-        onkeydown={e => {
-            if (e.key === "Escape") paletteOpen = false
-        }}>
-        <div
-            class="palette"
-            role="dialog"
-            aria-label="Command palette"
-            tabindex="-1"
-            onclick={e => e.stopPropagation()}
-            onkeydown={() => {}}>
-            <input
-                use:autofocus
-                class="palette-input"
-                placeholder="Jump to a tab or title…"
-                bind:value={paletteQuery}
-                onkeydown={e => {
-                    if (e.key === "Enter" && paletteResults[0]) runPalette(paletteResults[0])
-                }} />
-            <div class="palette-list">
-                {#each paletteResults.slice(0, 12) as item}
-                    <button type="button" class="palette-item" onclick={() => runPalette(item)}>
-                        <span class="palette-kind">{item.kind === "tab" ? "Tab" : "Title"}</span>
-                        <span class="palette-label">{item.label}</span>
-                    </button>
-                {/each}
-                {#if paletteResults.length === 0}
-                    <p class="muted" style="padding:10px 12px">No matches.</p>
-                {/if}
-            </div>
-            <p class="muted palette-hint">Ctrl/⌘-K to toggle · Enter opens the first result · Esc closes</p>
+    {#if suggestionsStore.toast}
+        <div class="sug-toast" role="status" aria-live="polite">
+            <span>{suggestionsStore.toast}</span>
+            {#if suggestionsStore.toastAction}
+                <button
+                    type="button"
+                    class="sug-toast-action"
+                    onclick={() => {
+                        suggestionsStore.toastAction?.run()
+                        suggestionsStore.toast = ""
+                        suggestionsStore.toastAction = null
+                    }}>{suggestionsStore.toastAction.label}</button>
+            {/if}
         </div>
-    </div>
-{/if}
+    {/if}
 
-{#if changeDialog}
-    <ChangeSourceDialog
-        mangaId={changeDialog.mangaId}
-        title={changeDialog.title}
-        candidate={changeDialog.candidate}
-        onChanged={id => void onSourceChanged(id)}
-        onClose={() => (changeDialog = null)} />
+    {#if paletteOpen}
+        <div
+            class="palette-overlay"
+            role="button"
+            tabindex="0"
+            onclick={() => (paletteOpen = false)}
+            onkeydown={e => {
+                if (e.key === "Escape") paletteOpen = false
+            }}>
+            <div
+                class="palette"
+                role="dialog"
+                aria-label="Command palette"
+                tabindex="-1"
+                onclick={e => e.stopPropagation()}
+                onkeydown={() => {}}>
+                <input
+                    use:autofocus
+                    class="palette-input"
+                    placeholder="Jump to a tab or title…"
+                    bind:value={paletteQuery}
+                    onkeydown={e => {
+                        if (e.key === "Enter" && paletteResults[0]) runPalette(paletteResults[0])
+                    }} />
+                <div class="palette-list">
+                    {#each paletteResults.slice(0, 12) as item}
+                        <button type="button" class="palette-item" onclick={() => runPalette(item)}>
+                            <span class="palette-kind">{item.kind === "tab" ? "Tab" : "Title"}</span>
+                            <span class="palette-label">{item.label}</span>
+                        </button>
+                    {/each}
+                    {#if paletteResults.length === 0}
+                        <p class="muted" style="padding:10px 12px">No matches.</p>
+                    {/if}
+                </div>
+                <p class="muted palette-hint">Ctrl/⌘-K to toggle · Enter opens the first result · Esc closes</p>
+            </div>
+        </div>
+    {/if}
+
+    {#if changeDialog}
+        <ChangeSourceDialog
+            mangaId={changeDialog.mangaId}
+            title={changeDialog.title}
+            candidate={changeDialog.candidate}
+            onChanged={id => void onSourceChanged(id)}
+            onClose={() => (changeDialog = null)} />
+    {/if}
 {/if}

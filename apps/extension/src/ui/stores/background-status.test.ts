@@ -108,6 +108,21 @@ describe("a page whose background answers", () => {
         expect(backgroundStatus.down).toBe(false)
     })
 
+    it("never lets an older probe that failed late land over a newer one that answered", async () => {
+        const { backgroundStatus } = await fresh()
+        let failOld: (value: unknown) => void = () => {}
+        sendMessage
+            .mockReturnValueOnce(new Promise(resolve => (failOld = resolve)))
+            .mockResolvedValueOnce({ ok: true, data: true })
+
+        const older = backgroundStatus.check(15_000)
+        await backgroundStatus.check(15_000)
+        failOld({ ok: false, error: { code: "REQUEST_FAILED", message: "backing store" } })
+        await older
+
+        expect(backgroundStatus.down).toBe(false)
+    })
+
     it("is not down when the startup probe answers in time", async () => {
         const { backgroundStatus } = await fresh()
         sendMessage.mockResolvedValue({ ok: true, data: {} })

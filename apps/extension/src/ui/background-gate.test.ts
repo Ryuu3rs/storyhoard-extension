@@ -84,6 +84,16 @@ describe("pages that use the gate", () => {
         expect(app).toMatch(/<\/main>\s*<\/div>\s*<\/BackgroundGate>/)
     })
 
+    it("renders none of the app's drawers, dialogs or toasts while the gate blocks the page", () => {
+        const app = read("../../entrypoints/app/App.svelte")
+        const after = app.slice(app.indexOf("</BackgroundGate>") + "</BackgroundGate>".length)
+        const markup = after.replace(/<!--[\s\S]*?-->/g, "").trim()
+        expect(markup.startsWith("{#if !backgroundStatus.blocking}")).toBe(true)
+        expect(markup.endsWith("{/if}")).toBe(true)
+        for (const overlay of ["<TitleDrawer", "sug-toast", "palette-overlay", "<ChangeSourceDialog"])
+            expect(after).toContain(overlay)
+    })
+
     it("puts everything in the popup below its header behind it, the empty library included", () => {
         const popup = read("../../entrypoints/popup/App.svelte")
         expect(popup).toMatch(
