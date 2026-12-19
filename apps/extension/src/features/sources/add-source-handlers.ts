@@ -20,6 +20,7 @@ import {
     buildProbeContext,
     buildTabProbeContext,
     captureTabSignals,
+    existingSourceIdFor,
     deleteImportedProfile,
     findHealableSource,
     findOnVisitUserSite,
@@ -32,7 +33,6 @@ import {
     noteListReadResult,
     profileHostOrigins,
     registerProfile,
-    registeredSourceForHost,
     registerStoredArchProfiles,
     revokeOriginsNotUsedByOthers,
     saveDerivedSeedList,
@@ -40,6 +40,7 @@ import {
     saveReprobedSite,
     switchedOffSiteFor,
     trackingOnlySourceIds,
+    twinAddressFor,
     updateModeOf,
     withDerivedList,
     type AddedSource,
@@ -118,9 +119,31 @@ export type SourceTurnOnResult =
     | { ok: false; reason: "permission" | "not-off" | "failed"; message: string }
 
 // The supported source this URL belongs to, by page match or, failing that, by host (a supported
-// site's non-chapter pages still belong to it, and so does its www twin).
+// site's non-chapter pages still belong to it), or a page on its www twin that it reads on its own host.
 export function knownSourceFor(url: URL): { manifest: { id: string; name: string } } | undefined {
-    return findSource(url) ?? registeredSourceForHost(url.hostname)
+    return (
+        findSource(url) ??
+        sourceRegistry.list().find(a => matchesSourceDomain(url.hostname, a.manifest.domains)) ??
+        twinAddressFor(url)?.source
+    )
+}
+
+// Adds of one site, by its id, one at a time: two tabs on its www and bare addresses must not both save it. Kept
+// apart from the promotion lock, which the move of detected titles after an add takes.
+const addingSites = new Map<string, Promise<void>>()
+
+function holdSiteAdd<T>(siteId: string, work: () => Promise<T>): Promise<T> {
+    const previous = addingSites.get(siteId) ?? Promise.resolve()
+    const run = previous.then(work)
+    const tail = run.then(
+        () => undefined,
+        () => undefined
+    )
+    addingSites.set(siteId, tail)
+    void tail.then(() => {
+        if (addingSites.get(siteId) === tail) addingSites.delete(siteId)
+    })
+    return run
 }
 
 const OTHER_ADDRESS_MESSAGE =
@@ -674,23 +697,35 @@ export async function addSourceFromTab(request: {
 
     // Persist first, then register: a row that cannot be saved must never leave a live source, a
     // host grant or orphaned library rows behind. A registration that then fails removes the row it
-    // just wrote.
-    try {
-        await putArchProfile(profile.id, profile, "user")
-    } catch (error) {
-        console.error("[AMR] Saving the added site failed", error)
-        return abort(fail("unsupported", "Couldn't save this site. Try again."))
-    }
-    let registered = false
-    try {
-        registered = registerProfile(profile)
-    } catch (error) {
-        console.error("[AMR] Registering the added site failed", error)
-    }
-    if (!registered) {
-        await deleteArchProfile(profile.id).catch(() => undefined)
-        return abort(fail("unsupported", "This site is already supported."))
-    }
+    // just wrote. An add of the same site from its other address may have finished while this one was
+    // probing, so the checks above are made again under the site's lock, which both adds hold.
+    const saved = await holdSiteAdd(profile.id, async (): Promise<SourceAddResult | undefined> => {
+        const taken = sourceRegistry.get(profile.id)
+        if (taken || (await db.archProfiles.get(profile.id)) || (await existingSourceIdFor(url))) {
+            return fail(
+                "unsupported",
+                taken && !isProfileSource(profile.id) ? "This site is already supported." : OTHER_ADDRESS_MESSAGE
+            )
+        }
+        try {
+            await putArchProfile(profile.id, profile, "user")
+        } catch (error) {
+            console.error("[AMR] Saving the added site failed", error)
+            return fail("unsupported", "Couldn't save this site. Try again.")
+        }
+        let registered = false
+        try {
+            registered = registerProfile(profile)
+        } catch (error) {
+            console.error("[AMR] Registering the added site failed", error)
+        }
+        if (!registered) {
+            await deleteArchProfile(profile.id).catch(() => undefined)
+            return fail("unsupported", "This site is already supported.")
+        }
+        return undefined
+    })
+    if (saved) return abort(saved)
     await forgetCoverLookups(profile.id)
     // The user added this site, so it stays theirs to read even when its access came from the
     // "Detect on all sites" grant (see site-approvals.ts).

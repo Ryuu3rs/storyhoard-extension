@@ -450,17 +450,69 @@ export async function switchedOffSiteFor(url: URL): Promise<{ id: string; patter
     return undefined
 }
 
-// The registered source whose own domains hold this host, its www twin counted as the same site.
+// The registered sources whose own domains hold this host, its www twin counted as the same site.
+function sourcesForSite(host: string): SourceAdapter[] {
+    return sourceRegistry.list().filter(adapter => onSourceDomain(host, adapter.manifest.domains))
+}
+
+// The registered source for this host's site: the one on the host itself before one on its www twin.
 export function registeredSourceForHost(host: string): SourceAdapter | undefined {
-    return sourceRegistry.list().find(adapter => onSourceDomain(host, adapter.manifest.domains))
+    const sources = sourcesForSite(host)
+    return sources.find(adapter => matchesSourceDomain(host, adapter.manifest.domains)) ?? sources[0]
 }
 
 // The source the library already has for this page's site: one that reads the page, one registered on the
-// page's host or its www twin, or a stored site that is switched off. Nothing that would file the page under a
-// second source (an observe-only panel, a detected title) may run while this answers.
+// page's host or its www twin, or a stored site that is switched off. An add must not create a second one.
 export async function existingSourceIdFor(url: URL): Promise<string | undefined> {
     const live = findSource(url) ?? registeredSourceForHost(url.hostname)
     return live?.manifest.id ?? (await switchedOffSiteFor(url))?.id
+}
+
+const withoutWww = (host: string): string =>
+    host
+        .toLowerCase()
+        .replace(/\.$/, "")
+        .replace(/^www\./, "")
+
+// The page moved onto one of the source's own hosts, when the page is on that host's www twin and the source reads
+// it there. Built from the source's host alone, so a port or user name the page carried is not kept.
+function twinAddressUnder(source: SourceAdapter, url: URL): URL | undefined {
+    const site = withoutWww(url.hostname)
+    for (const domain of source.manifest.domains) {
+        if (domain.startsWith("*.") || withoutWww(domain) !== site) continue
+        const own = new URL(`${url.protocol}//${domain}${url.pathname}${url.search}${url.hash}`)
+        if (source.match(own) !== "none") return own
+    }
+    return undefined
+}
+
+// A page on the www twin of a registered source's site, moved to the address on the source's own host, when the
+// source reads it there. Undefined when a source reads the page as it is, when a source is registered on the
+// page's own host (the page is that source's, read or not), and when more than one twin source would read it.
+export function twinAddressFor(url: URL): { source: SourceAdapter; url: URL } | undefined {
+    if (findSource(url)) return undefined
+    const sources = sourcesForSite(url.hostname)
+    if (sources.some(adapter => matchesSourceDomain(url.hostname, adapter.manifest.domains))) return undefined
+    const reads = sources.flatMap(source => {
+        const own = twinAddressUnder(source, url)
+        return own ? [{ source, url: own }] : []
+    })
+    return reads.length === 1 ? reads[0] : undefined
+}
+
+// The address a page is recorded under: its twin on the source's own host when only that one is read.
+export function sourceAddressFor(url: string): string {
+    try {
+        return twinAddressFor(new URL(url))?.url.toString() ?? url
+    } catch {
+        return url
+    }
+}
+
+// The registered source the reading on this page is filed under, on its own address or its www twin's. While one
+// answers, the page is not observed as a site of its own.
+export function readingSourceFor(url: URL): SourceAdapter | undefined {
+    return findSource(url) ?? twinAddressFor(url)?.source
 }
 
 // The seeded, list-less profile that already claims this page's host, if any, as it registers. Such a source

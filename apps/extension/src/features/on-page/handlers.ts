@@ -19,7 +19,6 @@ import {
     chaptersForLanguage,
     DETECTED_SOURCE_PREFIX,
     detectedPageFor,
-    existingSourceIdFor,
     fetchChapterHtmlViaTab,
     findSource,
     getCachedOfficialSites,
@@ -32,10 +31,12 @@ import {
     labelForSource,
     learnSiteChapterAddress,
     listChaptersBySource,
+    readingSourceFor,
     registrableDomain,
     renderedSelectorsOf,
     resolveChapterFromHtml,
     resolveChapterUrl,
+    sourceAddressFor,
     tabOriginsForSource,
     isReadSource,
     visitTo
@@ -521,8 +522,10 @@ export const readerHandlers: HandlerMap = {
 
     "chapter:track": async (request, ctx) => {
         if (urlFromOtherSite(ctx, request.url)) return { supported: false as const }
-        const parsedUrl = new URL(request.url)
-        await learnSiteChapterAddress(parsedUrl)
+        await learnSiteChapterAddress(new URL(request.url))
+        // A chapter on the www twin of a site the user added is recorded under that site, on its own address.
+        const url = sourceAddressFor(request.url)
+        const parsedUrl = new URL(url)
         const source = findSource(parsedUrl)
         const pageType = source?.match(parsedUrl)
         if (!source || pageType !== "chapter") {
@@ -550,7 +553,7 @@ export const readerHandlers: HandlerMap = {
         let resolvedChapterSortKey: number | undefined
         if (!mangaInfo) {
             try {
-                const resolved = await resolveChapterUrl(request.url)
+                const resolved = await resolveChapterUrl(url)
                 await adoptFormerSeriesEntries(resolved.manga)
                 resolvedManga = resolved.manga
                 resolvedChapterSortKey = resolved.chapter.sortKey
@@ -576,7 +579,7 @@ export const readerHandlers: HandlerMap = {
         // would have added it on the visit anyway.
         const createIfMissing = !fromContentScript(ctx) || (await getSettings()).autoAdd
         const tracked = await trackExternalChapter({
-            ...visitTo(source, request.url),
+            ...visitTo(source, url),
             ...(createIfMissing ? {} : { createIfMissing: false }),
             ...(number !== undefined ? { number } : {}),
             ...(mangaInfo ? { mangaInfo } : {}),
@@ -585,7 +588,7 @@ export const readerHandlers: HandlerMap = {
         if (!tracked.tracked) {
             diag.warn("capture", "Mark read not recorded: the title could not be read and the address names none", {
                 source: source.manifest.id,
-                path: new URL(request.url).pathname
+                path: new URL(url).pathname
             })
         }
         // No chapter-list refresh on a title that already has one. Marking a chapter read
@@ -637,9 +640,10 @@ export const readerHandlers: HandlerMap = {
     // A reader page the user has not followed, seen from their own tab. Keeps a local tracking-only record
     // (the visit as progress, the title as a row) so the list the page shows has a title to attach to.
     // No source is registered for it, so it is never fetched for in the background, and the identity is
-    // only a namespaced id. Declines without error when the library already has a source for the site, on
-    // this address or its www twin, followed or switched off (a detected title beside it would list the site
-    // twice), is not one the extension may observe, or the request came from a different site's page.
+    // only a namespaced id. Declines without error when the site is registered (chapter:track owns it),
+    // is not one the extension may observe, or the request came from a different site's page. On the www twin of
+    // a registered site only a detected title that already exists is updated: the visit itself is recorded under
+    // the site's own source.
     "work:track-detected": async (request, ctx) => {
         const none = { supported: false as const }
         const parsedUrl = new URL(request.url)
@@ -664,10 +668,12 @@ export const readerHandlers: HandlerMap = {
         // The site may have been followed while settings were read. The write runs while holding this site's
         // promotion lock, so a move of its titles either finished first (the source is then registered and the
         // visit is dropped) or starts after the write and carries the new row with it. Either way a visit never
-        // recreates the detected title a move has emptied, and this no longer rests on transaction ordering. A
-        // site the library already holds under another address or switched off is declined here too.
+        // recreates the detected title a move has emptied, and this no longer rests on transaction ordering.
         const tracked = await holdPromotion(page.sourceId, async () => {
-            if ((await existingSourceIdFor(parsedUrl)) !== undefined) return undefined
+            if (findSource(parsedUrl)) return undefined
+            // The site's own source records this page on its twin address; a detected title left from before it
+            // was added still gets the reading, and none is created.
+            const filedElsewhere = readingSourceFor(parsedUrl) !== undefined
             const track = (mayAdd: boolean) =>
                 trackExternalChapter({
                     url: request.url,
@@ -679,9 +685,10 @@ export const readerHandlers: HandlerMap = {
                     mangaInfo: { sourceMangaId: page.sourceMangaId, mangaUrl: page.mangaUrl },
                     ...(number !== undefined ? { number } : {})
                 })
-            const result = settings.autoAdd
-                ? await holdAutoAdd(async () => track(await autoAddAllowed(page.sourceId)))
-                : await track(false)
+            const result =
+                settings.autoAdd && !filedElsewhere
+                    ? await holdAutoAdd(async () => track(await autoAddAllowed(page.sourceId)))
+                    : await track(false)
             if (result.created) {
                 // trackExternalChapter titles a fresh record from a generic path segment; the series slug read
                 // from this site's own chapter address is a better placeholder.
@@ -778,7 +785,7 @@ export const readerHandlers: HandlerMap = {
             }
         }
         if (detectedPageFor(request.url) === undefined || isOfficialHost(parsed.hostname, sites)) return null
-        if ((await existingSourceIdFor(parsed)) !== undefined) return null
+        if (readingSourceFor(parsed)) return null
         // The address alone is the page's to choose: a detected panel adds titles as it opens, so the tab
         // it would open in must still read as a reader page, as it had to before the first panel went up.
         const tabId = ctx.sender?.tab?.id

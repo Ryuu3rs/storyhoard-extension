@@ -65,7 +65,9 @@ function isReservedHost(host: string): boolean {
 export function isAddableUrl(url: URL): boolean {
     if (url.protocol !== "https:" || url.port !== "" || url.username !== "" || url.password !== "") return false
     const host = url.hostname.toLowerCase()
-    if (isNonPublicHost(host)) return false
+    // A name with a character outside letters, digits and hyphens (reader_x.example) is refused: ids are built
+    // from the host with those characters folded, so it would share an id with another site.
+    if (!HOST_PATTERN.test(host) || isNonPublicHost(host)) return false
     return !isReservedHost(host)
 }
 

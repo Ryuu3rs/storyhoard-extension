@@ -121,7 +121,7 @@ beforeEach(async () => {
     fakeBrowser.reset()
     await _resetProtectedStoreForTests()
     beginUserSourcesInit(async () => undefined)
-    for (const id of [PROFILE_ID, "reader-site.com"]) sourceRegistry.unregister(id)
+    for (const id of [PROFILE_ID, "reader-site.example"]) sourceRegistry.unregister(id)
     await Promise.all([
         db.archProfiles.clear(),
         db.manga.clear(),
@@ -153,12 +153,14 @@ describe("one site, one host: the www twin, case and a trailing dot are the same
     })
 
     it("keeps a subdomain, a parent domain and a lookalike suffix apart", () => {
-        expect(onSourceDomain("sub.reader-site.com", ["reader-site.com", "www.reader-site.com"])).toBe(false)
-        expect(onSourceDomain("reader-site.com", ["sub.reader-site.com"])).toBe(false)
-        expect(onSourceDomain("www.sub.reader-site.com", ["reader-site.com"])).toBe(false)
-        expect(onSourceDomain("reader-site.co", ["reader-site.com", "www.reader-site.com"])).toBe(false)
-        expect(onSourceDomain("reader-site.com", ["reader-site.co"])).toBe(false)
-        expect(onSourceDomain("wwwreader-site.com", ["reader-site.com"])).toBe(false)
+        expect(onSourceDomain("sub.reader-site.example", ["reader-site.example", "www.reader-site.example"])).toBe(
+            false
+        )
+        expect(onSourceDomain("reader-site.example", ["sub.reader-site.example"])).toBe(false)
+        expect(onSourceDomain("www.sub.reader-site.example", ["reader-site.example"])).toBe(false)
+        expect(onSourceDomain("reader-site.exampl", ["reader-site.example", "www.reader-site.example"])).toBe(false)
+        expect(onSourceDomain("reader-site.example", ["reader-site.exampl"])).toBe(false)
+        expect(onSourceDomain("wwwreader-site.example", ["reader-site.example"])).toBe(false)
     })
 })
 
@@ -180,17 +182,17 @@ describe("the source that already owns a page's site", () => {
     })
 
     it("is not found for a subdomain or a lookalike host of an added site", async () => {
-        const profile = apexProfile("reader-site.com")
+        const profile = apexProfile("reader-site.example")
         await putArchProfile(profile.id, profile, "user")
         const { registerProfile } = await import("./arch-sources")
         expect(registerProfile(profile)).toBe(true)
 
-        expect(await existingSourceIdFor(new URL("https://www.reader-site.com/manga/x/chapter-1"))).toBe(
-            "reader-site.com"
+        expect(await existingSourceIdFor(new URL("https://www.reader-site.example/manga/x/chapter-1"))).toBe(
+            "reader-site.example"
         )
-        expect(await existingSourceIdFor(new URL("https://sub.reader-site.com/manga/x/chapter-1"))).toBeUndefined()
-        expect(await existingSourceIdFor(new URL("https://reader-site.co/manga/x/chapter-1"))).toBeUndefined()
-        expect(await existingSourceIdFor(new URL("https://reader-site.com.evil.example/manga/x/chapter-1"))).toBe(
+        expect(await existingSourceIdFor(new URL("https://sub.reader-site.example/manga/x/chapter-1"))).toBeUndefined()
+        expect(await existingSourceIdFor(new URL("https://reader-site.exampl/manga/x/chapter-1"))).toBeUndefined()
+        expect(await existingSourceIdFor(new URL("https://reader-site.example.evil.example/manga/x/chapter-1"))).toBe(
             undefined
         )
     })
@@ -215,10 +217,23 @@ describe("a site the user added from www and named, visited at its bare address"
 
     it("files no detected title beside the added site", async () => {
         expect(detectedPageFor(BARE_CHAPTER_URL)?.sourceId).toBe("detected:reader.example")
-        expect(await trackDetected(BARE_CHAPTER_URL)).toEqual({ supported: false })
-        expect(detectedPageFor(OPAQUE_CHAPTER_URL)).toBeDefined()
-        expect(await trackDetected(OPAQUE_CHAPTER_URL, "Chapter 5")).toEqual({ supported: false })
+        expect(await trackDetected(BARE_CHAPTER_URL)).not.toMatchObject({ tracked: true })
         expect(await detectedRows()).toBe(0)
+    })
+
+    it("records the chapter read there under the added site, on its own address", async () => {
+        await readerHandlers["chapter:track"]!(
+            { type: "chapter:track", url: BARE_CHAPTER_URL },
+            fromPage(BARE_CHAPTER_URL)
+        )
+        expect(await db.manga.get(`${PROFILE_ID}:manga:demo-title`)).toMatchObject({ lastReadChapterNumber: 3 })
+        expect(await db.chapters.where("url").equals(BARE_CHAPTER_URL.replace("://", "://www.")).count()).toBe(1)
+        expect(await detectedRows()).toBe(0)
+    })
+
+    it("still observes a twin page the added site does not read", async () => {
+        expect(detectedPageFor(OPAQUE_CHAPTER_URL)).toBeDefined()
+        expect(await trackDetected(OPAQUE_CHAPTER_URL, "Chapter 5")).toMatchObject({ supported: true, tracked: true })
     })
 
     it("puts no observe-only panel up", async () => {
@@ -267,20 +282,22 @@ describe("a site the user added that is switched off", () => {
         permissions.contains.mockResolvedValue(false)
     })
 
-    it("files no detected title on either address", async () => {
-        expect(await trackDetected(BARE_CHAPTER_URL)).toEqual({ supported: false })
-        expect(await trackDetected("https://www.reader.example/manga/demo-title/chapter-4")).toEqual({
-            supported: false
-        })
-        expect(await detectedRows()).toBe(0)
-    })
-
-    it("puts no observe-only panel up", async () => {
+    it("keeps observing its pages, so turning it on can carry the reading over", async () => {
+        expect(await trackDetected(BARE_CHAPTER_URL)).toMatchObject({ supported: true, tracked: true })
         const mode = await readerHandlers["panel:resolve-mode"]!(
             { type: "panel:resolve-mode", url: BARE_CHAPTER_URL },
             fromPanel(BARE_CHAPTER_URL)
         )
-        expect(mode).toBeNull()
+        expect(mode).toMatchObject({ mode: "detected" })
+    })
+
+    it("is offered to turn on, not to add a second time", async () => {
+        tabs.get.mockResolvedValue({ id: 7, url: BARE_CHAPTER_URL })
+        const detected = await addSourceHandlers["source:detect"]!(
+            { type: "source:detect", url: BARE_CHAPTER_URL, tabId: 7 },
+            fromPopup
+        )
+        expect(detected).toMatchObject({ status: "off", name: "My Reader" })
     })
 })
 
@@ -307,21 +324,21 @@ describe("a worker whose registration has not caught up yet", () => {
 
 describe("different sites on similar hosts stay separate", () => {
     beforeEach(async () => {
-        const profile = apexProfile("reader-site.com")
+        const profile = apexProfile("reader-site.example")
         await putArchProfile(profile.id, profile, "user")
         const { registerProfile } = await import("./arch-sources")
         expect(registerProfile(profile)).toBe(true)
     })
 
     it("still tracks a subdomain of an added site as its own site", async () => {
-        const url = "https://sub.reader-site.com/manga/demo-title/chapter-2"
+        const url = "https://sub.reader-site.example/manga/demo-title/chapter-2"
         expect(await trackDetected(url)).toMatchObject({ supported: true, tracked: true })
-        expect(await db.manga.get("detected:sub.reader-site.com:manga:demo-title")).toBeDefined()
+        expect(await db.manga.get("detected:sub.reader-site.example:manga:demo-title")).toBeDefined()
     })
 
     it("still tracks a lookalike suffix of an added site as its own site", async () => {
-        const url = "https://reader-site.co/manga/demo-title/chapter-2"
+        const url = "https://reader-site.exampl/manga/demo-title/chapter-2"
         expect(await trackDetected(url)).toMatchObject({ supported: true, tracked: true })
-        expect(await db.manga.get("detected:reader-site.co:manga:demo-title")).toBeDefined()
+        expect(await db.manga.get("detected:reader-site.exampl:manga:demo-title")).toBeDefined()
     })
 })

@@ -1,10 +1,10 @@
 import {
     detectedPageFor,
-    existingSourceIdFor,
     findSource,
     getCachedOfficialSites,
     isOfficialHost,
     isProfileSource,
+    readingSourceFor,
     renderedSelectorsOf
 } from "../sources"
 import { LAB_BUILD } from "../../build-flavor"
@@ -23,8 +23,8 @@ import { labSiteNavHint } from "../../lab/site-nav"
 // `panelMode: "detected"` puts the observe-only panel on a reader page that has no registered source: the
 // caller has confirmed the page is a reader and that host access is already held. It never injects the
 // main-world helpers (the pop-up guard and the continuous-scroll flattener belong to followed sites),
-// and resolves false for a site the library already has a source for (followed or switched off, on either
-// of its www/bare addresses) or an official partner, which have their own modes.
+// and resolves false for a page a registered source records (on its own address or its www twin) or an official
+// partner, which have their own modes.
 export async function injectPanelForTab(tabId: number, url: string, panelMode?: "detected"): Promise<boolean> {
     let parsedUrl: URL
     try {
@@ -103,7 +103,7 @@ export async function injectPanelForTab(tabId: number, url: string, panelMode?: 
 }
 
 async function injectDetectedPanel(tabId: number, url: string, parsedUrl: URL): Promise<boolean> {
-    if (detectedPageFor(url) === undefined || (await existingSourceIdFor(parsedUrl)) !== undefined) return false
+    if (readingSourceFor(parsedUrl) || detectedPageFor(url) === undefined) return false
     const officialSites = await getCachedOfficialSites()
     if (isOfficialHost(parsedUrl.hostname, officialSites)) return false
     const support: ChapterPromptSupport = {

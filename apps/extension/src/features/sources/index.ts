@@ -2,7 +2,6 @@ export { addSourceFromTab, deriveSeedListOnVisit, knownSourceFor } from "./add-s
 export {
     captureTabSignals,
     chapterListForUrl,
-    existingSourceIdFor,
     findUpgradeableSeed,
     isProfileSource,
     isTabListSource,
@@ -10,10 +9,12 @@ export {
     isTrackingOnlySource,
     lacksSiteAccess,
     learnSiteChapterAddress,
+    readingSourceFor,
     renderedSelectorsOf,
     resyncStoredArchProfiles,
     rollBackHealedRecipe,
-    rowOrigin
+    rowOrigin,
+    sourceAddressFor
 } from "./arch-sources"
 export { DETECTED_SOURCE_PREFIX, detectedPageFor, isDetectedSourceId } from "./detected-site"
 export { isHostnameTitle } from "./fix-it-groups"

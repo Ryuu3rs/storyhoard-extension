@@ -29,6 +29,7 @@ import {
     isProfileSource,
     resolveChapterUrl,
     resolveMangaMetadata,
+    sourceAddressFor,
     visitTo
 } from "../sources"
 import { getSettings } from "../../settings"
@@ -70,7 +71,9 @@ function isPageTurnWaiting(chapterUrl: string): boolean {
     return false
 }
 
-export async function captureChapter(url: string) {
+export async function captureChapter(rawUrl: string) {
+    // A chapter read on the www twin of a site the user added is recorded under that site, on its own address.
+    const url = readByItsOwnSource(rawUrl) ? rawUrl : sourceAddressFor(rawUrl)
     const chapterUrl = chapterUrlWithoutPage(url)
     const isPageTurn = chapterUrl !== url
     if (capturingUrls.has(chapterUrl) || (isPageTurn && isPageTurnWaiting(chapterUrl))) {
@@ -88,6 +91,14 @@ export async function captureChapter(url: string) {
         return result
     } finally {
         capturingUrls.delete(chapterUrl)
+    }
+}
+
+function readByItsOwnSource(url: string): boolean {
+    try {
+        return findSource(new URL(url)) !== undefined
+    } catch {
+        return true
     }
 }
 
