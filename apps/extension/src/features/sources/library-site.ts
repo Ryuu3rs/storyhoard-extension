@@ -12,6 +12,7 @@ import { OFFICIAL_SITES_DEFAULT, isOfficialHost } from "./official-sources"
 import { isStillSample } from "../../core/sample-rows"
 import { isAddableUrl, isPublicSuffixHost } from "./source-scope"
 import { getSourceById } from "./sources"
+import { seriesKeyOfChapterAddress, seriesKeyOfSeriesAddress } from "./chapter-address"
 
 const MAX_ROWS_READ = 50
 
@@ -63,35 +64,72 @@ function recognitionProfile(sourceId: string, origin: string, fields: Record<str
     }
 }
 
-// Address patterns read from the row's own chapter address when it has a recognisable chapter shape,
-// otherwise from its series address. No chapter list: the row stays recognition-only.
-function profileFromRow(sourceId: string, manga: LibraryManga, host: string): SiteProfile | undefined {
-    const candidates: unknown[] = []
-    const chapterUrl = addableUrl(manga.sourceUrl)
-    if (chapterUrl && bareHostOf(chapterUrl) === host) {
-        const draft = draftProfileFromChapterPage({ url: chapterUrl.toString(), links: [], images: [] })
-        const draftProfile = draft?.profile as
-            | { match?: unknown; series?: { urlTemplate?: unknown; titlePattern?: unknown } }
+const SERIES_TITLE_PATTERN = 'property="og:title" content="(?<title>[^"]+)"'
+
+// Which addresses of a row may give the site its chapter pattern: only a chapter of the title's own series, any
+// chapter, or none (the row is then recognised by its series pages alone).
+type ChapterSource = "own-series" | "any" | "none"
+
+// The chapter address patterns of the first of these addresses that has a recognisable chapter shape and ends at
+// the chapter. With a series key, only an address on that series counts.
+function chapterPatternsOf(
+    addresses: Array<string | undefined>,
+    host: string,
+    series: string | undefined
+): { origin: string; chapter: string; manga: string; series: Record<string, unknown> } | undefined {
+    for (const address of addresses) {
+        const url = addableUrl(address)
+        if (!url || bareHostOf(url) !== host) continue
+        const draft = draftProfileFromChapterPage({ url: url.toString(), links: [], images: [] })
+        const drafted = draft?.profile as
+            | { match?: { manga?: unknown; chapter?: unknown }; series?: Record<string, unknown> }
             | undefined
-        if (draftProfile?.match && draftProfile.series) {
-            candidates.push(
-                recognitionProfile(sourceId, chapterUrl.origin, {
-                    match: draftProfile.match,
-                    series: draftProfile.series
-                })
-            )
-        }
+        const { manga, chapter } = drafted?.match ?? {}
+        if (typeof manga !== "string" || typeof chapter !== "string" || !drafted?.series) continue
+        const read = seriesKeyOfChapterAddress(chapter, url.pathname, "turn-on")
+        if (read === undefined || (series !== undefined && read !== series)) continue
+        return { origin: url.origin, chapter, manga, series: drafted.series }
     }
+    return undefined
+}
+
+// Address patterns read from the row: the chapter pattern from a chapter address it holds (a title pulled by
+// account sync names only its series page as its source, and its read chapter apart), the series pattern from
+// its series address. With no chapter address the row is still recognised by its series pages. No chapter
+// list: the row stays recognition-only.
+function profileFromRow(
+    sourceId: string,
+    manga: LibraryManga,
+    host: string,
+    from: ChapterSource
+): SiteProfile | undefined {
+    const candidates: unknown[] = []
     const mangaUrl = addableUrl(manga.mangaUrl)
     const shape = mangaUrl && bareHostOf(mangaUrl) === host ? seriesShape(mangaUrl) : undefined
-    if (mangaUrl && shape) {
+    const seriesFromUrl = shape ? { urlTemplate: shape.urlTemplate, titlePattern: SERIES_TITLE_PATTERN } : undefined
+    const ownSeries = shape ? seriesKeyOfSeriesAddress(shape.manga, manga.mangaUrl) : undefined
+    if (from === "own-series" && ownSeries === undefined) return undefined
+    const chapter =
+        from === "none"
+            ? undefined
+            : chapterPatternsOf(
+                  [manga.sourceUrl, manga.lastReadChapterUrl],
+                  host,
+                  from === "own-series" ? ownSeries : undefined
+              )
+    if (chapter) {
+        candidates.push(
+            recognitionProfile(sourceId, chapter.origin, {
+                match: { manga: shape?.manga ?? chapter.manga, chapter: chapter.chapter },
+                series: seriesFromUrl ?? chapter.series
+            })
+        )
+    }
+    if (mangaUrl && shape && from === "none") {
         candidates.push(
             recognitionProfile(sourceId, mangaUrl.origin, {
                 match: { manga: shape.manga },
-                series: {
-                    urlTemplate: shape.urlTemplate,
-                    titlePattern: 'property="og:title" content="(?<title>[^"]+)"'
-                }
+                series: seriesFromUrl
             })
         )
     }
@@ -120,9 +158,11 @@ export async function librarySiteProfile(sourceId: string): Promise<SiteProfile 
         }
     }
     if (!host) return undefined
-    for (const manga of rows) {
-        const profile = profileFromRow(sourceId, manga, host)
-        if (profile) return profile
+    for (const from of ["own-series", "any", "none"] as const) {
+        for (const manga of rows) {
+            const profile = profileFromRow(sourceId, manga, host, from)
+            if (profile) return profile
+        }
     }
     return undefined
 }
@@ -134,9 +174,12 @@ export function accessPatternsOf(profile: SiteProfile): string[] {
 }
 
 // Store the derived row, only when no row exists for the id: a profile the user added or restored meanwhile
-// always wins.
+// always wins. Its chapter address came from one read chapter, so it is stored as learned: a later chapter
+// page of a known title that it misses may replace it.
 export async function saveLibrarySiteProfile(profile: SiteProfile): Promise<void> {
     await db.transaction("rw", db.archProfiles, async () => {
-        if (!(await db.archProfiles.get(profile.id))) await putArchProfile(profile.id, profile, "seed")
+        if (await db.archProfiles.get(profile.id)) return
+        const chapter = profile.match.chapter
+        await putArchProfile(profile.id, profile, "seed", chapter === undefined ? [] : [chapter])
     })
 }

@@ -8,7 +8,8 @@ import {
     isAddableUrl,
     isInternalTab,
     isInternalUrl,
-    knownSourceFor
+    knownSourceFor,
+    learnSiteChapterAddress
 } from "../sources"
 import { getSettings } from "../../settings"
 import { captureChapter, clearAddAvailableBadge, nameTitleFromTab, setAddAvailableBadge } from "./capture"
@@ -157,6 +158,14 @@ function isChapterOfKnownSource(rawUrl: string): boolean {
     }
 }
 
+async function learnChapterAddressOf(rawUrl: string): Promise<void> {
+    try {
+        await learnSiteChapterAddress(new URL(rawUrl))
+    } catch (error) {
+        console.warn("[AMR] Learning a site's chapter address failed", error)
+    }
+}
+
 export async function handleTabUpdated(
     tabId: number,
     changeInfo: { url?: string | undefined; status?: string | undefined },
@@ -182,6 +191,13 @@ export async function handleTabUpdated(
     // Added sources are re-registered from storage each time the worker starts, and a worker woken
     // by this very navigation gets here first. Every source decision below waits for that.
     await userSourcesReady()
+
+    // A site in the library that does not know its chapter addresses yet learns them here, before anything below
+    // asks whether this page is one of its chapters.
+    const visited = changeInfo.url ?? (changeInfo.status === "complete" ? tab.url : undefined)
+    if (visited && !internal && !isInternalUrl(visited)) {
+        await learnChapterAddressOf(visited)
+    }
 
     if (changeInfo.url && !internal && !isInternalUrl(changeInfo.url)) {
         void captureChapter(changeInfo.url).catch(error => {

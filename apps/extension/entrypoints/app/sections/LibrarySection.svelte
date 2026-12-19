@@ -646,14 +646,21 @@
                     return
                 }
             }
-            const result = await sendRuntimeMessage<{ supported?: boolean; tracked?: boolean; created?: boolean }>({
+            const result = await sendRuntimeMessage<{
+                supported?: boolean
+                seriesPage?: boolean
+                tracked?: boolean
+                created?: boolean
+            }>({
                 type: "chapter:track",
                 url: parsed.toString()
             })
             if (result.supported === false) {
-                addMessage = known
-                    ? "StoryHoard can't add a title from this link. Paste the address of a chapter page, not the series page."
-                    : "StoryHoard does not know this site yet. Open the chapter in this browser, then use the StoryHoard button in the toolbar to add the site."
+                addMessage = !known
+                    ? "StoryHoard does not know this site yet. Open the chapter in this browser, then use the StoryHoard button in the toolbar to add the site."
+                    : result.seriesPage
+                      ? "This is the title's series page. Paste the address of one of its chapters."
+                      : "StoryHoard doesn't recognise this link as a chapter on this site. Open the chapter in this browser, then use the StoryHoard button in the toolbar to add it."
                 return
             }
             if (!result.tracked) {

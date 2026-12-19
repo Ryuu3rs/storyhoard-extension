@@ -43,6 +43,11 @@ const GENERIC_WORDS = new Set([
     "work"
 ])
 
+const isWord = (segment: string): boolean =>
+    /\p{L}/u.test(segment) &&
+    !(/^[0-9a-f]+$/i.test(segment) && /\d/.test(segment)) &&
+    !GENERIC_WORDS.has(segment.toLocaleLowerCase("en"))
+
 // The slug without a trailing per-series hash. Only cut when a word that names the series is left in front
 // of it, so a slug that is an opaque id from end to end (a UUID, a bare hash) or a generic word plus an id
 // ("manga-3f9c2b71") is kept whole rather than shortened to something every series shares.
@@ -50,12 +55,31 @@ export function stripSlugHash(slug: string): string {
     const cut = slug.lastIndexOf("-")
     if (cut <= 0 || !HASH_TOKEN.test(slug.slice(cut + 1))) return slug
     const head = slug.slice(0, cut).replace(/-+$/, "")
-    const isWord = (segment: string): boolean =>
-        /\p{L}/u.test(segment) &&
-        !(/^[0-9a-f]+$/i.test(segment) && /\d/.test(segment)) &&
-        !GENERIC_WORDS.has(segment.toLocaleLowerCase("en"))
     const hasWord = head.split(/[-_]+/).some(isWord)
     return hasWord ? head : slug
+}
+
+// A short code some sites put in front of a series slug ("7kqz-the-title") and change on their own: four
+// characters mixing letters and digits. An ordinal ("21st"), a number or a word never matches.
+const CODE_TOKEN = /^(?=[a-z0-9]*\d)(?=[a-z0-9]*[a-z])[a-z0-9]{4}$/i
+const ORDINAL = /^\d+(?:st|nd|rd|th)$/i
+
+// The slug without a leading code. Only cut when at least two segments with a word among them are left, so a
+// code in front of a single word is never shortened to something many series share.
+export function stripSlugCode(slug: string): string {
+    const cut = slug.indexOf("-")
+    if (cut <= 0) return slug
+    const code = slug.slice(0, cut)
+    if (!CODE_TOKEN.test(code) || ORDINAL.test(code)) return slug
+    const rest = slug.slice(cut + 1).split(/[-_]+/)
+    return rest.length >= 2 && rest.every(Boolean) && rest.some(isWord) ? slug.slice(cut + 1) : slug
+}
+
+// The series a slug names across what a site changes on its own: percent-encoding, a trailing per-series hash
+// and a leading code. Lower-cased. Loose by design: it can say a page belongs to some known series, never which
+// title a chapter is filed under.
+export function seriesSlugKey(slug: string): string {
+    return stripSlugCode(stripSlugHash(decodeSlug(slug))).toLocaleLowerCase("en")
 }
 
 // The readable name a series slug stands for when the page names none: decoded, hash dropped, separators

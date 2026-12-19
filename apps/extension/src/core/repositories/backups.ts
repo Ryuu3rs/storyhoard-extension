@@ -38,7 +38,7 @@ import {
 } from "../validate"
 import { FIELD_GROUPS, RESET_STAMPS } from "./title-fields"
 import { mergeTitleRows } from "./titles"
-import { wouldDowngradeArchProfile } from "./sources"
+import { incomingArchProfileRow } from "./sources"
 import { sanitizeVersion } from "./versions"
 
 const CLAMPED_MANGA_TIMESTAMPS = [
@@ -865,7 +865,9 @@ export async function importDatabase(
                     // last-write-wins on id (a profile id is stable), same as bookmarks.
                     if (data.archProfiles.length > 0) {
                         const stored = await db.archProfiles.bulkGet(data.archProfiles.map(row => row.id))
-                        const toWrite = data.archProfiles.filter((row, i) => !wouldDowngradeArchProfile(stored[i], row))
+                        const toWrite = data.archProfiles.flatMap(
+                            (row, i) => incomingArchProfileRow(stored[i], row) ?? []
+                        )
                         if (toWrite.length > 0) await db.archProfiles.bulkPut(toWrite)
                     }
                     // ARCH TRACK A: version pool merges by the fresher lastSeenAt (the pool is a cache,

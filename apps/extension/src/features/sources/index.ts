@@ -8,6 +8,7 @@ export {
     isTextNumberedSource,
     isTrackingOnlySource,
     lacksSiteAccess,
+    learnSiteChapterAddress,
     renderedSelectorsOf,
     resyncStoredArchProfiles,
     rollBackHealedRecipe,
