@@ -71,7 +71,7 @@ export function isAddableUrl(url: URL): boolean {
     return !isReservedHost(host)
 }
 
-function withoutWww(host: string): string {
+export function withoutWww(host: string): string {
     return host
         .toLowerCase()
         .replace(/\.$/, "")

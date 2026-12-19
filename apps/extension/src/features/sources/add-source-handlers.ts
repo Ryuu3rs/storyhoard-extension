@@ -50,7 +50,7 @@ import {
 import { recordTombstone } from "../account-sync"
 import { clearAddAvailableBadge, injectPanelForTab } from "../on-page"
 import { userSourcesReady } from "../../background/user-sources-ready"
-import { detectedSourceIdFor } from "./detected-site"
+import { detectedSourceIdFor, siteIdForHost } from "./detected-site"
 import { diag } from "../../core/log"
 import { db } from "../../core/db/database"
 import { promoteDetectedManga } from "../../core/repositories/library"
@@ -145,6 +145,10 @@ function holdSiteAdd<T>(siteId: string, work: () => Promise<T>): Promise<T> {
     })
     return run
 }
+
+// The access each add still running obtained, by site id. A failing add takes back none of it while another add
+// of the same site runs: its grants pass to that add, which gives them back if it fails too.
+const grantsInFlight = new Map<string, Set<string[]>>()
 
 const OTHER_ADDRESS_MESSAGE =
     "This site is already added under its other address (with or without www). Open it from there."
@@ -584,50 +588,109 @@ export async function detectSource(request: { url: string; tabId?: number | unde
 export async function addSourceFromTab(request: {
     url: string
     tabId?: number | undefined
-    grantedByCaller?: boolean | undefined
+    grantedOrigins?: readonly string[] | undefined
 }): Promise<SourceAddResult> {
-    await userSourcesReady()
     const url = parseUrl(request.url)
     if (!url) return fail("unsupported", "This page can't be added as a site.")
+    // The add flow owns giving back whatever access this add obtained. The popup requests the access
+    // itself (its user gesture is needed for the prompt) and names the origins it was given with grantedOrigins;
+    // revoking here, on every failed add, means a popup that was closed mid-add cannot leave a grant behind.
+    // Access that was already held before the add is never revoked, and only the site's own two addresses are.
+    // The add counts as running from here, before anything waits, so a failing add of the same site never takes
+    // back access this one was given.
+    const pattern = `${url.origin}/*`
+    const ownAddresses = [pattern, siblingPattern(url)]
+    const grantedNow: string[] = ownAddresses.filter(origin => request.grantedOrigins?.includes(origin))
+    const siteId = siteIdForHost(url.hostname)
+    const inFlight = grantsInFlight.get(siteId) ?? new Set<string[]>()
+    grantsInFlight.set(siteId, inFlight)
+    inFlight.add(grantedNow)
+    const settle = () => {
+        inFlight.delete(grantedNow)
+        if (inFlight.size === 0 && grantsInFlight.get(siteId) === inFlight) grantsInFlight.delete(siteId)
+    }
+    const giveBack = async (patterns: string[], exceptId: string): Promise<void> => {
+        settle()
+        await giveBackSiteAccess(siteId, patterns, exceptId)
+    }
+    try {
+        return await addFromPage({ request, url, pattern, grantedNow, giveBack })
+    } catch (error) {
+        await giveBack(grantedNow, "").catch(() => undefined)
+        throw error
+    } finally {
+        settle()
+    }
+}
+
+// Access an add of the site obtained and no longer needs goes back, unless another add of the same site is still
+// running: it passes to that add, which gives it back when it ends.
+async function giveBackSiteAccess(siteId: string, patterns: string[], exceptId: string): Promise<void> {
+    if (patterns.length === 0) return
+    await holdSiteAdd(siteId, async () => {
+        const running = [...(grantsInFlight.get(siteId) ?? [])][0]
+        if (running) running.push(...patterns.filter(granted => !running.includes(granted)))
+        else await revokeOriginsNotUsedByOthers(patterns, exceptId)
+    })
+}
+
+async function addFromPage({
+    request,
+    url,
+    pattern,
+    grantedNow,
+    giveBack
+}: {
+    request: { url: string; tabId?: number | undefined }
+    url: URL
+    pattern: string
+    grantedNow: string[]
+    giveBack: (patterns: string[], exceptId: string) => Promise<void>
+}): Promise<SourceAddResult> {
+    await userSourcesReady()
     const known = knownSourceFor(url)
     // A recognition-only seeded stand-in may be replaced by a working source; nothing else known may.
     const upgrade = known ? await findUpgradeableSeed(url) : undefined
-    if (known && !upgrade) {
-        return fail(
-            "unsupported",
-            !isProfileSource(known.manifest.id)
-                ? "This site is already supported."
-                : matchesSourceDomain(url.hostname, sourceRegistry.get(known.manifest.id)?.manifest.domains ?? [])
-                  ? "This site is already added."
-                  : OTHER_ADDRESS_MESSAGE
+    const abort = async (result: SourceAddResult): Promise<SourceAddResult> => {
+        await giveBack(grantedNow, upgrade?.id ?? "")
+        return result
+    }
+    // On success, access asked for that the site does not use (the twin address it does not cover) goes back.
+    const giveBackUnused = async (used: string[], siteId: string): Promise<void> => {
+        await giveBack(
+            grantedNow.filter(granted => !used.includes(granted)),
+            siteId
         )
     }
-    if (!upgrade && !isAddableUrl(url)) return fail("unsupported", "This page can't be added as a site.")
+    if (known && !upgrade) {
+        return abort(
+            fail(
+                "unsupported",
+                !isProfileSource(known.manifest.id)
+                    ? "This site is already supported."
+                    : matchesSourceDomain(url.hostname, sourceRegistry.get(known.manifest.id)?.manifest.domains ?? [])
+                      ? "This site is already added."
+                      : OTHER_ADDRESS_MESSAGE
+            )
+        )
+    }
+    if (!upgrade && !isAddableUrl(url)) return abort(fail("unsupported", "This page can't be added as a site."))
     if (!upgrade && (await offSiteFor(url, known))) {
-        return fail(
-            "unsupported",
-            "This site is already in your library but turned off. Turn it on from the StoryHoard button instead."
+        return abort(
+            fail(
+                "unsupported",
+                "This site is already in your library but turned off. Turn it on from the StoryHoard button instead."
+            )
         )
     }
     const tab = await resolveTab(request.url, request.tabId)
-    if (!tab) return fail("tab", "Open the page you want to add and try again.")
+    if (!tab) return abort(fail("tab", "Open the page you want to add and try again."))
 
     // Reading the page and checking the site both need host access, so it is requested first,
     // from the user's click. Without it nothing is captured, probed, stored or registered.
-    const pattern = `${url.origin}/*`
     const access = await ensureAccess([pattern])
-    if (access === "denied") return fail("permission", "Permission is needed to read this site.")
-    // The add flow owns giving back whatever access this add obtained. The popup requests the access
-    // itself (its user gesture is needed for the prompt) and says so with grantedByCaller; revoking
-    // here, on every failed add, means a popup that was closed mid-add cannot leave a grant behind.
-    // Access that was already held before the add is never revoked.
-    const grantedNow: string[] = []
-    if (access === "granted") grantedNow.push(pattern)
-    if (request.grantedByCaller === true) grantedNow.push(pattern, siblingPattern(url))
-    const abort = async (result: SourceAddResult): Promise<SourceAddResult> => {
-        if (grantedNow.length > 0) await revokeOriginsNotUsedByOthers(grantedNow, upgrade?.id ?? "")
-        return result
-    }
+    if (access === "denied") return abort(fail("permission", "Permission is needed to read this site."))
+    if (access === "granted" && !grantedNow.includes(pattern)) grantedNow.push(pattern)
 
     const signals = await captureTabSignals(tab.id)
     if (!signals) {
@@ -642,6 +705,7 @@ export async function addSourceFromTab(request: {
         await approveSiteOrigins([pattern]).catch(() => undefined)
         await clearAddAvailableBadge(tab.id).catch(() => undefined)
         await injectPanelForTab(tab.id, request.url).catch(() => false)
+        await giveBackUnused([pattern, ...upgrade.origins, ...(upgrade.imageOrigins ?? [])], upgrade.id)
         return derived
     }
     const draft = draftProfileFromChapterPage(signals)
@@ -700,30 +764,33 @@ export async function addSourceFromTab(request: {
     // just wrote. An add of the same site from its other address may have finished while this one was
     // probing, so the checks above are made again under the site's lock, which both adds hold.
     const saved = await holdSiteAdd(profile.id, async (): Promise<SourceAddResult | undefined> => {
-        const taken = sourceRegistry.get(profile.id)
-        if (taken || (await db.archProfiles.get(profile.id)) || (await existingSourceIdFor(url))) {
-            return fail(
-                "unsupported",
-                taken && !isProfileSource(profile.id) ? "This site is already supported." : OTHER_ADDRESS_MESSAGE
-            )
-        }
+        let stored = false
         try {
+            const taken = sourceRegistry.get(profile.id)
+            if (taken || (await db.archProfiles.get(profile.id)) || (await existingSourceIdFor(url))) {
+                return fail(
+                    "unsupported",
+                    taken && !isProfileSource(profile.id) ? "This site is already supported." : OTHER_ADDRESS_MESSAGE
+                )
+            }
             await putArchProfile(profile.id, profile, "user")
+            stored = true
+            let registered = false
+            try {
+                registered = registerProfile(profile)
+            } catch (error) {
+                console.error("[AMR] Registering the added site failed", error)
+            }
+            if (!registered) {
+                await deleteArchProfile(profile.id).catch(() => undefined)
+                return fail("unsupported", "This site is already supported.")
+            }
+            return undefined
         } catch (error) {
             console.error("[AMR] Saving the added site failed", error)
+            if (stored) await deleteArchProfile(profile.id).catch(() => undefined)
             return fail("unsupported", "Couldn't save this site. Try again.")
         }
-        let registered = false
-        try {
-            registered = registerProfile(profile)
-        } catch (error) {
-            console.error("[AMR] Registering the added site failed", error)
-        }
-        if (!registered) {
-            await deleteArchProfile(profile.id).catch(() => undefined)
-            return fail("unsupported", "This site is already supported.")
-        }
-        return undefined
     })
     if (saved) return abort(saved)
     await forgetCoverLookups(profile.id)
@@ -738,6 +805,7 @@ export async function addSourceFromTab(request: {
     // The page is already open and finished loading, so no navigation event will bring the panel up. If
     // the observe-only panel is showing, this one replaces it with the followed panel.
     await injectPanelForTab(tab.id, request.url).catch(() => false)
+    await giveBackUnused([...profile.origins, ...(profile.imageOrigins ?? [])], profile.id)
     return {
         ok: true,
         id: profile.id,

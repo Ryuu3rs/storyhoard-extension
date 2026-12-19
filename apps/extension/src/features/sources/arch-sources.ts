@@ -35,7 +35,7 @@ import { canonical, isCommittedSeedProfile, seedIsBundled } from "./seed-profile
 import { getSettings } from "../../settings"
 import { forgetSiteOrigins, holdsChosenAccess } from "./site-approvals"
 import { revokeSiteSessions } from "./site-session"
-import { onSourceDomain, validateProfileScope } from "./source-scope"
+import { onSourceDomain, validateProfileScope, withoutWww } from "./source-scope"
 import type { UpdateMode } from "./update-mode"
 import {
     chaptersForLanguage,
@@ -413,13 +413,15 @@ export async function registerStoredArchProfiles(options: { onlyUnresolved?: boo
 // the checks above) would stay registered in memory, invisible to the source list and unremovable,
 // until the worker restarted. Anything this module registered that is not re-registered is dropped.
 export async function resyncStoredArchProfiles(): Promise<void> {
-    const before = new Set(profileAdapters.keys())
+    const before = new Map(profileAdapters)
     const registered = await registerStoredRows({ onlyUnresolved: true })
-    for (const id of new Set([...before, ...registered])) {
+    for (const id of new Set([...before.keys(), ...registered])) {
         if (before.has(id) !== registered.has(id)) await forgetCoverLookups(id)
     }
     for (const [id, adapter] of [...profileAdapters]) {
         if (registered.has(id)) continue
+        // A site added while the stored rows were read registered itself after its own checks; its row is kept.
+        if (before.get(id) !== adapter && (await db.archProfiles.get(id))) continue
         if (getSourceById(id) === adapter) sourceRegistry.unregister(id)
         profileAdapters.delete(id)
         siteAccessPatterns.delete(id)
@@ -467,12 +469,6 @@ export async function existingSourceIdFor(url: URL): Promise<string | undefined>
     const live = findSource(url) ?? registeredSourceForHost(url.hostname)
     return live?.manifest.id ?? (await switchedOffSiteFor(url))?.id
 }
-
-const withoutWww = (host: string): string =>
-    host
-        .toLowerCase()
-        .replace(/\.$/, "")
-        .replace(/^www\./, "")
 
 // The page moved onto one of the source's own hosts, when the page is on that host's www twin and the source reads
 // it there. Built from the source's host alone, so a port or user name the page carried is not kept.

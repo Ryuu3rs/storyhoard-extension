@@ -26,7 +26,7 @@ async function finishSiteGrant(added?: string[]): Promise<boolean> {
     const target = { url: intent.url, ...(intent.tabId !== undefined ? { tabId: intent.tabId } : {}) }
     const result =
         intent.kind === "add"
-            ? await addSourceFromTab({ ...target, grantedByCaller: true })
+            ? await addSourceFromTab({ ...target, grantedOrigins: intent.granted ?? intent.origins })
             : await turnOnSiteFromTab(target)
     if (!result.ok) {
         const ownGrant = !added || added.every(origin => intent.origins.includes(origin))
