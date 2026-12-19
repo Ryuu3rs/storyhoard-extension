@@ -1,5 +1,5 @@
 <script lang="ts">
-    import { sendRuntimeMessage } from "../../src/runtime"
+    import { readableError, sendRuntimeMessage } from "../../src/runtime"
     import type { ChangePreview, SourceCandidate } from "../../src/features/titles/title-sources"
     import { holdFocus } from "../../src/ui/focus-trap"
 
@@ -21,13 +21,6 @@
 
     const opener = document.activeElement
     const modal = (card: HTMLElement) => holdFocus(card, opener, () => onClose())
-
-    const RAW_ERROR_PATTERN = /\[https?:\/\/|\brequest (failed|timed out)\b|\bstatus \d{3}\b/i
-    function describeError(cause: unknown, fallback: string): string {
-        const raw = cause instanceof Error ? cause.message : ""
-        if (!raw || RAW_ERROR_PATTERN.test(raw)) return fallback
-        return raw
-    }
 
     let address = $state("")
     let preview = $state<ChangePreview | null>(null)
@@ -55,7 +48,7 @@
                       }
             preview = await sendRuntimeMessage<ChangePreview>(request)
         } catch (cause) {
-            error = describeError(cause, "Could not look at that source. It may be slow or unavailable.")
+            error = readableError(cause, "Could not look at that source. It may be slow or unavailable.")
         } finally {
             loading = false
         }
@@ -81,7 +74,7 @@
             backupId = result.backupId
             onChanged(mangaId)
         } catch (cause) {
-            error = describeError(cause, "The change failed. That source may be temporarily unavailable.")
+            error = readableError(cause, "The change failed. That source may be temporarily unavailable.")
         } finally {
             applying = false
         }
@@ -97,7 +90,7 @@
             backupId = null
             onChanged(mangaId)
         } catch (cause) {
-            error = describeError(cause, "Could not undo the change.")
+            error = readableError(cause, "Could not undo the change.")
         } finally {
             undoing = false
         }

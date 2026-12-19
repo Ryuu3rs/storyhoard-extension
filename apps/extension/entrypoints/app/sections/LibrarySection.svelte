@@ -13,7 +13,7 @@
     import type { Suggestion } from "../../../src/features/discover/suggestions"
     import { blursCover } from "../../../src/ui/cover-view"
     import { hasNoSite } from "../../../src/features/titles/find-source"
-    import { sendRuntimeMessage } from "../../../src/runtime"
+    import { readableError, sendRuntimeMessage } from "../../../src/runtime"
     import { runSettled } from "../../../src/features/library/bulk"
     import { patternCoversUrl, sourceOrigins } from "../../../src/features/sources/permissions"
     import { pruneSelectionToVisible } from "../../../src/features/library/library-selection"
@@ -43,6 +43,7 @@
     import { settingsStore } from "../../../src/ui/stores/settings.svelte"
     import { sources } from "../../../src/ui/stores/sources.svelte"
     import { libraryStore } from "../../../src/ui/stores/library.svelte"
+    import { LIBRARY_READ_FAILED, libraryShelf } from "../../../src/ui/library-shelf"
     import { libraryPage } from "../../../src/ui/stores/library-page.svelte"
     import { suggestions as suggestionsStore } from "../../../src/ui/stores/suggestions.svelte"
     import { keepFocusIn } from "../../../src/ui/focus-trap"
@@ -566,7 +567,7 @@
             libraryStore.rows = libraryStore.rows.filter(m => !gone.has(m.id))
             libraryPage.clearSelection()
         } catch (error) {
-            suggestionsStore.showToast(`Merge failed: ${error instanceof Error ? error.message : String(error)}`)
+            suggestionsStore.showToast(`Merge failed: ${readableError(error, "try again in a moment.")}`)
         } finally {
             mergingGroups = new Set([...mergingGroups].filter(k => k !== key))
         }
@@ -645,14 +646,21 @@
                     return
                 }
             }
-            const result = await sendRuntimeMessage<{ supported?: boolean; tracked?: boolean; created?: boolean }>({
+            const result = await sendRuntimeMessage<{
+                supported?: boolean
+                seriesPage?: boolean
+                tracked?: boolean
+                created?: boolean
+            }>({
                 type: "chapter:track",
                 url: parsed.toString()
             })
             if (result.supported === false) {
-                addMessage = known
-                    ? "StoryHoard can't add a title from this link. Paste the address of a chapter page, not the series page."
-                    : "StoryHoard does not know this site yet. Open the chapter in this browser, then use the StoryHoard button in the toolbar to add the site."
+                addMessage = !known
+                    ? "StoryHoard does not know this site yet. Open the chapter in this browser, then use the StoryHoard button in the toolbar to add the site."
+                    : result.seriesPage
+                      ? "This is the title's series page. Paste the address of one of its chapters."
+                      : "StoryHoard doesn't recognise this link as a chapter on this site. Open the chapter in this browser, then use the StoryHoard button in the toolbar to add it."
                 return
             }
             if (!result.tracked) {
@@ -665,7 +673,7 @@
             addUrl = ""
             await load()
         } catch (cause) {
-            addMessage = cause instanceof Error ? cause.message : "The link could not be added."
+            addMessage = readableError(cause, "The link could not be added.")
         } finally {
             adding = false
         }
@@ -1854,7 +1862,18 @@
 {/if}
 {#if visibleLibrary.length === 0}
     <p class="muted" style="margin-top:16px">
-        {libraryStore.rows.length === 0 ? "Your library is empty." : "No titles match."}
+        {{
+            titles: "No titles match.",
+            empty: "Your library is empty.",
+            unread: LIBRARY_READ_FAILED,
+            loading: "Loading your library…"
+        }[
+            libraryShelf({
+                loaded: libraryStore.loaded,
+                failed: libraryStore.failed,
+                count: libraryStore.rows.length
+            })
+        ]}
     </p>
     {#if query.trim()}
         <button type="button" class="btn-sm" style="margin-top:8px" onclick={() => searchSourcesFor(query)}>

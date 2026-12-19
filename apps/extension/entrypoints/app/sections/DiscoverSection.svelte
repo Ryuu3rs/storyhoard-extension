@@ -1,7 +1,7 @@
 <script module lang="ts">
     import { tick, type Snippet } from "svelte"
     import type { LibraryManga } from "../../../src/ui/row-types"
-    import { sendRuntimeMessage } from "../../../src/runtime"
+    import { readableError, sendRuntimeMessage } from "../../../src/runtime"
     import { sourceOrigins } from "../../../src/features/sources/permissions"
     import { groupSearchResultsIntoWorks } from "../../../src/features/discover/search-grouping"
     import {
@@ -898,7 +898,7 @@
                 searchAddMessage = `${title} is already in your library.`
             }
         } catch (cause) {
-            searchAddMessage = cause instanceof Error ? cause.message : "This title could not be added."
+            searchAddMessage = readableError(cause, "This title could not be added.")
         } finally {
             addingResultKey = null
         }
@@ -946,7 +946,7 @@
             )
             await reloadLibraryList()
         } catch (cause) {
-            suggestionsStore.showToast(`Add failed: ${cause instanceof Error ? cause.message : String(cause)}`)
+            suggestionsStore.showToast(`Add failed: ${readableError(cause, "try again in a moment.")}`)
         } finally {
             addingTitle = false
             // The focused Add button is gone or disabled now; keep focus in the title view.

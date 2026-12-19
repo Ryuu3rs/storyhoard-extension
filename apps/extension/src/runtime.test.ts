@@ -1,8 +1,13 @@
-import { describe, expect, it } from "vitest"
+import { describe, expect, it, vi } from "vitest"
+import { SourceRequestError } from "@amr/source-sdk"
+import { failure } from "./background/handler-types"
 import {
     RUNTIME_REQUEST_TYPES,
+    RuntimeRequestError,
+    errorDebugText,
     fullRuntimeRequestSchema,
     parseRuntimeRequest,
+    readableError,
     runtimeRequestSchemaFor,
     safeParseRuntimeRequest
 } from "./runtime"
@@ -267,7 +272,7 @@ describe("library:quick-add schema", () => {
 
 describe("per-type request schemas", () => {
     it("lists every request type once", () => {
-        expect(RUNTIME_REQUEST_TYPES.length).toBe(153)
+        expect(RUNTIME_REQUEST_TYPES.length).toBe(154)
         expect(new Set(RUNTIME_REQUEST_TYPES).size).toBe(RUNTIME_REQUEST_TYPES.length)
     })
 
@@ -325,5 +330,79 @@ describe("per-type request schemas", () => {
             expect(result.success, type).toBe(false)
             expect(result.error?.issues[0]?.code, type).toBe("invalid_union")
         }
+    })
+})
+
+describe("failed request wording", () => {
+    it("keeps where a source request went out of the message and in the detail", () => {
+        const error = new SourceRequestError("Request failed with status 403", 403, {
+            url: "https://reader.example/series/x",
+            cause: "TypeError: NetworkError when attempting to fetch resource."
+        })
+        expect(failure(error)).toEqual({
+            ok: false,
+            error: {
+                code: "REQUEST_FAILED",
+                message: "Request failed with status 403",
+                detail: "https://reader.example/series/x - TypeError: NetworkError when attempting to fetch resource."
+            }
+        })
+    })
+
+    it("passes an upper-case error code through and falls back for any other", () => {
+        expect(failure(Object.assign(new Error("Nope."), { code: "ACCOUNT_AUTH" }))).toMatchObject({
+            error: { code: "ACCOUNT_AUTH", message: "Nope." }
+        })
+        expect(failure(Object.assign(new Error("Nope."), { code: "not-found" }))).toMatchObject({
+            error: { code: "REQUEST_FAILED" }
+        })
+        expect(failure("thrown string")).toMatchObject({
+            error: { code: "REQUEST_FAILED", message: "The request failed" }
+        })
+    })
+
+    it("shows a message written for people and the fallback for one written for a log", () => {
+        vi.spyOn(console, "warn").mockImplementation(() => {})
+        const fallback = "Could not do that."
+        expect(
+            readableError(
+                new RuntimeRequestError({ code: "REQUEST_FAILED", message: "No chapters on that mirror" }),
+                fallback
+            )
+        ).toBe("No chapters on that mirror")
+        for (const raw of [
+            "Request failed with status 403",
+            "Request failed with status 403 [https://reader.example/x]",
+            '[{"origin":"string","code":"too_small","minimum":10,"path":["token"]}]',
+            "TypeError: Failed to fetch",
+            "NetworkError when attempting to fetch resource.",
+            "Could not establish connection. Receiving end does not exist.",
+            ""
+        ]) {
+            expect(readableError(new Error(raw), fallback), raw).toBe(fallback)
+        }
+        expect(readableError("not an error", fallback)).toBe(fallback)
+        expect(
+            readableError(
+                new RuntimeRequestError({
+                    code: "INVALID_REQUEST",
+                    message: "The name is too long.",
+                    field: "name",
+                    reason: "too_long"
+                }),
+                fallback
+            )
+        ).toBe("The name is too long.")
+    })
+
+    it("keeps the detail in a debug copy", () => {
+        const error = new RuntimeRequestError({
+            code: "REQUEST_FAILED",
+            message: "blocked",
+            detail: "https://reader.example/x"
+        })
+        expect(errorDebugText(error)).toBe("blocked [https://reader.example/x]")
+        expect(errorDebugText(new Error("plain"))).toBe("plain")
+        expect(errorDebugText("thrown")).toBe("thrown")
     })
 })

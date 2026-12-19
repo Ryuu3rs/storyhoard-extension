@@ -27,6 +27,7 @@ import {
     healCandidate,
     isProfileSource,
     lacksSiteAccess,
+    learnSiteChapterAddress,
     listImportedProfiles,
     noteListReadResult,
     profileHostOrigins,
@@ -511,6 +512,7 @@ export async function detectSource(request: { url: string; tabId?: number | unde
     await userSourcesReady()
     const url = parseUrl(request.url)
     if (!url) return { status: "none" }
+    await learnSiteChapterAddress(url)
     const known = knownSourceFor(url)
     const upgrade = known ? await findUpgradeableSeed(url) : undefined
     const off = upgrade ? undefined : await offSiteFor(url, known)
@@ -537,7 +539,9 @@ export async function detectSource(request: { url: string; tabId?: number | unde
         if (captured && stillOnValidatedOrigin(captured.url, url, upgrade?.id)) signals = captured
     }
     const draft = draftFor(signals, upgrade)
-    if (!draft) return knownResult
+    // A site already in the library is never offered as one that can't be added: its titles are still tracked
+    // from its pages, only the upgrade to update checks is not possible from this one.
+    if (!draft || (upgrade && !draft.matchOk)) return knownResult
     const profile = draft.profile as { name: string; domains: string[]; origin: string; origins: string[] }
     return {
         status: "found",

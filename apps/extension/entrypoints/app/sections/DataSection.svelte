@@ -129,7 +129,7 @@
     import type { AppSettings } from "../../../src/settings"
     import { SITE_BASE } from "../../../src/core/config"
     import { LabSampleRow } from "../../../src/lab-ui"
-    import { sendRuntimeMessage } from "../../../src/runtime"
+    import { readableError, sendRuntimeMessage } from "../../../src/runtime"
     import { syncOrigins } from "../../../src/features/sources/permissions"
     import { migrateLegacyImport } from "../../../src/features/imports/legacy-import"
     import { needsLiveSource } from "../../../src/features/titles/source-issues"
@@ -208,7 +208,7 @@
             cleanupSelected = Object.fromEntries(cleanupResult.groups.map(g => [g.canonicalId, true]))
             cleanupExpanded = {}
         } catch (cause) {
-            cleanupMessage = cause instanceof Error ? cause.message : "Scan failed."
+            cleanupMessage = readableError(cause, "Scan failed.")
         } finally {
             cleanupScanning = false
         }
@@ -248,7 +248,7 @@
             await load()
             await loadBackups()
         } catch (cause) {
-            cleanupMessage = cause instanceof Error ? cause.message : "Cleanup apply failed."
+            cleanupMessage = readableError(cause, "Cleanup apply failed.")
         } finally {
             cleanupApplying = false
         }
@@ -281,7 +281,7 @@
             cleanupMessage = ""
             return true
         } catch (cause) {
-            backupMessage = cause instanceof Error ? cause.message : "Restore failed."
+            backupMessage = readableError(cause, "Restore failed.")
             return false
         } finally {
             backupRestoring = false
@@ -315,10 +315,14 @@
     }
 
     async function saveGistId() {
-        account.syncStatus = await sendRuntimeMessage<SyncStatus>({
-            type: "sync:config",
-            config: { gistId: account.gistIdInput.trim() }
-        })
+        try {
+            account.syncStatus = await sendRuntimeMessage<SyncStatus>({
+                type: "sync:config",
+                config: { gistId: account.gistIdInput.trim() }
+            })
+        } catch (cause) {
+            account.gistMessage = readableError(cause, "The Gist ID could not be saved.")
+        }
     }
 
     async function toggleAutoSync(on: boolean) {
@@ -415,7 +419,7 @@
                 ? `Connected as ${account.anilistStatus.viewerName}.`
                 : "Token saved."
         } catch (cause) {
-            anilistMessage = cause instanceof Error ? cause.message : "That token was not accepted."
+            anilistMessage = readableError(cause, "That token was not accepted.")
         }
     }
 
@@ -438,7 +442,7 @@
                 config: { autoSync: on }
             })
         } catch (cause) {
-            anilistMessage = cause instanceof Error ? cause.message : "Could not update auto-sync."
+            anilistMessage = readableError(cause, "Could not update auto-sync.")
             if (account.anilistStatus) account.anilistStatus = { ...account.anilistStatus }
         }
     }
@@ -451,7 +455,7 @@
                 config: { syncMembership: on }
             })
         } catch (cause) {
-            anilistMessage = cause instanceof Error ? cause.message : "Could not update membership sync."
+            anilistMessage = readableError(cause, "Could not update membership sync.")
             if (account.anilistStatus) account.anilistStatus = { ...account.anilistStatus }
         }
     }
@@ -464,7 +468,7 @@
                 config: { [dir]: on }
             })
         } catch (cause) {
-            anilistMessage = cause instanceof Error ? cause.message : "Could not update status sync."
+            anilistMessage = readableError(cause, "Could not update status sync.")
             if (account.anilistStatus) account.anilistStatus = { ...account.anilistStatus }
         }
     }
@@ -477,7 +481,7 @@
             await sendRuntimeMessage<{ started: boolean }>({ type: "anilist:sync" })
             anilistMessage = "Sync started - chapter progress is pushed in the background."
         } catch (cause) {
-            anilistMessage = cause instanceof Error ? cause.message : "Sync failed."
+            anilistMessage = readableError(cause, "Sync failed.")
         } finally {
             anilistSyncing = false
         }
@@ -493,7 +497,7 @@
             anilistMessage = `Imported ${result.imported}, skipped ${result.skipped}.`
             await refresh()
         } catch (cause) {
-            anilistMessage = cause instanceof Error ? cause.message : "Import failed."
+            anilistMessage = readableError(cause, "Import failed.")
         } finally {
             anilistImporting = false
         }
@@ -524,7 +528,7 @@
             exportPassphrase = ""
             dataMessage = pass ? "Encrypted backup exported." : "Backup exported."
         } catch (cause) {
-            dataMessage = cause instanceof Error ? cause.message : "Backup export failed."
+            dataMessage = readableError(cause, "Backup export failed.")
         }
     }
 
@@ -541,7 +545,7 @@
             URL.revokeObjectURL(url)
             dataMessage = "Diagnostic log exported."
         } catch (cause) {
-            dataMessage = cause instanceof Error ? cause.message : "Log export failed."
+            dataMessage = readableError(cause, "Log export failed.")
         }
     }
 
@@ -581,7 +585,7 @@
             }
             await processImport(raw)
         } catch (cause) {
-            dataMessage = cause instanceof Error ? cause.message : "The backup could not be imported."
+            dataMessage = readableError(cause, "The backup could not be imported.")
         } finally {
             importWorking = false
         }
@@ -604,7 +608,7 @@
             importPassphrase = ""
             await processImport(raw)
         } catch (cause) {
-            importError = cause instanceof Error ? cause.message : "Could not decrypt this backup."
+            importError = readableError(cause, "Could not decrypt this backup.")
         } finally {
             importWorking = false
         }
@@ -674,7 +678,7 @@
         try {
             await applyImport(importEnvelope, importResolutions, importMigrationMeta)
         } catch (cause) {
-            importError = cause instanceof Error ? cause.message : "Import failed."
+            importError = readableError(cause, "Import failed.")
         } finally {
             importWorking = false
         }
@@ -718,7 +722,7 @@
             readerImportB64 = dataB64
             readerImportPreview = preview
         } catch (cause) {
-            readerImportMessage = cause instanceof Error ? cause.message : "That file could not be read."
+            readerImportMessage = readableError(cause, "That file could not be read.")
         } finally {
             readerImportWorking = false
         }
@@ -777,7 +781,7 @@
                 }
             })()
         } catch (cause) {
-            readerImportMessage = cause instanceof Error ? cause.message : "Import failed."
+            readerImportMessage = readableError(cause, "Import failed.")
         } finally {
             readerImportWorking = false
         }

@@ -1,3 +1,4 @@
+import { parseProfile } from "@amr/source-engine"
 import {
     db,
     trackTitles,
@@ -16,9 +17,38 @@ async function holdBackFirstLists(sourceId: string): Promise<void> {
 }
 
 // ARCH TRACK A (experimental): CRUD for user-imported source profiles. This one also runs inside its caller's
-// transaction, so it must wait for nothing but the database.
-export async function putArchProfile(id: string, profile: unknown, origin: ArchProfileOrigin = "user"): Promise<void> {
-    await trackKeys("archProfiles", [id], () => db.archProfiles.put({ id, profile, importedAt: Date.now(), origin }))
+// transaction, so it must wait for nothing but the database. learnedChapters: the chapter address shapes worked
+// out from addresses rather than written by the user or the seed (see StoredArchProfile).
+export async function putArchProfile(
+    id: string,
+    profile: unknown,
+    origin: ArchProfileOrigin = "user",
+    learnedChapters: readonly string[] = []
+): Promise<void> {
+    await trackKeys("archProfiles", [id], () =>
+        db.archProfiles.put({
+            id,
+            profile,
+            importedAt: Date.now(),
+            origin,
+            ...(learnedChapters.length > 0 ? { learnedChapter: true, learnedChapters: [...learnedChapters] } : {})
+        })
+    )
+}
+
+export const MAX_LEARNED_CHAPTERS = 4
+
+type ProfileParts = { match?: { chapter?: unknown }; list?: unknown }
+const partsOf = (row: StoredArchProfile): ProfileParts | undefined =>
+    typeof row.profile === "object" && row.profile !== null ? (row.profile as ProfileParts) : undefined
+
+// The chapter shapes a seed row learned, oldest first, its own chapter address last: a row an older build
+// turned on holds one with no learned mark, and it counts the same.
+export function seedRowShapes(row: StoredArchProfile): string[] {
+    const own = chapterOf(row)
+    const listed = Array.isArray(row.learnedChapters) ? row.learnedChapters.slice(-MAX_LEARNED_CHAPTERS) : []
+    const shapes = listed.filter((shape): shape is string => typeof shape === "string" && shape !== own)
+    return [...new Set(own === undefined ? shapes : [...shapes, own])].slice(-MAX_LEARNED_CHAPTERS)
 }
 
 // An imported or pulled row must never replace a local one with less: a seed (recognition-only) row
@@ -31,10 +61,45 @@ export function wouldDowngradeArchProfile(
 ): boolean {
     if (!current) return false
     if (current.origin === "user" && incoming.origin === "seed") return true
-    const hasList = (row: StoredArchProfile): boolean =>
-        row.derivedList != null ||
-        (typeof row.profile === "object" && row.profile !== null && (row.profile as { list?: unknown }).list != null)
+    const hasList = (row: StoredArchProfile): boolean => row.derivedList != null || partsOf(row)?.list != null
     return hasList(current) && !hasList(incoming)
+}
+
+// The row an imported or pulled site row leaves behind, or undefined to keep the local one. A seed row over a
+// seed row merges, so two devices end up with the same site: the chapter shapes both learned (at most
+// MAX_LEARNED_CHAPTERS: each side's own chapter address, then the newest others, this device's first), a derived
+// list from either (the arriving one when both have one), and
+// the arriving row for the rest, unless only the local profile carries a list. The same row arriving again
+// changes nothing, and a merge that leaves a profile this build cannot read never replaces a local one it can.
+export function incomingArchProfileRow(
+    current: StoredArchProfile | undefined,
+    incoming: StoredArchProfile
+): StoredArchProfile | undefined {
+    if (current?.origin !== "seed" || incoming.origin !== "seed") {
+        return wouldDowngradeArchProfile(current, incoming) ? undefined : incoming
+    }
+    const keepProfile = partsOf(current)?.list != null && partsOf(incoming)?.list == null
+    const base = keepProfile ? current : incoming
+    const derivedList = incoming.derivedList ?? current.derivedList
+    const merged: StoredArchProfile = { ...incoming, profile: base.profile, ...(derivedList ? { derivedList } : {}) }
+    const active = [...new Set([chapterOf(current), chapterOf(incoming)].filter(shape => shape !== undefined))]
+    const newestFirst = [...seedRowShapes(current).reverse(), ...seedRowShapes(incoming).reverse()]
+    const others = [...new Set(newestFirst)].filter(shape => !active.includes(shape))
+    const shapes = [...others.slice(0, MAX_LEARNED_CHAPTERS - active.length).reverse(), ...active]
+    const parts = partsOf(base)
+    const keepReadable = (row: StoredArchProfile) =>
+        parseProfile(row.profile).ok || !parseProfile(current.profile).ok ? row : undefined
+    if (shapes.length === 0 || !parts) return keepReadable(merged)
+    const kept = chapterOf(base)
+    const own = kept ?? chapterOf(current) ?? shapes[shapes.length - 1]!
+    const profile = own === kept ? base.profile : { ...parts, match: { ...parts.match, chapter: own } }
+    const learnedChapters = [...shapes.filter(shape => shape !== own), own]
+    return keepReadable({ ...merged, profile, learnedChapter: true, learnedChapters })
+}
+
+function chapterOf(row: StoredArchProfile): string | undefined {
+    const chapter = partsOf(row)?.match?.chapter
+    return typeof chapter === "string" ? chapter : undefined
 }
 
 // Give a seed row the chapter list derived for it, and hold back the first list of each of its titles from
@@ -98,6 +163,26 @@ export async function replaceArchProfileRecipe(
     )
     if (stored) await forgetCoverLookups(id)
     return stored
+}
+
+// Replace a recognition-only row's profile with the same site's profile plus the address patterns a visit
+// taught it, and every chapter address shape learned for it so far. No list changes, so its titles' next lists
+// are not held back. Refused when the row changed since the caller read it.
+export async function storeLearnedSiteAddress(
+    id: string,
+    profile: unknown,
+    learnedChapters: readonly string[],
+    isUnchanged: (row: StoredArchProfile) => boolean
+): Promise<StoredArchProfile | undefined> {
+    return trackKeys("archProfiles", [id], () =>
+        db.transaction("rw", db.archProfiles, async () => {
+            const row = await db.archProfiles.get(id)
+            if (!row || !isUnchanged(row)) return undefined
+            const next = { ...row, profile, learnedChapter: true, learnedChapters: [...learnedChapters] }
+            await db.archProfiles.put(next)
+            return next
+        })
+    )
 }
 
 export async function listArchProfiles(): Promise<unknown[]> {

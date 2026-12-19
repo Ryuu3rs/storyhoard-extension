@@ -1,4 +1,4 @@
-import { sendRuntimeMessage } from "../../runtime"
+import { readableError, sendRuntimeMessage } from "../../runtime"
 import type { Suggestion } from "../../features/discover/suggestions"
 import { uniqueBy } from "../unique"
 
@@ -105,7 +105,7 @@ class SuggestionsStore {
             this.noteAdded(s.anilistId)
             void this.load(true)
         } catch (cause) {
-            this.showToast(`Add failed: ${cause instanceof Error ? cause.message : String(cause)}`)
+            this.showToast(`Add failed: ${readableError(cause, "try again in a moment.")}`)
         }
     }
 
@@ -125,7 +125,7 @@ class SuggestionsStore {
                 }
             })
         } catch (cause) {
-            this.showToast(`Couldn't hide: ${cause instanceof Error ? cause.message : String(cause)}`)
+            this.showToast(`Couldn't hide: ${readableError(cause, "try again in a moment.")}`)
         }
     }
 }
