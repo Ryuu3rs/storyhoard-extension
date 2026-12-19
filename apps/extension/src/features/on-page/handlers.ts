@@ -29,6 +29,7 @@ import {
     isTextNumberedSource,
     isVerifiedOfficialHost,
     labelForSource,
+    learnSiteChapterAddress,
     listChaptersBySource,
     registrableDomain,
     renderedSelectorsOf,
@@ -264,6 +265,7 @@ export const readerHandlers: HandlerMap = {
         } catch {
             return { supported: false }
         }
+        await learnSiteChapterAddress(parsedUrl)
         const source = findSource(parsedUrl)
         const pageType = source?.match(parsedUrl) ?? "none"
         return {
@@ -519,9 +521,14 @@ export const readerHandlers: HandlerMap = {
     "chapter:track": async (request, ctx) => {
         if (urlFromOtherSite(ctx, request.url)) return { supported: false as const }
         const parsedUrl = new URL(request.url)
+        await learnSiteChapterAddress(parsedUrl)
         const source = findSource(parsedUrl)
-        if (!source || source.match(parsedUrl) !== "chapter") {
-            return { supported: false as const }
+        const pageType = source?.match(parsedUrl)
+        if (!source || pageType !== "chapter") {
+            // The caller tells the user which address to paste instead, so a series page is named as one.
+            return pageType === "manga"
+                ? { supported: false as const, seriesPage: true as const }
+                : { supported: false as const }
         }
         void recordAnalyticsEvent({
             event: "on_site_track",

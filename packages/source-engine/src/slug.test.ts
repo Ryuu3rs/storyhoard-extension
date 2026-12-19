@@ -1,5 +1,51 @@
 import { describe, expect, it } from "vitest"
-import { seriesNameFromSlug, stripSlugHash } from "./slug"
+import { seriesNameFromSlug, seriesSlugKey, stripSlugCode, stripSlugHash } from "./slug"
+
+describe("stripSlugCode", () => {
+    it("drops a short code of letters and digits in front of the series", () => {
+        expect(stripSlugCode("7kqz-quiet-demo-garden")).toBe("quiet-demo-garden")
+        expect(stripSlugCode("ab12-lantern-keeper")).toBe("lantern-keeper")
+    })
+
+    it("keeps whatever is not such a code", () => {
+        for (const slug of [
+            "21st-century-demo",
+            "2049-demo-city",
+            "lantern-keeper",
+            "keep-lantern-keeper",
+            "7kq-lantern-keeper",
+            "7kqzx-lantern-keeper",
+            "7kqz-lantern",
+            "7kqz--lantern",
+            "7kqz-12-34",
+            "7kqz"
+        ]) {
+            expect(stripSlugCode(slug)).toBe(slug)
+        }
+    })
+})
+
+describe("seriesSlugKey never strips an opaque or numeric id", () => {
+    it.each([
+        "a1b2c3d4-e5f6-7a8b-9c0d-e1f2a3b4c5d6",
+        "0f3a4b2c9d8e7f6a",
+        "12345-demo-title",
+        "1234-demo-title",
+        "a1b2-c3d4-e5f6-a7b8",
+        "a1b2-c3d4-e5f6-a7b8-c9d0e1f2a3b4"
+    ])("%s", slug => {
+        expect(seriesSlugKey(slug)).toBe(slug.toLowerCase())
+    })
+})
+
+describe("seriesSlugKey", () => {
+    it("names one series across a code, a hash, encoding and case", () => {
+        expect(seriesSlugKey("7kqz-Quiet-Demo-Garden")).toBe("quiet-demo-garden")
+        expect(seriesSlugKey("tm9d-quiet-demo-garden-3f9c2b71")).toBe("quiet-demo-garden")
+        expect(seriesSlugKey("quiet-demo-garden")).toBe(seriesSlugKey("7kqz-quiet-demo-garden"))
+        expect(seriesSlugKey("quiet-demo-gardens")).not.toBe(seriesSlugKey("7kqz-quiet-demo-garden"))
+    })
+})
 
 describe("stripSlugHash", () => {
     it("drops a trailing per-series hash", () => {

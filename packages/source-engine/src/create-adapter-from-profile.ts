@@ -490,7 +490,8 @@ export function createAdapterFromProfile(profile: SiteProfile): SourceAdapter {
         },
 
         // A site that appends a per-series hash to its slugs can change that hash, moving the series to a
-        // new address. The slug without the hash names the series across that move.
+        // new address. The slug without the hash names the series across that move. A leading code is never
+        // cut here: a title is only ever matched on what names it exactly.
         normalizeSourceMangaId(sourceMangaId: string): string {
             return stripSlugHash(decodeSlug(sourceMangaId)).toLocaleLowerCase("en")
         },
