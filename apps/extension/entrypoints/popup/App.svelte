@@ -202,8 +202,8 @@
                 url: tab.url,
                 ...(tab.id !== undefined ? { tabId: tab.id } : {})
             })
-            detected = result
-            // The plain array from the reply, not the reactive copy: Chromium's permissions API refuses a proxy.
+            // The plain array from the reply, not the reactive copy: Chromium's permissions API refuses a proxy. What
+            // is held is read before the result is shown, so the Add or Turn on button never acts on a missing snapshot.
             if (result.status === "found" || result.status === "off") {
                 const held = await Promise.all(
                     result.permissionOrigins.map(origin =>
@@ -213,6 +213,7 @@
                 originsHeldBefore = result.permissionOrigins.filter((_, i) => held[i])
                 accessHeldBefore = held.every(Boolean)
             }
+            detected = result
         } catch {
             detected = { status: "none" }
         }
