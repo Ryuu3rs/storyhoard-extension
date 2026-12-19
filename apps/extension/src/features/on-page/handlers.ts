@@ -19,6 +19,7 @@ import {
     chaptersForLanguage,
     DETECTED_SOURCE_PREFIX,
     detectedPageFor,
+    existingSourceIdFor,
     fetchChapterHtmlViaTab,
     findSource,
     getCachedOfficialSites,
@@ -636,8 +637,9 @@ export const readerHandlers: HandlerMap = {
     // A reader page the user has not followed, seen from their own tab. Keeps a local tracking-only record
     // (the visit as progress, the title as a row) so the list the page shows has a title to attach to.
     // No source is registered for it, so it is never fetched for in the background, and the identity is
-    // only a namespaced id. Declines without error when the site is registered (chapter:track owns it),
-    // is not one the extension may observe, or the request came from a different site's page.
+    // only a namespaced id. Declines without error when the library already has a source for the site, on
+    // this address or its www twin, followed or switched off (a detected title beside it would list the site
+    // twice), is not one the extension may observe, or the request came from a different site's page.
     "work:track-detected": async (request, ctx) => {
         const none = { supported: false as const }
         const parsedUrl = new URL(request.url)
@@ -662,9 +664,10 @@ export const readerHandlers: HandlerMap = {
         // The site may have been followed while settings were read. The write runs while holding this site's
         // promotion lock, so a move of its titles either finished first (the source is then registered and the
         // visit is dropped) or starts after the write and carries the new row with it. Either way a visit never
-        // recreates the detected title a move has emptied, and this no longer rests on transaction ordering.
+        // recreates the detected title a move has emptied, and this no longer rests on transaction ordering. A
+        // site the library already holds under another address or switched off is declined here too.
         const tracked = await holdPromotion(page.sourceId, async () => {
-            if (findSource(parsedUrl)) return undefined
+            if ((await existingSourceIdFor(parsedUrl)) !== undefined) return undefined
             const track = (mayAdd: boolean) =>
                 trackExternalChapter({
                     url: request.url,
@@ -775,6 +778,7 @@ export const readerHandlers: HandlerMap = {
             }
         }
         if (detectedPageFor(request.url) === undefined || isOfficialHost(parsed.hostname, sites)) return null
+        if ((await existingSourceIdFor(parsed)) !== undefined) return null
         // The address alone is the page's to choose: a detected panel adds titles as it opens, so the tab
         // it would open in must still read as a reader page, as it had to before the first panel went up.
         const tabId = ctx.sender?.tab?.id

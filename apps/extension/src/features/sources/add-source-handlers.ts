@@ -32,6 +32,7 @@ import {
     noteListReadResult,
     profileHostOrigins,
     registerProfile,
+    registeredSourceForHost,
     registerStoredArchProfiles,
     revokeOriginsNotUsedByOthers,
     saveDerivedSeedList,
@@ -117,10 +118,13 @@ export type SourceTurnOnResult =
     | { ok: false; reason: "permission" | "not-off" | "failed"; message: string }
 
 // The supported source this URL belongs to, by page match or, failing that, by host (a supported
-// site's non-chapter pages still belong to it).
+// site's non-chapter pages still belong to it, and so does its www twin).
 export function knownSourceFor(url: URL): { manifest: { id: string; name: string } } | undefined {
-    return findSource(url) ?? sourceRegistry.list().find(a => matchesSourceDomain(url.hostname, a.manifest.domains))
+    return findSource(url) ?? registeredSourceForHost(url.hostname)
 }
+
+const OTHER_ADDRESS_MESSAGE =
+    "This site is already added under its other address (with or without www). Open it from there."
 
 function parseUrl(raw: string): URL | undefined {
     try {
@@ -568,7 +572,11 @@ export async function addSourceFromTab(request: {
     if (known && !upgrade) {
         return fail(
             "unsupported",
-            isProfileSource(known.manifest.id) ? "This site is already added." : "This site is already supported."
+            !isProfileSource(known.manifest.id)
+                ? "This site is already supported."
+                : matchesSourceDomain(url.hostname, sourceRegistry.get(known.manifest.id)?.manifest.domains ?? [])
+                  ? "This site is already added."
+                  : OTHER_ADDRESS_MESSAGE
         )
     }
     if (!upgrade && !isAddableUrl(url)) return fail("unsupported", "This page can't be added as a site.")
@@ -628,9 +636,7 @@ export async function addSourceFromTab(request: {
         return abort(
             fail(
                 "unsupported",
-                isProfileSource(draftProfile.id)
-                    ? "This site is already added under its other address (with or without www). Open it from there."
-                    : "This site is already supported."
+                isProfileSource(draftProfile.id) ? OTHER_ADDRESS_MESSAGE : "This site is already supported."
             )
         )
     }

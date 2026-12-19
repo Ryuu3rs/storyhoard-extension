@@ -35,7 +35,7 @@ import { canonical, isCommittedSeedProfile, seedIsBundled } from "./seed-profile
 import { getSettings } from "../../settings"
 import { forgetSiteOrigins, holdsChosenAccess } from "./site-approvals"
 import { revokeSiteSessions } from "./site-session"
-import { validateProfileScope } from "./source-scope"
+import { onSourceDomain, validateProfileScope } from "./source-scope"
 import type { UpdateMode } from "./update-mode"
 import {
     chaptersForLanguage,
@@ -441,13 +441,26 @@ export async function switchedOffSiteFor(url: URL): Promise<{ id: string; patter
     for (const row of await listArchProfileRows()) {
         if (resolvesToBundledAdapter(row.id)) continue
         const profile = storedRowProfile(row)
-        if (!profile || !matchesSourceDomain(url.hostname, profile.domains)) continue
+        if (!profile || !onSourceDomain(url.hostname, profile.domains)) continue
         const patterns = storedRowAccessPatterns(row)
         if (patterns.length === 0) continue
         if (isProfileSource(row.id) && !(await lacksSiteAccess(row.id))) continue
         return { id: row.id, patterns }
     }
     return undefined
+}
+
+// The registered source whose own domains hold this host, its www twin counted as the same site.
+export function registeredSourceForHost(host: string): SourceAdapter | undefined {
+    return sourceRegistry.list().find(adapter => onSourceDomain(host, adapter.manifest.domains))
+}
+
+// The source the library already has for this page's site: one that reads the page, one registered on the
+// page's host or its www twin, or a stored site that is switched off. Nothing that would file the page under a
+// second source (an observe-only panel, a detected title) may run while this answers.
+export async function existingSourceIdFor(url: URL): Promise<string | undefined> {
+    const live = findSource(url) ?? registeredSourceForHost(url.hostname)
+    return live?.manifest.id ?? (await switchedOffSiteFor(url))?.id
 }
 
 // The seeded, list-less profile that already claims this page's host, if any, as it registers. Such a source
