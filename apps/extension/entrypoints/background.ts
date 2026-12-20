@@ -233,8 +233,8 @@ export default defineBackground(() => {
     // A worker killed mid-fetch never closed its hidden fetch tabs; this worker closes them.
     void startStep("leftover fetch tabs", closeLeftoverInternalTabs)
     void startStep("analytics prune", pruneAnalyticsIfOverdue)
-    // The repair removes placeholders of sites it recognises, so with the added sources missing it waits for a
-    // later start.
+    // The repair reads only the library, never a site. It still waits for a start where the added sources loaded,
+    // so it never removes anything while the worker started broken.
     void startStep("site-wide placeholder repair", async () => {
         if (await userSourcesRegistered()) await repairSiteWideStubs()
     })
