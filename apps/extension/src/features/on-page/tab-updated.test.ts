@@ -6,6 +6,7 @@ const mocks = vi.hoisted(() => ({
     findUpgradeableSeed: vi.fn(),
     knownSourceFor: vi.fn(),
     findSource: vi.fn(),
+    readingSourceFor: vi.fn(),
     captureChapter: vi.fn(),
     clearAddAvailableBadge: vi.fn(),
     nameTitleFromTab: vi.fn(),
@@ -21,7 +22,8 @@ const mocks = vi.hoisted(() => ({
 
 vi.mock("../sources/arch-sources", () => ({
     captureTabSignals: mocks.captureTabSignals,
-    findUpgradeableSeed: mocks.findUpgradeableSeed
+    findUpgradeableSeed: mocks.findUpgradeableSeed,
+    readingSourceFor: mocks.readingSourceFor
 }))
 vi.mock("../sources/add-source-handlers", () => ({
     knownSourceFor: mocks.knownSourceFor,
@@ -63,6 +65,7 @@ beforeEach(() => {
     mocks.isInternalUrl.mockReturnValue(false)
     mocks.knownSourceFor.mockReturnValue(undefined)
     mocks.findSource.mockReturnValue(undefined)
+    mocks.readingSourceFor.mockReturnValue(undefined)
     mocks.findUpgradeableSeed.mockResolvedValue(undefined)
     mocks.captureChapter.mockResolvedValue({ supported: false })
     mocks.clearAddAvailableBadge.mockResolvedValue(undefined)
@@ -127,6 +130,21 @@ describe("cold start: added sources are registered before any decision", () => {
 
         expect(mocks.setAddAvailableBadge).not.toHaveBeenCalled()
         expect(mocks.injectPanelForTab).toHaveBeenCalledTimes(1)
+    })
+})
+
+describe("a chapter on the www twin of an added site", () => {
+    it("gets the site's panel and no add hint", async () => {
+        const twin = "https://www.reader.example/manga/demo-title/chapter-2"
+        mocks.readingSourceFor.mockReturnValue({ manifest: { id: "reader.example", name: "Added Site" } })
+        mocks.knownSourceFor.mockReturnValue({ manifest: { id: "reader.example", name: "Added Site" } })
+
+        await handleTabUpdated(1, { status: "complete" }, { url: twin })
+
+        expect(mocks.injectPanelForTab).toHaveBeenCalledTimes(1)
+        expect(mocks.injectPanelForTab).toHaveBeenCalledWith(1, twin)
+        expect(mocks.setAddAvailableBadge).not.toHaveBeenCalled()
+        expect(mocks.deriveSeedListOnVisit).not.toHaveBeenCalled()
     })
 })
 
