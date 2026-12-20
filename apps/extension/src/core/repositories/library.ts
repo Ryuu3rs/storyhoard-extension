@@ -184,8 +184,9 @@ export function finishedChaptersOnce(): FinishedChapters {
 
 // Whether everything the reader has on the title is also on other titles in the library: every chapter of it, by
 // address key, and finished there wherever this title has any reading of it (finished progress, a history event,
-// its last read chapter or last read address). A page bookmark, or a chapter left part way through, is reading
-// that lives only here. Anything it cannot prove counts as not held.
+// its last read chapter or last read address). A page bookmark, a downloaded chapter, a chapter left part way
+// through, or reading on a chapter id the title has no row for (an import, a folded visit) is reading that lives
+// only here. Anything it cannot prove counts as not held.
 export async function chaptersHeldElsewhere(
     manga: LibraryManga,
     chapters: readonly ChapterRecord[],
@@ -199,6 +200,7 @@ export async function chaptersHeldElsewhere(
         return false
     }
     if ((await db.pageBookmarks.where("mangaId").equals(manga.id).count()) > 0) return false
+    if ((await db.downloads.where("mangaId").equals(manga.id).count()) > 0) return false
     const progress = await db.progress.where("mangaId").equals(manga.id).toArray()
     if (progress.some(row => !row.completed && row.pageIndex > 0)) return false
     const history = await db.historyEvents.where("mangaId").equals(manga.id).toArray()
@@ -207,6 +209,8 @@ export async function chaptersHeldElsewhere(
         ...history.map(event => event.chapterId),
         ...(manga.lastReadChapterId ? [manga.lastReadChapterId] : [])
     ])
+    const chapterIds = new Set(chapters.map(chapter => chapter.id))
+    if ([...mustBeFinished].some(id => !chapterIds.has(id))) return false
     const needs: { key: string | undefined; finished: boolean }[] = chapters.map(chapter => ({
         key: chapterAddressKey(chapter.url),
         finished: mustBeFinished.has(chapter.id)
