@@ -144,3 +144,78 @@ describe("the cost of a drafted chapter pattern on a long address", () => {
         expect(performance.now() - t).toBeLessThan(200)
     })
 })
+
+describe("a site whose chapter addresses all end in a first-page marker", () => {
+    it.each([
+        ["/manga/demo-title/chapter-12-page-1", "/manga/other-title/chapter-13-page-1"],
+        ["/manga/demo-title/chapter-12-p1", "/manga/other-title/chapter-13-p1"],
+        ["/manga/demo-title/chapter-12-Page-1", "/manga/other-title/chapter-13-Page-1"]
+    ])("drafts from %s a pattern that reads it and its siblings", (own, sibling) => {
+        const shape = deriveChapterShape(own)!
+        expect(shape).toBeDefined()
+        const re = new RegExp(shape.chapterMatch)
+        expect(re.exec(own)?.[2]).toBe("12")
+        expect(re.exec(sibling)?.[2]).toBe("13")
+        const item = new RegExp(shape.itemPattern.replace("{slug}", "demo-title"), "g")
+        const sib = own.replace("12", "13")
+        expect([...`<a href="${sib}">13</a>`.matchAll(item)].map(m => m.groups!["chapterUrl"])).toEqual([sib])
+    })
+})
+
+describe("a drafted chapter pattern and the address it was drafted from", () => {
+    it.each([
+        "/manga/demo-title/chapter-4",
+        "/manga/demo-title/chapter-4-the-big-fight",
+        "/manga/demo-title/chapter-4-comments",
+        "/manga/demo-title/chapter-4-Comments",
+        "/manga/demo-title/chapter-4-download",
+        "/manga/demo-title/chapter-4-comments.html",
+        "/manga/demo-title/chapter-12-page-1",
+        "/manga/demo-title/chapter-12-page-2",
+        "/manga/demo-title/chapter-12-p1",
+        "/manga/demo-title/chapter-12-2024-01-05",
+        "/manga/demo-title/chapter-12-the-download",
+        "/manga/demo-title/chapter-6-pg13",
+        "/manga/demo-title/VOL-2/chapter-3",
+        "/manga/demo-title/chapter-4/en-us",
+        "/manga/demo-title-chapter-5",
+        "/reader/en/demo-title-chapter-5",
+        "/manga/demo-title/chapter-4-the-big-fight-comments"
+    ])("always reads %s", pathname => {
+        const shape = deriveChapterShape(pathname)
+        if (shape !== undefined) expect(new RegExp(shape.chapterMatch).test(pathname)).toBe(true)
+    })
+
+    it.each(["/manga/demo-title/chapter-4-comments", "/manga/demo-title/chapter-4-download"])(
+        "drafts nothing from a page of a chapter: %s",
+        pathname => {
+            expect(deriveChapterShape(pathname)).toBeUndefined()
+        }
+    )
+})
+
+describe("a chapter title that holds a page word", () => {
+    const titled = () => deriveChapterShape("/manga/demo-title/chapter-4-the-big-fight")!
+
+    it.each([
+        ["chapter-12-the-download", "12"],
+        ["chapter-3-page-turner", "3"],
+        ["chapter-9-comment-section-war", "9"],
+        ["chapter-30-share-house", "30"],
+        ["chapter-8-the-final-edit", "8"],
+        ["chapter-5-print-club", "5"],
+        ["chapter-6-pg13", "6"]
+    ])("still reads %s as a chapter", (segment, number) => {
+        const path = `/manga/demo-title/${segment}`
+        expect(new RegExp(titled().chapterMatch).exec(path)?.[2]).toBe(number)
+        const item = new RegExp(titled().itemPattern.replace("{slug}", "demo-title"), "g")
+        expect([...`<a href="${path}">x</a>`.matchAll(item)].map(m => m.groups!["chapterUrl"])).toEqual([path])
+    })
+
+    it.each(["chapter-4-Comments", "chapter-4-DOWNLOAD", "chapter-4-Page-2", "chapter-4-the-big-fight-Comments.html"])(
+        "refuses %s whatever its case",
+        segment => {
+            expect(new RegExp(titled().chapterMatch).test(`/manga/demo-title/${segment}`)).toBe(false)
+        }
+    )
+})

@@ -280,12 +280,24 @@ const CHAPTER_SEGMENT = new RegExp(
 )
 // The words after the number in a chapter segment under a series directory ("chapter-12-the-big-fight",
 // "chapter-12-2024-01-05") belong to that one chapter, so they stay open: to the end of the segment in an address,
-// and to the end of the attribute in an href. A word there that names another page of the chapter (its comments, a
-// download, a page number) is never part of a chapter title.
-const ANOTHER_PAGE =
-    "(?:downloads?|report|print|share|comments?|discuss(?:ions?)?|reviews?|repl(?:y|ies)|edit|login|dl|pages?[0-9]*|pg[0-9]*|p[0-9]+)(?![a-zA-Z0-9])"
-const CHAPTER_POST = `(?:(?![^/]*?[-_.]${ANOTHER_PAGE})[-_][^/]*)?`
-const ITEM_CHAPTER_POST = `(?:(?![^/"'<>\\s#?]*?[-_.]${ANOTHER_PAGE})[-_][^/"'<>\\s#?]*)?`
+// and to the end of the attribute in an href. Words that end the segment and name another page of the chapter are
+// not a title: a page number or its comments after any title ("chapter-4-the-big-fight-comments"), or a download,
+// print or report page alone after the number ("chapter-4-download"). The same word inside a title
+// ("chapter-12-the-download", "chapter-5-print-club") is the title. Any case, so written as character classes.
+const anyCase = (source: string): string => source.replace(/[a-z]/g, c => `[${c}${c.toUpperCase()}]`)
+const PAGE_NUMBER_WORD = anyCase("(?:pages?[-_.]?[0-9]+|pg[-_.][0-9]+|p[0-9]+)")
+const COMMENTS_WORD = anyCase("(?:comments?|discuss(?:ions?)?|repl(?:y|ies)|reviews?)")
+const ALONE_WORD = anyCase("(?:downloads?|report|print|share|edit|login|dl)")
+const FILE_EXTENSION = "(?:\\.[a-zA-Z0-9]{1,5})?"
+const notAnotherPage = (part: string): string => {
+    const end = `${FILE_EXTENSION}(?!${part})`
+    return `(?!(?:[-_][0-9]{1,6})?[-_.]${ALONE_WORD}${end}|${part}*?[-_.](?:${COMMENTS_WORD}|${PAGE_NUMBER_WORD})${end})`
+}
+const CHAPTER_POST = `(?:${notAnotherPage("[^/]")}[-_][^/]*)?`
+const ITEM_CHAPTER_POST = `(?:${notAnotherPage("[^/\"'<>\\s#?]")}[-_][^/"'<>\\s#?]*)?`
+const OPEN_POST = new RegExp(`^${CHAPTER_POST}$`)
+// A site whose every chapter address ends in a first-page marker ("chapter-12-page-1", "chapter-12-p1").
+const FIRST_PAGE_POST = /^[-_.](?:pages?|pg|p)[-_.]?0*1(?:\.[a-z0-9]{1,5})?$/i
 const CHAPTER_KEYWORD_SEGMENT = /^(?:chapter|chap|ch|episode|ep)$/i
 // Path directories that mark a series/reader area, so a bare numeric segment under one
 // ("/manga/<slug>/42", "/comic/<slug>/105") can be read as the chapter number even with no
@@ -396,9 +408,12 @@ export function deriveChapterShape(pathname: string): ChapterShape | undefined {
         // Non-embedded needs a directory in front to name the series; a bare numbered chapter at the
         // root ("/chapter-12") with no title cannot, so it is not a recognisable shape.
         if (ci < 1) continue
-        // A series-name lead ("one-piece-chapter-12") stays generic so it matches every series.
+        // A series-name lead ("one-piece-chapter-12") stays generic so it matches every series. A first-page
+        // marker after the number is kept as written; any other page of the chapter is not a chapter.
+        const openPost = OPEN_POST.test(post)
+        if (!openPost && !FIRST_PAGE_POST.test(post)) return undefined
         const piece = (num: string, open: string): string =>
-            `${lead ? "[^/\"'<>]*[-_]" : ""}${escapeRegex(kw)}${num}${post ? open : ""}`
+            `${lead ? "[^/\"'<>]*[-_]" : ""}${escapeRegex(kw)}${num}${post ? (openPost ? open : escapeRegex(post)) : ""}`
         // A volume directory is not the series, unless a reader directory sits right in front of it, which
         // makes it the only thing that can name the series ("/manga/volume-3/chapter-1").
         const overVolume = ci >= 2 && VOLUME_SEGMENT.test(segs[ci - 1]!) && !READER_DIR_SEGMENT.test(segs[ci - 2]!)
@@ -491,8 +506,10 @@ export function deriveChapterShape(pathname: string): ChapterShape | undefined {
     // The number group becomes non-capturing: the visible anchor text is the number source here. One
     // optional wrapper tag (a <span> inside the <a>) is tolerated before the text.
     const itemTextPath = itemPath.replace("(?<chapterNumber>", "(?:")
+    const chapterMatch = `^/${chapterPath}/?$`
+    if (!new RegExp(chapterMatch).test(pathname)) return undefined
     return {
-        chapterMatch: `^/${chapterPath}/?$`,
+        chapterMatch,
         mangaMatch: `^/${[...prefixRegex, "([^/]+)"].join("/")}/?$`,
         seriesTemplate: `/${[...prefix, "{slug}"].join("/")}`,
         itemPattern: `href=["']${itemUrl(itemPath)}["']`,
