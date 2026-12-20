@@ -64,6 +64,8 @@
     // so the click handler can call permissions.request as its very first await: Firefox only honours
     // the request while the click's user gesture is still live.
     let accessHeldBefore = false
+    // Each of the detected site's addresses whose access was already held then: an add gives back only the others.
+    let originsHeldBefore: string[] = []
     // The same for the registered source's chapter on screen, which "Add to library" adds.
     let pageAccessHeld = false
 
@@ -89,6 +91,7 @@
             kind,
             url: activeTab.url,
             origins,
+            granted: origins.filter(origin => !originsHeldBefore.includes(origin)),
             at: Date.now(),
             ...(activeTab.id !== undefined ? { tabId: activeTab.id } : {})
         }
@@ -199,13 +202,19 @@
                 url: tab.url,
                 ...(tab.id !== undefined ? { tabId: tab.id } : {})
             })
-            detected = result
-            // The plain array from the reply, not the reactive copy: Chromium's permissions API refuses a proxy.
+            // The plain array from the reply, not the reactive copy: Chromium's permissions API refuses a proxy. What
+            // is held is read before the result is shown, so the Add or Turn on button never acts on a missing snapshot.
+            // An origin whose check fails counts as held: access that cannot be seen is never given back.
             if (result.status === "found" || result.status === "off") {
-                accessHeldBefore = await browser.permissions
-                    .contains({ origins: result.permissionOrigins })
-                    .catch(() => false)
+                const held = await Promise.all(
+                    result.permissionOrigins.map(origin =>
+                        browser.permissions.contains({ origins: [origin] }).catch(() => true)
+                    )
+                )
+                originsHeldBefore = result.permissionOrigins.filter((_, i) => held[i])
+                accessHeldBefore = held.every(Boolean)
             }
+            detected = result
         } catch {
             detected = { status: "none" }
         }
@@ -219,7 +228,7 @@
         message = ""
         findOnSourceId = null
         const origins = $state.snapshot(detected.permissionOrigins)
-        const requestedNow = !accessHeldBefore
+        const grantedOrigins = origins.filter(origin => !originsHeldBefore.includes(origin))
         if (handOffSiteGrant("add", origins)) return
         try {
             // First await of the click: resolves true without a prompt when access is already held.
@@ -231,10 +240,11 @@
                 type: "source:add-from-tab",
                 url: activeTab.url,
                 ...(activeTab.id !== undefined ? { tabId: activeTab.id } : {}),
-                grantedByCaller: requestedNow
+                grantedOrigins
             })
+            // The add gives back the access it was given (grantedOrigins) unless another add of the same site
+            // still needs it, so the popup removes nothing itself.
             if (!result.ok) {
-                if (requestedNow) await browser.permissions.remove({ origins }).catch(() => false)
                 message = result.message
                 return
             }
@@ -323,8 +333,9 @@
         allSitesHeld = true
         await sendRuntimeMessage({ type: "source:follow-all" }).catch(() => undefined)
         message = "Done. Reader sites are now followed as you visit them."
-        busy = false
+        // The buttons stay busy until the page and the access now held are read again.
         await detectCurrentPage()
+        busy = false
     }
 
     function dismissFollowAll(): void {

@@ -35,7 +35,7 @@ import { canonical, isCommittedSeedProfile, seedIsBundled } from "./seed-profile
 import { getSettings } from "../../settings"
 import { forgetSiteOrigins, holdsChosenAccess } from "./site-approvals"
 import { revokeSiteSessions } from "./site-session"
-import { validateProfileScope } from "./source-scope"
+import { onSourceDomain, validateProfileScope, withoutWww } from "./source-scope"
 import type { UpdateMode } from "./update-mode"
 import {
     chaptersForLanguage,
@@ -413,13 +413,15 @@ export async function registerStoredArchProfiles(options: { onlyUnresolved?: boo
 // the checks above) would stay registered in memory, invisible to the source list and unremovable,
 // until the worker restarted. Anything this module registered that is not re-registered is dropped.
 export async function resyncStoredArchProfiles(): Promise<void> {
-    const before = new Set(profileAdapters.keys())
+    const before = new Map(profileAdapters)
     const registered = await registerStoredRows({ onlyUnresolved: true })
-    for (const id of new Set([...before, ...registered])) {
+    for (const id of new Set([...before.keys(), ...registered])) {
         if (before.has(id) !== registered.has(id)) await forgetCoverLookups(id)
     }
     for (const [id, adapter] of [...profileAdapters]) {
         if (registered.has(id)) continue
+        // A site added while the stored rows were read registered itself after its own checks; its row is kept.
+        if (before.get(id) !== adapter && (await db.archProfiles.get(id))) continue
         if (getSourceById(id) === adapter) sourceRegistry.unregister(id)
         profileAdapters.delete(id)
         siteAccessPatterns.delete(id)
@@ -441,13 +443,74 @@ export async function switchedOffSiteFor(url: URL): Promise<{ id: string; patter
     for (const row of await listArchProfileRows()) {
         if (resolvesToBundledAdapter(row.id)) continue
         const profile = storedRowProfile(row)
-        if (!profile || !matchesSourceDomain(url.hostname, profile.domains)) continue
+        if (!profile || !onSourceDomain(url.hostname, profile.domains)) continue
         const patterns = storedRowAccessPatterns(row)
         if (patterns.length === 0) continue
         if (isProfileSource(row.id) && !(await lacksSiteAccess(row.id))) continue
         return { id: row.id, patterns }
     }
     return undefined
+}
+
+// The registered sources whose own domains hold this host, its www twin counted as the same site.
+function sourcesForSite(host: string): SourceAdapter[] {
+    return sourceRegistry.list().filter(adapter => onSourceDomain(host, adapter.manifest.domains))
+}
+
+// The registered source for this host's site: the one on the host itself before one on its www twin.
+export function registeredSourceForHost(host: string): SourceAdapter | undefined {
+    const sources = sourcesForSite(host)
+    return sources.find(adapter => matchesSourceDomain(host, adapter.manifest.domains)) ?? sources[0]
+}
+
+// The source the library already has for this page's site: one that reads the page, one registered on the
+// page's host or its www twin, or a stored site that is switched off. An add must not create a second one.
+export async function existingSourceIdFor(url: URL): Promise<string | undefined> {
+    const live = findSource(url) ?? registeredSourceForHost(url.hostname)
+    return live?.manifest.id ?? (await switchedOffSiteFor(url))?.id
+}
+
+// The page moved onto one of the source's own hosts, when the page is on that host's www twin and the source reads
+// it there as a chapter. Built from the source's host alone, so a port or user name the page carried is not kept.
+// A page the source reads only as a series page is not filed under it: a chapter address the source's series
+// pattern happens to cover would otherwise be dropped, tracked by neither the source nor detection.
+function twinAddressUnder(source: SourceAdapter, url: URL): URL | undefined {
+    const site = withoutWww(url.hostname)
+    for (const domain of source.manifest.domains) {
+        if (domain.startsWith("*.") || withoutWww(domain) !== site) continue
+        const own = new URL(`${url.protocol}//${domain}${url.pathname}${url.search}${url.hash}`)
+        if (source.match(own) === "chapter") return own
+    }
+    return undefined
+}
+
+// A chapter page on the www twin of a registered source's site, moved to the address on the source's own host,
+// when the source reads it there. Undefined when a source reads the page as it is, when a source is registered on
+// the page's own host (the page is that source's, read or not), and when more than one twin source would read it.
+export function twinAddressFor(url: URL): { source: SourceAdapter; url: URL } | undefined {
+    if (findSource(url)) return undefined
+    const sources = sourcesForSite(url.hostname)
+    if (sources.some(adapter => matchesSourceDomain(url.hostname, adapter.manifest.domains))) return undefined
+    const reads = sources.flatMap(source => {
+        const own = twinAddressUnder(source, url)
+        return own ? [{ source, url: own }] : []
+    })
+    return reads.length === 1 ? reads[0] : undefined
+}
+
+// The address a page is recorded under: its twin on the source's own host when only that one is read.
+export function sourceAddressFor(url: string): string {
+    try {
+        return twinAddressFor(new URL(url))?.url.toString() ?? url
+    } catch {
+        return url
+    }
+}
+
+// The registered source the reading on this page is filed under, on its own address or, for a chapter, its www
+// twin's. While one answers, the page is not observed as a site of its own.
+export function readingSourceFor(url: URL): SourceAdapter | undefined {
+    return findSource(url) ?? twinAddressFor(url)?.source
 }
 
 // The seeded, list-less profile that already claims this page's host, if any, as it registers. Such a source
@@ -501,10 +564,17 @@ async function learnFrom(url: URL): Promise<boolean> {
     return false
 }
 
+// A page on the site's www twin teaches it too, unless another source is registered on the page's own host: only
+// the path is learned, and the twin's chapters are then recorded under the site's own address. A page the site
+// already reads as a chapter, on its own host or its twin, teaches nothing.
 async function learnOnce(url: URL): Promise<boolean | "row changed"> {
-    if (findSource(url)?.match(url) === "chapter") return false
+    if (findSource(url)?.match(url) === "chapter" || twinAddressFor(url)) return false
+    const onPageHost = sourceRegistry
+        .list()
+        .find(adapter => matchesSourceDomain(url.hostname, adapter.manifest.domains))
     for (const [id, adapter] of profileAdapters) {
-        if (!isTrackingOnlySource(id) || !matchesSourceDomain(url.hostname, adapter.manifest.domains)) continue
+        if (!isTrackingOnlySource(id) || !onSourceDomain(url.hostname, adapter.manifest.domains)) continue
+        if (onPageHost && onPageHost.manifest.id !== id) continue
         const row = await db.archProfiles.get(id)
         if (!row || rowOrigin(row) !== "seed" || vouchedBySeed(row)) continue
         const live = storedRowProfile(row)
@@ -519,7 +589,10 @@ async function learnOnce(url: URL): Promise<boolean | "row changed"> {
             match: { ...parsed.profile.match, chapter: shape.chapterMatch }
         })
         if (!taught.ok) continue
-        const shapes = [...learnedShapesOf(row, live), shape.chapterMatch].slice(-MAX_LEARNED_CHAPTERS)
+        const shapes = [
+            ...learnedShapesOf(row, live).filter(known => known !== shape.chapterMatch),
+            shape.chapterMatch
+        ].slice(-MAX_LEARNED_CHAPTERS)
         const before = canonical([row.profile, row.learnedChapters])
         const stored = await storeLearnedSiteAddress(
             id,
@@ -947,11 +1020,16 @@ export async function profileHostOrigins(): Promise<string[]> {
 }
 
 // Give back the host access a user-added source held, except for any origin another registered
-// profile still uses. Best effort: a leftover grant is harmless without a registered source.
-export async function revokeOriginsNotUsedByOthers(origins: string[], exceptId: string): Promise<string[]> {
+// profile still uses. Best effort: a leftover grant is harmless without a registered source. `keep` is asked once
+// the stored sites are read, right before revoking: when it answers true, nothing is revoked.
+export async function revokeOriginsNotUsedByOthers(
+    origins: string[],
+    exceptId: string,
+    keep?: () => boolean
+): Promise<string[]> {
     const shared = await originsUsedByOtherProfiles(exceptId)
     const revocable = [...new Set(origins)].filter(pattern => !shared.has(pattern))
-    if (revocable.length === 0) return []
+    if (revocable.length === 0 || keep?.()) return []
     try {
         await browser.permissions.remove({ origins: revocable })
     } catch {
@@ -976,6 +1054,9 @@ export async function deleteImportedProfile(id: string): Promise<boolean> {
         parsed.ok && validateProfileScope(parsed.profile)
             ? [...parsed.profile.origins, ...(parsed.profile.imageOrigins ?? [])]
             : []
+    // The row goes first: a resync that reads the stored rows meanwhile would otherwise register the site again
+    // after it was unregistered here, leaving a live source with no row.
+    await deleteArchProfile(id)
     sourceRegistry.unregister(id)
     profileAdapters.delete(id)
     trackingOnlyIds.delete(id)
@@ -983,7 +1064,6 @@ export async function deleteImportedProfile(id: string): Promise<boolean> {
     textNumberedIds.delete(id)
     renderedSelectorsById.delete(id)
     clearExtraSourceOrigins(id)
-    await deleteArchProfile(id)
     await forgetProfileHealth(id).catch(() => undefined)
     const released = await revokeOriginsNotUsedByOthers(granted, id)
     await forgetSiteOrigins(released).catch(() => undefined)

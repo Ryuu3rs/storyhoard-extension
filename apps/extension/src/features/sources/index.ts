@@ -9,10 +9,12 @@ export {
     isTrackingOnlySource,
     lacksSiteAccess,
     learnSiteChapterAddress,
+    readingSourceFor,
     renderedSelectorsOf,
     resyncStoredArchProfiles,
     rollBackHealedRecipe,
-    rowOrigin
+    rowOrigin,
+    sourceAddressFor
 } from "./arch-sources"
 export { DETECTED_SOURCE_PREFIX, detectedPageFor, isDetectedSourceId } from "./detected-site"
 export { isHostnameTitle } from "./fix-it-groups"
@@ -30,14 +32,8 @@ export { runSourceMigrationSeed } from "./seed-register"
 export { onSiteApprovalsChanged } from "./site-approvals"
 export { recordChallengedSites } from "./site-session"
 export { isReadSource, visitTo } from "./site-visit"
-export {
-    getRankedSourceOrder,
-    labelForSource,
-    listSourceLabels,
-    listSourcePingTargets,
-    onSourceDomain
-} from "./source-prefs"
-export { isAddableUrl, registrableDomain } from "./source-scope"
+export { getRankedSourceOrder, labelForSource, listSourceLabels, listSourcePingTargets } from "./source-prefs"
+export { isAddableUrl, onSourceDomain, registrableDomain } from "./source-scope"
 export {
     chaptersForLanguage,
     checkSourcePermission,
