@@ -68,6 +68,7 @@ const { resolveChapterUrl, findSource, listChaptersForSource, resolveCoverFor, r
 const { fetchCoverBlob } = await import("../library/covers")
 const { resolveMetadata } = await import("../metadata")
 const { refreshExternalMangaMetadata } = await import("../on-page")
+const { repairSiteWideStubs } = await import("../on-page/capture")
 const { resolveSource } = await import("../titles/source-resolver")
 const { importHandlers } = await import("../imports/handlers")
 const { applyUpdateCheckResult } = await import("../../core/repositories/library")
@@ -4495,6 +4496,161 @@ describe("a restore or import over removals the account already took", () => {
             expect(account.answers.length, log.join(", ")).toBe(sent)
         }
     )
+})
+
+// The startup repair removes a placeholder older versions made, named after the site, once its chapters are
+// recorded again on real titles. It decides on a row read before seconds of network, so another device's edit
+// pulled meanwhile, or a removal made there, must be what both devices and the account end on.
+describe("a placeholder named after a site, repaired on one device while the other changes it", () => {
+    const HOST = "stub-reader.example"
+    const CHAPTER = "d4de9439-f8b7-44f2-9d50-8dc6ecc50900"
+    const ORIGIN = `https://${HOST}`
+    const STUB = `stubsite:manga:/chapter/${CHAPTER}/1`
+    const REAL = "stubsite:manga:real"
+    const placeholder = (): LibraryManga => ({
+        id: STUB,
+        title: HOST,
+        normalizedTitle: HOST,
+        sourceId: "stubsite",
+        sourceUrl: `${ORIGIN}/chapter/${CHAPTER}/1`,
+        mangaUrl: ORIGIN,
+        authors: [],
+        status: "unknown",
+        addedAt: Date.now(),
+        updatedAt: Date.now()
+    })
+
+    function readsTheSite(gate?: Promise<void>, asked?: () => void) {
+        vi.mocked(findSource).mockReturnValue({
+            manifest: { id: "stubsite", name: "Stub" },
+            match: () => "chapter",
+            parseMangaUrl: () => null
+        } as never)
+        vi.mocked(resolveChapterUrl).mockImplementation(async (url: string) => {
+            asked?.()
+            await gate
+            const chapter = new URL(url).pathname.split("/")[2]!
+            return {
+                manga: {
+                    manga: {
+                        id: REAL,
+                        title: "Real Title",
+                        normalizedTitle: "real title",
+                        sourceId: "stubsite",
+                        authors: [],
+                        status: "unknown",
+                        addedAt: Date.now(),
+                        updatedAt: Date.now()
+                    },
+                    sourceId: "stubsite",
+                    sourceMangaId: "real",
+                    url: `${ORIGIN}/title/real`
+                },
+                chapter: {
+                    id: `stubsite:chapter:${chapter}`,
+                    mangaId: REAL,
+                    sourceId: "stubsite",
+                    title: "Chapter 5",
+                    url,
+                    sortKey: 5
+                },
+                pages: []
+            } as never
+        })
+    }
+
+    // The harness keeps no chapter rows between steps, so the placeholder's page turns are laid down each time.
+    async function seedPageTurns() {
+        if (!(await db.manga.get(STUB))) return
+        for (let page = 1; page <= 3; page += 1) {
+            await db.chapters.put({
+                id: `${STUB}:ext:${page}`,
+                mangaId: STUB,
+                sourceId: "stubsite",
+                title: "External chapter",
+                url: `${ORIGIN}/chapter/${CHAPTER}/${page}`,
+                sortKey: Number.POSITIVE_INFINITY
+            })
+        }
+    }
+
+    const names = (device: Device) => Object.fromEntries(device.manga.map(m => [m.id, m.title]))
+
+    it.each([
+        {
+            edit: "renamed",
+            change: () =>
+                titles.setSeriesDetails(STUB, {
+                    name: { title: "My series", normalizedTitle: "my series" }
+                })
+        },
+        { edit: "rated", change: () => rateHere(STUB, 4) }
+    ])("an edit B syncs while A's repair is on the network survives everywhere ($edit)", async ({ edit, change }) => {
+        const [a, b] = await startWith(placeholder())
+        await on(b, change)
+        await sync(b)
+
+        let release!: () => void
+        const gate = new Promise<void>(resolve => (release = resolve))
+        let asked!: () => void
+        const askedOnce = new Promise<void>(resolve => (asked = resolve))
+        readsTheSite(gate, asked)
+        tick()
+        await on(a, async () => {
+            await seedPageTurns()
+            const repair = repairSiteWideStubs()
+            await askedOnce
+            const profile = await runAccountSync()
+            expect(profile.syncProblem).toBeUndefined()
+            release()
+            await repair
+        })
+        await converge(a, b)
+
+        const want = edit === "renamed" ? { title: "My series" } : { title: HOST, rating: 4 }
+        const got = (row: unknown) => {
+            const r = (row ?? {}) as Record<string, unknown>
+            return edit === "renamed" ? { title: r["title"] } : { title: r["title"], rating: r["rating"] }
+        }
+        expect({
+            a: got(a.manga.find(m => m.id === STUB)),
+            b: got(b.manga.find(m => m.id === STUB)),
+            account: got(account.live().get(STUB))
+        }).toEqual({ a: want, b: want, account: want })
+        expect(names(a)[REAL], "the chapter was recorded on its real title too").toBe("Real Title")
+        for (const device of [a, b]) await settled(device)
+    })
+
+    it.each(SEEDS)("removed on B in any order against A's repair, it does not come back (seed %i)", async seed => {
+        const random = rng(seed)
+        const [a, b] = await startWith(placeholder())
+        readsTheSite()
+        const steps = shuffle(
+            [
+                async () => {
+                    await on(b, () => removeHere(STUB))
+                    await sync(b)
+                },
+                () =>
+                    on(a, async () => {
+                        tick()
+                        await seedPageTurns()
+                        await repairSiteWideStubs()
+                    }),
+                () => sync(a)
+            ],
+            random
+        )
+        for (const step of steps) await step()
+        await converge(a, b)
+
+        expect({
+            a: a.manga.some(m => m.id === STUB),
+            b: b.manga.some(m => m.id === STUB),
+            account: account.live().has(STUB)
+        }).toEqual({ a: false, b: false, account: false })
+        for (const device of [a, b]) await settled(device)
+    })
 })
 
 describe("the two-device harness", () => {
