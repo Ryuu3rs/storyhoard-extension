@@ -471,20 +471,22 @@ export async function existingSourceIdFor(url: URL): Promise<string | undefined>
 }
 
 // The page moved onto one of the source's own hosts, when the page is on that host's www twin and the source reads
-// it there. Built from the source's host alone, so a port or user name the page carried is not kept.
+// it there as a chapter. Built from the source's host alone, so a port or user name the page carried is not kept.
+// A page the source reads only as a series page is not filed under it: a chapter address the source's series
+// pattern happens to cover would otherwise be dropped, tracked by neither the source nor detection.
 function twinAddressUnder(source: SourceAdapter, url: URL): URL | undefined {
     const site = withoutWww(url.hostname)
     for (const domain of source.manifest.domains) {
         if (domain.startsWith("*.") || withoutWww(domain) !== site) continue
         const own = new URL(`${url.protocol}//${domain}${url.pathname}${url.search}${url.hash}`)
-        if (source.match(own) !== "none") return own
+        if (source.match(own) === "chapter") return own
     }
     return undefined
 }
 
-// A page on the www twin of a registered source's site, moved to the address on the source's own host, when the
-// source reads it there. Undefined when a source reads the page as it is, when a source is registered on the
-// page's own host (the page is that source's, read or not), and when more than one twin source would read it.
+// A chapter page on the www twin of a registered source's site, moved to the address on the source's own host,
+// when the source reads it there. Undefined when a source reads the page as it is, when a source is registered on
+// the page's own host (the page is that source's, read or not), and when more than one twin source would read it.
 export function twinAddressFor(url: URL): { source: SourceAdapter; url: URL } | undefined {
     if (findSource(url)) return undefined
     const sources = sourcesForSite(url.hostname)
@@ -505,8 +507,8 @@ export function sourceAddressFor(url: string): string {
     }
 }
 
-// The registered source the reading on this page is filed under, on its own address or its www twin's. While one
-// answers, the page is not observed as a site of its own.
+// The registered source the reading on this page is filed under, on its own address or, for a chapter, its www
+// twin's. While one answers, the page is not observed as a site of its own.
 export function readingSourceFor(url: URL): SourceAdapter | undefined {
     return findSource(url) ?? twinAddressFor(url)?.source
 }
@@ -562,10 +564,16 @@ async function learnFrom(url: URL): Promise<boolean> {
     return false
 }
 
+// A page on the site's www twin teaches it too, unless another source is registered on the page's own host: only
+// the path is learned, and the twin's chapters are then recorded under the site's own address.
 async function learnOnce(url: URL): Promise<boolean | "row changed"> {
     if (findSource(url)?.match(url) === "chapter") return false
+    const onPageHost = sourceRegistry
+        .list()
+        .find(adapter => matchesSourceDomain(url.hostname, adapter.manifest.domains))
     for (const [id, adapter] of profileAdapters) {
-        if (!isTrackingOnlySource(id) || !matchesSourceDomain(url.hostname, adapter.manifest.domains)) continue
+        if (!isTrackingOnlySource(id) || !onSourceDomain(url.hostname, adapter.manifest.domains)) continue
+        if (onPageHost && onPageHost.manifest.id !== id) continue
         const row = await db.archProfiles.get(id)
         if (!row || rowOrigin(row) !== "seed" || vouchedBySeed(row)) continue
         const live = storedRowProfile(row)

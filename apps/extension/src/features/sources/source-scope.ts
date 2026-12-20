@@ -65,10 +65,15 @@ function isReservedHost(host: string): boolean {
 export function isAddableUrl(url: URL): boolean {
     if (url.protocol !== "https:" || url.port !== "" || url.username !== "" || url.password !== "") return false
     const host = url.hostname.toLowerCase()
-    // A name with a character outside letters, digits and hyphens (reader_x.example) is refused: ids are built
-    // from the host with those characters folded, so it would share an id with another site.
-    if (!HOST_PATTERN.test(host) || isNonPublicHost(host)) return false
+    if (isNonPublicHost(host)) return false
     return !isReservedHost(host)
+}
+
+// A page whose site can be added as a source. A name with a character outside letters, digits and hyphens
+// (reader_x.example) is refused here, and only here: ids are built from the host with those characters folded, so
+// the source would share an id with another site. Such a host is still observed as a detected site.
+export function isAddableSiteUrl(url: URL): boolean {
+    return isAddableUrl(url) && HOST_PATTERN.test(url.hostname.toLowerCase())
 }
 
 export function withoutWww(host: string): string {

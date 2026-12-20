@@ -59,7 +59,7 @@ import { deleteArchProfile, putArchProfile } from "../../core/repositories/sourc
 import { forgetCoverLookups } from "../../core/repositories/covers"
 import { recordHealAttempt } from "./profile-health"
 import { approveSiteOrigins } from "./site-approvals"
-import { isAddableUrl, validateProfileScope } from "./source-scope"
+import { isAddableSiteUrl, validateProfileScope } from "./source-scope"
 import { findSource, identifyUnder } from "./sources"
 import type { UpdateMode } from "./update-mode"
 import { fromContentScript, fromExtensionPage, type HandlerMap } from "../../background/handler-types"
@@ -212,7 +212,7 @@ function stillOnValidatedOrigin(signalsUrl: string, validated: URL, upgradeId?: 
     if (!captured || captured.origin !== validated.origin) return false
     const known = knownSourceFor(captured)
     if (upgradeId !== undefined) return known?.manifest.id === upgradeId
-    return !known && isAddableUrl(captured)
+    return !known && isAddableSiteUrl(captured)
 }
 
 // Draft from a chapter page, taking over the id and name of the tracking-only stand-in when one is
@@ -557,7 +557,7 @@ export async function detectSource(request: { url: string; tabId?: number | unde
           }
         : { status: "none" }
     if (known && !upgrade) return knownResult
-    if (!upgrade && !isAddableUrl(url)) return { status: "none" }
+    if (!upgrade && !isAddableSiteUrl(url)) return { status: "none" }
     if (!looksLikeChapterUrl(request.url)) return knownResult
 
     // Inspect the page only when host access is already held; otherwise infer from the URL alone
@@ -674,7 +674,7 @@ async function addFromPage({
             )
         )
     }
-    if (!upgrade && !isAddableUrl(url)) return abort(fail("unsupported", "This page can't be added as a site."))
+    if (!upgrade && !isAddableSiteUrl(url)) return abort(fail("unsupported", "This page can't be added as a site."))
     if (!upgrade && (await offSiteFor(url, known))) {
         return abort(
             fail(
@@ -766,12 +766,14 @@ async function addFromPage({
     const saved = await holdSiteAdd(profile.id, async (): Promise<SourceAddResult | undefined> => {
         let stored = false
         try {
-            const taken = sourceRegistry.get(profile.id)
-            if (taken || (await db.archProfiles.get(profile.id)) || (await existingSourceIdFor(url))) {
-                return fail(
-                    "unsupported",
-                    taken && !isProfileSource(profile.id) ? "This site is already supported." : OTHER_ADDRESS_MESSAGE
-                )
+            const existing = sourceRegistry.get(profile.id)
+                ? profile.id
+                : (await db.archProfiles.get(profile.id))
+                  ? profile.id
+                  : await existingSourceIdFor(url)
+            if (existing !== undefined) {
+                const bundled = sourceRegistry.get(existing) !== undefined && !isProfileSource(existing)
+                return fail("unsupported", bundled ? "This site is already supported." : OTHER_ADDRESS_MESSAGE)
             }
             await putArchProfile(profile.id, profile, "user")
             stored = true
