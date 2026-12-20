@@ -35,9 +35,8 @@ const chapterOf = (row: StoredArchProfile | undefined): unknown =>
 
 // Each compiles, so a check for regex validity alone lets it through.
 const UNSOUND = [
-    ["no number group", "^/manga/([^/]+)/chapter-[0-9]+/?$"],
-    ["no group at all", "^/manga/[^/]+/chapter-[0-9]+/?$"],
     ["claims the root", "^/(.*?)/?([0-9]*)$"],
+    ["claims the root and names no group", "^/.*$"],
     ["claims the series pages", "^/manga/([^/]+)/?([0-9]*)/?$"],
     ["claims every page", "^/([^/]*)()"]
 ]
@@ -47,9 +46,11 @@ describe("a learned chapter shape that arrives by sync or import", () => {
         expect(isSoundChapterShape(shape!, seedRow(undefined))).toBe(false)
     })
 
-    it("is sound when it reads a series and a number of chapter pages only", () => {
+    it("is sound when it claims chapter pages only, however many groups it has", () => {
         expect(isSoundChapterShape(LOCAL, seedRow(undefined))).toBe(true)
         expect(isSoundChapterShape(OTHER, seedRow(undefined))).toBe(true)
+        expect(isSoundChapterShape("^/manga/([^/]+)/chapter-[0-9]+/?$", seedRow(undefined))).toBe(true)
+        expect(isSoundChapterShape("^/manga/[^/]+/chapter-[0-9]+/?$", seedRow(undefined))).toBe(true)
     })
 
     it.each(UNSOUND)("never replaces the local chapter address when it has %s", (_why, shape) => {
@@ -68,6 +69,18 @@ describe("a learned chapter shape that arrives by sync or import", () => {
         const merged = incomingArchProfileRow(seedRow(undefined), seedRow(UNSOUND[0]![1], [UNSOUND[0]![1]]))
         expect(chapterOf(merged)).toBeUndefined()
         expect(merged?.learnedChapters).toBeUndefined()
+    })
+
+    it("keeps a chapter address whose series comes from the page, not the address, through every merge", () => {
+        const idOnly = "^/chapters/[0-9A-HJKMNP-TV-Za-hjkmnp-tv-z]{26}(?:/.*)?$"
+        expect(isSoundChapterShape(idOnly, seedRow(idOnly))).toBe(true)
+        expect(seedRowShapes(seedRow(idOnly))).toEqual([idOnly])
+        const once = incomingArchProfileRow(seedRow(idOnly), seedRow(idOnly))
+        expect(chapterOf(once)).toBe(idOnly)
+        expect(once?.learnedChapters).toEqual([idOnly])
+        expect(isSoundChapterShape(idOnly, once!)).toBe(true)
+        expect(chapterOf(incomingArchProfileRow(once, seedRow(idOnly, [idOnly])))).toBe(idOnly)
+        expect(chapterOf(incomingArchProfileRow(seedRow(undefined), seedRow(idOnly)))).toBe(idOnly)
     })
 
     it("still merges the sound shapes both devices learned", () => {

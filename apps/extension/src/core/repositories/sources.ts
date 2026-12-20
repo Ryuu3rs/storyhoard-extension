@@ -58,9 +58,11 @@ function seriesSamplePath(parts: ProfileParts | undefined): string | undefined {
     return URL.canParse(address, base) ? new URL(address, base).pathname : undefined
 }
 
-// A learned chapter shape reads a series (group 1) and a chapter number (group 2), and claims neither the site's
-// root nor its series pages. A row that arrived by restore, import or sync pull can carry any pattern that compiles,
-// and one that claims every page would file the whole site's pages as chapters.
+// A chapter shape claims neither the site's root nor its series pages. A row that arrived by restore, import or sync
+// pull can carry any pattern that compiles, and one that claims every page would file the whole site's pages as
+// chapters. How many groups it has says nothing: a chapter address may name no series or no number at all
+// ("/chapters/<id>": the chapter page's link to its series files it, the page names the number), and a merge lists
+// such a written address among the learned ones.
 export function isSoundChapterShape(shape: string, row: StoredArchProfile): boolean {
     if (shape.length > MAX_REGEX_LENGTH || regexComplexityIssue(shape) !== undefined) return false
     let read: RegExp
@@ -69,7 +71,6 @@ export function isSoundChapterShape(shape: string, row: StoredArchProfile): bool
     } catch {
         return false
     }
-    if ((new RegExp(`${shape}|`).exec("")?.length ?? 0) < 3) return false
     const series = seriesSamplePath(partsOf(row))
     return !read.test("/") && (series === undefined || (!read.test(series) && !read.test(`${series}/`)))
 }

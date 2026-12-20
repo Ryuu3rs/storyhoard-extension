@@ -232,7 +232,7 @@ describe("a chapter address that arrived on a row from another device", () => {
 
     it.each([
         ["claims the series pages", "^/manga/([^/]+)/?([0-9]*)/?$"],
-        ["reads no number", "^/manga/([^/]+)/chapter-[0-9]+/?$"]
+        ["claims every page", "^/([^/]*)(.*)$"]
     ])("is never registered when it %s", async (_why, chapter) => {
         const parsed = parseProfile({
             profileFormat: 2,
@@ -256,5 +256,40 @@ describe("a chapter address that arrived on a row from another device", () => {
         const chapterPage = new URL(`https://${F_HOST}/manga/demo-title/chapter-3`)
         expect(findSource(series)?.match(series)).toBe("manga")
         expect(findSource(chapterPage)?.match(chapterPage)).not.toBe("chapter")
+    })
+})
+
+describe("a site whose chapter addresses carry only the chapter's own id", () => {
+    const G_HOST = "id-chapter-demo.example"
+    const G_ID = "seed-g"
+    const ULID = "[0-9A-HJKMNP-TV-Za-hjkmnp-tv-z]{26}"
+
+    beforeEach(() => {
+        sourceRegistry.unregister(G_ID)
+    })
+
+    it("keeps its written chapter address, whose series comes from the page", async () => {
+        const parsed = parseProfile({
+            profileFormat: 2,
+            id: G_ID,
+            name: "Id Chapter Demo",
+            engine: "generic",
+            origin: `https://${G_HOST}`,
+            domains: [G_HOST],
+            languages: ["en"],
+            capabilities: ["manga"],
+            requestRateLimit: { requests: 3, intervalMs: 1000 },
+            origins: [`https://${G_HOST}/*`],
+            match: { manga: `^/series/(${ULID})(?:/[^/]*)?/?$`, chapter: `^/chapters/${ULID}(?:/.*)?$` },
+            series: { urlTemplate: "/series/{slug}", titlePattern: 'property="og:title" content="(?<title>[^"]+)"' }
+        })
+        if (!parsed.ok) throw new Error(parsed.error)
+        await putArchProfile(G_ID, parsed.profile, "seed")
+        await resyncStoredArchProfiles()
+
+        const chapter = new URL(`https://${G_HOST}/chapters/01HV3K9MXNP2Q4R6S8T0V2W4Z2`)
+        const series = new URL(`https://${G_HOST}/series/01HV3K9MXNP2Q4R6S8T0V2W4Y6/demo-series`)
+        expect(findSource(chapter)?.match(chapter)).toBe("chapter")
+        expect(findSource(series)?.match(series)).toBe("manga")
     })
 })
