@@ -1,8 +1,10 @@
 import "fake-indexeddb/auto"
 import { sourceRegistry } from "@amr/sources"
+import { parseProfile } from "@amr/source-engine"
 import { beforeEach, describe, expect, it, vi } from "vitest"
 import { fakeBrowser } from "wxt/testing"
 import { db, type LibraryManga } from "../../core/db/database"
+import { putArchProfile } from "../../core/repositories/sources"
 import { _resetProtectedStoreForTests } from "../../core/protected-store"
 import { storageReturnsCopies } from "../../test-support/fake-storage"
 
@@ -152,5 +154,70 @@ describe("a site whose series addresses carry a per-series id before the slug", 
         expect(new RegExp(profile.match.manga).test("/111/alpha-tale")).toBe(true)
         expect(new RegExp(profile.match.manga).test("/2024/archive")).toBe(false)
         expect(profile.series.urlTemplate).toBe("/111/{slug}")
+    })
+})
+
+describe("a site whose chapter pages sit beside its series pages", () => {
+    const E_HOST = "reader-e.example"
+    const E_ID = "seed-e"
+
+    // The row the fix-it page writes for a site whose titles name only series pages: no chapter address at all.
+    async function turnedOn(): Promise<void> {
+        const parsed = parseProfile({
+            profileFormat: 2,
+            id: E_ID,
+            name: E_HOST,
+            engine: "generic",
+            origin: `https://${E_HOST}`,
+            domains: [E_HOST],
+            languages: ["en"],
+            capabilities: ["manga"],
+            requestRateLimit: { requests: 3, intervalMs: 1000 },
+            origins: [`https://${E_HOST}/*`],
+            match: { manga: "^/manga/([^/]+)/?$" },
+            series: { urlTemplate: "/manga/{slug}", titlePattern: 'property="og:title" content="(?<title>[^"]+)"' }
+        })
+        if (!parsed.ok) throw new Error(parsed.error)
+        await putArchProfile(E_ID, parsed.profile, "seed")
+        await resyncStoredArchProfiles()
+    }
+
+    beforeEach(() => {
+        sourceRegistry.unregister(E_ID)
+    })
+
+    it("learns /manga/<slug>-chapter-<n> from a title in the library", async () => {
+        await db.manga.put(pulled("e1", E_ID, `https://${E_HOST}/manga/demo-title`))
+        await turnedOn()
+
+        const chapter = `https://${E_HOST}/manga/demo-title-chapter-5`
+        await handleTabUpdated(7, { url: chapter }, { url: chapter })
+
+        expect(findSource(new URL(chapter))?.match(new URL(chapter))).toBe("chapter")
+        expect(findSource(new URL(chapter))?.match(new URL(`https://${E_HOST}/manga/demo-title`))).toBe("manga")
+    })
+
+    it("learns nothing from the series page of a library title whose name ends in a chapter word", async () => {
+        await db.manga.bulkPut([
+            pulled("e1", E_ID, `https://${E_HOST}/manga/demo-title`),
+            pulled("e2", E_ID, `https://${E_HOST}/manga/demo-title-episode-2`)
+        ])
+        await turnedOn()
+
+        const series = `https://${E_HOST}/manga/demo-title-episode-2`
+        await handleTabUpdated(7, { url: series }, { url: series })
+
+        expect(findSource(new URL(series))?.match(new URL(series))).toBe("manga")
+        expect((await db.archProfiles.get(E_ID))?.learnedChapters).toBeUndefined()
+    })
+
+    it("learns nothing from a page whose slug names no title in the library", async () => {
+        await db.manga.put(pulled("e1", E_ID, `https://${E_HOST}/manga/demo-title`))
+        await turnedOn()
+
+        const other = `https://${E_HOST}/manga/unknown-title-chapter-5`
+        await handleTabUpdated(7, { url: other }, { url: other })
+
+        expect(findSource(new URL(other))?.match(new URL(other))).toBe("manga")
     })
 })

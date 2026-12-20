@@ -471,8 +471,8 @@ export async function findUpgradeableSeed(url: URL): Promise<SiteProfile | undef
 // stored with no chapter address, so none of its chapter pages is recognised: nothing on the site can be
 // tracked, and the popup offers to add the site again. The first chapter page of it the user opens or pastes
 // gives it the chapter pattern that page's own address shows. Its id, domains, origins and series pattern stay
-// as they were, and a page its series pattern already claims teaches nothing. An address alone proves nothing
-// (a paged title list, a comments page, a second page of a chapter all carry numbers), so only a page whose
+// as they were, and the series page of a title already in the library teaches nothing. An address alone proves
+// nothing (a paged title list, a comments page, a second page of a chapter all carry numbers), so only a page whose
 // address names a title of that site already in the library, and ends at the chapter, teaches. A site whose
 // titles use more than one chapter shape keeps each shape it learned (the oldest goes past MAX_LEARNED_CHAPTERS),
 // and is written only when a shape is new. Returns whether it learned.
@@ -510,10 +510,9 @@ async function learnOnce(url: URL): Promise<boolean | "row changed"> {
         const live = storedRowProfile(row)
         const parsed = parseProfile(row.profile)
         if (!live || !parsed.ok) continue
-        if (new RegExp(live.match.manga).test(url.pathname)) continue
         if (await lacksSiteAccess(id)) continue
         const shape = deriveChapterShape(url.pathname)
-        if (!shape || shape.opaqueId || !(await namesLibraryTitle(id, live, url.pathname, shape.chapterMatch))) continue
+        if (!shape || shape.opaqueId || !(await namesLibraryTitle(id, live, url, shape.chapterMatch))) continue
         const taught = parseProfile({
             ...parsed.profile,
             match: { ...parsed.profile.match, chapter: shape.chapterMatch }
@@ -536,21 +535,21 @@ async function learnOnce(url: URL): Promise<boolean | "row changed"> {
     return false
 }
 
-// True when this address ends at the chapter and names the series of a title of the site already in the library.
-async function namesLibraryTitle(
-    id: string,
-    site: SiteProfile,
-    pathname: string,
-    chapterMatch: string
-): Promise<boolean> {
-    const series = seriesKeyOfChapterAddress(chapterMatch, pathname, "learn")
+// True when this address ends at the chapter and names the series of a title of the site already in the library. A
+// site may keep its chapter pages beside its series pages ("/manga/<slug>-chapter-5" beside "/manga/<slug>"), so
+// its series pattern claiming the address does not rule it out; the series page of a library title does.
+async function namesLibraryTitle(id: string, site: SiteProfile, url: URL, chapterMatch: string): Promise<boolean> {
+    const series = seriesKeyOfChapterAddress(chapterMatch, url.pathname, "learn")
     if (series === undefined) return false
+    const titles = new Set<string>()
     for (const title of await db.manga.where("sourceId").equals(id).toArray()) {
         for (const address of [title.mangaUrl, title.sourceUrl]) {
-            if (seriesKeyOfSeriesAddress(site.match.manga, address) === series) return true
+            const key = seriesKeyOfSeriesAddress(site.match.manga, address)
+            if (key !== undefined) titles.add(key)
         }
     }
-    return false
+    const asSeries = seriesKeyOfSeriesAddress(site.match.manga, url.toString())
+    return titles.has(series) && (asSeries === undefined || !titles.has(asSeries))
 }
 
 // A site the user added that was saved as on-visit because its first live check found no list it could read
