@@ -101,3 +101,25 @@ describe("the chapter addresses the migration seed writes", () => {
         }
     )
 })
+
+describe("a row whose series pages cannot be sampled", () => {
+    function noTemplateRow(manga: string): StoredArchProfile {
+        const row = seedRow(undefined)
+        const profile = row.profile as { match: Record<string, string>; series: Record<string, string> }
+        return {
+            ...row,
+            profile: {
+                ...profile,
+                match: { manga },
+                series: { titlePattern: profile.series["titlePattern"]! }
+            }
+        }
+    }
+
+    it.each(["^/manga/(?:[a-z]{3000})?([^/]+)/?$", "^/manga/([^/]+)(?:/x{2049})?/?$", "^/manga/([^/]{3000})/?$"])(
+        "never trusts a shape that claims series pages, with series pattern %s",
+        manga => {
+            expect(isSoundChapterShape("^/manga/([^/]+)/?$", noTemplateRow(manga))).toBe(false)
+        }
+    )
+})

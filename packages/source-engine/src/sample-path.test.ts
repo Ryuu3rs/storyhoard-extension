@@ -41,3 +41,12 @@ describe("a sample path for a pattern with a huge counted repeat", () => {
         expect(sample === undefined || new RegExp(pattern).test(sample)).toBe(true)
     })
 })
+
+describe("a sample path past an optional part that cannot be built", () => {
+    it.each(["^/manga/(?:[a-z]{3000})?([^/]+)/?$", "^/manga/([^/]+)(?:/x{2049})?/?$"])(
+        "leaves the optional part out of %s",
+        pattern => {
+            expect(samplePathOf(pattern, "demo-title")).toBe("/manga/demo-title")
+        }
+    )
+})

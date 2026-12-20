@@ -85,7 +85,8 @@ function seriesSamplePaths(parts: ProfileParts | undefined): string[] {
 // pull can carry any pattern that compiles, and one that claims every page would file the whole site's pages as
 // chapters. How many groups it has says nothing: a chapter address may name no series or no number at all
 // ("/chapters/<id>": the chapter page's link to its series files it, the page names the number), and a merge lists
-// such a written address among the learned ones.
+// such a written address among the learned ones. A row whose series pages cannot be sampled cannot show a shape
+// leaves them alone, so none is trusted.
 export function isSoundChapterShape(shape: string, row: StoredArchProfile): boolean {
     if (shape.length > MAX_REGEX_LENGTH || regexComplexityIssue(shape) !== undefined) return false
     let read: RegExp
@@ -94,7 +95,8 @@ export function isSoundChapterShape(shape: string, row: StoredArchProfile): bool
     } catch {
         return false
     }
-    return !read.test("/") && seriesSamplePaths(partsOf(row)).every(path => !read.test(path) && !read.test(`${path}/`))
+    const samples = seriesSamplePaths(partsOf(row))
+    return !read.test("/") && samples.length > 0 && samples.every(path => !read.test(path) && !read.test(`${path}/`))
 }
 
 // The chapter shapes a seed row learned, oldest first, its own chapter address last: a row an older build

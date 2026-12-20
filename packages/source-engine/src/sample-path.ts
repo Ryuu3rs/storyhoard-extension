@@ -103,9 +103,11 @@ function build(source: string, fill: string): string | undefined {
                 atom = {
                     fits: () => false,
                     text: count =>
-                        built === undefined || built.length * count > MAX_SAMPLE_LENGTH
-                            ? undefined
-                            : built.repeat(count)
+                        count === 0
+                            ? ""
+                            : built === undefined || built.length * count > MAX_SAMPLE_LENGTH
+                              ? undefined
+                              : built.repeat(count)
                 }
             }
         } else {
