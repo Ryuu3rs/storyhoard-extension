@@ -217,7 +217,10 @@ describe("a site the user added from www and named, visited at its bare address"
 
     it("files no detected title beside the added site", async () => {
         expect(detectedPageFor(BARE_CHAPTER_URL)?.sourceId).toBe("detected:reader.example")
-        expect(await trackDetected(BARE_CHAPTER_URL)).not.toMatchObject({ tracked: true })
+        expect(await trackDetected(BARE_CHAPTER_URL)).toMatchObject({
+            tracked: true,
+            mangaId: expect.not.stringMatching(/^detected:/)
+        })
         expect(await detectedRows()).toBe(0)
     })
 

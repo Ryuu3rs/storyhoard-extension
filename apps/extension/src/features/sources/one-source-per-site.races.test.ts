@@ -212,8 +212,11 @@ describe("adds, visits and removals on the www and bare addresses at once", () =
 
     it("removing the site while its twin address is open lets detection come back", async () => {
         await addFromWww()
-        // The owner's ruling: on the twin only an existing detected title is updated, none is created.
-        expect(await trackDetected(BARE_CHAPTER_URL)).not.toMatchObject({ tracked: true })
+        // The owner's ruling: the reading on the twin goes to the added site, and no detected title is created.
+        expect(await trackDetected(BARE_CHAPTER_URL)).toMatchObject({
+            tracked: true,
+            mangaId: expect.not.stringMatching(/^detected:/)
+        })
         expect(await detectedRows()).toBe(0)
         expect(await addSourceHandlers["source:remove"]!({ type: "source:remove", id: PROFILE_ID }, fromPopup)).toEqual(
             {
