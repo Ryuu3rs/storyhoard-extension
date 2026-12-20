@@ -4,7 +4,7 @@
 // once the user grants it, write a minimal recognition-only row under the existing source id. No hostname
 // comes from the bundle.
 
-import { draftProfileFromChapterPage, parseProfile, seriesPrefixPatterns, type SiteProfile } from "@amr/source-engine"
+import { draftProfileFromChapterPage, parseProfile, type SiteProfile } from "@amr/source-engine"
 import { isProfileSource, narrowedSeedProfile } from "./arch-sources"
 import { db, type LibraryManga } from "../../core/db/database"
 import { putArchProfile } from "../../core/repositories/sources"
@@ -32,16 +32,18 @@ function addableUrl(value: string | undefined): URL | undefined {
 
 const bareHostOf = (url: URL): string => url.hostname.toLowerCase().replace(/^www\./, "")
 
-// "/manga/demo" -> match "^/manga/([^/]+)/?$", template "/manga/{slug}". A per-series id in front of the slug
-// ("/series/111/demo") matches any such id, and then no template builds another series' address. Undefined for a
-// bare "/x".
-function seriesShape(mangaUrl: URL): { manga: string; urlTemplate?: string } | undefined {
+function escapeRegExp(text: string): string {
+    return text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")
+}
+
+// "/manga/demo" -> match "^/manga/([^/]+)/?$", template "/manga/{slug}". Undefined for a bare "/x".
+function seriesShape(mangaUrl: URL): { manga: string; urlTemplate: string } | undefined {
     const segments = mangaUrl.pathname.split("/").filter(Boolean)
     if (segments.length < 2) return undefined
-    const { patterns, shared } = seriesPrefixPatterns(segments.slice(0, -1))
+    const prefix = segments.slice(0, -1).map(escapeRegExp)
     return {
-        manga: `^/${patterns.join("/")}/([^/]+)/?$`,
-        ...(shared ? { urlTemplate: `/${segments.slice(0, -1).join("/")}/{slug}` } : {})
+        manga: `^/${prefix.join("/")}/([^/]+)/?$`,
+        urlTemplate: `/${segments.slice(0, -1).join("/")}/{slug}`
     }
 }
 
@@ -104,9 +106,7 @@ function profileFromRow(
     const candidates: unknown[] = []
     const mangaUrl = addableUrl(manga.mangaUrl)
     const shape = mangaUrl && bareHostOf(mangaUrl) === host ? seriesShape(mangaUrl) : undefined
-    const seriesFromUrl = shape
-        ? { ...(shape.urlTemplate ? { urlTemplate: shape.urlTemplate } : {}), titlePattern: SERIES_TITLE_PATTERN }
-        : undefined
+    const seriesFromUrl = shape ? { urlTemplate: shape.urlTemplate, titlePattern: SERIES_TITLE_PATTERN } : undefined
     const ownSeries = shape ? seriesKeyOfSeriesAddress(shape.manga, manga.mangaUrl) : undefined
     if (from === "own-series" && ownSeries === undefined) return undefined
     const chapter =

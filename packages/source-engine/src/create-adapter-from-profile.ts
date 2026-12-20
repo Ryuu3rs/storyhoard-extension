@@ -166,16 +166,6 @@ function slugFromUrl(url: URL, profile: SiteProfile): string | undefined {
     return manga?.[1]
 }
 
-// With no series template (a site whose series addresses carry a per-series id), the series address a chapter
-// address names: the chapter address cut at the end of its series part, when that is a series address of the site.
-function seriesAddressOfChapter(url: URL, profile: SiteProfile): string | undefined {
-    if (!profile.match.chapter) return undefined
-    const end = new RegExp(profile.match.chapter, "d").exec(url.pathname)?.indices?.[1]?.[1]
-    if (end === undefined) return undefined
-    const path = url.pathname.slice(0, end)
-    return new RegExp(profile.match.manga).test(path) ? new URL(path, url.origin).toString() : undefined
-}
-
 function makeManga(
     profile: SiteProfile,
     slug: string,
@@ -513,7 +503,7 @@ export function createAdapterFromProfile(profile: SiteProfile): SourceAdapter {
             try {
                 const mangaUrl = profile.series.urlTemplate
                     ? absolute(interpolate(profile.series.urlTemplate, { slug }), ORIGIN)
-                    : (seriesAddressOfChapter(url, profile) ?? url.toString())
+                    : url.toString()
                 return { sourceMangaId: slug, mangaUrl }
             } catch {
                 return null

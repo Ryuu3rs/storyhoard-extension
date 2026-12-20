@@ -8,9 +8,9 @@ import { putArchProfile } from "../../core/repositories/sources"
 import { _resetProtectedStoreForTests } from "../../core/protected-store"
 import { storageReturnsCopies } from "../../test-support/fake-storage"
 
-// Sites turned on from titles that arrived by account sync, which name only their series pages: the series pattern
-// read from one title has to recognise every title of the site, and a chapter page of any of them has to teach the
-// site its chapter address.
+// Sites turned on from titles that arrived by account sync, which name only their series pages: a chapter page of
+// any of them has to teach the site its chapter address, and a chapter address that arrives on a row from another
+// device is registered only when it is sound.
 
 vi.mock("./seed-profiles", async importOriginal => ({
     ...(await importOriginal<typeof import("./seed-profiles")>()),
@@ -54,7 +54,6 @@ vi.stubGlobal(
     vi.fn(async () => Promise.reject(new Error("offline")))
 )
 
-const { librarySiteProfile, saveLibrarySiteProfile } = await import("./library-site")
 const { findSource } = await import("./sources")
 const { resyncStoredArchProfiles } = await import("./arch-sources")
 const { handleTabUpdated } = await import("../on-page/tab-updated")
@@ -76,15 +75,11 @@ function pulled(id: string, sourceId: string, mangaUrl: string, extra: Partial<L
     } as LibraryManga
 }
 
-const D_HOST = "reader-d.example"
-const D_ID = "seed-d"
-
 beforeEach(async () => {
     vi.clearAllMocks()
     fakeBrowser.reset()
     await _resetProtectedStoreForTests()
     beginUserSourcesInit(async () => undefined)
-    sourceRegistry.unregister(D_ID)
     await Promise.all([
         db.archProfiles.clear(),
         db.manga.clear(),
@@ -97,64 +92,6 @@ beforeEach(async () => {
     permissions.contains.mockResolvedValue(true)
     permissions.getAll.mockResolvedValue({ origins: [] })
     permissions.request.mockResolvedValue(true)
-})
-
-describe("a site whose series addresses carry a per-series id before the slug", () => {
-    async function turnedOnFromSyncedTitles(): Promise<void> {
-        await db.manga.bulkPut([
-            pulled("d1", D_ID, `https://${D_HOST}/series/111/alpha-tale`, { updatedAt: 9 }),
-            pulled("d2", D_ID, `https://${D_HOST}/series/222/beta-tale`, { updatedAt: 4 })
-        ])
-        const profile = (await librarySiteProfile(D_ID))!
-        await saveLibrarySiteProfile(profile)
-        await resyncStoredArchProfiles()
-    }
-
-    it("recognises and learns chapter pages of every synced title, not only the one the row was read from", async () => {
-        await turnedOnFromSyncedTitles()
-
-        const otherSeries = `https://${D_HOST}/series/222/beta-tale`
-        const otherChapter = `${otherSeries}/chapter-3`
-        await handleTabUpdated(7, { url: otherChapter }, { url: otherChapter })
-
-        expect(findSource(new URL(otherChapter))?.match(new URL(otherChapter))).toBe("chapter")
-        expect(findSource(new URL(otherSeries))?.match(new URL(otherSeries))).toBe("manga")
-        expect(findSource(new URL(otherChapter))?.parseMangaUrl?.(new URL(otherChapter))).toEqual({
-            sourceMangaId: "beta-tale",
-            mangaUrl: otherSeries
-        })
-    })
-
-    it("builds no series template that would give every title the first title's id", async () => {
-        await db.manga.put(pulled("d1", D_ID, `https://${D_HOST}/series/111/alpha-tale`))
-        const profile = (await librarySiteProfile(D_ID))!
-        expect(profile.series.urlTemplate).toBeUndefined()
-        expect(profile.match.manga).not.toContain("111")
-    })
-
-    it.each([
-        "/",
-        "/series",
-        "/series/",
-        "/series/111",
-        "/search",
-        "/series/page/2",
-        "/series/1234567890123/alpha-tale",
-        "/series/111/alpha-tale/9f8e7d6c5b4a39281706f5e4d3c2b1a0",
-        "/read/9f8e7d6c5b4a39281706f5e4d3c2b1a0"
-    ])("never reads %s as a series page", async pathname => {
-        await db.manga.put(pulled("d1", D_ID, `https://${D_HOST}/series/111/alpha-tale`))
-        const profile = (await librarySiteProfile(D_ID))!
-        expect(new RegExp(profile.match.manga).test(pathname)).toBe(false)
-    })
-
-    it("keeps a series address with nothing but ids in front of the slug literal", async () => {
-        await db.manga.put(pulled("d1", D_ID, `https://${D_HOST}/111/alpha-tale`))
-        const profile = (await librarySiteProfile(D_ID))!
-        expect(new RegExp(profile.match.manga).test("/111/alpha-tale")).toBe(true)
-        expect(new RegExp(profile.match.manga).test("/2024/archive")).toBe(false)
-        expect(profile.series.urlTemplate).toBe("/111/{slug}")
-    })
 })
 
 describe("a site whose chapter pages sit beside its series pages", () => {

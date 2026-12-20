@@ -323,9 +323,6 @@ export type ChapterShape = {
     mangaMatch: string
     // Series URL template, e.g. "/manga/{slug}".
     seriesTemplate: string
-    // False when the template carries this series' own id ("/series/111/{slug}"), so it builds only this series'
-    // address and is no template for the site.
-    sharedTemplate: boolean
     // Global item pattern for the series page. Carries a literal `{slug}` token the engine fills
     // with the series' own slug, so a sidebar of other titles' chapters is never swept in.
     itemPattern: string
@@ -341,20 +338,6 @@ export type ChapterShape = {
 function tokenIdPattern(segment: string): string | undefined {
     if (HEX_TOKEN_SEGMENT.test(segment)) return HEX_TOKEN_ID
     return ULID_SEGMENT.test(segment) ? ULID_ID : undefined
-}
-
-const PREFIX_ID_SEGMENT = /^\d{1,12}$/
-const PREFIX_ID = "[0-9]{1,12}"
-
-// The directories in front of a series slug as patterns. One that is the series' own id ("/series/111/<slug>")
-// differs from title to title, so it matches any id of that kind, as long as a plain directory in front keeps the
-// pattern on the site's series area. shared: false when an id was opened up, so the address of another series cannot
-// be built from its slug alone.
-export function seriesPrefixPatterns(prefix: readonly string[]): { patterns: string[]; shared: boolean } {
-    const ids = prefix.map(seg => (PREFIX_ID_SEGMENT.test(seg) ? PREFIX_ID : tokenIdPattern(seg)))
-    const anchored = ids.some(id => id === undefined)
-    const patterns = prefix.map((seg, i) => (anchored ? ids[i] : undefined) ?? escapeRegex(seg))
-    return { patterns, shared: !anchored || ids.every(id => id === undefined) }
 }
 
 // Derive the chapter/series URL shape from a chapter URL path, or undefined when the path does
@@ -495,7 +478,7 @@ export function deriveChapterShape(pathname: string): ChapterShape | undefined {
     const slug = embeddedTitle ?? segs[slugIdx]!
     const prefix = segs.slice(0, slugIdx)
     if (NON_READER_SEGMENT.test(slug) || prefix.some(seg => NON_READER_SEGMENT.test(seg))) return undefined
-    const { patterns: prefixRegex, shared: sharedTemplate } = seriesPrefixPatterns(prefix)
+    const prefixRegex = prefix.map(escapeRegex)
     const tailRegex = tail.map(escapeRegex)
     const seriesRegex = embeddedTitle === undefined ? ["([^/]+)"] : []
     const seriesToken = embeddedTitle === undefined ? ["{slug}"] : []
@@ -509,7 +492,6 @@ export function deriveChapterShape(pathname: string): ChapterShape | undefined {
         chapterMatch: `^/${chapterPath}/?$`,
         mangaMatch: `^/${[...prefixRegex, "([^/]+)"].join("/")}/?$`,
         seriesTemplate: `/${[...prefix, "{slug}"].join("/")}`,
-        sharedTemplate,
         itemPattern: `href=["']${itemUrl(itemPath)}["']`,
         itemTextPattern: `<a\\b[^>]*?href=["']${itemUrl(itemTextPath)}["'][^>]*>(?:\\s*<[^>]{1,100}>)?\\s*(?<chapterText>[^<]{1,80})`,
         opaqueId,
@@ -642,10 +624,7 @@ export function draftProfileFromChapterPage(signals: CaptureSignals): ChapterDra
         ...base,
         name: siteDisplayName(signals, url.hostname),
         match: { manga: shape.mangaMatch, chapter: shape.chapterMatch },
-        series: {
-            ...(base["series"] as Record<string, unknown>),
-            ...(shape.sharedTemplate ? { urlTemplate: shape.seriesTemplate } : {})
-        },
+        series: { ...(base["series"] as Record<string, unknown>), urlTemplate: shape.seriesTemplate },
         list: text
             ? { itemPattern: shape.itemPattern, itemTextPattern: shape.itemTextPattern }
             : { itemPattern: shape.itemPattern },
