@@ -4723,6 +4723,63 @@ describe("a placeholder named after a site, repaired on one device while the oth
         }
     )
 
+    // A device whose real title lists none of the placeholder's chapters yet, on a site the extension can read:
+    // the repair still opens nothing and writes nothing, so B's removal of the real title is not undone.
+    it.each(SEEDS)(
+        "B removes the real title while A's repair could read the site: the removal wins everywhere (seed %i)",
+        async seed => {
+            const random = rng(seed)
+            const [a, b] = await startWith(placeholder(), real())
+            vi.mocked(findSource).mockReturnValue({
+                manifest: { id: "stubsite", name: "Stub" },
+                match: () => "chapter",
+                parseMangaUrl: () => null
+            } as never)
+            vi.mocked(resolveChapterUrl).mockImplementation(async (url: string) => {
+                const chapter = new URL(url).pathname.split("/")[2]!
+                return {
+                    manga: { manga: real(), sourceId: "stubsite", sourceMangaId: "real", url: `${ORIGIN}/title/real` },
+                    chapter: {
+                        id: `stubsite:chapter:${chapter}`,
+                        mangaId: REAL,
+                        sourceId: "stubsite",
+                        title: "Chapter 5",
+                        url,
+                        sortKey: 5
+                    },
+                    pages: []
+                } as never
+            })
+            const repairWithoutRealChapters = () =>
+                on(a, async () => {
+                    tick()
+                    if (await db.manga.get(STUB)) {
+                        await db.chapters.put({
+                            id: `${STUB}:ext:1`,
+                            mangaId: STUB,
+                            sourceId: "stubsite",
+                            title: "External chapter",
+                            url: `${ORIGIN}/chapter/${CHAPTER}/1`,
+                            sortKey: Number.POSITIVE_INFINITY
+                        })
+                    }
+                    await repairSiteWideStubs()
+                })
+            const steps = shuffle([repairWithoutRealChapters, () => sync(a)], random)
+            await on(b, () => removeHere(REAL))
+            await sync(b)
+            for (const step of steps) await step()
+            await converge(a, b)
+
+            expect({
+                a: a.manga.some(m => m.id === REAL),
+                b: b.manga.some(m => m.id === REAL),
+                account: account.live().has(REAL)
+            }).toEqual({ a: false, b: false, account: false })
+            for (const device of [a, b]) await settled(device)
+        }
+    )
+
     it.each(SEEDS)(
         "B removes the real title in any order against A's repair: the removal wins everywhere (seed %i)",
         async seed => {
