@@ -4621,6 +4621,63 @@ describe("a placeholder named after a site, repaired on one device while the oth
         for (const device of [a, b]) await settled(device)
     })
 
+    it.each(SEEDS)(
+        "rated on B in any order against A's repair, it stays with its rating everywhere (seed %i)",
+        async seed => {
+            const random = rng(seed)
+            const [a, b] = await startWith(placeholder())
+            readsTheSite()
+            const steps = shuffle(
+                [
+                    async () => {
+                        await on(b, () => rateHere(STUB, 4))
+                        await sync(b)
+                    },
+                    () =>
+                        on(a, async () => {
+                            tick()
+                            await seedPageTurns()
+                            await repairSiteWideStubs()
+                        }),
+                    () => sync(a)
+                ],
+                random
+            )
+            for (const step of steps) await step()
+            await converge(a, b)
+
+            const rating = (row: unknown) => (row as Record<string, unknown> | undefined)?.["rating"]
+            expect({
+                a: rating(a.manga.find(m => m.id === STUB)),
+                b: rating(b.manga.find(m => m.id === STUB)),
+                account: rating(account.live().get(STUB))
+            }).toEqual({ a: 4, b: 4, account: 4 })
+            for (const device of [a, b]) await settled(device)
+        }
+    )
+
+    it("rated on B and pulled by A before A's repair runs, it stays with its rating everywhere", async () => {
+        const [a, b] = await startWith(placeholder())
+        readsTheSite()
+        await on(b, () => rateHere(STUB, 4))
+        await sync(b)
+        await sync(a)
+        await on(a, async () => {
+            tick()
+            await seedPageTurns()
+            await repairSiteWideStubs()
+        })
+        await converge(a, b)
+
+        const rating = (row: unknown) => (row as Record<string, unknown> | undefined)?.["rating"]
+        expect({
+            a: rating(a.manga.find(m => m.id === STUB)),
+            b: rating(b.manga.find(m => m.id === STUB)),
+            account: rating(account.live().get(STUB))
+        }).toEqual({ a: 4, b: 4, account: 4 })
+        for (const device of [a, b]) await settled(device)
+    })
+
     it.each(SEEDS)("removed on B in any order against A's repair, it does not come back (seed %i)", async seed => {
         const random = rng(seed)
         const [a, b] = await startWith(placeholder())

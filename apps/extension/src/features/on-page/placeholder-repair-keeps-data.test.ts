@@ -140,6 +140,40 @@ describe("the startup placeholder repair keeps reading it could not record again
         expect(await readingSurvives(stub, 10)).toBe(true)
     })
 
+    it.each([
+        { edit: "rated", values: { rating: 4 } },
+        { edit: "noted", values: { notes: "my note" } },
+        { edit: "given a status", values: { readingStatus: "paused" as const, readingStatusUpdatedAt: 5 } },
+        { edit: "labelled", values: { categories: ["Later"] } },
+        { edit: "put on hold", values: { onHold: true } },
+        { edit: "flagged adult", values: { nsfw: true } },
+        { edit: "given its own reader theme", values: { readerTheme: "dark" as const } },
+        { edit: "set back to an earlier chapter", values: { progressResetAt: 5 } }
+    ])(
+        "a placeholder the reader has $edit is theirs: kept with its values, and its site is not asked",
+        async ({ values }) => {
+            const stub = stubManga(values)
+            await seedStub(stub, 30, 2)
+
+            await repairSiteWideStubs()
+
+            expect(await db.manga.get(stub.id)).toMatchObject(values)
+            expect(await db.chapters.where("mangaId").equals(stub.id).count()).toBe(2)
+            expect(mocks.resolveChapterUrl).not.toHaveBeenCalled()
+            expect(storage.get("siteWideStubRepairDone1")).toBe(true)
+        }
+    )
+
+    it("a placeholder whose status is the default one opening gives is still repaired", async () => {
+        const stub = stubManga({ readingStatus: "planning" })
+        await seedStub(stub, 31, 2)
+
+        await repairSiteWideStubs()
+
+        expect(await db.manga.get(stub.id)).toBeUndefined()
+        expect(await readingSurvives(stub, 31)).toBe(true)
+    })
+
     it("auto-add turned off: the placeholder is kept, because no chapter could be recorded again", async () => {
         mocks.settings = { autoAdd: false, markReadOnVisit: true }
         const stub = stubManga()

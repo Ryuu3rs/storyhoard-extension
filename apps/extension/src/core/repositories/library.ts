@@ -138,22 +138,35 @@ export type SeenTitle = {
     shadow: SyncShadow | undefined
 }
 
+// What still has to hold, read inside the delete's transaction, for the title to go.
+export type StillRemovable = (manga: LibraryManga, chapters: readonly ChapterRecord[]) => boolean
+
 // A clean-up's delete, decided on a title read before slow work (network, a backup). It re-reads inside the
 // transaction and removes the title only when its row, its chapters and what the account showed for it are what
-// was seen, and every title named in `keptIn` is still there. An edit, a pull or a removal meanwhile keeps it.
-export async function removeTitleIfUnchanged(seen: SeenTitle, keptIn: readonly string[]): Promise<boolean> {
+// was seen, `stillRemovable` holds for them, and every title named in `keptIn` is still there. An edit, a pull
+// or a removal meanwhile keeps it.
+export async function removeTitleIfUnchanged(
+    seen: SeenTitle,
+    keptIn: readonly string[],
+    stillRemovable: StillRemovable
+): Promise<boolean> {
     const mangaId = seen.manga.id
-    return trackTitles([mangaId], () => removeRowIfUnchanged(seen, keptIn), TITLE_STORES)
+    return trackTitles([mangaId], () => removeRowIfUnchanged(seen, keptIn, stillRemovable), TITLE_STORES)
 }
 
-async function removeRowIfUnchanged(seen: SeenTitle, keptIn: readonly string[]): Promise<boolean> {
+async function removeRowIfUnchanged(
+    seen: SeenTitle,
+    keptIn: readonly string[],
+    stillRemovable: StillRemovable
+): Promise<boolean> {
     const mangaId = seen.manga.id
     return db.transaction("rw", mangaTables(), async () => {
         const local = await db.manga.get(mangaId)
         if (!local || !sameRecord(local, seen.manga)) return false
         if (!sameRecord(await db.syncShadow.get(mangaId), seen.shadow)) return false
-        const chapterIds = (await db.chapters.where("mangaId").equals(mangaId).primaryKeys()).map(String).sort()
-        if (!sameRecord(chapterIds, [...seen.chapterIds].sort())) return false
+        const chapters = await db.chapters.where("mangaId").equals(mangaId).toArray()
+        if (!sameRecord(chapters.map(chapter => chapter.id).sort(), [...seen.chapterIds].sort())) return false
+        if (!stillRemovable(local, chapters)) return false
         const holders = await db.manga.bulkGet([...new Set(keptIn)])
         if (holders.some(holder => !holder || holder.id === mangaId)) return false
         await deleteMangaRows(local, mangaId)

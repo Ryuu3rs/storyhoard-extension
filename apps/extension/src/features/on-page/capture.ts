@@ -8,6 +8,7 @@ import {
 } from "@amr/source-sdk"
 import { db, trackTitles, type LibraryManga } from "../../core/db/database"
 import { removeTitleIfUnchanged, type SeenTitle } from "../../core/repositories/library"
+import { hasReaderValues } from "../../core/repositories/title-fields"
 import { isOnAnotherSite, setSeriesDetails, type SeriesDetails } from "../../core/repositories/titles"
 import {
     findSameSourceTitle,
@@ -421,6 +422,7 @@ type StubState = { recorded: Record<string, string>; retryAt?: number }
 
 function isSiteWideStub(manga: LibraryManga, chapters: readonly { title: string; sortKey: number }[]): boolean {
     if (manga.sourceMangaId !== undefined || manga.manualTracking || !manga.mangaUrl) return false
+    if (hasReaderValues(manga)) return false
     if (!isSiteWideUrl(manga.mangaUrl) || manga.title !== new URL(manga.mangaUrl).hostname) return false
     return (
         chapters.length > 0 &&
@@ -431,8 +433,8 @@ function isSiteWideStub(manga: LibraryManga, chapters: readonly { title: string;
 // One-time clean-up for the placeholder older versions made when a chapter's title could not be read: an entry
 // named after the site, with one row per page turn, that every later chapter on the site landed on. Each real
 // chapter in it is recorded again the normal way, quietly, and the placeholder and its history go only once every
-// one of them is on a real title, and only if nothing changed it meanwhile. A renamed entry, or one holding a
-// numbered chapter, is left alone. A placeholder that cannot go yet (its site is not recognised, auto-add is off,
+// one of them is on a real title, and only if nothing changed it meanwhile. A renamed entry, one the reader set any
+// value on (a rating, a note, a label, a status and the like), or one holding a numbered chapter, is left alone. A placeholder that cannot go yet (its site is not recognised, auto-add is off,
 // a chapter could not be recorded, it changed, or the delete failed) is kept, and the repair runs again on later
 // starts, looking only at the placeholders it kept. The backup is taken only on a run that removes one, so a
 // start with nothing to remove does not push the user's own safety backups out.
@@ -531,7 +533,7 @@ export async function repairSiteWideStubs(): Promise<void> {
             chapters
         }
         try {
-            if (await removeTitleIfUnchanged(seen, keptIn)) {
+            if (await removeTitleIfUnchanged(seen, keptIn, isSiteWideStub)) {
                 kept.delete(seen.manga.id)
                 delete states[seen.manga.id]
                 diag.warn("repair", "Removed a placeholder named after the site", context)
