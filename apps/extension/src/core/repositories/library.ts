@@ -9,7 +9,7 @@ import {
 } from "../db/database"
 import type { SourceLinkRecord, ChapterRecord } from "@amr/contracts"
 import { mergeRelinkedTitle, mergeTitleRows, foldFurtherRead, applyLatest } from "./titles"
-import { liveShadow } from "./shadows"
+import { liveShadow, type SyncShadow } from "./shadows"
 import { holdPromotion } from "../promotion-lock"
 import { laterCopyValues, type SyncValues } from "../../features/account-sync/sync-merge"
 import { remapExternalChapterProgress, findCanonicalChapter, fixupDanglingChapterIds, foldVisitRows } from "./chapters"
@@ -130,6 +130,47 @@ async function removeSyncedRowUnlessNewer(mangaId: string, deletedAt: number): P
         await deleteMangaRows(local, mangaId)
         return true
     })
+}
+
+export type SeenTitle = {
+    manga: LibraryManga
+    chapterIds: readonly string[]
+    shadow: SyncShadow | undefined
+}
+
+// A clean-up's delete, decided on a title read before slow work (network, a backup). It re-reads inside the
+// transaction and removes the title only when its row, its chapters and what the account showed for it are what
+// was seen, and every title named in `keptIn` is still there. An edit, a pull or a removal meanwhile keeps it.
+export async function removeTitleIfUnchanged(seen: SeenTitle, keptIn: readonly string[]): Promise<boolean> {
+    const mangaId = seen.manga.id
+    return trackTitles([mangaId], () => removeRowIfUnchanged(seen, keptIn), TITLE_STORES)
+}
+
+async function removeRowIfUnchanged(seen: SeenTitle, keptIn: readonly string[]): Promise<boolean> {
+    const mangaId = seen.manga.id
+    return db.transaction("rw", mangaTables(), async () => {
+        const local = await db.manga.get(mangaId)
+        if (!local || !sameRecord(local, seen.manga)) return false
+        if (!sameRecord(await db.syncShadow.get(mangaId), seen.shadow)) return false
+        const chapterIds = (await db.chapters.where("mangaId").equals(mangaId).primaryKeys()).map(String).sort()
+        if (!sameRecord(chapterIds, [...seen.chapterIds].sort())) return false
+        const holders = await db.manga.bulkGet([...new Set(keptIn)])
+        if (holders.some(holder => !holder || holder.id === mangaId)) return false
+        await deleteMangaRows(local, mangaId)
+        return true
+    })
+}
+
+function sameRecord(a: unknown, b: unknown): boolean {
+    return canonicalJson(a) === canonicalJson(b)
+}
+
+function canonicalJson(value: unknown): string {
+    return JSON.stringify(value, (_key, inner: unknown) =>
+        inner && typeof inner === "object" && !Array.isArray(inner)
+            ? Object.fromEntries(Object.entries(inner).sort(([x], [y]) => (x < y ? -1 : x > y ? 1 : 0)))
+            : inner
+    )
 }
 
 export async function rekeyManga(

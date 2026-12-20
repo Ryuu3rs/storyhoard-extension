@@ -218,15 +218,18 @@ describe("repairing a placeholder named after the site", () => {
         expect(await db.backups.count()).toBe(1)
     })
 
-    it("still removes the placeholder when the chapter cannot be resolved", async () => {
+    it("keeps the placeholder, its history and a later retry when the chapter cannot be resolved", async () => {
         mocks.resolveChapterUrl.mockRejectedValue(new SourceChallengeError("https://reader.example"))
         const stub = stubManga()
         await seedStub(stub, 11, 5)
 
         await repairSiteWideStubs()
 
-        expect(await db.manga.count()).toBe(0)
-        expect(await db.historyEvents.count()).toBe(0)
+        expect(await db.manga.get(stub.id)).toBeDefined()
+        expect(await db.historyEvents.where("mangaId").equals(stub.id).count()).toBe(10)
+        expect(await db.backups.count()).toBe(0)
+        expect(storage.get("siteWideStubRepairDone1")).toBeUndefined()
+        expect(storage.get("siteWideStubRepairKept1")).toEqual([stub.id])
     })
 
     it("runs once", async () => {
@@ -347,7 +350,9 @@ describe("a placeholder of a site that is never recognised, across many worker s
                 ? { manifest: { id: SOURCE_ID, name: "Reader" }, match: () => "chapter", parseMangaUrl: () => null }
                 : undefined
         )
-        mocks.resolveChapterUrl.mockRejectedValue(new Error("offline"))
+        mocks.resolveChapterUrl.mockImplementation(async (url: string) =>
+            url.startsWith(ORIGIN) ? resolved(url) : Promise.reject(new Error("offline"))
+        )
     })
 
     it("does not take a new full-library backup on every worker start", async () => {
@@ -411,6 +416,7 @@ describe("a placeholder of a site that is never recognised, across many worker s
             match: () => "chapter",
             parseMangaUrl: () => null
         })
+        mocks.resolveChapterUrl.mockImplementation(async (url: string) => resolved(url))
 
         await repairSiteWideStubs()
 

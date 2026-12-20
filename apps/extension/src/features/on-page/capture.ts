@@ -7,7 +7,7 @@ import {
     type SourceManga
 } from "@amr/source-sdk"
 import { db, trackTitles, type LibraryManga } from "../../core/db/database"
-import { removeManga } from "../../core/repositories/library"
+import { removeTitleIfUnchanged, type SeenTitle } from "../../core/repositories/library"
 import { isOnAnotherSite, setSeriesDetails, type SeriesDetails } from "../../core/repositories/titles"
 import {
     findSameSourceTitle,
@@ -70,7 +70,11 @@ function isPageTurnWaiting(chapterUrl: string): boolean {
     return false
 }
 
-export async function captureChapter(url: string) {
+// A capture the extension makes on its own (the startup repair) is quiet: no "ADD" flash and no capture count,
+// because the user did not just open the chapter.
+export type CaptureOptions = { quiet?: boolean }
+
+export async function captureChapter(url: string, options: CaptureOptions = {}) {
     const chapterUrl = chapterUrlWithoutPage(url)
     const isPageTurn = chapterUrl !== url
     if (capturingUrls.has(chapterUrl) || (isPageTurn && isPageTurnWaiting(chapterUrl))) {
@@ -78,7 +82,7 @@ export async function captureChapter(url: string) {
     }
     capturingUrls.add(chapterUrl)
     try {
-        const result = await doCaptureChapter(chapterUrl)
+        const result = await doCaptureChapter(chapterUrl, options.quiet === true)
         if (isPageTurn) {
             pageTurnWaitUntil.set(
                 chapterUrl,
@@ -91,7 +95,7 @@ export async function captureChapter(url: string) {
     }
 }
 
-async function doCaptureChapter(url: string) {
+async function doCaptureChapter(url: string, quiet: boolean) {
     const parsedUrl = new URL(url)
     const source = findSource(parsedUrl)
 
@@ -139,12 +143,13 @@ async function doCaptureChapter(url: string) {
         // The source's images can't be scraped (anti-scrape / spoiler / dead CDN).
         // Still add the title and track it by URL so the library follows progress
         // even when the chapter only reads on the source site.
-        void recordAnalyticsEvent({
-            event: "capture_error",
-            sourceId: source.manifest.id,
-            detail: JSON.stringify({ errorType: classifyError(error) }),
-            ts: Date.now()
-        })
+        if (!quiet)
+            void recordAnalyticsEvent({
+                event: "capture_error",
+                sourceId: source.manifest.id,
+                detail: JSON.stringify({ errorType: classifyError(error) }),
+                ts: Date.now()
+            })
         const cause = classifyError(error)
         const mangaInfo = source.parseMangaUrl?.(parsedUrl) ?? undefined
         let tracked
@@ -203,15 +208,21 @@ async function doCaptureChapter(url: string) {
         ) {
             inBackground(refreshExternalMangaMetadata(source.manifest.id, mangaInfo, tracked.mangaId))
         }
-        await flashAddedBadge()
-        return { supported: true as const, added: true as const, external: true as const, title: tracked.title }
+        if (!quiet) await flashAddedBadge()
+        return {
+            supported: true as const,
+            added: true as const,
+            external: true as const,
+            title: tracked.title,
+            mangaId: tracked.mangaId
+        }
     }
 
     await adoptFormerSeriesEntries(resolved.manga)
 
     const owned = await db.manga.get(resolved.manga.manga.id)
     if (owned && isOnAnotherSite(owned, visitTo(source, url))) {
-        return await recordOnTrackedTitle(source, resolved, url, markRead)
+        return await recordOnTrackedTitle(source, resolved, url, markRead, quiet)
     }
     // The chapter resolved to a series id the library has no title under, but a title of this source
     // already owns the address (the site moved the series to a new slug since it was added). The visit
@@ -223,10 +234,10 @@ async function doCaptureChapter(url: string) {
             seriesId: resolved.manga.sourceMangaId,
             ...seriesMatchers(source)
         })
-        if (owner) return await recordOnTrackedTitle(source, resolved, url, markRead)
+        if (owner) return await recordOnTrackedTitle(source, resolved, url, markRead, quiet)
     }
 
-    void recordAnalyticsEvent({ event: "capture_ok", sourceId: source.manifest.id, ts: Date.now() })
+    if (!quiet) void recordAnalyticsEvent({ event: "capture_ok", sourceId: source.manifest.id, ts: Date.now() })
     diag.info("capture", "Chapter recorded", {
         source: source.manifest.id,
         path: parsedUrl.pathname,
@@ -318,15 +329,21 @@ async function doCaptureChapter(url: string) {
     // Dedup by manga so two rapid captures of the same series don't double-fetch.
     scheduleChapterListRefresh(source, resolved.manga.sourceMangaId, resolved.manga.url, resolved.manga.manga.id)
 
-    await flashAddedBadge()
-    return { supported: true as const, added: true as const, manga: resolved.manga.manga }
+    if (!quiet) await flashAddedBadge()
+    return {
+        supported: true as const,
+        added: true as const,
+        manga: resolved.manga.manga,
+        mangaId: resolved.manga.manga.id
+    }
 }
 
 async function recordOnTrackedTitle(
     source: SourceAdapter,
     { manga: resolved, chapter }: Awaited<ReturnType<typeof resolveChapterUrl>>,
     url: string,
-    markRead: boolean
+    markRead: boolean,
+    quiet: boolean
 ) {
     const tracked = await trackExternalChapter({
         ...visitTo(source, url),
@@ -343,15 +360,21 @@ async function recordOnTrackedTitle(
         })
         return { supported: true as const, added: false as const }
     }
-    void recordAnalyticsEvent({ event: "capture_ok", sourceId: source.manifest.id, ts: Date.now() })
+    if (!quiet) void recordAnalyticsEvent({ event: "capture_ok", sourceId: source.manifest.id, ts: Date.now() })
     diag.info("capture", "Chapter recorded on the title that already owns this series", {
         source: source.manifest.id,
         path: new URL(url).pathname,
         title: tracked.title,
         chapter: tracked.chapterNumber
     })
-    await flashAddedBadge()
-    return { supported: true as const, added: true as const, external: true as const, title: tracked.title }
+    if (!quiet) await flashAddedBadge()
+    return {
+        supported: true as const,
+        added: true as const,
+        external: true as const,
+        title: tracked.title,
+        mangaId: tracked.mangaId
+    }
 }
 
 // A title moved over from a detected site, or recorded from an earlier visit, keeps the row that visit made for
@@ -388,7 +411,13 @@ async function fillMissingCover(manga: SourceManga): Promise<void> {
 
 const SITE_WIDE_STUB_REPAIR_FLAG = "siteWideStubRepairDone1"
 const SITE_WIDE_STUB_KEPT_IDS = "siteWideStubRepairKept1"
+const SITE_WIDE_STUB_STATE = "siteWideStubRepairState1"
 const SITE_WIDE_STUB_MAX_CHAPTERS = 10
+const SITE_WIDE_STUB_RETRY_MS = 6 * 60 * 60_000
+
+// Per placeholder: the title each of its chapter addresses was recorded on again, and when to ask its site again
+// after a chapter could not be recorded.
+type StubState = { recorded: Record<string, string>; retryAt?: number }
 
 function isSiteWideStub(manga: LibraryManga, chapters: readonly { title: string; sortKey: number }[]): boolean {
     if (manga.sourceMangaId !== undefined || manga.manualTracking || !manga.mangaUrl) return false
@@ -401,71 +430,166 @@ function isSiteWideStub(manga: LibraryManga, chapters: readonly { title: string;
 
 // One-time clean-up for the placeholder older versions made when a chapter's title could not be read: an entry
 // named after the site, with one row per page turn, that every later chapter on the site landed on. Each real
-// chapter in it is recorded again the normal way, then the placeholder and its history go. A renamed entry, or
-// one holding a numbered chapter, is left alone. A placeholder of a site no source recognises is kept, and the
-// repair runs again on the next start, looking only at the placeholders it kept. The backup is taken only on a run
-// that removes one, so a start with nothing to remove does not push the user's own safety backups out.
+// chapter in it is recorded again the normal way, quietly, and the placeholder and its history go only once every
+// one of them is on a real title, and only if nothing changed it meanwhile. A renamed entry, or one holding a
+// numbered chapter, is left alone. A placeholder that cannot go yet (its site is not recognised, auto-add is off,
+// a chapter could not be recorded, it changed, or the delete failed) is kept, and the repair runs again on later
+// starts, looking only at the placeholders it kept. The backup is taken only on a run that removes one, so a
+// start with nothing to remove does not push the user's own safety backups out.
 export async function repairSiteWideStubs(): Promise<void> {
-    const stored = await browser.storage.local.get([SITE_WIDE_STUB_REPAIR_FLAG, SITE_WIDE_STUB_KEPT_IDS])
+    const stored = await browser.storage.local.get([
+        SITE_WIDE_STUB_REPAIR_FLAG,
+        SITE_WIDE_STUB_KEPT_IDS,
+        SITE_WIDE_STUB_STATE
+    ])
     if (stored[SITE_WIDE_STUB_REPAIR_FLAG]) return
     const keptIds = stored[SITE_WIDE_STUB_KEPT_IDS] as string[] | undefined
-    const removable: { manga: LibraryManga; urls: string[]; rows: number }[] = []
-    const kept: LibraryManga[] = []
+    const states = {
+        ...((stored[SITE_WIDE_STUB_STATE] as Record<string, StubState> | undefined) ?? {})
+    }
+    const candidates: { seen: SeenTitle; urls: string[]; rows: number }[] = []
+    const kept = new Set<string>()
+    let autoAdd: boolean
     try {
-        const candidates = keptIds
+        autoAdd = (await getSettings()).autoAdd
+        const listed = keptIds
             ? (await db.manga.bulkGet(keptIds)).filter(manga => manga !== undefined)
             : await db.manga.toArray()
-        for (const manga of candidates) {
+        for (const manga of listed) {
             const chapters = await db.chapters.where("mangaId").equals(manga.id).toArray()
             if (!isSiteWideStub(manga, chapters)) continue
             const urls = [...new Set(chapters.map(chapter => chapterUrlWithoutPage(chapter.url)))]
-            // With no source for the site, no chapter can be recorded again, so removing it would lose them.
-            if (urls.every(isRecognisedUrl)) {
-                removable.push({ manga, urls: urls.slice(0, SITE_WIDE_STUB_MAX_CHAPTERS), rows: chapters.length })
-            } else {
-                kept.push(manga)
+            // With no source that reads these addresses as chapters, none can be recorded again.
+            if (!urls.every(isRecognisedChapterUrl)) {
+                kept.add(manga.id)
+                diag.warn("repair", "Kept a placeholder named after the site: the site is not recognised yet", {
+                    source: manga.sourceId,
+                    host: manga.title
+                })
+                continue
             }
+            const seen = {
+                manga,
+                chapterIds: chapters.map(chapter => chapter.id),
+                shadow: await db.syncShadow.get(manga.id)
+            }
+            candidates.push({ seen, urls, rows: chapters.length })
         }
-        if (removable.length > 0) await createBackup("pre-cleanup")
     } catch (error) {
         diag.warn("repair", "Site-wide placeholder check did not run, will retry", error)
         return
     }
-    for (const manga of kept) {
-        diag.warn("repair", "Kept a placeholder named after the site: the site is not recognised yet", {
-            source: manga.sourceId,
-            host: manga.title
-        })
+
+    const ready: {
+        seen: SeenTitle
+        keptIn: string[]
+        rows: number
+        chapters: number
+    }[] = []
+    for (const { seen, urls, rows } of candidates) {
+        const id = seen.manga.id
+        kept.add(id)
+        if (!autoAdd) {
+            diag.warn("repair", "Kept a placeholder named after the site: auto-add is off, so its chapters stay here", {
+                source: seen.manga.sourceId,
+                host: seen.manga.title
+            })
+            continue
+        }
+        const state = await recordStubChaptersAgain(id, urls, states[id])
+        states[id] = state
+        if (urls.every(url => state.recorded[url] !== undefined)) {
+            ready.push({
+                seen,
+                keptIn: [...new Set(Object.values(state.recorded))],
+                rows,
+                chapters: urls.length
+            })
+        } else {
+            diag.warn("repair", "Kept a placeholder named after the site: not every chapter could be recorded again", {
+                source: seen.manga.sourceId,
+                host: seen.manga.title,
+                chapters: urls.length,
+                recorded: urls.filter(url => state.recorded[url] !== undefined).length
+            })
+        }
     }
-    for (const { manga, urls, rows } of removable) {
-        let recorded = 0
-        for (const url of urls) {
-            const result = await captureChapter(url).catch(() => undefined)
-            if (result?.supported && result.added) recorded += 1
+
+    if (ready.length > 0) {
+        try {
+            await createBackup("pre-cleanup")
+        } catch (error) {
+            diag.warn("repair", "Site-wide placeholders kept: the backup before removing them failed", error)
+            ready.length = 0
+        }
+    }
+    for (const { seen, keptIn, rows, chapters } of ready) {
+        const context = {
+            source: seen.manga.sourceId,
+            host: seen.manga.title,
+            rows,
+            chapters
         }
         try {
-            await removeManga(manga.id)
-            diag.warn("repair", "Removed a placeholder named after the site", {
-                source: manga.sourceId,
-                host: manga.title,
-                rows,
-                chapters: urls.length,
-                recorded
-            })
+            if (await removeTitleIfUnchanged(seen, keptIn)) {
+                kept.delete(seen.manga.id)
+                delete states[seen.manga.id]
+                diag.warn("repair", "Removed a placeholder named after the site", context)
+            } else {
+                diag.warn("repair", "Kept a placeholder named after the site: it changed while the repair ran", context)
+            }
         } catch (error) {
-            diag.error("repair", "Could not remove a placeholder named after the site", error)
+            diag.error("repair", "Could not remove a placeholder named after the site, will retry", error)
         }
     }
+
+    const keptStates = Object.fromEntries(Object.entries(states).filter(([id]) => kept.has(id)))
     const progress: Record<string, unknown> =
-        kept.length === 0
-            ? { [SITE_WIDE_STUB_REPAIR_FLAG]: true, [SITE_WIDE_STUB_KEPT_IDS]: [] }
-            : { [SITE_WIDE_STUB_KEPT_IDS]: kept.map(manga => manga.id) }
+        kept.size === 0
+            ? {
+                  [SITE_WIDE_STUB_REPAIR_FLAG]: true,
+                  [SITE_WIDE_STUB_KEPT_IDS]: [],
+                  [SITE_WIDE_STUB_STATE]: {}
+              }
+            : {
+                  [SITE_WIDE_STUB_KEPT_IDS]: [...kept],
+                  [SITE_WIDE_STUB_STATE]: keptStates
+              }
     await browser.storage.local.set(progress)
 }
 
-function isRecognisedUrl(url: string): boolean {
+// Records again the chapters of one placeholder not yet on a real title, at most a few per start. It stops at the
+// first one that fails and waits a while before asking that site again, so a site that refuses is not asked on
+// every worker start. A title one was recorded on that has gone since is no longer counted.
+async function recordStubChaptersAgain(
+    stubId: string,
+    urls: readonly string[],
+    previous: StubState | undefined
+): Promise<StubState> {
+    const recorded = { ...(previous?.recorded ?? {}) }
+    const holders = [...new Set(Object.values(recorded))]
+    const present = new Set((await db.manga.bulkGet(holders)).flatMap(manga => (manga ? [manga.id] : [])))
+    for (const [url, mangaId] of Object.entries(recorded)) {
+        if (!present.has(mangaId) || !urls.includes(url)) delete recorded[url]
+    }
+    if (previous?.retryAt !== undefined && previous.retryAt > Date.now()) {
+        return { recorded, retryAt: previous.retryAt }
+    }
+    const pending = urls.filter(url => recorded[url] === undefined).slice(0, SITE_WIDE_STUB_MAX_CHAPTERS)
+    for (const url of pending) {
+        const result = await captureChapter(url, { quiet: true }).catch(() => undefined)
+        if (!result?.supported || !result.added || result.mangaId === stubId) {
+            return { recorded, retryAt: Date.now() + SITE_WIDE_STUB_RETRY_MS }
+        }
+        recorded[url] = result.mangaId
+    }
+    return { recorded }
+}
+
+function isRecognisedChapterUrl(url: string): boolean {
     try {
-        return findSource(new URL(url)) !== undefined
+        const parsed = new URL(url)
+        return findSource(parsed)?.match(parsed) === "chapter"
     } catch {
         return false
     }
