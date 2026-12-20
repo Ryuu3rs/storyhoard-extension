@@ -8,24 +8,37 @@
 const READY_TIMEOUT_MS = 5000
 
 let ready: Promise<void> = Promise.resolve()
+// Until a registration starts and succeeds, nothing says the added sources are in the registry.
+let registered: Promise<boolean> = Promise.resolve(false)
 
 // Start (or restart) registration. Never rejects: a failing registration is logged and the gate
-// still opens, so handlers fall back to whatever did register.
+// still opens, so handlers fall back to whatever did register. A run that resolves to false ran but
+// did not register the added sources.
 export function beginUserSourcesInit(run: () => Promise<unknown>): Promise<void> {
     let timer: ReturnType<typeof setTimeout> | undefined
     const started = Promise.resolve()
         .then(run)
         .then(
-            () => undefined,
-            error => console.error("[AMR] User-source registration failed", error)
+            result => result !== false,
+            error => {
+                console.error("[AMR] User-source registration failed", error)
+                return false
+            }
         )
-    const timeout = new Promise<void>(resolve => {
-        timer = setTimeout(resolve, READY_TIMEOUT_MS)
+    const timeout = new Promise<boolean>(resolve => {
+        timer = setTimeout(() => resolve(false), READY_TIMEOUT_MS)
     })
-    ready = Promise.race([started, timeout]).finally(() => clearTimeout(timer))
+    registered = Promise.race([started, timeout]).finally(() => clearTimeout(timer))
+    ready = registered.then(() => undefined)
     return ready
 }
 
 export function userSourcesReady(): Promise<void> {
     return ready
+}
+
+// Whether the added sources actually registered: false when registration failed, was still running at the
+// timeout, or never started. Work that would remove data for a site it cannot recognise waits on this.
+export function userSourcesRegistered(): Promise<boolean> {
+    return registered
 }
