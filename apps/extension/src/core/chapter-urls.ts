@@ -36,6 +36,20 @@ export function chapterUrlWithoutPage(url: string): string {
     return parsed.toString()
 }
 
+// One key for the ways the same chapter address gets written: the case of the scheme and host, a leading www, the
+// query, the hash, a page kept in the address and a trailing slash do not count. An address that does not parse
+// has no key, so it never matches anything.
+export function chapterAddressKey(url: string): string | undefined {
+    try {
+        const parsed = new URL(chapterUrlWithoutPage(url))
+        const host = parsed.hostname.replace(/^www\./, "")
+        const port = parsed.port ? `:${parsed.port}` : ""
+        return `${parsed.protocol}//${host}${port}${parsed.pathname.replace(/\/+$/, "")}`
+    } catch {
+        return undefined
+    }
+}
+
 // A placeholder's address can be the whole site. It names no title, so nothing on the site belongs to it.
 export function isSiteWideUrl(url: string): boolean {
     try {

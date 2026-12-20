@@ -1,13 +1,14 @@
 import "fake-indexeddb/auto"
-import { beforeEach, describe, expect, it, vi } from "vitest"
-import { db, type LibraryManga } from "../../core/db/database"
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
+import { clampTimestamp, db, type LibraryManga } from "../../core/db/database"
+import { saveProgress } from "../../core/repositories/progress"
 
 const mocks = vi.hoisted(() => ({
     findSource: vi.fn(),
     resolveChapterUrl: vi.fn(),
     resolveMangaMetadata: vi.fn(),
     resolveCoverFor: vi.fn(),
-    settings: { autoAdd: true, markReadOnVisit: true }
+    duringBackup: undefined as (() => Promise<void>) | undefined
 }))
 
 vi.mock("../sources/sources", () => ({
@@ -17,51 +18,35 @@ vi.mock("../sources/sources", () => ({
     resolveCoverFor: mocks.resolveCoverFor
 }))
 vi.mock("../sources/arch-sources", () => ({ isProfileSource: () => false }))
-vi.mock("../../settings", () => ({ getSettings: async () => ({ ...mocks.settings }) }))
+vi.mock("../../settings", () => ({ getSettings: async () => ({ autoAdd: true, markReadOnVisit: true }) }))
 vi.mock("../updates/chapter-cache", () => ({ scheduleChapterListRefresh: vi.fn() }))
 vi.mock("../library/covers", () => ({ fetchCoverBlob: vi.fn() }))
+vi.mock("../../core/repositories/backups", async importOriginal => {
+    const original = await importOriginal<typeof import("../../core/repositories/backups")>()
+    return {
+        ...original,
+        createBackup: vi.fn(async (reason: Parameters<typeof original.createBackup>[0]) => {
+            const during = mocks.duringBackup
+            mocks.duringBackup = undefined
+            await during?.()
+            return original.createBackup(reason)
+        })
+    }
+})
 
 const { repairSiteWideStubs } = await import("./capture")
 
 const ORIGIN = "https://reader.example"
 const SOURCE_ID = "reader"
+const REAL = `${SOURCE_ID}:manga:real-title`
 const uuid = (n: number) => `d4de9439-f8b7-44f2-9d50-8dc6ecc5${String(n).padStart(4, "0")}`
 const pageUrl = (chapter: number, page: number) => `${ORIGIN}/chapter/${uuid(chapter)}/${page}`
-
-function resolved(url: string) {
-    const id = new URL(url).pathname.split("/")[2]!
-    const mangaId = `${SOURCE_ID}:manga:real-title`
-    return {
-        manga: {
-            sourceId: SOURCE_ID,
-            sourceMangaId: "real-title",
-            url: `${ORIGIN}/title/real-title`,
-            manga: {
-                id: mangaId,
-                title: "Real Title",
-                normalizedTitle: "real title",
-                sourceId: SOURCE_ID,
-                authors: [],
-                status: "unknown" as const,
-                addedAt: 1,
-                updatedAt: 1
-            }
-        },
-        chapter: {
-            id: `${SOURCE_ID}:chapter:${id}`,
-            mangaId,
-            sourceId: SOURCE_ID,
-            title: "Chapter 5",
-            url,
-            sortKey: 5
-        },
-        pages: []
-    }
-}
+const chapterUrl = (chapter: number) => `${ORIGIN}/chapter/${uuid(chapter)}`
+const STUB_ID = `${SOURCE_ID}:manga:/chapter/${uuid(900)}/1`
 
 function stubManga(overrides: Partial<LibraryManga> = {}): LibraryManga {
     return {
-        id: `${SOURCE_ID}:manga:/chapter/${uuid(900)}/1`,
+        id: STUB_ID,
         title: "reader.example",
         normalizedTitle: "reader.example",
         sourceId: SOURCE_ID,
@@ -75,45 +60,105 @@ function stubManga(overrides: Partial<LibraryManga> = {}): LibraryManga {
     }
 }
 
-async function seedStub(manga: LibraryManga, chapter: number, pages: number) {
+function realTitle(overrides: Partial<LibraryManga> = {}): LibraryManga {
+    return {
+        id: REAL,
+        title: "Real Title",
+        normalizedTitle: "real title",
+        sourceId: SOURCE_ID,
+        sourceMangaId: "real-title",
+        sourceUrl: `${ORIGIN}/title/real-title`,
+        mangaUrl: `${ORIGIN}/title/real-title`,
+        authors: [],
+        status: "unknown",
+        addedAt: 1,
+        updatedAt: 1000,
+        ...overrides
+    }
+}
+
+// The placeholder's page turns of each chapter, read (finished progress and a finished history event) or only
+// opened.
+async function seedStub(manga: LibraryManga, chapters: readonly number[], { read = true, pages = 2 } = {}) {
     await db.manga.put(manga)
-    for (let page = 1; page <= pages; page += 1) {
-        const id = `${manga.id}:ext:${page}`
+    for (const chapter of chapters) {
+        for (let page = 1; page <= pages; page += 1) {
+            const id = `${manga.id}:ext:${chapter}:${page}`
+            await db.chapters.put({
+                id,
+                mangaId: manga.id,
+                sourceId: SOURCE_ID,
+                title: "External chapter",
+                url: pageUrl(chapter, page),
+                sortKey: Number.POSITIVE_INFINITY
+            })
+            await db.historyEvents.add({
+                mangaId: manga.id,
+                chapterId: id,
+                type: read ? "completed" : "started",
+                occurredAt: page
+            })
+            await db.progress.put({
+                mangaId: manga.id,
+                chapterId: id,
+                pageIndex: 0,
+                pageCount: 1,
+                completed: read,
+                updatedAt: page
+            })
+        }
+    }
+}
+
+// The real title holding the chapters, finished where `read` says, at a page and time the repair must not touch.
+async function seedReal(
+    chapters: readonly number[],
+    {
+        read = true,
+        manga = realTitle(),
+        url = chapterUrl
+    }: { read?: boolean; manga?: LibraryManga; url?: (n: number) => string } = {}
+) {
+    if (!(await db.manga.get(manga.id))) await db.manga.put(manga)
+    for (const chapter of chapters) {
+        const id = `${manga.id}:chapter:${chapter}`
         await db.chapters.put({
             id,
             mangaId: manga.id,
-            sourceId: SOURCE_ID,
-            title: "External chapter",
-            url: pageUrl(chapter, page),
-            sortKey: Number.POSITIVE_INFINITY
+            sourceId: manga.sourceId,
+            title: `Chapter ${chapter}`,
+            url: url(chapter),
+            sortKey: chapter
         })
-        await db.historyEvents.add({ mangaId: manga.id, chapterId: id, type: "completed", occurredAt: page })
         await db.progress.put({
             mangaId: manga.id,
             chapterId: id,
-            pageIndex: 0,
-            pageCount: 1,
-            completed: true,
-            updatedAt: page
+            pageIndex: 7,
+            pageCount: 20,
+            completed: read,
+            updatedAt: 5000
         })
     }
 }
 
-// The reading the placeholder held: either the placeholder is still there, or its chapter is now on another title.
-async function readingSurvives(stub: LibraryManga, chapter: number): Promise<boolean> {
-    if (await db.manga.get(stub.id)) return true
-    const elsewhere = await db.chapters
-        .filter(row => row.mangaId !== stub.id && row.url.includes(uuid(chapter)))
-        .count()
-    return elsewhere > 0
+async function snapshotOf(mangaId: string) {
+    return {
+        manga: await db.manga.get(mangaId),
+        chapters: await db.chapters.where("mangaId").equals(mangaId).sortBy("id"),
+        progress: await db.progress.where("mangaId").equals(mangaId).sortBy("chapterId"),
+        history: await db.historyEvents.where("mangaId").equals(mangaId).sortBy("id")
+    }
 }
 
 const storage = new Map<string, unknown>()
+const fetchMock = vi.fn<typeof fetch>()
 
 beforeEach(async () => {
     vi.clearAllMocks()
+    vi.useRealTimers()
     storage.clear()
-    mocks.settings = { autoAdd: true, markReadOnVisit: true }
+    mocks.duringBackup = undefined
+    vi.stubGlobal("fetch", fetchMock)
     vi.stubGlobal("browser", {
         action: { setBadgeText: vi.fn(), setBadgeBackgroundColor: vi.fn() },
         alarms: { create: vi.fn() },
@@ -135,19 +180,199 @@ beforeEach(async () => {
         match: () => "chapter",
         parseMangaUrl: () => null
     })
-    mocks.resolveChapterUrl.mockImplementation(async (url: string) => resolved(url))
 })
 
-describe("the startup placeholder repair keeps reading it could not record again", () => {
-    it("control: with auto-add on and the chapter resolving, the chapter moves to the real title", async () => {
-        const stub = stubManga()
-        await seedStub(stub, 10, 3)
+afterEach(() => {
+    expect(fetchMock, "the repair asked the network").not.toHaveBeenCalled()
+    expect(mocks.resolveChapterUrl, "the repair opened a chapter page").not.toHaveBeenCalled()
+})
+
+describe("the startup placeholder repair only looks, and writes nothing to the real title", () => {
+    it("removes a placeholder whose every chapter the real title already has read, and leaves the real title as it was", async () => {
+        await seedReal([10, 11])
+        const before = await snapshotOf(REAL)
+        await seedStub(stubManga(), [10, 11])
 
         await repairSiteWideStubs()
 
-        expect(await readingSurvives(stub, 10)).toBe(true)
+        expect(await db.manga.get(STUB_ID)).toBeUndefined()
+        expect(await db.chapters.where("mangaId").equals(STUB_ID).count()).toBe(0)
+        expect(await db.historyEvents.where("mangaId").equals(STUB_ID).count()).toBe(0)
+        expect(await snapshotOf(REAL)).toEqual(before)
+        expect(await db.backups.where("reason").equals("pre-cleanup").count()).toBe(1)
+        expect(storage.get("siteWideStubRepairDone1")).toBe(true)
     })
 
+    it.each([
+        { written: "with www", url: (n: number) => `https://www.reader.example/chapter/${uuid(n)}` },
+        { written: "with a capital host", url: (n: number) => `HTTPS://Reader.Example/chapter/${uuid(n)}` },
+        { written: "with a trailing slash", url: (n: number) => `${chapterUrl(n)}/` },
+        { written: "with a query and a hash", url: (n: number) => `${chapterUrl(n)}?lang=en#top` },
+        { written: "with a page in it", url: (n: number) => `${chapterUrl(n)}/4` }
+    ])("finds the chapter on the real title written $written", async ({ url }) => {
+        await seedReal([12], { url })
+        await seedStub(stubManga(), [12])
+
+        await repairSiteWideStubs()
+
+        expect(await db.manga.get(STUB_ID)).toBeUndefined()
+    })
+
+    it("keeps a placeholder whose chapters are not all on another title, and asks nothing", async () => {
+        await seedReal([13])
+        await seedStub(stubManga(), [13, 14])
+        const before = await snapshotOf(STUB_ID)
+
+        await repairSiteWideStubs()
+
+        expect(await snapshotOf(STUB_ID)).toEqual(before)
+        expect(await db.backups.count()).toBe(0)
+        expect(storage.get("siteWideStubRepairDone1")).toBeUndefined()
+        expect(storage.get("siteWideStubRepairKept1")).toEqual([STUB_ID])
+    })
+
+    it("keeps a placeholder whose read chapter the real title has but not as read", async () => {
+        await seedReal([15], { read: false })
+        const real = await snapshotOf(REAL)
+        await seedStub(stubManga(), [15])
+
+        await repairSiteWideStubs()
+
+        expect(await db.manga.get(STUB_ID)).toBeDefined()
+        expect(await snapshotOf(REAL)).toEqual(real)
+    })
+
+    it("counts the placeholder's last read chapter as read even with no finished progress", async () => {
+        await seedReal([16], { read: false })
+        await seedStub(stubManga({ lastReadChapterId: `${STUB_ID}:ext:16:1`, lastReadAt: 3 }), [16], { read: false })
+
+        await repairSiteWideStubs()
+
+        expect(await db.manga.get(STUB_ID)).toBeDefined()
+    })
+
+    it("counts a finished history event alone as read on the placeholder", async () => {
+        await seedReal([17], { read: false })
+        await seedStub(stubManga(), [17], { read: false })
+        await db.historyEvents.add({
+            mangaId: STUB_ID,
+            chapterId: `${STUB_ID}:ext:17:1`,
+            type: "completed",
+            occurredAt: 9
+        })
+
+        await repairSiteWideStubs()
+
+        expect(await db.manga.get(STUB_ID)).toBeDefined()
+    })
+
+    it("an unread placeholder chapter the real title lists is removed without touching the real title's status or read time", async () => {
+        await seedReal([18], {
+            read: false,
+            manga: realTitle({
+                readingStatus: "dropped",
+                readingStatusUpdatedAt: 1000,
+                lastReadChapterNumber: 3,
+                lastReadAt: 900
+            })
+        })
+        const before = await snapshotOf(REAL)
+        await seedStub(stubManga(), [18], { read: false })
+
+        await repairSiteWideStubs()
+
+        expect(await db.manga.get(STUB_ID)).toBeUndefined()
+        expect(await snapshotOf(REAL)).toEqual(before)
+    })
+
+    it("an old placeholder read leaves the real title's newer progress time and page alone", async () => {
+        await seedReal([19])
+        const before = await snapshotOf(REAL)
+        await seedStub(stubManga(), [19])
+
+        await repairSiteWideStubs()
+
+        const progress = await db.progress.get(`${REAL}:chapter:19`)
+        expect({ updatedAt: progress?.updatedAt, pageIndex: progress?.pageIndex }).toEqual({
+            updatedAt: 5000,
+            pageIndex: 7
+        })
+        expect(await snapshotOf(REAL)).toEqual(before)
+    })
+
+    it("a title moved to another site with none of the placeholder's chapters keeps the placeholder, unchanged, on every start", async () => {
+        const moved = realTitle({
+            sourceId: "other",
+            mangaUrl: "https://other-reader.example/title/real-title",
+            sourceUrl: "https://other-reader.example/title/real-title"
+        })
+        await db.manga.put(moved)
+        await seedStub(stubManga(), [20], { read: false })
+        const before = { stub: await snapshotOf(STUB_ID), real: await snapshotOf(REAL) }
+
+        for (let start = 0; start < 3; start += 1) await repairSiteWideStubs()
+
+        expect({ stub: await snapshotOf(STUB_ID), real: await snapshotOf(REAL) }).toEqual(before)
+        expect(await db.backups.count()).toBe(0)
+    })
+
+    it("removes a placeholder with more chapters than any one capture ever recorded in a single start", async () => {
+        const chapters = Array.from({ length: 13 }, (_, i) => 30 + i)
+        await seedReal(chapters)
+        await seedStub(stubManga(), chapters, { pages: 1 })
+
+        await repairSiteWideStubs()
+
+        expect(await db.manga.get(STUB_ID)).toBeUndefined()
+    })
+
+    it("keeps a kept placeholder until a later start finds its chapters elsewhere", async () => {
+        await seedStub(stubManga(), [21])
+
+        await repairSiteWideStubs()
+        await repairSiteWideStubs()
+
+        expect(await db.manga.get(STUB_ID)).toBeDefined()
+        expect(storage.get("siteWideStubRepairKept1")).toEqual([STUB_ID])
+
+        await seedReal([21])
+        await repairSiteWideStubs()
+
+        expect(await db.manga.get(STUB_ID)).toBeUndefined()
+        expect(storage.get("siteWideStubRepairDone1")).toBe(true)
+    })
+
+    it("two placeholders listing the same chapter and no real title: the reading stays on at least one", async () => {
+        const first = stubManga()
+        const second = stubManga({ id: `${SOURCE_ID}:manga:/chapter/${uuid(901)}/1` })
+        await seedStub(first, [22])
+        await seedStub(second, [22])
+
+        await repairSiteWideStubs()
+
+        const left = (await db.manga.bulkGet([first.id, second.id])).filter(row => row !== undefined)
+        expect(left.length).toBeGreaterThanOrEqual(1)
+        const read = await db.progress
+            .where("mangaId")
+            .anyOf(left.map(row => row.id))
+            .filter(row => row.completed)
+            .count()
+        expect(read).toBeGreaterThan(0)
+    })
+
+    it("does not flash the added badge or count a capture", async () => {
+        await seedReal([23])
+        await seedStub(stubManga(), [23])
+
+        await repairSiteWideStubs()
+
+        expect(await db.manga.get(STUB_ID)).toBeUndefined()
+        expect(browser.action.setBadgeText).not.toHaveBeenCalled()
+        expect(await db.analyticsEvents.count()).toBe(0)
+    })
+})
+
+describe("the startup placeholder repair leaves the reader's own values alone", () => {
     it.each([
         { edit: "rated", values: { rating: 4 } },
         { edit: "noted", values: { notes: "my note" } },
@@ -156,404 +381,193 @@ describe("the startup placeholder repair keeps reading it could not record again
         { edit: "put on hold", values: { onHold: true } },
         { edit: "flagged adult", values: { nsfw: true } },
         { edit: "given its own reader theme", values: { readerTheme: "dark" as const } },
-        { edit: "set back to an earlier chapter", values: { progressResetAt: 5 } }
-    ])(
-        "a placeholder the reader has $edit is theirs: kept with its values, and its site is not asked",
-        async ({ values }) => {
-            const stub = stubManga(values)
-            await seedStub(stub, 30, 2)
+        { edit: "set back to an earlier chapter", values: { progressResetAt: 5 } },
+        { edit: "given a read chapter number", values: { lastReadChapterNumber: 12, lastReadAt: 3 } },
+        { edit: "given a latest chapter number", values: { latestChapterNumber: 40, latestChapterAt: 3 } }
+    ])("a placeholder the reader has $edit is kept with its values", async ({ values }) => {
+        await seedReal([40])
+        await seedStub(stubManga(values), [40])
 
-            await repairSiteWideStubs()
+        await repairSiteWideStubs()
 
-            expect(await db.manga.get(stub.id)).toMatchObject(values)
-            expect(await db.chapters.where("mangaId").equals(stub.id).count()).toBe(2)
-            expect(mocks.resolveChapterUrl).not.toHaveBeenCalled()
-            expect(storage.get("siteWideStubRepairDone1")).toBe(true)
+        expect(await db.manga.get(STUB_ID)).toMatchObject(values)
+        expect(await db.chapters.where("mangaId").equals(STUB_ID).count()).toBe(2)
+        expect(storage.get("siteWideStubRepairDone1")).toBe(true)
+    })
+
+    it("a placeholder whose status is the default one opening gives is still removed", async () => {
+        await seedReal([41])
+        await seedStub(stubManga({ readingStatus: "planning" }), [41])
+
+        await repairSiteWideStubs()
+
+        expect(await db.manga.get(STUB_ID)).toBeUndefined()
+    })
+})
+
+describe("the startup placeholder repair re-checks inside the delete", () => {
+    async function duringBackup(change: () => Promise<unknown>) {
+        mocks.duringBackup = async () => {
+            await change()
         }
-    )
-
-    it("a placeholder whose status is the default one opening gives is still repaired", async () => {
-        const stub = stubManga({ readingStatus: "planning" })
-        await seedStub(stub, 31, 2)
-
         await repairSiteWideStubs()
+    }
 
-        expect(await db.manga.get(stub.id)).toBeUndefined()
-        expect(await readingSurvives(stub, 31)).toBe(true)
+    it("a rename pulled while the backup is taken keeps the placeholder", async () => {
+        await seedReal([50])
+        await seedStub(stubManga(), [50])
+
+        await duringBackup(() =>
+            db.manga.update(STUB_ID, { title: "My kept series", normalizedTitle: "my kept series", updatedAt: 9 })
+        )
+
+        expect((await db.manga.get(STUB_ID))?.title).toBe("My kept series")
     })
 
-    it("auto-add turned off: the placeholder is kept, because no chapter could be recorded again", async () => {
-        mocks.settings = { autoAdd: false, markReadOnVisit: true }
-        const stub = stubManga()
-        await seedStub(stub, 11, 3)
+    it("a rating pulled without moving the row's clock keeps the placeholder", async () => {
+        await seedReal([51])
+        await seedStub(stubManga(), [51])
 
-        await repairSiteWideStubs()
+        await duringBackup(() => db.manga.update(STUB_ID, { rating: 4 }))
 
-        expect(await readingSurvives(stub, 11), "placeholder removed with its chapter recorded nowhere").toBe(true)
+        expect((await db.manga.get(STUB_ID))?.rating).toBe(4)
     })
 
-    it("the site is recognised only as a series page: the placeholder is kept and nothing is asked", async () => {
-        // A source whose stored shape has no chapter pattern yet: its domain and series pattern match the
-        // chapter address, so findSource knows the site, but captureChapter needs match() === "chapter".
-        mocks.findSource.mockReturnValue({
-            manifest: { id: SOURCE_ID, name: "Reader" },
-            match: () => "manga",
-            parseMangaUrl: () => null
-        })
-        const stub = stubManga()
-        await seedStub(stub, 12, 3)
+    it("a chapter added to the placeholder meanwhile keeps it", async () => {
+        await seedReal([52])
+        await seedStub(stubManga(), [52])
 
-        await repairSiteWideStubs()
-
-        expect(mocks.resolveChapterUrl).not.toHaveBeenCalled()
-        expect(await readingSurvives(stub, 12), "placeholder removed with its chapter recorded nowhere").toBe(true)
-    })
-
-    it("a sync pull renames the placeholder while the repair re-records it: the renamed title stays", async () => {
-        let release!: () => void
-        const gate = new Promise<void>(resolve => (release = resolve))
-        let asked!: () => void
-        const askedOnce = new Promise<void>(resolve => (asked = resolve))
-        mocks.resolveChapterUrl.mockImplementation(async (url: string) => {
-            asked()
-            await gate
-            return resolved(url)
-        })
-        const stub = stubManga()
-        await seedStub(stub, 13, 2)
-
-        const repair = repairSiteWideStubs()
-        await askedOnce
-        // What an account pull or the user's own rename writes: the entry now has a name the user chose.
-        await db.manga.update(stub.id, {
-            title: "My kept series",
-            normalizedTitle: "my kept series",
-            updatedAt: Date.now()
-        })
-        release()
-        await repair
-
-        expect(
-            await db.manga.get(stub.id),
-            "a renamed entry is to be left alone, but the repair removed it"
-        ).toBeDefined()
-    })
-
-    it("a pull that changes the placeholder without renaming it or moving its clock keeps it", async () => {
-        let release!: () => void
-        const gate = new Promise<void>(resolve => (release = resolve))
-        let asked!: () => void
-        const askedOnce = new Promise<void>(resolve => (asked = resolve))
-        mocks.resolveChapterUrl.mockImplementation(async (url: string) => {
-            asked()
-            await gate
-            return resolved(url)
-        })
-        const stub = stubManga()
-        await seedStub(stub, 14, 2)
-
-        const repair = repairSiteWideStubs()
-        await askedOnce
-        // A pulled value older than the row's own clock keeps updatedAt where it was.
-        await db.manga.update(stub.id, { rating: 4 })
-        release()
-        await repair
-
-        expect((await db.manga.get(stub.id))?.rating).toBe(4)
-        expect(await db.chapters.where("mangaId").equals(stub.id).count()).toBe(2)
-    })
-
-    it("a chapter added to the placeholder while the repair runs keeps it", async () => {
-        let release!: () => void
-        const gate = new Promise<void>(resolve => (release = resolve))
-        let asked!: () => void
-        const askedOnce = new Promise<void>(resolve => (asked = resolve))
-        mocks.resolveChapterUrl.mockImplementation(async (url: string) => {
-            asked()
-            await gate
-            return resolved(url)
-        })
-        const stub = stubManga()
-        await seedStub(stub, 15, 1)
-
-        const repair = repairSiteWideStubs()
-        await askedOnce
-        await db.chapters.put({
-            id: `${stub.id}:ext:late`,
-            mangaId: stub.id,
-            sourceId: SOURCE_ID,
-            title: "External chapter",
-            url: pageUrl(16, 1),
-            sortKey: Number.POSITIVE_INFINITY
-        })
-        release()
-        await repair
-
-        expect(await db.chapters.get(`${stub.id}:ext:late`)).toBeDefined()
-    })
-
-    it("a chapter that cannot be recorded keeps the placeholder, and its site is asked again only after a wait", async () => {
-        vi.useFakeTimers({ toFake: ["Date"] })
-        try {
-            mocks.resolveChapterUrl.mockRejectedValue(new Error("offline"))
-            const stub = stubManga()
-            await seedStub(stub, 17, 2)
-
-            await repairSiteWideStubs()
-            await repairSiteWideStubs()
-
-            expect(await db.manga.get(stub.id)).toBeDefined()
-            expect(mocks.resolveChapterUrl).toHaveBeenCalledTimes(1)
-            expect(storage.get("siteWideStubRepairDone1")).toBeUndefined()
-
-            mocks.resolveChapterUrl.mockImplementation(async (url: string) => resolved(url))
-            vi.setSystemTime(Date.now() + 7 * 60 * 60_000)
-            await repairSiteWideStubs()
-
-            expect(await db.manga.get(stub.id)).toBeUndefined()
-            expect(await readingSurvives(stub, 17)).toBe(true)
-            expect(storage.get("siteWideStubRepairDone1")).toBe(true)
-        } finally {
-            vi.useRealTimers()
-        }
-    })
-
-    it("a placeholder with more chapters than one start records goes once all of them are on a real title", async () => {
-        const stub = stubManga()
-        await db.manga.put(stub)
-        for (let chapter = 20; chapter < 33; chapter += 1) {
-            await db.chapters.put({
-                id: `${stub.id}:ext:${chapter}`,
-                mangaId: stub.id,
+        await duringBackup(() =>
+            db.chapters.put({
+                id: `${STUB_ID}:ext:late`,
+                mangaId: STUB_ID,
                 sourceId: SOURCE_ID,
                 title: "External chapter",
-                url: pageUrl(chapter, 1),
+                url: pageUrl(53, 1),
                 sortKey: Number.POSITIVE_INFINITY
             })
-        }
+        )
 
-        await repairSiteWideStubs()
+        expect(await db.chapters.get(`${STUB_ID}:ext:late`)).toBeDefined()
+    })
 
-        expect(await db.manga.get(stub.id), "removed before its last chapters were recorded").toBeDefined()
-        expect(mocks.resolveChapterUrl).toHaveBeenCalledTimes(10)
+    it("a chapter read on the placeholder meanwhile, unread on the real title, keeps it", async () => {
+        await seedReal([54], { read: false })
+        await seedStub(stubManga(), [54], { read: false })
 
-        await repairSiteWideStubs()
+        await duringBackup(() => db.progress.update(`${STUB_ID}:ext:54:1`, { completed: true, updatedAt: 9 }))
 
-        expect(await db.manga.get(stub.id)).toBeUndefined()
-        expect(mocks.resolveChapterUrl).toHaveBeenCalledTimes(13)
-        for (let chapter = 20; chapter < 33; chapter += 1) expect(await readingSurvives(stub, chapter)).toBe(true)
+        expect(await db.manga.get(STUB_ID)).toBeDefined()
+    })
+
+    it("the real title removed meanwhile keeps the placeholder", async () => {
+        await seedReal([55])
+        await seedStub(stubManga(), [55])
+
+        await duringBackup(async () => {
+            await db.manga.delete(REAL)
+            await db.chapters.where("mangaId").equals(REAL).delete()
+            await db.progress.where("mangaId").equals(REAL).delete()
+        })
+
+        expect(await db.manga.get(STUB_ID)).toBeDefined()
+    })
+
+    it("the real title's chapter set back to unread meanwhile keeps the placeholder", async () => {
+        await seedReal([56])
+        await seedStub(stubManga(), [56])
+
+        await duringBackup(() => db.progress.update(`${REAL}:chapter:56`, { completed: false }))
+
+        expect(await db.manga.get(STUB_ID)).toBeDefined()
+    })
+
+    it("a failed backup keeps every placeholder", async () => {
+        await seedReal([57])
+        await seedStub(stubManga(), [57])
+
+        await duringBackup(() => Promise.reject(new Error("quota")))
+
+        expect(await db.manga.get(STUB_ID)).toBeDefined()
+        expect(storage.get("siteWideStubRepairKept1")).toEqual([STUB_ID])
     })
 
     it("a delete that fails is tried again on the next start", async () => {
-        const stub = stubManga()
-        await seedStub(stub, 18, 2)
+        await seedReal([58])
+        await seedStub(stubManga(), [58])
         const spy = vi.spyOn(db.manga, "delete").mockRejectedValueOnce(new Error("aborted"))
 
         await repairSiteWideStubs()
         spy.mockRestore()
 
-        expect(await db.manga.get(stub.id)).toBeDefined()
-        expect(storage.get("siteWideStubRepairDone1")).toBeUndefined()
-        expect(storage.get("siteWideStubRepairKept1")).toEqual([stub.id])
+        expect(await db.manga.get(STUB_ID)).toBeDefined()
+        expect(storage.get("siteWideStubRepairKept1")).toEqual([STUB_ID])
 
         await repairSiteWideStubs()
 
-        expect(await db.manga.get(stub.id)).toBeUndefined()
+        expect(await db.manga.get(STUB_ID)).toBeUndefined()
         expect(storage.get("siteWideStubRepairDone1")).toBe(true)
     })
 
-    it("a chapter the capture files back onto the placeholder itself keeps the placeholder", async () => {
-        // A reader with no page in its addresses: the placeholder's row is the chapter address, so the placeholder
-        // is the title that already lists it.
-        const stub = stubManga()
-        await db.manga.put(stub)
-        await db.chapters.put({
-            id: `${stub.id}:ext:1`,
-            mangaId: stub.id,
-            sourceId: SOURCE_ID,
-            title: "External chapter",
-            url: `${ORIGIN}/chapter/${uuid(40)}`,
-            sortKey: Number.POSITIVE_INFINITY
-        })
-        await db.historyEvents.add({
-            mangaId: stub.id,
-            chapterId: `${stub.id}:ext:1`,
-            type: "completed",
-            occurredAt: 1
-        })
+    it("a malformed kept list does not stall the repair", async () => {
+        await seedReal([59])
+        await seedStub(stubManga(), [59])
+        storage.set("siteWideStubRepairKept1", [STUB_ID, null, 7])
 
         await repairSiteWideStubs()
 
-        expect(await db.manga.get(stub.id)).toBeDefined()
-        expect(await db.chapters.get(`${stub.id}:ext:1`)).toBeDefined()
-        expect(await db.historyEvents.where("mangaId").equals(stub.id).count()).toBeGreaterThanOrEqual(1)
-        expect(storage.get("siteWideStubRepairKept1")).toEqual([stub.id])
-    })
-
-    it("does not count its own re-recording as a capture the user made", async () => {
-        const stub = stubManga()
-        await seedStub(stub, 19, 2)
-
-        await repairSiteWideStubs()
-
-        expect(await db.manga.get(stub.id)).toBeUndefined()
-        expect(browser.action.setBadgeText).not.toHaveBeenCalled()
-        expect(await db.analyticsEvents.filter(event => event.event.startsWith("capture")).count()).toBe(0)
+        expect(await db.manga.get(STUB_ID)).toBeUndefined()
     })
 })
 
-const REAL = `${SOURCE_ID}:manga:real-title`
-
-async function readOnRealTitle(chapter: number): Promise<boolean> {
-    const chapterId = `${SOURCE_ID}:chapter:${uuid(chapter)}`
-    const progress = await db.progress.where("mangaId").equals(REAL).toArray()
-    return progress.some(row => row.chapterId === chapterId && row.completed)
-}
-
-async function seedUnreadPageTurns(stub: LibraryManga, chapters: number[]) {
-    await db.manga.put(stub)
-    for (const chapter of chapters) {
+// The read-time plumbing a previous version of this repair added to recordRead is gone; these keep it gone.
+describe("a read recorded on a title", () => {
+    async function seedNumbered(mangaId: string, number: number) {
+        const id = `${mangaId}:c${number}`
         await db.chapters.put({
-            id: `${stub.id}:ext:${chapter}`,
-            mangaId: stub.id,
+            id,
+            mangaId,
             sourceId: SOURCE_ID,
-            title: "External chapter",
-            url: pageUrl(chapter, 1),
-            sortKey: Number.POSITIVE_INFINITY
+            title: `Chapter ${number}`,
+            url: `${ORIGIN}/c/${number}`,
+            sortKey: number
         })
+        return id
     }
-}
 
-describe("the startup placeholder repair keeps what it cannot prove is safe", () => {
-    it("with mark-read-on-visit off, a chapter read on the placeholder is read on the real title", async () => {
-        mocks.settings = { autoAdd: true, markReadOnVisit: false }
-        const stub = stubManga({ lastReadChapterId: `${SOURCE_ID}:manga:/chapter/${uuid(900)}/1:ext:1`, lastReadAt: 3 })
-        await seedStub(stub, 50, 2)
+    it("moves the read position even right after a reset pulled from a device whose clock runs ahead", async () => {
+        const now = Date.now()
+        const pulledReset = clampTimestamp(now + 30_000, now)!
+        await db.manga.put(realTitle({ lastReadChapterNumber: 1, progressResetAt: pulledReset, updatedAt: now }))
+        const ch2 = await seedNumbered(REAL, 2)
 
-        await repairSiteWideStubs()
-
-        const left = (await db.manga.get(stub.id)) !== undefined
-        expect(
-            left || (await readOnRealTitle(50)),
-            "the read is neither on the placeholder nor on the real title"
-        ).toBe(true)
-    })
-
-    it("a read chapter number typed by hand keeps the placeholder", async () => {
-        const stub = stubManga({ lastReadChapterNumber: 12, lastReadAt: 3, updatedAt: 3 })
-        await seedStub(stub, 55, 2)
-
-        await repairSiteWideStubs()
-
-        expect((await db.manga.get(stub.id))?.lastReadChapterNumber).toBe(12)
-        expect(mocks.resolveChapterUrl).not.toHaveBeenCalled()
-    })
-
-    it("a latest chapter number typed by hand keeps the placeholder", async () => {
-        const stub = stubManga({ latestChapterNumber: 40, latestChapterAt: 3, updatedAt: 3 })
-        await seedStub(stub, 56, 2)
-
-        await repairSiteWideStubs()
-
-        expect((await db.manga.get(stub.id))?.latestChapterNumber).toBe(40)
-    })
-
-    it("a retry time far in the future (the clock was ahead) is not waited out forever", async () => {
-        const stub = stubManga()
-        await seedStub(stub, 52, 2)
-        storage.set("siteWideStubRepairKept1", [stub.id])
-        storage.set("siteWideStubRepairState1", {
-            [stub.id]: { recorded: {}, retryAt: Date.now() + 365 * 24 * 60 * 60_000 }
+        await saveProgress({
+            mangaId: REAL,
+            chapterId: ch2,
+            pageIndex: 0,
+            pageCount: 1,
+            completed: true,
+            updatedAt: Date.now()
         })
 
-        await repairSiteWideStubs()
-
-        expect(mocks.resolveChapterUrl).toHaveBeenCalled()
-        expect(await db.manga.get(stub.id)).toBeUndefined()
+        const real = await db.manga.get(REAL)
+        expect({ number: real?.lastReadChapterNumber, id: real?.lastReadChapterId }).toEqual({ number: 2, id: ch2 })
     })
 
-    it("a malformed kept list does not stall the repair on every start", async () => {
-        const stub = stubManga()
-        await seedStub(stub, 53, 2)
-        storage.set("siteWideStubRepairKept1", [stub.id, null])
+    it("brings a last-read time left in the future back to the read's time", async () => {
+        const now = Date.now()
+        await db.manga.put(realTitle({ lastReadChapterNumber: 1, lastReadAt: now + 30 * 86_400_000, updatedAt: now }))
+        const ch2 = await seedNumbered(REAL, 2)
 
-        await repairSiteWideStubs()
-
-        expect(await db.manga.get(stub.id)).toBeUndefined()
-    })
-
-    it("a malformed recorded holder is ignored and the chapter is recorded again", async () => {
-        const stub = stubManga()
-        await seedStub(stub, 54, 2)
-        storage.set("siteWideStubRepairKept1", [stub.id])
-        storage.set("siteWideStubRepairState1", {
-            [stub.id]: { recorded: { [`${ORIGIN}/chapter/${uuid(54)}`]: {} } }
+        await saveProgress({
+            mangaId: REAL,
+            chapterId: ch2,
+            pageIndex: 0,
+            pageCount: 1,
+            completed: true,
+            updatedAt: now
         })
 
-        await expect(repairSiteWideStubs()).resolves.toBeUndefined()
-        expect(await db.manga.get(stub.id)).toBeUndefined()
-        expect(await readingSurvives(stub, 54)).toBe(true)
-    })
-
-    it("a holder removed and added again between starts without the chapter is not trusted", async () => {
-        vi.useFakeTimers({ toFake: ["Date"] })
-        try {
-            const stub = stubManga()
-            await seedUnreadPageTurns(stub, [70, 71])
-            mocks.resolveChapterUrl.mockImplementation(async (url: string) => {
-                if (url.includes(uuid(71))) throw new Error("offline")
-                return resolved(url)
-            })
-            await repairSiteWideStubs()
-            expect(await db.manga.get(stub.id)).toBeDefined()
-            expect(await db.chapters.where("mangaId").equals(REAL).count()).toBe(1)
-
-            const realRow = (await db.manga.get(REAL))!
-            await db.manga.delete(REAL)
-            await db.chapters.where("mangaId").equals(REAL).delete()
-            await db.progress.where("mangaId").equals(REAL).delete()
-            const { lastReadChapterId: _id, lastReadChapterNumber: _number, lastReadAt: _at, ...unread } = realRow
-            await db.manga.put(unread)
-
-            mocks.resolveChapterUrl.mockImplementation(async (url: string) => resolved(url))
-            vi.setSystemTime(Date.now() + 7 * 60 * 60_000)
-            await repairSiteWideStubs()
-
-            const left = (await db.manga.get(stub.id)) !== undefined
-            const onRealTitle = await db.chapters
-                .where("mangaId")
-                .equals(REAL)
-                .filter(row => row.url.includes(uuid(70)))
-                .count()
-            expect(left || onRealTitle > 0, "chapter 70 is on no title after the placeholder went").toBe(true)
-        } finally {
-            vi.useRealTimers()
-        }
-    })
-
-    it("a chapter whose holder a later start finds gone is recorded again before the placeholder goes", async () => {
-        vi.useFakeTimers({ toFake: ["Date"] })
-        try {
-            const stub = stubManga()
-            await seedUnreadPageTurns(stub, [60, 61])
-            mocks.resolveChapterUrl.mockImplementation(async (url: string) => {
-                if (url.includes(uuid(61))) throw new Error("offline")
-                return resolved(url)
-            })
-            await repairSiteWideStubs()
-            expect(await db.manga.get(stub.id)).toBeDefined()
-            await db.manga.delete(REAL)
-            await db.chapters.where("mangaId").equals(REAL).delete()
-
-            mocks.resolveChapterUrl.mockImplementation(async (url: string) => resolved(url))
-            vi.setSystemTime(Date.now() + 7 * 60 * 60_000)
-            await repairSiteWideStubs()
-
-            expect(await db.manga.get(stub.id)).toBeUndefined()
-            const urls = (await db.chapters.where("mangaId").equals(REAL).toArray()).map(row => row.url).sort()
-            expect(urls).toEqual([`${ORIGIN}/chapter/${uuid(60)}`, `${ORIGIN}/chapter/${uuid(61)}`])
-        } finally {
-            vi.useRealTimers()
-        }
+        expect((await db.manga.get(REAL))?.lastReadAt).toBeLessThanOrEqual(Date.now())
     })
 })

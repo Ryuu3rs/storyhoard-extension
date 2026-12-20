@@ -110,6 +110,23 @@ async function seedStub(manga: LibraryManga, chapter: number, pages: number) {
     }
 }
 
+// The real title already holding the chapters, read.
+async function seedRealCopy(urls: readonly string[]) {
+    const mangaId = `${SOURCE_ID}:manga:real-title`
+    if (!(await db.manga.get(mangaId)))
+        await db.manga.put({
+            ...resolved(urls[0]!).manga.manga,
+            sourceMangaId: "real-title",
+            sourceUrl: `${ORIGIN}/title/real-title`,
+            mangaUrl: `${ORIGIN}/title/real-title`
+        })
+    for (const url of urls) {
+        const id = `${mangaId}:${url}`
+        await db.chapters.put({ id, mangaId, sourceId: SOURCE_ID, title: "Chapter 5", url, sortKey: 5 })
+        await db.progress.put({ mangaId, chapterId: id, pageIndex: 0, pageCount: 1, completed: true, updatedAt: 1 })
+    }
+}
+
 const storage = new Map<string, unknown>()
 
 beforeEach(async () => {
@@ -201,7 +218,8 @@ describe("a reader that puts the page in its address", () => {
 })
 
 describe("repairing a placeholder named after the site", () => {
-    it("re-records each chapter once, removes the placeholder and its history, and keeps a backup", async () => {
+    it("removes a placeholder whose chapter the real title already has read, with its history, and keeps a backup", async () => {
+        await seedRealCopy([chapterUrl(10)])
         const stub = stubManga()
         await seedStub(stub, 10, 28)
 
@@ -212,14 +230,12 @@ describe("repairing a placeholder named after the site", () => {
         expect(await db.chapters.where("mangaId").equals(stub.id).count()).toBe(0)
         expect(await db.progress.where("mangaId").equals(stub.id).count()).toBe(0)
         expect(await db.historyEvents.where("mangaId").equals(stub.id).count()).toBe(0)
-        expect(mocks.resolveChapterUrl).toHaveBeenCalledTimes(1)
-        expect(mocks.resolveChapterUrl).toHaveBeenCalledWith(chapterUrl(10))
+        expect(mocks.resolveChapterUrl).not.toHaveBeenCalled()
         expect((await db.manga.toArray()).map(manga => manga.title)).toEqual(["Real Title"])
         expect(await db.backups.count()).toBe(1)
     })
 
-    it("keeps the placeholder, its history and a later retry when the chapter cannot be resolved", async () => {
-        mocks.resolveChapterUrl.mockRejectedValue(new SourceChallengeError("https://reader.example"))
+    it("keeps the placeholder, its history and a later check when no other title has its chapter", async () => {
         const stub = stubManga()
         await seedStub(stub, 11, 5)
 
@@ -267,8 +283,7 @@ describe("repairing a placeholder named after the site", () => {
         expect(await db.backups.count()).toBe(0)
     })
 
-    it("keeps the placeholder of a site it does not recognise and tries again on the next start", async () => {
-        mocks.findSource.mockReturnValue(undefined)
+    it("keeps a placeholder whose chapters are nowhere else and looks again on the next start", async () => {
         const stub = stubManga()
         await seedStub(stub, 17, 3)
 
@@ -279,11 +294,7 @@ describe("repairing a placeholder named after the site", () => {
         expect(await db.historyEvents.where("mangaId").equals(stub.id).count()).toBe(6)
         expect(storage.get("siteWideStubRepairDone1")).toBeUndefined()
 
-        mocks.findSource.mockReturnValue({
-            manifest: { id: SOURCE_ID, name: "Reader" },
-            match: () => "chapter",
-            parseMangaUrl: () => null
-        })
+        await seedRealCopy([chapterUrl(17)])
         await repairSiteWideStubs()
 
         expect(await db.manga.get(stub.id)).toBeUndefined()
@@ -296,6 +307,7 @@ describe("repairing a placeholder named after the site", () => {
         spy.mockRestore()
         const stub = stubManga()
         await seedStub(stub, 16, 2)
+        await seedRealCopy([chapterUrl(16)])
 
         await repairSiteWideStubs()
 
@@ -377,6 +389,7 @@ describe("a placeholder of a site that is never recognised, across many worker s
     it("keeps the only copy of a removed placeholder's reading history", async () => {
         const removed = stubManga()
         await seedStub(removed, 3, 4)
+        await seedRealCopy([chapterUrl(3)])
         const kept = await seedOrphanStub(4, 2)
 
         await startRepeatedly()
@@ -390,8 +403,9 @@ describe("a placeholder of a site that is never recognised, across many worker s
         expect(storage.get("siteWideStubRepairDone1")).toBeUndefined()
     })
 
-    it("keeps a placeholder when only some of its chapter addresses are recognised", async () => {
+    it("keeps a placeholder when only some of its chapters are on another title", async () => {
         const manga = await seedOrphanStub(5, 2)
+        await seedRealCopy([chapterUrl(6)])
         await db.chapters.put({
             id: `${manga.id}:ext:other`,
             mangaId: manga.id,
@@ -408,15 +422,10 @@ describe("a placeholder of a site that is never recognised, across many worker s
         expect(storage.get("siteWideStubRepairDone1")).toBeUndefined()
     })
 
-    it("repairs a kept placeholder on a later start once its site is recognised", async () => {
+    it("repairs a kept placeholder on a later start once its chapter is on another title", async () => {
         const manga = await seedOrphanStub(7, 2)
         await startRepeatedly()
-        mocks.findSource.mockReturnValue({
-            manifest: { id: "orphan", name: "Orphan" },
-            match: () => "chapter",
-            parseMangaUrl: () => null
-        })
-        mocks.resolveChapterUrl.mockImplementation(async (url: string) => resolved(url))
+        await seedRealCopy([`${ORPHAN_ORIGIN}/chapter/${uuid(7)}`])
 
         await repairSiteWideStubs()
 

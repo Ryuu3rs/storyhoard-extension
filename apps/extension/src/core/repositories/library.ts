@@ -13,7 +13,7 @@ import { liveShadow, type SyncShadow } from "./shadows"
 import { holdPromotion } from "../promotion-lock"
 import { laterCopyValues, type SyncValues } from "../../features/account-sync/sync-merge"
 import { remapExternalChapterProgress, findCanonicalChapter, fixupDanglingChapterIds, foldVisitRows } from "./chapters"
-import { sameHostSlug } from "../chapter-urls"
+import { chapterAddressKey, sameHostSlug } from "../chapter-urls"
 import { isNumberedChapter } from "@amr/source-sdk"
 import { afterCommit } from "../events"
 import { isStillSample } from "../sample-rows"
@@ -141,35 +141,83 @@ export type SeenTitle = {
 // What still has to hold, read inside the delete's transaction, for the title to go.
 export type StillRemovable = (manga: LibraryManga, chapters: readonly ChapterRecord[]) => boolean
 
-// A chapter address a clean-up recorded again: the title it went to, and whether it has to be read there.
-export type RecordedChapter = { url: string; holder: string; read: boolean }
+// The chapter rows, of any title, whose address key is one of the keys of `urls`, by key.
+export type ChapterCopies = ReadonlyMap<string, readonly string[]>
 
-// Whether the title holds a chapter at the address, read when it has to be.
-export async function holdsRecordedChapter({ url, holder, read }: RecordedChapter): Promise<boolean> {
-    if (!(await db.manga.get(holder))) return false
-    const rows = (await db.chapters.where("url").equals(url).toArray()).filter(row => row.mangaId === holder)
-    if (rows.length === 0) return false
-    if (!read) return true
-    const progress = await db.progress.bulkGet(rows.map(row => row.id))
-    return progress.some(row => row?.completed === true)
+// Read through the address index: every way of writing a key starts with the key itself, with or without the
+// www, in any case.
+export async function findChapterCopies(urls: readonly string[]): Promise<ChapterCopies> {
+    const keys = new Set(urls.map(chapterAddressKey).filter(key => key !== undefined))
+    const copies = new Map<string, string[]>()
+    for (const key of keys) {
+        const { protocol, host } = new URL(key)
+        const prefixes = [key, key.replace(`${protocol}//${host}`, `${protocol}//www.${host}`)]
+        const rows = await db.chapters.where("url").startsWithAnyOfIgnoreCase(prefixes).toArray()
+        const ids = rows.filter(row => chapterAddressKey(row.url) === key).map(row => row.id)
+        if (ids.length > 0) copies.set(key, [...new Set(ids)])
+    }
+    return copies
 }
 
-// A clean-up's delete, decided on a title read before slow work (network, a backup). It re-reads inside the
-// transaction and removes the title only when its row, its chapters and what the account showed for it are what
-// was seen, `stillRemovable` holds for them, and every chapter in `recorded` is on its holder (read where it has
-// to be). An edit, a pull or a removal meanwhile keeps it.
+// Whether every chapter of the title is also on another title in the library, by address key, and read there
+// wherever it is read on this one (finished progress, a finished history event, or the title's last read).
+// Anything it cannot prove counts as not held.
+export async function chaptersHeldElsewhere(
+    manga: LibraryManga,
+    chapters: readonly ChapterRecord[],
+    copies: ChapterCopies
+): Promise<boolean> {
+    if (chapters.length === 0) return false
+    const finished = await finishedChapterIds(manga.id)
+    for (const chapter of chapters) {
+        const key = chapterAddressKey(chapter.url)
+        if (key === undefined) return false
+        const read = finished.has(chapter.id) || manga.lastReadChapterId === chapter.id
+        if (!(await heldByAnotherTitle(manga.id, key, read, copies.get(key) ?? []))) return false
+    }
+    return true
+}
+
+async function heldByAnotherTitle(
+    mangaId: string,
+    key: string,
+    read: boolean,
+    copyIds: readonly string[]
+): Promise<boolean> {
+    for (const id of copyIds) {
+        const copy = await db.chapters.get(id)
+        if (!copy || copy.mangaId === mangaId || chapterAddressKey(copy.url) !== key) continue
+        if (!(await db.manga.get(copy.mangaId))) continue
+        if (!read || (await finishedChapterIds(copy.mangaId)).has(copy.id)) return true
+    }
+    return false
+}
+
+async function finishedChapterIds(mangaId: string): Promise<Set<string>> {
+    const progress = await db.progress.where("mangaId").equals(mangaId).toArray()
+    const history = await db.historyEvents.where("mangaId").equals(mangaId).toArray()
+    return new Set([
+        ...progress.filter(row => row.completed).map(row => row.chapterId),
+        ...history.filter(event => event.type === "completed").map(event => event.chapterId)
+    ])
+}
+
+// A clean-up's delete, decided on a title read before other work (a backup). It re-reads inside the transaction
+// and removes the title only when its row, its chapters and what the account showed for it are what was seen,
+// `stillRemovable` holds for them, and every chapter of it is still on another title, read there where it is read
+// here. An edit, a read, a pull or a removal meanwhile keeps it.
 export async function removeTitleIfUnchanged(
     seen: SeenTitle,
-    recorded: readonly RecordedChapter[],
+    copies: ChapterCopies,
     stillRemovable: StillRemovable
 ): Promise<boolean> {
     const mangaId = seen.manga.id
-    return trackTitles([mangaId], () => removeRowIfUnchanged(seen, recorded, stillRemovable), TITLE_STORES)
+    return trackTitles([mangaId], () => removeRowIfUnchanged(seen, copies, stillRemovable), TITLE_STORES)
 }
 
 async function removeRowIfUnchanged(
     seen: SeenTitle,
-    recorded: readonly RecordedChapter[],
+    copies: ChapterCopies,
     stillRemovable: StillRemovable
 ): Promise<boolean> {
     const mangaId = seen.manga.id
@@ -180,9 +228,7 @@ async function removeRowIfUnchanged(
         const chapters = await db.chapters.where("mangaId").equals(mangaId).toArray()
         if (!sameRecord(chapters.map(chapter => chapter.id).sort(), [...seen.chapterIds].sort())) return false
         if (!stillRemovable(local, chapters)) return false
-        for (const chapter of recorded) {
-            if (chapter.holder === mangaId || !(await holdsRecordedChapter(chapter))) return false
-        }
+        if (!(await chaptersHeldElsewhere(local, chapters, copies))) return false
         await deleteMangaRows(local, mangaId)
         return true
     })
