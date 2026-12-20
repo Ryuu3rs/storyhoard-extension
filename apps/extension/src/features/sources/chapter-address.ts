@@ -16,10 +16,10 @@ const CHAPTER_TAIL = {
 const PAGE_WORD = /^(?:p|pg|pages?)$/i
 const PAGE_NUMBER = /^(?:p|pg|page)\d+$/i
 
-// Words written after the number inside the chapter's own segment ("chapter-4-comments", "chapter-4-page-2"): a
+// Words written after the number inside the chapter's own segment ("chapter-4-comments", "chapter-4-page-2.html"): a
 // chapter title there is fine, a page of the chapter or a page number is not.
 function namesAnotherPage(rest: string): boolean {
-    const parts = rest.split(/[-_]/).filter(Boolean)
+    const parts = rest.split(/[-_.]/).filter(Boolean)
     return parts.some(
         (part, i) =>
             NOT_THE_CHAPTER.test(part) ||
@@ -47,7 +47,7 @@ export function seriesKeyOfChapterAddress(
     if (namesAnotherPage(rest)) return undefined
     const tail = after.filter(Boolean)
     const ends = (word: string) =>
-        CHAPTER_TAIL[use].test(word) && !word.split(/[-_]/).some(part => NOT_THE_CHAPTER.test(part))
+        CHAPTER_TAIL[use].test(word) && !word.split(/[-_.]/).some(part => NOT_THE_CHAPTER.test(part))
     return tail.length <= 2 && tail.every(ends) ? seriesSlugKey(slug) : undefined
 }
 

@@ -15,6 +15,13 @@ describe("a page of a chapter written inside the chapter's own segment", () => {
         }
     )
 
+    it.each(["-comments.html", "-page-2.html", ".download", "/comments.html"])(
+        "never learns from /manga/demo-title/chapter-4%s",
+        suffix => {
+            expect(keyOf(`/manga/demo-title/chapter-4${suffix}`, "learn")).toBeUndefined()
+        }
+    )
+
     it.each(["-p2", "_pg_3", "-pages-2"])("never learns from a page number written as chapter-4%s", suffix => {
         expect(keyOf(`/manga/demo-title/chapter-4${suffix}`, "learn")).toBeUndefined()
     })
