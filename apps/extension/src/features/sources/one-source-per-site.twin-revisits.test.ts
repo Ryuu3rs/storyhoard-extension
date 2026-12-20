@@ -106,10 +106,6 @@ async function visit(url: string): Promise<void> {
     )
 }
 
-async function anyReadOf(number: number): Promise<LibraryManga[]> {
-    return (await db.manga.toArray()).filter(row => row.lastReadChapterNumber === number)
-}
-
 beforeEach(async () => {
     vi.clearAllMocks()
     fakeBrowser.reset()
