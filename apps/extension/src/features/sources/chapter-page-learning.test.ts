@@ -229,3 +229,72 @@ describe("a site whose every chapter address ends in a first-page marker", () =>
         expect(findSource(sibling)?.match(sibling)).toBe("chapter")
     })
 })
+
+describe("a site that mixes first-page markers and plain chapter addresses", { timeout: 60000 }, () => {
+    async function visit(path: string) {
+        const page = `https://${HOST}${path}`
+        await handleTabUpdated(7, { url: page }, { url: page })
+    }
+    const isChapter = (path: string) => {
+        const url = new URL(`https://${HOST}${path}`)
+        return findSource(url)?.match(url)
+    }
+    async function library() {
+        await db.manga.put(pulled("d1", ID, `https://${HOST}/manga/demo-title`))
+        await turnOn({ manga: "^/manga/([^/]+)/?$" }, { urlTemplate: "/manga/{slug}" })
+    }
+
+    it("recognises both kinds after visiting one of each", async () => {
+        await library()
+        await visit("/manga/demo-title/chapter-12-page-1")
+        await visit("/manga/demo-title/chapter-13")
+        expect(isChapter("/manga/other-title/chapter-20-page-1")).toBe("chapter")
+        expect(isChapter("/manga/other-title/chapter-21")).toBe("chapter")
+        expect(isChapter("/manga/other-title/chapter-21-page-2")).not.toBe("chapter")
+        expect(isChapter("/manga/other-title/chapter-21-p2")).not.toBe("chapter")
+    })
+
+    it("recognises both kinds after the plain address first", async () => {
+        await library()
+        await visit("/manga/demo-title/chapter-13")
+        await visit("/manga/demo-title/chapter-12-page-1")
+        expect(isChapter("/manga/other-title/chapter-20-page-1")).toBe("chapter")
+        expect(isChapter("/manga/other-title/chapter-21")).toBe("chapter")
+    })
+
+    it("never learns a later page with a marker-like ending", async () => {
+        await library()
+        for (const p of [
+            "/manga/demo-title/chapter-12-page-1-of-20",
+            "/manga/demo-title/chapter-12-page-10",
+            "/manga/demo-title/chapter-12-p-11",
+            "/manga/demo-title/chapter-12-page-1/comments",
+            "/manga/demo-title/chapter-12-page-1/2"
+        ])
+            await visit(p)
+        const row = (await db.archProfiles.get(ID)) as StoredArchProfile
+        expect(row.learnedChapters ?? []).toEqual([])
+    })
+
+    it("learns one shape for every spelling of the first-page marker", async () => {
+        await library()
+        for (const p of [
+            "/manga/demo-title/chapter-13",
+            "/manga/demo-title/chapter-12-page-1",
+            "/manga/demo-title/chapter-12-p1",
+            "/manga/demo-title/chapter-12-pg-1",
+            "/manga/demo-title/chapter-12-page-01"
+        ])
+            await visit(p)
+        const row = (await db.archProfiles.get(ID)) as StoredArchProfile
+        expect(row.learnedChapters).toHaveLength(2)
+        expect(isChapter("/manga/other-title/chapter-21")).toBe("chapter")
+        expect(isChapter("/manga/other-title/chapter-21-p1")).toBe("chapter")
+    })
+
+    it("learns from a read chapter whose title holds a page-like word", async () => {
+        await library()
+        await visit("/manga/demo-title/chapter-30-share-house")
+        expect(isChapter("/manga/other-title/chapter-31-a-quiet-day")).toBe("chapter")
+    })
+})

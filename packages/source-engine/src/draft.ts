@@ -280,27 +280,37 @@ const CHAPTER_SEGMENT = new RegExp(
 )
 // The words after the number in a chapter segment under a series directory ("chapter-12-the-big-fight",
 // "chapter-12-2024-01-05") belong to that one chapter, so they stay open: to the end of the segment in an address,
-// and to the end of the attribute in an href. Words that end the segment and name another page of the chapter are
-// not a title: a page number or its comments after any title ("chapter-4-the-big-fight-comments"), or a download,
-// print or report page alone after the number ("chapter-4-download"). The same word inside a title
-// ("chapter-12-the-download", "chapter-5-print-club") is the title. Any case, so written as character classes.
+// and to the end of the attribute in an href. Words that name another page of the chapter are not a title: "page" with
+// a number anywhere ("chapter-4-page-2-the-fight"), a page number or the comments at the end of the segment after any
+// title ("chapter-4-the-big-fight-comments", "chapter-4-p2-of-20"), or a download, print or report page alone after
+// the number ("chapter-4-download"). The same words inside a title ("chapter-12-the-download", "chapter-6-pg-13-rated",
+// "chapter-6-pg13") are the title: "pg" names a page only with a separator. Any case, so written as character classes.
 const anyCase = (source: string): string => source.replace(/[a-z]/g, c => `[${c}${c.toUpperCase()}]`)
-const PAGE_NUMBER_WORD = anyCase("(?:pages?[-_.]?[0-9]+|pg[-_.][0-9]+|p[-_.]?[0-9]+)")
+const PAGE_WORD = `${anyCase("pages?")}[-_.]?[0-9]+(?![a-zA-Z0-9])`
+const PAGE_NUMBER_AT_END = `${anyCase("(?:p[-_.]?|pg[-_.])")}[0-9]+(?:[-_]${anyCase("of")}[-_][0-9]+)?`
 const COMMENTS_WORD = anyCase("(?:comments?|discuss(?:ions?)?|repl(?:y|ies)|reviews?)")
 const ALONE_WORD = anyCase("(?:downloads?|report|print|share|edit|login|dl)")
 const FILE_EXTENSION = "(?:\\.[a-zA-Z0-9]{1,5})?"
 const notAnotherPage = (part: string): string => {
     const end = `${FILE_EXTENSION}(?!${part})`
-    return `(?!(?:[-_][0-9]{1,6})?[-_.]${ALONE_WORD}${end}|${part}*?[-_.](?:${COMMENTS_WORD}|${PAGE_NUMBER_WORD})${end})`
+    return `(?!(?:[-_][0-9]{1,6})?[-_.]${ALONE_WORD}${end}|${part}*?[-_.](?:${COMMENTS_WORD}|${PAGE_NUMBER_AT_END})${end}|${part}*?[-_.]${PAGE_WORD})`
 }
 const CHAPTER_POST = `(?:${notAnotherPage("[^/]")}[-_][^/]*)?`
 const ITEM_CHAPTER_POST = `(?:${notAnotherPage("[^/\"'<>\\s#?]")}[-_][^/"'<>\\s#?]*)?`
 const OPEN_POST = new RegExp(`^${CHAPTER_POST}$`)
-// A site whose every chapter address ends in a first-page marker ("chapter-12-page-1", "chapter-12-p1"): what follows
-// the chapter number in its own segment.
-const FIRST_PAGE_POST = /^[-_.](?:pages?|pg|p)[-_.]?0*1(?:\.[a-z0-9]{1,5})?$/i
+// A site whose every chapter address ends in a first-page marker ("chapter-12-page-1", "chapter-12-p1"). Every spelling
+// of it is one shape, so a site that writes several learns it once.
+const FIRST_PAGE_MARKER = `[-_.]${anyCase("(?:pages?[-_.]?|pg[-_.]|p[-_.]?)")}0*1${FILE_EXTENSION}`
+const FIRST_PAGE_POST = new RegExp(`^${FIRST_PAGE_MARKER}$`)
+const BARE_FILE_EXTENSION = /^\.(?:s?html?|php|aspx?|jsp)$/i
 export function isFirstPageMarker(afterNumber: string): boolean {
     return FIRST_PAGE_POST.test(afterNumber)
+}
+// Whether what follows the chapter number in its own segment leaves the address the chapter itself: nothing, a chapter
+// title, a first-page marker or a page file extension. The one rule for drafting a chapter shape and for reading a
+// chapter address.
+export function isChapterPost(afterNumber: string): boolean {
+    return OPEN_POST.test(afterNumber) || isFirstPageMarker(afterNumber) || BARE_FILE_EXTENSION.test(afterNumber)
 }
 const CHAPTER_KEYWORD_SEGMENT = /^(?:chapter|chap|ch|episode|ep)$/i
 // Path directories that mark a series/reader area, so a bare numeric segment under one
@@ -413,12 +423,12 @@ export function deriveChapterShape(pathname: string): ChapterShape | undefined {
         // root ("/chapter-12") with no title cannot, so it is not a recognisable shape.
         if (ci < 1) continue
         // A series-name lead ("one-piece-chapter-12") stays generic so it matches every series. A first-page
-        // marker after the number is kept as written; any other page of the chapter is not a chapter.
-        const firstPage = isFirstPageMarker(post)
-        const openPost = !firstPage && OPEN_POST.test(post)
-        if (!openPost && !firstPage) return undefined
+        // marker after the number stays a first-page marker in any spelling; any other page of the chapter is not
+        // a chapter.
+        if (!isChapterPost(post)) return undefined
+        const openPost = !isFirstPageMarker(post)
         const piece = (num: string, open: string): string =>
-            `${lead ? "[^/\"'<>]*[-_]" : ""}${escapeRegex(kw)}${num}${post ? (openPost ? open : escapeRegex(post)) : ""}`
+            `${lead ? "[^/\"'<>]*[-_]" : ""}${escapeRegex(kw)}${num}${post ? (openPost ? open : FIRST_PAGE_MARKER) : ""}`
         // A volume directory is not the series, unless a reader directory sits right in front of it, which
         // makes it the only thing that can name the series ("/manga/volume-3/chapter-1").
         const overVolume = ci >= 2 && VOLUME_SEGMENT.test(segs[ci - 1]!) && !READER_DIR_SEGMENT.test(segs[ci - 2]!)
