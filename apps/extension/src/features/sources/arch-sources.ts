@@ -565,9 +565,10 @@ async function learnFrom(url: URL): Promise<boolean> {
 }
 
 // A page on the site's www twin teaches it too, unless another source is registered on the page's own host: only
-// the path is learned, and the twin's chapters are then recorded under the site's own address.
+// the path is learned, and the twin's chapters are then recorded under the site's own address. A page the site
+// already reads as a chapter, on its own host or its twin, teaches nothing.
 async function learnOnce(url: URL): Promise<boolean | "row changed"> {
-    if (findSource(url)?.match(url) === "chapter") return false
+    if (findSource(url)?.match(url) === "chapter" || twinAddressFor(url)) return false
     const onPageHost = sourceRegistry
         .list()
         .find(adapter => matchesSourceDomain(url.hostname, adapter.manifest.domains))
@@ -588,7 +589,10 @@ async function learnOnce(url: URL): Promise<boolean | "row changed"> {
             match: { ...parsed.profile.match, chapter: shape.chapterMatch }
         })
         if (!taught.ok) continue
-        const shapes = [...learnedShapesOf(row, live), shape.chapterMatch].slice(-MAX_LEARNED_CHAPTERS)
+        const shapes = [
+            ...learnedShapesOf(row, live).filter(known => known !== shape.chapterMatch),
+            shape.chapterMatch
+        ].slice(-MAX_LEARNED_CHAPTERS)
         const before = canonical([row.profile, row.learnedChapters])
         const stored = await storeLearnedSiteAddress(
             id,
