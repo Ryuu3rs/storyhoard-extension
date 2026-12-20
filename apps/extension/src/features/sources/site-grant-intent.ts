@@ -23,9 +23,13 @@ export function liveSiteGrantIntent(value: unknown, now: number): SiteGrantInten
     if (typeof url !== "string" || typeof at !== "number") return undefined
     if (!Array.isArray(origins) || origins.length === 0 || !origins.every(o => typeof o === "string")) return undefined
     if (tabId !== undefined && typeof tabId !== "number") return undefined
-    const grantedNow = Array.isArray(granted)
-        ? granted.filter(o => typeof o === "string" && origins.includes(o))
-        : undefined
+    // A list that is present but malformed names nothing to give back; an intent from an older build has none.
+    const grantedNow =
+        granted === undefined
+            ? undefined
+            : Array.isArray(granted)
+              ? granted.filter(o => typeof o === "string" && origins.includes(o))
+              : []
     if (at > now || now - at > INTENT_TTL_MS) return undefined
     return {
         kind,

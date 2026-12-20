@@ -87,9 +87,19 @@ beforeEach(async () => {
     await db.archProfiles.clear()
     tabs.get.mockResolvedValue({ id: 7, url: CHAPTER_URL })
     tabs.query.mockResolvedValue([{ id: 7, url: CHAPTER_URL }])
-    permissions.contains.mockResolvedValue(false)
-    permissions.request.mockResolvedValue(true)
-    permissions.remove.mockResolvedValue(true)
+    // Access starts unheld; a granted request holds it from then on, as in the browser.
+    const held = new Set<string>()
+    permissions.contains.mockImplementation(async ({ origins }: { origins: string[] }) =>
+        origins.every(origin => held.has(origin))
+    )
+    permissions.request.mockImplementation(async ({ origins }: { origins: string[] }) => {
+        for (const origin of origins) held.add(origin)
+        return true
+    })
+    permissions.remove.mockImplementation(async ({ origins }: { origins: string[] }) => {
+        for (const origin of origins) held.delete(origin)
+        return true
+    })
     captureTabSignalsMock.mockResolvedValue(signals)
     acceptingProbe()
 })

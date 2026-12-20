@@ -42,7 +42,7 @@ const intent = (kind: "add" | "turn-on", at = Date.now()) => ({ kind, url: URL_,
 
 describe("finishing a site the popup asked access for", () => {
     it("adds the site once access is held, as a grant the add may give back, and records the page", async () => {
-        store[SITE_GRANT_INTENT_KEY] = intent("add")
+        store[SITE_GRANT_INTENT_KEY] = { ...intent("add"), granted: ORIGINS }
         await expect(completeSiteGrant()).resolves.toBe(true)
         expect(mocks.addSourceFromTab).toHaveBeenCalledWith({ url: URL_, tabId: 7, grantedOrigins: ORIGINS })
         expect(mocks.captureChapter).toHaveBeenCalledWith(URL_)

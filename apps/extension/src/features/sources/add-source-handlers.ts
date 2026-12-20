@@ -193,10 +193,12 @@ async function ensureAccess(origins: string[]): Promise<"already" | "granted" | 
     }
 }
 
-// The other address of the same site (with or without "www."): the popup requests both.
+// The other address of the same site (with or without "www."), on the page's own scheme and port: the popup
+// requests both. A page on another scheme or port never names the https twin, so its add cannot give that back.
 function siblingPattern(url: URL): string {
     const host = url.hostname.toLowerCase()
-    return `https://${host.startsWith("www.") ? host.slice(4) : `www.${host}`}/*`
+    const twin = host.startsWith("www.") ? host.slice(4) : `www.${host}`
+    return `${url.protocol}//${twin}${url.port ? `:${url.port}` : ""}/*`
 }
 
 function fail(reason: SourceAddFailure, message: string): SourceAddResult {
@@ -624,13 +626,19 @@ export async function addSourceFromTab(request: {
 }
 
 // Access an add of the site obtained and no longer needs goes back, unless another add of the same site is still
-// running: it passes to that add, which gives it back when it ends.
+// running: it passes to that add, which gives it back when it ends. An add that starts while the stored sites are
+// read still gets it, because the check is made again right before anything is revoked.
 async function giveBackSiteAccess(siteId: string, patterns: string[], exceptId: string): Promise<void> {
     if (patterns.length === 0) return
-    await holdSiteAdd(siteId, async () => {
+    const passedToRunningAdd = (): boolean => {
         const running = [...(grantsInFlight.get(siteId) ?? [])][0]
-        if (running) running.push(...patterns.filter(granted => !running.includes(granted)))
-        else await revokeOriginsNotUsedByOthers(patterns, exceptId)
+        if (!running) return false
+        running.push(...patterns.filter(granted => !running.includes(granted)))
+        return true
+    }
+    await holdSiteAdd(siteId, async () => {
+        if (passedToRunningAdd()) return
+        await revokeOriginsNotUsedByOthers(patterns, exceptId, passedToRunningAdd)
     })
 }
 
@@ -774,6 +782,10 @@ async function addFromPage({
             if (existing !== undefined) {
                 const bundled = sourceRegistry.get(existing) !== undefined && !isProfileSource(existing)
                 return fail("unsupported", bundled ? "This site is already supported." : OTHER_ADDRESS_MESSAGE)
+            }
+            // A failing add of the same site may have given back the access this one rests on while it probed.
+            if (!(await hasAccess([...profile.origins, ...(profile.imageOrigins ?? [])]))) {
+                return fail("permission", "Permission is needed to read this site.")
             }
             await putArchProfile(profile.id, profile, "user")
             stored = true

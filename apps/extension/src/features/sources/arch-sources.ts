@@ -1016,11 +1016,16 @@ export async function profileHostOrigins(): Promise<string[]> {
 }
 
 // Give back the host access a user-added source held, except for any origin another registered
-// profile still uses. Best effort: a leftover grant is harmless without a registered source.
-export async function revokeOriginsNotUsedByOthers(origins: string[], exceptId: string): Promise<string[]> {
+// profile still uses. Best effort: a leftover grant is harmless without a registered source. `keep` is asked once
+// the stored sites are read, right before revoking: when it answers true, nothing is revoked.
+export async function revokeOriginsNotUsedByOthers(
+    origins: string[],
+    exceptId: string,
+    keep?: () => boolean
+): Promise<string[]> {
     const shared = await originsUsedByOtherProfiles(exceptId)
     const revocable = [...new Set(origins)].filter(pattern => !shared.has(pattern))
-    if (revocable.length === 0) return []
+    if (revocable.length === 0 || keep?.()) return []
     try {
         await browser.permissions.remove({ origins: revocable })
     } catch {
@@ -1045,6 +1050,9 @@ export async function deleteImportedProfile(id: string): Promise<boolean> {
         parsed.ok && validateProfileScope(parsed.profile)
             ? [...parsed.profile.origins, ...(parsed.profile.imageOrigins ?? [])]
             : []
+    // The row goes first: a resync that reads the stored rows meanwhile would otherwise register the site again
+    // after it was unregistered here, leaving a live source with no row.
+    await deleteArchProfile(id)
     sourceRegistry.unregister(id)
     profileAdapters.delete(id)
     trackingOnlyIds.delete(id)
@@ -1052,7 +1060,6 @@ export async function deleteImportedProfile(id: string): Promise<boolean> {
     textNumberedIds.delete(id)
     renderedSelectorsById.delete(id)
     clearExtraSourceOrigins(id)
-    await deleteArchProfile(id)
     await forgetProfileHealth(id).catch(() => undefined)
     const released = await revokeOriginsNotUsedByOthers(granted, id)
     await forgetSiteOrigins(released).catch(() => undefined)
