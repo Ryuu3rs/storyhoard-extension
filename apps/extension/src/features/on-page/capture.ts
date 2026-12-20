@@ -1,3 +1,4 @@
+import type { ChapterRecord } from "@amr/contracts"
 import { stripSlugHash } from "@amr/source-engine"
 import {
     SourceChallengeError,
@@ -7,7 +8,12 @@ import {
     type SourceManga
 } from "@amr/source-sdk"
 import { db, trackTitles, type LibraryManga } from "../../core/db/database"
-import { removeTitleIfUnchanged, type SeenTitle } from "../../core/repositories/library"
+import {
+    holdsRecordedChapter,
+    removeTitleIfUnchanged,
+    type RecordedChapter,
+    type SeenTitle
+} from "../../core/repositories/library"
 import { hasReaderValues } from "../../core/repositories/title-fields"
 import { isOnAnotherSite, setSeriesDetails, type SeriesDetails } from "../../core/repositories/titles"
 import {
@@ -72,8 +78,9 @@ function isPageTurnWaiting(chapterUrl: string): boolean {
 }
 
 // A capture the extension makes on its own (the startup repair) is quiet: no "ADD" flash and no capture count,
-// because the user did not just open the chapter.
-export type CaptureOptions = { quiet?: boolean }
+// because the user did not just open the chapter. `markRead` overrides the mark-read-on-visit setting, for a
+// chapter the repair knows was read.
+export type CaptureOptions = { quiet?: boolean; markRead?: boolean }
 
 export async function captureChapter(url: string, options: CaptureOptions = {}) {
     const chapterUrl = chapterUrlWithoutPage(url)
@@ -83,7 +90,7 @@ export async function captureChapter(url: string, options: CaptureOptions = {}) 
     }
     capturingUrls.add(chapterUrl)
     try {
-        const result = await doCaptureChapter(chapterUrl, options.quiet === true)
+        const result = await doCaptureChapter(chapterUrl, options)
         if (isPageTurn) {
             pageTurnWaitUntil.set(
                 chapterUrl,
@@ -96,7 +103,7 @@ export async function captureChapter(url: string, options: CaptureOptions = {}) 
     }
 }
 
-async function doCaptureChapter(url: string, quiet: boolean) {
+async function doCaptureChapter(url: string, { quiet = false, markRead: markReadOverride }: CaptureOptions) {
     const parsedUrl = new URL(url)
     const source = findSource(parsedUrl)
 
@@ -105,7 +112,7 @@ async function doCaptureChapter(url: string, quiet: boolean) {
     }
 
     const settings = await getSettings()
-    const markRead = settings.markReadOnVisit ?? true
+    const markRead = markReadOverride ?? settings.markReadOnVisit ?? true
     if (!settings.autoAdd) {
         // Auto-add is off, so don't create anything - but still advance read progress for a
         // title already in the library (createIfMissing:false), so opening a chapter on the
@@ -423,6 +430,9 @@ type StubState = { recorded: Record<string, string>; retryAt?: number }
 function isSiteWideStub(manga: LibraryManga, chapters: readonly { title: string; sortKey: number }[]): boolean {
     if (manga.sourceMangaId !== undefined || manga.manualTracking || !manga.mangaUrl) return false
     if (hasReaderValues(manga)) return false
+    // Its chapters carry no number, so a read or latest number on it was typed by the reader (here or on a device
+    // it synced from).
+    if (manga.lastReadChapterNumber !== undefined || manga.latestChapterNumber !== undefined) return false
     if (!isSiteWideUrl(manga.mangaUrl) || manga.title !== new URL(manga.mangaUrl).hostname) return false
     return (
         chapters.length > 0 &&
@@ -430,14 +440,63 @@ function isSiteWideStub(manga: LibraryManga, chapters: readonly { title: string;
     )
 }
 
+// What older versions or a damaged store left in the repair's own storage is read only where it has the shape
+// the repair writes, so one bad entry cannot stop every later start.
+function storedKeptIds(value: unknown): string[] | undefined {
+    return Array.isArray(value) ? value.filter((id): id is string => typeof id === "string") : undefined
+}
+
+function storedStates(value: unknown): Record<string, StubState> {
+    if (!value || typeof value !== "object") return {}
+    const states: Record<string, StubState> = {}
+    for (const [id, raw] of Object.entries(value as Record<string, unknown>)) {
+        if (!raw || typeof raw !== "object") continue
+        const { recorded, retryAt } = raw as {
+            recorded?: unknown
+            retryAt?: unknown
+        }
+        const entries =
+            recorded && typeof recorded === "object" ? Object.entries(recorded as Record<string, unknown>) : []
+        states[id] = {
+            recorded: Object.fromEntries(
+                entries.filter((entry): entry is [string, string] => typeof entry[1] === "string")
+            ),
+            ...(typeof retryAt === "number" && Number.isFinite(retryAt) ? { retryAt } : {})
+        }
+    }
+    return states
+}
+
+// The chapter addresses of a placeholder the reader had read: their read is to be kept on the real title.
+async function readAddresses(manga: LibraryManga, chapters: readonly ChapterRecord[]): Promise<Set<string>> {
+    const ids = chapters.map(chapter => chapter.id)
+    const progress = await db.progress.bulkGet(ids)
+    const completed = new Set(
+        (await db.historyEvents.where("mangaId").equals(manga.id).toArray())
+            .filter(event => event.type === "completed")
+            .map(event => event.chapterId)
+    )
+    return new Set(
+        chapters
+            .filter(
+                (chapter, i) =>
+                    progress[i]?.completed === true ||
+                    completed.has(chapter.id) ||
+                    manga.lastReadChapterId === chapter.id
+            )
+            .map(chapter => chapterUrlWithoutPage(chapter.url))
+    )
+}
+
 // One-time clean-up for the placeholder older versions made when a chapter's title could not be read: an entry
 // named after the site, with one row per page turn, that every later chapter on the site landed on. Each real
-// chapter in it is recorded again the normal way, quietly, and the placeholder and its history go only once every
-// one of them is on a real title, and only if nothing changed it meanwhile. A renamed entry, one the reader set any
-// value on (a rating, a note, a label, a status and the like), or one holding a numbered chapter, is left alone. A placeholder that cannot go yet (its site is not recognised, auto-add is off,
-// a chapter could not be recorded, it changed, or the delete failed) is kept, and the repair runs again on later
-// starts, looking only at the placeholders it kept. The backup is taken only on a run that removes one, so a
-// start with nothing to remove does not push the user's own safety backups out.
+// chapter in it is recorded again the normal way, quietly and read where it was read, and the placeholder and its
+// history go only once every one of them is on a real title, and only if nothing changed it meanwhile. A renamed
+// entry, one the reader set any value or chapter number on, or one holding a numbered chapter, is left alone. A
+// placeholder that cannot go yet (its site is not recognised, auto-add is off, a chapter could not be recorded, it
+// changed, or the delete failed) is kept, and the repair runs again on later starts, looking only at the
+// placeholders it kept. The backup is taken only on a run that removes one, so a start with nothing to remove does
+// not push the user's own safety backups out.
 export async function repairSiteWideStubs(): Promise<void> {
     const stored = await browser.storage.local.get([
         SITE_WIDE_STUB_REPAIR_FLAG,
@@ -445,11 +504,14 @@ export async function repairSiteWideStubs(): Promise<void> {
         SITE_WIDE_STUB_STATE
     ])
     if (stored[SITE_WIDE_STUB_REPAIR_FLAG]) return
-    const keptIds = stored[SITE_WIDE_STUB_KEPT_IDS] as string[] | undefined
-    const states = {
-        ...((stored[SITE_WIDE_STUB_STATE] as Record<string, StubState> | undefined) ?? {})
-    }
-    const candidates: { seen: SeenTitle; urls: string[]; rows: number }[] = []
+    const keptIds = storedKeptIds(stored[SITE_WIDE_STUB_KEPT_IDS])
+    const states = storedStates(stored[SITE_WIDE_STUB_STATE])
+    const candidates: {
+        seen: SeenTitle
+        urls: string[]
+        read: Set<string>
+        rows: number
+    }[] = []
     const kept = new Set<string>()
     let autoAdd: boolean
     try {
@@ -475,7 +537,12 @@ export async function repairSiteWideStubs(): Promise<void> {
                 chapterIds: chapters.map(chapter => chapter.id),
                 shadow: await db.syncShadow.get(manga.id)
             }
-            candidates.push({ seen, urls, rows: chapters.length })
+            candidates.push({
+                seen,
+                urls,
+                read: await readAddresses(manga, chapters),
+                rows: chapters.length
+            })
         }
     } catch (error) {
         diag.warn("repair", "Site-wide placeholder check did not run, will retry", error)
@@ -484,34 +551,44 @@ export async function repairSiteWideStubs(): Promise<void> {
 
     const ready: {
         seen: SeenTitle
-        keptIn: string[]
+        recorded: RecordedChapter[]
         rows: number
         chapters: number
     }[] = []
-    for (const { seen, urls, rows } of candidates) {
+    for (const { seen, urls, read, rows } of candidates) {
         const id = seen.manga.id
+        const context = {
+            source: seen.manga.sourceId,
+            host: seen.manga.title,
+            chapters: urls.length
+        }
         kept.add(id)
         if (!autoAdd) {
-            diag.warn("repair", "Kept a placeholder named after the site: auto-add is off, so its chapters stay here", {
-                source: seen.manga.sourceId,
-                host: seen.manga.title
-            })
+            diag.warn(
+                "repair",
+                "Kept a placeholder named after the site: auto-add is off, so its chapters stay here",
+                context
+            )
             continue
         }
-        const state = await recordStubChaptersAgain(id, urls, states[id])
+        let state: StubState
+        try {
+            state = await recordStubChaptersAgain(id, urls, read, states[id])
+        } catch (error) {
+            diag.warn("repair", "Kept a placeholder named after the site: recording its chapters failed", error)
+            continue
+        }
         states[id] = state
         if (urls.every(url => state.recorded[url] !== undefined)) {
-            ready.push({
-                seen,
-                keptIn: [...new Set(Object.values(state.recorded))],
-                rows,
-                chapters: urls.length
-            })
+            const recorded = urls.map(url => ({
+                url,
+                holder: state.recorded[url]!,
+                read: read.has(url)
+            }))
+            ready.push({ seen, recorded, rows, chapters: urls.length })
         } else {
             diag.warn("repair", "Kept a placeholder named after the site: not every chapter could be recorded again", {
-                source: seen.manga.sourceId,
-                host: seen.manga.title,
-                chapters: urls.length,
+                ...context,
                 recorded: urls.filter(url => state.recorded[url] !== undefined).length
             })
         }
@@ -525,7 +602,7 @@ export async function repairSiteWideStubs(): Promise<void> {
             ready.length = 0
         }
     }
-    for (const { seen, keptIn, rows, chapters } of ready) {
+    for (const { seen, recorded, rows, chapters } of ready) {
         const context = {
             source: seen.manga.sourceId,
             host: seen.manga.title,
@@ -533,7 +610,7 @@ export async function repairSiteWideStubs(): Promise<void> {
             chapters
         }
         try {
-            if (await removeTitleIfUnchanged(seen, keptIn, isSiteWideStub)) {
+            if (await removeTitleIfUnchanged(seen, recorded, isSiteWideStub)) {
                 kept.delete(seen.manga.id)
                 delete states[seen.manga.id]
                 diag.warn("repair", "Removed a placeholder named after the site", context)
@@ -560,30 +637,39 @@ export async function repairSiteWideStubs(): Promise<void> {
     await browser.storage.local.set(progress)
 }
 
-// Records again the chapters of one placeholder not yet on a real title, at most a few per start. It stops at the
-// first one that fails and waits a while before asking that site again, so a site that refuses is not asked on
-// every worker start. A title one was recorded on that has gone since is no longer counted.
+// Records again the chapters of one placeholder not yet on a real title, at most a few per start, read where the
+// placeholder had them read. It stops at the first one that fails and waits a while before asking that site again,
+// so a site that refuses is not asked on every worker start. A wait set by a clock that ran ahead is not kept. A
+// chapter its title no longer holds (the title was removed, or added again without it) is recorded again.
 async function recordStubChaptersAgain(
     stubId: string,
     urls: readonly string[],
+    read: ReadonlySet<string>,
     previous: StubState | undefined
 ): Promise<StubState> {
-    const recorded = { ...(previous?.recorded ?? {}) }
-    const holders = [...new Set(Object.values(recorded))]
-    const present = new Set((await db.manga.bulkGet(holders)).flatMap(manga => (manga ? [manga.id] : [])))
-    for (const [url, mangaId] of Object.entries(recorded)) {
-        if (!present.has(mangaId) || !urls.includes(url)) delete recorded[url]
+    const recorded: Record<string, string> = {}
+    for (const [url, holder] of Object.entries(previous?.recorded ?? {})) {
+        if (urls.includes(url) && (await holdsRecordedChapter({ url, holder, read: read.has(url) }))) {
+            recorded[url] = holder
+        }
     }
-    if (previous?.retryAt !== undefined && previous.retryAt > Date.now()) {
-        return { recorded, retryAt: previous.retryAt }
+    const retryAt = previous?.retryAt
+    if (retryAt !== undefined && retryAt > Date.now() && retryAt <= Date.now() + SITE_WIDE_STUB_RETRY_MS) {
+        return { recorded, retryAt }
     }
     const pending = urls.filter(url => recorded[url] === undefined).slice(0, SITE_WIDE_STUB_MAX_CHAPTERS)
     for (const url of pending) {
-        const result = await captureChapter(url, { quiet: true }).catch(() => undefined)
-        if (!result?.supported || !result.added || result.mangaId === stubId) {
+        const options = read.has(url) ? { quiet: true, markRead: true } : { quiet: true }
+        const result = await captureChapter(url, options).catch(() => undefined)
+        const holder = result?.supported && result.added ? result.mangaId : undefined
+        if (
+            holder === undefined ||
+            holder === stubId ||
+            !(await holdsRecordedChapter({ url, holder, read: read.has(url) }))
+        ) {
             return { recorded, retryAt: Date.now() + SITE_WIDE_STUB_RETRY_MS }
         }
-        recorded[url] = result.mangaId
+        recorded[url] = holder
     }
     return { recorded }
 }

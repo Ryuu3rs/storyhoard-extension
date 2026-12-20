@@ -141,22 +141,35 @@ export type SeenTitle = {
 // What still has to hold, read inside the delete's transaction, for the title to go.
 export type StillRemovable = (manga: LibraryManga, chapters: readonly ChapterRecord[]) => boolean
 
+// A chapter address a clean-up recorded again: the title it went to, and whether it has to be read there.
+export type RecordedChapter = { url: string; holder: string; read: boolean }
+
+// Whether the title holds a chapter at the address, read when it has to be.
+export async function holdsRecordedChapter({ url, holder, read }: RecordedChapter): Promise<boolean> {
+    if (!(await db.manga.get(holder))) return false
+    const rows = (await db.chapters.where("url").equals(url).toArray()).filter(row => row.mangaId === holder)
+    if (rows.length === 0) return false
+    if (!read) return true
+    const progress = await db.progress.bulkGet(rows.map(row => row.id))
+    return progress.some(row => row?.completed === true)
+}
+
 // A clean-up's delete, decided on a title read before slow work (network, a backup). It re-reads inside the
 // transaction and removes the title only when its row, its chapters and what the account showed for it are what
-// was seen, `stillRemovable` holds for them, and every title named in `keptIn` is still there. An edit, a pull
-// or a removal meanwhile keeps it.
+// was seen, `stillRemovable` holds for them, and every chapter in `recorded` is on its holder (read where it has
+// to be). An edit, a pull or a removal meanwhile keeps it.
 export async function removeTitleIfUnchanged(
     seen: SeenTitle,
-    keptIn: readonly string[],
+    recorded: readonly RecordedChapter[],
     stillRemovable: StillRemovable
 ): Promise<boolean> {
     const mangaId = seen.manga.id
-    return trackTitles([mangaId], () => removeRowIfUnchanged(seen, keptIn, stillRemovable), TITLE_STORES)
+    return trackTitles([mangaId], () => removeRowIfUnchanged(seen, recorded, stillRemovable), TITLE_STORES)
 }
 
 async function removeRowIfUnchanged(
     seen: SeenTitle,
-    keptIn: readonly string[],
+    recorded: readonly RecordedChapter[],
     stillRemovable: StillRemovable
 ): Promise<boolean> {
     const mangaId = seen.manga.id
@@ -167,8 +180,9 @@ async function removeRowIfUnchanged(
         const chapters = await db.chapters.where("mangaId").equals(mangaId).toArray()
         if (!sameRecord(chapters.map(chapter => chapter.id).sort(), [...seen.chapterIds].sort())) return false
         if (!stillRemovable(local, chapters)) return false
-        const holders = await db.manga.bulkGet([...new Set(keptIn)])
-        if (holders.some(holder => !holder || holder.id === mangaId)) return false
+        for (const chapter of recorded) {
+            if (chapter.holder === mangaId || !(await holdsRecordedChapter(chapter))) return false
+        }
         await deleteMangaRows(local, mangaId)
         return true
     })
