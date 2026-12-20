@@ -141,17 +141,15 @@ export type SeenTitle = {
 // What still has to hold, read inside the delete's transaction, for the title to go.
 export type StillRemovable = (manga: LibraryManga, chapters: readonly ChapterRecord[]) => boolean
 
-// A chapter address a clean-up recorded again: the title it went to, and whether it has to be read there.
-export type RecordedChapter = { url: string; holder: string; read: boolean }
+// A chapter a clean-up recorded again: the title it went to, the chapter row it was written as (the site may
+// give the chapter another address than the one recorded), and whether it has to be read there.
+export type RecordedChapter = { holder: string; chapterId: string; read: boolean }
 
-// Whether the title holds a chapter at the address, read when it has to be.
-export async function holdsRecordedChapter({ url, holder, read }: RecordedChapter): Promise<boolean> {
+// Whether the title still holds that chapter row, read when it has to be.
+export async function holdsRecordedChapter({ holder, chapterId, read }: RecordedChapter): Promise<boolean> {
     if (!(await db.manga.get(holder))) return false
-    const rows = (await db.chapters.where("url").equals(url).toArray()).filter(row => row.mangaId === holder)
-    if (rows.length === 0) return false
-    if (!read) return true
-    const progress = await db.progress.bulkGet(rows.map(row => row.id))
-    return progress.some(row => row?.completed === true)
+    if ((await db.chapters.get(chapterId))?.mangaId !== holder) return false
+    return !read || (await db.progress.get(chapterId))?.completed === true
 }
 
 // A clean-up's delete, decided on a title read before slow work (network, a backup). It re-reads inside the

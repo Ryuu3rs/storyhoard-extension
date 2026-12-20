@@ -772,6 +772,8 @@ export async function trackExternalChapter(input: {
     number?: number
     // The source itself gave that number for this chapter, so it counts however far past the known ones it is.
     numberFromSource?: boolean
+    // When the chapter was read, for a read recorded again later (the placeholder repair). Defaults to now.
+    readAt?: number
 }): Promise<{
     tracked: boolean
     title: string
@@ -783,6 +785,8 @@ export async function trackExternalChapter(input: {
     // Why nothing was recorded: the title is not in the library and this call may not add it, or the address
     // names no series to file the chapter under.
     reason?: "not-kept" | "unnamed"
+    // The chapter row the visit was recorded on.
+    chapterId?: string
 }> {
     const result = await db.transaction(
         "rw",
@@ -1071,7 +1075,7 @@ export async function trackExternalChapter(input: {
                 pageIndex: prior?.pageIndex ?? 0,
                 pageCount: prior?.pageCount ?? 1,
                 completed: input.completed ?? true,
-                updatedAt: now
+                updatedAt: input.readAt ?? now
             })
             // A chapter the user opened exists, even when the site's own list stops short of it. It raises a known
             // latest chapter, within the step a list is trusted with. A title with no latest yet is left alone so
@@ -1090,7 +1094,7 @@ export async function trackExternalChapter(input: {
                 const raisedId = manga.id
                 await trackTitles([raisedId], () => db.manga.update(raisedId, raised))
             }
-            return answer
+            return { ...answer, chapterId }
         }
     )
     // Outside the transaction (storage is not a Dexie table, and touching it inside would commit the

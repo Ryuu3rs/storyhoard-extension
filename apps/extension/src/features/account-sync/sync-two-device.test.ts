@@ -4710,6 +4710,217 @@ describe("a placeholder named after a site, repaired on one device while the oth
     })
 })
 
+describe("B edits the real title while A's repair re-records an old placeholder read", () => {
+    const HOST = "stub-reader.example"
+    const CHAPTER = "d4de9439-f8b7-44f2-9d50-8dc6ecc50911"
+    const ORIGIN = `https://${HOST}`
+    const STUB = `stubsite:manga:/chapter/${CHAPTER}/1`
+    const REAL = "stubsite:manga:real"
+    const placeholder = (): LibraryManga => ({
+        id: STUB,
+        title: HOST,
+        normalizedTitle: HOST,
+        sourceId: "stubsite",
+        sourceUrl: `${ORIGIN}/chapter/${CHAPTER}/1`,
+        mangaUrl: ORIGIN,
+        authors: [],
+        status: "unknown",
+        lastReadChapterId: `${STUB}:ext:1`,
+        lastReadAt: Date.now(),
+        addedAt: Date.now(),
+        updatedAt: Date.now()
+    })
+    const real = (): LibraryManga => ({
+        id: REAL,
+        title: "Real Title",
+        normalizedTitle: "real title",
+        sourceId: "stubsite",
+        sourceMangaId: "real",
+        sourceUrl: `${ORIGIN}/title/real`,
+        mangaUrl: `${ORIGIN}/title/real`,
+        authors: [],
+        status: "unknown",
+        lastReadChapterNumber: 5,
+        lastReadAt: Date.now(),
+        addedAt: Date.now(),
+        updatedAt: Date.now()
+    })
+
+    function readsTheSite() {
+        vi.mocked(findSource).mockReturnValue({
+            manifest: { id: "stubsite", name: "Stub" },
+            match: () => "chapter",
+            parseMangaUrl: () => null
+        } as never)
+        vi.mocked(resolveChapterUrl).mockImplementation(async (url: string) => {
+            const chapter = new URL(url).pathname.split("/")[2]!
+            return {
+                manga: {
+                    manga: real(),
+                    sourceId: "stubsite",
+                    sourceMangaId: "real",
+                    url: `${ORIGIN}/title/real`
+                },
+                chapter: {
+                    id: `stubsite:chapter:${chapter}`,
+                    mangaId: REAL,
+                    sourceId: "stubsite",
+                    title: "Chapter 5",
+                    url,
+                    sortKey: 5
+                },
+                pages: []
+            } as never
+        })
+    }
+
+    async function seedPageTurns() {
+        if (!(await db.manga.get(STUB))) return
+        for (let page = 1; page <= 2; page += 1) {
+            await db.chapters.put({
+                id: `${STUB}:ext:${page}`,
+                mangaId: STUB,
+                sourceId: "stubsite",
+                title: "External chapter",
+                url: `${ORIGIN}/chapter/${CHAPTER}/${page}`,
+                sortKey: Number.POSITIVE_INFINITY
+            })
+        }
+    }
+
+    const repairOnA = (a: Device) =>
+        on(a, async () => {
+            tick()
+            await seedPageTurns()
+            await repairSiteWideStubs()
+        })
+
+    const field = (device: Device, name: keyof LibraryManga) =>
+        (device.manga.find(m => m.id === REAL) as Record<string, unknown> | undefined)?.[name] ?? null
+
+    it.each(SEEDS)("B resets progress on the real title: the reset wins everywhere (seed %i)", async seed => {
+        const random = rng(seed)
+        const [a, b] = await startWith(placeholder(), real())
+        readsTheSite()
+        const steps = shuffle(
+            [
+                async () => {
+                    await on(b, async () => {
+                        tick()
+                        await titles.setChapterNumbers(REAL, { lastReadChapterNumber: null })
+                    })
+                    await sync(b)
+                },
+                () => repairOnA(a),
+                () => sync(a)
+            ],
+            random
+        )
+        for (const step of steps) await step()
+        await converge(a, b)
+
+        expect({
+            a: field(a, "lastReadChapterNumber"),
+            b: field(b, "lastReadChapterNumber"),
+            account:
+                (account.live().get(REAL) as Record<string, unknown> | undefined)?.["lastReadChapterNumber"] ?? null
+        }).toEqual({ a: null, b: null, account: null })
+    })
+
+    it("B drops the real title, A pulls it, then A repairs: the drop wins everywhere", async () => {
+        const [a, b] = await startWith(placeholder(), real())
+        readsTheSite()
+        await on(b, async () => {
+            tick()
+            await titles.setReadingStatus(REAL, "dropped")
+        })
+        await sync(b)
+        await sync(a)
+        const pulled = field(a, "readingStatus")
+        await repairOnA(a)
+        const afterRepair = field(a, "readingStatus")
+        await converge(a, b)
+
+        expect({
+            pulled,
+            afterRepair,
+            a: field(a, "readingStatus"),
+            b: field(b, "readingStatus"),
+            account: (account.live().get(REAL) as Record<string, unknown> | undefined)?.["readingStatus"] ?? null
+        }).toEqual({ pulled: "dropped", afterRepair: "dropped", a: "dropped", b: "dropped", account: "dropped" })
+    })
+
+    it.each(SEEDS)("B drops the real title: the drop wins everywhere (seed %i)", async seed => {
+        const random = rng(seed)
+        const [a, b] = await startWith(placeholder(), real())
+        readsTheSite()
+        const steps = shuffle(
+            [
+                async () => {
+                    await on(b, async () => {
+                        tick()
+                        await titles.setReadingStatus(REAL, "dropped")
+                    })
+                    await sync(b)
+                },
+                () => repairOnA(a),
+                () => sync(a)
+            ],
+            random
+        )
+        for (const step of steps) await step()
+        await converge(a, b)
+
+        expect({
+            a: field(a, "readingStatus"),
+            b: field(b, "readingStatus"),
+            account: (account.live().get(REAL) as Record<string, unknown> | undefined)?.["readingStatus"] ?? null
+        }).toEqual({ a: "dropped", b: "dropped", account: "dropped" })
+    })
+
+    // Each device keeps its own order; the two are interleaved by the seed, so a drop pulled by A before its repair
+    // runs is among the orders, not left to the shuffle.
+    function interleave<T>(first: T[], second: T[], random: () => number): T[] {
+        const out: T[] = []
+        const a = [...first]
+        const b = [...second]
+        while (a.length > 0 || b.length > 0) {
+            const takeA = b.length === 0 || (a.length > 0 && random() < a.length / (a.length + b.length))
+            out.push((takeA ? a : b).shift()!)
+        }
+        return out
+    }
+
+    it.each([...SEEDS, 9, 10, 11, 12, 13, 14, 15, 16])(
+        "B drops the real title, A syncs and repairs in any interleaving: the drop wins everywhere (seed %i)",
+        async seed => {
+            const random = rng(seed)
+            const [a, b] = await startWith(placeholder(), real())
+            readsTheSite()
+            const steps = interleave(
+                [
+                    () =>
+                        on(b, async () => {
+                            tick()
+                            await titles.setReadingStatus(REAL, "dropped")
+                        }),
+                    () => sync(b)
+                ],
+                [() => sync(a), () => repairOnA(a), () => sync(a)],
+                random
+            )
+            for (const step of steps) await step()
+            await converge(a, b)
+
+            expect({
+                a: field(a, "readingStatus"),
+                b: field(b, "readingStatus"),
+                account: (account.live().get(REAL) as Record<string, unknown> | undefined)?.["readingStatus"] ?? null
+            }).toEqual({ a: "dropped", b: "dropped", account: "dropped" })
+        }
+    )
+})
+
 describe("the two-device harness", () => {
     // A test that times out leaves its sync running. Under CI load one did, and every test after it found the
     // account sync still busy and pulled nothing.

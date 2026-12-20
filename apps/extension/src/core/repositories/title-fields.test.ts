@@ -1007,7 +1007,7 @@ describe("typing a chapter number by hand (library:numbers)", () => {
             pageIndex: 0,
             pageCount: 1,
             completed: true,
-            updatedAt: 2000
+            updatedAt: blanked.progressResetAt! + 1000
         })
         const after = (await db.manga.get(ID))!
         expect({
