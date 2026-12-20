@@ -280,9 +280,12 @@ const CHAPTER_SEGMENT = new RegExp(
 )
 // The words after the number in a chapter segment under a series directory ("chapter-12-the-big-fight",
 // "chapter-12-2024-01-05") belong to that one chapter, so they stay open: to the end of the segment in an address,
-// and to the end of the attribute in an href.
-const CHAPTER_POST = "(?:[-_][^/]*)?"
-const ITEM_CHAPTER_POST = "(?:[-_][^/\"'<>\\s#?]*)?"
+// and to the end of the attribute in an href. A word there that names another page of the chapter (its comments, a
+// download, a page number) is never part of a chapter title.
+const ANOTHER_PAGE =
+    "(?:downloads?|report|print|share|comments?|discuss(?:ions?)?|reviews?|repl(?:y|ies)|edit|login|dl|pages?[0-9]*|pg[0-9]*|p[0-9]+)(?![a-zA-Z0-9])"
+const CHAPTER_POST = `(?:(?![^/]*?[-_.]${ANOTHER_PAGE})[-_][^/]*)?`
+const ITEM_CHAPTER_POST = `(?:(?![^/"'<>\\s#?]*?[-_.]${ANOTHER_PAGE})[-_][^/"'<>\\s#?]*)?`
 const CHAPTER_KEYWORD_SEGMENT = /^(?:chapter|chap|ch|episode|ep)$/i
 // Path directories that mark a series/reader area, so a bare numeric segment under one
 // ("/manga/<slug>/42", "/comic/<slug>/105") can be read as the chapter number even with no

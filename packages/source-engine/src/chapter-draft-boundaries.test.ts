@@ -86,3 +86,61 @@ describe("a chapter title written after the chapter number", () => {
         expect(parseProfile(draft.profile).ok).toBe(true)
     })
 })
+
+describe("a page of a chapter beside a chapter title", () => {
+    const titled = () => deriveChapterShape("/manga/demo-title/chapter-4-the-big-fight")!
+
+    it.each([
+        "/manga/demo-title/chapter-4-comments",
+        "/manga/demo-title/chapter-4-download",
+        "/manga/demo-title/chapter-4-comments.html",
+        "/manga/demo-title/chapter-4-page-2",
+        "/manga/demo-title/chapter-4-the-big-fight-comments",
+        "/manga/demo-title/chapter-4-5-report",
+        "/manga/demo-title/chapter-4/comments"
+    ])("is not read as the chapter: %s", pathname => {
+        expect(new RegExp(titled().chapterMatch).test(pathname)).toBe(false)
+    })
+
+    it("still reads decimals, dates and titles", () => {
+        const re = new RegExp(titled().chapterMatch)
+        expect(re.exec("/manga/demo-title/chapter-10-5")?.[2]).toBe("10-5")
+        expect(re.exec("/manga/demo-title/chapter-10.5")?.[2]).toBe("10.5")
+        expect(re.exec("/manga/demo-title/chapter-10-2024-01-05")?.[2]).toBe("10")
+        expect(re.exec("/manga/demo-title/chapter-10-2024-1-5-the-title")?.[2]).toBe("10")
+        expect(re.exec("/manga/demo-title/chapter-10-5-2024-01-05")?.[2]).toBe("10-5")
+        expect(re.exec("/manga/demo-title/chapter-11-a-quiet-day")?.[2]).toBe("11")
+    })
+
+    it("lists no comments link as a chapter", () => {
+        const item = new RegExp(titled().itemPattern.replace("{slug}", "demo-title"), "g")
+        const html =
+            '<a href="/manga/demo-title/chapter-5-a-quiet-day">5</a><a href="/manga/demo-title/chapter-5-comments">c</a>'
+        expect([...html.matchAll(item)].map(m => m.groups!["chapterUrl"])).toEqual([
+            "/manga/demo-title/chapter-5-a-quiet-day"
+        ])
+    })
+})
+
+describe("the cost of a drafted chapter pattern on a long address", () => {
+    const titled = () => deriveChapterShape("/manga/demo-title/chapter-4-the-big-fight")!
+    const long = "a-".repeat(5000)
+
+    it("reads a 10k segment quickly", () => {
+        const re = new RegExp(titled().chapterMatch)
+        const t = performance.now()
+        re.test(`/manga/demo-title/chapter-4${long}x/`)
+        re.test(`/manga/${long}/chapter-4${long}`)
+        re.test(`/manga/demo-title/chapter-4-${"1-".repeat(5000)}/x`)
+        re.test(`/manga/demo-title/chapter-4-${"comment-".repeat(1500)}`)
+        expect(performance.now() - t).toBeLessThan(200)
+    })
+
+    it("lists from 10k of markup quickly", () => {
+        const re = new RegExp(titled().itemPattern.replace("{slug}", "demo-title"), "g")
+        const html = `href="/manga/demo-title/chapter-4${"-a".repeat(5000)}`
+        const t = performance.now()
+        void [...html.matchAll(re)]
+        expect(performance.now() - t).toBeLessThan(200)
+    })
+})
