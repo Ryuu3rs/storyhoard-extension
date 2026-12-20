@@ -8,6 +8,7 @@
 
 import { OPAQUE_ID_MIN, parseChapterLabel, type ChapterLabelKind } from "@amr/source-sdk"
 import { OG_IMAGE_COVER_PATTERN } from "./page-cover"
+import { MAX_REGEX_LENGTH } from "./profile-schema"
 import { slugPattern } from "./slug"
 
 export type CaptureSignals = {
@@ -271,8 +272,8 @@ function baseDraft(signals: CaptureSignals, listPattern: string | undefined): Re
 // A chapter number is bounded, and "10-5" / "10_5" is the decimal 10.5 (the engine normalizes it), so a
 // numeric dash suffix is part of the number and never a pinned literal suffix. A date after the number
 // ("chapter-12-2024-01-05") is not a decimal part.
-const NOT_A_DATE = "(?!(?:19|20)[0-9]{2}[-_][0-9]{1,2}[-_][0-9]{1,2}(?![0-9]))"
-const NUMBER = `[0-9]{1,6}(?:[._-]${NOT_A_DATE}[0-9]{1,6})?`
+const NOT_A_DATE = "(?!(?:19|20)\\d\\d[-_]\\d\\d?[-_]\\d\\d?(?!\\d))"
+const NUMBER = `\\d{1,6}(?:[._-]${NOT_A_DATE}\\d{1,6})?`
 const CHAPTER_WORD = "(?:chapter|chap|ch|episode|ep|issue)"
 const CHAPTER_SEGMENT = new RegExp(
     `^(?<lead>(?:[^/]*[-_])?)(?<kw>${CHAPTER_WORD}[-_.]*)(?<num>${NUMBER})(?<post>(?:[-_][^/]*)?)$`,
@@ -281,28 +282,36 @@ const CHAPTER_SEGMENT = new RegExp(
 // The words after the number in a chapter segment under a series directory ("chapter-12-the-big-fight",
 // "chapter-12-2024-01-05") belong to that one chapter, so they stay open: to the end of the segment in an address,
 // and to the end of the attribute in an href. Words that name another page of the chapter are not a title: "page" with
-// a number anywhere ("chapter-4-page-2-the-fight"); a page number or the comments at the end of the segment after any
-// title ("chapter-4-the-big-fight-comments", "chapter-4-p2-of-20"); and a download, print or report page right after
-// the number ("chapter-4-download"). Any of those may be followed by a number or a file format ("chapter-4-comments-2",
-// "chapter-4-download-zip"). The same words inside a title ("chapter-12-the-download", "chapter-5-print-club",
-// "chapter-6-pg-13-rated") are the title. "pg" names a page with a separator or one digit ("pg-2", "pg2"); with more
-// digits it is a title ("pg13"). The words in any case, so written as character classes; the formats in lower case.
+// a number anywhere ("chapter-4-page-2-the-fight"); at the end of the segment after any title, a page number
+// ("chapter-4-p2-of-20"), a page image ("chapter-4-001.jpg"), a review or reply word, or the comments with at most a
+// short page number ("chapter-4-the-big-fight-comments", "chapter-4-comments-2"); and right after the number a
+// download, print or report page, with at most a number or a file format after it ("chapter-4-download-zip"). The
+// same words inside a title ("chapter-12-the-download", "chapter-5-print-club", "chapter-12-reply-1988") are the
+// title. "pg" names a page with a separator or a single padded digit ("pg-2", "pg02"); with more digits it is a title
+// ("pg13"). Words in lower case, capitalised or upper case and file formats in lower or upper case, written out
+// rather than one class per letter so a drafted pattern stays within the profile limit.
 const anyCase = (source: string): string => source.replace(/[a-z]/g, c => `[${c}${c.toUpperCase()}]`)
-const PAGE_WORD = `${anyCase("pages?")}[-_.]?[0-9]+(?![a-zA-Z0-9])`
-const PAGE_NUMBER = anyCase("(?:p[-_.]?[0-9]+|pg[-_.][0-9]+|pg[0-9])")
-const COMMENTS_WORD = anyCase("(?:comments?|discuss(?:ions?)?|repl(?:y|ies)|reviews?)")
-const ALONE_WORD = anyCase("(?:downloads?|report|print|share|edit|login|dl)")
-const NUMBER_OR_FORMAT = "(?:[-_.](?:[0-9]{1,6}|of[-_][0-9]{1,6}|zip|pdf|cb[zr]|epub|rar|version|pages?))?"
-const FILE_EXTENSION = "(?:\\.[a-zA-Z0-9]{1,5})?"
+const wordForms = (...words: string[]): string =>
+    `(?:${words.map(word => `[${word[0]}${word[0]!.toUpperCase()}]${word.slice(1)}|${word.toUpperCase()}`).join("|")})`
+const PAGE_WORD = `${anyCase("pages?")}[-_.]?\\d+(?![^\\W_])`
+const PAGE_NUMBER = "[pP](?:[-_.]?\\d+|[gG](?:[-_.]\\d+|0*\\d))(?:[-_][oO][fF][-_]\\d{1,6})?"
+const COMMENTS_WORD = `${wordForms("comments?", "dis(?:cuss(?:ions?)?|qus)")}(?:[-_.]\\d{1,3})?`
+const REVIEW_WORD = "[rR]e(?:pl(?:y|ies)|views?)|RE(?:PL(?:Y|IES)|VIEWS?)"
+const ALONE_WORD = wordForms("downloads?", "report", "print", "share", "edit", "login", "dl")
+const FORMAT = "zip|pdf|cb[zr]|epub|rar|version|pages?"
+const NUMBER_OR_FORMAT = `(?:[-_.](?:\\d{1,6}|${FORMAT}|${FORMAT.toUpperCase()}))?`
+const FILE_EXTENSION = "(?:\\.\\w{1,5})?"
+const PAGE_IMAGE = "\\d{1,4}\\.(?:jpe?g|png|webp|gif|avif)"
 const notAnotherPage = (part: string): string =>
-    `(?!(?:(?:[-_][0-9]{1,6})?[-_.]${ALONE_WORD}|${part}*?[-_.](?:${COMMENTS_WORD}|${PAGE_NUMBER}))${NUMBER_OR_FORMAT}${FILE_EXTENSION}(?!${part})|${part}*?[-_.]${PAGE_WORD})`
+    `(?!(?:(?:[-_]\\d{1,6})?[-_.]${ALONE_WORD}${NUMBER_OR_FORMAT}|${part}*?[-_.](?:${COMMENTS_WORD}|${REVIEW_WORD}|${PAGE_NUMBER}|${PAGE_IMAGE}))${FILE_EXTENSION}(?!${part})|${part}*?[-_.]${PAGE_WORD})`
 const CHAPTER_POST = `(?:${notAnotherPage("[^/]")}[-_][^/]*)?`
-const ITEM_CHAPTER_POST = `(?:${notAnotherPage("[^/\"'<>\\s#?]")}[-_][^/"'<>\\s#?]*)?`
+// In a list the href is already known to hold no space or angle bracket (itemUrl), so only the quotes end it.
+const ITEM_CHAPTER_POST = `(?:${notAnotherPage("[^/\"'#?]")}[-_][^/"'#?]*)?`
 const OPEN_POST = new RegExp(`^${CHAPTER_POST}$`)
 // A site whose every chapter address ends in a first-page marker ("chapter-12-page-1", "chapter-12-p1"). Every spelling
 // of it is one shape, so a site that writes several learns it once. Only a page file extension may follow it.
 const PAGE_FILE_TYPE = anyCase("(?:s?html?|php|aspx?|jsp)")
-const FIRST_PAGE_MARKER = `[-_]${anyCase("(?:pages?[-_.]?0*|pg(?:[-_.]0*)?|p[-_.]?0*)")}1(?:\\.${PAGE_FILE_TYPE})?`
+const FIRST_PAGE_MARKER = `[-_]${anyCase("(?:pages?|pg|p)")}[-_.]?0*1(?:\\.${PAGE_FILE_TYPE})?`
 const FIRST_PAGE_POST = new RegExp(`^${FIRST_PAGE_MARKER}$`)
 const BARE_FILE_EXTENSION = new RegExp(`^\\.${PAGE_FILE_TYPE}$`)
 export function isFirstPageMarker(afterNumber: string): boolean {
@@ -519,13 +528,14 @@ export function deriveChapterShape(pathname: string): ChapterShape | undefined {
     const seriesToken = embeddedTitle === undefined ? ["{slug}"] : []
     const chapterPath = [...prefixRegex, ...seriesRegex, ...chapterPieces, ...tailRegex].join("/")
     const itemPath = [...prefixRegex, ...seriesToken, ...itemChapterPieces, ...tailRegex].join("/")
-    const itemUrl = (path: string): string => `(?<chapterUrl>(?:(?:https?:)?//[^"'/]+)?/${path}/?)`
+    const itemUrl = (path: string): string =>
+        `(?=[^"'<>\\s]{0,${MAX_LINK_LENGTH}}["'])(?<chapterUrl>(?:(?:https?:)?//[^"'/]+)?/${path}/?)`
     // The number group becomes non-capturing: the visible anchor text is the number source here. One
     // optional wrapper tag (a <span> inside the <a>) is tolerated before the text.
     const itemTextPath = itemPath.replace("(?<chapterNumber>", "(?:")
     const chapterMatch = `^/${chapterPath}/?$`
     if (!new RegExp(chapterMatch).test(pathname)) return undefined
-    return {
+    const shape = {
         chapterMatch,
         mangaMatch: `^/${[...prefixRegex, "([^/]+)"].join("/")}/?$`,
         seriesTemplate: `/${[...prefix, "{slug}"].join("/")}`,
@@ -534,6 +544,9 @@ export function deriveChapterShape(pathname: string): ChapterShape | undefined {
         opaqueId,
         slug
     }
+    // A shape a profile would refuse is never offered.
+    const patterns = [shape.chapterMatch, shape.mangaMatch, shape.itemPattern, shape.itemTextPattern]
+    return patterns.every(pattern => pattern.length <= MAX_REGEX_LENGTH) ? shape : undefined
 }
 
 // Cheap URL-only check: does this look like a chapter/reader page? Needs no DOM and no host access.
