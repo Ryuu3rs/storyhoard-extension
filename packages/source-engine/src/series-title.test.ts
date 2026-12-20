@@ -45,6 +45,14 @@ describe("tidySeriesTitle", () => {
         expect(tidySeriesTitle("Manga Lantern Keeper", { heading: "Keeper" })).toBe("Manga Lantern Keeper")
     })
 
+    it("does not let a heading or slug of only weak words shorten the name", () => {
+        expect(tidySeriesTitle("The Comic", { heading: "The" })).toBe("The Comic")
+        expect(tidySeriesTitle("Of the Manga", { heading: "Of the" })).toBe("Of the Manga")
+        expect(tidySeriesTitle("The Comic", { slug: "the" })).toBe("The Comic")
+        expect(tidySeriesTitle("The Comic Read", { slug: "the-3f9c2b71" })).toBe("The Comic Read")
+        expect(tidySeriesTitle("The Comic Read", { slug: "the-comic" })).toBe("The Comic")
+    })
+
     it("drops padding the slug shows is not part of the name", () => {
         expect(tidySeriesTitle("Manga The Shepherd Wizard Read", { slug: "the-shepherd-wizard-3f9c2b71" })).toBe(
             "The Shepherd Wizard"
