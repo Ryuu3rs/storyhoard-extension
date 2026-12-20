@@ -36,15 +36,26 @@ export function chapterUrlWithoutPage(url: string): string {
     return parsed.toString()
 }
 
-// One key for the ways the same chapter address gets written: the case of the scheme and host, a leading www, the
-// query, the hash, a page kept in the address and a trailing slash do not count. An address that does not parse
-// has no key, so it never matches anything.
+const TRACKING_PARAMS = /^(utm_\w+|fbclid|gclid|mc_cid|mc_eid)$/i
+
+// One key for the ways the same chapter address gets written: the case of the scheme and host, a leading www, a
+// trailing slash, the order of the query and tracking parameters in it do not count. Everything else does, a page
+// number in the path and a hash route (#/ or #!) included, so two chapters never share a key; a missed match only
+// means a clean-up keeps what it was unsure of. An address that does not parse, or that is the bare site, has no
+// key and never matches anything.
 export function chapterAddressKey(url: string): string | undefined {
     try {
-        const parsed = new URL(chapterUrlWithoutPage(url))
+        const parsed = new URL(url)
         const host = parsed.hostname.replace(/^www\./, "")
         const port = parsed.port ? `:${parsed.port}` : ""
-        return `${parsed.protocol}//${host}${port}${parsed.pathname.replace(/\/+$/, "")}`
+        const path = parsed.pathname.replace(/\/+$/, "")
+        const params = [...parsed.searchParams]
+            .filter(([name]) => !TRACKING_PARAMS.test(name))
+            .sort(([a, x], [b, y]) => (a < b ? -1 : a > b ? 1 : x < y ? -1 : x > y ? 1 : 0))
+        const query = params.length > 0 ? `?${new URLSearchParams(params).toString()}` : ""
+        const hash = /^#[/!]/.test(parsed.hash) ? parsed.hash : ""
+        if (path === "" && query === "" && hash === "") return undefined
+        return `${parsed.protocol}//${host}${port}${path}${query}${hash}`
     } catch {
         return undefined
     }

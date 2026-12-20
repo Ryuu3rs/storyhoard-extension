@@ -110,7 +110,11 @@ async function seedStub(manga: LibraryManga, chapter: number, pages: number) {
     }
 }
 
-// The real title already holding the chapters, read.
+// Every page-turn address of a chapter, as the placeholder stored them.
+const pageUrls = (chapter: number, pages: number, origin = ORIGIN) =>
+    Array.from({ length: pages }, (_, i) => `${origin}/chapter/${uuid(chapter)}/${i + 1}`)
+
+// The real title already holding the chapters at exactly those addresses, read.
 async function seedRealCopy(urls: readonly string[]) {
     const mangaId = `${SOURCE_ID}:manga:real-title`
     if (!(await db.manga.get(mangaId)))
@@ -219,7 +223,7 @@ describe("a reader that puts the page in its address", () => {
 
 describe("repairing a placeholder named after the site", () => {
     it("removes a placeholder whose chapter the real title already has read, with its history, and keeps a backup", async () => {
-        await seedRealCopy([chapterUrl(10)])
+        await seedRealCopy(pageUrls(10, 28))
         const stub = stubManga()
         await seedStub(stub, 10, 28)
 
@@ -294,7 +298,7 @@ describe("repairing a placeholder named after the site", () => {
         expect(await db.historyEvents.where("mangaId").equals(stub.id).count()).toBe(6)
         expect(storage.get("siteWideStubRepairDone1")).toBeUndefined()
 
-        await seedRealCopy([chapterUrl(17)])
+        await seedRealCopy(pageUrls(17, 3))
         await repairSiteWideStubs()
 
         expect(await db.manga.get(stub.id)).toBeUndefined()
@@ -307,7 +311,7 @@ describe("repairing a placeholder named after the site", () => {
         spy.mockRestore()
         const stub = stubManga()
         await seedStub(stub, 16, 2)
-        await seedRealCopy([chapterUrl(16)])
+        await seedRealCopy(pageUrls(16, 2))
 
         await repairSiteWideStubs()
 
@@ -389,7 +393,7 @@ describe("a placeholder of a site that is never recognised, across many worker s
     it("keeps the only copy of a removed placeholder's reading history", async () => {
         const removed = stubManga()
         await seedStub(removed, 3, 4)
-        await seedRealCopy([chapterUrl(3)])
+        await seedRealCopy(pageUrls(3, 4))
         const kept = await seedOrphanStub(4, 2)
 
         await startRepeatedly()
@@ -405,7 +409,7 @@ describe("a placeholder of a site that is never recognised, across many worker s
 
     it("keeps a placeholder when only some of its chapters are on another title", async () => {
         const manga = await seedOrphanStub(5, 2)
-        await seedRealCopy([chapterUrl(6)])
+        await seedRealCopy(pageUrls(6, 1))
         await db.chapters.put({
             id: `${manga.id}:ext:other`,
             mangaId: manga.id,
@@ -425,7 +429,7 @@ describe("a placeholder of a site that is never recognised, across many worker s
     it("repairs a kept placeholder on a later start once its chapter is on another title", async () => {
         const manga = await seedOrphanStub(7, 2)
         await startRepeatedly()
-        await seedRealCopy([`${ORPHAN_ORIGIN}/chapter/${uuid(7)}`])
+        await seedRealCopy(pageUrls(7, 2, ORPHAN_ORIGIN))
 
         await repairSiteWideStubs()
 

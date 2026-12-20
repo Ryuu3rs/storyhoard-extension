@@ -4552,29 +4552,27 @@ describe("a placeholder named after a site, repaired on one device while the oth
         updatedAt: Date.now()
     })
 
-    // The harness keeps no chapter rows between steps, so the placeholder's read page turns, and the real title's
+    // The harness keeps no chapter rows between steps, so the placeholder's read chapter, and the real title's
     // read chapter at the same address, are laid down each time on the titles the device still has.
     async function seedChapterRows() {
         if (await db.manga.get(STUB)) {
-            for (let page = 1; page <= 3; page += 1) {
-                const id = `${STUB}:ext:${page}`
-                await db.chapters.put({
-                    id,
-                    mangaId: STUB,
-                    sourceId: "stubsite",
-                    title: "External chapter",
-                    url: `${ORIGIN}/chapter/${CHAPTER}/${page}`,
-                    sortKey: Number.POSITIVE_INFINITY
-                })
-                await db.progress.put({
-                    mangaId: STUB,
-                    chapterId: id,
-                    pageIndex: 0,
-                    pageCount: 1,
-                    completed: true,
-                    updatedAt: 1
-                })
-            }
+            const id = `${STUB}:ext:1`
+            await db.chapters.put({
+                id,
+                mangaId: STUB,
+                sourceId: "stubsite",
+                title: "External chapter",
+                url: `${ORIGIN}/chapter/${CHAPTER}`,
+                sortKey: Number.POSITIVE_INFINITY
+            })
+            await db.progress.put({
+                mangaId: STUB,
+                chapterId: id,
+                pageIndex: 0,
+                pageCount: 1,
+                completed: true,
+                updatedAt: 1
+            })
         }
         if (await db.manga.get(REAL)) {
             const id = `stubsite:chapter:${CHAPTER}`
