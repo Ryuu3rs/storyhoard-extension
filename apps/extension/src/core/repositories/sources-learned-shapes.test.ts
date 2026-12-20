@@ -123,3 +123,23 @@ describe("a row whose series pages cannot be sampled", () => {
         }
     )
 })
+
+describe("every committed seed row", () => {
+    type Seed = { id: string; match: { manga: string; chapter?: string }; series?: { urlTemplate?: string } }
+    const withChapter = (seedJson as { profiles: Seed[] }).profiles
+        .filter(s => s.match.chapter)
+        .map(s => [s.id, s] as const)
+    const rowOf = (profile: unknown): StoredArchProfile =>
+        ({ id: (profile as Seed).id, origin: "seed", importedAt: 1, profile }) as StoredArchProfile
+
+    it.each(withChapter)("%s keeps its chapter through a merge with itself", (_id, seed) => {
+        const merged = incomingArchProfileRow(rowOf(seed), rowOf(seed))
+        expect((merged?.profile as Seed | undefined)?.match.chapter).toBe(seed.match.chapter)
+        expect(seedRowShapes(rowOf(seed))).toEqual([seed.match.chapter])
+    })
+
+    it.each(withChapter)("%s keeps its chapter on an older row with no series template", (_id, seed) => {
+        const { urlTemplate: _template, ...series } = seed.series ?? {}
+        expect(isSoundChapterShape(seed.match.chapter!, rowOf({ ...seed, series }))).toBe(true)
+    })
+})

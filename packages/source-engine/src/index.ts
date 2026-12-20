@@ -34,6 +34,7 @@ export {
     draftProfileFromSignals,
     draftProfileFromChapterPage,
     deriveChapterShape,
+    isFirstPageMarker,
     isNonReaderHost,
     looksLikeChapterUrl,
     looksLikeReaderPage,

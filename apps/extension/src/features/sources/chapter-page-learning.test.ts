@@ -213,3 +213,19 @@ describe("a series page whose slug starts with a library title's slug", () => {
         expect(history).toEqual([])
     })
 })
+
+describe("a site whose every chapter address ends in a first-page marker", () => {
+    it.each([
+        "/manga/demo-title/chapter-12",
+        "/manga/demo-title/chapter-12-page-1",
+        "/manga/demo-title/chapter-12-p1",
+        "/manga/demo-title/chapter-12-Page-1"
+    ])("learns the chapter address from %s", async path => {
+        await db.manga.put(pulled("d1", ID, `https://${HOST}/manga/demo-title`))
+        await turnOn({ manga: "^/manga/([^/]+)/?$" }, { urlTemplate: "/manga/{slug}" })
+        const page = `https://${HOST}${path}`
+        await handleTabUpdated(7, { url: page }, { url: page })
+        const sibling = new URL(`https://${HOST}${path.replace("demo-title", "other-title").replace("12", "13")}`)
+        expect(findSource(sibling)?.match(sibling)).toBe("chapter")
+    })
+})

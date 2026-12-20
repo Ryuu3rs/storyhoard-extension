@@ -285,7 +285,7 @@ const CHAPTER_SEGMENT = new RegExp(
 // print or report page alone after the number ("chapter-4-download"). The same word inside a title
 // ("chapter-12-the-download", "chapter-5-print-club") is the title. Any case, so written as character classes.
 const anyCase = (source: string): string => source.replace(/[a-z]/g, c => `[${c}${c.toUpperCase()}]`)
-const PAGE_NUMBER_WORD = anyCase("(?:pages?[-_.]?[0-9]+|pg[-_.][0-9]+|p[0-9]+)")
+const PAGE_NUMBER_WORD = anyCase("(?:pages?[-_.]?[0-9]+|pg[-_.][0-9]+|p[-_.]?[0-9]+)")
 const COMMENTS_WORD = anyCase("(?:comments?|discuss(?:ions?)?|repl(?:y|ies)|reviews?)")
 const ALONE_WORD = anyCase("(?:downloads?|report|print|share|edit|login|dl)")
 const FILE_EXTENSION = "(?:\\.[a-zA-Z0-9]{1,5})?"
@@ -296,8 +296,12 @@ const notAnotherPage = (part: string): string => {
 const CHAPTER_POST = `(?:${notAnotherPage("[^/]")}[-_][^/]*)?`
 const ITEM_CHAPTER_POST = `(?:${notAnotherPage("[^/\"'<>\\s#?]")}[-_][^/"'<>\\s#?]*)?`
 const OPEN_POST = new RegExp(`^${CHAPTER_POST}$`)
-// A site whose every chapter address ends in a first-page marker ("chapter-12-page-1", "chapter-12-p1").
+// A site whose every chapter address ends in a first-page marker ("chapter-12-page-1", "chapter-12-p1"): what follows
+// the chapter number in its own segment.
 const FIRST_PAGE_POST = /^[-_.](?:pages?|pg|p)[-_.]?0*1(?:\.[a-z0-9]{1,5})?$/i
+export function isFirstPageMarker(afterNumber: string): boolean {
+    return FIRST_PAGE_POST.test(afterNumber)
+}
 const CHAPTER_KEYWORD_SEGMENT = /^(?:chapter|chap|ch|episode|ep)$/i
 // Path directories that mark a series/reader area, so a bare numeric segment under one
 // ("/manga/<slug>/42", "/comic/<slug>/105") can be read as the chapter number even with no
@@ -410,8 +414,9 @@ export function deriveChapterShape(pathname: string): ChapterShape | undefined {
         if (ci < 1) continue
         // A series-name lead ("one-piece-chapter-12") stays generic so it matches every series. A first-page
         // marker after the number is kept as written; any other page of the chapter is not a chapter.
-        const openPost = OPEN_POST.test(post)
-        if (!openPost && !FIRST_PAGE_POST.test(post)) return undefined
+        const firstPage = isFirstPageMarker(post)
+        const openPost = !firstPage && OPEN_POST.test(post)
+        if (!openPost && !firstPage) return undefined
         const piece = (num: string, open: string): string =>
             `${lead ? "[^/\"'<>]*[-_]" : ""}${escapeRegex(kw)}${num}${post ? (openPost ? open : escapeRegex(post)) : ""}`
         // A volume directory is not the series, unless a reader directory sits right in front of it, which

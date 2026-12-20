@@ -1,4 +1,4 @@
-import { seriesSlugKey } from "@amr/source-engine"
+import { isFirstPageMarker, seriesSlugKey } from "@amr/source-engine"
 
 // A page about a chapter rather than the chapter itself.
 const NOT_THE_CHAPTER =
@@ -17,7 +17,8 @@ const PAGE_WORD = /^(?:p|pg|pages?)$/i
 const PAGE_NUMBER = /^(?:p|pg|page)\d+$/i
 
 // Words written after the number inside the chapter's own segment ("chapter-4-comments", "chapter-4-page-2.html"): a
-// chapter title there is fine, a page of the chapter or a page number is not.
+// chapter title there is fine, a page of the chapter or a page number is not. A first-page marker
+// ("chapter-12-page-1") is the chapter itself on a site that writes one on every chapter address.
 function namesAnotherPage(rest: string): boolean {
     const parts = rest.split(/[-_.]/).filter(Boolean)
     return parts.some(
@@ -44,7 +45,7 @@ export function seriesKeyOfChapterAddress(
     const numberEnd = read?.indices?.[2]?.[1]
     if (!slug || numberEnd === undefined) return undefined
     const [rest = "", ...after] = pathname.slice(numberEnd).split("/")
-    if (namesAnotherPage(rest)) return undefined
+    if (!isFirstPageMarker(rest) && namesAnotherPage(rest)) return undefined
     const tail = after.filter(Boolean)
     const ends = (word: string) =>
         CHAPTER_TAIL[use].test(word) && !word.split(/[-_.]/).some(part => NOT_THE_CHAPTER.test(part))
