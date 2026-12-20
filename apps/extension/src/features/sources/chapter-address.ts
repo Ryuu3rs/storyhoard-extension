@@ -13,6 +13,21 @@ const CHAPTER_TAIL = {
     learn: /^(?:all|full|raw|amp|read|view(?:er)?|reader|webtoon|vertical|english|[a-z]{2}(?:[-_][a-z]{2,4})?)$/i
 }
 
+const PAGE_WORD = /^(?:p|pg|pages?)$/i
+const PAGE_NUMBER = /^(?:p|pg|page)\d+$/i
+
+// Words written after the number inside the chapter's own segment ("chapter-4-comments", "chapter-4-page-2"): a
+// chapter title there is fine, a page of the chapter or a page number is not.
+function namesAnotherPage(rest: string): boolean {
+    const parts = rest.split(/[-_]/).filter(Boolean)
+    return parts.some(
+        (part, i) =>
+            NOT_THE_CHAPTER.test(part) ||
+            PAGE_NUMBER.test(part) ||
+            (PAGE_WORD.test(part) && /^\d+$/.test(parts[i + 1] ?? ""))
+    )
+}
+
 // The series a chapter address names, read by a chapter pattern (group 1 the series, group 2 the number), when
 // the address ends at the chapter: after its number only the chapter's own suffix and at most two such words.
 // Undefined for an address that goes on (a second page of the chapter, its comments) or that the pattern does
@@ -28,7 +43,9 @@ export function seriesKeyOfChapterAddress(
     const slug = read?.[1]
     const numberEnd = read?.indices?.[2]?.[1]
     if (!slug || numberEnd === undefined) return undefined
-    const tail = pathname.slice(numberEnd).split("/").slice(1).filter(Boolean)
+    const [rest = "", ...after] = pathname.slice(numberEnd).split("/")
+    if (namesAnotherPage(rest)) return undefined
+    const tail = after.filter(Boolean)
     const ends = (word: string) =>
         CHAPTER_TAIL[use].test(word) && !word.split(/[-_]/).some(part => NOT_THE_CHAPTER.test(part))
     return tail.length <= 2 && tail.every(ends) ? seriesSlugKey(slug) : undefined
