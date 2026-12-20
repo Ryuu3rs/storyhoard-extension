@@ -108,7 +108,9 @@ function slugTarget(slug: string | undefined): string | undefined {
     return namesSomething(words) ? words.join("") : undefined
 }
 
-export function tidySeriesTitle(title: string, hints: SeriesTitleHints = {}): string {
+// The series name the heading or the slug shows the title holds, or undefined when neither spells any form of
+// it with padding taken off.
+export function hintedSeriesTitle(title: string, hints: SeriesTitleHints): string | undefined {
     const tagless = withoutTypeTag(title)
     const variants = paddingVariants(tagless)
     const heading = headingTarget(hints.heading)
@@ -121,5 +123,9 @@ export function tidySeriesTitle(title: string, hints: SeriesTitleHints = {}): st
         const hit = variants.find(variant => variant.key === slug)
         if (hit) return hit.text
     }
-    return tagless
+    return undefined
+}
+
+export function tidySeriesTitle(title: string, hints: SeriesTitleHints = {}): string {
+    return hintedSeriesTitle(title, hints) ?? withoutTypeTag(title)
 }
