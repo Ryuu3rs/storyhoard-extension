@@ -51,6 +51,7 @@ const { parseProfile } = await import("@amr/source-engine")
 
 const ctx: HandlerContext = { sender: {} as HandlerContext["sender"] }
 const CHAPTER_URL = "https://reader.example/manga/demo-title/chapter-2"
+const OWN_ORIGINS = ["https://reader.example/*", "https://www.reader.example/*"]
 const PROFILE_ID = "reader.example"
 const SEED_ID = "seed.example"
 const WWW_CHAPTER_URL = "https://www.reader.example/manga/demo-title/chapter-2"
@@ -86,9 +87,19 @@ beforeEach(async () => {
     await db.archProfiles.clear()
     tabs.get.mockResolvedValue({ id: 7, url: CHAPTER_URL })
     tabs.query.mockResolvedValue([{ id: 7, url: CHAPTER_URL }])
-    permissions.contains.mockResolvedValue(false)
-    permissions.request.mockResolvedValue(true)
-    permissions.remove.mockResolvedValue(true)
+    // Access starts unheld; a granted request holds it from then on, as in the browser.
+    const held = new Set<string>()
+    permissions.contains.mockImplementation(async ({ origins }: { origins: string[] }) =>
+        origins.every(origin => held.has(origin))
+    )
+    permissions.request.mockImplementation(async ({ origins }: { origins: string[] }) => {
+        for (const origin of origins) held.add(origin)
+        return true
+    })
+    permissions.remove.mockImplementation(async ({ origins }: { origins: string[] }) => {
+        for (const origin of origins) held.delete(origin)
+        return true
+    })
     captureTabSignalsMock.mockResolvedValue(signals)
     acceptingProbe()
 })
@@ -242,7 +253,7 @@ describe("source:add-from-tab", () => {
         permissions.contains.mockResolvedValue(true)
         probeSourceMock.mockResolvedValue({ ok: false, stages: [], profile: {} })
 
-        const result = await addSourceFromTab({ url: CHAPTER_URL, tabId: 7, grantedByCaller: true })
+        const result = await addSourceFromTab({ url: CHAPTER_URL, tabId: 7, grantedOrigins: OWN_ORIGINS })
 
         expect(result).toMatchObject({ ok: false })
         expect(permissions.remove).toHaveBeenCalledWith({
@@ -254,7 +265,7 @@ describe("source:add-from-tab", () => {
         permissions.contains.mockResolvedValue(true)
         captureTabSignalsMock.mockResolvedValue(undefined)
 
-        await addSourceFromTab({ url: CHAPTER_URL, tabId: 7, grantedByCaller: true })
+        await addSourceFromTab({ url: CHAPTER_URL, tabId: 7, grantedOrigins: OWN_ORIGINS })
 
         expect(permissions.remove).toHaveBeenCalledWith({
             origins: ["https://reader.example/*", "https://www.reader.example/*"]
@@ -265,7 +276,7 @@ describe("source:add-from-tab", () => {
         permissions.contains.mockResolvedValue(true)
         probeSourceMock.mockResolvedValue({ ok: false, stages: [], profile: {} })
 
-        await addSourceFromTab({ url: CHAPTER_URL, tabId: 7, grantedByCaller: false })
+        await addSourceFromTab({ url: CHAPTER_URL, tabId: 7, grantedOrigins: [] })
 
         expect(permissions.remove).not.toHaveBeenCalled()
     })
@@ -278,7 +289,7 @@ describe("source:add-from-tab", () => {
 
         await expect(
             addSourceHandlers["source:add-from-tab"]!(
-                { type: "source:add-from-tab", url: CHAPTER_URL, grantedByCaller: true },
+                { type: "source:add-from-tab", url: CHAPTER_URL, grantedOrigins: OWN_ORIGINS },
                 fromPage
             )
         ).rejects.toThrow(/Not allowed/)
@@ -287,7 +298,7 @@ describe("source:add-from-tab", () => {
 
         const popup = { sender: { url: "chrome-extension://ext/popup.html" } } as unknown as HandlerContext
         await addSourceHandlers["source:add-from-tab"]!(
-            { type: "source:add-from-tab", url: CHAPTER_URL, tabId: 7, grantedByCaller: true },
+            { type: "source:add-from-tab", url: CHAPTER_URL, tabId: 7, grantedOrigins: OWN_ORIGINS },
             popup
         )
         expect(permissions.remove).toHaveBeenCalled()
@@ -296,7 +307,7 @@ describe("source:add-from-tab", () => {
     it("keeps the caller's grant when the add succeeds", async () => {
         permissions.contains.mockResolvedValue(true)
 
-        const result = await addSourceFromTab({ url: CHAPTER_URL, tabId: 7, grantedByCaller: true })
+        const result = await addSourceFromTab({ url: CHAPTER_URL, tabId: 7, grantedOrigins: OWN_ORIGINS })
 
         expect(result.ok).toBe(true)
         expect(permissions.remove).not.toHaveBeenCalled()

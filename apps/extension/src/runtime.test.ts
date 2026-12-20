@@ -22,10 +22,10 @@ describe("source:* (Add site) schema", () => {
         }
     })
 
-    it("accepts grantedByCaller only as a boolean on add-from-tab", () => {
+    it("accepts grantedOrigins only as a list of origins on add-from-tab", () => {
         const type = "source:add-from-tab"
-        expect(safeParseRuntimeRequest({ type, url, grantedByCaller: true }).success).toBe(true)
-        expect(safeParseRuntimeRequest({ type, url, grantedByCaller: "yes" }).success).toBe(false)
+        expect(safeParseRuntimeRequest({ type, url, grantedOrigins: ["https://reader.example/*"] }).success).toBe(true)
+        expect(safeParseRuntimeRequest({ type, url, grantedOrigins: true }).success).toBe(false)
     })
 
     it("rejects a missing or malformed url and a bad tab id", () => {

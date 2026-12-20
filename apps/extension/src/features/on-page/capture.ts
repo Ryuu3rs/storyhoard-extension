@@ -29,6 +29,7 @@ import {
     isProfileSource,
     resolveChapterUrl,
     resolveMangaMetadata,
+    sourceAddressFor,
     visitTo
 } from "../sources"
 import { getSettings } from "../../settings"
@@ -70,9 +71,12 @@ function isPageTurnWaiting(chapterUrl: string): boolean {
     return false
 }
 
-export async function captureChapter(url: string) {
-    const chapterUrl = chapterUrlWithoutPage(url)
-    const isPageTurn = chapterUrl !== url
+export async function captureChapter(rawUrl: string) {
+    // A chapter read on the www twin of a site the user added is recorded under that site, on its own address. The
+    // page number comes off first: the site reads the chapter's address, not one page of it.
+    const pageless = chapterUrlWithoutPage(rawUrl)
+    const chapterUrl = readByItsOwnSource(pageless) ? pageless : sourceAddressFor(pageless)
+    const isPageTurn = pageless !== rawUrl
     if (capturingUrls.has(chapterUrl) || (isPageTurn && isPageTurnWaiting(chapterUrl))) {
         return { supported: true as const, added: false as const }
     }
@@ -88,6 +92,14 @@ export async function captureChapter(url: string) {
         return result
     } finally {
         capturingUrls.delete(chapterUrl)
+    }
+}
+
+function readByItsOwnSource(url: string): boolean {
+    try {
+        return findSource(new URL(url)) !== undefined
+    } catch {
+        return true
     }
 }
 

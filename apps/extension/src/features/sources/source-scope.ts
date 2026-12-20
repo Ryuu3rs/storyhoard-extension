@@ -13,7 +13,7 @@ import {
     type InterpolationScope,
     type SiteProfile
 } from "@amr/source-engine"
-import { isNonPublicHost } from "@amr/source-sdk"
+import { isNonPublicHost, matchesSourceDomain } from "@amr/source-sdk"
 import { ANILIST_API_ORIGIN, GITHUB_API_ORIGIN, METADATA_COVER_ORIGINS, SOURCE_ORIGINS } from "./permissions"
 
 // The extension's own services and accounts, never a reader to add.
@@ -67,6 +67,30 @@ export function isAddableUrl(url: URL): boolean {
     const host = url.hostname.toLowerCase()
     if (isNonPublicHost(host)) return false
     return !isReservedHost(host)
+}
+
+// A page whose site can be added as a source. A name with a character outside letters, digits and hyphens
+// (reader_x.example) is refused here, and only here: ids are built from the host with those characters folded, so
+// the source would share an id with another site. Such a host is still observed as a detected site.
+export function isAddableSiteUrl(url: URL): boolean {
+    return isAddableUrl(url) && HOST_PATTERN.test(url.hostname.toLowerCase())
+}
+
+export function withoutWww(host: string): string {
+    return host
+        .toLowerCase()
+        .replace(/\.$/, "")
+        .replace(/^www\./, "")
+}
+
+// True when a host is one of the domains, counting www.<domain> and <domain> as the same site. Only the
+// www twin: a deeper subdomain or a parent domain is another site.
+export function onSourceDomain(host: string, domains: readonly string[]): boolean {
+    if (matchesSourceDomain(host, domains)) return true
+    return matchesSourceDomain(
+        withoutWww(host),
+        domains.map(domain => (domain.startsWith("*.") ? domain : withoutWww(domain)))
+    )
 }
 
 // A rendered-list selector is plain CSS text that the panel hands to querySelectorAll on the user's own
