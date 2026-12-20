@@ -22,6 +22,7 @@ import {
 import { db, type ArchProfileOrigin, type StoredArchProfile } from "../../core/db/database"
 import {
     deleteArchProfile,
+    isSoundChapterShape,
     listArchProfileRows,
     MAX_LEARNED_CHAPTERS,
     replaceArchProfileRecipe,
@@ -339,9 +340,14 @@ function otherLearnedShapes(row: StoredArchProfile, profile: SiteProfile): strin
     return learnedShapesOf(row, profile).filter(shape => shape !== profile.match.chapter)
 }
 
-// Register a seed row's profile with every chapter shape it learned.
+// Register a seed row's profile with every chapter shape it learned. A chapter address that is not sound (a row
+// pulled or restored from elsewhere can carry one) is left out, and the row is recognised by its series pages.
 async function registerSeedRow(profile: SiteProfile, row: StoredArchProfile): Promise<boolean> {
-    return registerProfile(await seedRowProfile(profile, row), otherLearnedShapes(row, profile))
+    const chapter = profile.match.chapter
+    const { chapter: _unsound, ...seriesOnly } = profile.match
+    const sound =
+        chapter === undefined || isSoundChapterShape(chapter, row) ? profile : { ...profile, match: seriesOnly }
+    return registerProfile(await seedRowProfile(sound, row), otherLearnedShapes(row, sound))
 }
 
 // Register every persisted profile into the live registry. Exported so a backup restore or sync

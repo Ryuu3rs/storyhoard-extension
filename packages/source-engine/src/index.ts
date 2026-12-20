@@ -18,6 +18,7 @@ export {
     NUMBER_SOURCES,
     LIST_SOURCES,
     MAX_RENDERED_SELECTOR_LENGTH,
+    MAX_REGEX_LENGTH,
     type ListSource,
     regexComplexityIssue,
     type NumberSource,

@@ -1,4 +1,4 @@
-import { parseProfile } from "@amr/source-engine"
+import { MAX_REGEX_LENGTH, parseProfile, regexComplexityIssue } from "@amr/source-engine"
 import {
     db,
     trackTitles,
@@ -38,17 +38,51 @@ export async function putArchProfile(
 
 export const MAX_LEARNED_CHAPTERS = 4
 
-type ProfileParts = { match?: { chapter?: unknown }; list?: unknown }
+type ProfileParts = {
+    match?: { chapter?: unknown }
+    series?: { urlTemplate?: unknown }
+    origin?: unknown
+    list?: unknown
+}
 const partsOf = (row: StoredArchProfile): ProfileParts | undefined =>
     typeof row.profile === "object" && row.profile !== null ? (row.profile as ProfileParts) : undefined
 
+const SAMPLE_SLUG = "demo-title"
+
+// The path a series template builds for a sample title, or undefined when it builds none.
+function seriesSamplePath(parts: ProfileParts | undefined): string | undefined {
+    const template = parts?.series?.urlTemplate
+    if (typeof template !== "string") return undefined
+    const base = typeof parts?.origin === "string" && URL.canParse(parts.origin) ? parts.origin : "https://site.invalid"
+    const address = template.replace("{slug}", SAMPLE_SLUG)
+    return URL.canParse(address, base) ? new URL(address, base).pathname : undefined
+}
+
+// A learned chapter shape reads a series (group 1) and a chapter number (group 2), and claims neither the site's
+// root nor its series pages. A row that arrived by restore, import or sync pull can carry any pattern that compiles,
+// and one that claims every page would file the whole site's pages as chapters.
+export function isSoundChapterShape(shape: string, row: StoredArchProfile): boolean {
+    if (shape.length > MAX_REGEX_LENGTH || regexComplexityIssue(shape) !== undefined) return false
+    let read: RegExp
+    try {
+        read = new RegExp(shape)
+    } catch {
+        return false
+    }
+    if ((new RegExp(`${shape}|`).exec("")?.length ?? 0) < 3) return false
+    const series = seriesSamplePath(partsOf(row))
+    return !read.test("/") && (series === undefined || (!read.test(series) && !read.test(`${series}/`)))
+}
+
 // The chapter shapes a seed row learned, oldest first, its own chapter address last: a row an older build
-// turned on holds one with no learned mark, and it counts the same.
+// turned on holds one with no learned mark, and it counts the same. A shape that is not sound is left out.
 export function seedRowShapes(row: StoredArchProfile): string[] {
     const own = chapterOf(row)
     const listed = Array.isArray(row.learnedChapters) ? row.learnedChapters.slice(-MAX_LEARNED_CHAPTERS) : []
     const shapes = listed.filter((shape): shape is string => typeof shape === "string" && shape !== own)
-    return [...new Set(own === undefined ? shapes : [...shapes, own])].slice(-MAX_LEARNED_CHAPTERS)
+    return [...new Set(own === undefined ? shapes : [...shapes, own])]
+        .filter(shape => isSoundChapterShape(shape, row))
+        .slice(-MAX_LEARNED_CHAPTERS)
 }
 
 // An imported or pulled row must never replace a local one with less: a seed (recognition-only) row
@@ -70,7 +104,8 @@ export function wouldDowngradeArchProfile(
 // MAX_LEARNED_CHAPTERS: each side's own chapter address, then the newest others, this device's first), a derived
 // list from either (the arriving one when both have one), and
 // the arriving row for the rest, unless only the local profile carries a list. The same row arriving again
-// changes nothing, and a merge that leaves a profile this build cannot read never replaces a local one it can.
+// changes nothing, and a merge that leaves a profile this build cannot read never replaces a local one it can. A
+// chapter shape that is not sound (see isSoundChapterShape) is dropped, and the local one kept in its place.
 export function incomingArchProfileRow(
     current: StoredArchProfile | undefined,
     incoming: StoredArchProfile
@@ -82,16 +117,24 @@ export function incomingArchProfileRow(
     const base = keepProfile ? current : incoming
     const derivedList = incoming.derivedList ?? current.derivedList
     const merged: StoredArchProfile = { ...incoming, profile: base.profile, ...(derivedList ? { derivedList } : {}) }
-    const active = [...new Set([chapterOf(current), chapterOf(incoming)].filter(shape => shape !== undefined))]
+    const active = [
+        ...new Set([soundChapterOf(current), soundChapterOf(incoming)].filter(shape => shape !== undefined))
+    ]
     const newestFirst = [...seedRowShapes(current).reverse(), ...seedRowShapes(incoming).reverse()]
     const others = [...new Set(newestFirst)].filter(shape => !active.includes(shape))
     const shapes = [...others.slice(0, MAX_LEARNED_CHAPTERS - active.length).reverse(), ...active]
     const parts = partsOf(base)
     const keepReadable = (row: StoredArchProfile) =>
         parseProfile(row.profile).ok || !parseProfile(current.profile).ok ? row : undefined
-    if (shapes.length === 0 || !parts) return keepReadable(merged)
-    const kept = chapterOf(base)
-    const own = kept ?? chapterOf(current) ?? shapes[shapes.length - 1]!
+    if (!parts) return keepReadable(merged)
+    if (shapes.length === 0) {
+        if (chapterOf(base) === undefined) return keepReadable(merged)
+        const { learnedChapter: _mark, learnedChapters: _shapes, ...unlearned } = merged
+        const { chapter: _unsound, ...match } = parts.match ?? {}
+        return keepReadable({ ...unlearned, profile: { ...parts, match } })
+    }
+    const kept = soundChapterOf(base)
+    const own = kept ?? soundChapterOf(current) ?? shapes[shapes.length - 1]!
     const profile = own === kept ? base.profile : { ...parts, match: { ...parts.match, chapter: own } }
     const learnedChapters = [...shapes.filter(shape => shape !== own), own]
     return keepReadable({ ...merged, profile, learnedChapter: true, learnedChapters })
@@ -100,6 +143,11 @@ export function incomingArchProfileRow(
 function chapterOf(row: StoredArchProfile): string | undefined {
     const chapter = partsOf(row)?.match?.chapter
     return typeof chapter === "string" ? chapter : undefined
+}
+
+function soundChapterOf(row: StoredArchProfile): string | undefined {
+    const chapter = chapterOf(row)
+    return chapter !== undefined && isSoundChapterShape(chapter, row) ? chapter : undefined
 }
 
 // Give a seed row the chapter list derived for it, and hold back the first list of each of its titles from

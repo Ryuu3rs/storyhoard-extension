@@ -221,3 +221,40 @@ describe("a site whose chapter pages sit beside its series pages", () => {
         expect(findSource(new URL(other))?.match(new URL(other))).toBe("manga")
     })
 })
+
+describe("a chapter address that arrived on a row from another device", () => {
+    const F_HOST = "reader-f.example"
+    const F_ID = "seed-f"
+
+    beforeEach(() => {
+        sourceRegistry.unregister(F_ID)
+    })
+
+    it.each([
+        ["claims the series pages", "^/manga/([^/]+)/?([0-9]*)/?$"],
+        ["reads no number", "^/manga/([^/]+)/chapter-[0-9]+/?$"]
+    ])("is never registered when it %s", async (_why, chapter) => {
+        const parsed = parseProfile({
+            profileFormat: 2,
+            id: F_ID,
+            name: F_HOST,
+            engine: "generic",
+            origin: `https://${F_HOST}`,
+            domains: [F_HOST],
+            languages: ["en"],
+            capabilities: ["manga"],
+            requestRateLimit: { requests: 3, intervalMs: 1000 },
+            origins: [`https://${F_HOST}/*`],
+            match: { manga: "^/manga/([^/]+)/?$", chapter },
+            series: { urlTemplate: "/manga/{slug}", titlePattern: 'property="og:title" content="(?<title>[^"]+)"' }
+        })
+        if (!parsed.ok) throw new Error(parsed.error)
+        await putArchProfile(F_ID, parsed.profile, "seed", [chapter!])
+        await resyncStoredArchProfiles()
+
+        const series = new URL(`https://${F_HOST}/manga/demo-title`)
+        const chapterPage = new URL(`https://${F_HOST}/manga/demo-title/chapter-3`)
+        expect(findSource(series)?.match(series)).toBe("manga")
+        expect(findSource(chapterPage)?.match(chapterPage)).not.toBe("chapter")
+    })
+})
