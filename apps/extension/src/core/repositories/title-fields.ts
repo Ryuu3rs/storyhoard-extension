@@ -132,13 +132,18 @@ export const USER_FIELDS: readonly TitleField[] = fieldsOf("user", "enrichment")
 // Fields only the reader sets: their own values and the progress they lowered on purpose.
 const READER_SET_FIELDS: readonly TitleField[] = fieldsOf("user", "reset")
 
-// Whether the reader made this title their own: any value they set, or a status they chose. A clean-up never
-// treats such a title as leftover.
+// Reader settings where off is a choice for this series over the reader's general setting, not the default.
+const OFF_IS_SET: readonly TitleField[] = ["noGapContinuous", "continuousScroll"]
+
+// Whether the reader made this title their own: any value they set, or a status they chose or cleared. A clean-up
+// never treats such a title as leftover.
 export function hasReaderValues(row: Partial<LibraryManga>): boolean {
     if (row.readingStatus !== undefined && row.readingStatus !== null && !isDefaultStatus(row)) return true
+    if ((row.readingStatus === undefined || row.readingStatus === null) && row.readingStatusUpdatedAt) return true
     return READER_SET_FIELDS.some(field => {
         const value: unknown = row[field]
-        if (value === undefined || value === null || value === false || value === "") return false
+        if (value === false) return OFF_IS_SET.includes(field)
+        if (value === undefined || value === null || value === "") return false
         return !Array.isArray(value) || value.length > 0
     })
 }
