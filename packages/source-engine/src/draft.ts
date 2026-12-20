@@ -288,24 +288,24 @@ const CHAPTER_SEGMENT = new RegExp(
 // download, print or report page, with at most a number or a file format after it ("chapter-4-download-zip"). The
 // same words inside a title ("chapter-12-the-download", "chapter-5-print-club", "chapter-12-reply-1988") are the
 // title. "pg" names a page with a separator or a single padded digit ("pg-2", "pg02"); with more digits it is a title
-// ("pg13"). Words in lower case, capitalised or upper case and file formats in lower or upper case, written out
+// ("pg13"). Words in lower case, capitalised or upper case and file formats and image types in lower or upper case, written out
 // rather than one class per letter so a drafted pattern stays within the profile limit.
 const anyCase = (source: string): string => source.replace(/[a-z]/g, c => `[${c}${c.toUpperCase()}]`)
 const wordForms = (...words: string[]): string =>
     `(?:${words.map(word => `[${word[0]}${word[0]!.toUpperCase()}]${word.slice(1)}|${word.toUpperCase()}`).join("|")})`
 const PAGE_WORD = `${anyCase("pages?")}[-_.]?\\d+(?![^\\W_])`
-const PAGE_NUMBER = "[pP](?:[-_.]?\\d+|[gG](?:[-_.]\\d+|0*\\d))(?:[-_][oO][fF][-_]\\d{1,6})?"
+const PAGE_NUMBER = "[pP](?:[-_.]?\\d+|[gG](?:[-_.]\\d+|0*\\d))(?:[-_][oO][fF][-_]\\d+)?"
 const COMMENTS_WORD = `${wordForms("comments?", "dis(?:cuss(?:ions?)?|qus)")}(?:[-_.]\\d{1,3})?`
-const REVIEW_WORD = "[rR]e(?:pl(?:y|ies)|views?)|RE(?:PL(?:Y|IES)|VIEWS?)"
+const REVIEW_WORD = "[rR]e(?:ply|plies|views?)|RE(?:PLY|PLIES|VIEWS?)"
 const ALONE_WORD = wordForms("downloads?", "report", "print", "share", "edit", "login", "dl")
 const FORMAT = "zip|pdf|cb[zr]|epub|rar|version|pages?"
-const NUMBER_OR_FORMAT = `(?:[-_.](?:\\d{1,6}|${FORMAT}|${FORMAT.toUpperCase()}))?`
+const NUMBER_OR_FORMAT = `(?:[-_.](?:\\d+|${FORMAT}|${FORMAT.toUpperCase()}))?`
 const FILE_EXTENSION = "(?:\\.\\w{1,5})?"
-const PAGE_IMAGE = "\\d{1,4}\\.(?:jpe?g|png|webp|gif|avif)"
+const PAGE_IMAGE = "\\d+\\.(?:jpe?g|png|webp|gif|avif|JPE?G|PNG|WEBP|GIF|AVIF)"
 const notAnotherPage = (part: string): string =>
-    `(?!(?:(?:[-_]\\d{1,6})?[-_.]${ALONE_WORD}${NUMBER_OR_FORMAT}|${part}*?[-_.](?:${COMMENTS_WORD}|${REVIEW_WORD}|${PAGE_NUMBER}|${PAGE_IMAGE}))${FILE_EXTENSION}(?!${part})|${part}*?[-_.]${PAGE_WORD})`
+    `(?!(?:(?:[-_]\\d+)?[-_.]${ALONE_WORD}${NUMBER_OR_FORMAT}|${part}*?[-_.](?:${COMMENTS_WORD}|${REVIEW_WORD}|${PAGE_NUMBER}|${PAGE_IMAGE}))${FILE_EXTENSION}(?!${part})|${part}*?[-_.]${PAGE_WORD})`
 const CHAPTER_POST = `(?:${notAnotherPage("[^/]")}[-_][^/]*)?`
-// In a list the href is already known to hold no space or angle bracket (itemUrl), so only the quotes end it.
+// In a list a chapter ending stops at the quote, query or fragment of its href. Raw spaces stay in, as in a slug written unencoded.
 const ITEM_CHAPTER_POST = `(?:${notAnotherPage("[^/\"'#?]")}[-_][^/"'#?]*)?`
 const OPEN_POST = new RegExp(`^${CHAPTER_POST}$`)
 // A site whose every chapter address ends in a first-page marker ("chapter-12-page-1", "chapter-12-p1"). Every spelling
@@ -343,7 +343,7 @@ const HEX_TOKEN_ID = "[0-9a-fA-F-]{12,40}"
 const ULID_ID = "[0-9A-Z]{26}"
 const VOLUME_SEGMENT = /^(?:v|vol|volume)[-_.]?\d{1,4}$/i
 // A title's chapters can sit under a volume directory or not, even on one site.
-const OPTIONAL_VOLUME = "(?:[vV](?:[oO][lL](?:[uU][mM][eE])?)?[-_.]?[0-9]{1,4}/)?"
+const OPTIONAL_VOLUME = "(?:[vV](?:[oO][lL](?:[uU][mM][eE])?)?[-_.]?\\d{1,4}/)?"
 // "c12": too short to trust alone, so it needs a reader directory in front.
 const C_NUMBER_SEGMENT = /^c\d{1,6}(?:\.\d{1,6})?$/i
 const PAGE_FILE_SEGMENT = /^\d{1,4}\.html$/i
@@ -529,7 +529,7 @@ export function deriveChapterShape(pathname: string): ChapterShape | undefined {
     const chapterPath = [...prefixRegex, ...seriesRegex, ...chapterPieces, ...tailRegex].join("/")
     const itemPath = [...prefixRegex, ...seriesToken, ...itemChapterPieces, ...tailRegex].join("/")
     const itemUrl = (path: string): string =>
-        `(?=[^"'<>\\s]{0,${MAX_LINK_LENGTH}}["'])(?<chapterUrl>(?:(?:https?:)?//[^"'/]+)?/${path}/?)`
+        `(?=[^"'<>]{0,${MAX_LINK_LENGTH}}["'])(?<chapterUrl>(?:(?:https?:)?//[^"'/]+)?/${path}/?)`
     // The number group becomes non-capturing: the visible anchor text is the number source here. One
     // optional wrapper tag (a <span> inside the <a>) is tolerated before the text.
     const itemTextPath = itemPath.replace("(?<chapterNumber>", "(?:")
