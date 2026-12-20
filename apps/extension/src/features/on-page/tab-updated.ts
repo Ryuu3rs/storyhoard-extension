@@ -9,7 +9,8 @@ import {
     isInternalTab,
     isInternalUrl,
     knownSourceFor,
-    learnSiteChapterAddress
+    learnSiteChapterAddress,
+    readingSourceFor
 } from "../sources"
 import { getSettings } from "../../settings"
 import { captureChapter, clearAddAvailableBadge, nameTitleFromTab, setAddAvailableBadge } from "./capture"
@@ -213,7 +214,10 @@ export async function handleTabUpdated(
             return
         }
         const source = findSource(parsedUrl)
-        if (source?.match(parsedUrl) === "chapter") {
+        if (!source && readingSourceFor(parsedUrl)) {
+            // A chapter on the www twin of a registered site: that site's panel, nothing learned from the twin.
+            await injectPanelForTab(tabId, tab.url)
+        } else if (source?.match(parsedUrl) === "chapter") {
             await injectPanelForTab(tabId, tab.url)
             void nameTitleFromTab(tabId, tab.url).catch(() => {})
             void deriveSeedListOnVisit(tabId, tab.url).catch(error => {

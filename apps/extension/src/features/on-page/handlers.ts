@@ -91,6 +91,29 @@ function urlFromOtherSite(ctx: HandlerContext, url: string): boolean {
     return !fromExtensionPage(ctx)
 }
 
+// A panel on the www twin of a registered site names the page it is on; it is looked up under the site's own
+// address. Addresses handed back to the panel are put on the page's host again, so its links and its chapter
+// list stay on the address the user reads from.
+function onSiteAddress(pageUrl: string): { url: string; forPage: (address: string) => string } {
+    const url = sourceAddressFor(pageUrl)
+    if (url === pageUrl) return { url, forPage: address => address }
+    const page = new URL(pageUrl)
+    const own = new URL(url)
+    return {
+        url,
+        forPage: address => {
+            try {
+                const parsed = new URL(address)
+                if (parsed.host !== own.host) return address
+                parsed.host = page.host
+                return parsed.toString()
+            } catch {
+                return address
+            }
+        }
+    }
+}
+
 // MangaHub internal-id rows (sortKey >= floor) are legacy poison, never a real chapter -
 // exclude them from every read-time chapter list so a stale one can't become a phantom
 // "next" past the true latest chapter (the "Next always available on MangaHub" bug).
@@ -389,10 +412,11 @@ export const readerHandlers: HandlerMap = {
             autoAdd
         }
         if (urlFromOtherSite(ctx, request.url)) return none
+        const { url, forPage } = onSiteAddress(request.url)
         // Look up cached chapters from DB - no network call needed.
         // auto-capture already stored chapters when the user first visited.
-        let chRecord = await db.chapters.where("url").equals(request.url).first()
-        if (!chRecord) chRecord = await findChapterByNumberInUrl(request.url)
+        let chRecord = await db.chapters.where("url").equals(url).first()
+        if (!chRecord) chRecord = await findChapterByNumberInUrl(url)
         if (!chRecord) return none
         const manga = await db.manga.get(chRecord.mangaId)
         if (!manga) return none
@@ -429,8 +453,8 @@ export const readerHandlers: HandlerMap = {
         const prev = idx > 0 ? stepTo(siblings[idx - 1]) : null
         const next = idx >= 0 && idx < siblings.length - 1 ? stepTo(siblings[idx + 1]) : null
         return {
-            prevUrl: prev?.url ?? null,
-            nextUrl: next?.url ?? null,
+            prevUrl: prev ? forPage(prev.url) : null,
+            nextUrl: next ? forPage(next.url) : null,
             mangaTitle: manga.title,
             chapterTitle: chRecord.title ?? null,
             // ARCH TRACK A: the work context the panel needs to ask for the best version.
@@ -759,7 +783,9 @@ export const readerHandlers: HandlerMap = {
     // refresh for paginated sources). Ships to every user alongside the panel.
     "work:chapter-list": async (request, ctx) => {
         if (urlFromOtherSite(ctx, request.url)) return []
-        return chapterListForUrl(request.url)
+        const { url, forPage } = onSiteAddress(request.url)
+        const list = await chapterListForUrl(url)
+        return url === request.url ? list : list.map(chapter => ({ ...chapter, url: forPage(chapter.url) }))
     },
 
     // The mode the on-site panel belongs in for a page it navigated to without a reload: official and
@@ -773,9 +799,11 @@ export const readerHandlers: HandlerMap = {
             return null
         }
         const sites = await getCachedOfficialSites()
-        const source = findSource(parsed)
+        // A chapter on the www twin of a registered site is that site's, so it gets the followed panel.
+        const own = new URL(onSiteAddress(request.url).url)
+        const source = findSource(own)
         if (source) {
-            if (source.match(parsed) !== "chapter") return null
+            if (source.match(own) !== "chapter") return null
             if (isOfficialHost(parsed.hostname, sites)) return { mode: "official" as const, renderedSelectors: null }
             return {
                 mode: "followed" as const,
@@ -785,7 +813,6 @@ export const readerHandlers: HandlerMap = {
             }
         }
         if (detectedPageFor(request.url) === undefined || isOfficialHost(parsed.hostname, sites)) return null
-        if (readingSourceFor(parsed)) return null
         // The address alone is the page's to choose: a detected panel adds titles as it opens, so the tab
         // it would open in must still read as a reader page, as it had to before the first panel went up.
         const tabId = ctx.sender?.tab?.id
@@ -802,9 +829,15 @@ export const readerHandlers: HandlerMap = {
     "work:record-chapter-list": async (request, ctx) => {
         const none = { recorded: 0, advanced: false }
         if (urlFromOtherSite(ctx, request.url)) return none
-        const pageUrl = new URL(request.url)
+        const { url } = onSiteAddress(request.url)
+        const pageUrl = new URL(url)
         const source = findSource(pageUrl)
         if (!source) return recordDetectedList(request)
+        // On the www twin, links to the page's own host are read as the site's own addresses.
+        const items =
+            url === request.url
+                ? request.items
+                : request.items.map(item => ({ ...item, url: sourceAddressFor(item.url) }))
         // A profile source carries its granted tab origins; an official source's are its manifest domains.
         const origins = tabOriginsForSource(source.manifest.id) ?? source.manifest.domains.map(d => `https://${d}/*`)
         if (origins.length === 0) return none
@@ -814,18 +847,18 @@ export const readerHandlers: HandlerMap = {
         if (manga && manga.sourceId !== sourceId) manga = undefined
         if (!manga && info) manga = await db.manga.get(`${sourceId}:manga:${info.sourceMangaId}`)
         if (!manga) {
-            const chapter = await db.chapters.where("url").equals(request.url).first()
+            const chapter = await db.chapters.where("url").equals(url).first()
             manga = chapter ? await db.manga.get(chapter.mangaId) : undefined
         }
         const sourceMangaId = manga?.sourceMangaId ?? info?.sourceMangaId
         if (!manga || !sourceMangaId) return none
-        if (isOnAnotherSite(manga, visitTo(source, request.url))) return none
+        if (isOnAnotherSite(manga, visitTo(source, url))) return none
         const chapters = chaptersFromObservedList({
             ...observedTargetOf(source, origins),
             sourceMangaId,
             mangaId: manga.id,
             numberFromUrl: !isTextNumberedSource(sourceId),
-            items: request.items
+            items
         })
         return recordObservedChapters({ mangaId: manga.id, chapters })
     },
@@ -842,8 +875,9 @@ export const readerHandlers: HandlerMap = {
     "work:best-for-url": async (request, handlerCtx) => {
         const none = { hasBetter: false as const }
         if (urlFromOtherSite(handlerCtx, request.url)) return none
-        let chRecord = await db.chapters.where("url").equals(request.url).first()
-        if (!chRecord) chRecord = await findChapterByNumberInUrl(request.url)
+        const { url } = onSiteAddress(request.url)
+        let chRecord = await db.chapters.where("url").equals(url).first()
+        if (!chRecord) chRecord = await findChapterByNumberInUrl(url)
         if (!chRecord) return none
         const manga = await db.manga.get(chRecord.mangaId)
         if (!manga) return none

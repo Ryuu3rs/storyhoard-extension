@@ -236,12 +236,12 @@ describe("a site the user added from www and named, visited at its bare address"
         expect(await trackDetected(OPAQUE_CHAPTER_URL, "Chapter 5")).toMatchObject({ supported: true, tracked: true })
     })
 
-    it("puts no observe-only panel up", async () => {
+    it("puts the site's own panel up, not an observe-only one", async () => {
         const mode = await readerHandlers["panel:resolve-mode"]!(
             { type: "panel:resolve-mode", url: BARE_CHAPTER_URL },
             fromPanel(BARE_CHAPTER_URL)
         )
-        expect(mode).toBeNull()
+        expect(mode).toMatchObject({ mode: "followed" })
     })
 
     it("shows the popup the added site under the name the user typed", async () => {

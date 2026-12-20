@@ -5,7 +5,8 @@ import {
     isOfficialHost,
     isProfileSource,
     readingSourceFor,
-    renderedSelectorsOf
+    renderedSelectorsOf,
+    sourceAddressFor
 } from "../sources"
 import { LAB_BUILD } from "../../build-flavor"
 import { getSettings } from "../../settings"
@@ -17,8 +18,9 @@ import { dm5ContinuousScrollMain } from "./paginated-reader"
 import { labSiteNavHint } from "../../lab/site-nav"
 
 // Put the on-site panel (and its main-world helpers) on a chapter page of a recognised source.
-// Resolves false when the URL is not a chapter page of any registered source. Used when a navigation
-// finishes loading, and right after a site is added so the panel appears without a reload.
+// Resolves false when the URL is not a chapter page of any registered source, on its own address or its www
+// twin. Used when a navigation finishes loading, and right after a site is added so the panel appears without a
+// reload.
 //
 // `panelMode: "detected"` puts the observe-only panel on a reader page that has no registered source: the
 // caller has confirmed the page is a reader and that host access is already held. It never injects the
@@ -33,8 +35,11 @@ export async function injectPanelForTab(tabId: number, url: string, panelMode?: 
         return false
     }
     if (panelMode === "detected") return injectDetectedPanel(tabId, url, parsedUrl)
-    const source = findSource(parsedUrl)
-    if (source?.match(parsedUrl) !== "chapter") return false
+    // A chapter on the www twin of a registered site gets that site's panel; the panel keeps the page's own
+    // address, and the background files what it sends under the site's address.
+    const ownUrl = new URL(sourceAddressFor(url))
+    const source = findSource(ownUrl)
+    if (source?.match(ownUrl) !== "chapter") return false
 
     const support: ChapterPromptSupport = {
         sourceName: source.manifest.name,
