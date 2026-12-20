@@ -48,7 +48,17 @@ const partsOf = (row: StoredArchProfile): ProfileParts | undefined =>
     typeof row.profile === "object" && row.profile !== null ? (row.profile as ProfileParts) : undefined
 
 // Several slugs of different kinds, so a shape that leaves out one name still meets another.
-const SAMPLE_SLUGS = ["demo-title", "a", "alpha", "title-2", "12345", "x9y8", "Demo_Title"]
+const SAMPLE_SLUGS = [
+    "demo-title",
+    "a",
+    "alpha",
+    "title-2",
+    "12345",
+    "x9y8",
+    "Demo_Title",
+    "demo-title-one",
+    "the-demo-title-of-many-words-2"
+]
 
 // Series page paths of the row's site for sample titles: what its series template builds, and what its series
 // pattern matches.

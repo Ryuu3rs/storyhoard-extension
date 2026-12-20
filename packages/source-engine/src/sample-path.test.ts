@@ -22,3 +22,22 @@ describe("a sample path built from an address pattern", () => {
         expect(samplePathOf("^/manga/(", "demo-title")).toBeUndefined()
     })
 })
+
+describe("a sample path for a pattern with a huge counted repeat", () => {
+    it("gives nothing, and quickly", () => {
+        const t = performance.now()
+        expect(samplePathOf("^/manga/([^/]{40000000})/?$", "demo-title")).toBeUndefined()
+        expect(performance.now() - t).toBeLessThan(200)
+    })
+
+    it.each([
+        ["^/([^/]+)/?$", "demo-title"],
+        ["^/manga/([^/]+)/?$", "a"],
+        ["^/(?:manga|comic)/([^/]+)(?:/)?$", "title-2"],
+        ["^/series/(\\d+)/([^/]+)/?$", "demo"],
+        ["^/title/([0-9]+)(?:-[^/]*)?/?$", "12345"]
+    ])("only gives a path %s matches", (pattern, slug) => {
+        const sample = samplePathOf(pattern, slug)
+        expect(sample === undefined || new RegExp(pattern).test(sample)).toBe(true)
+    })
+})

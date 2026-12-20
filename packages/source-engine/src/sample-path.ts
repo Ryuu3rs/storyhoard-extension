@@ -7,6 +7,7 @@
 type Atom = { text: (count: number) => string | undefined; fits: (value: string) => boolean; zeroWidth?: boolean }
 
 const CANDIDATES = "a1-_.A/"
+const MAX_SAMPLE_LENGTH = 2048
 
 function readQuantifier(source: string, at: number): { min: number; max: number; end: number } | undefined {
     const ch = source[at]
@@ -99,19 +100,26 @@ function build(source: string, fill: string): string | undefined {
             else {
                 const body = inner.replace(/^\?(?::|<[A-Za-z_][A-Za-z0-9_]*>)/, "")
                 const built = build(body, fill)
-                atom = { fits: () => false, text: count => (built === undefined ? undefined : built.repeat(count)) }
+                atom = {
+                    fits: () => false,
+                    text: count =>
+                        built === undefined || built.length * count > MAX_SAMPLE_LENGTH
+                            ? undefined
+                            : built.repeat(count)
+                }
             }
         } else {
             next = i + 1
             atom = literalAtom(ch)
         }
         const q = readQuantifier(branch, next)
+        if (q && q.min > MAX_SAMPLE_LENGTH) return undefined
         let piece: string | undefined
         if (atom.zeroWidth) piece = ""
         else if (!q) piece = atom.text(1)
         else if (q.max > 1 && fill.length >= q.min && fill.length <= q.max && atom.fits(fill)) piece = fill
         else piece = atom.text(q.min)
-        if (piece === undefined) return undefined
+        if (piece === undefined || out.length + piece.length > MAX_SAMPLE_LENGTH) return undefined
         out += piece
         i = q ? q.end : next
     }
