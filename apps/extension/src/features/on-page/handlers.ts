@@ -3,7 +3,7 @@ import { db, isHttpUrl } from "../../core/db/database"
 import { isPublicCoverUrl } from "../../core/cover-url"
 import { isOnAnotherSite, setSeriesDetails, type SeriesDetails } from "../../core/repositories/titles"
 import { putChapters, saveReaderResolvedChapter, trackExternalChapter } from "../../core/repositories/chapters"
-import { humanizeSlug, isVisitRow, seriesMatchers } from "../../core/chapter-urls"
+import { chapterUrlWithoutPage, humanizeSlug, isVisitRow, seriesMatchers } from "../../core/chapter-urls"
 import { listVersionsByWork } from "../../core/repositories/versions"
 import { listWorkOverrides } from "../../core/repositories/sources"
 import { saveProgress } from "../../core/repositories/progress"
@@ -31,7 +31,6 @@ import {
     labelForSource,
     learnSiteChapterAddress,
     listChaptersBySource,
-    readingSourceFor,
     registrableDomain,
     renderedSelectorsOf,
     resolveChapterFromHtml,
@@ -91,11 +90,24 @@ function urlFromOtherSite(ctx: HandlerContext, url: string): boolean {
     return !fromExtensionPage(ctx)
 }
 
+// The address a page's reading is filed under: the page itself, or for a chapter on the www twin of a registered
+// site, the chapter's address on the site's own host.
+function siteAddressOf(pageUrl: string): string {
+    try {
+        const pageless = chapterUrlWithoutPage(pageUrl)
+        const own = sourceAddressFor(pageless)
+        return own === pageless ? pageUrl : own
+    } catch {
+        return pageUrl
+    }
+}
+
 // A panel on the www twin of a registered site names the page it is on; it is looked up under the site's own
 // address. Addresses handed back to the panel are put on the page's host again, so its links and its chapter
-// list stay on the address the user reads from.
+// list stay on the address the user reads from. A page number in the address comes off before the twin is looked
+// up, as the site reads the chapter's address.
 function onSiteAddress(pageUrl: string): { url: string; forPage: (address: string) => string } {
-    const url = sourceAddressFor(pageUrl)
+    const url = siteAddressOf(pageUrl)
     if (url === pageUrl) return { url, forPage: address => address }
     const page = new URL(pageUrl)
     const own = new URL(url)
@@ -548,7 +560,7 @@ export const readerHandlers: HandlerMap = {
         if (urlFromOtherSite(ctx, request.url)) return { supported: false as const }
         await learnSiteChapterAddress(new URL(request.url))
         // A chapter on the www twin of a site the user added is recorded under that site, on its own address.
-        const url = sourceAddressFor(request.url)
+        const url = siteAddressOf(request.url)
         const parsedUrl = new URL(url)
         const source = findSource(parsedUrl)
         const pageType = source?.match(parsedUrl)
@@ -666,8 +678,8 @@ export const readerHandlers: HandlerMap = {
     // No source is registered for it, so it is never fetched for in the background, and the identity is
     // only a namespaced id. Declines without error when the site is registered (chapter:track owns it),
     // is not one the extension may observe, or the request came from a different site's page. On the www twin of
-    // a registered site only a detected title that already exists is updated: the visit itself is recorded under
-    // the site's own source.
+    // a registered site whose source reads the chapter, only a detected title that already exists is updated: the
+    // visit itself is recorded under the site's own source.
     "work:track-detected": async (request, ctx) => {
         const none = { supported: false as const }
         const parsedUrl = new URL(request.url)
@@ -695,9 +707,10 @@ export const readerHandlers: HandlerMap = {
         // recreates the detected title a move has emptied, and this no longer rests on transaction ordering.
         const tracked = await holdPromotion(page.sourceId, async () => {
             if (findSource(parsedUrl)) return undefined
-            // The site's own source records this page on its twin address; a detected title left from before it
-            // was added still gets the reading, and none is created.
-            const filedElsewhere = readingSourceFor(parsedUrl) !== undefined
+            // The site's own source records this chapter on its own address (a page number in the address aside), so a
+            // detected title left from before it was added still gets the reading, and none is created. A twin page
+            // the site does not read as a chapter is kept here.
+            const filedElsewhere = siteAddressOf(request.url) !== request.url
             const track = (mayAdd: boolean) =>
                 trackExternalChapter({
                     url: request.url,
@@ -725,6 +738,18 @@ export const readerHandlers: HandlerMap = {
             return result
         })
         if (!tracked) return none
+        // A detected panel still up on a twin page the site reads (put up before the site was added) reports the
+        // chapter here: it is recorded under the site's own source, so the reading is never lost between the two.
+        if (siteAddressOf(request.url) !== request.url) {
+            await readerHandlers["chapter:track"]!(
+                {
+                    type: "chapter:track",
+                    url: request.url,
+                    ...(request.label !== undefined ? { label: request.label } : {})
+                },
+                ctx
+            ).catch(() => undefined)
+        }
         // The page the visit came from names its series better than its address does.
         const tabId = ctx.sender?.tab?.id
         if (
@@ -835,9 +860,7 @@ export const readerHandlers: HandlerMap = {
         if (!source) return recordDetectedList(request)
         // On the www twin, links to the page's own host are read as the site's own addresses.
         const items =
-            url === request.url
-                ? request.items
-                : request.items.map(item => ({ ...item, url: sourceAddressFor(item.url) }))
+            url === request.url ? request.items : request.items.map(item => ({ ...item, url: siteAddressOf(item.url) }))
         // A profile source carries its granted tab origins; an official source's are its manifest domains.
         const origins = tabOriginsForSource(source.manifest.id) ?? source.manifest.domains.map(d => `https://${d}/*`)
         if (origins.length === 0) return none

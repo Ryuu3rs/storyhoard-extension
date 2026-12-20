@@ -72,10 +72,11 @@ function isPageTurnWaiting(chapterUrl: string): boolean {
 }
 
 export async function captureChapter(rawUrl: string) {
-    // A chapter read on the www twin of a site the user added is recorded under that site, on its own address.
-    const url = readByItsOwnSource(rawUrl) ? rawUrl : sourceAddressFor(rawUrl)
-    const chapterUrl = chapterUrlWithoutPage(url)
-    const isPageTurn = chapterUrl !== url
+    // A chapter read on the www twin of a site the user added is recorded under that site, on its own address. The
+    // page number comes off first: the site reads the chapter's address, not one page of it.
+    const pageless = chapterUrlWithoutPage(rawUrl)
+    const chapterUrl = readByItsOwnSource(pageless) ? pageless : sourceAddressFor(pageless)
+    const isPageTurn = pageless !== rawUrl
     if (capturingUrls.has(chapterUrl) || (isPageTurn && isPageTurnWaiting(chapterUrl))) {
         return { supported: true as const, added: false as const }
     }

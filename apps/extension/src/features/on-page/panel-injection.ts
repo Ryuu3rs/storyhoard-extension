@@ -9,6 +9,7 @@ import {
     sourceAddressFor
 } from "../sources"
 import { LAB_BUILD } from "../../build-flavor"
+import { chapterUrlWithoutPage } from "../../core/chapter-urls"
 import { getSettings } from "../../settings"
 import { AMR_KOFI_URL, AMR_SUPPORT_LABEL } from "../../support"
 import { injectChapterPrompt, type ChapterPromptSupport } from "./inject-chapter-prompt"
@@ -36,8 +37,9 @@ export async function injectPanelForTab(tabId: number, url: string, panelMode?: 
     }
     if (panelMode === "detected") return injectDetectedPanel(tabId, url, parsedUrl)
     // A chapter on the www twin of a registered site gets that site's panel; the panel keeps the page's own
-    // address, and the background files what it sends under the site's address.
-    const ownUrl = new URL(sourceAddressFor(url))
+    // address, and the background files what it sends under the site's address. A page number in the address comes
+    // off before the twin is looked up, as the site reads the chapter's address.
+    const ownUrl = findSource(parsedUrl) ? parsedUrl : new URL(sourceAddressFor(chapterUrlWithoutPage(url)))
     const source = findSource(ownUrl)
     if (source?.match(ownUrl) !== "chapter") return false
 
@@ -108,7 +110,7 @@ export async function injectPanelForTab(tabId: number, url: string, panelMode?: 
 }
 
 async function injectDetectedPanel(tabId: number, url: string, parsedUrl: URL): Promise<boolean> {
-    if (readingSourceFor(parsedUrl) || detectedPageFor(url) === undefined) return false
+    if (readingSourceFor(new URL(chapterUrlWithoutPage(url))) || detectedPageFor(url) === undefined) return false
     const officialSites = await getCachedOfficialSites()
     if (isOfficialHost(parsedUrl.hostname, officialSites)) return false
     const support: ChapterPromptSupport = {
