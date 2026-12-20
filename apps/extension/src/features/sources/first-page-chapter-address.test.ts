@@ -38,7 +38,8 @@ describe("a chapter address that ends in a first-page marker", () => {
 describe("a page marker written with a separator or as pg", () => {
     it.each([
         ["/manga/demo-title/chapter-12-p-1", "/manga/demo-title/chapter-12-p-2"],
-        ["/manga/demo-title/chapter-12-pg-1", "/manga/demo-title/chapter-12-pg-2"]
+        ["/manga/demo-title/chapter-12-pg-1", "/manga/demo-title/chapter-12-pg-2"],
+        ["/manga/demo-title/chapter-12-pg1", "/manga/demo-title/chapter-12-pg2"]
     ])("a shape drafted from %s does not read %s as a chapter", (own, page2) => {
         const shape = deriveChapterShape(own)!
         expect(new RegExp(shape.chapterMatch).test(page2)).toBe(false)

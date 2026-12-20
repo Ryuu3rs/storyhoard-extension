@@ -281,28 +281,30 @@ const CHAPTER_SEGMENT = new RegExp(
 // The words after the number in a chapter segment under a series directory ("chapter-12-the-big-fight",
 // "chapter-12-2024-01-05") belong to that one chapter, so they stay open: to the end of the segment in an address,
 // and to the end of the attribute in an href. Words that name another page of the chapter are not a title: "page" with
-// a number anywhere ("chapter-4-page-2-the-fight"), a page number or the comments at the end of the segment after any
-// title ("chapter-4-the-big-fight-comments", "chapter-4-p2-of-20"), or a download, print or report page alone after
-// the number ("chapter-4-download"). The same words inside a title ("chapter-12-the-download", "chapter-6-pg-13-rated",
-// "chapter-6-pg13") are the title: "pg" names a page only with a separator. Any case, so written as character classes.
+// a number anywhere ("chapter-4-page-2-the-fight"); a page number or the comments at the end of the segment after any
+// title ("chapter-4-the-big-fight-comments", "chapter-4-p2-of-20"); and a download, print or report page right after
+// the number ("chapter-4-download"). Any of those may be followed by a number or a file format ("chapter-4-comments-2",
+// "chapter-4-download-zip"). The same words inside a title ("chapter-12-the-download", "chapter-5-print-club",
+// "chapter-6-pg-13-rated") are the title. "pg" names a page with a separator or one digit ("pg-2", "pg2"); with more
+// digits it is a title ("pg13"). The words in any case, so written as character classes; the formats in lower case.
 const anyCase = (source: string): string => source.replace(/[a-z]/g, c => `[${c}${c.toUpperCase()}]`)
 const PAGE_WORD = `${anyCase("pages?")}[-_.]?[0-9]+(?![a-zA-Z0-9])`
-const PAGE_NUMBER_AT_END = `${anyCase("(?:p[-_.]?|pg[-_.])")}[0-9]+(?:[-_]${anyCase("of")}[-_][0-9]+)?`
+const PAGE_NUMBER = anyCase("(?:p[-_.]?[0-9]+|pg[-_.][0-9]+|pg[0-9])")
 const COMMENTS_WORD = anyCase("(?:comments?|discuss(?:ions?)?|repl(?:y|ies)|reviews?)")
 const ALONE_WORD = anyCase("(?:downloads?|report|print|share|edit|login|dl)")
+const NUMBER_OR_FORMAT = "(?:[-_.](?:[0-9]{1,6}|of[-_][0-9]{1,6}|zip|pdf|cb[zr]|epub|rar|version|pages?))?"
 const FILE_EXTENSION = "(?:\\.[a-zA-Z0-9]{1,5})?"
-const notAnotherPage = (part: string): string => {
-    const end = `${FILE_EXTENSION}(?!${part})`
-    return `(?!(?:[-_][0-9]{1,6})?[-_.]${ALONE_WORD}${end}|${part}*?[-_.](?:${COMMENTS_WORD}|${PAGE_NUMBER_AT_END})${end}|${part}*?[-_.]${PAGE_WORD})`
-}
+const notAnotherPage = (part: string): string =>
+    `(?!(?:(?:[-_][0-9]{1,6})?[-_.]${ALONE_WORD}|${part}*?[-_.](?:${COMMENTS_WORD}|${PAGE_NUMBER}))${NUMBER_OR_FORMAT}${FILE_EXTENSION}(?!${part})|${part}*?[-_.]${PAGE_WORD})`
 const CHAPTER_POST = `(?:${notAnotherPage("[^/]")}[-_][^/]*)?`
 const ITEM_CHAPTER_POST = `(?:${notAnotherPage("[^/\"'<>\\s#?]")}[-_][^/"'<>\\s#?]*)?`
 const OPEN_POST = new RegExp(`^${CHAPTER_POST}$`)
 // A site whose every chapter address ends in a first-page marker ("chapter-12-page-1", "chapter-12-p1"). Every spelling
-// of it is one shape, so a site that writes several learns it once.
-const FIRST_PAGE_MARKER = `[-_.]${anyCase("(?:pages?[-_.]?|pg[-_.]|p[-_.]?)")}0*1${FILE_EXTENSION}`
+// of it is one shape, so a site that writes several learns it once. Only a page file extension may follow it.
+const PAGE_FILE_TYPE = anyCase("(?:s?html?|php|aspx?|jsp)")
+const FIRST_PAGE_MARKER = `[-_]${anyCase("(?:pages?[-_.]?0*|pg(?:[-_.]0*)?|p[-_.]?0*)")}1(?:\\.${PAGE_FILE_TYPE})?`
 const FIRST_PAGE_POST = new RegExp(`^${FIRST_PAGE_MARKER}$`)
-const BARE_FILE_EXTENSION = /^\.(?:s?html?|php|aspx?|jsp)$/i
+const BARE_FILE_EXTENSION = new RegExp(`^\\.${PAGE_FILE_TYPE}$`)
 export function isFirstPageMarker(afterNumber: string): boolean {
     return FIRST_PAGE_POST.test(afterNumber)
 }
@@ -389,6 +391,8 @@ export function deriveChapterShape(pathname: string): ChapterShape | undefined {
         // When the chapter is the only segment there is no directory in front to test.
         if (ci >= 1 && CHAPTER_SEGMENT.test(segs[ci - 1]!)) continue
         const { lead, kw, post, num: rawNum } = m.groups as { lead: string; kw: string; post: string; num: string }
+        // A page of the chapter (its comments, page 2) is not a chapter, whatever form the address takes.
+        if (!isChapterPost(post)) return undefined
         opaqueId = Number.parseFloat(rawNum.replace(/[_-]/, ".")) >= OPAQUE_ID_MIN
         const leadTitle = lead.slice(0, -1)
         const before = ci >= 1 ? segs[ci - 1]!.toLowerCase() : ""
@@ -423,9 +427,7 @@ export function deriveChapterShape(pathname: string): ChapterShape | undefined {
         // root ("/chapter-12") with no title cannot, so it is not a recognisable shape.
         if (ci < 1) continue
         // A series-name lead ("one-piece-chapter-12") stays generic so it matches every series. A first-page
-        // marker after the number stays a first-page marker in any spelling; any other page of the chapter is not
-        // a chapter.
-        if (!isChapterPost(post)) return undefined
+        // marker after the number stays a first-page marker in any spelling.
         const openPost = !isFirstPageMarker(post)
         const piece = (num: string, open: string): string =>
             `${lead ? "[^/\"'<>]*[-_]" : ""}${escapeRegex(kw)}${num}${post ? (openPost ? open : FIRST_PAGE_MARKER) : ""}`

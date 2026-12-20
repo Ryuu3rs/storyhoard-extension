@@ -33,6 +33,16 @@ const SUFFIXES = [
     "-pg-13-rated",
     "-pg13",
     "-pg2",
+    "-pg1",
+    "-pg-1",
+    "-download-zip",
+    "-download-2",
+    "-comments-2",
+    "-discussion-2",
+    "-print-version",
+    "-download-pdf-2",
+    "-page-1.zip",
+    "-p1.jpg",
     "-page-turner",
     "-pages-of-history",
     "-part-1",
@@ -107,13 +117,32 @@ describe("the address check and the draft agree on what follows the chapter numb
         expect(SUFFIXES.length).toBeGreaterThan(80)
     })
 
-    it.each(SUFFIXES)("chapter-30%s", suffix => {
-        const path = `/manga/demo-title/chapter-30${suffix}`
+    // Each form of chapter address with a pattern that reads anything after the number, so the address check alone
+    // decides: under a series directory, with words in front of the chapter word, with the title in the chapter
+    // segment, and a flat title-and-chapter address.
+    const FORMS = [
+        ["directory", (s: string) => `/manga/demo-title/chapter-30${s}`, ANY_AFTER_NUMBER],
+        [
+            "lead",
+            (s: string) => `/manga/demo-title/read-demo-title-chapter-30${s}`,
+            "^/manga/([^/]+)/[^/]*chapter-([0-9]+)[^/]*/?$"
+        ],
+        ["embedded", (s: string) => `/manga/demo-title-chapter-30${s}`, "^/manga/([^/]+?)-chapter-([0-9]+)[^/]*/?$"],
+        ["flat", (s: string) => `/demo-title-chapter-30${s}`, "^/([^/]+?)-chapter-([0-9]+)[^/]*/?$"]
+    ] as const
+    const CASES = FORMS.flatMap(([form, address, anyAfter]) =>
+        (["learn", "turn-on"] as const).flatMap(use =>
+            SUFFIXES.map(suffix => [form, use, suffix, address, anyAfter] as const)
+        )
+    )
+
+    it.each(CASES)("%s address, %s: chapter-30%s", (_form, use, suffix, address, anyAfter) => {
+        const path = address(suffix)
         const shape = deriveChapterShape(path)
         const drafted = shape !== undefined && new RegExp(shape.chapterMatch).test(path)
-        const accepted = seriesKeyOfChapterAddress(ANY_AFTER_NUMBER, path, "learn") === "demo-title"
+        const accepted = seriesKeyOfChapterAddress(anyAfter, path, use) === "demo-title"
         expect(accepted).toBe(drafted)
-        if (drafted) expect(seriesKeyOfChapterAddress(shape.chapterMatch, path, "learn")).toBe("demo-title")
+        if (drafted) expect(seriesKeyOfChapterAddress(shape.chapterMatch, path, use)).toBe("demo-title")
     })
 })
 
@@ -144,20 +173,27 @@ describe("a chapter title the draft reads as a title", () => {
 })
 
 describe("page markers that are not the first page", () => {
-    it.each(["-page-1-of-20", "-part-1", "-page-10", "-page-11", "-p10", "-page-1-1", "-p1-p2", "-page", "-p", "-pg1"])(
-        "%s is not a first-page marker",
-        suffix => {
-            expect(isFirstPageMarker(suffix)).toBe(false)
+    it.each([
+        "-page-1-of-20",
+        "-part-1",
+        "-page-10",
+        "-page-11",
+        "-p10",
+        "-page-1-1",
+        "-p1-p2",
+        "-page",
+        "-p",
+        "-pg13"
+    ])("%s is not a first-page marker", suffix => {
+        expect(isFirstPageMarker(suffix)).toBe(false)
+    })
+
+    it.each(["chapter-12-page-1-of-20", "chapter-12-page-1-the-fight"])(
+        "drafts no shape from %s, so page 2 is never read as a chapter",
+        own => {
+            expect(deriveChapterShape(`/manga/demo-title/${own}`)).toBeUndefined()
         }
     )
-
-    it.each([
-        ["chapter-12-page-1-of-20", "chapter-12-page-2-of-20"],
-        ["chapter-12-page-1-the-fight", "chapter-12-page-2-the-fight"]
-    ])("a shape drafted from %s does not read %s as a chapter", (own, page2) => {
-        const shape = deriveChapterShape(`/manga/demo-title/${own}`)
-        if (shape) expect(new RegExp(shape.chapterMatch).test(`/manga/demo-title/${page2}`)).toBe(false)
-    })
 
     it.each(["chapter-12-page-2-of-20", "chapter-12-p2-of-20", "chapter-12-the-fight-page-2"])(
         "a titled shape does not read %s as a chapter",
@@ -222,5 +258,66 @@ describe("the cost of the chapter ending checks on 10k addresses", () => {
             seriesKeyOfChapterAddress(first, path, "turn-on")
         }
         expect(performance.now() - t).toBeLessThan(5000)
+    })
+})
+
+describe("a page about the chapter written after its number", () => {
+    it.each(["-download-zip", "-download-2", "-comments-2", "-discussion-2", "-print-version"])(
+        "is never learned from chapter-12%s",
+        suffix => {
+            expect(keyOf(`/manga/demo-title/chapter-12${suffix}`, "learn")).toBeUndefined()
+        }
+    )
+
+    it("is never learned when it is its own segment", () => {
+        expect(keyOf("/manga/demo-title/chapter-12/download", "learn")).toBeUndefined()
+    })
+})
+
+describe("a first-page shape reads only chapter pages", () => {
+    it.each(["/manga/other/chapter-13-page-1.zip", "/manga/other/chapter-13-p1.jpg", "/manga/other/chapter-13.page1"])(
+        "does not read %s",
+        other => {
+            const shape = deriveChapterShape("/manga/demo-title/chapter-12-page-1")!
+            expect(new RegExp(shape.chapterMatch).test(other)).toBe(false)
+        }
+    )
+
+    it("lists no file of the chapter", () => {
+        const shape = deriveChapterShape("/manga/demo-title/chapter-12-page-1")!
+        const item = new RegExp(shape.itemPattern.replace("{slug}", "demo-title"), "g")
+        const html = ["-page-1.html", "-page-1.zip", "-p1.jpg"]
+            .map(marker => `<a href="/manga/demo-title/chapter-13${marker}">x</a>`)
+            .join("")
+        expect([...html.matchAll(item)].map(m => m.groups!["chapterUrl"])).toEqual([
+            "/manga/demo-title/chapter-13-page-1.html"
+        ])
+    })
+})
+
+describe("a site that writes pg1 on every chapter", () => {
+    it("drafts a shape from chapter-12-pg1 that does not read chapter-12-pg2", () => {
+        const shape = deriveChapterShape("/manga/demo-title/chapter-12-pg1")!
+        expect(new RegExp(shape.chapterMatch).test("/manga/demo-title/chapter-12-pg2")).toBe(false)
+    })
+
+    it("never learns from chapter-12-pg2", () => {
+        expect(keyOf("/manga/demo-title/chapter-12-pg2", "learn")).toBeUndefined()
+    })
+
+    it("still reads chapter-12-pg13 as a titled chapter", () => {
+        expect(keyOf("/manga/demo-title/chapter-12-pg13", "learn")).toBe("demo-title")
+    })
+})
+
+describe("a page of a chapter whose title is in the chapter segment", () => {
+    it.each([
+        "/manga/demo-title-chapter-12-comments",
+        "/manga/demo-title-chapter-12-page-2",
+        "/demo-title-chapter-12-download",
+        "/demo-title-chapter-12-p2"
+    ])("%s drafts no chapter shape, as the address check refuses it", path => {
+        expect(keyOf(path, "learn")).toBeUndefined()
+        expect(deriveChapterShape(path)).toBeUndefined()
     })
 })
