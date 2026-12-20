@@ -276,15 +276,13 @@ export function setStatus(status: LibraryManga["readingStatus"], at: number): Pa
 
 export type ReadChapter = { chapterId: string; number: number | undefined; url: string | undefined; at: number }
 
-// A chapter was read. The read position only moves forward: an earlier chapter leaves it as it is, and so does
-// any read made before the progress was last set back on purpose; otherwise number, link and id move together,
-// and the time of the last read never goes back (a read recorded late keeps its own time). Any read, an earlier
-// chapter too, clears a paused or dropped status, stamped with the time of the read, unless the status was set
-// after the read (a late progress report), so the status clock never goes back.
+// A chapter was read. The read position only moves forward: an earlier chapter leaves it as it is; otherwise
+// number, link, id and time move together. Any read, an earlier chapter too, clears a paused or dropped status,
+// stamped with the time of the read, unless the status was set after the read (a late progress report), so the
+// status clock never goes back.
 export function recordRead(current: LibraryManga, read: ReadChapter): Partial<LibraryManga> {
     const stored = current.lastReadChapterNumber
-    const beforeReset = current.progressResetAt !== undefined && read.at < current.progressResetAt
-    const advances = !beforeReset && (stored === undefined || (read.number !== undefined && read.number >= stored))
+    const advances = stored === undefined || (read.number !== undefined && read.number >= stored)
     const clears =
         (current.readingStatus === "paused" || current.readingStatus === "dropped") &&
         read.at >= (current.readingStatusUpdatedAt ?? 0)
@@ -295,7 +293,7 @@ export function recordRead(current: LibraryManga, read: ReadChapter): Partial<Li
                   ...(read.number !== undefined
                       ? { lastReadChapterNumber: read.number, lastReadChapterUrl: read.url }
                       : {}),
-                  lastReadAt: Math.max(read.at, current.lastReadAt ?? read.at)
+                  lastReadAt: read.at
               }
             : {}),
         ...(clears ? setStatus(undefined, read.at) : {})

@@ -52,8 +52,7 @@ async function saveProgressRows(progress: ReadingProgress, record: RecordChange)
                 url: isChapterLink(chapter?.url) ? chapter?.url : undefined,
                 at: progress.updatedAt
             }),
-            // A read recorded late carries its own time, but the row changes now.
-            updatedAt: Math.max(progress.updatedAt, Date.now())
+            updatedAt: progress.updatedAt
         })
         if (!existing) {
             await addHistoryEvent(
