@@ -1,4 +1,5 @@
 import "fake-indexeddb/auto"
+import seedJson from "@amr/sources/migration-seed.json"
 import { describe, expect, it } from "vitest"
 import type { StoredArchProfile } from "../db/database"
 import { incomingArchProfileRow, isSoundChapterShape, seedRowShapes } from "./sources"
@@ -88,4 +89,15 @@ describe("a learned chapter shape that arrives by sync or import", () => {
         expect(chapterOf(merged)).toBe(OTHER)
         expect(merged?.learnedChapters).toEqual([LOCAL, OTHER])
     })
+})
+
+describe("the chapter addresses the migration seed writes", () => {
+    const seeds = (seedJson as { profiles: Array<{ id: string; match?: { chapter?: string } }> }).profiles
+    it.each(seeds.filter(profile => profile.match?.chapter !== undefined).map(profile => [profile.id, profile]))(
+        "%s is sound against its own row",
+        (_id, profile) => {
+            const row: StoredArchProfile = { id: profile.id, origin: "seed", importedAt: 1, profile }
+            expect(isSoundChapterShape(profile.match!.chapter!, row)).toBe(true)
+        }
+    )
 })

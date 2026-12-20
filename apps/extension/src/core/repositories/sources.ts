@@ -1,4 +1,4 @@
-import { MAX_REGEX_LENGTH, parseProfile, regexComplexityIssue } from "@amr/source-engine"
+import { MAX_REGEX_LENGTH, parseProfile, regexComplexityIssue, samplePathOf } from "@amr/source-engine"
 import {
     db,
     trackTitles,
@@ -39,7 +39,7 @@ export async function putArchProfile(
 export const MAX_LEARNED_CHAPTERS = 4
 
 type ProfileParts = {
-    match?: { chapter?: unknown }
+    match?: { chapter?: unknown; manga?: unknown }
     series?: { urlTemplate?: unknown }
     origin?: unknown
     list?: unknown
@@ -47,15 +47,28 @@ type ProfileParts = {
 const partsOf = (row: StoredArchProfile): ProfileParts | undefined =>
     typeof row.profile === "object" && row.profile !== null ? (row.profile as ProfileParts) : undefined
 
-const SAMPLE_SLUG = "demo-title"
+// Several slugs of different kinds, so a shape that leaves out one name still meets another.
+const SAMPLE_SLUGS = ["demo-title", "a", "alpha", "title-2", "12345", "x9y8", "Demo_Title"]
 
-// The path a series template builds for a sample title, or undefined when it builds none.
-function seriesSamplePath(parts: ProfileParts | undefined): string | undefined {
+// Series page paths of the row's site for sample titles: what its series template builds, and what its series
+// pattern matches.
+function seriesSamplePaths(parts: ProfileParts | undefined): string[] {
     const template = parts?.series?.urlTemplate
-    if (typeof template !== "string") return undefined
+    const manga = parts?.match?.manga
     const base = typeof parts?.origin === "string" && URL.canParse(parts.origin) ? parts.origin : "https://site.invalid"
-    const address = template.replace("{slug}", SAMPLE_SLUG)
-    return URL.canParse(address, base) ? new URL(address, base).pathname : undefined
+    const paths = new Set<string>()
+    for (const slug of SAMPLE_SLUGS) {
+        if (typeof template === "string") {
+            const address = template.replace("{slug}", slug)
+            if (URL.canParse(address, base)) paths.add(new URL(address, base).pathname)
+        }
+        const sample =
+            typeof manga === "string" && regexComplexityIssue(manga) === undefined
+                ? samplePathOf(manga, slug)
+                : undefined
+        if (sample !== undefined) paths.add(sample)
+    }
+    return [...paths]
 }
 
 // A chapter shape claims neither the site's root nor its series pages. A row that arrived by restore, import or sync
@@ -71,8 +84,7 @@ export function isSoundChapterShape(shape: string, row: StoredArchProfile): bool
     } catch {
         return false
     }
-    const series = seriesSamplePath(partsOf(row))
-    return !read.test("/") && (series === undefined || (!read.test(series) && !read.test(`${series}/`)))
+    return !read.test("/") && seriesSamplePaths(partsOf(row)).every(path => !read.test(path) && !read.test(`${path}/`))
 }
 
 // The chapter shapes a seed row learned, oldest first, its own chapter address last: a row an older build
@@ -129,8 +141,8 @@ export function incomingArchProfileRow(
         parseProfile(row.profile).ok || !parseProfile(current.profile).ok ? row : undefined
     if (!parts) return keepReadable(merged)
     if (shapes.length === 0) {
-        if (chapterOf(base) === undefined) return keepReadable(merged)
         const { learnedChapter: _mark, learnedChapters: _shapes, ...unlearned } = merged
+        if (chapterOf(base) === undefined) return keepReadable(unlearned)
         const { chapter: _unsound, ...match } = parts.match ?? {}
         return keepReadable({ ...unlearned, profile: { ...parts, match } })
     }
