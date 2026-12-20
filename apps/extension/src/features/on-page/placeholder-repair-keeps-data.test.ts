@@ -77,9 +77,13 @@ function realTitle(overrides: Partial<LibraryManga> = {}): LibraryManga {
     }
 }
 
-// The placeholder's page turns of each chapter, read (finished progress and a finished history event) or only
-// opened.
-async function seedStub(manga: LibraryManga, chapters: readonly number[], { read = true, pages = 2 } = {}) {
+// The placeholder's rows of each chapter, read (finished progress and a finished history event) or only opened
+// (with a started event, or with no history at all). One row is the chapter's own address; more are page turns.
+async function seedStub(
+    manga: LibraryManga,
+    chapters: readonly number[],
+    { read = true, history = true, pages = 1 } = {}
+) {
     await db.manga.put(manga)
     for (const chapter of chapters) {
         for (let page = 1; page <= pages; page += 1) {
@@ -89,15 +93,17 @@ async function seedStub(manga: LibraryManga, chapters: readonly number[], { read
                 mangaId: manga.id,
                 sourceId: SOURCE_ID,
                 title: "External chapter",
-                url: pageUrl(chapter, page),
+                url: pages === 1 ? chapterUrl(chapter) : pageUrl(chapter, page),
                 sortKey: Number.POSITIVE_INFINITY
             })
-            await db.historyEvents.add({
-                mangaId: manga.id,
-                chapterId: id,
-                type: read ? "completed" : "started",
-                occurredAt: page
-            })
+            if (history) {
+                await db.historyEvents.add({
+                    mangaId: manga.id,
+                    chapterId: id,
+                    type: read ? "completed" : "started",
+                    occurredAt: page
+                })
+            }
             await db.progress.put({
                 mangaId: manga.id,
                 chapterId: id,
@@ -207,8 +213,7 @@ describe("the startup placeholder repair only looks, and writes nothing to the r
         { written: "with www", url: (n: number) => `https://www.reader.example/chapter/${uuid(n)}` },
         { written: "with a capital host", url: (n: number) => `HTTPS://Reader.Example/chapter/${uuid(n)}` },
         { written: "with a trailing slash", url: (n: number) => `${chapterUrl(n)}/` },
-        { written: "with a query and a hash", url: (n: number) => `${chapterUrl(n)}?lang=en#top` },
-        { written: "with a page in it", url: (n: number) => `${chapterUrl(n)}/4` }
+        { written: "with tracking parameters and an anchor", url: (n: number) => `${chapterUrl(n)}?utm_source=x#top` }
     ])("finds the chapter on the real title written $written", async ({ url }) => {
         await seedReal([12], { url })
         await seedStub(stubManga(), [12])
@@ -216,6 +221,29 @@ describe("the startup placeholder repair only looks, and writes nothing to the r
         await repairSiteWideStubs()
 
         expect(await db.manga.get(STUB_ID)).toBeUndefined()
+    })
+
+    it.each([
+        { written: "with a page in it", url: (n: number) => `${chapterUrl(n)}/4` },
+        { written: "with a query of its own", url: (n: number) => `${chapterUrl(n)}?lang=en` },
+        { written: "with a hash route", url: (n: number) => `${chapterUrl(n)}#/page/2` },
+        { written: "under another scheme", url: (n: number) => `http://reader.example/chapter/${uuid(n)}` }
+    ])("does not take the real title's address written $written for the placeholder's", async ({ url }) => {
+        await seedReal([24], { url })
+        await seedStub(stubManga(), [24])
+
+        await repairSiteWideStubs()
+
+        expect(await db.manga.get(STUB_ID)).toBeDefined()
+    })
+
+    it("keeps a placeholder of a reader that put the page in its addresses: no real title lists the page turns", async () => {
+        await seedReal([25])
+        await seedStub(stubManga(), [25], { pages: 3 })
+
+        await repairSiteWideStubs()
+
+        expect(await db.chapters.where("mangaId").equals(STUB_ID).count()).toBe(3)
     })
 
     it("keeps a placeholder whose chapters are not all on another title, and asks nothing", async () => {
@@ -244,7 +272,10 @@ describe("the startup placeholder repair only looks, and writes nothing to the r
 
     it("counts the placeholder's last read chapter as read even with no finished progress", async () => {
         await seedReal([16], { read: false })
-        await seedStub(stubManga({ lastReadChapterId: `${STUB_ID}:ext:16:1`, lastReadAt: 3 }), [16], { read: false })
+        await seedStub(stubManga({ lastReadChapterId: `${STUB_ID}:ext:16:1`, lastReadAt: 3 }), [16], {
+            read: false,
+            history: false
+        })
 
         await repairSiteWideStubs()
 
@@ -253,7 +284,7 @@ describe("the startup placeholder repair only looks, and writes nothing to the r
 
     it("counts a finished history event alone as read on the placeholder", async () => {
         await seedReal([17], { read: false })
-        await seedStub(stubManga(), [17], { read: false })
+        await seedStub(stubManga(), [17], { read: false, history: false })
         await db.historyEvents.add({
             mangaId: STUB_ID,
             chapterId: `${STUB_ID}:ext:17:1`,
@@ -266,7 +297,7 @@ describe("the startup placeholder repair only looks, and writes nothing to the r
         expect(await db.manga.get(STUB_ID)).toBeDefined()
     })
 
-    it("an unread placeholder chapter the real title lists is removed without touching the real title's status or read time", async () => {
+    it("a placeholder chapter only opened, at its first page with no history, is removed without touching the real title's status or read time", async () => {
         await seedReal([18], {
             read: false,
             manga: realTitle({
@@ -277,12 +308,71 @@ describe("the startup placeholder repair only looks, and writes nothing to the r
             })
         })
         const before = await snapshotOf(REAL)
-        await seedStub(stubManga(), [18], { read: false })
+        await seedStub(stubManga(), [18], { read: false, history: false })
 
         await repairSiteWideStubs()
 
         expect(await db.manga.get(STUB_ID)).toBeUndefined()
         expect(await snapshotOf(REAL)).toEqual(before)
+    })
+
+    it("a placeholder chapter with a started event keeps the placeholder while the real title has it unread", async () => {
+        await seedReal([26], { read: false })
+        await seedStub(stubManga(), [26], { read: false })
+
+        await repairSiteWideStubs()
+
+        expect(await db.historyEvents.where("mangaId").equals(STUB_ID).count()).toBe(1)
+    })
+
+    it("a placeholder chapter left part way through keeps the placeholder", async () => {
+        await seedReal([27])
+        await seedStub(stubManga(), [27], { read: false, history: false })
+        await db.progress.update(`${STUB_ID}:ext:27:1`, { pageIndex: 9, pageCount: 20 })
+
+        await repairSiteWideStubs()
+
+        expect((await db.progress.get(`${STUB_ID}:ext:27:1`))?.pageIndex).toBe(9)
+    })
+
+    it("a page bookmark on the placeholder keeps it", async () => {
+        await seedReal([28])
+        await seedStub(stubManga(), [28])
+        await db.pageBookmarks.put({
+            id: "mark",
+            mangaId: STUB_ID,
+            chapterId: `${STUB_ID}:ext:28:1`,
+            pageIndex: 4,
+            mangaTitle: "reader.example",
+            chapterTitle: "External chapter",
+            chapterUrl: chapterUrl(28),
+            addedAt: 9
+        })
+
+        await repairSiteWideStubs()
+
+        expect(await db.pageBookmarks.get("mark")).toBeDefined()
+    })
+
+    it.each([
+        { link: "a catalogue entry", values: { anilistId: 4242 } },
+        { link: "a shared work", values: { workId: "work-1" } }
+    ])("a placeholder linked to $link is kept", async ({ values }) => {
+        await seedReal([29])
+        await seedStub(stubManga(values), [29])
+
+        await repairSiteWideStubs()
+
+        expect(await db.manga.get(STUB_ID)).toMatchObject(values)
+    })
+
+    it("a read time with no chapter of the placeholder behind it keeps the placeholder", async () => {
+        await seedReal([34])
+        await seedStub(stubManga({ lastReadAt: 50 }), [34])
+
+        await repairSiteWideStubs()
+
+        expect(await db.manga.get(STUB_ID)).toBeDefined()
     })
 
     it("an old placeholder read leaves the real title's newer progress time and page alone", async () => {
@@ -319,7 +409,7 @@ describe("the startup placeholder repair only looks, and writes nothing to the r
     it("removes a placeholder with more chapters than any one capture ever recorded in a single start", async () => {
         const chapters = Array.from({ length: 13 }, (_, i) => 30 + i)
         await seedReal(chapters)
-        await seedStub(stubManga(), chapters, { pages: 1 })
+        await seedStub(stubManga(), chapters)
 
         await repairSiteWideStubs()
 
@@ -391,7 +481,7 @@ describe("the startup placeholder repair leaves the reader's own values alone", 
         await repairSiteWideStubs()
 
         expect(await db.manga.get(STUB_ID)).toMatchObject(values)
-        expect(await db.chapters.where("mangaId").equals(STUB_ID).count()).toBe(2)
+        expect(await db.chapters.where("mangaId").equals(STUB_ID).count()).toBe(1)
         expect(storage.get("siteWideStubRepairDone1")).toBe(true)
     })
 
@@ -453,7 +543,7 @@ describe("the startup placeholder repair re-checks inside the delete", () => {
 
     it("a chapter read on the placeholder meanwhile, unread on the real title, keeps it", async () => {
         await seedReal([54], { read: false })
-        await seedStub(stubManga(), [54], { read: false })
+        await seedStub(stubManga(), [54], { read: false, history: false })
 
         await duringBackup(() => db.progress.update(`${STUB_ID}:ext:54:1`, { completed: true, updatedAt: 9 }))
 

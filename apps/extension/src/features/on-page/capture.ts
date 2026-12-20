@@ -11,6 +11,7 @@ import { db, trackTitles, type LibraryManga } from "../../core/db/database"
 import {
     chaptersHeldElsewhere,
     findChapterCopies,
+    finishedChaptersOnce,
     removeTitleIfUnchanged,
     type ChapterCopies,
     type SeenTitle
@@ -400,6 +401,8 @@ const SITE_WIDE_STUB_KEPT_IDS = "siteWideStubRepairKept1"
 function isSiteWideStub(manga: LibraryManga, chapters: readonly { title: string; sortKey: number }[]): boolean {
     if (manga.sourceMangaId !== undefined || manga.manualTracking || !manga.mangaUrl) return false
     if (hasReaderValues(manga)) return false
+    // A link to a catalogue entry or a shared work came from the reader or their account, not from a page turn.
+    if (manga.anilistId !== undefined || manga.workId !== undefined) return false
     // Its chapters carry no number, so a read or latest number on it was typed by the reader (here or on a device
     // it synced from).
     if (manga.lastReadChapterNumber !== undefined || manga.latestChapterNumber !== undefined) return false
@@ -443,13 +446,19 @@ export async function repairSiteWideStubs(): Promise<void> {
             }
             candidates.push({ seen, chapters })
         }
-        copies = await findChapterCopies(candidates.flatMap(({ chapters }) => chapters.map(chapter => chapter.url)))
+        copies = await findChapterCopies(
+            candidates.flatMap(({ seen, chapters }) => [
+                ...chapters.map(chapter => chapter.url),
+                ...(seen.manga.lastReadChapterUrl ? [seen.manga.lastReadChapterUrl] : [])
+            ])
+        )
     } catch (error) {
         diag.warn("repair", "Site-wide placeholder check did not run, will retry", error)
         return
     }
 
     const kept = new Set<string>()
+    const finished = finishedChaptersOnce()
     const ready: SeenTitle[] = []
     for (const { seen, chapters } of candidates) {
         const context = {
@@ -459,7 +468,7 @@ export async function repairSiteWideStubs(): Promise<void> {
         }
         kept.add(seen.manga.id)
         try {
-            if (await chaptersHeldElsewhere(seen.manga, chapters, copies)) {
+            if (await chaptersHeldElsewhere(seen.manga, chapters, copies, finished)) {
                 ready.push(seen)
             } else {
                 diag.warn(

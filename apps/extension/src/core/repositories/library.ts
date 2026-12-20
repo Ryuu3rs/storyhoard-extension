@@ -141,59 +141,103 @@ export type SeenTitle = {
 // What still has to hold, read inside the delete's transaction, for the title to go.
 export type StillRemovable = (manga: LibraryManga, chapters: readonly ChapterRecord[]) => boolean
 
-// The chapter rows, of any title, whose address key is one of the keys of `urls`, by key.
+// The chapter rows, of any title, whose address key is one of the keys of the addresses looked up, by key.
 export type ChapterCopies = ReadonlyMap<string, readonly string[]>
 
-// Read through the address index: every way of writing a key starts with the key itself, with or without the
+// One read of the address index per site: every way of writing a key starts with its site, with or without the
 // www, in any case.
 export async function findChapterCopies(urls: readonly string[]): Promise<ChapterCopies> {
     const keys = new Set(urls.map(chapterAddressKey).filter(key => key !== undefined))
     const copies = new Map<string, string[]>()
+    if (keys.size === 0) return copies
+    const prefixes = new Set<string>()
     for (const key of keys) {
         const { protocol, host } = new URL(key)
-        const prefixes = [key, key.replace(`${protocol}//${host}`, `${protocol}//www.${host}`)]
-        const rows = await db.chapters.where("url").startsWithAnyOfIgnoreCase(prefixes).toArray()
-        const ids = rows.filter(row => chapterAddressKey(row.url) === key).map(row => row.id)
-        if (ids.length > 0) copies.set(key, [...new Set(ids)])
+        prefixes.add(`${protocol}//${host}`)
+        prefixes.add(`${protocol}//www.${host}`)
+    }
+    for (const row of await db.chapters
+        .where("url")
+        .startsWithAnyOfIgnoreCase([...prefixes])
+        .toArray()) {
+        const key = chapterAddressKey(row.url)
+        if (key === undefined || !keys.has(key)) continue
+        copies.set(key, [...(copies.get(key) ?? []), row.id])
     }
     return copies
 }
 
-// Whether every chapter of the title is also on another title in the library, by address key, and read there
-// wherever it is read on this one (finished progress, a finished history event, or the title's last read).
-// Anything it cannot prove counts as not held.
+// What each title has finished, read once per title for one check.
+export type FinishedChapters = (mangaId: string) => Promise<ReadonlySet<string>>
+
+// Keeps what was read, not the pending read, so a transaction never waits on a promise it did not start.
+export function finishedChaptersOnce(): FinishedChapters {
+    const read = new Map<string, ReadonlySet<string>>()
+    return async mangaId => {
+        const known = read.get(mangaId)
+        if (known) return known
+        const finished = await finishedChapterIds(mangaId)
+        read.set(mangaId, finished)
+        return finished
+    }
+}
+
+// Whether everything the reader has on the title is also on other titles in the library: every chapter of it, by
+// address key, and finished there wherever this title has any reading of it (finished progress, a history event,
+// its last read chapter or last read address). A page bookmark, or a chapter left part way through, is reading
+// that lives only here. Anything it cannot prove counts as not held.
 export async function chaptersHeldElsewhere(
     manga: LibraryManga,
     chapters: readonly ChapterRecord[],
-    copies: ChapterCopies
+    copies: ChapterCopies,
+    finished: FinishedChapters = finishedChaptersOnce()
 ): Promise<boolean> {
     if (chapters.length === 0) return false
-    const finished = await finishedChapterIds(manga.id)
-    for (const chapter of chapters) {
-        const key = chapterAddressKey(chapter.url)
-        if (key === undefined) return false
-        const read = finished.has(chapter.id) || manga.lastReadChapterId === chapter.id
-        if (!(await heldByAnotherTitle(manga.id, key, read, copies.get(key) ?? []))) return false
+    // A read time with no chapter of this title behind it (pulled from another device, where the chapter row is
+    // not, or with a link the store dropped) names a read this check cannot find.
+    if (manga.lastReadAt !== undefined && !chapters.some(chapter => chapter.id === manga.lastReadChapterId)) {
+        return false
     }
-    return true
+    if ((await db.pageBookmarks.where("mangaId").equals(manga.id).count()) > 0) return false
+    const progress = await db.progress.where("mangaId").equals(manga.id).toArray()
+    if (progress.some(row => !row.completed && row.pageIndex > 0)) return false
+    const history = await db.historyEvents.where("mangaId").equals(manga.id).toArray()
+    const mustBeFinished = new Set([
+        ...progress.filter(row => row.completed).map(row => row.chapterId),
+        ...history.map(event => event.chapterId),
+        ...(manga.lastReadChapterId ? [manga.lastReadChapterId] : [])
+    ])
+    const needs: { key: string | undefined; finished: boolean }[] = chapters.map(chapter => ({
+        key: chapterAddressKey(chapter.url),
+        finished: mustBeFinished.has(chapter.id)
+    }))
+    if (manga.lastReadChapterUrl) needs.push({ key: chapterAddressKey(manga.lastReadChapterUrl), finished: true })
+    if (needs.some(need => need.key === undefined)) return false
+
+    const copyIds = [...new Set(needs.flatMap(need => copies.get(need.key!) ?? []))]
+    const copyRows = (await db.chapters.bulkGet(copyIds)).filter(
+        (row): row is ChapterRecord => row !== undefined && row.mangaId !== manga.id
+    )
+    const holderIds = [...new Set(copyRows.map(row => row.mangaId))]
+    const holders = new Set((await db.manga.bulkGet(holderIds)).filter(row => row !== undefined).map(row => row.id))
+    const held = new Map<string, ChapterRecord[]>()
+    for (const row of copyRows) {
+        const key = chapterAddressKey(row.url)
+        if (key === undefined || !holders.has(row.mangaId)) continue
+        held.set(key, [...(held.get(key) ?? []), row])
+    }
+    // Each holder's finished chapters are read once, before the loop: a transaction that waits on a long run of
+    // already settled promises is committed under it.
+    const finishedBy = new Map<string, ReadonlySet<string>>()
+    for (const holder of holders) finishedBy.set(holder, await finished(holder))
+    return needs.every(need => {
+        const rows = held.get(need.key!) ?? []
+        if (rows.length === 0) return false
+        return !need.finished || rows.some(row => finishedBy.get(row.mangaId)?.has(row.id) === true)
+    })
 }
 
-async function heldByAnotherTitle(
-    mangaId: string,
-    key: string,
-    read: boolean,
-    copyIds: readonly string[]
-): Promise<boolean> {
-    for (const id of copyIds) {
-        const copy = await db.chapters.get(id)
-        if (!copy || copy.mangaId === mangaId || chapterAddressKey(copy.url) !== key) continue
-        if (!(await db.manga.get(copy.mangaId))) continue
-        if (!read || (await finishedChapterIds(copy.mangaId)).has(copy.id)) return true
-    }
-    return false
-}
-
-async function finishedChapterIds(mangaId: string): Promise<Set<string>> {
+async function finishedChapterIds(mangaId: string): Promise<ReadonlySet<string>> {
     const progress = await db.progress.where("mangaId").equals(mangaId).toArray()
     const history = await db.historyEvents.where("mangaId").equals(mangaId).toArray()
     return new Set([
@@ -202,10 +246,11 @@ async function finishedChapterIds(mangaId: string): Promise<Set<string>> {
     ])
 }
 
-// A clean-up's delete, decided on a title read before other work (a backup). It re-reads inside the transaction
-// and removes the title only when its row, its chapters and what the account showed for it are what was seen,
-// `stillRemovable` holds for them, and every chapter of it is still on another title, read there where it is read
-// here. An edit, a read, a pull or a removal meanwhile keeps it.
+// A clean-up's delete, decided in a read pass before other work (a backup). It re-reads inside a short
+// transaction and removes the title only when its row, its chapters and what the account showed for it are what
+// was seen, `stillRemovable` holds for them, and everything the reader has on it is still on other titles. The
+// other titles' rows are looked up again by the ids the read pass found, each title's finished chapters read once.
+// An edit, a read, a pull or a removal meanwhile keeps it.
 export async function removeTitleIfUnchanged(
     seen: SeenTitle,
     copies: ChapterCopies,
