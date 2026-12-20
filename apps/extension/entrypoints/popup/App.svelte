@@ -204,10 +204,11 @@
             })
             // The plain array from the reply, not the reactive copy: Chromium's permissions API refuses a proxy. What
             // is held is read before the result is shown, so the Add or Turn on button never acts on a missing snapshot.
+            // An origin whose check fails counts as held: access that cannot be seen is never given back.
             if (result.status === "found" || result.status === "off") {
                 const held = await Promise.all(
                     result.permissionOrigins.map(origin =>
-                        browser.permissions.contains({ origins: [origin] }).catch(() => false)
+                        browser.permissions.contains({ origins: [origin] }).catch(() => true)
                     )
                 )
                 originsHeldBefore = result.permissionOrigins.filter((_, i) => held[i])
@@ -332,8 +333,9 @@
         allSitesHeld = true
         await sendRuntimeMessage({ type: "source:follow-all" }).catch(() => undefined)
         message = "Done. Reader sites are now followed as you visit them."
-        busy = false
+        // The buttons stay busy until the page and the access now held are read again.
         await detectCurrentPage()
+        busy = false
     }
 
     function dismissFollowAll(): void {
