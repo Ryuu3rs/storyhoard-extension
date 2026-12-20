@@ -213,7 +213,7 @@ describe("the startup placeholder repair only looks, and writes nothing to the r
         { written: "with www", url: (n: number) => `https://www.reader.example/chapter/${uuid(n)}` },
         { written: "with a capital host", url: (n: number) => `HTTPS://Reader.Example/chapter/${uuid(n)}` },
         { written: "with a trailing slash", url: (n: number) => `${chapterUrl(n)}/` },
-        { written: "with tracking parameters and an anchor", url: (n: number) => `${chapterUrl(n)}?utm_source=x#top` }
+        { written: "with tracking parameters", url: (n: number) => `${chapterUrl(n)}?utm_source=x&fbclid=y` }
     ])("finds the chapter on the real title written $written", async ({ url }) => {
         await seedReal([12], { url })
         await seedStub(stubManga(), [12])
@@ -227,6 +227,7 @@ describe("the startup placeholder repair only looks, and writes nothing to the r
         { written: "with a page in it", url: (n: number) => `${chapterUrl(n)}/4` },
         { written: "with a query of its own", url: (n: number) => `${chapterUrl(n)}?lang=en` },
         { written: "with a hash route", url: (n: number) => `${chapterUrl(n)}#/page/2` },
+        { written: "with a plain hash", url: (n: number) => `${chapterUrl(n)}#top` },
         { written: "under another scheme", url: (n: number) => `http://reader.example/chapter/${uuid(n)}` }
     ])("does not take the real title's address written $written for the placeholder's", async ({ url }) => {
         await seedReal([24], { url })
