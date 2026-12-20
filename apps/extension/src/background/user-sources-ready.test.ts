@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest"
-import { beginUserSourcesInit, userSourcesReady } from "./user-sources-ready"
+import { beginUserSourcesInit, userSourcesReady, userSourcesRegistered } from "./user-sources-ready"
 
 afterEach(() => {
     vi.useRealTimers()
@@ -42,5 +42,34 @@ describe("user-sources-ready gate", () => {
         expect(opened).toBe(false)
         await vi.advanceTimersByTimeAsync(2000)
         expect(opened).toBe(true)
+    })
+})
+
+describe("whether the added sources registered", () => {
+    it("is false before any registration starts", async () => {
+        vi.resetModules()
+        const fresh = await import("./user-sources-ready")
+        await expect(fresh.userSourcesRegistered()).resolves.toBe(false)
+    })
+
+    it("is true once registration succeeds", async () => {
+        await beginUserSourcesInit(async () => undefined)
+        await expect(userSourcesRegistered()).resolves.toBe(true)
+    })
+
+    it("is false when registration fails or reports it did not register", async () => {
+        vi.spyOn(console, "error").mockImplementation(() => undefined)
+        await beginUserSourcesInit(() => Promise.reject(new Error("db unavailable")))
+        await expect(userSourcesRegistered()).resolves.toBe(false)
+        await beginUserSourcesInit(async () => false)
+        await expect(userSourcesRegistered()).resolves.toBe(false)
+    })
+
+    it("is false when the gate opens on the timeout", async () => {
+        vi.useFakeTimers()
+        beginUserSourcesInit(() => new Promise<void>(() => undefined))
+        const registered = userSourcesRegistered()
+        await vi.advanceTimersByTimeAsync(6000)
+        await expect(registered).resolves.toBe(false)
     })
 })
