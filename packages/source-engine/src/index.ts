@@ -36,6 +36,7 @@ export {
     looksLikeChapterUrl,
     looksLikeReaderPage,
     scoreReaderPage,
+    seriesPrefixPatterns,
     BADGE_THRESHOLD,
     type CaptureSignals,
     type ChapterDraft,
