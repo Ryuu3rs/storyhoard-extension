@@ -269,13 +269,20 @@ function baseDraft(signals: CaptureSignals, listPattern: string | undefined): Re
 // the series URL template and a chapter-list item pattern, with no need to guess from page links.
 
 // A chapter number is bounded, and "10-5" / "10_5" is the decimal 10.5 (the engine normalizes it), so a
-// numeric dash suffix is part of the number and never a pinned literal suffix.
-const NUMBER = "[0-9]{1,6}(?:[._-][0-9]{1,6})?"
+// numeric dash suffix is part of the number and never a pinned literal suffix. A date after the number
+// ("chapter-12-2024-01-05") is not a decimal part.
+const NOT_A_DATE = "(?!(?:19|20)[0-9]{2}[-_][0-9]{1,2}[-_][0-9]{1,2}(?![0-9]))"
+const NUMBER = `[0-9]{1,6}(?:[._-]${NOT_A_DATE}[0-9]{1,6})?`
 const CHAPTER_WORD = "(?:chapter|chap|ch|episode|ep|issue)"
 const CHAPTER_SEGMENT = new RegExp(
-    `^(?<lead>(?:[^/]*[-_])?)(?<kw>${CHAPTER_WORD}[-_.]*)(?<num>\\d{1,6}(?:[._-]\\d{1,6})?)(?<post>(?:[-_][^/]*)?)$`,
+    `^(?<lead>(?:[^/]*[-_])?)(?<kw>${CHAPTER_WORD}[-_.]*)(?<num>${NUMBER})(?<post>(?:[-_][^/]*)?)$`,
     "i"
 )
+// The words after the number in a chapter segment under a series directory ("chapter-12-the-big-fight",
+// "chapter-12-2024-01-05") belong to that one chapter, so they stay open: to the end of the segment in an address,
+// and to the end of the attribute in an href.
+const CHAPTER_POST = "(?:[-_][^/]*)?"
+const ITEM_CHAPTER_POST = "(?:[-_][^/\"'<>\\s#?]*)?"
 const CHAPTER_KEYWORD_SEGMENT = /^(?:chapter|chap|ch|episode|ep)$/i
 // Path directories that mark a series/reader area, so a bare numeric segment under one
 // ("/manga/<slug>/42", "/comic/<slug>/105") can be read as the chapter number even with no
@@ -387,14 +394,14 @@ export function deriveChapterShape(pathname: string): ChapterShape | undefined {
         // root ("/chapter-12") with no title cannot, so it is not a recognisable shape.
         if (ci < 1) continue
         // A series-name lead ("one-piece-chapter-12") stays generic so it matches every series.
-        const piece = (num: string): string =>
-            `${lead ? "[^/\"'<>]*[-_]" : ""}${escapeRegex(kw)}${num}${escapeRegex(post)}`
+        const piece = (num: string, open: string): string =>
+            `${lead ? "[^/\"'<>]*[-_]" : ""}${escapeRegex(kw)}${num}${post ? open : ""}`
         // A volume directory is not the series, unless a reader directory sits right in front of it, which
         // makes it the only thing that can name the series ("/manga/volume-3/chapter-1").
         const overVolume = ci >= 2 && VOLUME_SEGMENT.test(segs[ci - 1]!) && !READER_DIR_SEGMENT.test(segs[ci - 2]!)
         slugIdx = overVolume ? ci - 2 : ci - 1
-        chapterPieces = [`${OPTIONAL_VOLUME}${piece(`(${NUMBER})`)}`]
-        itemChapterPieces = [`${OPTIONAL_VOLUME}${piece(`(?<chapterNumber>${NUMBER})`)}`]
+        chapterPieces = [`${OPTIONAL_VOLUME}${piece(`(${NUMBER})`, CHAPTER_POST)}`]
+        itemChapterPieces = [`${OPTIONAL_VOLUME}${piece(`(?<chapterNumber>${NUMBER})`, ITEM_CHAPTER_POST)}`]
         tail = segs.slice(ci + 1)
     }
     if (slugIdx < 0) {

@@ -1,5 +1,26 @@
 import { describe, expect, it } from "vitest"
-import { deriveChapterShape } from "./draft"
+import { createAdapterFromProfile } from "./create-adapter-from-profile"
+import { deriveChapterShape, draftProfileFromChapterPage } from "./draft"
+import { parseProfile } from "./profile-schema"
+
+const numberOf = (chapterMatch: string, pathname: string): string | undefined =>
+    new RegExp(chapterMatch).exec(pathname)?.[2]
+
+async function sortKeyOf(url: string): Promise<number> {
+    const draft = draftProfileFromChapterPage({ url, links: [], images: [] })!
+    const parsed = parseProfile(draft.profile)
+    if (!parsed.ok) throw new Error(parsed.error)
+    const adapter = createAdapterFromProfile(parsed.profile)
+    const chapter = await adapter.resolveChapter({ url: new URL(url) }, {
+        request: {
+            getText: async () => "<html><head><title>Demo Title Chapter 12</title></head></html>",
+            getJson: async () => ({})
+        },
+        logger: { debug() {}, info() {}, warn() {}, error() {} },
+        now: () => 1
+    } as never)
+    return chapter.chapter.sortKey
+}
 
 describe("a chapter under an upper-case volume directory", () => {
     it.each([
@@ -11,5 +32,57 @@ describe("a chapter under an upper-case volume directory", () => {
         expect(shape).toBeDefined()
         expect(new RegExp(shape.chapterMatch).exec(pathname)?.slice(1, 3)).toEqual(["demo-title", "3"])
         expect(new RegExp(shape.chapterMatch).test("/manga/other-title/chapter-4")).toBe(true)
+    })
+})
+
+describe("a date written after the chapter number in the address", () => {
+    it("reads chapter 12, not 12.2024, from /manga/demo-title/chapter-12-2024-01-05", async () => {
+        expect(await sortKeyOf("https://dated.example/manga/demo-title/chapter-12-2024-01-05")).toBe(12)
+    })
+
+    it("matches the other chapters of the site, each with its own date", () => {
+        const shape = deriveChapterShape("/manga/demo-title/chapter-12-2024-01-05")!
+        expect(numberOf(shape.chapterMatch, "/manga/other-title/chapter-13-2024-02-11")).toBe("13")
+        expect(numberOf(shape.chapterMatch, "/manga/other-title/chapter-13")).toBe("13")
+    })
+
+    it("still reads a dash decimal as the decimal", async () => {
+        const shape = deriveChapterShape("/manga/demo-title/chapter-10-5")!
+        expect(numberOf(shape.chapterMatch, "/manga/demo-title/chapter-10-5")).toBe("10-5")
+        expect(await sortKeyOf("https://dated.example/manga/demo-title/chapter-10-5")).toBe(10.5)
+    })
+})
+
+describe("a chapter title written after the chapter number", () => {
+    const shape = deriveChapterShape("/manga/demo-title/chapter-12-the-big-fight")!
+
+    it("matches every chapter of every series, whatever its title", () => {
+        expect(numberOf(shape.chapterMatch, "/manga/demo-title/chapter-12-the-big-fight")).toBe("12")
+        expect(numberOf(shape.chapterMatch, "/manga/other-title/chapter-13-a-quiet-day")).toBe("13")
+        expect(numberOf(shape.chapterMatch, "/manga/other-title/chapter-14")).toBe("14")
+        expect(new RegExp(shape.chapterMatch).test("/manga/other-title")).toBe(false)
+        expect(new RegExp(shape.chapterMatch).test("/manga/other-title/chapter-14/2")).toBe(false)
+    })
+
+    it("lists each chapter link of the series and stops at the end of the href", () => {
+        const item = new RegExp(shape.itemPattern.replace("{slug}", "demo-title"), "g")
+        const html =
+            '<a href="/manga/demo-title/chapter-13-a-quiet-day" class="x">13</a>' +
+            '<a href="/manga/demo-title/chapter-14">14</a>' +
+            '<a href="/manga/other-title/chapter-15-elsewhere">15</a>'
+        const found = [...html.matchAll(item)].map(m => [m.groups!["chapterUrl"], m.groups!["chapterNumber"]])
+        expect(found).toEqual([
+            ["/manga/demo-title/chapter-13-a-quiet-day", "13"],
+            ["/manga/demo-title/chapter-14", "14"]
+        ])
+    })
+
+    it("drafts a profile the schema accepts", () => {
+        const draft = draftProfileFromChapterPage({
+            url: "https://titled.example/manga/demo-title/chapter-12-the-big-fight",
+            links: [],
+            images: []
+        })!
+        expect(parseProfile(draft.profile).ok).toBe(true)
     })
 })
