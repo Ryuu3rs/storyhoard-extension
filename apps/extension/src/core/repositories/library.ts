@@ -144,22 +144,52 @@ export type StillRemovable = (manga: LibraryManga, chapters: readonly ChapterRec
 // The chapter rows, of any title, whose address key is one of the keys of the addresses looked up, by key.
 export type ChapterCopies = ReadonlyMap<string, readonly string[]>
 
-// One read of the address index per site: every way of writing a key starts with its site, with or without the
-// www, in any case.
+type AddressReads = { prefixes: Set<string>; exact: Set<string> }
+
+// The reads of the address index that find every way another title can have stored the same address: with or
+// without the www, with or without a closing slash. A plain path is read as a prefix, which also finds it with
+// tracking parameters or a hash after it. An address with a query or hash route is read exactly, as written here
+// and in key order, so a reader page shared by every chapter of a site is never read whole. The scheme is part of
+// the key, so only its own is read. A way not read is a copy not found, which only keeps the title.
+function addReads(reads: AddressReads, url: string, key: string): void {
+    const parsed = new URL(url)
+    const keyed = new URL(key)
+    const port = keyed.port ? `:${keyed.port}` : ""
+    const path = keyed.pathname === "/" ? "" : keyed.pathname
+    const tails = new Set([`${parsed.search}${parsed.hash}`, `${keyed.search}${keyed.hash}`])
+    reads.exact.add(url)
+    for (const site of [keyed.hostname, `www.${keyed.hostname}`]) {
+        const base = `${keyed.protocol}//${site}${port}`
+        if (keyed.search === "" && keyed.hash === "") {
+            reads.prefixes.add(`${base}${path}`)
+            continue
+        }
+        for (const ending of [path, `${path}/`]) for (const tail of tails) reads.exact.add(`${base}${ending}${tail}`)
+    }
+}
+
+// Exact and prefix reads of the address index, so the cost follows the titles checked, not the size of the library.
 export async function findChapterCopies(urls: readonly string[]): Promise<ChapterCopies> {
-    const keys = new Set(urls.map(chapterAddressKey).filter(key => key !== undefined))
+    const keys = new Set<string>()
+    const reads: AddressReads = { prefixes: new Set(), exact: new Set() }
+    for (const url of urls) {
+        const key = chapterAddressKey(url)
+        if (key === undefined) continue
+        keys.add(key)
+        addReads(reads, url, key)
+    }
     const copies = new Map<string, string[]>()
     if (keys.size === 0) return copies
-    const prefixes = new Set<string>()
-    for (const key of keys) {
-        const { protocol, host } = new URL(key)
-        prefixes.add(`${protocol}//${host}`)
-        prefixes.add(`${protocol}//www.${host}`)
-    }
-    for (const row of await db.chapters
-        .where("url")
-        .startsWithAnyOfIgnoreCase([...prefixes])
-        .toArray()) {
+    const found = await db.transaction("r", db.chapters, () =>
+        Promise.all([
+            ...[...reads.prefixes].map(prefix => db.chapters.where("url").startsWith(prefix).toArray()),
+            ...[...reads.exact].map(url => db.chapters.where("url").equals(url).toArray())
+        ])
+    )
+    const seen = new Set<string>()
+    for (const row of found.flat()) {
+        if (seen.has(row.id)) continue
+        seen.add(row.id)
         const key = chapterAddressKey(row.url)
         if (key === undefined || !keys.has(key)) continue
         copies.set(key, [...(copies.get(key) ?? []), row.id])
