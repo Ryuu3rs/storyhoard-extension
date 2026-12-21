@@ -4,7 +4,13 @@
 // in the address, which is what stops a site-wide title ("Read comics online") or a challenge page ("Just a
 // moment...") being taken for the series.
 
-import { isTitlePadding, stripSlugHash, tidySeriesTitle, type SeriesTitleHints } from "@amr/source-engine"
+import {
+    hintedSeriesTitle,
+    isTitlePadding,
+    stripSlugHash,
+    tidySeriesTitle,
+    type SeriesTitleHints
+} from "@amr/source-engine"
 import { sanitizePageText } from "../../core/page-text"
 
 export type PageNameSignals = {
@@ -123,13 +129,24 @@ const wordsOf = (value: string): string[] =>
 
 const keyOf = (value: string): string => wordsOf(value).join("")
 
-function withoutChapter(part: string): string {
-    const at = [part.search(CHAPTER_LABEL), part.search(CJK_CHAPTER_LABEL)].filter(i => i >= 0)
-    return (at.length === 0 ? part : part.slice(0, Math.min(...at)))
-        .replace(TRAILING_PUNCTUATION, "")
-        .replace(/^read\s+/i, "")
-        .replace(/\s+(?:online(?:\s+free)?|for\s+free)$/i, "")
-        .trim()
+// "Read <name> Online" is a site's wording around the name unless the heading or slug spells the name with it.
+const READING_LEAD = /^read\s+/i
+const READING_TAIL = /\s+(?:online(?:\s+free)?|for\s+free)$/i
+
+// The part up to its first chapter label. A later label ("Part 2" in "<name> Part 2 Chapter 3") is only kept
+// in the name when the heading or slug spells the name with it.
+function withoutChapter(part: string, hints: SeriesTitleHints): string {
+    const cjk = part.search(CJK_CHAPTER_LABEL)
+    const end = cjk >= 0 ? cjk : part.length
+    const cuts = [...part.matchAll(new RegExp(CHAPTER_LABEL.source, "gi"))].map(m => m.index).filter(i => i < end)
+    const names = [...cuts, end].map(at => part.slice(0, at).replace(TRAILING_PUNCTUATION, "").trim())
+    return names.find(name => hintedSeriesTitle(name, hints) !== undefined) ?? names[0]!
+}
+
+function withoutReadingWords(name: string, hints: SeriesTitleHints): string {
+    const hinted = hintedSeriesTitle(name, hints)
+    if (hinted && (READING_LEAD.test(hinted) || READING_TAIL.test(hinted))) return hinted
+    return name.replace(READING_LEAD, "").replace(READING_TAIL, "").trim()
 }
 
 // The keys a part naming the site itself has: og:site_name, and the host with and without its suffix.
@@ -187,8 +204,9 @@ function nameFromTitle(
     const site = siteKeys(context.host, context.siteName)
     const wanted = slugWords(context.slug)
     const parts = text.split(SEPARATOR)
+    const known = { ...hints, slug: context.slug }
     for (const [index, part] of parts.entries()) {
-        let name = withoutChapter(part)
+        let name = withoutReadingWords(withoutChapter(part, known), known)
         const key = keyOf(name)
         if (!key || site.has(key)) continue
         if (cjk) {

@@ -42,6 +42,8 @@ const PADDING_WORDS = new Set([
     "online",
     "free"
 ])
+// Words that alone name nothing: a heading or slug of only these ("The", "Of the") confirms no name.
+const WEAK_WORDS = new Set(["the", "an", "of", "and", "or", "for", "to", "in", "on", "at", "by", "with", "from", "my"])
 
 const MAX_STRIPS = 4
 
@@ -56,7 +58,7 @@ const wordsOf = (value: string): string[] =>
 const keyOf = (value: string): string => wordsOf(value).join("")
 
 const namesSomething = (words: readonly string[]): boolean =>
-    words.some(word => NAME_WORD.test(word) && !PADDING_WORDS.has(word))
+    words.some(word => NAME_WORD.test(word) && !PADDING_WORDS.has(word)) && !words.every(word => WEAK_WORDS.has(word))
 
 // True when a text is nothing but type words and reading words ("[Manga]", "Read Manhwa Online").
 export function isTitlePadding(title: string): boolean {
@@ -106,7 +108,9 @@ function slugTarget(slug: string | undefined): string | undefined {
     return namesSomething(words) ? words.join("") : undefined
 }
 
-export function tidySeriesTitle(title: string, hints: SeriesTitleHints = {}): string {
+// The series name the heading or the slug shows the title holds, or undefined when neither spells any form of
+// it with padding taken off.
+export function hintedSeriesTitle(title: string, hints: SeriesTitleHints): string | undefined {
     const tagless = withoutTypeTag(title)
     const variants = paddingVariants(tagless)
     const heading = headingTarget(hints.heading)
@@ -119,5 +123,9 @@ export function tidySeriesTitle(title: string, hints: SeriesTitleHints = {}): st
         const hit = variants.find(variant => variant.key === slug)
         if (hit) return hit.text
     }
-    return tagless
+    return undefined
+}
+
+export function tidySeriesTitle(title: string, hints: SeriesTitleHints = {}): string {
+    return hintedSeriesTitle(title, hints) ?? withoutTypeTag(title)
 }
