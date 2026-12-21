@@ -11,7 +11,9 @@ export default defineConfig({
         : "line",
     outputDir: "../artifacts/test-results",
     use: {
-        trace: "retain-on-failure",
-        screenshot: "only-on-failure"
+        // Frame capture crashes headless Chromium on Windows about once per 3,000-5,000 frames
+        // (0xC0000005), whichever screenshot path or GPU setting is used. Keep traces, drop frames.
+        trace: { mode: "retain-on-failure", screenshots: false },
+        screenshot: "off"
     }
 })
