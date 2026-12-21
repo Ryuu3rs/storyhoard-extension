@@ -142,46 +142,40 @@ function acceptSearchPort(port: Port): void {
     // fresh results; a disconnect (search UI closed) aborts it so in-flight adapter
     // work stops feeding a dead port.
     let activeController: AbortController | null = null
+    // The page may close at any moment, and a closed port throws on postMessage.
+    const post = (controller: AbortController, message: Record<string, unknown>): void => {
+        if (controller.signal.aborted) return
+        try {
+            port.postMessage(message)
+        } catch {
+            controller.abort()
+        }
+    }
     port.onMessage.addListener((msg: { type: string; query: string }) => {
         if (msg.type !== "manga:search" || !msg.query) return
         activeController?.abort()
         const controller = new AbortController()
         activeController = controller
-        void Promise.all([userSourcesReady(), getSettings()]).then(([, settings]) => {
-            if (controller.signal.aborted) return
-            const excluded = new Set(settings.searchDisabledSourceIds)
-            const searchable = sourceRegistry.list().filter(a => !!a.search && !excluded.has(a.manifest.id))
-            port.postMessage({ type: "start", total: searchable.length })
-            searchMangaStreaming(
-                msg.query,
-                (results, sourceId) => {
-                    if (controller.signal.aborted) return
-                    try {
-                        port.postMessage({ type: "partial", results, sourceId })
-                    } catch {
-                        // port may have disconnected
-                    }
-                },
-                () => {
-                    if (controller.signal.aborted) return
-                    try {
-                        port.postMessage({ type: "done" })
-                    } catch {
-                        // port may have disconnected
-                    }
-                },
-                controller.signal,
-                excluded,
-                sourceId => {
-                    if (controller.signal.aborted) return
-                    try {
-                        port.postMessage({ type: "settled", sourceId })
-                    } catch {
-                        // port may have disconnected
-                    }
-                }
-            )
-        })
+        void Promise.all([userSourcesReady(), getSettings()])
+            .then(([, settings]) => {
+                if (controller.signal.aborted) return
+                const excluded = new Set(settings.searchDisabledSourceIds)
+                const searchable = sourceRegistry.list().filter(a => !!a.search && !excluded.has(a.manifest.id))
+                post(controller, { type: "start", total: searchable.length })
+                searchMangaStreaming(
+                    msg.query,
+                    (results, sourceId) => post(controller, { type: "partial", results, sourceId }),
+                    () => post(controller, { type: "done" }),
+                    controller.signal,
+                    excluded,
+                    sourceId => post(controller, { type: "settled", sourceId })
+                )
+            })
+            .catch((error: unknown) => {
+                // Without an answer the search page would wait forever, so it is told the search is over.
+                console.warn("[AMR] Search could not start", error)
+                post(controller, { type: "done" })
+            })
     })
     port.onDisconnect.addListener(() => {
         activeController?.abort()
@@ -239,8 +233,8 @@ export default defineBackground(() => {
     // A worker killed mid-fetch never closed its hidden fetch tabs; this worker closes them.
     void startStep("leftover fetch tabs", closeLeftoverInternalTabs)
     void startStep("analytics prune", pruneAnalyticsIfOverdue)
-    // The repair removes placeholders of sites it recognises, so with the added sources missing it waits for a
-    // later start.
+    // The repair reads only the library, never a site. It still waits for a start where the added sources loaded,
+    // so it never removes anything while the worker started broken.
     void startStep("site-wide placeholder repair", async () => {
         if (await userSourcesRegistered()) await repairSiteWideStubs()
     })

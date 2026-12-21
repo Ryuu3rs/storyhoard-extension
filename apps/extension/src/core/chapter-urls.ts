@@ -36,6 +36,35 @@ export function chapterUrlWithoutPage(url: string): string {
     return parsed.toString()
 }
 
+const TRACKING_PARAMS = /^(utm_\w+|fbclid|gclid|mc_cid|mc_eid)$/i
+
+// One key for the ways the same chapter address gets written: the case of the scheme and host, a leading www, a
+// trailing slash, the order of differently named query parameters and tracking parameters do not count. Everything
+// else does, a page number in the path and a hash route (#/ or #!) included, so two chapters never share a key; a
+// missed match only means a clean-up keeps what it was unsure of. An address that does not parse, that is the bare
+// site, or that has any other hash has no key and never matches anything.
+export function chapterAddressKey(url: string): string | undefined {
+    try {
+        const parsed = new URL(url)
+        const host = parsed.hostname.replace(/^www\./, "")
+        const port = parsed.port ? `:${parsed.port}` : ""
+        const path = parsed.pathname.replace(/\/+$/, "")
+        // Sorted by name only: the order of a repeated parameter's values can be what tells chapters apart.
+        const params = [...parsed.searchParams]
+            .filter(([name]) => !TRACKING_PARAMS.test(name))
+            .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
+        const query = params.length > 0 ? `?${new URLSearchParams(params).toString()}` : ""
+        // A plain hash (#5, #chapter=5) can name the chapter, but it can also be an anchor; with no way to tell,
+        // the address gets no key.
+        if (parsed.hash !== "" && !/^#[/!]/.test(parsed.hash)) return undefined
+        const hash = parsed.hash
+        if (path === "" && query === "" && hash === "") return undefined
+        return `${parsed.protocol}//${host}${port}${path}${query}${hash}`
+    } catch {
+        return undefined
+    }
+}
+
 // A placeholder's address can be the whole site. It names no title, so nothing on the site belongs to it.
 export function isSiteWideUrl(url: string): boolean {
     try {

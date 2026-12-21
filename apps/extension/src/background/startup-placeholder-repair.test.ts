@@ -117,7 +117,7 @@ async function repairSettled(db: typeof import("../core/db/database").db, stubId
 }
 
 describe("startup placeholder repair on a registry that never got the added sources", { timeout: 60_000 }, () => {
-    it("control: with the added source registered, the repair asks that source to re-record each chapter", async () => {
+    it("control: with the added source registered, the repair runs, asks that source nothing and keeps the placeholder", async () => {
         const resolveChapter = vi.fn(async () => {
             throw new Error("blocked")
         })
@@ -132,9 +132,14 @@ describe("startup placeholder repair on a registry that never got the added sour
         const stubId = "user:added-reader:manga:stub-control"
 
         const { db } = await startWorkerWithStub(stubId)
-        await repairSettled(db, stubId)
+        const after = await repairSettled(db, stubId)
 
-        expect(resolveChapter).toHaveBeenCalled()
+        expect(resolveChapter).not.toHaveBeenCalled()
+        expect(after.stub, "placeholder removed with its chapters on no other title").toBeDefined()
+        expect(after.chapters).toBe(3)
+        expect((await fakeBrowser.storage.local.get("siteWideStubRepairKept1"))["siteWideStubRepairKept1"]).toEqual([
+            stubId
+        ])
     })
 
     it("added-source registration rejected: the placeholder is kept and the one-time repair is not used up", async () => {
