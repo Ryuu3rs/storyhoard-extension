@@ -1,3 +1,4 @@
+import type { ChapterRecord } from "@amr/contracts"
 import { stripSlugHash } from "@amr/source-engine"
 import {
     SourceChallengeError,
@@ -7,7 +8,15 @@ import {
     type SourceManga
 } from "@amr/source-sdk"
 import { db, trackTitles, type LibraryManga } from "../../core/db/database"
-import { removeManga } from "../../core/repositories/library"
+import {
+    chaptersHeldElsewhere,
+    findChapterCopies,
+    finishedChaptersOnce,
+    removeTitleIfUnchanged,
+    type ChapterCopies,
+    type SeenTitle
+} from "../../core/repositories/library"
+import { hasReaderValues } from "../../core/repositories/title-fields"
 import { isOnAnotherSite, setSeriesDetails, type SeriesDetails } from "../../core/repositories/titles"
 import {
     findSameSourceTitle,
@@ -400,10 +409,15 @@ async function fillMissingCover(manga: SourceManga): Promise<void> {
 
 const SITE_WIDE_STUB_REPAIR_FLAG = "siteWideStubRepairDone1"
 const SITE_WIDE_STUB_KEPT_IDS = "siteWideStubRepairKept1"
-const SITE_WIDE_STUB_MAX_CHAPTERS = 10
 
 function isSiteWideStub(manga: LibraryManga, chapters: readonly { title: string; sortKey: number }[]): boolean {
     if (manga.sourceMangaId !== undefined || manga.manualTracking || !manga.mangaUrl) return false
+    if (hasReaderValues(manga)) return false
+    // A link to a catalogue entry or a shared work came from the reader or their account, not from a page turn.
+    if (manga.anilistId !== undefined || manga.workId !== undefined) return false
+    // Its chapters carry no number, so a read or latest number on it was typed by the reader (here or on a device
+    // it synced from).
+    if (manga.lastReadChapterNumber !== undefined || manga.latestChapterNumber !== undefined) return false
     if (!isSiteWideUrl(manga.mangaUrl) || manga.title !== new URL(manga.mangaUrl).hostname) return false
     return (
         chapters.length > 0 &&
@@ -411,76 +425,106 @@ function isSiteWideStub(manga: LibraryManga, chapters: readonly { title: string;
     )
 }
 
+// What older versions or a damaged store left in the repair's storage is read only where it has the shape the
+// repair writes, so one bad entry cannot stop every later start.
+function storedKeptIds(value: unknown): string[] | undefined {
+    return Array.isArray(value) ? value.filter((id): id is string => typeof id === "string") : undefined
+}
+
 // One-time clean-up for the placeholder older versions made when a chapter's title could not be read: an entry
-// named after the site, with one row per page turn, that every later chapter on the site landed on. Each real
-// chapter in it is recorded again the normal way, then the placeholder and its history go. A renamed entry, or
-// one holding a numbered chapter, is left alone. A placeholder of a site no source recognises is kept, and the
-// repair runs again on the next start, looking only at the placeholders it kept. The backup is taken only on a run
-// that removes one, so a start with nothing to remove does not push the user's own safety backups out.
+// named after the site, with one row per page turn, that every later chapter on the site landed on. It only looks:
+// it never opens a page and never writes to another title. A placeholder goes only when every chapter in it is
+// already on another title in the library, read there wherever it is read here, and nothing changed it meanwhile.
+// A renamed entry, one the reader set any value or chapter number on, or one holding a numbered chapter is left
+// alone. Any other placeholder is kept, and later starts look again at the kept ones only. The backup is taken
+// only on a run that removes one, so a start with nothing to remove does not push the user's own backups out.
 export async function repairSiteWideStubs(): Promise<void> {
     const stored = await browser.storage.local.get([SITE_WIDE_STUB_REPAIR_FLAG, SITE_WIDE_STUB_KEPT_IDS])
     if (stored[SITE_WIDE_STUB_REPAIR_FLAG]) return
-    const keptIds = stored[SITE_WIDE_STUB_KEPT_IDS] as string[] | undefined
-    const removable: { manga: LibraryManga; urls: string[]; rows: number }[] = []
-    const kept: LibraryManga[] = []
+    const keptIds = storedKeptIds(stored[SITE_WIDE_STUB_KEPT_IDS])
+    const candidates: { seen: SeenTitle; chapters: ChapterRecord[] }[] = []
+    let copies: ChapterCopies
     try {
-        const candidates = keptIds
+        const listed = keptIds
             ? (await db.manga.bulkGet(keptIds)).filter(manga => manga !== undefined)
             : await db.manga.toArray()
-        for (const manga of candidates) {
+        for (const manga of listed) {
             const chapters = await db.chapters.where("mangaId").equals(manga.id).toArray()
             if (!isSiteWideStub(manga, chapters)) continue
-            const urls = [...new Set(chapters.map(chapter => chapterUrlWithoutPage(chapter.url)))]
-            // With no source for the site, no chapter can be recorded again, so removing it would lose them.
-            if (urls.every(isRecognisedUrl)) {
-                removable.push({ manga, urls: urls.slice(0, SITE_WIDE_STUB_MAX_CHAPTERS), rows: chapters.length })
-            } else {
-                kept.push(manga)
+            const seen = {
+                manga,
+                chapterIds: chapters.map(chapter => chapter.id),
+                shadow: await db.syncShadow.get(manga.id)
             }
+            candidates.push({ seen, chapters })
         }
-        if (removable.length > 0) await createBackup("pre-cleanup")
+        copies = await findChapterCopies(
+            candidates.flatMap(({ seen, chapters }) => [
+                ...chapters.map(chapter => chapter.url),
+                ...(seen.manga.lastReadChapterUrl ? [seen.manga.lastReadChapterUrl] : [])
+            ])
+        )
     } catch (error) {
         diag.warn("repair", "Site-wide placeholder check did not run, will retry", error)
         return
     }
-    for (const manga of kept) {
-        diag.warn("repair", "Kept a placeholder named after the site: the site is not recognised yet", {
-            source: manga.sourceId,
-            host: manga.title
-        })
+
+    const kept = new Set<string>()
+    const finished = finishedChaptersOnce()
+    const ready: SeenTitle[] = []
+    for (const { seen, chapters } of candidates) {
+        const context = {
+            source: seen.manga.sourceId,
+            host: seen.manga.title,
+            chapters: chapters.length
+        }
+        kept.add(seen.manga.id)
+        try {
+            if (await chaptersHeldElsewhere(seen.manga, chapters, copies, finished)) {
+                ready.push(seen)
+            } else {
+                diag.warn(
+                    "repair",
+                    "Kept a placeholder named after the site: not every chapter in it is on another title",
+                    context
+                )
+            }
+        } catch (error) {
+            diag.warn("repair", "Kept a placeholder named after the site: its chapters could not be checked", error)
+        }
     }
-    for (const { manga, urls, rows } of removable) {
-        let recorded = 0
-        for (const url of urls) {
-            const result = await captureChapter(url).catch(() => undefined)
-            if (result?.supported && result.added) recorded += 1
+
+    if (ready.length > 0) {
+        try {
+            await createBackup("pre-cleanup")
+        } catch (error) {
+            diag.warn("repair", "Site-wide placeholders kept: the backup before removing them failed", error)
+            ready.length = 0
+        }
+    }
+    for (const seen of ready) {
+        const context = {
+            source: seen.manga.sourceId,
+            host: seen.manga.title,
+            chapters: seen.chapterIds.length
         }
         try {
-            await removeManga(manga.id)
-            diag.warn("repair", "Removed a placeholder named after the site", {
-                source: manga.sourceId,
-                host: manga.title,
-                rows,
-                chapters: urls.length,
-                recorded
-            })
+            if (await removeTitleIfUnchanged(seen, copies, isSiteWideStub)) {
+                kept.delete(seen.manga.id)
+                diag.warn("repair", "Removed a placeholder named after the site", context)
+            } else {
+                diag.warn("repair", "Kept a placeholder named after the site: it changed while the repair ran", context)
+            }
         } catch (error) {
-            diag.error("repair", "Could not remove a placeholder named after the site", error)
+            diag.error("repair", "Could not remove a placeholder named after the site, will retry", error)
         }
     }
-    const progress: Record<string, unknown> =
-        kept.length === 0
-            ? { [SITE_WIDE_STUB_REPAIR_FLAG]: true, [SITE_WIDE_STUB_KEPT_IDS]: [] }
-            : { [SITE_WIDE_STUB_KEPT_IDS]: kept.map(manga => manga.id) }
-    await browser.storage.local.set(progress)
-}
 
-function isRecognisedUrl(url: string): boolean {
-    try {
-        return findSource(new URL(url)) !== undefined
-    } catch {
-        return false
-    }
+    const progress: Record<string, unknown> =
+        kept.size === 0
+            ? { [SITE_WIDE_STUB_REPAIR_FLAG]: true, [SITE_WIDE_STUB_KEPT_IDS]: [] }
+            : { [SITE_WIDE_STUB_KEPT_IDS]: [...kept] }
+    await browser.storage.local.set(progress)
 }
 
 // Best-effort metadata recovery for an externally-tracked title (added while the chapter

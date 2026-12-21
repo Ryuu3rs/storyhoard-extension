@@ -9,11 +9,11 @@ import {
 } from "../db/database"
 import type { SourceLinkRecord, ChapterRecord } from "@amr/contracts"
 import { mergeRelinkedTitle, mergeTitleRows, foldFurtherRead, applyLatest } from "./titles"
-import { liveShadow } from "./shadows"
+import { liveShadow, type SyncShadow } from "./shadows"
 import { holdPromotion } from "../promotion-lock"
 import { laterCopyValues, type SyncValues } from "../../features/account-sync/sync-merge"
 import { remapExternalChapterProgress, findCanonicalChapter, fixupDanglingChapterIds, foldVisitRows } from "./chapters"
-import { sameHostSlug } from "../chapter-urls"
+import { chapterAddressKey, sameHostSlug } from "../chapter-urls"
 import { isNumberedChapter } from "@amr/source-sdk"
 import { afterCommit } from "../events"
 import { isStillSample } from "../sample-rows"
@@ -130,6 +130,199 @@ async function removeSyncedRowUnlessNewer(mangaId: string, deletedAt: number): P
         await deleteMangaRows(local, mangaId)
         return true
     })
+}
+
+export type SeenTitle = {
+    manga: LibraryManga
+    chapterIds: readonly string[]
+    shadow: SyncShadow | undefined
+}
+
+// What still has to hold, read inside the delete's transaction, for the title to go.
+export type StillRemovable = (manga: LibraryManga, chapters: readonly ChapterRecord[]) => boolean
+
+// The chapter rows, of any title, whose address key is one of the keys of the addresses looked up, by key.
+export type ChapterCopies = ReadonlyMap<string, readonly string[]>
+
+type AddressReads = { prefixes: Set<string>; exact: Set<string> }
+
+// The reads of the address index that find every way another title can have stored the same address: with or
+// without the www, with or without a closing slash. A plain path is read as a prefix, which also finds it with
+// tracking parameters or a hash after it. An address with a query or hash route is read exactly, as written here
+// and in key order, so a reader page shared by every chapter of a site is never read whole. The scheme is part of
+// the key, so only its own is read. A way not read is a copy not found, which only keeps the title.
+function addReads(reads: AddressReads, url: string, key: string): void {
+    const parsed = new URL(url)
+    const keyed = new URL(key)
+    const port = keyed.port ? `:${keyed.port}` : ""
+    const path = keyed.pathname === "/" ? "" : keyed.pathname
+    const tails = new Set([`${parsed.search}${parsed.hash}`, `${keyed.search}${keyed.hash}`])
+    reads.exact.add(url)
+    for (const site of [keyed.hostname, `www.${keyed.hostname}`]) {
+        const base = `${keyed.protocol}//${site}${port}`
+        if (keyed.search === "" && keyed.hash === "") {
+            reads.prefixes.add(`${base}${path}`)
+            continue
+        }
+        for (const ending of [path, `${path}/`]) for (const tail of tails) reads.exact.add(`${base}${ending}${tail}`)
+    }
+}
+
+// Exact and prefix reads of the address index, so the cost follows the titles checked, not the size of the library.
+export async function findChapterCopies(urls: readonly string[]): Promise<ChapterCopies> {
+    const keys = new Set<string>()
+    const reads: AddressReads = { prefixes: new Set(), exact: new Set() }
+    for (const url of urls) {
+        const key = chapterAddressKey(url)
+        if (key === undefined) continue
+        keys.add(key)
+        addReads(reads, url, key)
+    }
+    const copies = new Map<string, string[]>()
+    if (keys.size === 0) return copies
+    const found = await db.transaction("r", db.chapters, () =>
+        Promise.all([
+            ...[...reads.prefixes].map(prefix => db.chapters.where("url").startsWith(prefix).toArray()),
+            ...[...reads.exact].map(url => db.chapters.where("url").equals(url).toArray())
+        ])
+    )
+    const seen = new Set<string>()
+    for (const row of found.flat()) {
+        if (seen.has(row.id)) continue
+        seen.add(row.id)
+        const key = chapterAddressKey(row.url)
+        if (key === undefined || !keys.has(key)) continue
+        copies.set(key, [...(copies.get(key) ?? []), row.id])
+    }
+    return copies
+}
+
+// What each title has finished, read once per title for one check.
+export type FinishedChapters = (mangaId: string) => Promise<ReadonlySet<string>>
+
+// Keeps what was read, not the pending read, so a transaction never waits on a promise it did not start.
+export function finishedChaptersOnce(): FinishedChapters {
+    const read = new Map<string, ReadonlySet<string>>()
+    return async mangaId => {
+        const known = read.get(mangaId)
+        if (known) return known
+        const finished = await finishedChapterIds(mangaId)
+        read.set(mangaId, finished)
+        return finished
+    }
+}
+
+// Whether everything the reader has on the title is also on other titles in the library: every chapter of it, by
+// address key, and finished there wherever this title has any reading of it (finished progress, a history event,
+// its last read chapter or last read address). A page bookmark, a downloaded chapter, a chapter left part way
+// through, or reading on a chapter id the title has no row for (an import, a folded visit) is reading that lives
+// only here. Anything it cannot prove counts as not held.
+export async function chaptersHeldElsewhere(
+    manga: LibraryManga,
+    chapters: readonly ChapterRecord[],
+    copies: ChapterCopies,
+    finished: FinishedChapters = finishedChaptersOnce()
+): Promise<boolean> {
+    if (chapters.length === 0) return false
+    // A read time with no chapter of this title behind it (pulled from another device, where the chapter row is
+    // not, or with a link the store dropped) names a read this check cannot find.
+    if (manga.lastReadAt !== undefined && !chapters.some(chapter => chapter.id === manga.lastReadChapterId)) {
+        return false
+    }
+    if ((await db.pageBookmarks.where("mangaId").equals(manga.id).count()) > 0) return false
+    if ((await db.downloads.where("mangaId").equals(manga.id).count()) > 0) return false
+    const progress = await db.progress.where("mangaId").equals(manga.id).toArray()
+    if (progress.some(row => !row.completed && row.pageIndex > 0)) return false
+    const history = await db.historyEvents.where("mangaId").equals(manga.id).toArray()
+    const mustBeFinished = new Set([
+        ...progress.filter(row => row.completed).map(row => row.chapterId),
+        ...history.map(event => event.chapterId),
+        ...(manga.lastReadChapterId ? [manga.lastReadChapterId] : [])
+    ])
+    const chapterIds = new Set(chapters.map(chapter => chapter.id))
+    if ([...mustBeFinished].some(id => !chapterIds.has(id))) return false
+    const needs: { key: string | undefined; finished: boolean }[] = chapters.map(chapter => ({
+        key: chapterAddressKey(chapter.url),
+        finished: mustBeFinished.has(chapter.id)
+    }))
+    if (manga.lastReadChapterUrl) needs.push({ key: chapterAddressKey(manga.lastReadChapterUrl), finished: true })
+    if (needs.some(need => need.key === undefined)) return false
+
+    const copyIds = [...new Set(needs.flatMap(need => copies.get(need.key!) ?? []))]
+    const copyRows = (await db.chapters.bulkGet(copyIds)).filter(
+        (row): row is ChapterRecord => row !== undefined && row.mangaId !== manga.id
+    )
+    const holderIds = [...new Set(copyRows.map(row => row.mangaId))]
+    const holders = new Set((await db.manga.bulkGet(holderIds)).filter(row => row !== undefined).map(row => row.id))
+    const held = new Map<string, ChapterRecord[]>()
+    for (const row of copyRows) {
+        const key = chapterAddressKey(row.url)
+        if (key === undefined || !holders.has(row.mangaId)) continue
+        held.set(key, [...(held.get(key) ?? []), row])
+    }
+    // Each holder's finished chapters are read once, before the loop: a transaction that waits on a long run of
+    // already settled promises is committed under it.
+    const finishedBy = new Map<string, ReadonlySet<string>>()
+    for (const holder of holders) finishedBy.set(holder, await finished(holder))
+    return needs.every(need => {
+        const rows = held.get(need.key!) ?? []
+        if (rows.length === 0) return false
+        return !need.finished || rows.some(row => finishedBy.get(row.mangaId)?.has(row.id) === true)
+    })
+}
+
+async function finishedChapterIds(mangaId: string): Promise<ReadonlySet<string>> {
+    const progress = await db.progress.where("mangaId").equals(mangaId).toArray()
+    const history = await db.historyEvents.where("mangaId").equals(mangaId).toArray()
+    return new Set([
+        ...progress.filter(row => row.completed).map(row => row.chapterId),
+        ...history.filter(event => event.type === "completed").map(event => event.chapterId)
+    ])
+}
+
+// A clean-up's delete, decided in a read pass before other work (a backup). It re-reads inside a short
+// transaction and removes the title only when its row, its chapters and what the account showed for it are what
+// was seen, `stillRemovable` holds for them, and everything the reader has on it is still on other titles. The
+// other titles' rows are looked up again by the ids the read pass found, each title's finished chapters read once.
+// An edit, a read, a pull or a removal meanwhile keeps it.
+export async function removeTitleIfUnchanged(
+    seen: SeenTitle,
+    copies: ChapterCopies,
+    stillRemovable: StillRemovable
+): Promise<boolean> {
+    const mangaId = seen.manga.id
+    return trackTitles([mangaId], () => removeRowIfUnchanged(seen, copies, stillRemovable), TITLE_STORES)
+}
+
+async function removeRowIfUnchanged(
+    seen: SeenTitle,
+    copies: ChapterCopies,
+    stillRemovable: StillRemovable
+): Promise<boolean> {
+    const mangaId = seen.manga.id
+    return db.transaction("rw", mangaTables(), async () => {
+        const local = await db.manga.get(mangaId)
+        if (!local || !sameRecord(local, seen.manga)) return false
+        if (!sameRecord(await db.syncShadow.get(mangaId), seen.shadow)) return false
+        const chapters = await db.chapters.where("mangaId").equals(mangaId).toArray()
+        if (!sameRecord(chapters.map(chapter => chapter.id).sort(), [...seen.chapterIds].sort())) return false
+        if (!stillRemovable(local, chapters)) return false
+        if (!(await chaptersHeldElsewhere(local, chapters, copies))) return false
+        await deleteMangaRows(local, mangaId)
+        return true
+    })
+}
+
+function sameRecord(a: unknown, b: unknown): boolean {
+    return canonicalJson(a) === canonicalJson(b)
+}
+
+function canonicalJson(value: unknown): string {
+    return JSON.stringify(value, (_key, inner: unknown) =>
+        inner && typeof inner === "object" && !Array.isArray(inner)
+            ? Object.fromEntries(Object.entries(inner).sort(([x], [y]) => (x < y ? -1 : x > y ? 1 : 0)))
+            : inner
+    )
 }
 
 export async function rekeyManga(
