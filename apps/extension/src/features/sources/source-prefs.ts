@@ -1,4 +1,3 @@
-import { matchesSourceDomain } from "@amr/source-sdk"
 import { sourceRegistry } from "@amr/sources"
 import { isDetectedSourceId, DETECTED_SOURCE_PREFIX } from "./detected-site"
 import { rowOrigin } from "./arch-sources"
@@ -14,6 +13,7 @@ import { listArchProfileRows } from "../../core/repositories/sources"
 import { KeyedView, ViewSummary, rowKeys } from "../../core/views/keyed-view"
 import { titleRows } from "../../core/views/title-rows"
 import { getCachedOfficialSites, isOfficialHost, isVerifiedOfficialHost, type OfficialSite } from "./official-sources"
+import { onSourceDomain } from "./source-scope"
 import {
     appendNewSources,
     buildLabelMap,
@@ -191,15 +191,6 @@ function bareHost(host: string): string {
         .toLowerCase()
         .replace(/\.$/, "")
         .replace(/^www\./, "")
-}
-
-// True when a host is one of the domains, counting www.<domain> and <domain> as the same site.
-export function onSourceDomain(host: string, domains: readonly string[]): boolean {
-    if (matchesSourceDomain(host, domains)) return true
-    return matchesSourceDomain(
-        bareHost(host),
-        domains.map(domain => (domain.startsWith("*.") ? domain : bareHost(domain)))
-    )
 }
 
 function mostUsed(counts: Map<string, number>): string | undefined {

@@ -177,6 +177,21 @@ describe("injectPanelForTab detected mode", () => {
         expect(executeScript).not.toHaveBeenCalled()
     })
 
+    it("puts no observe-only panel on the www twin of a registered source's site", async () => {
+        registerProfile(profile())
+        expect(await injectPanelForTab(7, "https://www.reader.example/manga/demo-title/chapter-2", "detected")).toBe(
+            false
+        )
+        expect(executeScript).not.toHaveBeenCalled()
+    })
+
+    it("still observes a subdomain of a registered source's site, which is another site", async () => {
+        registerProfile(profile())
+        expect(await injectPanelForTab(7, "https://sub.reader.example/manga/demo-title/chapter-2", "detected")).toBe(
+            true
+        )
+    })
+
     it("leaves an official partner to its overlay-only panel", async () => {
         officialSites.list = [{ domain: "unfollowed.example", name: "Partner", verified: true }]
         expect(await injectPanelForTab(7, DETECTED_PAGE, "detected")).toBe(false)
