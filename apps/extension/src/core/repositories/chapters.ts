@@ -753,6 +753,8 @@ export async function trackExternalChapter(input: {
     domains?: readonly string[]
     isSource?: (sourceId: string) => boolean
     completed?: boolean
+    // False records the chapter but not a reading position, as a visit that does not count as reading.
+    readingPosition?: false
     // When the source adapter can parse series-level info from the chapter URL, pass it
     // here so we use a stable, correct ID and series prefix URL instead of deriveSlug/deriveMangaUrl.
     // Important for sites like Webtoons where the path alone carries no per-title slug.
@@ -1064,15 +1066,17 @@ export async function trackExternalChapter(input: {
             }
             // A visit recorded against a row the list gave, which may already hold a reading position, keeps the
             // furthest page rather than resetting it.
-            const prior = listed.length === 1 ? await db.progress.get(chapterId) : undefined
-            await saveProgress({
-                mangaId: manga.id,
-                chapterId,
-                pageIndex: prior?.pageIndex ?? 0,
-                pageCount: prior?.pageCount ?? 1,
-                completed: input.completed ?? true,
-                updatedAt: now
-            })
+            if (input.readingPosition !== false) {
+                const prior = listed.length === 1 ? await db.progress.get(chapterId) : undefined
+                await saveProgress({
+                    mangaId: manga.id,
+                    chapterId,
+                    pageIndex: prior?.pageIndex ?? 0,
+                    pageCount: prior?.pageCount ?? 1,
+                    completed: input.completed ?? true,
+                    updatedAt: now
+                })
+            }
             // A chapter the user opened exists, even when the site's own list stops short of it. It raises a known
             // latest chapter, within the step a list is trusted with. A title with no latest yet is left alone so
             // its first list stays the baseline and announces nothing. One on a site the title was moved away from

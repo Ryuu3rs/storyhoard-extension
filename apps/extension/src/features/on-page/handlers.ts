@@ -3,7 +3,7 @@ import { db, isHttpUrl } from "../../core/db/database"
 import { isPublicCoverUrl } from "../../core/cover-url"
 import { isOnAnotherSite, setSeriesDetails, type SeriesDetails } from "../../core/repositories/titles"
 import { putChapters, saveReaderResolvedChapter, trackExternalChapter } from "../../core/repositories/chapters"
-import { humanizeSlug, isVisitRow, seriesMatchers } from "../../core/chapter-urls"
+import { chapterUrlWithoutPage, humanizeSlug, isVisitRow, seriesMatchers } from "../../core/chapter-urls"
 import { listVersionsByWork } from "../../core/repositories/versions"
 import { listWorkOverrides } from "../../core/repositories/sources"
 import { saveProgress } from "../../core/repositories/progress"
@@ -35,6 +35,7 @@ import {
     renderedSelectorsOf,
     resolveChapterFromHtml,
     resolveChapterUrl,
+    sourceAddressFor,
     tabOriginsForSource,
     isReadSource,
     visitTo
@@ -87,6 +88,42 @@ function urlFromOtherSite(ctx: HandlerContext, url: string): boolean {
         // an unparseable url never vouches for the request; fall through to the extension-page check
     }
     return !fromExtensionPage(ctx)
+}
+
+// The address a page's reading is filed under: the page itself, or for a chapter on the www twin of a registered
+// site, the chapter's address on the site's own host.
+function siteAddressOf(pageUrl: string): string {
+    try {
+        const pageless = chapterUrlWithoutPage(pageUrl)
+        const own = sourceAddressFor(pageless)
+        return own === pageless ? pageUrl : own
+    } catch {
+        return pageUrl
+    }
+}
+
+// A panel on the www twin of a registered site names the page it is on; it is looked up under the site's own
+// address. Addresses handed back to the panel are put on the page's host again, so its links and its chapter
+// list stay on the address the user reads from. A page number in the address comes off before the twin is looked
+// up, as the site reads the chapter's address.
+function onSiteAddress(pageUrl: string): { url: string; forPage: (address: string) => string } {
+    const url = siteAddressOf(pageUrl)
+    if (url === pageUrl) return { url, forPage: address => address }
+    const page = new URL(pageUrl)
+    const own = new URL(url)
+    return {
+        url,
+        forPage: address => {
+            try {
+                const parsed = new URL(address)
+                if (parsed.host !== own.host) return address
+                parsed.host = page.host
+                return parsed.toString()
+            } catch {
+                return address
+            }
+        }
+    }
 }
 
 // MangaHub internal-id rows (sortKey >= floor) are legacy poison, never a real chapter -
@@ -239,6 +276,130 @@ async function recordDetectedList(request: {
     return recordObservedChapters({ mangaId: manga.id, chapters })
 }
 
+// Records a chapter page of a registered source, or one on the www twin of a registered site under that site. A visit
+// counts as read unless the caller says otherwise: then the chapter is recorded with no reading position, as the site's
+// own capture records a visit with mark read on visit off.
+async function trackChapterOnSite(
+    request: { url: string; label?: string | undefined },
+    ctx: HandlerContext,
+    completed?: boolean
+) {
+    await learnSiteChapterAddress(new URL(request.url))
+    // A chapter on the www twin of a site the user added is recorded under that site, on its own address.
+    const url = siteAddressOf(request.url)
+    const parsedUrl = new URL(url)
+    const source = findSource(parsedUrl)
+    const pageType = source?.match(parsedUrl)
+    if (!source || pageType !== "chapter") {
+        // The caller tells the user which address to paste instead, so a series page is named as one.
+        return pageType === "manga"
+            ? { supported: false as const, seriesPage: true as const }
+            : { supported: false as const }
+    }
+    void recordAnalyticsEvent({
+        event: "on_site_track",
+        sourceId: source.manifest.id,
+        ts: Date.now()
+    })
+    // Prefer the adapter's URL-level series id. When the adapter can't derive one from a
+    // chapter URL (e.g. MangaDex's /chapter/<uuid>, which carries no series id, and has no
+    // parseMangaUrl at all), a plain URL track keys the entry off deriveSlug's generic
+    // first path segment - "chapter" - so EVERY distinct title on that source collapses
+    // onto one shared record. A manual mark on a new title then silently merges into the
+    // first one tracked and never appears as its own library entry - the "Mark read
+    // doesn't add the manga" report. Resolve the chapter once to recover the real series
+    // id (unique per title, stable across its chapters) so the entry is a proper,
+    // per-title record instead of a colliding stub.
+    let mangaInfo = source.parseMangaUrl?.(parsedUrl) ?? undefined
+    let resolvedManga: Awaited<ReturnType<typeof resolveChapterUrl>>["manga"] | undefined
+    let resolvedChapterSortKey: number | undefined
+    if (!mangaInfo) {
+        try {
+            const resolved = await resolveChapterUrl(url)
+            await adoptFormerSeriesEntries(resolved.manga)
+            resolvedManga = resolved.manga
+            resolvedChapterSortKey = resolved.chapter.sortKey
+            mangaInfo = { sourceMangaId: resolved.manga.sourceMangaId, mangaUrl: resolved.manga.url }
+        } catch {
+            // Offline / bot-blocked - fall through to the lightweight URL track below so
+            // the read is still recorded, even if the entry stays a URL-keyed stub.
+        }
+    }
+    // A source whose URL holds only an internal chapter id is numbered from the label the page shows,
+    // and so is any address whose number is sized like an id ("/chapter-664275").
+    const urlNumber = chapterNumberInPath(parsedUrl.pathname)
+    const labelNumber =
+        request.label !== undefined &&
+        (isTextNumberedSource(source.manifest.id) || (urlNumber !== undefined && urlNumber >= OPAQUE_ID_MIN))
+            ? parseChapterLabel(request.label).number
+            : undefined
+    // An address with no number at all is numbered from the chapter page the resolve above read.
+    const pageNumber =
+        urlNumber === undefined && Number.isFinite(resolvedChapterSortKey) ? resolvedChapterSortKey : undefined
+    const number = labelNumber ?? pageNumber
+    // A page can draw over its panel, so a Mark read from the page adds a new title only when auto-add
+    // would have added it on the visit anyway.
+    const createIfMissing = !fromContentScript(ctx) || (await getSettings()).autoAdd
+    const tracked = await trackExternalChapter({
+        ...visitTo(source, url),
+        ...(completed === false ? { completed, readingPosition: false as const } : {}),
+        ...(createIfMissing ? {} : { createIfMissing: false }),
+        ...(number !== undefined ? { number } : {}),
+        ...(mangaInfo ? { mangaInfo } : {}),
+        matchers: seriesMatchers(source)
+    })
+    if (!tracked.tracked) {
+        diag.warn("capture", "Mark read not recorded: the title could not be read and the address names none", {
+            source: source.manifest.id,
+            path: new URL(url).pathname
+        })
+    }
+    // No chapter-list refresh on a title that already has one. Marking a chapter read
+    // must never re-open a tab crawl: on a getChapterListUrl source (Webtoons) that
+    // crawl opens up to 20 background tabs, and "Mark read" was doing it on every
+    // click. For an already-populated title the list is kept fresh by the page's own
+    // auto-capture and, if the reader is open, by its loadSiblings subscriber - both
+    // cooldown-gated.
+    //
+    // But a title being tracked for the FIRST time may have no other populate path at
+    // all: auto-capture bails before scheduling anything when the user has auto-add
+    // off, and the on-page panel's prev/next comes from a plain DB read that never
+    // triggers a crawl. Schedule the populate exactly once - when THIS track created
+    // the manga record. A count-based heuristic can't tell "not yet populated" from "a
+    // real oneshot with one chapter", so it re-crawled a oneshot on every revisit; the
+    // creation flag is unambiguous and fires only on the genuine first track.
+    if (tracked.created) {
+        if (mangaInfo) {
+            scheduleChapterListRefresh(source, mangaInfo.sourceMangaId, mangaInfo.mangaUrl, tracked.mangaId)
+        }
+        // trackExternalChapter titles a fresh record from the chapter URL slug, which is a
+        // placeholder at best ("Chapter", "Title No:95") - upgrade it to the real title and
+        // cover so the new entry is recognizable in the library. Use the metadata the
+        // resolve above already returned when we have it, otherwise best-effort pull it by
+        // series id, mirroring the auto-capture external-track path (capture.ts).
+        if (resolvedManga) {
+            const details: SeriesDetails = {}
+            if (resolvedManga.manga.title && !isSlugLikeTitle(resolvedManga.manga.title)) {
+                details.name = {
+                    title: resolvedManga.manga.title,
+                    normalizedTitle: resolvedManga.manga.title.toLocaleLowerCase("en").replace(/\s+/g, " ")
+                }
+            }
+            const { coverUrl } = resolvedManga.manga
+            if (isPublicCoverUrl(coverUrl)) details.coverUrl = coverUrl
+            if (Object.keys(details).length > 0) await setSeriesDetails(tracked.mangaId, details)
+        } else if (mangaInfo) {
+            inBackground(refreshExternalMangaMetadata(source.manifest.id, mangaInfo, tracked.mangaId))
+        }
+    } else if (mangaInfo && !tracked.onAnotherSite && isPlaceholderTitle(tracked.title, mangaInfo.sourceMangaId)) {
+        // Not first creation, but the title is still a slug placeholder - the manga page was
+        // gated when the entry was minted and no periodic job re-derives title. Retry the
+        // recovery on this visit so it doesn't stay a slug forever (mirrors capture.ts).
+        inBackground(refreshExternalMangaMetadata(source.manifest.id, mangaInfo, tracked.mangaId))
+    }
+    return { supported: true as const, ...tracked }
+}
+
 export const readerHandlers: HandlerMap = {
     // Name + tip link of a source, for the reader header's support buttons.
     "source:info": async request => {
@@ -387,10 +548,11 @@ export const readerHandlers: HandlerMap = {
             autoAdd
         }
         if (urlFromOtherSite(ctx, request.url)) return none
+        const { url, forPage } = onSiteAddress(request.url)
         // Look up cached chapters from DB - no network call needed.
         // auto-capture already stored chapters when the user first visited.
-        let chRecord = await db.chapters.where("url").equals(request.url).first()
-        if (!chRecord) chRecord = await findChapterByNumberInUrl(request.url)
+        let chRecord = await db.chapters.where("url").equals(url).first()
+        if (!chRecord) chRecord = await findChapterByNumberInUrl(url)
         if (!chRecord) return none
         const manga = await db.manga.get(chRecord.mangaId)
         if (!manga) return none
@@ -427,8 +589,8 @@ export const readerHandlers: HandlerMap = {
         const prev = idx > 0 ? stepTo(siblings[idx - 1]) : null
         const next = idx >= 0 && idx < siblings.length - 1 ? stepTo(siblings[idx + 1]) : null
         return {
-            prevUrl: prev?.url ?? null,
-            nextUrl: next?.url ?? null,
+            prevUrl: prev ? forPage(prev.url) : null,
+            nextUrl: next ? forPage(next.url) : null,
             mangaTitle: manga.title,
             chapterTitle: chRecord.title ?? null,
             // ARCH TRACK A: the work context the panel needs to ask for the best version.
@@ -520,124 +682,16 @@ export const readerHandlers: HandlerMap = {
 
     "chapter:track": async (request, ctx) => {
         if (urlFromOtherSite(ctx, request.url)) return { supported: false as const }
-        const parsedUrl = new URL(request.url)
-        await learnSiteChapterAddress(parsedUrl)
-        const source = findSource(parsedUrl)
-        const pageType = source?.match(parsedUrl)
-        if (!source || pageType !== "chapter") {
-            // The caller tells the user which address to paste instead, so a series page is named as one.
-            return pageType === "manga"
-                ? { supported: false as const, seriesPage: true as const }
-                : { supported: false as const }
-        }
-        void recordAnalyticsEvent({
-            event: "on_site_track",
-            sourceId: source.manifest.id,
-            ts: Date.now()
-        })
-        // Prefer the adapter's URL-level series id. When the adapter can't derive one from a
-        // chapter URL (e.g. MangaDex's /chapter/<uuid>, which carries no series id, and has no
-        // parseMangaUrl at all), a plain URL track keys the entry off deriveSlug's generic
-        // first path segment - "chapter" - so EVERY distinct title on that source collapses
-        // onto one shared record. A manual mark on a new title then silently merges into the
-        // first one tracked and never appears as its own library entry - the "Mark read
-        // doesn't add the manga" report. Resolve the chapter once to recover the real series
-        // id (unique per title, stable across its chapters) so the entry is a proper,
-        // per-title record instead of a colliding stub.
-        let mangaInfo = source.parseMangaUrl?.(parsedUrl) ?? undefined
-        let resolvedManga: Awaited<ReturnType<typeof resolveChapterUrl>>["manga"] | undefined
-        let resolvedChapterSortKey: number | undefined
-        if (!mangaInfo) {
-            try {
-                const resolved = await resolveChapterUrl(request.url)
-                await adoptFormerSeriesEntries(resolved.manga)
-                resolvedManga = resolved.manga
-                resolvedChapterSortKey = resolved.chapter.sortKey
-                mangaInfo = { sourceMangaId: resolved.manga.sourceMangaId, mangaUrl: resolved.manga.url }
-            } catch {
-                // Offline / bot-blocked - fall through to the lightweight URL track below so
-                // the read is still recorded, even if the entry stays a URL-keyed stub.
-            }
-        }
-        // A source whose URL holds only an internal chapter id is numbered from the label the page shows,
-        // and so is any address whose number is sized like an id ("/chapter-664275").
-        const urlNumber = chapterNumberInPath(parsedUrl.pathname)
-        const labelNumber =
-            request.label !== undefined &&
-            (isTextNumberedSource(source.manifest.id) || (urlNumber !== undefined && urlNumber >= OPAQUE_ID_MIN))
-                ? parseChapterLabel(request.label).number
-                : undefined
-        // An address with no number at all is numbered from the chapter page the resolve above read.
-        const pageNumber =
-            urlNumber === undefined && Number.isFinite(resolvedChapterSortKey) ? resolvedChapterSortKey : undefined
-        const number = labelNumber ?? pageNumber
-        // A page can draw over its panel, so a Mark read from the page adds a new title only when auto-add
-        // would have added it on the visit anyway.
-        const createIfMissing = !fromContentScript(ctx) || (await getSettings()).autoAdd
-        const tracked = await trackExternalChapter({
-            ...visitTo(source, request.url),
-            ...(createIfMissing ? {} : { createIfMissing: false }),
-            ...(number !== undefined ? { number } : {}),
-            ...(mangaInfo ? { mangaInfo } : {}),
-            matchers: seriesMatchers(source)
-        })
-        if (!tracked.tracked) {
-            diag.warn("capture", "Mark read not recorded: the title could not be read and the address names none", {
-                source: source.manifest.id,
-                path: new URL(request.url).pathname
-            })
-        }
-        // No chapter-list refresh on a title that already has one. Marking a chapter read
-        // must never re-open a tab crawl: on a getChapterListUrl source (Webtoons) that
-        // crawl opens up to 20 background tabs, and "Mark read" was doing it on every
-        // click. For an already-populated title the list is kept fresh by the page's own
-        // auto-capture and, if the reader is open, by its loadSiblings subscriber - both
-        // cooldown-gated.
-        //
-        // But a title being tracked for the FIRST time may have no other populate path at
-        // all: auto-capture bails before scheduling anything when the user has auto-add
-        // off, and the on-page panel's prev/next comes from a plain DB read that never
-        // triggers a crawl. Schedule the populate exactly once - when THIS track created
-        // the manga record. A count-based heuristic can't tell "not yet populated" from "a
-        // real oneshot with one chapter", so it re-crawled a oneshot on every revisit; the
-        // creation flag is unambiguous and fires only on the genuine first track.
-        if (tracked.created) {
-            if (mangaInfo) {
-                scheduleChapterListRefresh(source, mangaInfo.sourceMangaId, mangaInfo.mangaUrl, tracked.mangaId)
-            }
-            // trackExternalChapter titles a fresh record from the chapter URL slug, which is a
-            // placeholder at best ("Chapter", "Title No:95") - upgrade it to the real title and
-            // cover so the new entry is recognizable in the library. Use the metadata the
-            // resolve above already returned when we have it, otherwise best-effort pull it by
-            // series id, mirroring the auto-capture external-track path (capture.ts).
-            if (resolvedManga) {
-                const details: SeriesDetails = {}
-                if (resolvedManga.manga.title && !isSlugLikeTitle(resolvedManga.manga.title)) {
-                    details.name = {
-                        title: resolvedManga.manga.title,
-                        normalizedTitle: resolvedManga.manga.title.toLocaleLowerCase("en").replace(/\s+/g, " ")
-                    }
-                }
-                const { coverUrl } = resolvedManga.manga
-                if (isPublicCoverUrl(coverUrl)) details.coverUrl = coverUrl
-                if (Object.keys(details).length > 0) await setSeriesDetails(tracked.mangaId, details)
-            } else if (mangaInfo) {
-                inBackground(refreshExternalMangaMetadata(source.manifest.id, mangaInfo, tracked.mangaId))
-            }
-        } else if (mangaInfo && !tracked.onAnotherSite && isPlaceholderTitle(tracked.title, mangaInfo.sourceMangaId)) {
-            // Not first creation, but the title is still a slug placeholder - the manga page was
-            // gated when the entry was minted and no periodic job re-derives title. Retry the
-            // recovery on this visit so it doesn't stay a slug forever (mirrors capture.ts).
-            inBackground(refreshExternalMangaMetadata(source.manifest.id, mangaInfo, tracked.mangaId))
-        }
-        return { supported: true as const, ...tracked }
+        return trackChapterOnSite(request, ctx)
     },
 
     // A reader page the user has not followed, seen from their own tab. Keeps a local tracking-only record
     // (the visit as progress, the title as a row) so the list the page shows has a title to attach to.
     // No source is registered for it, so it is never fetched for in the background, and the identity is
     // only a namespaced id. Declines without error when the site is registered (chapter:track owns it),
-    // is not one the extension may observe, or the request came from a different site's page.
+    // is not one the extension may observe, or the request came from a different site's page. On the www twin of
+    // a registered site whose source reads the chapter, only a detected title that already exists is updated: the
+    // visit itself is recorded under the site's own source.
     "work:track-detected": async (request, ctx) => {
         const none = { supported: false as const }
         const parsedUrl = new URL(request.url)
@@ -665,6 +719,10 @@ export const readerHandlers: HandlerMap = {
         // recreates the detected title a move has emptied, and this no longer rests on transaction ordering.
         const tracked = await holdPromotion(page.sourceId, async () => {
             if (findSource(parsedUrl)) return undefined
+            // The site's own source records this chapter on its own address (a page number in the address aside), so a
+            // detected title left from before it was added still gets the reading, and none is created. A twin page
+            // the site does not read as a chapter is kept here.
+            const filedElsewhere = siteAddressOf(request.url) !== request.url
             const track = (mayAdd: boolean) =>
                 trackExternalChapter({
                     url: request.url,
@@ -676,9 +734,10 @@ export const readerHandlers: HandlerMap = {
                     mangaInfo: { sourceMangaId: page.sourceMangaId, mangaUrl: page.mangaUrl },
                     ...(number !== undefined ? { number } : {})
                 })
-            const result = settings.autoAdd
-                ? await holdAutoAdd(async () => track(await autoAddAllowed(page.sourceId)))
-                : await track(false)
+            const result =
+                settings.autoAdd && !filedElsewhere
+                    ? await holdAutoAdd(async () => track(await autoAddAllowed(page.sourceId)))
+                    : await track(false)
             if (result.created) {
                 // trackExternalChapter titles a fresh record from a generic path segment; the series slug read
                 // from this site's own chapter address is a better placeholder.
@@ -691,6 +750,19 @@ export const readerHandlers: HandlerMap = {
             return result
         })
         if (!tracked) return none
+        // A detected panel still up on a twin page the site reads (put up before the site was added) reports the
+        // chapter here: it is recorded under the site's own source, as read only when the panel or the settings say
+        // so, and the panel is told it was kept there, so the reading is never lost between the two.
+        if (siteAddressOf(request.url) !== request.url) {
+            const onSite = await trackChapterOnSite(
+                { url: request.url, label: request.label },
+                ctx,
+                request.markRead === true ? true : settings.markReadOnVisit
+            ).catch(() => undefined)
+            if (!tracked.tracked && onSite?.supported && onSite.tracked) {
+                return { ...onSite, retry: false }
+            }
+        }
         // The page the visit came from names its series better than its address does.
         const tabId = ctx.sender?.tab?.id
         if (
@@ -749,7 +821,9 @@ export const readerHandlers: HandlerMap = {
     // refresh for paginated sources). Ships to every user alongside the panel.
     "work:chapter-list": async (request, ctx) => {
         if (urlFromOtherSite(ctx, request.url)) return []
-        return chapterListForUrl(request.url)
+        const { url, forPage } = onSiteAddress(request.url)
+        const list = await chapterListForUrl(url)
+        return url === request.url ? list : list.map(chapter => ({ ...chapter, url: forPage(chapter.url) }))
     },
 
     // The mode the on-site panel belongs in for a page it navigated to without a reload: official and
@@ -763,9 +837,11 @@ export const readerHandlers: HandlerMap = {
             return null
         }
         const sites = await getCachedOfficialSites()
-        const source = findSource(parsed)
+        // A chapter on the www twin of a registered site is that site's, so it gets the followed panel.
+        const own = new URL(onSiteAddress(request.url).url)
+        const source = findSource(own)
         if (source) {
-            if (source.match(parsed) !== "chapter") return null
+            if (source.match(own) !== "chapter") return null
             if (isOfficialHost(parsed.hostname, sites)) return { mode: "official" as const, renderedSelectors: null }
             return {
                 mode: "followed" as const,
@@ -791,9 +867,13 @@ export const readerHandlers: HandlerMap = {
     "work:record-chapter-list": async (request, ctx) => {
         const none = { recorded: 0, advanced: false }
         if (urlFromOtherSite(ctx, request.url)) return none
-        const pageUrl = new URL(request.url)
+        const { url } = onSiteAddress(request.url)
+        const pageUrl = new URL(url)
         const source = findSource(pageUrl)
         if (!source) return recordDetectedList(request)
+        // On the www twin, links to the page's own host are read as the site's own addresses.
+        const items =
+            url === request.url ? request.items : request.items.map(item => ({ ...item, url: siteAddressOf(item.url) }))
         // A profile source carries its granted tab origins; an official source's are its manifest domains.
         const origins = tabOriginsForSource(source.manifest.id) ?? source.manifest.domains.map(d => `https://${d}/*`)
         if (origins.length === 0) return none
@@ -803,18 +883,18 @@ export const readerHandlers: HandlerMap = {
         if (manga && manga.sourceId !== sourceId) manga = undefined
         if (!manga && info) manga = await db.manga.get(`${sourceId}:manga:${info.sourceMangaId}`)
         if (!manga) {
-            const chapter = await db.chapters.where("url").equals(request.url).first()
+            const chapter = await db.chapters.where("url").equals(url).first()
             manga = chapter ? await db.manga.get(chapter.mangaId) : undefined
         }
         const sourceMangaId = manga?.sourceMangaId ?? info?.sourceMangaId
         if (!manga || !sourceMangaId) return none
-        if (isOnAnotherSite(manga, visitTo(source, request.url))) return none
+        if (isOnAnotherSite(manga, visitTo(source, url))) return none
         const chapters = chaptersFromObservedList({
             ...observedTargetOf(source, origins),
             sourceMangaId,
             mangaId: manga.id,
             numberFromUrl: !isTextNumberedSource(sourceId),
-            items: request.items
+            items
         })
         return recordObservedChapters({ mangaId: manga.id, chapters })
     },
@@ -831,8 +911,9 @@ export const readerHandlers: HandlerMap = {
     "work:best-for-url": async (request, handlerCtx) => {
         const none = { hasBetter: false as const }
         if (urlFromOtherSite(handlerCtx, request.url)) return none
-        let chRecord = await db.chapters.where("url").equals(request.url).first()
-        if (!chRecord) chRecord = await findChapterByNumberInUrl(request.url)
+        const { url } = onSiteAddress(request.url)
+        let chRecord = await db.chapters.where("url").equals(url).first()
+        if (!chRecord) chRecord = await findChapterByNumberInUrl(url)
         if (!chRecord) return none
         const manga = await db.manga.get(chRecord.mangaId)
         if (!manga) return none

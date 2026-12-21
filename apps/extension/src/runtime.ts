@@ -373,9 +373,9 @@ const requestSchemas = {
             type: z.literal("source:add-from-tab"),
             url: z.url(),
             tabId: z.number().int().nonnegative().optional(),
-            // True when the popup requested the site's host access itself for this add, so a failed add
-            // revokes it.
-            grantedByCaller: z.boolean().optional()
+            // The site's origins whose access the popup was given for this add, not held before the click: a failed
+            // add gives back these alone.
+            grantedOrigins: z.array(z.string().max(300)).max(8).optional()
         }),
     // Turns a switched-off library site back on from one of its pages, once the popup holds its access.
     "source:turn-on": () =>
