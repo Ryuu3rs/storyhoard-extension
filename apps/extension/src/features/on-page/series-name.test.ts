@@ -269,4 +269,95 @@ describe("seriesNameFromPage", () => {
             expect(seriesNameFromTitle("(Webtoon) Re:Lantern Keeper Chapter 3", at)).toBe("Re:Lantern Keeper")
         })
     })
+
+    describe("a series name that starts with Read or ends with Online", () => {
+        it.each([
+            ["Read or Dream", "read-or-dream"],
+            ["Lantern Online", "lantern-online"],
+            ["Hearth for Free", "hearth-for-free"]
+        ])("keeps %s whole when the heading and the slug both spell it", (name, slug) => {
+            const signals = { ogTitle: `${name} Chapter 3 - Demo`, heading: name }
+            expect(seriesNameFromPage(signals, { slug, host: "demo.example" })).toBe(name)
+        })
+
+        it("keeps the whole name when the slug spells it, with or without a heading", () => {
+            const host = "demo.example"
+            expect(seriesNameFromTitle("Read or Dream Chapter 3 - Demo", { slug: "read-or-dream", host })).toBe(
+                "Read or Dream"
+            )
+            expect(seriesNameFromTitle("Lantern Online Chapter 3", { slug: "lantern-online-3f9c2b71", host })).toBe(
+                "Lantern Online"
+            )
+            expect(
+                seriesNameFromPage(
+                    { ogTitle: "Read or Dream Chapter 3", heading: "Read or Dream" },
+                    { slug: "read-or-dream-3f9c2b71", host }
+                )
+            ).toBe("Read or Dream")
+            expect(seriesNameFromPage({ heading: "Lantern Online Chapter 3" }, { slug: "lantern-online", host })).toBe(
+                "Lantern Online"
+            )
+            expect(seriesNameFromTitle("Read Lantern Online Chapter 3", { slug: "lantern-online", host })).toBe(
+                "Lantern Online"
+            )
+            expect(seriesNameFromPage({ heading: "Read Lantern Online" }, { slug: "lantern-online", host })).toBe(
+                "Lantern Online"
+            )
+        })
+
+        it("takes reading words off when neither the heading nor the slug spells them", () => {
+            const demo = { slug: "demo-title", host: "demo.example" }
+            expect(seriesNameFromTitle("Read Demo Title Online Free", demo)).toBe("Demo Title")
+            expect(seriesNameFromTitle("Read Demo Title Online for Free - Chapter 3", demo)).toBe("Demo Title")
+            expect(seriesNameFromTitle("Demo Title Chapter 3 Read Online", demo)).toBe("Demo Title")
+            expect(
+                seriesNameFromPage({ ogTitle: "Read Demo Title Online Free", heading: "Read Demo Title Online" }, demo)
+            ).toBe("Demo Title")
+            expect(seriesNameFromTitle("Read Demo Title Online", { ...demo, slug: "48213" })).toBe("Demo Title")
+            expect(seriesNameFromPage({ heading: "Read Demo Title Online" }, { ...demo, slug: "48213" })).toBe(
+                "Demo Title"
+            )
+        })
+    })
+
+    it("does not let a heading of only a weak word shorten the name", () => {
+        expect(
+            seriesNameFromPage({ ogTitle: "The Comic Chapter 3", heading: "The" }, { slug: "48213", host: HOST })
+        ).toBe("The Comic")
+    })
+
+    describe("a part, issue or number label that belongs to the series name", () => {
+        it.each([
+            ["Lantern Keeper Part 2", "lantern-keeper-part-2"],
+            ["Lantern Keeper Issue 7", "lantern-keeper-issue-7"],
+            ["Lantern Keeper #1", "lantern-keeper-1"]
+        ])("keeps %s when the heading and the slug carry it", (name, slug) => {
+            const signals = { ogTitle: `${name} Chapter 3 - Demo`, heading: name }
+            expect(seriesNameFromPage(signals, { slug, host: "demo.example" })).toBe(name)
+        })
+
+        it("still cuts the label when nothing shows it is part of the name", () => {
+            expect(seriesNameFromTitle("Lantern Keeper Part 2", at)).toBe("Lantern Keeper")
+            expect(seriesNameFromTitle("Lantern Keeper Issue 7 - Reader Demo", at)).toBe("Lantern Keeper")
+            expect(
+                seriesNameFromPage(
+                    { ogTitle: "Lantern Keeper #12 - Reader Demo", heading: "Lantern Keeper" },
+                    { slug: "48213", host: HOST }
+                )
+            ).toBe("Lantern Keeper")
+            expect(seriesNameFromTitle("Lantern Keeper Part 2 Chapter 3", at)).toBe("Lantern Keeper")
+            expect(
+                seriesNameFromPage(
+                    { ogTitle: "Lantern Keeper Part 2 Chapter 3", heading: "Lantern Keeper Part 2" },
+                    { slug: "48213", host: HOST }
+                )
+            ).toBe("Lantern Keeper")
+            expect(
+                seriesNameFromTitle("Lantern Keeper #3 - Reader Demo", {
+                    slug: "lantern-keeper-01HZX4N8Q2W6E9R3T7Y5U1I0PA",
+                    host: HOST
+                })
+            ).toBe("Lantern Keeper")
+        })
+    })
 })
