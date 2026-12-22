@@ -411,7 +411,9 @@ describe("a site whose chapter addresses end in their first page", () => {
         ["/manga/demo-title", (n: number) => `/manga/demo-title/c00${n}/1.html`],
         ["/manga/demo-title", (n: number) => `/manga/demo-title/chapter-${n}/page-1`],
         ["/manga/demo-title", (n: number) => `/manga/demo-title/chapter-${n}/p1`],
-        ["/demo-title", (n: number) => `/demo-title/chapter-${n}/page-1`]
+        ["/manga/demo-title", (n: number) => `/manga/demo-title/chapter-${n}/1`],
+        ["/demo-title", (n: number) => `/demo-title/chapter-${n}/page-1`],
+        ["/demo-title", (n: number) => `/demo-title/chapter-${n}/1`]
     ] as const
     const at = (path: string) => `https://${B_HOST}${path}`
     const kindOf = (path: string) => findSource(new URL(at(path)))?.match(new URL(at(path)))
@@ -434,7 +436,7 @@ describe("a site whose chapter addresses end in their first page", () => {
         expect((await db.chapters.where("mangaId").equals("f1").toArray()).map(row => row.sortKey)).toEqual([6])
     })
 
-    it.each(FORMS.slice(0, 3))(
+    it.each(FORMS.slice(0, 4))(
         "learns the address on the next read when it was turned on without one (series %s)",
         async (series, chapter) => {
             await db.manga.put(pulled("f1", B_ID, at(series)))
@@ -453,6 +455,8 @@ describe("a site whose chapter addresses end in their first page", () => {
         "/manga/demo-title/c006/2.html",
         "/manga/demo-title/chapter-6/page-2",
         "/manga/demo-title/chapter-6/page-11",
+        "/manga/demo-title/chapter-6/2",
+        "/manga/demo-title/chapter-6/raw/1",
         "/manga/demo-title/chapter-6/comments/1.html",
         "/manga/demo-title/12/1",
         "/manga/demo-title/c012/1"
@@ -478,6 +482,27 @@ describe("a site whose chapter addresses end in their first page", () => {
             expect(profile.match).toEqual({ manga: "^/manga/([^/]+)/?$" })
         }
     )
+
+    it("records chapter 4 for a visit to its first page, and nothing for a page of a bare chapter number", async () => {
+        await db.manga.bulkPut([
+            pulled("f1", B_ID, at("/manga/demo-title"), { sourceUrl: at("/manga/demo-title/chapter-3/1") }),
+            pulled("f2", B_ID, at("/manga/4"))
+        ])
+        await saveLibrarySiteProfile((await librarySiteProfile(B_ID))!)
+        await resyncStoredArchProfiles()
+
+        expect(await read("/manga/demo-title/chapter-4/1")).toMatchObject({ added: true })
+        for (const path of ["/manga/demo-title/4/1", "/manga/86/4/1", "/manga/demo-title/chapter-5/2"]) {
+            await handleTabUpdated(7, { url: at(path) }, { url: at(path) })
+            await read(path)
+        }
+
+        expect((await db.manga.toArray()).map(row => [row.id, row.lastReadChapterNumber])).toEqual([
+            ["f1", 4],
+            ["f2", undefined]
+        ])
+        expect((await db.chapters.toArray()).map(row => [row.mangaId, row.sortKey])).toEqual([["f1", 4]])
+    })
 
     it("still reads a series whose name is a number", async () => {
         await db.manga.put(pulled("f1", B_ID, at("/manga/86"), { sourceUrl: at("/manga/86/12") }))

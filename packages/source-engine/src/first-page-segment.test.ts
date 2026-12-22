@@ -2,12 +2,23 @@ import { describe, expect, it } from "vitest"
 import { holdsSeries, isFirstPageSegment } from "./draft"
 
 describe("a segment that marks the first page of a chapter", () => {
-    it.each(["page-1", "Page-1", "PAGE_1", "page1", "page-01", "pages-1", "p1", "p-1", "pg1", "1.html", "001.htm"])(
-        "%s is one",
-        segment => {
-            expect(isFirstPageSegment(segment)).toBe(true)
-        }
-    )
+    it.each([
+        "page-1",
+        "Page-1",
+        "PAGE_1",
+        "page1",
+        "page-01",
+        "pages-1",
+        "p1",
+        "p-1",
+        "pg1",
+        "1.html",
+        "001.htm",
+        "1",
+        "01"
+    ])("%s is one", segment => {
+        expect(isFirstPageSegment(segment)).toBe(true)
+    })
 
     it.each([
         "page-2",
@@ -16,6 +27,12 @@ describe("a segment that marks the first page of a chapter", () => {
         "page-21",
         "p11",
         "2.html",
+        "2",
+        "10",
+        "11",
+        "21",
+        "1.5",
+        "1-2",
         "11.html",
         "1.jpg",
         "page-1.zip",

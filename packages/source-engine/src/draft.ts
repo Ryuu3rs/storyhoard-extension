@@ -317,10 +317,8 @@ const BARE_FILE_EXTENSION = new RegExp(`^\\.${PAGE_FILE_TYPE}$`)
 export function isFirstPageMarker(afterNumber: string): boolean {
     return FIRST_PAGE_POST.test(afterNumber)
 }
-// The same first page written as its own path segment after the chapter ("/chapter-12/page-1", "/c012/1.html").
-const FIRST_PAGE_SEGMENT = new RegExp(
-    `^(?:${anyCase("(?:pages?|pg|p)")}[-_.]?0*1(?:\\.${PAGE_FILE_TYPE})?|0*1\\.${PAGE_FILE_TYPE})$`
-)
+// The same first page written as its own path segment after the chapter ("/chapter-12/page-1", "/chapter-12/1").
+const FIRST_PAGE_SEGMENT = new RegExp(`^(?:${anyCase("(?:pages?|pg|p)")}[-_.]?)?0*1(?:\\.${PAGE_FILE_TYPE})?$`)
 export function isFirstPageSegment(segment: string): boolean {
     return FIRST_PAGE_SEGMENT.test(segment)
 }

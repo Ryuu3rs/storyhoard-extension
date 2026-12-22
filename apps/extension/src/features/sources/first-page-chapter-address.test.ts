@@ -62,7 +62,9 @@ describe("a first page written as its own segment", () => {
         ["/manga/demo-title/chapter-12/page-1", "/manga/other-title/chapter-13/page-2"],
         ["/manga/demo-title/chapter-12/p1", "/manga/other-title/chapter-13/p2"],
         ["/manga/demo-title/chapter-12-the-fight/page-1", "/manga/other-title/chapter-13/page-11"],
-        ["/demo-title/chapter-12/page-1", "/other-title/chapter-13/page-2"]
+        ["/demo-title/chapter-12/page-1", "/other-title/chapter-13/page-2"],
+        ["/manga/demo-title/chapter-12/1", "/manga/other-title/chapter-13/2"],
+        ["/demo-title/chapter-12/1", "/other-title/chapter-13/11"]
     ])("%s names its series, and its shape does not read %s", (path, laterPage) => {
         const { chapterMatch } = deriveChapterShape(path)!
         expect(seriesKeyOfChapterAddress(chapterMatch, path, "turn-on")).toBe("demo-title")
@@ -87,7 +89,11 @@ describe("a first page written as its own segment", () => {
         "/manga/demo-title/chapter-12/page-1/comments",
         "/manga/demo-title/c012/2.html",
         "/manga/demo-title/c012/11.html",
+        "/manga/demo-title/chapter-12/2",
+        "/manga/demo-title/chapter-12/11",
+        "/manga/demo-title/chapter-12/1/2",
         "/manga/demo-title/12/1",
+        "/manga/86/12/1",
         "/manga/demo-title/c012/1",
         "/manga/demo-title/vol-2/1",
         "/read/demo-title/12.5/1"
@@ -102,6 +108,8 @@ describe("a first page written as its own segment", () => {
         ["/manga/86/12", "86"],
         ["/manga/en/86/12", "86"],
         ["/manga/demo-title/12", "demo-title"],
+        ["/manga/86/chapter-12/1", "86"],
+        ["/manga/86/1", "86"],
         ["/comic/111/demo-title/12", "demo-title"]
     ])("%s still names the series %s", (path, series) => {
         const { chapterMatch } = deriveChapterShape(path)!
