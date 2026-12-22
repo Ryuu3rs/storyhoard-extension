@@ -26,15 +26,15 @@ async function finishSiteGrant(added?: string[]): Promise<boolean> {
     const target = { url: intent.url, ...(intent.tabId !== undefined ? { tabId: intent.tabId } : {}) }
     // An intent saved by an older build does not say what the click granted: only what this grant added goes back.
     const grantedOrigins = intent.granted ?? added?.filter(origin => intent.origins.includes(origin)) ?? []
+    const ownGrant = !added || added.every(origin => intent.origins.includes(origin))
     const result =
-        intent.kind === "add" ? await addSourceFromTab({ ...target, grantedOrigins }) : await turnOnSiteFromTab(target)
-    if (!result.ok) {
-        const ownGrant = !added || added.every(origin => intent.origins.includes(origin))
-        if (intent.kind === "turn-on" && result.reason !== "not-off" && ownGrant) {
-            await browser.permissions.remove({ origins: intent.origins }).catch(() => false)
-        }
-        return false
-    }
+        intent.kind === "add"
+            ? await addSourceFromTab({ ...target, grantedOrigins })
+            : await turnOnSiteFromTab({
+                  ...target,
+                  ...(ownGrant && grantedOrigins.length > 0 ? { grantedOrigins } : {})
+              })
+    if (!result.ok) return false
     if (!result.carriedOver) await captureChapter(intent.url).catch(() => undefined)
     return true
 }
