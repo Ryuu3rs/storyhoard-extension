@@ -364,7 +364,6 @@ describe.each([
         let release!: () => void
         settingsGate.wait = new Promise(resolve => (release = resolve))
         const marked = panelReport({ markRead: true })
-        settingsGate.wait = undefined
         await follow()
         release()
         expect(await marked).toMatchObject({ tracked: true, mangaId: SECOND_TITLE })
@@ -470,6 +469,32 @@ async function openedWhileOff(): Promise<void> {
     await loaded()
 }
 
+const READS = ["address only", "whole chapter"] as const
+
+// The site's answer for a chapter waits until released, then is the chapter or a refusal.
+function holdChapterRead(how: (typeof READS)[number]) {
+    let release!: () => void
+    const gate = new Promise<void>(resolve => (release = resolve))
+    const asked = vi.fn()
+    const match = sourceRegistry.match.bind(sourceRegistry)
+    vi.spyOn(sourceRegistry, "match").mockImplementation(url => {
+        const source = match(url)
+        if (!source) return undefined
+        const resolveChapter: typeof source.resolveChapter = async (...input) => {
+            asked()
+            await gate
+            if (how === "address only") throw new Error("blocked")
+            return await source.resolveChapter(...input)
+        }
+        return { ...source, resolveChapter }
+    })
+    return { release, started: () => vi.waitFor(() => expect(asked).toHaveBeenCalled()) }
+}
+
+afterEach(() => {
+    if (vi.isMockFunction(sourceRegistry.match)) vi.mocked(sourceRegistry.match).mockRestore()
+})
+
 describe("a title removed while a chapter of it stays open", () => {
     it("stays removed when the page rewrites its fragment before the site is turned on", async () => {
         await openedWhileOff()
@@ -553,34 +578,16 @@ describe("a title removed while a chapter of it stays open", () => {
         expect(await siteTitles()).toEqual([])
     })
 
-    it.each(["address only", "whole chapter"])(
-        "stays removed when that happens while its visit is being read (%s)",
-        async how => {
-            await openedWhileOff()
-            let release!: () => void
-            const gate = new Promise<void>(resolve => (release = resolve))
-            const reading = vi.fn()
-            const match = sourceRegistry.match.bind(sourceRegistry)
-            vi.spyOn(sourceRegistry, "match").mockImplementation(url => {
-                const source = match(url)
-                if (!source) return undefined
-                const resolveChapter: typeof source.resolveChapter = async (...asked) => {
-                    reading()
-                    await gate
-                    if (how === "address only") throw new Error("blocked")
-                    return await source.resolveChapter(...asked)
-                }
-                return { ...source, resolveChapter }
-            })
-            await turnOnFromFirstTab()
-            await vi.waitFor(() => expect(reading).toHaveBeenCalled())
-            await remove(SECOND_TITLE)
-            release()
-            await settle()
-            vi.mocked(sourceRegistry.match).mockRestore()
-            expect(await siteTitles()).toEqual([])
-        }
-    )
+    it.each(READS)("stays removed when that happens while its visit is being read (%s)", async how => {
+        await openedWhileOff()
+        const reading = holdChapterRead(how)
+        await turnOnFromFirstTab()
+        await reading.started()
+        await remove(SECOND_TITLE)
+        reading.release()
+        await settle()
+        expect(await siteTitles()).toEqual([])
+    })
 
     it.each([
         ["before", [SECOND_TAB, THIRD_TAB]],
@@ -643,15 +650,14 @@ it("records a chapter open on its second page when the site is added within a mi
     expect(await siteTitles()).toEqual([SECOND_TITLE])
 })
 
-it("records nothing for a site removed while the visit was being recorded", async () => {
+it.each(READS)("records nothing for a site removed while its chapter was being read (%s)", async how => {
     await addFromFirstTab()
     await settle()
-    let release!: () => void
-    settingsGate.wait = new Promise(resolve => (release = resolve))
+    const reading = holdChapterRead(how)
     const capture = captureChapter(SECOND_URL)
-    settingsGate.wait = undefined
+    await reading.started()
     await deleteImportedProfile(HOST)
-    release()
+    reading.release()
     await capture
     expect(await secondTab()).toMatchObject({ titles: [], chapters: [] })
 })
