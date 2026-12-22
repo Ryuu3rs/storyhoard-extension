@@ -2,7 +2,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest"
 
 const mocks = vi.hoisted(() => ({
     mangaGet: vi.fn(),
-    saveResolvedChapter: vi.fn(),
+    saveResolvedChapter: vi.fn(async (input: { chapter: unknown }) => input.chapter),
     saveProgress: vi.fn(),
     setSeriesDetails: vi.fn(),
     cacheCover: vi.fn(),
