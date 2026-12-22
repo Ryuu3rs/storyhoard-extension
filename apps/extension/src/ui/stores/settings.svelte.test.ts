@@ -106,4 +106,54 @@ describe("settings store", () => {
         expect(add).toHaveBeenCalledTimes(2)
         stopC()
     })
+
+    it("reads the settings again when one was saved while the answer was on its way", async () => {
+        const store = await freshStore()
+        let answerOld!: (settings: AppSettings) => void
+        sendRuntimeMessage
+            .mockImplementationOnce(() => new Promise(resolve => (answerOld = resolve)))
+            .mockResolvedValue(stored({ dailyGoal: 5 }))
+        const read = store.read()
+        await Promise.resolve()
+        await store.update({ dailyGoal: 5 })
+        answerOld(stored({ dailyGoal: 0 }))
+
+        expect((await read).dailyGoal).toBe(5)
+        expect(sendRuntimeMessage.mock.calls.map(([r]) => r.type)).toEqual([
+            "settings:get",
+            "settings:update",
+            "settings:get"
+        ])
+    })
+
+    it("waits for a save on its way before it reads, also for one that fails", async () => {
+        const store = await freshStore()
+        let failSave!: (cause: Error) => void
+        sendRuntimeMessage
+            .mockImplementationOnce(() => new Promise((_, reject) => (failSave = reject)))
+            .mockResolvedValue(stored({ dailyGoal: 2 }))
+        const save = store.update({ dailyGoal: 5 }).catch(() => "failed")
+        const read = store.read()
+        await new Promise(resolve => setTimeout(resolve, 5))
+        expect(sendRuntimeMessage).toHaveBeenCalledTimes(1)
+        failSave(new Error("no"))
+        expect(await save).toBe("failed")
+        expect((await read).dailyGoal).toBe(2)
+    })
+
+    it("reads the settings in the end when a save is never answered", async () => {
+        const store = await freshStore()
+        vi.useFakeTimers()
+        try {
+            sendRuntimeMessage
+                .mockImplementationOnce(() => new Promise(() => undefined))
+                .mockResolvedValue(stored({ dailyGoal: 2 }))
+            void store.update({ dailyGoal: 5 })
+            const read = store.read()
+            await vi.advanceTimersByTimeAsync(60_000)
+            expect((await read).dailyGoal).toBe(2)
+        } finally {
+            vi.useRealTimers()
+        }
+    })
 })

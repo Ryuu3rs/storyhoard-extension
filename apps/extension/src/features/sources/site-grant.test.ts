@@ -63,11 +63,11 @@ describe("finishing a site the popup asked access for", () => {
         expect(mocks.captureChapter).not.toHaveBeenCalled()
     })
 
-    it("gives the access back when turning the site on fails", async () => {
-        store[SITE_GRANT_INTENT_KEY] = intent("turn-on")
+    it("hands the turn-on the access the click was given, to give back if it fails", async () => {
+        store[SITE_GRANT_INTENT_KEY] = { ...intent("turn-on"), granted: ORIGINS }
         mocks.turnOnSiteFromTab.mockResolvedValue({ ok: false, reason: "failed", message: "no" })
         await expect(completeSiteGrant()).resolves.toBe(false)
-        expect(permissions.remove).toHaveBeenCalledWith({ origins: ORIGINS })
+        expect(mocks.turnOnSiteFromTab).toHaveBeenCalledWith({ url: URL_, tabId: 7, grantedOrigins: ORIGINS })
     })
 
     it("does nothing when the access is not held, the intent is stale, or there is none", async () => {

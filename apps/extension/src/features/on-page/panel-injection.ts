@@ -1,4 +1,6 @@
+import { ADDRESS_DECIMAL } from "@amr/source-sdk"
 import {
+    isPostOutsideSeries,
     detectedPageFor,
     findSource,
     getCachedOfficialSites,
@@ -41,13 +43,14 @@ export async function injectPanelForTab(tabId: number, url: string, panelMode?: 
     // off before the twin is looked up, as the site reads the chapter's address.
     const ownUrl = findSource(parsedUrl) ? parsedUrl : new URL(sourceAddressFor(chapterUrlWithoutPage(url)))
     const source = findSource(ownUrl)
-    if (source?.match(ownUrl) !== "chapter") return false
+    if (source?.match(ownUrl) !== "chapter" || (await isPostOutsideSeries(source, ownUrl))) return false
 
     const support: ChapterPromptSupport = {
         sourceName: source.manifest.name,
         sourceUrl: source.manifest.supportUrl ?? null,
         amrUrl: AMR_KOFI_URL,
-        amrLabel: AMR_SUPPORT_LABEL
+        amrLabel: AMR_SUPPORT_LABEL,
+        addressDecimal: ADDRESS_DECIMAL
     }
     // Global reading-view defaults, so the sidebar toggles start in the user's remembered state even
     // on a title with no stored per-title choice (a per-title choice still overrides, via loadPrefs).
@@ -117,7 +120,8 @@ async function injectDetectedPanel(tabId: number, url: string, parsedUrl: URL): 
         sourceName: parsedUrl.hostname,
         sourceUrl: null,
         amrUrl: AMR_KOFI_URL,
-        amrLabel: AMR_SUPPORT_LABEL
+        amrLabel: AMR_SUPPORT_LABEL,
+        addressDecimal: ADDRESS_DECIMAL
     }
     // `{}` turns the on-page chapter list read on without declaring any selectors: there is no profile to
     // supply them, so the panel reads the usual chapter-list containers only.

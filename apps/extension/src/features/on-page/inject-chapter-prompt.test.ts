@@ -1,5 +1,6 @@
 import { readFileSync } from "node:fs"
 import { fileURLToPath } from "node:url"
+import { ADDRESS_DECIMAL } from "@amr/source-sdk"
 import { parseHTML } from "linkedom"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { injectChapterPrompt } from "./inject-chapter-prompt"
@@ -116,6 +117,32 @@ function bodyOf(name: string): string {
     const next = source.indexOf("\n    function ", start + 10)
     return source.slice(start, next === -1 ? start + 4000 : next)
 }
+
+describe("injectChapterPrompt chapter numbers in an address", () => {
+    const panel = injectChapterPrompt.toString()
+    const start = panel.indexOf("function chapterNumberInUrl(")
+    const read = new Function(
+        "_support",
+        `${panel.slice(start, panel.indexOf("function pageStepIsCloser(", start))}; return chapterNumberInUrl`
+    )({ addressDecimal: ADDRESS_DECIMAL }) as (url: string) => number | null
+
+    it.each([
+        ["/manga/demo/chapter-14-2-years-later", 14],
+        ["/manga/demo/chapter-9-10-minutes", 9],
+        ["/manga/demo/chapter-12-5-the-title", 12],
+        ["/manga/demo/chapter-12-5", 12.5],
+        ["/manga/demo/chapter-12.5-the-title", 12.5],
+        ["/manga/demo/chapter-12_5.html", 12.5],
+        ["/manga/demo/chapter-12-2024-01-05", 12],
+        ["/demo-chapter-12-5-Bahasa-Indonesia", 12.5],
+        ["/manga/demo/ch-12-5-extra", 12.5],
+        ["/manga/demo/12-5", 12.5],
+        ["/manga/demo/12-105", 12],
+        ["/manga/demo/about", null]
+    ])("reads %s as %s", (path, number) => {
+        expect(read(`https://reader.example${path}`)).toBe(number)
+    })
+})
 
 describe("injectChapterPrompt rendered chapter list", () => {
     it("only reads the DOM: the list scrape makes no request of its own", () => {

@@ -1,5 +1,6 @@
 import "fake-indexeddb/auto"
 import { parseProfile, type SiteProfile } from "@amr/source-engine"
+import { ADDRESS_DECIMAL } from "@amr/source-sdk"
 import { sourceRegistry } from "@amr/sources"
 import { beforeEach, describe, expect, it, vi } from "vitest"
 
@@ -126,6 +127,30 @@ describe("injectPanelForTab rendered-list selectors", () => {
         await injectPanelForTab(7, "https://mangadex.org/chapter/3f1a5c8e-7b2d-4c1a-9e3f-0a1b2c3d4e5f")
 
         expect((executeScript.mock.calls[0]![0] as { args: unknown[] }).args[3]).toBeNull()
+    })
+})
+
+describe("injectPanelForTab chapter numbers", () => {
+    it.each([
+        [PAGE, undefined],
+        ["https://unfollowed.example/manga/demo-title/chapter-2", "detected" as const]
+    ])("hands the panel on %s the shared decimal rule", async (url, mode) => {
+        registerProfile(profile())
+        await injectPanelForTab(7, url, mode)
+        expect((executeScript.mock.calls[0]![0] as { args: unknown[] }).args[2]).toMatchObject({
+            addressDecimal: ADDRESS_DECIMAL
+        })
+    })
+})
+
+describe("injectPanelForTab on a news post of a site whose series sit at the root", () => {
+    it("puts no panel on the post, and one on a series", async () => {
+        const root = profile()
+        const match = { manga: "^/([^/]+)/?$", chapter: "^/([^/]+)/chapter-([0-9.]+)/?$" }
+        registerProfile({ ...root, match: { ...root.match, ...match } })
+        expect(await injectPanelForTab(7, "https://reader.example/news/chapter-1100")).toBe(false)
+        expect(executeScript).not.toHaveBeenCalled()
+        expect(await injectPanelForTab(7, "https://reader.example/good-news/chapter-3")).toBe(true)
     })
 })
 

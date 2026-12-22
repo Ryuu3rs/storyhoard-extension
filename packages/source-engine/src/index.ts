@@ -25,6 +25,7 @@ export {
     type SiteProfile,
     type ProfileParseResult
 } from "./profile-schema"
+export { addressNumberText } from "./address-number"
 export { interpolate, InterpolationError, type InterpolationScope } from "./interpolate"
 export { seriesNameFromSlug, seriesSlugKey, stripSlugHash } from "./slug"
 export { samplePathOf } from "./sample-path"
@@ -39,6 +40,7 @@ export {
     isFirstPageMarker,
     isFirstPageSegment,
     isNonReaderHost,
+    isNonReaderSeries,
     looksLikeChapterUrl,
     looksLikeReaderPage,
     scoreReaderPage,

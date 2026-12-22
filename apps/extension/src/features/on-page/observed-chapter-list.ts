@@ -8,8 +8,10 @@
 
 import type { ChapterRecord } from "@amr/contracts"
 import {
+    ADDRESS_DECIMAL,
     OPAQUE_ID_MIN,
     createOriginAllowlist,
+    isPlainerAddress,
     latestNumberedChapter,
     parseChapterLabel,
     sanitizeScrapedText,
@@ -32,14 +34,15 @@ export type ObservedItem = { url: string; text: string }
 
 // "/chapter-12", "/ch/12.5", "/chapter-10-5", "/issue-9", "?chapter=7": a number the URL itself spells out.
 // It wins over the visible text, which the page can set to anything, and agrees with how a visit to the
-// same address is numbered. It reads what the detected matcher reads (the same keywords, a
-// dot as the decimal point, a dash or underscore only when the part after it ends the segment), so a visit and a
-// list give one chapter the same number.
+// same address is numbered. It reads what the detected matcher reads (the same keywords and the same decimal
+// rule), so a visit and a list give one chapter the same number.
 // The scan takes the LAST keyword match, because the chapter segment sits at the end of the address while a
 // slug ("catch-22") or an ancestor directory ("/ch-5/..") can carry an earlier keyword-plus-digit that is
 // not the chapter number. A detected page threads its own position-anchored reader instead (see numberOf).
-const URL_NUMBER =
-    /(?:chapter|chap|ch|episode|ep|issue)[-_./=]*(\d{1,6}(?:\.\d{1,6}|[_-]\d{1,2}(?=[/?#&.]|$))?)(?:[/?#&_.-]|$)/gi
+const URL_NUMBER = new RegExp(
+    String.raw`(?:chapter|chap|ch|episode|ep|issue)[-_./=]*(\d{1,6}${ADDRESS_DECIMAL})(?:[/?#&_.-]|$)`,
+    "gi"
+)
 
 function numberInUrl(url: URL): number | undefined {
     const haystack = url.pathname + url.search
@@ -64,8 +67,8 @@ export type ObservedListTarget = {
     language?: string | undefined
     match: (url: URL) => SourcePageMatch
     ownerOf?: ((url: URL) => string | undefined) | undefined
-    // A position-anchored number reader, when the target has one (a detected page derived from the chapter
-    // URL shape). Preferred over the generic last-keyword scan, so the list agrees with the visit exactly.
+    // A position-anchored number reader, when the target has one (the source itself, or a detected page derived from
+    // the chapter URL shape). Preferred over the generic last-keyword scan, so the list agrees with the visit exactly.
     numberOf?: ((url: URL) => number | undefined) | undefined
     allowedOrigins: readonly string[]
 }
@@ -76,6 +79,7 @@ export function observedTargetOf(source: SourceAdapter, allowedOrigins: readonly
         language: source.manifest.languages[0],
         match: url => source.match(url),
         ownerOf: url => source.parseMangaUrl?.(url)?.sourceMangaId,
+        numberOf: url => source.chapterNumberOf?.(url) ?? numberInUrl(url),
         allowedOrigins
     }
 }
@@ -83,7 +87,8 @@ export function observedTargetOf(source: SourceAdapter, allowedOrigins: readonly
 // The chapter rows an observed list yields for one tracked title, first entry winning per number and
 // per address. Drops, without error: a link that is not a chapter of this site on its own origins, a
 // link that belongs to a different title (a "latest updates" widget), an entry naming no chapter
-// number, and anything past the item cap, a duplicate number or a duplicate address.
+// number, and anything past the item cap, a duplicate number or a duplicate address. Of two addresses with one
+// number, the plainer one is that chapter and the other is left out, as a visit to it gives no other number.
 export function chaptersFromObservedList(
     input: ObservedListTarget & {
         sourceMangaId: string
@@ -115,7 +120,9 @@ export function chaptersFromObservedList(
         const label = sanitizePageText(sanitizeScrapedText(item.text), MAX_TITLE_LENGTH)
         const fromUrl = input.numberFromUrl ? (input.numberOf ? input.numberOf(url) : numberInUrl(url)) : undefined
         const number = usableNumber(fromUrl) ? fromUrl : parseChapterLabel(label).number
-        if (!usableNumber(number) || byNumber.has(number)) continue
+        if (!usableNumber(number)) continue
+        const listed = byNumber.get(number)
+        if (listed && !(number === fromUrl && isPlainerAddress(address, listed.url, number))) continue
         byNumber.set(number, {
             id: `${sourceId}:chapter:${sourceMangaId}:${number}`,
             mangaId,
