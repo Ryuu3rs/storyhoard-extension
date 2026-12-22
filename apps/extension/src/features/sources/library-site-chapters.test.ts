@@ -62,6 +62,7 @@ const { librarySiteProfile, saveLibrarySiteProfile } = await import("./library-s
 const { findSource } = await import("./sources")
 const { resyncStoredArchProfiles } = await import("./arch-sources")
 const { readerHandlers } = await import("../on-page/handlers")
+const { captureChapter } = await import("../on-page/capture")
 const { handleTabUpdated } = await import("../on-page/tab-updated")
 const { beginUserSourcesInit } = await import("../../background/user-sources-ready")
 
@@ -401,5 +402,88 @@ describe("a site already turned on with a chapter address", () => {
         await resyncStoredArchProfiles()
 
         expect(findSource(new URL(B_CHAPTER))?.match(new URL(B_CHAPTER))).toBe("chapter")
+    })
+})
+
+// A site that writes the chapter's first page on every chapter address, in a segment of its own.
+describe("a site whose chapter addresses end in their first page", () => {
+    const FORMS = [
+        ["/manga/demo-title", (n: number) => `/manga/demo-title/c00${n}/1.html`],
+        ["/manga/demo-title", (n: number) => `/manga/demo-title/chapter-${n}/page-1`],
+        ["/manga/demo-title", (n: number) => `/manga/demo-title/chapter-${n}/p1`],
+        ["/demo-title", (n: number) => `/demo-title/chapter-${n}/page-1`]
+    ] as const
+    const at = (path: string) => `https://${B_HOST}${path}`
+    const kindOf = (path: string) => findSource(new URL(at(path)))?.match(new URL(at(path)))
+    const read = (path: string) => captureChapter(at(path))
+
+    it.each(FORMS)("is turned on from a read chapter and keeps tracking (series %s)", async (series, chapter) => {
+        await db.manga.put(
+            pulled("f1", B_ID, at(series), {
+                sourceUrl: at(chapter(5)),
+                lastReadChapterNumber: 5,
+                lastReadChapterUrl: at(chapter(5))
+            })
+        )
+        await saveLibrarySiteProfile((await librarySiteProfile(B_ID))!)
+        await resyncStoredArchProfiles()
+
+        expect(await read(chapter(6))).toMatchObject({ added: true })
+
+        expect((await db.manga.get("f1"))?.lastReadChapterNumber).toBe(6)
+        expect((await db.chapters.where("mangaId").equals("f1").toArray()).map(row => row.sortKey)).toEqual([6])
+    })
+
+    it.each(FORMS.slice(0, 3))(
+        "learns the address on the next read when it was turned on without one (series %s)",
+        async (series, chapter) => {
+            await db.manga.put(pulled("f1", B_ID, at(series)))
+            await turnedOn(B_ID, B_HOST)
+            expect(kindOf(chapter(6))).not.toBe("chapter")
+
+            await handleTabUpdated(7, { url: at(chapter(6)) }, { url: at(chapter(6)) })
+
+            expect(kindOf(chapter(6))).toBe("chapter")
+            expect(await read(chapter(7))).toMatchObject({ added: true })
+            expect((await db.manga.get("f1"))?.lastReadChapterNumber).toBe(7)
+        }
+    )
+
+    it.each([
+        "/manga/demo-title/c006/2.html",
+        "/manga/demo-title/chapter-6/page-2",
+        "/manga/demo-title/chapter-6/page-11",
+        "/manga/demo-title/chapter-6/comments/1.html",
+        "/manga/demo-title/12/1",
+        "/manga/demo-title/c012/1"
+    ])("learns nothing from %s", async path => {
+        await db.manga.bulkPut([
+            pulled("f1", B_ID, at("/manga/demo-title")),
+            pulled("f2", B_ID, at("/manga/12")),
+            pulled("f3", B_ID, at("/manga/c012"))
+        ])
+        await turnedOn(B_ID, B_HOST)
+        const before = (await db.archProfiles.get(B_ID))!.profile
+
+        await handleTabUpdated(7, { url: at(path) }, { url: at(path) })
+
+        expect((await db.archProfiles.get(B_ID))!.profile).toEqual(before)
+    })
+
+    it.each(["/manga/demo-title/12/1", "/manga/demo-title/c012/1", "/manga/demo-title/chapter-6/page-2"])(
+        "is recognised by its series pages alone when a title was last read at %s",
+        async path => {
+            await db.manga.put(pulled("f1", B_ID, at("/manga/demo-title"), { lastReadChapterUrl: at(path) }))
+            const profile = (await librarySiteProfile(B_ID))!
+            expect(profile.match).toEqual({ manga: "^/manga/([^/]+)/?$" })
+        }
+    )
+
+    it("still reads a series whose name is a number", async () => {
+        await db.manga.put(pulled("f1", B_ID, at("/manga/86"), { sourceUrl: at("/manga/86/12") }))
+        await saveLibrarySiteProfile((await librarySiteProfile(B_ID))!)
+        await resyncStoredArchProfiles()
+        expect(await read("/manga/86/13")).toMatchObject({ added: true })
+        expect((await db.manga.get("f1"))?.lastReadChapterNumber).toBe(13)
     })
 })

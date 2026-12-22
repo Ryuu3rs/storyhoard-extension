@@ -1,4 +1,4 @@
-import { isChapterPost, seriesSlugKey } from "@amr/source-engine"
+import { holdsSeries, isChapterPost, isFirstPageSegment, seriesSlugKey } from "@amr/source-engine"
 
 // A page about a chapter rather than the chapter itself.
 const NOT_THE_CHAPTER =
@@ -7,15 +7,26 @@ const NOT_THE_CHAPTER =
 // The words a chapter's address may end in after its number ("/chapter-4/all", "/chapter-4/en-us"). Turning a site
 // on from a title the user already reads takes any word; learning from a page the user merely opened takes only
 // the words that show the chapter itself, so a page of the chapter never teaches the site a shape. A page number
-// is never one of them.
+// is never one of them; the first page is judged apart, see seriesKeyOfChapterAddress.
 const CHAPTER_TAIL = {
     "turn-on": /^[a-z_-]+$/i,
     learn: /^(?:all|full|raw|amp|read|view(?:er)?|reader|webtoon|vertical|english|[a-z]{2}(?:[-_][a-z]{2,4})?)$/i
 }
 
+// A chapter or volume number, never a series name ("12", "c012", "vol-2").
+const NUMBERED_SEGMENT = /^(?:c|v|vol|volume)?[-_.]?\d{1,6}(?:[._-]\d{1,6})?$/i
+
+// "/manga/demo-title/12/1" reads as chapter 1 of a series called "12", when it is page 1 of chapter 12. A bare
+// number straight after a number names a series only when a directory that holds series is right in front of it.
+function readsPageAsChapter(pathname: string, slug: string, slugStart: number, numberStart: number): boolean {
+    if (!NUMBERED_SEGMENT.test(slug) || pathname.slice(slugStart + slug.length, numberStart) !== "/") return false
+    return !holdsSeries(pathname.slice(0, slugStart).split("/").at(-2) ?? "")
+}
+
 // The series a chapter address names, read by a chapter pattern (group 1 the series, group 2 the number), when
 // the address ends at the chapter: after its number, in its own segment, only what a drafted chapter shape reads as
-// the chapter (isChapterPost), then at most two segments of the words above.
+// the chapter (isChapterPost), then at most two segments of the words above, or one that marks its first page: a
+// site can write that on every chapter ("/chapter-4/page-1"), and a shape drafted from it reads no later page.
 // Undefined for an address that goes on (a second page of the chapter, its comments) or that the pattern does
 // not read. Keyed so a code or hash the site changes on its own does not make it another series. Only for telling
 // whether a page is a chapter of a known series; which title a chapter is filed under is decided by exact
@@ -27,11 +38,14 @@ export function seriesKeyOfChapterAddress(
 ): string | undefined {
     const read = new RegExp(chapterMatch, "d").exec(pathname)
     const slug = read?.[1]
-    const numberEnd = read?.indices?.[2]?.[1]
-    if (!slug || numberEnd === undefined) return undefined
+    const slugStart = read?.indices?.[1]?.[0]
+    const [numberStart, numberEnd] = read?.indices?.[2] ?? []
+    if (!slug || slugStart === undefined || numberStart === undefined) return undefined
+    if (readsPageAsChapter(pathname, slug, slugStart, numberStart)) return undefined
     const [rest = "", ...after] = pathname.slice(numberEnd).split("/")
     if (rest && !isChapterPost(rest)) return undefined
     const tail = after.filter(Boolean)
+    if (tail.length === 1 && isFirstPageSegment(tail[0]!)) return seriesSlugKey(slug)
     const ends = (word: string) =>
         CHAPTER_TAIL[use].test(word) && !word.split(/[-_.]/).some(part => NOT_THE_CHAPTER.test(part))
     return tail.length <= 2 && tail.every(ends) ? seriesSlugKey(slug) : undefined

@@ -56,3 +56,55 @@ describe("the length of a drafted pattern", () => {
         expect([s.chapterMatch.length, s.itemPattern.length, s.itemTextPattern.length].every(n => n <= 1000)).toBe(true)
     })
 })
+
+describe("a first page written as its own segment", () => {
+    it.each([
+        ["/manga/demo-title/chapter-12/page-1", "/manga/other-title/chapter-13/page-2"],
+        ["/manga/demo-title/chapter-12/p1", "/manga/other-title/chapter-13/p2"],
+        ["/manga/demo-title/chapter-12-the-fight/page-1", "/manga/other-title/chapter-13/page-11"],
+        ["/demo-title/chapter-12/page-1", "/other-title/chapter-13/page-2"]
+    ])("%s names its series, and its shape does not read %s", (path, laterPage) => {
+        const { chapterMatch } = deriveChapterShape(path)!
+        expect(seriesKeyOfChapterAddress(chapterMatch, path, "turn-on")).toBe("demo-title")
+        expect(seriesKeyOfChapterAddress(chapterMatch, path, "learn")).toBe("demo-title")
+        expect(new RegExp(chapterMatch).exec(path)?.[2]).toBe("12")
+        expect(new RegExp(chapterMatch).test(laterPage)).toBe(false)
+    })
+
+    it("names its series as a page file after a short chapter number", () => {
+        const path = "/manga/demo-title/c012/1.html"
+        const { chapterMatch } = deriveChapterShape(path)!
+        expect(seriesKeyOfChapterAddress(chapterMatch, path, "learn")).toBe("demo-title")
+        expect(new RegExp(chapterMatch).exec(path)?.[2]).toBe("012")
+    })
+
+    it.each([
+        "/manga/demo-title/chapter-12/page-2",
+        "/manga/demo-title/chapter-12/page-11",
+        "/manga/demo-title/chapter-12/page-1-of-20",
+        "/manga/demo-title/chapter-12/part-1",
+        "/manga/demo-title/chapter-12/raw/page-1",
+        "/manga/demo-title/chapter-12/page-1/comments",
+        "/manga/demo-title/c012/2.html",
+        "/manga/demo-title/c012/11.html",
+        "/manga/demo-title/12/1",
+        "/manga/demo-title/c012/1",
+        "/manga/demo-title/vol-2/1",
+        "/read/demo-title/12.5/1"
+    ])("%s names no series", path => {
+        const shape = deriveChapterShape(path)
+        for (const use of ["turn-on", "learn"] as const) {
+            expect(shape ? seriesKeyOfChapterAddress(shape.chapterMatch, path, use) : undefined).toBeUndefined()
+        }
+    })
+
+    it.each([
+        ["/manga/86/12", "86"],
+        ["/manga/en/86/12", "86"],
+        ["/manga/demo-title/12", "demo-title"],
+        ["/comic/111/demo-title/12", "demo-title"]
+    ])("%s still names the series %s", (path, series) => {
+        const { chapterMatch } = deriveChapterShape(path)!
+        expect(seriesKeyOfChapterAddress(chapterMatch, path, "learn")).toBe(series)
+    })
+})

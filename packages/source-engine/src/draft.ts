@@ -317,6 +317,13 @@ const BARE_FILE_EXTENSION = new RegExp(`^\\.${PAGE_FILE_TYPE}$`)
 export function isFirstPageMarker(afterNumber: string): boolean {
     return FIRST_PAGE_POST.test(afterNumber)
 }
+// The same first page written as its own path segment after the chapter ("/chapter-12/page-1", "/c012/1.html").
+const FIRST_PAGE_SEGMENT = new RegExp(
+    `^(?:${anyCase("(?:pages?|pg|p)")}[-_.]?0*1(?:\\.${PAGE_FILE_TYPE})?|0*1\\.${PAGE_FILE_TYPE})$`
+)
+export function isFirstPageSegment(segment: string): boolean {
+    return FIRST_PAGE_SEGMENT.test(segment)
+}
 // Whether what follows the chapter number in its own segment leaves the address the chapter itself: nothing, a chapter
 // title, a first-page marker or a page file extension. The one rule for drafting a chapter shape and for reading a
 // chapter address.
@@ -352,6 +359,10 @@ const OPTIONAL_PAGE_FILE = "(?:/[0-9]{1,4}\\.html)?"
 const READ_FORM_SEGMENT = /^read\d*[-_](?<title>.+?)[-_](?<num>\d{1,6})$/i
 const READ_FORM_VERB = "[rR]ead[0-9]*[-_]"
 const LANGUAGE_SEGMENT = /^[a-z]{2}$/i
+// A directory that holds series, so the segment after it can name one even when it is only a number ("/manga/86").
+export function holdsSeries(segment: string): boolean {
+    return READER_DIR_SEGMENT.test(segment) || LANGUAGE_SEGMENT.test(segment)
+}
 // Path areas that hold "chapter-3" / "episode-12" / "issue-12" style pages which are not manga or
 // comic readers (wiki articles, podcasts, TV, news, blogs, ...). A path under one is never drafted.
 const NON_READER_SEGMENT =
