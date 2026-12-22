@@ -18,6 +18,7 @@
     import { libraryCoverMode } from "../../src/features/library/cover-crossorigin"
     import { blursCover, coverAddress } from "../../src/ui/cover-view"
     import { LIBRARY_READ_FAILED, libraryShelf } from "../../src/ui/library-shelf"
+    import { backgroundStatus } from "../../src/ui/stores/background-status.svelte"
     import type { AppSettings } from "../../src/settings"
     import BackgroundGate from "../app/BackgroundGate.svelte"
     import UsageNotice from "../app/UsageNotice.svelte"
@@ -64,7 +65,7 @@
     // so the click handler can call permissions.request as its very first await: Firefox only honours
     // the request while the click's user gesture is still live.
     let accessHeldBefore = false
-    // Each of the detected site's addresses whose access was already held then: an add gives back only the others.
+    // Each of the detected site's addresses whose access was already held then: an add or turn-on gives back only the others.
     let originsHeldBefore: string[] = []
     // The same for the registered source's chapter on screen, which "Add to library" adds.
     let pageAccessHeld = false
@@ -143,25 +144,9 @@
             .get(FOLLOW_ALL_DISMISSED_KEY)
             .then(stored => (followAllDismissed = stored[FOLLOW_ALL_DISMISSED_KEY] === true))
             .catch(() => (followAllDismissed = false))
-        void sendRuntimeMessage<AppSettings>({ type: "settings:get" })
-            .then(next => (settings = next))
-            .catch(() => undefined)
         // Page detection and the library overview load in parallel; neither blocks the other.
-        void loadCurrentPage()
-        void detectCurrentPage()
-        void sendRuntimeMessage<LibraryOverview>({ type: "library:overview" })
-            .then(
-                async next => {
-                    await showOverview(next)
-                    libraryLoaded = true
-                },
-                () => (libraryReadFailed = true)
-            )
-            .finally(() => {
-                if (import.meta.env.PERF_HARNESS) {
-                    void tick().then(() => markWhenQuiet("amr:popup-list-rendered", "amr:popup-interactive"))
-                }
-            })
+        for (const read of [loadSettings, loadCurrentPage, detectCurrentPage, loadOverview])
+            void read().then(done => backgroundStatus.repeat(done ? [] : [read]))
         const revokeCovers = () => covers.revokeAll()
         window.addEventListener("pagehide", revokeCovers)
         return () => {
@@ -170,17 +155,40 @@
         }
     })
 
+    // Each first read says whether it answered, so the ones that did not are asked again once the background is up.
+    async function loadSettings(): Promise<boolean> {
+        const next = await sendRuntimeMessage<AppSettings>({ type: "settings:get" }).catch(() => undefined)
+        if (next) settings = next
+        return next !== undefined
+    }
+
+    async function loadOverview(): Promise<boolean> {
+        try {
+            await showOverview(await sendRuntimeMessage<LibraryOverview>({ type: "library:overview" }))
+            libraryLoaded = true
+            libraryReadFailed = false
+        } catch {
+            libraryReadFailed = true
+        }
+        if (import.meta.env.PERF_HARNESS) {
+            void tick().then(() => markWhenQuiet("amr:popup-list-rendered", "amr:popup-interactive"))
+        }
+        return !libraryReadFailed
+    }
+
     // The chapter on screen when its site is a registered source, and whether this site's access is held already
     // (an add asked for on a desktop Firefox popup would otherwise open its prompt out of sight).
-    async function loadCurrentPage(): Promise<void> {
+    async function loadCurrentPage(): Promise<boolean> {
         try {
             const current = await sendRuntimeMessage<PageState>({ type: "page:current" })
             pageAccessHeld = current.url
                 ? await browser.permissions.contains({ origins: [pageOrigin(current.url)] }).catch(() => false)
                 : false
             page = current
+            return true
         } catch {
             page = { supported: false }
+            return false
         }
     }
 
@@ -189,10 +197,10 @@
     }
 
     // Is the page in front of the user a reader the extension does not recognise yet?
-    async function detectCurrentPage(): Promise<void> {
+    async function detectCurrentPage(): Promise<boolean> {
         try {
             const [tab] = await browser.tabs.query({ active: true, currentWindow: true })
-            if (!tab?.url) return
+            if (!tab?.url) return true
             activeTab = { id: tab.id, url: tab.url }
             if (tab.id !== undefined) {
                 badgeText = (await browser.action.getBadgeText({ tabId: tab.id }).catch(() => "")) ?? ""
@@ -215,8 +223,10 @@
                 accessHeldBefore = held.every(Boolean)
             }
             detected = result
+            return true
         } catch {
             detected = { status: "none" }
+            return false
         }
     }
 
@@ -278,7 +288,7 @@
         message = ""
         findOnSourceId = null
         const origins = $state.snapshot(detected.permissionOrigins)
-        const requestedNow = !accessHeldBefore
+        const grantedOrigins = origins.filter(origin => !originsHeldBefore.includes(origin))
         if (handOffSiteGrant("turn-on", origins)) return
         try {
             if (!(await browser.permissions.request({ origins }))) {
@@ -288,10 +298,11 @@
             const result = await sendRuntimeMessage<TurnOnResult>({
                 type: "source:turn-on",
                 url: activeTab.url,
-                ...(activeTab.id !== undefined ? { tabId: activeTab.id } : {})
+                ...(activeTab.id !== undefined ? { tabId: activeTab.id } : {}),
+                grantedOrigins
             })
+            // As with an add, a turn-on that fails gives back the access it was given itself.
             if (!result.ok) {
-                if (requestedNow) await browser.permissions.remove({ origins }).catch(() => false)
                 message = result.message
                 return
             }
