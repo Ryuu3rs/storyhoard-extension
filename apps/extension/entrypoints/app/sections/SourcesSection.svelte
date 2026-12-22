@@ -114,7 +114,7 @@
         showLibraryFor
     }: {
         sourcesPage: "sites" | "fix" | "relink"
-        searchDisabledSourceIds: string[]
+        searchDisabledSourceIds: string[] | undefined
         library: LibraryManga[]
         libraryLoaded: boolean
         remove: (mangaId: string) => Promise<void>
@@ -440,6 +440,7 @@
     const searchEnabledCount = $derived(searchCapableSources.filter(s => !searchDisabledSet.has(s.id)).length)
 
     async function toggleSourceSearch(src: { id: string }) {
+        if (!searchDisabledSourceIds) return
         const next = searchDisabledSet.has(src.id)
             ? searchDisabledSourceIds.filter(id => id !== src.id)
             : [...searchDisabledSourceIds, src.id]
@@ -880,6 +881,7 @@
                                         class:on={searchOn}
                                         aria-checked={searchOn}
                                         aria-label={`Search ${info.label}`}
+                                        disabled={!searchDisabledSourceIds}
                                         onclick={() => void toggleSourceSearch(info)}>
                                         <span class="search-toggle-track"
                                             ><span class="search-toggle-thumb"></span></span>
@@ -1023,6 +1025,7 @@
                                             class:on={searchOn}
                                             aria-checked={searchOn}
                                             aria-label={`Search ${src.label}`}
+                                            disabled={!searchDisabledSourceIds}
                                             onclick={() => void toggleSourceSearch(src)}>
                                             <span class="search-toggle-track"
                                                 ><span class="search-toggle-thumb"></span></span>

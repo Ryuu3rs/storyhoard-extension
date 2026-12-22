@@ -215,7 +215,7 @@
         markCaughtUp: (manga: LibraryManga) => Promise<void>
         openSeriesPage: (manga: LibraryManga, e?: MouseEvent) => void
         applyCategories: ApplyCategories
-        commitCategories: (manga: LibraryManga, categories: string[]) => Promise<void>
+        commitCategories: (manga: LibraryManga, change: (tags: string[]) => string[]) => Promise<void>
         removeTag: (manga: LibraryManga, tag: string) => Promise<void>
         filterByTag: (tag: string) => void
         searchSourcesFor: (term: string) => void
@@ -702,10 +702,7 @@
         tagBusy = true
         try {
             for (const m of libraryStore.rows.filter(x => (x.categories ?? []).includes(oldTag))) {
-                await commitCategories(
-                    m,
-                    (m.categories ?? []).map(t => (t === oldTag ? newTag : t))
-                )
+                await commitCategories(m, tags => tags.map(t => (t === oldTag ? newTag : t)))
             }
             // A tag currently used as the active filter no longer matches anything once
             // renamed away - follow the rename so the view doesn't silently go empty.
