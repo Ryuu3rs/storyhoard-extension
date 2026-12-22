@@ -127,6 +127,54 @@ describe("a title captured on a followed site whose series page cannot be fetche
     })
 })
 
+describe("a series whose name has a reading word in it", () => {
+    const show = (slug: string) =>
+        showPage({
+            url: chapterAt(slug, 1),
+            ogTitle: "Sword World Online Chapter 1 - Reader Demo",
+            heading: "Sword World Online",
+            siteName: "Reader Demo"
+        })
+    const read = async (slug: string) => {
+        show(slug)
+        await captureChapter(chapterAt(slug, 1))
+        await nameTitleFromTab(TAB_ID, chapterAt(slug, 1))
+        return (await db.manga.get(mangaIdOf(slug)))?.title
+    }
+
+    it("is stored under its whole name", async () => {
+        expect(await read("4821-sword-world-online")).toBe("Sword World Online")
+        expect(await db.manga.count()).toBe(1)
+    })
+
+    it("keeps the name an older release cut, with nothing written for the sync to send", async () => {
+        const slug = "4822-sword-world-online"
+        await seedTitle(slug, "Sword World")
+        show(slug)
+        await nameTitleFromTab(TAB_ID, chapterAt(slug, 1))
+        expect(await db.manga.toArray()).toEqual([expect.objectContaining({ title: "Sword World", updatedAt: 1 })])
+        await captureChapter(chapterAt(slug, 2))
+        await nameTitleFromTab(TAB_ID, chapterAt(slug, 2))
+        expect((await db.manga.toArray()).map(row => row.title)).toEqual(["Sword World"])
+    })
+
+    it("takes the cut name another site's title already has, so both stay one entry", async () => {
+        await seedTitle("777", "Sword World")
+        expect(await read("4823-sword-world-online")).toBe("Sword World")
+    })
+
+    it("takes the whole name when the library already holds it", async () => {
+        await seedTitle("777", "Sword World")
+        await seedTitle("778", "Sword World Online")
+        expect(await read("4824-sword-world-online")).toBe("Sword World Online")
+    })
+
+    it("does not trade a name the address spells for a cut one", async () => {
+        await seedTitle("777", "Sword World")
+        expect(await read("sword-world-online-3f9c2b71")).toBe("Sword World Online")
+    })
+})
+
 describe("upgrading a title still named after its address", () => {
     it("renames an existing row named from the slug and its hash on the next visit", async () => {
         const slug = "harbor-lights-3c4d5e6f"

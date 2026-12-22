@@ -6,4 +6,4 @@ export {
     refreshExternalMangaMetadata
 } from "./capture"
 export { injectPanelForTab } from "./panel-injection"
-export { seriesNameFromTitle } from "./series-name"
+export { nameAsOnceCut, seriesNameFromTitle } from "./series-name"
