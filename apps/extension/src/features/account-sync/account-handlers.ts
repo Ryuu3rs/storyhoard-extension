@@ -61,6 +61,7 @@ import { followedSourceForDetected, identifyUnder, isDetectedSourceId } from "..
 import { diag } from "../../core/log"
 import { fromExtensionPage, type HandlerMap } from "../../background/handler-types"
 import { communityAllowed, getCommunityProfile } from "../community"
+import { joinCutNames } from "../on-page"
 import { syncDataAllowed } from "./sync-data-permission"
 import { buildPatch, MERGED_FIELDS, mergePulled, same, type SyncValues } from "./sync-merge"
 import { WORK_SOURCE_ID, isWorkId, workIdOfRowId, workRowUrl } from "../../core/work-identity"
@@ -702,6 +703,7 @@ async function syncOnce(run: AccountRun, token: string): Promise<AccountProfile>
         }
         pendingPromotions = undefined
         await commit(() => promoteQueued(queued))
+        await commit(joinCutNames)
         // The pulled rows are already merged and their shadows saved, so a push failing below doesn't send
         // this run back over them.
         const pulledTo = cursor

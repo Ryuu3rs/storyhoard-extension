@@ -632,8 +632,11 @@ async function readPageName(tabId: number, pageUrl: URL): Promise<PageNameSignal
     }
 }
 
-// The name an older release cut, when the library holds a title under it and none under the whole one. Titles of the
-// same series on two sites are one entry by their name, so a second site takes the name the first one was given.
+const isNamedByPage = (title: LibraryManga): boolean => title.pageName !== undefined && title.pageName === title.title
+
+// The name an older release cut, when the library holds a title under it and none under the whole one but those their
+// page named, which take the cut name as well. Titles of the same series on two sites are one entry by their name, so a
+// second site takes the name the first one was given.
 async function storedCutName(
     name: string,
     { mangaId, sourceMangaId }: { mangaId: string; sourceMangaId: string }
@@ -641,8 +644,21 @@ async function storedCutName(
     const cut = nameAsOnceCut(name, sourceMangaId)
     if (cut === undefined) return undefined
     const others = (await db.manga.toArray()).filter(row => row.id !== mangaId)
-    if (others.some(row => titleKey(row.title) === titleKey(name))) return undefined
+    if (others.some(row => titleKey(row.title) === titleKey(name) && !isNamedByPage(row))) return undefined
     return others.find(row => titleKey(row.title) === titleKey(cut))?.title
+}
+
+// A title under the cut name can arrive after its series was named in full: from a device on an older release, or from a
+// second site whose page does not say. The titles named in full by their own page here then take the cut name, so the
+// series is one entry whichever came first. A name from anywhere else is never touched.
+export async function joinCutNames(): Promise<void> {
+    for (const title of (await db.manga.toArray()).filter(isNamedByPage)) {
+        const cut = await storedCutName(title.title, { mangaId: title.id, sourceMangaId: title.sourceMangaId ?? "" })
+        if (cut === undefined) continue
+        await setSeriesDetails(title.id, {
+            name: { title: cut, normalizedTitle: cut.toLocaleLowerCase("en").replace(/\s+/g, " ") }
+        })
+    }
 }
 
 // Titles whose page was read this session and named nothing better than the title they still carry.
@@ -665,7 +681,11 @@ export async function nameTitleFromPage(input: {
         return { outcome: "kept" }
     }
     const stored = await db.manga.get(input.mangaId)
-    if (!stored || !isPlaceholderTitle(stored.title, input.sourceMangaId)) return { outcome: "kept" }
+    if (!stored) return { outcome: "kept" }
+    if (!isPlaceholderTitle(stored.title, input.sourceMangaId)) {
+        if (isNamedByPage(stored)) await joinCutNames()
+        return { outcome: "kept" }
+    }
     const settledKey = `${input.mangaId}\n${stored.title}`
     if (pageNameSettled.has(settledKey)) return { outcome: "kept" }
     const signals = await readPageName(input.tabId, pageUrl)
@@ -681,7 +701,8 @@ export async function nameTitleFromPage(input: {
         await trackTitles([input.mangaId], () =>
             db.manga.update(input.mangaId, {
                 title: name,
-                normalizedTitle: name.toLocaleLowerCase("en").replace(/\s+/g, " ")
+                normalizedTitle: name.toLocaleLowerCase("en").replace(/\s+/g, " "),
+                ...(nameAsOnceCut(name, input.sourceMangaId) !== undefined ? { pageName: name } : {})
             })
         )
         return true
@@ -691,6 +712,7 @@ export async function nameTitleFromPage(input: {
         return { outcome: "kept" }
     }
     diag.info("capture", "Title named from its page", { source: stored.sourceId, title: name })
+    await joinCutNames()
     return { outcome: "renamed", title: name }
 }
 

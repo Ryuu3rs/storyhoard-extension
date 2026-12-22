@@ -349,10 +349,21 @@ describe("seriesNameFromPage", () => {
             ["lantern-keeper", "Lantern Keeper Online"],
             ["lantern-keeper", "Read Lantern Keeper"],
             ["4821-lantern-keeper", "Lantern Keeper Online"],
-            ["4821-lantern-keeper", "Read Lantern Keeper"]
+            ["4821-lantern-keeper", "Read Lantern Keeper"],
+            ["the-lantern-keeper", "Lantern Keeper Online"]
         ])("still takes a site's wording off for the address %s and heading %s", (slug, heading) => {
             expect(seriesNameFromPage({ ogTitle: heading, heading }, at(slug))).toBe("Lantern Keeper")
         })
+
+        it.each(["lantern-keeper", "4821-lantern-keeper", "lantern-keeper-3f9c2b71"])(
+            "an address that spells the name decides before the heading: %s",
+            slug => {
+                for (const word of ["English", "Raw", "HD"]) {
+                    const heading = `Lantern Keeper ${word} Online`
+                    expect(seriesNameFromPage({ ogTitle: heading, heading }, at(slug))).toBe(`Lantern Keeper ${word}`)
+                }
+            }
+        )
 
         it("still takes the word Online off behind the kind of work", () => {
             const heading = "Lantern Keeper Manga Online"

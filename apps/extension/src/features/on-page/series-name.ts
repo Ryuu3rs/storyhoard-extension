@@ -155,14 +155,13 @@ function withoutChapter(part: string, hints: SeriesTitleHints): string {
 const headingSpells = (name: string): boolean =>
     /\sonline$/i.test(name) && !SITE_ONLINE.test(name) && !READING_LEAD.test(name)
 
-// The address decides before the page's heading does.
+// The address decides, and the page's heading only where the address is just a number.
 function withoutReadingWords(name: string, hints: SeriesTitleHints, isHeading: boolean): string {
     const slug = hints.slug?.replace(NUMBER_ID, "")
     const hinted = hintedSeriesTitle(name, hints) ?? hintedSeriesTitle(name, { slug })
     if (hinted && hasReadingWords(hinted)) return hinted
-    const cut = cutReadingWords(name)
-    if (!isHeading || !headingSpells(name)) return cut
-    return hintedSeriesTitle(cut, { slug }) === undefined ? name : cut
+    const isNumber = slug !== undefined && /^\d+$/.test(slug)
+    return isHeading && isNumber && headingSpells(name) ? name : cutReadingWords(name)
 }
 
 // The name version 0.35.3 gave a series it now names in full ("Sword World" for "Sword World Online"), or undefined

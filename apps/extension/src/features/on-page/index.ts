@@ -3,6 +3,7 @@ export {
     clearAddAvailableBadge,
     isBotBlocked,
     isSlugLikeTitle,
+    joinCutNames,
     refreshExternalMangaMetadata
 } from "./capture"
 export { injectPanelForTab } from "./panel-injection"

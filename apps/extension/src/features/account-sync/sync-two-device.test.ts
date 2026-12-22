@@ -4874,6 +4874,36 @@ describe("a name an older version cut, on two devices", () => {
     })
 })
 
+describe("one series on two sites, on a device with this version and one that still cuts the name", () => {
+    const pageUrl = "https://demo.example/novel/55511/chapter-5"
+    const nameHere = () => {
+        tick()
+        const signals = { url: pageUrl, ogTitle: "Sword World Online Chapter 5", heading: "Sword World Online" }
+        vi.stubGlobal("browser", { ...fakeBrowser, scripting: { executeScript: async () => [{ result: signals }] } })
+        return nameTitleFromPage({ tabId: 1, pageUrl, mangaId: "here", sourceMangaId: "55511" }).finally(() =>
+            vi.stubGlobal("browser", fakeBrowser)
+        )
+    }
+    const cutThere = async () => {
+        tick()
+        await db.manga.put(title("there", { title: "Sword World", normalizedTitle: "sword world", sourceId: "other" }))
+    }
+
+    it.each(SEEDS)("is one entry whichever name came first (seed %i)", async seed => {
+        const [a, b] = await startWith(title("here", { title: "55511", normalizedTitle: "55511" }))
+        const steps = [() => on(a, nameHere), () => on(b, cutThere), () => sync(a), () => sync(b)]
+        for (const step of shuffle(steps, rng(seed))) await step()
+        await converge(a, b)
+        for (const rows of [a.manga, b.manga, [...account.rows.values()]]) {
+            expect(rows.map(row => [row.clientId ?? row.id, row.title]).sort()).toEqual([
+                ["here", "Sword World"],
+                ["there", "Sword World"]
+            ])
+        }
+        for (const device of [a, b]) await settled(device)
+    })
+})
+
 describe("the two-device harness", () => {
     // A test that times out leaves its sync running. Under CI load one did, and every test after it found the
     // account sync still busy and pulled nothing.
