@@ -399,7 +399,8 @@ describe("the reader's choices on a chapter open in a second tab when its site i
         await open()
         await loaded()
         await panelReport()
-        await Promise.all([db.manga.clear(), db.chapters.clear(), db.progress.clear(), db.sourceLinks.clear()])
+        await remove(`detected:${HOST}:manga:other-title`)
+        expect(await db.manga.count()).toBe(0)
         await handleTabUpdated(SECOND_TAB, { url: `${SECOND_URL}#p4` }, { url: `${SECOND_URL}#p4` })
         await addFromFirstTab()
         expect(await secondTab()).toMatchObject({ titles: [], chapters: [], panel: "followed" })
@@ -468,16 +469,6 @@ async function openedWhileOff(): Promise<void> {
 }
 
 describe("a title removed while a chapter of it stays open", () => {
-    it("stays removed when a detected page only rewrites its fragment before the add", async () => {
-        await open()
-        await loaded()
-        await panelReport()
-        await remove(`detected:${HOST}:manga:other-title`)
-        await scrollTo("#p4")
-        await addFromFirstTab()
-        expect(await secondTab()).toMatchObject({ titles: [], chapters: [] })
-    })
-
     it("stays removed when the page rewrites its fragment before the site is turned on", async () => {
         await openedWhileOff()
         await remove(SECOND_TITLE)
