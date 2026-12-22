@@ -80,7 +80,8 @@ function isPageTurnWaiting(chapterUrl: string): boolean {
     return false
 }
 
-export async function captureChapter(rawUrl: string) {
+// `mayAdd` false: the visit only moves a title already in the library forward, as with automatic adding off.
+export async function captureChapter(rawUrl: string, { mayAdd = true }: { mayAdd?: boolean } = {}) {
     // A chapter read on the www twin of a site the user added is recorded under that site, on its own address. The
     // page number comes off first: the site reads the chapter's address, not one page of it.
     const pageless = chapterUrlWithoutPage(rawUrl)
@@ -91,7 +92,7 @@ export async function captureChapter(rawUrl: string) {
     }
     capturingUrls.add(chapterUrl)
     try {
-        const capture = doCaptureChapter(chapterUrl)
+        const capture = doCaptureChapter(chapterUrl, mayAdd)
         inBackground(capture.then(() => undefined))
         const result = await capture
         if (isPageTurn) {
@@ -114,7 +115,7 @@ function readByItsOwnSource(url: string): boolean {
     }
 }
 
-async function doCaptureChapter(url: string) {
+async function doCaptureChapter(url: string, mayAdd: boolean) {
     const parsedUrl = new URL(url)
     const source = findSource(parsedUrl)
 
@@ -124,7 +125,7 @@ async function doCaptureChapter(url: string) {
 
     const settings = await getSettings()
     const markRead = settings.markReadOnVisit ?? true
-    if (!settings.autoAdd) {
+    if (!settings.autoAdd || !mayAdd) {
         // Auto-add is off, so don't create anything - but still advance read progress for a
         // title already in the library (createIfMissing:false), so opening a chapter on the
         // source site of a book you already track keeps your position current.
@@ -155,10 +156,12 @@ async function doCaptureChapter(url: string) {
         return { supported: true as const, added: false as const }
     }
 
+    const siteWasRemoved = () => findSource(parsedUrl)?.manifest.id !== source.manifest.id
     let resolved
     try {
         resolved = await resolveChapterUrl(url)
     } catch (error) {
+        if (siteWasRemoved()) return { supported: false as const }
         // The source's images can't be scraped (anti-scrape / spoiler / dead CDN).
         // Still add the title and track it by URL so the library follows progress
         // even when the chapter only reads on the source site.
@@ -230,6 +233,7 @@ async function doCaptureChapter(url: string) {
         return { supported: true as const, added: true as const, external: true as const, title: tracked.title }
     }
 
+    if (siteWasRemoved()) return { supported: false as const }
     await adoptFormerSeriesEntries(resolved.manga)
 
     const owned = await db.manga.get(resolved.manga.manga.id)

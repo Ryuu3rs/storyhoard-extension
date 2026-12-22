@@ -66,7 +66,7 @@ vi.stubGlobal("browser", {
 })
 vi.stubGlobal(
     "fetch",
-    vi.fn(async () => Promise.reject(new Error("offline")))
+    vi.fn(async () => new Response("gone", { status: 404 }))
 )
 
 const { addSourceHandlers } = await import("./add-source-handlers")
@@ -74,7 +74,8 @@ const { readerHandlers } = await import("../on-page/handlers")
 const { fixItHandlers } = await import("./fix-it-handlers")
 const { libraryHandlers } = await import("../library/handlers")
 const { closeTab, handleTabUpdated } = await import("../on-page/tab-updated")
-const { backgroundWorkSettled } = await import("../on-page/capture")
+const { backgroundWorkSettled, captureChapter } = await import("../on-page/capture")
+const { applyRemoteItem } = await import("../account-sync/account-handlers")
 const { beginUserSourcesInit } = await import("../../background/user-sources-ready")
 const { deleteImportedProfile, resyncStoredArchProfiles } = await import("./arch-sources")
 const { putArchProfile } = await import("../../core/repositories/sources")
@@ -444,4 +445,149 @@ describe("the reader's choices on a chapter open in a second tab when its site i
             `${HOST}:manga:demo-title`
         ])
     })
+})
+
+const remove = (mangaId: string) => libraryHandlers["library:remove"]!({ type: "library:remove", mangaId }, fromPopup)
+const scrollTo = (hash: string) =>
+    handleTabUpdated(SECOND_TAB, { url: `${SECOND_URL}${hash}` }, { url: `${SECOND_URL}${hash}` })
+const siteTitles = async () =>
+    (await db.manga.toArray()).map(manga => manga.id).filter(id => id.includes("other-title"))
+async function openIn(id: number, url: string): Promise<void> {
+    openTabs.set(id, { url, status: "complete" })
+    await handleTabUpdated(id, { url, status: "loading" }, { url })
+    await handleTabUpdated(id, { status: "complete" }, { url })
+}
+// The title read to chapter 8 while the site was on, then the site off and chapter 9 opened.
+async function openedWhileOff(): Promise<void> {
+    await addFromFirstTab()
+    await openIn(SECOND_TAB, `https://${HOST}/manga/other-title/chapter-8`)
+    await settle()
+    await switchOff()
+    await open()
+    await loaded()
+}
+
+describe("a title removed while a chapter of it stays open", () => {
+    it("stays removed when a detected page only rewrites its fragment before the add", async () => {
+        await open()
+        await loaded()
+        await panelReport()
+        await remove(`detected:${HOST}:manga:other-title`)
+        await scrollTo("#p4")
+        await addFromFirstTab()
+        expect(await secondTab()).toMatchObject({ titles: [], chapters: [] })
+    })
+
+    it("stays removed when the page rewrites its fragment before the site is turned on", async () => {
+        await openedWhileOff()
+        await remove(SECOND_TITLE)
+        await scrollTo("#p4")
+        await turnOnFromFirstTab()
+        expect(await secondTab()).toMatchObject({ titles: [], chapters: [] })
+    })
+
+    it("stays removed when its chapter was recorded, and the site was off and on since", async () => {
+        await addFromFirstTab()
+        await open()
+        await loaded()
+        expect(await secondTab()).toMatchObject({ titles: [SECOND_TITLE] })
+        await remove(SECOND_TITLE)
+        await switchOff()
+        await scrollTo("#p4")
+        await turnOnFromFirstTab()
+        expect(await secondTab()).toMatchObject({ titles: [], chapters: [] })
+    })
+
+    it("stays removed when the removal came from another device", async () => {
+        await openedWhileOff()
+        await new Promise(resolve => setTimeout(resolve, 5))
+        const removal = { clientId: SECOND_TITLE, title: "x", normalizedTitle: "x", deleted: true }
+        expect(await applyRemoteItem({ ...removal, clientUpdatedAt: Date.now() })).toBe(true)
+        await turnOnFromFirstTab()
+        expect(await secondTab()).toMatchObject({ titles: [], chapters: [] })
+    })
+
+    it("stays removed when the site gave the series another hash", async () => {
+        await addFromFirstTab()
+        await openIn(SECOND_TAB, `https://${HOST}/manga/other-title-3f9c2b71/chapter-8`)
+        await settle()
+        const [title] = await siteTitles()
+        await switchOff()
+        await openIn(SECOND_TAB, `https://${HOST}/manga/other-title-9a8b7c6d/chapter-9`)
+        await remove(title!)
+        await turnOnFromFirstTab()
+        await settle()
+        expect(await siteTitles()).toEqual([])
+    })
+
+    it("comes back with a chapter opened after the removal", async () => {
+        await openedWhileOff()
+        await remove(SECOND_TITLE)
+        const next = `https://${HOST}/manga/other-title/chapter-10`
+        await openIn(SECOND_TAB, next)
+        await turnOnFromFirstTab()
+        await settle()
+        expect(await siteTitles()).toEqual([SECOND_TITLE])
+        expect((await db.manga.get(SECOND_TITLE))?.lastReadChapterNumber).toBe(10)
+    })
+
+    it("does not count against a title of the same name on another site", async () => {
+        permissions.contains.mockResolvedValue(false)
+        await open()
+        await loaded()
+        await db.manga.put({
+            id: "elsewhere.example:manga:other-title",
+            title: "Other",
+            normalizedTitle: "other",
+            sourceId: "elsewhere.example",
+            sourceMangaId: "other-title",
+            sourceUrl: "https://elsewhere.example/manga/other-title",
+            authors: [],
+            status: "unknown",
+            addedAt: 1,
+            updatedAt: 1
+        })
+        await remove("elsewhere.example:manga:other-title")
+        permissions.contains.mockResolvedValue(true)
+        await addFromFirstTab()
+        expect(await secondTab()).toMatchObject({ titles: [SECOND_TITLE] })
+    })
+})
+
+it("records a chapter open on its second page when the site is added within a minute", async () => {
+    const chapter = (slug: string, id: string) => `https://${HOST}/manga/${slug}/chapter/${id}`
+    const asking = chapter("demo-title", "7c9e6679-7425-40de-944b-e07fc1f90ae7")
+    permissions.contains.mockResolvedValue(false)
+    openTabs.set(FIRST_TAB, { url: asking, status: "complete" })
+    await openIn(SECOND_TAB, `${chapter("other-title", "0f8fad5b-d9cb-469f-a165-70867728950e")}/2`)
+    permissions.contains.mockResolvedValue(true)
+    pageSignals.mockImplementation(async (id: number) => ({
+        url: openTabs.get(id)!.url,
+        ogTitle: "Demo Chapter 2",
+        links: [
+            { href: "/manga/demo-title/chapter/1b4e28ba-2fa1-41d2-883f-0016d3cca427", text: "Chapter 1" },
+            { href: new URL(asking).pathname, text: "Chapter 2" }
+        ],
+        images: [],
+        largeImages: 6,
+        readerContainer: true
+    }))
+    const request = { type: "source:add-from-tab" as const, url: asking, tabId: FIRST_TAB }
+    expect(await addSourceHandlers["source:add-from-tab"]!(request, fromPopup)).toMatchObject({ ok: true })
+    await settle()
+    expect(panelOn(SECOND_TAB)).toBe("followed")
+    expect(await siteTitles()).toEqual([SECOND_TITLE])
+})
+
+it("records nothing for a site removed while the visit was being recorded", async () => {
+    await addFromFirstTab()
+    await settle()
+    let release!: () => void
+    settingsGate.wait = new Promise(resolve => (release = resolve))
+    const capture = captureChapter(SECOND_URL)
+    settingsGate.wait = undefined
+    await deleteImportedProfile(HOST)
+    release()
+    await capture
+    expect(await secondTab()).toMatchObject({ titles: [], chapters: [] })
 })

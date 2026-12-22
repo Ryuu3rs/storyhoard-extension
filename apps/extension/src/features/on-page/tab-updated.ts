@@ -6,18 +6,20 @@ import {
     detectedPageFor,
     findSource,
     findUpgradeableSeed,
+    getSourceById,
     isAddableUrl,
     isInternalTab,
     isInternalUrl,
     knownSourceFor,
     learnSiteChapterAddress,
+    onSourceDomain,
     readingSourceFor
 } from "../sources"
 import { chapterUrlWithoutPage } from "../../core/chapter-urls"
 import { getSettings } from "../../settings"
 import { captureChapter, clearAddAvailableBadge, nameTitleFromTab, setAddAvailableBadge } from "./capture"
 import { injectPanelForTab } from "./panel-injection"
-import { forgetVisit, keepVisit, noteUnrecordedVisit, pageKey } from "./unrecorded-visits"
+import { forgetVisit, noteVisit, pageKey, takeVisit } from "./unrecorded-visits"
 import { userSourcesReady } from "../../background/user-sources-ready"
 
 // A single-page reader changes its address without a page load: tabs.onUpdated reports the new url
@@ -169,8 +171,8 @@ function chapterSourceOf(rawUrl: string): ReturnType<typeof readingSourceFor> {
     }
 }
 
-function captureVisit(rawUrl: string): void {
-    void captureChapter(rawUrl).catch(error => {
+function captureVisit(...visit: Parameters<typeof captureChapter>): void {
+    void captureChapter(...visit).catch(error => {
         console.warn("[AMR] Automatic chapter capture failed", error)
     })
 }
@@ -178,7 +180,9 @@ function captureVisit(rawUrl: string): void {
 // A visit is recorded when the tab's address changes. One that came before its site was added or turned on is
 // recorded here instead, once.
 async function showFollowedPage(tabId: number, rawUrl: string): Promise<void> {
-    if (await keepVisit(tabId, rawUrl)) captureVisit(rawUrl)
+    const visit = await takeVisit(tabId, rawUrl)
+    // On the chapter's own address: the wait between page turns began when nothing read the site.
+    if (visit) captureVisit(chapterUrlWithoutPage(rawUrl), visit)
     await injectPanelForTab(tabId, rawUrl)
 }
 
@@ -186,12 +190,15 @@ async function showFollowedPage(tabId: number, rawUrl: string): Promise<void> {
 // they get the site's panel here. The page the add was asked from is handled by the add itself, and a page still
 // loading by its "complete" event.
 export async function joinOpenTabs(sourceId: string, asked?: { tabId: number; url: string }): Promise<void> {
-    if (asked) await keepVisit(asked.tabId, asked.url)
+    if (asked) await takeVisit(asked.tabId, asked.url)
+    const domains = getSourceById(sourceId)?.manifest.domains ?? []
     const open = await browser.tabs.query({})
     await Promise.all(
         open.map(async ({ id, url, status }) => {
             if (id === undefined || !url || status === "loading" || isInternalTab(id)) return
             if (id === asked?.tabId && url === asked.url) return
+            if (!onSourceDomain(new URL(url).hostname, domains)) return
+            await learnChapterAddressOf(url)
             if (chapterSourceOf(url)?.manifest.id !== sourceId) return
             forgetTab(id)
             await clearAddAvailableBadge(id).catch(() => {})
@@ -252,11 +259,9 @@ export async function handleTabUpdated(
 
     if (changeInfo.url && !internal && !isInternalUrl(changeInfo.url)) {
         captureVisit(changeInfo.url)
-        if (!chapterSourceOf(changeInfo.url) && detectedPageFor(changeInfo.url)) {
-            await noteUnrecordedVisit(tabId, changeInfo.url)
-        } else {
-            await forgetVisit(tabId)
-        }
+        const isRead = chapterSourceOf(changeInfo.url) !== undefined
+        if (isRead || detectedPageFor(changeInfo.url)) await noteVisit(tabId, changeInfo.url, isRead)
+        else await forgetVisit(tabId)
     }
 
     if (changeInfo.status === "complete" && tab.url && !internal && !isInternalUrl(tab.url)) {

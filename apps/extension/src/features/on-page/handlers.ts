@@ -68,7 +68,7 @@ import {
     nameTitleFromPage,
     refreshExternalMangaMetadata
 } from "./capture"
-import { keepVisit } from "./unrecorded-visits"
+import { takeVisit } from "./unrecorded-visits"
 import {
     contentScriptPage,
     fromContentScript,
@@ -757,7 +757,7 @@ export const readerHandlers: HandlerMap = {
                 result.title = title
             }
             const tabId = ctx.sender?.tab?.id
-            if (result.tracked && tabId !== undefined) await keepVisit(tabId, request.url)
+            if (result.tracked && tabId !== undefined) await takeVisit(tabId, request.url)
             return result
         })
         if (!tracked) return markOnSite()

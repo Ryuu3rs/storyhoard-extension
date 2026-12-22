@@ -44,7 +44,7 @@ import {
     isReadSource
 } from "../sources"
 import { getSettings } from "../../settings"
-import { forgetVisitsOf, isBotBlocked } from "../on-page"
+import { isBotBlocked, noteTitlesRemoved, type RemovedTitle } from "../on-page"
 import { ensureOwnSourceVersions, matchReadChapterByUrl } from "../titles"
 import { libraryOverview, listTitles, titlesByIds, withDisplayValues } from "./library-views"
 import { fetchCoverBlob } from "./covers"
@@ -117,13 +117,23 @@ async function removeFromLibraryAndAccount<T>(
     replacedBy: string | undefined,
     remove: () => Promise<{ removed: readonly string[]; value: T }>
 ): Promise<T> {
-    const { removed, value } = await removeEverywhere(ids, replacedBy, remove)
+    let leaving: RemovedTitle[] = []
+    const { removed, value } = await removeEverywhere(
+        async () => {
+            const present = await ids()
+            if (replacedBy === undefined) leaving = (await db.manga.bulkGet([...present])).flatMap(row => row ?? [])
+            return present
+        },
+        replacedBy,
+        remove
+    )
     // The removal already happened and is parked. A shadow left behind is harmless: settling the removal
     // forgets it, and a re-add of the id starts fresh without it.
     await forgetSyncShadows(removed).catch((error: unknown) =>
         diag.warn("account-sync", "could not forget the shadows of removed titles", { error: String(error) })
     )
-    if (replacedBy === undefined) await forgetVisitsOf(removed).catch(() => undefined)
+    const gone = new Set(removed)
+    await noteTitlesRemoved(leaving.filter(title => gone.has(title.id))).catch(() => undefined)
     return value
 }
 
