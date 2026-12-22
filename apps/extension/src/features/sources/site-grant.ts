@@ -34,13 +34,7 @@ async function finishSiteGrant(added?: string[]): Promise<boolean> {
                   ...target,
                   ...(ownGrant && grantedOrigins.length > 0 ? { grantedOrigins } : {})
               })
-    if (!result.ok) {
-        const grantUnknown = !intent.granted && !added
-        if (intent.kind === "turn-on" && result.reason !== "not-off" && grantUnknown) {
-            await browser.permissions.remove({ origins: intent.origins }).catch(() => false)
-        }
-        return false
-    }
+    if (!result.ok) return false
     if (!result.carriedOver) await captureChapter(intent.url).catch(() => undefined)
     return true
 }

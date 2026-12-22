@@ -178,6 +178,24 @@ describe("turning on a site that is still registered after its access was remove
         expect(permissions.request).not.toHaveBeenCalled()
     })
 
+    it("works on the first click when a second site of the same address is off too", async () => {
+        const id = "z-reader"
+        await storeSite(HOST, [BARE])
+        const row = (await db.archProfiles.get(HOST))!
+        await db.archProfiles.clear()
+        const older = { ...(row.profile as object), id, domains: [HOST, `www.${HOST}`], origins: [BARE, WWW] }
+        await putArchProfile(id, older, "seed")
+        held.add(WWW)
+        await archSources.resyncStoredArchProfiles()
+        await storeSite(HOST, [BARE])
+        held.clear()
+        const { granted } = await clickTurnOn(CHAPTER)
+        expect(granted).toEqual([BARE])
+
+        expect(await turnOn(CHAPTER, granted)).toMatchObject({ ok: true, id: HOST })
+        expect([...held]).toEqual([BARE])
+    })
+
     it("stays off and changes no access when the prompt was refused", async () => {
         await storeSite(HOST, [BARE, WWW])
         held.delete(WWW)
@@ -265,6 +283,38 @@ describe("a turn-on that fails after access was given", () => {
         expect(results.map(r => r.status === "fulfilled" && r.value.ok).sort()).toEqual([false, true])
         expect([...held]).toEqual([BARE])
         expect(await archSources.lacksSiteAccess(HOST)).toBe(false)
+    })
+
+    it.each([
+        ["starts before the one that works", true],
+        ["starts after it, from a popup opened before it", false]
+    ])("leaves the site its access when it fails late and %s", async (_name, startsFirst) => {
+        await storeSwitchedOffSite([BARE])
+        const { granted } = await clickTurnOn(CHAPTER)
+        if (!startsFirst) expect(await turnOn(CHAPTER, granted)).toMatchObject({ ok: true })
+        let fail!: () => void
+        const late = new Promise<never>((_, reject) => (fail = () => reject(new Error("storage is busy"))))
+        vi.spyOn(db.archProfiles, "get").mockImplementationOnce(() => late as never)
+        const failing = turnOn(CHAPTER, granted).catch(() => ({ ok: false }))
+        await new Promise(resolve => setTimeout(resolve, 30))
+        if (startsFirst) expect(await turnOn(CHAPTER, [])).toMatchObject({ ok: true })
+        fail()
+
+        expect((await failing).ok).toBe(false)
+        expect([...held]).toEqual([BARE])
+        expect(await archSources.lacksSiteAccess(HOST)).toBe(false)
+    })
+
+    it("gives the access back again when the site was turned off since it last worked", async () => {
+        await storeSwitchedOffSite([BARE])
+        const first = await clickTurnOn(CHAPTER)
+        expect(await turnOn(CHAPTER, first.granted)).toMatchObject({ ok: true })
+        held.clear()
+        const second = await clickTurnOn(CHAPTER)
+        registeringFails()
+
+        expect(await turnOn(CHAPTER, second.granted).catch(() => ({ ok: false }))).toMatchObject({ ok: false })
+        expect([...held]).toEqual([])
     })
 
     it("gives nothing back for a leftover hand-off that a grant made elsewhere completed", async () => {

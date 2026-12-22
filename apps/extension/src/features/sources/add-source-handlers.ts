@@ -576,7 +576,10 @@ export async function detectSource(request: { url: string; tabId?: number | unde
     const known = knownSourceFor(url)
     const upgrade = known ? await findUpgradeableSeed(url) : undefined
     const off = upgrade ? undefined : await offSiteFor(url, known)
-    if (off) return { status: "off", name: await labelForSource(off.id), permissionOrigins: off.patterns }
+    if (off) {
+        turnedOnSites.delete(off.id)
+        return { status: "off", name: await labelForSource(off.id), permissionOrigins: off.patterns }
+    }
     const mode = known ? updateModeOf(known.manifest.id) : undefined
     const knownResult: SourceDetectResult = known
         ? {
@@ -852,6 +855,10 @@ async function addFromPage({
     }
 }
 
+// Sites a turn-on worked for since they were last seen off. Another turn-on of one that fails afterwards, from a
+// second popup, leaves the site its access.
+const turnedOnSites = new Set<string>()
+
 const NOT_OFF: SourceTurnOnResult = { ok: false, reason: "not-off", message: "This site is not turned off." }
 
 // Turn a switched-off library site back on from one of its pages. The popup has already asked for the access
@@ -875,11 +882,13 @@ export async function turnOnSiteFromTab(request: {
     try {
         const result = await turnOnFromPage(request, url)
         turnedOn = result.ok
+        if (result.ok) turnedOnSites.add(result.id)
         return result
     } finally {
-        const failed = turnedOn ? undefined : await storedSiteFor(url).catch(() => undefined)
+        const site = turnedOn ? undefined : await storedSiteFor(url).catch(() => undefined)
         settle()
-        await giveBackSiteAccess(siteId, grantedNow, failed?.id ?? "").catch(() => undefined)
+        const failed = site && !turnedOnSites.has(site.id) ? site.id : ""
+        await giveBackSiteAccess(siteId, grantedNow, failed).catch(() => undefined)
     }
 }
 
@@ -888,8 +897,10 @@ async function turnOnFromPage(
     url: URL
 ): Promise<SourceTurnOnResult> {
     await userSourcesReady()
-    // A site that stayed registered while its access was missing is on as soon as the click is given that access.
-    const off = (await offSiteFor(url, knownSourceFor(url))) ?? (await storedSiteFor(url, "on"))
+    let off = await offSiteFor(url, knownSourceFor(url))
+    // A site that stayed registered while its access was missing is on as soon as the click is given that access,
+    // even while a second source on its host is still off.
+    if (!off || !(await hasAccess(off.patterns))) off = (await storedSiteFor(url, "on")) ?? off
     if (!off) return NOT_OFF
     if (!(await hasAccess(off.patterns))) {
         return { ok: false, reason: "permission", message: "Permission is needed to read this site." }
