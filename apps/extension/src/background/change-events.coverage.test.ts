@@ -59,6 +59,12 @@ function sourceFiles(dir: string): string[] {
     })
 }
 
+// Read once, before any test starts, so no test spends its own time limit reading the source tree.
+const SOURCES = sourceFiles(SRC).map(file => ({
+    rel: relative(SRC, file).replace(/\\/g, "/"),
+    text: readFileSync(file, "utf8")
+}))
+
 type Chunk = { name: string; exported: boolean; body: string }
 
 // Splits a file into its top-level declarations (anything that starts at column 0).
@@ -119,10 +125,8 @@ function sites(body: string, pattern: RegExp, store = "manga"): boolean[] {
 function untrackedWriters(store: string): string[] {
     const write = writePattern(store)
     const problems: string[] = []
-    for (const file of sourceFiles(SRC)) {
-        const text = readFileSync(file, "utf8")
+    for (const { rel, text } of SOURCES) {
         if (!write.test(text)) continue
-        const rel = relative(SRC, file).replace(/\\/g, "/")
         const all = chunks(text)
         // A private helper is covered when every call to it in its file is inside a tracked call or inside
         // another covered helper.

@@ -50,6 +50,9 @@ const EMPTY_LIBRARY = "Your library is empty."
 
 type Request = { type: string }
 
+// Compiled here once: the first test to open the popup would otherwise spend most of its time limit on it.
+await import("../entrypoints/popup/App.svelte")
+
 async function fresh() {
     vi.resetModules()
     const runtime = await import("./runtime")
