@@ -7,7 +7,9 @@ describe("whether a series would be a non-reader area of the site", () => {
         ["News", "/News/chapter-1100"],
         ["blog", "/blog/demo-title-chapter-30-delayed"],
         ["forum", "/en/forum/chapter-30-theories"],
-        ["news", "/pt-br/news/chapter-1100"]
+        ["news", "/pt-br/news/chapter-1100"],
+        ["news", "/english/news/chapter-1100"],
+        ["blog", "/Portuguese/blog/chapter-30-delayed"]
     ])("%s at %s is one: nothing, or only a language, sits in front of it", (slug, path) => {
         expect(isNonReaderSeries(slug, path)).toBe(true)
     })

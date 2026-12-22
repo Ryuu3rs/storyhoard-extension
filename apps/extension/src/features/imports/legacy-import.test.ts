@@ -371,7 +371,8 @@ describe("migrateLegacyImport - a chapter title that starts with a number", () =
         ["chapter-15-100-days-left", 15],
         ["chapter-101-5", 101.5],
         ["chapter-101.5", 101.5],
-        ["chapter-12-5-extra", 12.5]
+        ["chapter-12-5-extra", 12.5],
+        ["chapter-5-part-2", 5.2]
     ])("reads %s as chapter %d", (ending, number) => {
         const site = "https://reader.example/manga/demo-title"
         const result = migrateLegacyImport({ mangas: [{ n: "Demo Title", u: site, l: `${site}/${ending}` }] })

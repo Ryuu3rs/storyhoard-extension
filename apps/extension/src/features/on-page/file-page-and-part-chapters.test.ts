@@ -1,0 +1,321 @@
+import "fake-indexeddb/auto"
+import { draftProfileFromChapterPage, parseProfile } from "@amr/source-engine"
+import { sourceRegistry } from "@amr/sources"
+import { beforeEach, describe, expect, it, vi } from "vitest"
+import type { HandlerContext } from "../../background/handler-types"
+
+vi.mock("../updates/notifications", () => ({ notifyNewChapters: vi.fn() }))
+const settings = vi.hoisted(() => ({
+    language: "en",
+    autoAdd: true,
+    markReadOnVisit: true,
+    updateIntervalMinutes: 720,
+    autoPauseDays: 0
+}))
+vi.mock("../../settings", async importOriginal => ({
+    ...(await importOriginal<typeof import("../../settings")>()),
+    getSettings: async () => settings
+}))
+vi.mock("../sources/site-approvals", () => ({
+    approveSiteOrigins: vi.fn(),
+    forgetSiteOrigins: vi.fn(),
+    onSiteApprovalsChanged: () => () => {},
+    holdsChosenAccess: async () => true
+}))
+vi.mock("../sources/tab-fetch", () => ({ fetchChapterHtmlViaTab: vi.fn() }))
+const store = new Map<string, unknown>()
+vi.stubGlobal("browser", {
+    action: {
+        setBadgeBackgroundColor: vi.fn().mockResolvedValue(undefined),
+        setBadgeText: vi.fn().mockResolvedValue(undefined)
+    },
+    permissions: { contains: vi.fn(async () => true), getAll: vi.fn(async () => ({ origins: ["<all_urls>"] })) },
+    alarms: { create: vi.fn(), clear: vi.fn() },
+    runtime: { id: "x", getURL: (path: string) => `chrome-extension://x${path}` },
+    storage: {
+        local: {
+            get: async (key?: string | string[]) => {
+                const keys = key === undefined ? [...store.keys()] : ([] as string[]).concat(key)
+                return Object.fromEntries(keys.filter(k => store.has(k)).map(k => [k, structuredClone(store.get(k))]))
+            },
+            set: async (items: Record<string, unknown>) => {
+                for (const [k, v] of Object.entries(items)) store.set(k, structuredClone(v))
+            },
+            remove: async (key: string | string[]) => {
+                for (const k of ([] as string[]).concat(key)) store.delete(k)
+            }
+        }
+    }
+})
+vi.stubGlobal(
+    "fetch",
+    vi.fn(async (input: string | URL) => {
+        const response = new Response("", { status: 404 })
+        Object.defineProperty(response, "url", { value: String(input) })
+        return response
+    })
+)
+
+const { notifyNewChapters } = await import("../updates/notifications")
+const { db } = await import("../../core/db/database")
+const { readerHandlers } = await import("./handlers")
+const { captureChapter } = await import("./capture")
+const { registerProfile } = await import("../sources/arch-sources")
+const { clearSourceResponseCaches } = await import("../sources/sources")
+const { _resetRefreshCooldownForTests } = await import("../updates/chapter-cache")
+
+const ORIGIN = "https://reader.example"
+const senderAt = (path: string) =>
+    ({ sender: { tab: { url: ORIGIN + path }, url: ORIGIN + path } }) as unknown as HandlerContext
+
+function addSiteFrom(path: string, storedChapterPattern?: string) {
+    const draft = draftProfileFromChapterPage({
+        url: ORIGIN + path,
+        ogSiteName: "Reader Example",
+        links: [],
+        images: []
+    })
+    const profile = draft!.profile as { match: Record<string, unknown> }
+    const match = { ...profile.match, ...(storedChapterPattern ? { chapter: storedChapterPattern } : {}) }
+    const parsed = parseProfile({ ...profile, match })
+    expect(parsed.ok && registerProfile(parsed.profile)).toBeTruthy()
+}
+const visit = (path: string) => captureChapter(ORIGIN + path)
+const visitUnaddedSite = (path: string) =>
+    readerHandlers["work:track-detected"]!({ type: "work:track-detected", url: ORIGIN + path }, senderAt(path))
+const markRead = (path: string) =>
+    readerHandlers["chapter:track"]!({ type: "chapter:track", url: ORIGIN + path }, senderAt(path))
+const recordPageList = (path: string, paths: string[]) =>
+    readerHandlers["work:record-chapter-list"]!(
+        {
+            type: "work:record-chapter-list",
+            url: ORIGIN + path,
+            items: paths.map(p => ({ url: ORIGIN + p, text: "Read" }))
+        },
+        senderAt(path)
+    )
+type Visited = { tracked: boolean; mangaId: string; chapterNumber: number | null }
+const visitUnadded = async (path: string) => (await visitUnaddedSite(path)) as Visited
+const rows = async () =>
+    (await db.chapters.toArray())
+        .sort((a, b) => a.sortKey - b.sortKey)
+        .map(chapter => [chapter.sortKey, new URL(chapter.url).pathname])
+const numbers = async () => (await db.chapters.toArray()).map(chapter => chapter.sortKey).sort((a, b) => a - b)
+
+beforeEach(async () => {
+    sourceRegistry.unregister("reader.example")
+    await Promise.all(db.tables.map(table => table.clear()))
+    _resetRefreshCooldownForTests()
+    store.clear()
+    clearSourceResponseCaches()
+    settings.autoAdd = true
+    settings.markReadOnVisit = true
+    vi.mocked(notifyNewChapters).mockClear()
+})
+
+const SITE = "detected:reader.example"
+const titles = async () =>
+    (await db.manga.toArray()).map(title => `${title.sourceMangaId} read ${title.lastReadChapterNumber ?? "-"}`).sort()
+
+// A title as an older version left it: its id, name and address, the chapters it holds and how far it was read.
+async function stored(
+    id: string,
+    {
+        name,
+        series,
+        chapters,
+        source = SITE
+    }: { name: string; series: string; chapters: [string, number][]; source?: string }
+) {
+    const mangaId = `${source}:manga:${id}`
+    const last = chapters[chapters.length - 1]!
+    const title = {
+        id: mangaId,
+        title: name,
+        normalizedTitle: name.toLowerCase(),
+        sourceId: source,
+        sourceMangaId: id,
+        sourceUrl: ORIGIN + last[0],
+        mangaUrl: ORIGIN + series,
+        authors: [],
+        status: "unknown" as const,
+        addedAt: 1,
+        updatedAt: 1,
+        latestChapterNumber: last[1],
+        lastReadChapterNumber: last[1],
+        lastReadChapterId: `${mangaId}:ext:ch-${last[1]}`
+    }
+    await db.manga.put(title)
+    for (const [path, number] of chapters) {
+        const chapterId = `${mangaId}:ext:ch-${number}`
+        await db.chapters.put({
+            id: chapterId,
+            mangaId,
+            sourceId: source,
+            title: `Chapter ${number}`,
+            url: ORIGIN + path,
+            sortKey: number
+        })
+        await db.progress.put({ mangaId, chapterId, pageIndex: 0, pageCount: 1, completed: true, updatedAt: 1 })
+    }
+    return title
+}
+describe("a page of a list or of a chapter", () => {
+    it("is recorded nowhere", async () => {
+        for (const path of [
+            "/manga/page/2/",
+            "/manga/lantern-keeper/12/page/2",
+            "/manga/lantern-keeper/chapter-12.html/2"
+        ]) {
+            expect(await visitUnaddedSite(path)).toEqual({ supported: false })
+        }
+        addSiteFrom("/manga/lantern-keeper/12")
+        await visit("/manga/lantern-keeper/12")
+        await visit("/manga/page/2/")
+        await markRead("/manga/page/3/")
+        expect(await titles()).toEqual(["lantern-keeper read 12"])
+    })
+    it("nor on a site an older version stored", async () => {
+        addSiteFrom("/manga/lantern-keeper/12", "^/manga/([^/]+)/(\\d{1,6}(?:[._-]\\d{1,6})?)/?$")
+        await visit("/manga/page/2/")
+        await markRead("/manga/page/3/")
+        expect(await titles()).toEqual([])
+    })
+})
+
+describe("a chapter in a .html file", () => {
+    it.each(["/manga/lantern-keeper/chapter-12.html", "/lantern-keeper-chapter-12.html"])(
+        "%s is tracked",
+        async path => {
+            expect(await visitUnadded(path)).toMatchObject({ tracked: true, chapterNumber: 12 })
+            addSiteFrom(path)
+            await visit(path.replace("12", "13"))
+            expect(await titles()).toContain("lantern-keeper read 13")
+        }
+    )
+})
+
+describe("a chapter published in parts", () => {
+    const at = (chapter: string) => `/manga/lantern-keeper/chapter-${chapter}`
+    it.each(["/manga/iron-harbor/chapter-4-the-gate", "/iron-harbor-chapter-4"])(
+        "are two chapters on a site added from %s",
+        async from => {
+            addSiteFrom(from)
+            const stem = from.startsWith("/manga") ? at("5-part-") : "/lantern-keeper-chapter-5-part-"
+            await visit(`${stem}1`)
+            await visit(`${stem}2`)
+            expect(await numbers()).toEqual([5.1, 5.2])
+            expect(await titles()).toEqual(["lantern-keeper read 5.2"])
+        }
+    )
+
+    it("a reader at chapter 5 keeps that place, and a list does not add the part it already has", async () => {
+        await stored("lantern-keeper", {
+            name: "Lantern Keeper",
+            series: "/manga/lantern-keeper",
+            chapters: [
+                [at("4"), 4],
+                [at("5-part-1"), 5]
+            ]
+        })
+        await recordPageList(at("5-part-1"), [at("5-part-1"), at("4"), at("3")])
+        expect(vi.mocked(notifyNewChapters)).not.toHaveBeenCalled()
+        expect(await rows()).toEqual([
+            [3, at("3")],
+            [4, at("4")],
+            [5.1, at("5-part-1")]
+        ])
+        await visitUnadded(at("4"))
+        expect(await titles()).toEqual(["lantern-keeper read 5.1"])
+        await recordPageList(at("5-part-1"), [at("5-part-2"), at("5-part-1")])
+        expect(vi.mocked(notifyNewChapters)).toHaveBeenCalledTimes(1)
+        await visitUnadded(at("5-part-2"))
+        expect(await titles()).toEqual(["lantern-keeper read 5.2"])
+    })
+
+    it("a part an earlier list filed under the whole number is not announced", async () => {
+        const { id } = await stored("lantern-keeper", {
+            name: "Lantern Keeper",
+            series: "/manga/lantern-keeper",
+            chapters: [[at("5-part-2"), 5]]
+        })
+        const listed = "detected:reader.example:chapter:lantern-keeper:5"
+        const visitRow = (await db.chapters.toArray())[0]!
+        await db.chapters.clear()
+        await db.progress.clear()
+        await db.chapters.put({ ...visitRow, id: listed, title: "Read" })
+        await db.progress.put({
+            mangaId: id,
+            chapterId: listed,
+            pageIndex: 0,
+            pageCount: 1,
+            completed: true,
+            updatedAt: 1
+        })
+        await db.manga.update(id, { lastReadChapterId: listed })
+        await recordPageList(at("5-part-2"), [at("5-part-2"), at("5-part-1")])
+        expect(vi.mocked(notifyNewChapters)).not.toHaveBeenCalled()
+        expect(await numbers()).toEqual([5.1, 5.2])
+        expect(await db.manga.get(id)).toMatchObject({ lastReadChapterNumber: 5.2, latestChapterNumber: 5.2 })
+    })
+
+    it("opening the part again files it as that part, with its reading", async () => {
+        const { id } = await stored("lantern-keeper", {
+            name: "Lantern Keeper",
+            series: "/manga/lantern-keeper",
+            chapters: [[at("5-part-2"), 5]]
+        })
+        settings.markReadOnVisit = false
+        await visitUnadded(at("5-part-2"))
+        expect(await rows()).toEqual([[5.2, at("5-part-2")]])
+        expect(await db.manga.get(id)).toMatchObject({
+            lastReadChapterNumber: 5.2,
+            latestChapterNumber: 5.2,
+            lastReadChapterId: `${id}:ext:ch-5.2`
+        })
+        expect((await db.progress.toArray()).map(row => [row.chapterId, row.completed])).toEqual([
+            [`${id}:ext:ch-5.2`, true]
+        ])
+    })
+})
+
+describe("a site that counts its chapters from 1 in every volume", () => {
+    it("keeps chapter 2 of both volumes, each with its reading", async () => {
+        const read = ["/manga/demo/vol-2/2", "/manga/demo/vol-3/2"]
+        for (const path of read) await visitUnadded(path)
+        expect((await rows()).map(([, path]) => path).sort()).toEqual(read)
+        expect((await db.progress.toArray()).map(row => row.completed)).toEqual([true, true])
+        expect(await titles()).toEqual(["vol-2 read 2", "vol-3 read 2"])
+    })
+})
+
+describe("the second version of a half chapter", () => {
+    it("is still the half chapter", async () => {
+        await visitUnadded("/manga/lantern-keeper/chapter-12-5-v-2")
+        expect(await numbers()).toEqual([12.5])
+    })
+})
+
+describe("moving to a news post inside the page", () => {
+    it.each(["/news/chapter-1100", "/english/news/chapter-1100"])("%s shows no followed panel", async post => {
+        addSiteFrom(post.startsWith("/english") ? "/english/demo-title/chapter-12" : "/demo-title/chapter-12")
+        const ask = (path: string) =>
+            readerHandlers["panel:resolve-mode"]!({ type: "panel:resolve-mode", url: ORIGIN + path }, senderAt(path))
+        expect(await ask(post)).toBeNull()
+        expect(await ask(post.replace("news", "demo-title"))).toMatchObject({ mode: "followed" })
+        await visit(post)
+        expect(await db.manga.count()).toBe(0)
+    })
+})
+
+describe("a series whose name holds the chapter number", () => {
+    const at = (chapter: string) => `/manga/2-5-dimension-demo/chapter-${chapter}`
+    it("chapter 2 keeps its own address in a list and after the other page is opened", async () => {
+        addSiteFrom("/manga/other-title/chapter-1-the-start")
+        await visit(at("1"))
+        await recordPageList(at("1"), [at("3"), at("2-5-the-title"), at("2"), at("1")])
+        expect(await rows()).toContainEqual([2, at("2")])
+        await visit(at("2-5-the-title"))
+        expect(await rows()).toContainEqual([2, at("2")])
+    })
+})

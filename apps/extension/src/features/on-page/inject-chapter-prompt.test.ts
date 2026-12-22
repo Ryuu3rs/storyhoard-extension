@@ -138,6 +138,8 @@ describe("injectChapterPrompt chapter numbers in an address", () => {
         ["/manga/demo/ch-12-5-extra", 12.5],
         ["/manga/demo/12-5", 12.5],
         ["/manga/demo/12-105", 12],
+        ["/manga/demo/chapter-5-part-2", 5.2],
+        ["/manga/demo/chapter-5-part-2-of-the-plan", 5],
         ["/manga/demo/about", null]
     ])("reads %s as %s", (path, number) => {
         expect(read(`https://reader.example${path}`)).toBe(number)

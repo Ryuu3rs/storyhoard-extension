@@ -88,6 +88,7 @@ const { importHandlers } = await import("../imports/handlers")
 const { applyUpdateCheckResult } = await import("../../core/repositories/library")
 const titles = await import("../../core/repositories/titles")
 const { runAniListImport, runAniListSync } = await import("../anilist/handlers")
+const { detectedPageFor } = await import("../sources")
 const { trackExternalChapter } = await import("../../core/repositories/chapters")
 const { setMangaNote } = await import("../../core/repositories/library")
 const { createBackup, exportDatabase, importDatabase } = await import("../../core/repositories/backups")
@@ -1179,6 +1180,57 @@ describe("a site read without adding it, on two devices", () => {
         const read = (d: Device) => Object.fromEntries(d.manga.map(m => [m.id, m.lastReadChapterNumber]).sort())
         const want = { [`${src}:manga:harbor`]: 41, [id]: 11 }
         expect([read(a), read(b)]).toEqual([want, want])
+    })
+})
+
+describe("a chapter in parts, on a device with this version and one with version 0.35.3", () => {
+    const site = "https://demo.example"
+    const src = "detected:demo.example"
+    const part = "/manga/quiet/chapter-5-part-2"
+    const visit = (path: string, number: number) => {
+        tick()
+        return trackExternalChapter({
+            url: site + path,
+            sourceId: src,
+            number,
+            mangaInfo: { sourceMangaId: "quiet", mangaUrl: `${site}/manga/quiet` }
+        })
+    }
+    const here = (path: string) => visit(path, detectedPageFor(site + path)!.numberOf(new URL(site + path))!)
+
+    it.each(SEEDS)("a part read as 5 and then as 5.2 only goes forward (seed %i)", async seed => {
+        const mangaId = `${src}:manga:quiet`
+        const stored = title(mangaId, {
+            sourceId: src,
+            sourceMangaId: "quiet",
+            mangaUrl: `${site}/manga/quiet`,
+            sourceUrl: site + part,
+            lastReadChapterNumber: 5,
+            latestChapterNumber: 5
+        })
+        const [a, b] = await startWith(stored)
+        const steps = shuffle(
+            [
+                () => on(a, () => here(part)),
+                () => on(b, () => visit(part, 5)),
+                () => on(b, () => here("/manga/quiet/chapter-4")),
+                () => sync(a),
+                () => sync(b)
+            ],
+            rng(seed)
+        )
+        for (const step of steps) await step()
+        await converge(a, b)
+        for (const row of [a.manga[0], b.manga[0], account.rows.get(mangaId)]) {
+            expect(row).toMatchObject({
+                title: stored.title,
+                sourceMangaId: "quiet",
+                mangaUrl: stored.mangaUrl,
+                lastReadChapterNumber: 5.2
+            })
+            expect(row?.progressResetAt ?? undefined).toBeUndefined()
+        }
+        for (const device of [a, b]) await settled(device)
     })
 })
 

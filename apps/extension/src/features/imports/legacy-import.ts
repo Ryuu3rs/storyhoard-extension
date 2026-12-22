@@ -1,6 +1,6 @@
 import type { ChapterRecord, SourceLinkRecord } from "@amr/contracts"
 import { sourceRegistry } from "@amr/sources"
-import { ADDRESS_DECIMAL, UNNUMBERED_SORT_KEY } from "@amr/source-sdk"
+import { ADDRESS_DECIMAL, addressDecimalText, UNNUMBERED_SORT_KEY } from "@amr/source-sdk"
 import { LAB_BUILD } from "../../build-flavor"
 import type { HistoryEvent, LibraryManga, PageBookmark } from "../../core/db/database"
 
@@ -115,7 +115,7 @@ function chapterNumberFrom(url: string): number | undefined {
     // "chapter-101", "chapter_101", "chapter 101.5", plus the "chapter-101-5" dash
     // convention meaning 101.5 (lhtranslation/asura) - the dash decimal is normalised.
     const chapter = url.match(CHAPTER_IN_URL)
-    if (chapter?.[1] !== undefined) return Number(chapter[1].replace(/[-_]/, "."))
+    if (chapter?.[1] !== undefined) return Number(addressDecimalText(chapter[1]))
     // fanfox / mangahere address chapters by a /cNNN/ path segment (e.g. /c112/, /c045/)
     const cPath = url.match(/\/c(\d+(?:\.\d+)?)(?:\/|$|\?)/i)
     if (cPath?.[1] !== undefined) return Number(cPath[1])
