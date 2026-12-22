@@ -3,10 +3,14 @@ import { trackTitles, trackKeys, type HistoryEvent, db } from "../db/database"
 import { afterCommit, type RecordChange } from "../events"
 import { recordRead } from "./titles"
 import { isChapterLink } from "../chapter-link"
+import { readThrough } from "../chapter-number"
 
-export async function saveProgress(progress: ReadingProgress): Promise<void> {
+// `openedUrl`: the address the reader had open, when the chapter's row may hold another one for it.
+export async function saveProgress(progress: ReadingProgress, openedUrl?: string): Promise<void> {
     await trackTitles([progress.mangaId], () =>
-        trackKeys("progress", [progress.chapterId], () => afterCommit(record => saveProgressRows(progress, record)))
+        trackKeys("progress", [progress.chapterId], () =>
+            afterCommit(record => saveProgressRows(progress, openedUrl, record))
+        )
     )
 }
 
@@ -21,7 +25,11 @@ async function addHistoryEvent(event: Omit<HistoryEvent, "id">, record: RecordCh
     })
 }
 
-async function saveProgressRows(progress: ReadingProgress, record: RecordChange): Promise<void> {
+async function saveProgressRows(
+    progress: ReadingProgress,
+    openedUrl: string | undefined,
+    record: RecordChange
+): Promise<void> {
     await db.transaction("rw", db.progress, db.manga, db.chapters, db.historyEvents, async () => {
         // Don't write progress/history for a title that isn't in the library: the reader's
         // autosave can fire just after the user removed the title, and db.manga.update on a
@@ -42,7 +50,12 @@ async function saveProgressRows(progress: ReadingProgress, record: RecordChange)
         const next = existing?.completed && !progress.completed ? { ...progress, completed: true } : progress
         await db.progress.put(next)
         const chapter = await db.chapters.get(progress.chapterId)
-        const reportedNumber = chapter && Number.isFinite(chapter.sortKey) ? chapter.sortKey : undefined
+        const reportedNumber =
+            chapter && Number.isFinite(chapter.sortKey)
+                ? await readThrough({ url: openedUrl ?? chapter.url, sortKey: chapter.sortKey }, mangaRecord, () =>
+                      db.chapters.where("mangaId").equals(progress.mangaId).toArray()
+                  )
+                : undefined
         // The furthest-read position only moves forward, and reading clears a paused or dropped status
         // (planning is a "not started" tag the derivation already ignores once a chapter is read).
         await db.manga.update(progress.mangaId, {

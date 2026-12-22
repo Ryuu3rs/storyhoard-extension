@@ -84,6 +84,7 @@ const { fetchCoverBlob } = await import("../library/covers")
 const { resolveMetadata } = await import("../metadata")
 const { refreshExternalMangaMetadata } = await import("../on-page")
 const { repairSiteWideStubs } = await import("../on-page/capture")
+const { recordObservedChapters } = await import("../on-page/observed-chapter-list")
 const { resolveSource } = await import("../titles/source-resolver")
 const { importHandlers } = await import("../imports/handlers")
 const { applyUpdateCheckResult } = await import("../../core/repositories/library")
@@ -1402,7 +1403,7 @@ describe("a chapter filed under a misread number, opened again on two devices", 
             )
         )
     )(
-        "$timing, the latest goes down everywhere and no read does (seed $seed, further read $further, read before $wasRead)",
+        "$timing, nothing is left as new and no number goes down (seed $seed, further read $further, read before $wasRead)",
         async ({ right, wrong, tail, seed, further, wasRead }) => {
             const url = `${series}/chapter-${right}${tail}`
             const before = wasRead ? wrong : right - 1
@@ -1433,14 +1434,15 @@ describe("a chapter filed under a misread number, opened again on two devices", 
             for (const step of steps) await step()
             await converge(a, b)
 
-            const position = further ? right + 3 : Math.max(before, right)
+            const position = further ? right + 3 : wrong
             for (const row of [a.manga[0], b.manga[0], account.rows.get(id)]) {
                 expect(row).toMatchObject({
                     lastReadChapterNumber: position,
-                    latestChapterNumber: right,
+                    latestChapterNumber: position,
                     rating: 5
                 })
                 expect(row?.progressResetAt ?? undefined).toBeUndefined()
+                expect(row?.latestResetAt ?? undefined).toBeUndefined()
             }
             const sent = account.answers.length
             await converge(a, b)
@@ -1552,6 +1554,87 @@ describe("a half chapter with a title in its address, on two devices", () => {
             for (const device of [a, b]) await settled(device)
         }
     )
+})
+
+describe("a misread chapter opened on a device that was offline", () => {
+    const id = "demo:manga:m"
+    const series = "https://demo.example/manga/m"
+    const row = (sortKey: number, url: string) => ({
+        id: `demo:chapter:m:${sortKey}`,
+        mangaId: id,
+        sourceId: "demo",
+        title: "Read",
+        url,
+        sortKey
+    })
+    const open = (number: number, url: string) => {
+        tick()
+        return trackExternalChapter({
+            url,
+            sourceId: "demo",
+            number,
+            createIfMissing: false,
+            mangaInfo: { sourceMangaId: "m", mangaUrl: series }
+        })
+    }
+    const start = (latest: number, read: number) =>
+        startWith(
+            title(id, {
+                sourceMangaId: "m",
+                sourceUrl: series,
+                mangaUrl: series,
+                latestChapterNumber: latest,
+                lastReadChapterNumber: read,
+                lastReadAt: Date.now()
+            })
+        )
+
+    it.each(
+        [
+            { form: "titled", wrong: 14.2, right: 14, url: `${series}/chapter-14-2-years-later` },
+            { form: "dated", wrong: 13.2024, right: 13, url: `${series}/chapter-13-2024-01-06` }
+        ].flatMap(chapter => (["visit", "list"] as const).map(act => ({ ...chapter, act })))
+    )("takes no newer chapter off the others ($form, $act)", async ({ wrong, right, url, act }) => {
+        const [a, b] = await start(wrong, right - 1)
+        const later = [15, 16, 17, 18, 19, 20].map(n => row(n, `${series}/chapter-${n}`))
+        await on(b, () => recordObservedChapters({ mangaId: id, chapters: later }))
+        await sync(b)
+        await on(a, async () => {
+            await db.chapters.put(row(wrong, url))
+            if (act === "visit") await open(right, url)
+            else await recordObservedChapters({ mangaId: id, chapters: [row(right, url)] })
+            expect((await db.chapters.toArray()).map(chapter => chapter.sortKey)).toEqual([right])
+        })
+        await converge(a, b)
+        for (const held of [a.manga[0], b.manga[0], account.rows.get(id)]) {
+            expect(held).toMatchObject({ latestChapterNumber: 20 })
+        }
+    })
+
+    it.each(["A", "B"])("an unread half chapter is new until its own page is opened (%s syncs first)", async first => {
+        const [whole, half] = [`${series}/chapter-12-the-middle`, `${series}/chapter-12-5-the-extra`]
+        const [a, b] = await start(12.5, 11)
+        const settle = async () => {
+            for (const device of first === "A" ? [a, b] : [b, a]) await sync(device)
+            await converge(a, b)
+            return [a, b].map(device => [device.manga[0]?.lastReadChapterNumber, device.manga[0]?.latestChapterNumber])
+        }
+        const onB = (number: number, url: string) =>
+            on(b, async () => {
+                await db.chapters.put(row(12.5, half))
+                await open(number, url)
+            })
+        await onB(12, whole)
+        expect(await settle()).toEqual([
+            [12, 12.5],
+            [12, 12.5]
+        ])
+        await onB(12, half)
+        expect(await settle()).toEqual([
+            [12.5, 12.5],
+            [12.5, 12.5]
+        ])
+    })
 })
 
 describe("an AniList completion pulled on one device", () => {

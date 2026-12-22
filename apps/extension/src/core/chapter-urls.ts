@@ -65,6 +65,14 @@ export function chapterAddressKey(url: string): string | undefined {
     }
 }
 
+// The page a chapter address opens, whatever its query or hash says about how it is shown. For chapters whose number
+// is in the path; undefined when the address does not parse.
+export function chapterPage(url: string): string | undefined {
+    if (!URL.canParse(url)) return undefined
+    const { hostname, pathname } = new URL(url)
+    return `${hostname.replace(/^www\./, "")}${pathname.replace(/\/+$/, "")}`
+}
+
 // A placeholder's address can be the whole site. It names no title, so nothing on the site belongs to it.
 export function isSiteWideUrl(url: string): boolean {
     try {

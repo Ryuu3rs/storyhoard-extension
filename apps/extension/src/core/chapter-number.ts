@@ -1,5 +1,5 @@
 import { ADDRESS_DECIMAL } from "@amr/source-sdk"
-import { chapterAddressKey } from "./chapter-urls"
+import { chapterPage } from "./chapter-urls"
 
 // The chapter number an address names, read from a "chapter" keyword in its path. A series slug can
 // itself start with a number ("/chapter/29-sai-.../chapter-44.2", "/chapter/1-2-prince/chapter-30-finale"),
@@ -69,7 +69,7 @@ export function misreadFrom(address: string, wrong: number, right: number): "dat
 
 // The row that holds this address as a real half chapter, for an address read as the whole number `read`. Nothing in
 // "chapter-12-5-the-extra" tells it from "chapter-14-2-years-later", so the title's own rows do: it is chapter 12.5
-// when a row has that number at this very address and another address is chapter 12.
+// when a row has that number at this very page and chapter 12 is not known to be the same page.
 export function realHalfOf<T extends { url: string; sortKey: number }>(
     address: string,
     read: number,
@@ -77,11 +77,26 @@ export function realHalfOf<T extends { url: string; sortKey: number }>(
 ): T | undefined {
     const halves = rows.filter(row => misreadFrom(row.url, row.sortKey, read) === "title")
     if (halves.length === 0) return undefined
-    const key = chapterAddressKey(address)
-    if (key === undefined) return undefined
-    const isElsewhere = (row: T) => (chapterAddressKey(row.url) ?? key) !== key
-    if (!rows.some(row => row.sortKey === read && isElsewhere(row))) return undefined
-    return halves.find(row => chapterAddressKey(row.url) === key)
+    const page = chapterPage(address)
+    if (page === undefined || !rows.some(row => row.sortKey === read && chapterPage(row.url) !== page)) return undefined
+    return halves.find(row => chapterPage(row.url) === page)
+}
+
+// The number a title is read up to once this chapter is. When its latest chapter is the number this very address was
+// misread as, or the half this address turns out to be, the reader has just read the latest: up to that number, or
+// the title would go on showing a new chapter. Not when another page has a chapter in between that is still unread.
+export async function readThrough(
+    chapter: { url: string; sortKey: number },
+    title: { latestChapterNumber?: number | undefined; lastReadChapterNumber?: number | undefined },
+    rowsOfTitle: () => Promise<readonly { url: string; sortKey: number }[]>
+): Promise<number> {
+    const { latestChapterNumber: latest, lastReadChapterNumber: read = 0 } = title
+    if (latest === undefined || misreadFrom(chapter.url, latest, chapter.sortKey) === undefined) return chapter.sortKey
+    const from = Math.max(chapter.sortKey, read)
+    const page = chapterPage(chapter.url)
+    const isUnread = (row: { url: string; sortKey: number }) =>
+        row.sortKey > from && row.sortKey <= latest && chapterPage(row.url) !== page
+    return (await rowsOfTitle()).some(isUnread) ? chapter.sortKey : latest
 }
 
 // After a source switch the old lastReadChapterId points at a now-deleted chapter
