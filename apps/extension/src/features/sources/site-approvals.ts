@@ -72,8 +72,9 @@ type SeenAccess = { allSites: boolean; sites: Record<string, "own" | "all" | "lo
 
 // Compares the access held now with what was held at the last look. Access of a site's own that is gone was taken back
 // in the browser's settings, unless "Detect on all sites" took it along: the notice then lists the site. The choice of
-// a site taken back is forgotten, so nothing asks for it or gives it back. This goes by what is held and not by the
-// removal events: Chromium can report one change in its settings as two removals.
+// a site taken back is forgotten, so nothing asks for it or gives it back. This goes by what is held and not by what
+// the removal events name: choosing "on specific sites" in Chromium 148's settings sends two of them, all sites first
+// and each single site after it, which looks the same as the reader taking that one site back.
 async function lookAtAccess(chosenNow: readonly string[] = []): Promise<void> {
     const [stored, approved, permissions, local] = await Promise.all([
         getProtected<SeenAccess>("seenSiteAccess"),

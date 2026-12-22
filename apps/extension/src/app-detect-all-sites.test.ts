@@ -529,6 +529,69 @@ describe.each<[PermissionBrowser]>([["chromium"], ["firefox"]])(
 )
 
 describe.each<[PermissionBrowser]>([["chromium"], ["firefox"]])(
+    "a site whose turn-on from the popup fails after it was recorded as chosen: %s",
+    { timeout: 30_000 },
+    kind => {
+        const chosen = () => background.worker.protectedStore.getProtected("approvedSiteOrigins")
+
+        // The popup was just given the access, and the turn-on stops where the stored site is read again.
+        async function failingTurnOn() {
+            await use(kind)
+            await background.follow("two.example", { chosen: false })
+            permissions.held.delete(ALL)
+            await background.restart()
+            permissions.change(now => now.add(TWO))
+            let fail!: () => void
+            const late = new Promise<never>((_, reject) => (fail = () => reject(new Error("busy"))))
+            const read = vi.spyOn(background.worker.db.archProfiles, "get").mockReturnValueOnce(late as never)
+            const answer = background.answer({
+                type: "source:turn-on",
+                url: "https://two.example/manga/demo/chapter-1",
+                grantedOrigins: [TWO]
+            } as never)
+            await vi.waitFor(() => expect(read).toHaveBeenCalled())
+            expect(await chosen()).toEqual([TWO])
+            return async () => {
+                fail()
+                expect(await answer).toMatchObject({ ok: false })
+                await background.worker.approvals.noteSiteAccess()
+            }
+        }
+
+        it("is not chosen any more, and stays away when the switch goes on and off", async () => {
+            await (
+                await failingTurnOn()
+            )()
+            expect(held()).toEqual([REQUIRED])
+            expect(await chosen()).toEqual([])
+
+            const page = await openPage()
+            await page.turn(true)
+            await page.turn(false)
+            expect(held()).toEqual([REQUIRED])
+            expect(page.text()).not.toContain("lost access")
+            expect(permissions.prompts.flat()).not.toContain(TWO)
+        })
+
+        it("stays chosen and keeps its access when it was turned on from the library meanwhile", async () => {
+            const fail = await failingTurnOn()
+            expect(
+                await background.answer({ type: "fixit:enable-site", sourceId: "two.example" } as never)
+            ).toMatchObject({ data: { enabled: true } })
+            await fail()
+            expect(held()).toEqual([REQUIRED, TWO])
+            expect(await chosen()).toEqual([TWO])
+
+            const page = await openPage()
+            await page.turn(true)
+            await page.turn(false)
+            expect(held()).toEqual([REQUIRED, TWO])
+            expect(page.text()).not.toContain("lost access")
+        })
+    }
+)
+
+describe.each<[PermissionBrowser]>([["chromium"], ["firefox"]])(
     "turning Detect on all sites off in either browser: %s",
     { timeout: 30_000 },
     kind => {
