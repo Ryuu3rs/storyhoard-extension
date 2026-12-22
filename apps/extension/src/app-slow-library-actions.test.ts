@@ -151,6 +151,14 @@ async function openTitleA() {
     return { libraryStore, click, offersReset: () => buttons("Reset progress").length > 0 }
 }
 
+async function addTag(click: (text: string, inside?: string) => Promise<void>, tag: string) {
+    const input = document.querySelector<HTMLInputElement>(".tag-add input[type=text]")!
+    input.value = tag
+    input.dispatchEvent(new Event("input"))
+    await wait(0)
+    await click("Add", ".detail-two .tag-add")
+}
+
 // The answer of the read the action asked for, while others of an update check keep the page reading again.
 async function untilTheActionIsRead(changes: number) {
     for (let i = 0; i < changes; i++) {
@@ -246,16 +254,28 @@ describe("a page whose library is slow to read, with titles changing all the tim
             saved.push(request.categories!)
             return later(200, { ok: true, data: null })
         })
-        const add = async (tag: string) => {
-            const input = document.querySelector<HTMLInputElement>(".tag-add input[type=text]")!
-            input.value = tag
-            input.dispatchEvent(new Event("input"))
-            await wait(0)
-            await click("Add", ".detail-two .tag-add")
-        }
-        await add("first")
-        await add("second")
+        await addTag(click, "first")
+        await addTag(click, "second")
         await wait(1_000)
         expect(saved).toEqual([["first"], ["first", "second"]])
+    })
+
+    it("saves the tags of other titles, still one at a time, after a save that is never answered", async () => {
+        const { click } = await openTitleA()
+        const { nav } = await import("./ui/stores/nav.svelte")
+        const saved: string[] = []
+        const plain = sendMessage.getMockImplementation()!
+        sendMessage.mockImplementation(async (request: Request & { mangaId?: string; categories?: string[] }) => {
+            if (request.type !== "library:categories") return plain(request)
+            saved.push(`${request.mangaId}: ${request.categories}`)
+            return saved.length === 1 ? new Promise(() => undefined) : later(200, { ok: true, data: null })
+        })
+        await addTag(click, "stuck")
+        nav.openTitle(id("b"))
+        await wait(500)
+        await addTag(click, "first")
+        await addTag(click, "second")
+        await wait(60_000)
+        expect(saved).toEqual([`${id("a")}: stuck`, `${id("b")}: first`, `${id("b")}: first,second`])
     })
 })

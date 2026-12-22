@@ -77,6 +77,7 @@
         toggleSidebar
     } from "../../src/ui/sidebar-pref"
     import { nav, sections, type Section } from "../../src/ui/stores/nav.svelte"
+    import { settledOrLate } from "../../src/ui/settled"
     import { settingsStore } from "../../src/ui/stores/settings.svelte"
     import { sources } from "../../src/ui/stores/sources.svelte"
     import { libraryStore } from "../../src/ui/stores/library.svelte"
@@ -1147,7 +1148,8 @@
     // one before it left.
     let tagsSaved: Promise<void> = Promise.resolve()
     async function commitCategories(manga: LibraryManga, change: (tags: string[]) => string[]) {
-        const saving = tagsSaved.then(async () => {
+        const turn = tagsSaved
+        const saving = turn.then(async () => {
             const opened = detailManga?.id === manga.id ? detailManga : manga
             const row = libraryStore.rows.find(m => m.id === manga.id) ?? opened
             const categories = [
@@ -1162,7 +1164,7 @@
             libraryStore.rows = libraryStore.rows.map(m => applyCategories(m, manga.id, next))
             if (detailManga && detailManga.id === manga.id) detailManga = applyCategories(detailManga, manga.id, next)
         })
-        tagsSaved = saving.catch(() => undefined)
+        tagsSaved = turn.then(() => settledOrLate(saving))
         await saving
     }
     async function addTags(manga: LibraryManga, incoming: string[]) {

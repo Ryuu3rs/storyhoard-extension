@@ -1,5 +1,6 @@
 import { sendRuntimeMessage } from "../../runtime"
 import { settingsFromStored, settingsKey, type AppSettings } from "../../settings"
+import { settledOrLate } from "../settled"
 
 type StorageChanges = Record<string, { newValue?: unknown }>
 
@@ -30,7 +31,7 @@ class SettingsStore {
     async update(patch: Partial<AppSettings>): Promise<AppSettings> {
         const saving = sendRuntimeMessage<AppSettings>({ type: "settings:update", settings: patch })
         this.#changes += 1
-        this.#saved = Promise.allSettled([this.#saved, saving])
+        this.#saved = Promise.all([this.#saved, settledOrLate(saving)])
         try {
             const next = await saving
             this.value = next

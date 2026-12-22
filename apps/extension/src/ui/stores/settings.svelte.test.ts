@@ -140,4 +140,20 @@ describe("settings store", () => {
         expect(await save).toBe("failed")
         expect((await read).dailyGoal).toBe(2)
     })
+
+    it("reads the settings in the end when a save is never answered", async () => {
+        const store = await freshStore()
+        vi.useFakeTimers()
+        try {
+            sendRuntimeMessage
+                .mockImplementationOnce(() => new Promise(() => undefined))
+                .mockResolvedValue(stored({ dailyGoal: 2 }))
+            void store.update({ dailyGoal: 5 })
+            const read = store.read()
+            await vi.advanceTimersByTimeAsync(60_000)
+            expect((await read).dailyGoal).toBe(2)
+        } finally {
+            vi.useRealTimers()
+        }
+    })
 })
