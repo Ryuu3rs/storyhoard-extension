@@ -1,0 +1,336 @@
+import "fake-indexeddb/auto"
+import { draftProfileFromChapterPage, parseProfile } from "@amr/source-engine"
+import { sourceRegistry } from "@amr/sources"
+import { beforeEach, describe, expect, it, vi } from "vitest"
+import type { HandlerContext } from "../../background/handler-types"
+
+vi.mock("../updates/notifications", () => ({ notifyNewChapters: vi.fn() }))
+const settings = vi.hoisted(() => ({
+    language: "en",
+    autoAdd: true,
+    markReadOnVisit: true,
+    updateIntervalMinutes: 720,
+    autoPauseDays: 0
+}))
+vi.mock("../../settings", async importOriginal => ({
+    ...(await importOriginal<typeof import("../../settings")>()),
+    getSettings: async () => settings
+}))
+vi.mock("../sources/site-approvals", () => ({
+    approveSiteOrigins: vi.fn(),
+    forgetSiteOrigins: vi.fn(),
+    onSiteApprovalsChanged: () => () => {},
+    holdsChosenAccess: async () => true
+}))
+vi.mock("../sources/tab-fetch", () => ({ fetchChapterHtmlViaTab: vi.fn() }))
+const store = new Map<string, unknown>()
+vi.stubGlobal("browser", {
+    action: {
+        setBadgeBackgroundColor: vi.fn().mockResolvedValue(undefined),
+        setBadgeText: vi.fn().mockResolvedValue(undefined)
+    },
+    permissions: { contains: vi.fn(async () => true), getAll: vi.fn(async () => ({ origins: ["<all_urls>"] })) },
+    alarms: { create: vi.fn(), clear: vi.fn() },
+    runtime: { id: "x", getURL: (path: string) => `chrome-extension://x${path}` },
+    storage: {
+        local: {
+            get: async (key?: string | string[]) => {
+                const keys = key === undefined ? [...store.keys()] : ([] as string[]).concat(key)
+                return Object.fromEntries(keys.filter(k => store.has(k)).map(k => [k, structuredClone(store.get(k))]))
+            },
+            set: async (items: Record<string, unknown>) => {
+                for (const [k, v] of Object.entries(items)) store.set(k, structuredClone(v))
+            },
+            remove: async (key: string | string[]) => {
+                for (const k of ([] as string[]).concat(key)) store.delete(k)
+            }
+        }
+    }
+})
+vi.stubGlobal(
+    "fetch",
+    vi.fn(async (input: string | URL) => {
+        const response = new Response("", { status: 404 })
+        Object.defineProperty(response, "url", { value: String(input) })
+        return response
+    })
+)
+
+const { db } = await import("../../core/db/database")
+const { readerHandlers } = await import("./handlers")
+const { captureChapter } = await import("./capture")
+const { registerProfile } = await import("../sources/arch-sources")
+const { clearSourceResponseCaches, resolveChapterUrl } = await import("../sources/sources")
+const { _resetRefreshCooldownForTests } = await import("../updates/chapter-cache")
+
+const ORIGIN = "https://reader.example"
+const senderAt = (path: string) =>
+    ({ sender: { tab: { url: ORIGIN + path }, url: ORIGIN + path } }) as unknown as HandlerContext
+
+function addSiteFrom(path: string, storedChapterPattern?: string, otherChapterShapes: string[] = []) {
+    const draft = draftProfileFromChapterPage({
+        url: ORIGIN + path,
+        ogSiteName: "Reader Example",
+        links: [],
+        images: []
+    })
+    const profile = draft!.profile as { match: Record<string, unknown> }
+    const match = { ...profile.match, ...(storedChapterPattern ? { chapter: storedChapterPattern } : {}) }
+    const parsed = parseProfile({ ...profile, match })
+    expect(parsed.ok && registerProfile(parsed.profile, otherChapterShapes)).toBeTruthy()
+}
+const visit = (path: string) => captureChapter(ORIGIN + path)
+const visitUnaddedSite = (path: string) =>
+    readerHandlers["work:track-detected"]!({ type: "work:track-detected", url: ORIGIN + path }, senderAt(path))
+const markRead = (path: string) =>
+    readerHandlers["chapter:track"]!({ type: "chapter:track", url: ORIGIN + path }, senderAt(path))
+const recordPageList = (path: string, paths: string[]) =>
+    readerHandlers["work:record-chapter-list"]!(
+        {
+            type: "work:record-chapter-list",
+            url: ORIGIN + path,
+            items: paths.map(p => ({ url: ORIGIN + p, text: "Read" }))
+        },
+        senderAt(path)
+    )
+const rows = async () =>
+    (await db.chapters.toArray())
+        .sort((a, b) => a.sortKey - b.sortKey)
+        .map(chapter => [chapter.sortKey, new URL(chapter.url).pathname])
+const numbers = async () => (await db.chapters.toArray()).map(chapter => chapter.sortKey).sort((a, b) => a - b)
+
+beforeEach(async () => {
+    sourceRegistry.unregister("reader.example")
+    await Promise.all(db.tables.map(table => table.clear()))
+    _resetRefreshCooldownForTests()
+    store.clear()
+    clearSourceResponseCaches()
+    settings.autoAdd = true
+})
+
+const ENDINGS: [string, number][] = [
+    ["14-2-years-later", 14],
+    ["15-100-days-left", 15],
+    ["9-10-minutes", 9],
+    ["12-5-the-title", 12],
+    ["12-5", 12.5],
+    ["12.5", 12.5],
+    ["12_5", 12.5],
+    ["12.5-the-title", 12.5],
+    ["12-5.html", 12.5],
+    ["12-5-2024-01-05", 12.5],
+    ["12-5-eng-li", 12.5],
+    ["12-5-RAW", 12.5],
+    ["12-5-hq", 12.5],
+    ["12-5-extra", 12.5],
+    ["12-5-bahasa-indonesia", 12.5],
+    ["12-2024-01-05", 12]
+]
+
+describe.each(["/manga/demo-title/chapter-", "/manga/demo-title/demo-title-chapter-"])(
+    "a site added from a titled chapter at %s",
+    stem => {
+        beforeEach(() => addSiteFrom(`${stem}11-the-big-fight`))
+
+        it.each(ENDINGS)("%s is chapter %d for a visit", async (ending, number) => {
+            await visit(stem + ending)
+            expect(await numbers()).toEqual([number])
+        })
+
+        it.each(ENDINGS)("%s is chapter %d for Mark read", async (ending, number) => {
+            await markRead(stem + ending)
+            expect(await numbers()).toEqual([number])
+        })
+
+        it.each(ENDINGS)("%s is chapter %d in the page's own list", async (ending, number) => {
+            await visit(`${stem}1-the-start`)
+            await recordPageList(`${stem}1-the-start`, [stem + ending])
+            expect(await numbers()).toEqual([1, number])
+        })
+
+        it.each(ENDINGS)("%s makes one row for a visit, Mark read and the list together", async (ending, number) => {
+            await visit(stem + ending)
+            await markRead(stem + ending)
+            await recordPageList(stem + ending, [stem + ending])
+            expect(await numbers()).toEqual([number])
+        })
+    }
+)
+
+describe.each(["/manga/demo-title/chapter-", "/demo-title-chapter-"])("a site that is not added, at %s", stem => {
+    it.each(ENDINGS)("%s is chapter %d for a visit and the page's own list", async (ending, number) => {
+        await visitUnaddedSite(stem + ending)
+        await recordPageList(stem + ending, [stem + ending])
+        expect(await numbers()).toEqual([number])
+    })
+})
+
+describe("a flat site whose addresses all end in the same words", () => {
+    const at = (number: string) => `/demo-title-chapter-${number}-bahasa-indonesia`
+    const EACH = ["11", "12", "12-5", "13"].map(at)
+
+    it.each(["12", "12-5"])("added from chapter %s: visits and the page's list agree", async from => {
+        addSiteFrom(at(from))
+        for (const path of EACH) await visit(path)
+        await recordPageList(at("12"), EACH)
+        expect(await rows()).toEqual([11, 12, 12.5, 13].map((number, i) => [number, EACH[i]]))
+    })
+
+    it.each(["12", "12-5"])("not added, seen first at chapter %s: visits and the page's list agree", async from => {
+        await visitUnaddedSite(at(from))
+        await recordPageList(at(from), EACH)
+        await visitUnaddedSite(at("12-5"))
+        expect(await rows()).toEqual([11, 12, 12.5, 13].map((number, i) => [number, EACH[i]]))
+        expect((await db.manga.toArray())[0]!.lastReadChapterNumber).toBe(12.5)
+    })
+})
+
+describe("a plain chapter 12 beside a page that also reads as 12", () => {
+    const at = (ending: string) => `/manga/demo-title/chapter-${ending}`
+    const plain = [
+        [11, at("11")],
+        [12, at("12")]
+    ]
+
+    it.each([
+        ["first", ["12-5-the-title", "12", "11"]],
+        ["last", ["12", "12-5-the-title", "11"]]
+    ])("keeps its own address when the other is listed %s", async (_, endings) => {
+        addSiteFrom(at("1-the-start"))
+        await visit(at("11"))
+        await recordPageList(at("11"), endings.map(at))
+        expect(await rows()).toEqual(plain)
+    })
+
+    it("keeps its own address when the other page is opened, by a visit or Mark read", async () => {
+        addSiteFrom(at("1-the-start"))
+        await visit(at("11"))
+        await recordPageList(at("11"), [at("12"), at("11")])
+        await visit(at("12-5-the-title"))
+        await markRead(at("12-5-the-title"))
+        expect(await rows()).toEqual(plain)
+        expect((await db.manga.toArray())[0]!.lastReadChapterNumber).toBe(12)
+    })
+
+    it("takes its row back from the other page once it is listed", async () => {
+        addSiteFrom(at("1-the-start"))
+        await visit(at("11"))
+        await visit(at("12-5-the-title"))
+        await recordPageList(at("11"), [at("12-5-the-title"), at("12"), at("11")])
+        expect(await rows()).toEqual(plain)
+    })
+
+    it("keeps its own address on a site that is not added", async () => {
+        await visitUnaddedSite(at("11"))
+        await visitUnaddedSite(at("12"))
+        await visitUnaddedSite(at("12-5-the-title"))
+        expect(await rows()).toEqual(plain)
+    })
+})
+
+describe("an address that does not use the word chapter", () => {
+    const at = (number: string) => `/manga/demo-title/ch-${number}`
+
+    it("gives Mark read the number a visit gives", async () => {
+        addSiteFrom(at("12"))
+        await markRead(at("13-5"))
+        expect(await numbers()).toEqual([13.5])
+    })
+
+    it("gives Mark read that number on the site's other chapter shape too", async () => {
+        addSiteFrom("/manga/demo-title/chapter-12", undefined, ["^/manga/([^/]+)/ch-(\\d{1,6}(?:[._-]\\d{1,6})?)/?$"])
+        await markRead(at("13-5"))
+        expect(await numbers()).toEqual([13.5])
+    })
+
+    it("finds the open chapter by that number when its address is not the listed one", async () => {
+        addSiteFrom(at("12-the-start"))
+        await visit(at("12"))
+        await recordPageList(at("12"), [at("12"), at("13-the-gate"), at("14")])
+        const answer = await readerHandlers["chapter:siblings"]!(
+            { type: "chapter:siblings", url: ORIGIN + at("13-the-old-gate") },
+            senderAt(at("13-the-old-gate"))
+        )
+        expect(answer).toMatchObject({ prevUrl: ORIGIN + at("12"), nextUrl: ORIGIN + at("14") })
+    })
+})
+
+describe("a post in a news or blog area", () => {
+    const STORED_BY_0_35_3 = "^/([^/]+)/chapter-([0-9]{1,6}(?:[._-][0-9]{1,6})?)/?$"
+
+    it.each([
+        ["/demo-title/chapter-12-the-gate", undefined, "/news/chapter-1100-release-date-and-spoilers"],
+        ["/demo-title/demo-title-chapter-12-the-gate", undefined, "/news/demo-title-chapter-1100-release-date"],
+        ["/demo-title/demo-title-chapter-12-the-gate", undefined, "/blog/other-title-chapter-30-delayed"],
+        ["/demo-title/chapter-12", STORED_BY_0_35_3, "/news/chapter-1100"]
+    ])("site added from %s (stored pattern %s): %s records nothing", async (from, stored, post) => {
+        addSiteFrom(from, stored)
+        await visit(post)
+        await markRead(post)
+        expect(await readerHandlers["page:current"]!({ type: "page:current" }, senderAt(post))).toMatchObject({
+            supported: false
+        })
+        settings.autoAdd = false
+        await visit(post)
+        expect(await db.manga.count()).toBe(0)
+        expect(await db.chapters.count()).toBe(0)
+    })
+
+    it.each([
+        ["/stories/demo-title/chapter-12", "/stories/help/chapter-3"],
+        ["/komik/demo-title/chapter-12", "/komik/album/chapter-3"],
+        ["/book/demo-title/chapter-12", "/book/lesson/chapter-3"],
+        ["/projects/demo-title/chapter-12", "/projects/watch/chapter-3"]
+    ])("site added from %s: the series at %s is recorded", async (from, path) => {
+        addSiteFrom(from)
+        await visit(path)
+        await markRead(path)
+        expect(await numbers()).toEqual([3])
+        expect(await readerHandlers["page:current"]!({ type: "page:current" }, senderAt(path))).toMatchObject({
+            supported: true,
+            pageType: "chapter"
+        })
+    })
+
+    it.each(["/help", "/en/help"])("a series at %s that the library holds keeps working", async series => {
+        const folder = series.slice(0, -"/help".length)
+        addSiteFrom(`${folder}/demo-title/chapter-12`)
+        const id = "reader.example:manga:help"
+        const read = async () => (await db.manga.get(id))?.lastReadChapterNumber
+        await db.manga.put({
+            id,
+            title: "Help",
+            normalizedTitle: "help",
+            sourceId: "reader.example",
+            sourceMangaId: "help",
+            sourceUrl: `${ORIGIN}${series}/chapter-2`,
+            mangaUrl: ORIGIN + series,
+            authors: [],
+            status: "unknown",
+            addedAt: 1,
+            updatedAt: 1,
+            lastReadChapterNumber: 2,
+            latestChapterNumber: 5
+        })
+        await visit(`${series}/chapter-3`)
+        expect(await read()).toBe(3)
+        await markRead(`${series}/chapter-4`)
+        expect(await read()).toBe(4)
+        settings.autoAdd = false
+        await visit(`${series}/chapter-5`)
+        expect(await read()).toBe(5)
+        expect((await resolveChapterUrl(`${ORIGIN}${series}/chapter-5`)).chapter.sortKey).toBe(5)
+        await recordPageList(`${series}/chapter-5`, [`${series}/chapter-6`, `${series}/chapter-5`])
+        expect((await db.manga.get(id))?.latestChapterNumber).toBe(6)
+        expect(await db.manga.count()).toBe(1)
+    })
+
+    it.each(["/good-news/chapter-3-the-letter", "/news-from-the-front/chapter-3-the-letter"])(
+        "a real series at %s is still recorded",
+        async path => {
+            addSiteFrom("/demo-title/chapter-12-the-gate")
+            await visit(path)
+            expect(await numbers()).toEqual([3])
+        }
+    )
+})
