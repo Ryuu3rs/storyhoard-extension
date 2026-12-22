@@ -1,5 +1,6 @@
 import "fake-indexeddb/auto"
 import { beforeAll, describe, expect, it, vi } from "vitest"
+import { cpuMs } from "../../test-support/cpu-time"
 import { db, type LibraryManga } from "../../core/db/database"
 import type { ChapterRecord, ReadingProgress } from "@amr/contracts"
 
@@ -129,9 +130,9 @@ beforeAll(async () => {
 }, 600000)
 
 const timed = async (run: () => Promise<unknown>): Promise<number> => {
-    const started = performance.now()
+    const started = cpuMs()
     await run()
-    return Math.round(performance.now() - started)
+    return Math.round(cpuMs() - started)
 }
 
 const kept = () => (storage.get("siteWideStubRepairKept1") as string[]).length

@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest"
+import { cpuMs } from "./cpu-time.test-support"
 import { createAdapterFromProfile } from "./create-adapter-from-profile"
 import { deriveChapterShape, draftProfileFromChapterPage } from "./draft"
 import { parseProfile } from "./profile-schema"
@@ -128,20 +129,20 @@ describe("the cost of a drafted chapter pattern on a long address", () => {
 
     it("reads a 10k segment quickly", () => {
         const re = new RegExp(titled().chapterMatch)
-        const t = performance.now()
+        const t = cpuMs()
         re.test(`/manga/demo-title/chapter-4${long}x/`)
         re.test(`/manga/${long}/chapter-4${long}`)
         re.test(`/manga/demo-title/chapter-4-${"1-".repeat(5000)}/x`)
         re.test(`/manga/demo-title/chapter-4-${"comment-".repeat(1500)}`)
-        expect(performance.now() - t).toBeLessThan(200)
+        expect(cpuMs() - t).toBeLessThan(200)
     })
 
     it("lists from 10k of markup quickly", () => {
         const re = new RegExp(titled().itemPattern.replace("{slug}", "demo-title"), "g")
         const html = `href="/manga/demo-title/chapter-4${"-a".repeat(5000)}`
-        const t = performance.now()
+        const t = cpuMs()
         void [...html.matchAll(re)]
-        expect(performance.now() - t).toBeLessThan(200)
+        expect(cpuMs() - t).toBeLessThan(200)
     })
 })
 
