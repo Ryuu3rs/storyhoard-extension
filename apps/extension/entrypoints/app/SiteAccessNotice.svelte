@@ -82,3 +82,10 @@
         "Allow access"
     )}
 {/if}
+
+<style>
+    .slim-notice {
+        margin-top: 12px;
+        padding-block: 8px;
+    }
+</style>
