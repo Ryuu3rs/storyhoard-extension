@@ -79,6 +79,7 @@
         toggleSidebar
     } from "../../src/ui/sidebar-pref"
     import { nav, sections, type Section } from "../../src/ui/stores/nav.svelte"
+    import { settledOrLate } from "../../src/ui/settled"
     import { settingsStore } from "../../src/ui/stores/settings.svelte"
     import { sources } from "../../src/ui/stores/sources.svelte"
     import { libraryStore } from "../../src/ui/stores/library.svelte"
@@ -550,7 +551,8 @@
 
     // Sources excluded from aggregate search (Home search + mirror finder). Mirrors
     // settings.searchDisabledSourceIds and is updated optimistically on toggle.
-    let searchDisabledSourceIds = $state<string[]>([])
+    // Undefined until the stored settings are read: a list built on the default would replace the user's.
+    let searchDisabledSourceIds = $state<string[] | undefined>()
     let checkingUpdates = $state(false)
     let detailManga = $state<LibraryManga | null>(null)
     let changeDialog = $state<{ mangaId: string; title: string; candidate: SourceCandidate | null } | null>(null)
@@ -572,6 +574,14 @@
             if (updated) detailManga = updated
         }
     }
+
+    // A title a link opened before the library is read has no row yet, so its edits are noted from what it shows.
+    let shownBefore: LibraryManga | null = null
+    $effect(() => {
+        const shown = detailManga
+        if (!libraryStore.loaded && shown && shown.id === shownBefore?.id) libraryStore.edited(shownBefore, shown)
+        shownBefore = shown
+    })
 
     function openChangeSource(manga: LibraryManga, candidate: SourceCandidate | null) {
         changeDialog = { mangaId: manga.id, title: manga.title, candidate }
@@ -666,6 +676,8 @@
             await load()
             loaded = true
             if (import.meta.env.PERF_HARNESS) void tick().then(() => markAfterPaint("amr:app-library-painted"))
+        } catch (cause) {
+            console.warn("[StoryHoard] The library page could not be read", cause)
         } finally {
             // Also when the load failed: the click that opened this page is answered either way.
             if (openLink) {
@@ -674,6 +686,7 @@
                 window.history.replaceState(null, "", window.location.pathname)
             }
         }
+        if (!loaded) await recoverLibrary()
         // After the full list, which starts the background's views afresh, so the labels match the rows.
         void sources.loadLabels()
         try {
@@ -917,39 +930,77 @@
         }, 1000)
     }
 
+    // Applied the moment they answer, so the reader's next choice is never built on older ones.
+    async function applyStoredSettings(): Promise<AppSettings> {
+        const next = await settingsStore.read()
+        settingsStore.set(next)
+        updateIntervalSelection = next.updateIntervalMinutes
+        noGapSelection = next.noGapContinuous
+        autoPauseDays = next.autoPauseDays ?? 0
+        searchDisabledSourceIds = next.searchDisabledSourceIds ?? []
+        return next
+    }
+
+    // The settings and the library are read, and repeated after a failure, each without waiting for the other.
+    const recoverSettings = backgroundStatus.repeating(async () => Boolean(await applyStoredSettings()))
+    async function readSettings(): Promise<AppSettings | undefined> {
+        try {
+            return await applyStoredSettings()
+        } catch {
+            void recoverSettings()
+            return undefined
+        }
+    }
+
+    // Waits for a full read already on its way instead of starting another.
+    const recoverLibrary = backgroundStatus.repeating(async () => {
+        if (!libraryStore.whole && !libraryStore.reading) await libraryStore.update()
+        if (!libraryStore.whole) return false
+        void loadUnresolved()
+        statsVersion += 1
+        loadSources()
+        await loadBesideLibrary()
+        return true
+    })
+
+    function loadSources() {
+        void sources.loadLabels()
+        void sources.loadList()
+        void sources.loadAdded()
+    }
+
+    async function loadBesideLibrary() {
+        void sendRuntimeMessage<typeof updateStatus>({ type: "updates:get" }).then(result => {
+            updateStatus = result
+        })
+        const stored = (await browser.storage.local.get("extensionUpdate"))["extensionUpdate"] as
+            | typeof extensionUpdate
+            | undefined
+        if (stored?.available) extensionUpdate = stored
+        // Fire a non-blocking check on every popup open (24h throttle in background).
+        // Ensures the banner appears promptly after a release even without a browser restart.
+        void sendRuntimeMessage<typeof extensionUpdate>({ type: "extension-update:check" }).then(result => {
+            if (result) extensionUpdate = result
+        })
+        reconcileIds = libraryStore.rows.filter(needsLiveSource).map(m => m.id)
+        reconcileDetailManga()
+        void loadCachedCovers()
+    }
+
     async function load() {
         loading = true
         try {
-            const [, nextSettings] = await Promise.all([
-                libraryStore.list().then(rows => libraryStore.set(rows)),
-                sendRuntimeMessage<AppSettings>({ type: "settings:get" })
-            ])
-            settingsStore.set(nextSettings)
-            updateIntervalSelection = nextSettings.updateIntervalMinutes
-            noGapSelection = nextSettings.noGapContinuous
-            autoPauseDays = nextSettings.autoPauseDays ?? 0
-            searchDisabledSourceIds = nextSettings.searchDisabledSourceIds ?? []
-
+            const ticket = libraryStore.ticket()
+            await Promise.all([libraryStore.list().then(rows => libraryStore.set(rows, ticket)), readSettings()])
             void loadUnresolved()
             statsVersion += 1
-            void sendRuntimeMessage<typeof updateStatus>({ type: "updates:get" }).then(result => {
-                updateStatus = result
-            })
-            const stored = (await browser.storage.local.get("extensionUpdate"))["extensionUpdate"] as
-                | typeof extensionUpdate
-                | undefined
-            if (stored?.available) extensionUpdate = stored
-            // Fire a non-blocking check on every popup open (24h throttle in background).
-            // Ensures the banner appears promptly after a release even without a browser restart.
-            void sendRuntimeMessage<typeof extensionUpdate>({ type: "extension-update:check" }).then(result => {
-                if (result) extensionUpdate = result
-            })
-            reconcileIds = libraryStore.rows.filter(needsLiveSource).map(m => m.id)
+            await loadBesideLibrary()
+        } catch (cause) {
+            void recoverLibrary()
+            throw cause
         } finally {
             loading = false
         }
-        reconcileDetailManga()
-        void loadCachedCovers()
     }
 
     // Same data-fetching as load(), but for a tab that's already showing the
@@ -960,35 +1011,20 @@
     // clobber the newer one.
     // With a change batch, only the rows it names are read again (none when it touched no title).
     async function refresh(batch?: ChangeBatch) {
-        const [current, nextSettings] = await Promise.all([
-            libraryStore.update(batch),
-            sendRuntimeMessage<AppSettings>({ type: "settings:get" })
-        ])
+        const [current, nextSettings] = await Promise.all([libraryStore.update(batch), readSettings()]).catch(cause => {
+            console.warn("[StoryHoard] The library could not be refreshed", cause)
+            void recoverLibrary()
+            return [false] as const
+        })
         // A newer refresh() call started while this one was in flight - let it win.
         if (!current) return
 
-        settingsStore.set(nextSettings)
-        updateIntervalSelection = nextSettings.updateIntervalMinutes
-        noGapSelection = nextSettings.noGapContinuous
-        autoPauseDays = nextSettings.autoPauseDays ?? 0
-        void sources.loadLabels()
-        void sources.loadList()
-        void sources.loadAdded()
-        searchDisabledSourceIds = nextSettings.searchDisabledSourceIds ?? []
-        statsVersion += 1
-        void sendRuntimeMessage<typeof updateStatus>({ type: "updates:get" }).then(result => {
-            updateStatus = result
-        })
-        const stored = (await browser.storage.local.get("extensionUpdate"))["extensionUpdate"] as
-            | typeof extensionUpdate
-            | undefined
-        if (stored?.available) extensionUpdate = stored
-        void sendRuntimeMessage<typeof extensionUpdate>({ type: "extension-update:check" }).then(result => {
-            if (result) extensionUpdate = result
-        })
-        reconcileIds = libraryStore.rows.filter(needsLiveSource).map(m => m.id)
         reconcileDetailManga()
-        void loadCachedCovers()
+        // The rest asks the same background, so it waits for a refresh whose settings answered.
+        if (!nextSettings) return
+        loadSources()
+        statsVersion += 1
+        await loadBesideLibrary()
     }
 
     // Best-effort link for a manga: the series/detail page is more durable than
@@ -1114,26 +1150,34 @@
         return copy
     }
 
-    async function commitCategories(manga: LibraryManga, categories: string[]) {
-        const deduped = [...new Set(categories.map(c => c.trim()).filter(Boolean))]
-        await sendRuntimeMessage({ type: "library:categories", mangaId: manga.id, categories: deduped })
-        const next = deduped.length > 0 ? deduped : undefined
-        libraryStore.rows = libraryStore.rows.map(m => applyCategories(m, manga.id, next))
-        if (detailManga && detailManga.id === manga.id) detailManga = applyCategories(detailManga, manga.id, next)
-    }
-
-    // Tags == categories. Add/remove individual tags and bulk-add comma lists.
-    function tagsOf(manga: LibraryManga): string[] {
-        return manga.categories ?? []
+    // Tags == categories. They are saved as a whole list, so changes are made one at a time, each to the list the
+    // one before it left.
+    let tagsSaved: Promise<void> = Promise.resolve()
+    async function commitCategories(manga: LibraryManga, change: (tags: string[]) => string[]) {
+        const turn = tagsSaved
+        const saving = turn.then(async () => {
+            const opened = detailManga?.id === manga.id ? detailManga : manga
+            const row = libraryStore.rows.find(m => m.id === manga.id) ?? opened
+            const categories = [
+                ...new Set(
+                    change(row.categories ?? [])
+                        .map(c => c.trim())
+                        .filter(Boolean)
+                )
+            ]
+            await sendRuntimeMessage({ type: "library:categories", mangaId: manga.id, categories })
+            const next = categories.length > 0 ? categories : undefined
+            libraryStore.rows = libraryStore.rows.map(m => applyCategories(m, manga.id, next))
+            if (detailManga && detailManga.id === manga.id) detailManga = applyCategories(detailManga, manga.id, next)
+        })
+        tagsSaved = turn.then(() => settledOrLate(saving))
+        await saving
     }
     async function addTags(manga: LibraryManga, incoming: string[]) {
-        await commitCategories(manga, [...tagsOf(manga), ...incoming])
+        await commitCategories(manga, tags => [...tags, ...incoming])
     }
     async function removeTag(manga: LibraryManga, tag: string) {
-        await commitCategories(
-            manga,
-            tagsOf(manga).filter(t => t !== tag)
-        )
+        await commitCategories(manga, tags => tags.filter(t => t !== tag))
     }
     async function rate(manga: LibraryManga, value: number) {
         const next = manga.rating === value ? 0 : value
@@ -2029,7 +2073,7 @@
                         {dismissOnboarding}
                         {onboardGrant}
                         {load}
-                        reloadLibraryList={() => libraryStore.reload()}
+                        reloadLibraryList={async () => void (await libraryStore.reload())}
                         {read}
                         {readChapter}
                         {coverHue}

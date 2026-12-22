@@ -491,13 +491,23 @@ export async function resyncStoredArchProfiles(): Promise<void> {
 // the site would be added beside the titles already filed under it. One grant of these patterns turns it back
 // on under its own id.
 export async function switchedOffSiteFor(url: URL): Promise<{ id: string; patterns: string[] } | undefined> {
+    return storedSiteFor(url, "off")
+}
+
+// The stored site that claims this page's host or its www twin: one being read ("on"), one that is not ("off"), or
+// without a state, either.
+export async function storedSiteFor(
+    url: URL,
+    state?: "on" | "off"
+): Promise<{ id: string; patterns: string[] } | undefined> {
     for (const row of await listArchProfileRows()) {
         if (resolvesToBundledAdapter(row.id)) continue
         const profile = storedRowProfile(row)
         if (!profile || !onSourceDomain(url.hostname, profile.domains)) continue
         const patterns = storedRowAccessPatterns(row)
         if (patterns.length === 0) continue
-        if (isProfileSource(row.id) && !(await lacksSiteAccess(row.id))) continue
+        const on = isProfileSource(row.id) && !(await lacksSiteAccess(row.id))
+        if (state && on !== (state === "on")) continue
         return { id: row.id, patterns }
     }
     return undefined
