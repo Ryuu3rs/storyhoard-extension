@@ -5,6 +5,9 @@ type StorageChanges = Record<string, { newValue?: unknown }>
 
 class SettingsStore {
     value = $state<AppSettings | undefined>()
+    // Changes heard so far, and when the saves made here are over.
+    #changes = 0
+    #saved: Promise<unknown> = Promise.resolve()
     #listeners = 0
     #stopListening: (() => void) | null = null
 
@@ -12,11 +15,24 @@ class SettingsStore {
         this.value = next
     }
 
+    // The stored settings, read again when they changed on the way, so an answer never undoes a newer choice.
+    async read(): Promise<AppSettings> {
+        for (;;) {
+            await this.#saved
+            const changes = this.#changes
+            const next = await sendRuntimeMessage<AppSettings>({ type: "settings:get" })
+            if (changes === this.#changes) return next
+        }
+    }
+
     // A failed save hands controls a fresh copy of the last known value, so a toggle the user flipped
     // springs back to what is really stored.
     async update(patch: Partial<AppSettings>): Promise<AppSettings> {
+        const saving = sendRuntimeMessage<AppSettings>({ type: "settings:update", settings: patch })
+        this.#changes += 1
+        this.#saved = Promise.allSettled([this.#saved, saving])
         try {
-            const next = await sendRuntimeMessage<AppSettings>({ type: "settings:update", settings: patch })
+            const next = await saving
             this.value = next
             return next
         } catch (cause) {
@@ -30,6 +46,7 @@ class SettingsStore {
         if (this.#listeners === 0) {
             const onChanged = (changes: StorageChanges, area: string) => {
                 if (area !== "local" || !(settingsKey in changes)) return
+                this.#changes += 1
                 this.value = settingsFromStored(changes[settingsKey]?.newValue)
             }
             browser.storage.onChanged.addListener(onChanged)

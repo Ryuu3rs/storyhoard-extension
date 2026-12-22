@@ -214,3 +214,48 @@ describe.each([
         expect(offersReset()).toBe(true)
     })
 })
+
+describe("a page whose library is slow to read, with titles changing all the time", { timeout: 30_000 }, () => {
+    it("does the work beside the library once, not once for each change", async () => {
+        await openTitleA()
+        sendMessage.mockClear()
+        // One change without names starts a full read, and each change during it another.
+        for (const listener of hear)
+            listener(
+                { type: "core:changes", batch: [{ table: "manga" }] },
+                { url: "chrome-extension://storyhoard/background.js" }
+            )
+        await wait(300)
+        for (let i = 0; i < 25; i++) {
+            announce("c")
+            await wait(400)
+        }
+        await wait(20_000)
+        const asked = (type: string) => sendMessage.mock.calls.filter(([r]) => (r as Request).type === type).length
+        expect(asked("library:list")).toBeGreaterThan(1)
+        for (const type of ["sources:list", "updates:get", "extension-update:check"])
+            expect(asked(type), type).toBeLessThanOrEqual(3)
+    })
+
+    it("saves both tags added right after each other", async () => {
+        const { click } = await openTitleA()
+        const saved: string[][] = []
+        const plain = sendMessage.getMockImplementation()!
+        sendMessage.mockImplementation(async (request: Request & { categories?: string[] }) => {
+            if (request.type !== "library:categories") return plain(request)
+            saved.push(request.categories!)
+            return later(200, { ok: true, data: null })
+        })
+        const add = async (tag: string) => {
+            const input = document.querySelector<HTMLInputElement>(".tag-add input[type=text]")!
+            input.value = tag
+            input.dispatchEvent(new Event("input"))
+            await wait(0)
+            await click("Add", ".detail-two .tag-add")
+        }
+        await add("first")
+        await add("second")
+        await wait(1_000)
+        expect(saved).toEqual([["first"], ["first", "second"]])
+    })
+})

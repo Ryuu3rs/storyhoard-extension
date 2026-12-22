@@ -337,20 +337,64 @@ describe("library store when a read failed or has not answered yet", () => {
         expect(libraryStore.failed).toBe(true)
     })
 
-    it("shows an answer while a newer read is on its way, and drops it once the newer one landed", async () => {
+    it("shows the rows a page action asked for while a newer read is on its way, until that one landed", async () => {
         const { libraryStore } = await freshStore()
         libraryStore.set([at("a", 1)])
         const answers: Array<(rows: LibraryManga[]) => void> = []
         sendRuntimeMessage.mockImplementation(() => new Promise(resolve => answers.push(resolve)))
-        const reads = [libraryStore.update(), libraryStore.update(), libraryStore.update()]
+        const action = libraryStore.ticket()
+        const newer = libraryStore.update()
+
+        expect(libraryStore.set([at("b", 2)], action)).toBe(true)
+        expect(ids(libraryStore.rows)).toEqual(["b"])
+        answers[0]!([at("c", 3)])
+        expect(await newer).toBe(true)
+        expect(libraryStore.set([at("b", 2)], action)).toBe(false)
+        expect(ids(libraryStore.rows)).toEqual(["c"])
+    })
+
+    it("drops a background read's answer once a newer read has started", async () => {
+        const { libraryStore } = await freshStore()
+        libraryStore.set([at("a", 1)])
+        const answers: Array<(rows: LibraryManga[]) => void> = []
+        sendRuntimeMessage.mockImplementation(() => new Promise(resolve => answers.push(resolve)))
+        const reads = [libraryStore.update(), libraryStore.update()]
 
         answers[0]!([at("b", 2)])
-        expect(await reads[0]).toBe(true)
-        expect(ids(libraryStore.rows)).toEqual(["b"])
-        answers[2]!([at("d", 4)])
-        expect(await reads[2]).toBe(true)
+        expect(await reads[0]).toBe(false)
+        expect(ids(libraryStore.rows)).toEqual(["a"])
         answers[1]!([at("c", 3)])
-        expect(await reads[1]).toBe(false)
-        expect(ids(libraryStore.rows)).toEqual(["d"])
+        expect(await reads[1]).toBe(true)
+        expect(ids(libraryStore.rows)).toEqual(["c"])
+    })
+
+    it("lays an edit over every answer asked for before it, field by field, and over none asked for after", async () => {
+        const { libraryStore } = await freshStore()
+        libraryStore.set([{ ...at("a", 1), rating: 2, notes: "old" }, at("b", 1)])
+        const asked = libraryStore.ticket()
+        const edit = (change: Partial<LibraryManga>) =>
+            (libraryStore.rows = libraryStore.rows.map(m => (m.id === "a" ? { ...m, ...change } : m)))
+        edit({ rating: 5 })
+        edit({ categories: ["kept"] })
+        libraryStore.rows = libraryStore.rows.filter(m => m.id !== "b")
+
+        libraryStore.set([{ ...at("a", 2), rating: 2, notes: "new" }, at("b", 1)], asked)
+        expect(libraryStore.rows).toEqual([{ ...at("a", 2), rating: 5, notes: "new", categories: ["kept"] }])
+
+        const later = libraryStore.ticket()
+        libraryStore.set([{ ...at("a", 3), rating: 1 }, at("b", 3)], later)
+        expect(libraryStore.rows).toEqual([{ ...at("a", 3), rating: 1 }, at("b", 3)])
+    })
+
+    it("lays an edit over the answer of a single title asked for before it", async () => {
+        const { libraryStore } = await freshStore()
+        libraryStore.set([at("a", 1)])
+        let answer!: (rows: LibraryManga[]) => void
+        sendRuntimeMessage.mockImplementation(() => new Promise(resolve => (answer = resolve)))
+        const patch = libraryStore.update([{ table: "manga", ids: ["a"] }])
+        libraryStore.rows = libraryStore.rows.map(m => ({ ...m, notes: "mine" }))
+        answer([{ ...at("a", 2), notes: "before" }])
+        await patch
+        expect(libraryStore.rows).toEqual([{ ...at("a", 2), notes: "mine" }])
     })
 })

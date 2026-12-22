@@ -570,6 +570,14 @@
         }
     }
 
+    // A title a link opened before the library is read has no row yet, so its edits are noted from what it shows.
+    let shownBefore: LibraryManga | null = null
+    $effect(() => {
+        const shown = detailManga
+        if (!libraryStore.loaded && shown && shown.id === shownBefore?.id) libraryStore.edited(shownBefore, shown)
+        shownBefore = shown
+    })
+
     function openChangeSource(manga: LibraryManga, candidate: SourceCandidate | null) {
         changeDialog = { mangaId: manga.id, title: manga.title, candidate }
     }
@@ -915,32 +923,27 @@
         }, 1000)
     }
 
-    let settingsRead = false
-    function applySettings(next: AppSettings) {
+    // Applied the moment they answer, so the reader's next choice is never built on older ones.
+    async function applyStoredSettings(): Promise<AppSettings> {
+        const next = await settingsStore.read()
         settingsStore.set(next)
         updateIntervalSelection = next.updateIntervalMinutes
         noGapSelection = next.noGapContinuous
         autoPauseDays = next.autoPauseDays ?? 0
         searchDisabledSourceIds = next.searchDisabledSourceIds ?? []
-        settingsRead = true
+        return next
     }
 
-    // The settings and the library are read, and repeated after a failure, each without waiting for the other. The
-    // first settings are applied at once, so a library that cannot be read never leaves the page on the defaults.
+    // The settings and the library are read, and repeated after a failure, each without waiting for the other.
+    const recoverSettings = backgroundStatus.repeating(async () => Boolean(await applyStoredSettings()))
     async function readSettings(): Promise<AppSettings | undefined> {
         try {
-            const next = await sendRuntimeMessage<AppSettings>({ type: "settings:get" })
-            if (!settingsRead) applySettings(next)
-            return next
+            return await applyStoredSettings()
         } catch {
             void recoverSettings()
             return undefined
         }
     }
-    const recoverSettings = backgroundStatus.repeating(async () => {
-        applySettings(await sendRuntimeMessage<AppSettings>({ type: "settings:get" }))
-        return true
-    })
 
     // Waits for a full read already on its way instead of starting another.
     const recoverLibrary = backgroundStatus.repeating(async () => {
@@ -981,10 +984,7 @@
         loading = true
         try {
             const ticket = libraryStore.ticket()
-            await Promise.all([
-                libraryStore.list().then(rows => libraryStore.set(rows, ticket)),
-                readSettings().then(next => next && applySettings(next))
-            ])
+            await Promise.all([libraryStore.list().then(rows => libraryStore.set(rows, ticket)), readSettings()])
             void loadUnresolved()
             statsVersion += 1
             await loadBesideLibrary()
@@ -1009,10 +1009,12 @@
             void recoverLibrary()
             return [false] as const
         })
-        // The answer of a newer refresh() call landed first - let it win.
+        // A newer refresh() call started while this one was in flight - let it win.
         if (!current) return
 
-        if (nextSettings) applySettings(nextSettings)
+        reconcileDetailManga()
+        // The rest asks the same background, so it waits for a refresh whose settings answered.
+        if (!nextSettings) return
         loadSources()
         statsVersion += 1
         await loadBesideLibrary()
@@ -1141,26 +1143,33 @@
         return copy
     }
 
-    async function commitCategories(manga: LibraryManga, categories: string[]) {
-        const deduped = [...new Set(categories.map(c => c.trim()).filter(Boolean))]
-        await sendRuntimeMessage({ type: "library:categories", mangaId: manga.id, categories: deduped })
-        const next = deduped.length > 0 ? deduped : undefined
-        libraryStore.rows = libraryStore.rows.map(m => applyCategories(m, manga.id, next))
-        if (detailManga && detailManga.id === manga.id) detailManga = applyCategories(detailManga, manga.id, next)
-    }
-
-    // Tags == categories. Add/remove individual tags and bulk-add comma lists.
-    function tagsOf(manga: LibraryManga): string[] {
-        return manga.categories ?? []
+    // Tags == categories. They are saved as a whole list, so changes are made one at a time, each to the list the
+    // one before it left.
+    let tagsSaved: Promise<void> = Promise.resolve()
+    async function commitCategories(manga: LibraryManga, change: (tags: string[]) => string[]) {
+        const saving = tagsSaved.then(async () => {
+            const opened = detailManga?.id === manga.id ? detailManga : manga
+            const row = libraryStore.rows.find(m => m.id === manga.id) ?? opened
+            const categories = [
+                ...new Set(
+                    change(row.categories ?? [])
+                        .map(c => c.trim())
+                        .filter(Boolean)
+                )
+            ]
+            await sendRuntimeMessage({ type: "library:categories", mangaId: manga.id, categories })
+            const next = categories.length > 0 ? categories : undefined
+            libraryStore.rows = libraryStore.rows.map(m => applyCategories(m, manga.id, next))
+            if (detailManga && detailManga.id === manga.id) detailManga = applyCategories(detailManga, manga.id, next)
+        })
+        tagsSaved = saving.catch(() => undefined)
+        await saving
     }
     async function addTags(manga: LibraryManga, incoming: string[]) {
-        await commitCategories(manga, [...tagsOf(manga), ...incoming])
+        await commitCategories(manga, tags => [...tags, ...incoming])
     }
     async function removeTag(manga: LibraryManga, tag: string) {
-        await commitCategories(
-            manga,
-            tagsOf(manga).filter(t => t !== tag)
-        )
+        await commitCategories(manga, tags => tags.filter(t => t !== tag))
     }
     async function rate(manga: LibraryManga, value: number) {
         const next = manga.rating === value ? 0 : value
@@ -2087,7 +2096,7 @@
                         {dismissOnboarding}
                         {onboardGrant}
                         {load}
-                        reloadLibraryList={() => libraryStore.reload()}
+                        reloadLibraryList={async () => void (await libraryStore.reload())}
                         {read}
                         {readChapter}
                         {coverHue}
