@@ -1059,19 +1059,22 @@ async function originsUsedByProfiles(counts: (id: string) => boolean | Promise<b
     return used
 }
 
+// Registers the stored sites that are not registered though they may be: their access came back since this worker
+// started, or that start failed or is not done. Rejects when the stored sites cannot be read.
+export async function registerReturnedSites(): Promise<void> {
+    const before = new Set(profileAdapters.keys())
+    for (const id of await registerStoredRows({ onlyUnresolved: true })) {
+        if (!before.has(id)) await forgetCoverLookups(id)
+    }
+}
+
 // "followed": the sites the user chose, which is what turning "Detect on all sites" off has to keep.
-// "stored": every site still kept, registered or not, once those whose access came back are registered again.
+// "stored": every site still kept, registered or not.
 export type HostOriginsOf = "registered" | "followed" | "stored"
 
 // The https site patterns those profiles depend on.
 // Only https patterns: anything else is outside the optional pattern and would fail the request.
 export async function profileHostOrigins(of: HostOriginsOf = "registered"): Promise<string[]> {
-    if (of === "stored") {
-        const before = new Set(profileAdapters.keys())
-        for (const id of await registerStoredRows({ onlyUnresolved: true })) {
-            if (!before.has(id)) await forgetCoverLookups(id)
-        }
-    }
     const used = await originsUsedByProfiles(
         async id => of === "stored" || (isProfileSource(id) && (of === "registered" || !(await lacksSiteAccess(id))))
     )

@@ -79,14 +79,45 @@ describe("the sites turning Detect on all sites off has to keep", () => {
         expect(await list("followed")).toEqual([ONE])
     })
 
-    it("refuses to answer when this start did not register the added sites", async () => {
+    it("answers in full after a start that did not register the added sites", async () => {
         permissions.allow(ALL)
         await approveSiteOrigins([ONE])
         await putArchProfile("one.example", profile("one.example"), "user")
-        await beginUserSourcesInit(async () => {
-            throw new Error("Internal error opening backing store")
-        })
+        for (const of of [undefined, "followed", "stored"] as const) {
+            await beginUserSourcesInit(async () => {
+                throw new Error("Internal error opening backing store")
+            })
+            expect(await list(of)).toEqual([ONE])
+            await db.archProfiles.clear()
+            await resyncStoredArchProfiles()
+            await putArchProfile("one.example", profile("one.example"), "user")
+        }
+    })
+
+    it("answers in full after a start that took longer than the background waits", async () => {
+        permissions.allow(ALL)
+        await approveSiteOrigins([ONE])
+        await putArchProfile("one.example", profile("one.example"), "user")
+        vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] })
+        const gate = beginUserSourcesInit(() => new Promise(() => undefined))
+        await vi.advanceTimersByTimeAsync(5001)
+        await gate
+        vi.useRealTimers()
+        expect(await list("followed")).toEqual([ONE])
+    })
+
+    it("refuses to answer while the stored sites cannot be read, and answers once they can", async () => {
+        permissions.allow(ALL)
+        await approveSiteOrigins([ONE])
+        await putArchProfile("one.example", profile("one.example"), "user")
+        const unreadable = vi
+            .spyOn(db.archProfiles, "toArray")
+            .mockRejectedValue(new Error("Internal error opening backing store"))
+        await beginUserSourcesInit(resyncStoredArchProfiles)
         for (const of of [undefined, "followed", "stored"] as const) await expect(list(of)).rejects.toThrow()
+
+        unreadable.mockRestore()
+        expect(await list("followed")).toEqual([ONE])
     })
 
     it("still names a kept site that lost its access, and reads it again once the access is back", async () => {

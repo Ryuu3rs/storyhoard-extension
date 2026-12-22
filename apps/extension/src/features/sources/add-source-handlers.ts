@@ -34,6 +34,7 @@ import {
     noteListReadResult,
     profileHostOrigins,
     registerProfile,
+    registerReturnedSites,
     registerStoredArchProfiles,
     revokeOriginsNotUsedByOthers,
     saveDerivedSeedList,
@@ -931,7 +932,8 @@ export const addSourceHandlers: HandlerMap = {
         return trackingOnlySourceIds()
     },
     "source:host-origins": async (request): Promise<string[]> => {
-        if (!(await userSourcesRegistered())) throw new Error("The sites you added could not be read")
+        const registered = await userSourcesRegistered()
+        if (!registered || (request.of ?? "registered") !== "registered") await registerReturnedSites()
         return profileHostOrigins(request.of)
     },
     "source:remove": async request => ({ removed: await deleteImportedProfile(request.id) }),

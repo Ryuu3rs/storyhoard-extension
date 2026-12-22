@@ -1,5 +1,6 @@
 import { sendRuntimeMessage } from "../../runtime"
 import type { HostOriginsOf } from "./arch-sources"
+import { SITE_ACCESS_NOTICE_KEY } from "./library-site-access"
 import { ALL_SITES_ORIGIN, allSitesPermission, patternCoversUrl } from "./permissions"
 
 // Turning "Detect on all sites" off gives back the access to every site. Runs in a page, straight from the click.
@@ -11,7 +12,6 @@ import { ALL_SITES_ORIGIN, allSitesPermission, patternCoversUrl } from "./permis
 // and refuses any request made after the click's first wait. So sites followed that way need a click of their own.
 const onFirefox = () => import.meta.env.BROWSER === "firefox"
 
-export const SITE_ACCESS_NOTICE_KEY = "siteAccessNotice"
 type StoredNotice = { followed: string[]; requiredHidden: boolean }
 
 export type LostAccess = { followed: string[]; required: string[] }
@@ -40,10 +40,21 @@ async function storedNotice(): Promise<StoredNotice> {
 
 const storeNotice = (notice: StoredNotice) => browser.storage.local.set({ [SITE_ACCESS_NOTICE_KEY]: notice })
 
-export async function turnOffAllSites(): Promise<AllSitesOff> {
-    // Stored before anything is removed, so a page closed halfway still says what was lost.
+// The followed sites, and those an earlier switch-off lost that are still kept and were not allowed again since.
+async function followedSites(): Promise<string[]> {
     const followed = await hostOrigins("followed")
+    const kept = (await storedNotice()).followed.length > 0 ? await hostOrigins("stored") : []
+    // Read again: the notice may have been closed meanwhile.
+    const earlier = (await storedNotice()).followed.filter(origin => kept.includes(origin))
+    return [...new Set([...followed, ...earlier])]
+}
+
+export async function turnOffAllSites(): Promise<AllSitesOff> {
+    // Another page turned it off already. In Chromium a second removal would take the sites' own access again.
+    if (!(await allSitesHeld())) return "off"
+    const followed = await followedSites()
         .then(async origins => {
+            // Stored before anything is removed, so a page closed halfway still says what was lost.
             await storeNotice({ followed: origins, requiredHidden: false })
             return origins
         })
@@ -71,10 +82,14 @@ export async function lostAccess(): Promise<LostAccess> {
     const required = notice.requiredHidden ? [] : await requiredWithoutAccess()
     if (notice.followed.length === 0 || (await allSitesHeld())) return { followed: [], required }
     const kept = await hostOrigins("stored").catch(() => notice.followed)
-    const followed = await withoutAccess(notice.followed.filter(origin => kept.includes(origin)))
+    const lost = await withoutAccess(notice.followed.filter(origin => kept.includes(origin)))
+    const settled = notice.followed.filter(origin => !lost.includes(origin))
+    // Read again: the notice may have been closed meanwhile.
+    const now = await storedNotice()
+    const followed = now.followed.filter(origin => !settled.includes(origin))
     // A site allowed again, or removed, does not come back to the notice later.
-    if (followed.length < notice.followed.length) await storeNotice({ ...notice, followed })
-    return { followed, required }
+    if (followed.length < now.followed.length) await storeNotice({ ...now, followed })
+    return { followed, required: now.requiredHidden ? [] : required }
 }
 
 export async function dismissLostAccess(which: keyof LostAccess): Promise<void> {
@@ -87,7 +102,7 @@ export async function followedThroughAllSites(): Promise<string[]> {
     if (!onFirefox() || !(await allSitesHeld())) return []
     const granted = (await browser.permissions.getAll()).origins ?? []
     const own = granted.filter(pattern => pattern !== ALL_SITES_ORIGIN)
-    return (await hostOrigins("followed")).filter(
+    return (await followedSites()).filter(
         origin => !own.some(pattern => patternCoversUrl(pattern, new URL(origin.replace("*.", "").slice(0, -1))))
     )
 }

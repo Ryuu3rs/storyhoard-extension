@@ -14,6 +14,7 @@
     import {
         libraryAccessGap,
         libraryAccessMessage,
+        SITE_ACCESS_NOTICE_KEY,
         type LibraryAccessGap,
         type SiteAccessState
     } from "../../src/features/sources/library-site-access"
@@ -727,6 +728,8 @@
         // live progress to storage as it goes - reflect it here instead of awaiting
         // the `updates:check` message, which is now fire-and-forget (see checkForUpdates).
         browser.storage.onChanged.addListener((changes, area) => {
+            // The Library's own notice reads whether each site is registered, which the lost-access notice settles first.
+            if (SITE_ACCESS_NOTICE_KEY in changes) void refreshLibraryAccess()
             if (area !== "local") return
             if (changes["updateProgress"]) {
                 const next = (changes["updateProgress"].newValue as typeof updateProgress) ?? null

@@ -4,10 +4,10 @@
         dismissLostAccess,
         lostAccess,
         requestAccess,
-        SITE_ACCESS_NOTICE_KEY,
         siteNames,
         type LostAccess
     } from "../../src/features/sources/detect-all-sites"
+    import { SITE_ACCESS_NOTICE_KEY } from "../../src/features/sources/library-site-access"
     import { nav } from "../../src/ui/stores/nav.svelte"
     import { sources } from "../../src/ui/stores/sources.svelte"
 
@@ -15,6 +15,7 @@
     let lost = $state.raw<LostAccess>({ followed: [], required: [] })
     const names = $derived(siteNames(lost.followed))
     let run = 0
+    let asking = $state(false)
 
     async function refresh() {
         const mine = ++run
@@ -46,11 +47,15 @@
 
     // The request is the first await so the click still counts as the user's gesture in Firefox.
     async function allow(origins: string[]) {
+        if (asking) return
+        asking = true
         await requestAccess(origins)
+        asking = false
         await refresh()
     }
 
     async function dismiss(which: keyof LostAccess) {
+        run++
         lost = { ...lost, [which]: [] }
         await dismissLostAccess(which)
     }
@@ -59,7 +64,7 @@
 {#snippet notice(which: keyof LostAccess, text: string, button: string)}
     <div class="slim-notice" role="status">
         <span class="slim-notice-text">{text}</span>
-        <button type="button" class="btn-sm" onclick={() => void allow(lost[which])}>{button}</button>
+        <button type="button" class="btn-sm" disabled={asking} onclick={() => void allow(lost[which])}>{button}</button>
         <button
             type="button"
             class="slim-notice-close"
