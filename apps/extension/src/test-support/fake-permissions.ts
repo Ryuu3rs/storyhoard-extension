@@ -21,15 +21,16 @@ export function fakePermissions(kind: PermissionBrowser, required: readonly stri
     const held = new Set<string>(required)
     const allowedBefore = new Set<string>()
     const prompts: string[][] = []
-    const listeners = { added: new Set<() => void>(), removed: new Set<() => void>() }
+    type Listener = (change: { origins: string[] }) => void
+    const listeners = { added: new Set<Listener>(), removed: new Set<Listener>() }
     const state = { answer: true as boolean | "never", removeFails: false, clicked: false, clickIsStale: false }
     const holds = (origin: string) => [...held].some(pattern => covers(pattern, origin))
-    const tell = (which: "added" | "removed") => {
-        for (const listener of [...listeners[which]]) listener()
+    const tell = (which: "added" | "removed", origins: string[]) => {
+        for (const listener of [...listeners[which]]) listener({ origins })
     }
     const event = (which: "added" | "removed") => ({
-        addListener: (listener: () => void) => void listeners[which].add(listener),
-        removeListener: (listener: () => void) => void listeners[which].delete(listener)
+        addListener: (listener: Listener) => void listeners[which].add(listener),
+        removeListener: (listener: Listener) => void listeners[which].delete(listener)
     })
     const allowed = (origin: string) =>
         holds(origin) ||
@@ -54,20 +55,21 @@ export function fakePermissions(kind: PermissionBrowser, required: readonly stri
                 if (state.answer === "never") return new Promise<boolean>(() => undefined)
                 if (!state.answer) return false
             } else if (kind === "firefox") return true
+            const added = origins.filter(origin => !held.has(origin))
             for (const origin of origins) {
                 held.add(origin)
                 allowedBefore.add(origin)
             }
-            tell("added")
+            tell("added", added)
             return true
         }),
         remove: vi.fn(async ({ origins = [] }: { origins?: string[] }) => {
             if (state.removeFails) throw new Error("the browser refused")
-            for (const pattern of [...held]) {
-                if (origins.some(origin => (kind === "firefox" ? origin === pattern : covers(origin, pattern))))
-                    held.delete(pattern)
-            }
-            tell("removed")
+            const removed = [...held].filter(pattern =>
+                origins.some(origin => (kind === "firefox" ? origin === pattern : covers(origin, pattern)))
+            )
+            for (const pattern of removed) held.delete(pattern)
+            tell("removed", removed)
             return true
         }),
         onAdded: event("added"),
@@ -86,11 +88,15 @@ export function fakePermissions(kind: PermissionBrowser, required: readonly stri
                 allowedBefore.add(origin)
             }
         },
-        // Access taken away or given in the browser's own settings.
+        // Access taken away or given in the browser's own settings. Changing nothing still sends both events.
         change(act: (held: Set<string>) => void) {
+            const before = [...held]
             act(held)
-            tell("added")
-            tell("removed")
+            const added = [...held].filter(origin => !before.includes(origin))
+            const removed = before.filter(origin => !held.has(origin))
+            const same = added.length === 0 && removed.length === 0
+            if (same || added.length > 0) tell("added", added)
+            if (same || removed.length > 0) tell("removed", removed)
         },
         // Chromium still counts the click after its first wait, Firefox does not.
         async click(act: () => void, settle: () => Promise<void>) {

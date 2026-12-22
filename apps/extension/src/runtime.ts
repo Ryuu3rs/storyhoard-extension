@@ -389,7 +389,7 @@ const requestSchemas = {
     "source:host-origins": () =>
         z.object({
             type: z.literal("source:host-origins"),
-            of: z.enum(["registered", "followed", "stored"]).optional()
+            of: z.enum(["registered", "followed", "stored", "allowed"]).optional()
         }),
     "source:remove": () => z.object({ type: z.literal("source:remove"), id: z.string().min(1).max(100) }),
     "source:labels": () => z.object({ type: z.literal("source:labels") }),

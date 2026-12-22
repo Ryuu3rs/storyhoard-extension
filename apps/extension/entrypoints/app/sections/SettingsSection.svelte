@@ -199,7 +199,10 @@
     async function readAllSites() {
         allSitesGranted = await allSitesHeld()
         if (!allSitesGranted) allSitesLeftOn = null
-        losesAccess = siteNames(await followedThroughAllSites().catch(() => []))
+        // Not waited for: the switch is usable again before the sites have been counted.
+        void followedThroughAllSites()
+            .catch(() => [])
+            .then(sites => (losesAccess = siteNames(sites)))
     }
 
     onMount(() => {

@@ -52,22 +52,22 @@ async function followedSites(): Promise<string[]> {
 export async function turnOffAllSites(): Promise<AllSitesOff> {
     // Another page turned it off already. In Chromium a second removal would take the sites' own access again.
     if (!(await allSitesHeld())) return "off"
-    const followed = await followedSites()
-        .then(async origins => {
+    const keep = await followedSites()
+        .then(async followed => {
+            const allowed = onFirefox() ? [] : await hostOrigins("allowed")
             // Stored before anything is removed, so a page closed halfway still says what was lost.
-            await storeNotice({ followed: origins, requiredHidden: false })
-            return origins
+            await storeNotice({ followed, requiredHidden: false })
+            // The others stay in the notice: the reader may have taken their access back.
+            return followed.filter(origin => allowed.includes(origin))
         })
         .catch(() => undefined)
-    if (!followed) return "unread"
+    if (!keep) return "unread"
     // Also the proof that the click still counts, so the request after the removal goes through.
-    if (!onFirefox() && !(await requestAccess(followed))) return "unkept"
+    if (!(await requestAccess(keep))) return "unkept"
     await browser.permissions.remove(allSitesPermission()).catch(() => false)
     if (await allSitesHeld()) return "refused"
-    if (!onFirefox()) {
-        await requestAccess(followed)
-        void requiredWithoutAccess().then(requestAccess)
-    }
+    await requestAccess(keep)
+    void requiredWithoutAccess().then(requestAccess)
     return "off"
 }
 

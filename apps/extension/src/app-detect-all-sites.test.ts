@@ -432,6 +432,103 @@ describe("turning Detect on all sites off in Firefox", { timeout: 30_000 }, () =
 })
 
 describe.each<[PermissionBrowser]>([["chromium"], ["firefox"]])(
+    "access the reader took back in the browser settings: %s",
+    { timeout: 30_000 },
+    kind => {
+        const settled = () => background.worker.approvals.noteSiteAccess()
+
+        beforeEach(async () => {
+            await use(kind)
+            await background.follow("two.example")
+        })
+
+        it.each([
+            ["seen as it happened", false],
+            ["seen at the next start", true]
+        ])("stays away and is not asked for when the switch goes on and off: %s", async (_name, asleep) => {
+            permissions.allow(TWO)
+            permissions.change(now => now.delete(ALL))
+            await settled()
+            if (asleep) permissions.held.delete(TWO)
+            else permissions.change(now => now.delete(TWO))
+            await background.restart()
+            const page = await openPage()
+            expect(page.text()).not.toContain("lost access")
+            await page.turn(true)
+            await page.turn(false)
+
+            expect(held()).toEqual([REQUIRED])
+            expect(page.text()).not.toContain("lost access")
+            expect(permissions.prompts.flat()).not.toContain(TWO)
+        })
+
+        it("stays away when it was taken back together with all sites, in one change or two", async () => {
+            await background.follow("one.example")
+            permissions.allow(ONE, TWO)
+            await settled()
+            permissions.change(now => now.delete(ALL))
+            await settled()
+            permissions.change(now => now.delete(TWO))
+            permissions.change(now => now.delete(ONE))
+            await settled()
+            const page = await openPage()
+            await page.turn(true)
+            await page.turn(false)
+            expect(held()).toEqual([REQUIRED])
+            expect(page.text()).not.toContain("lost access")
+        })
+
+        it("is dropped from the notice of an earlier switch-off", async () => {
+            permissions.allow(TWO)
+            await settled()
+            stored["siteAccessNotice"] = { followed: [ONE, TWO], requiredHidden: true }
+            permissions.held.delete(ALL)
+            await settled()
+            permissions.change(now => now.delete(TWO))
+            await settled()
+            expect(stored["siteAccessNotice"]).toEqual({ followed: [ONE], requiredHidden: true })
+        })
+
+        it("is on again once the reader turns the site on", async () => {
+            permissions.allow(TWO)
+            permissions.held.delete(ALL)
+            await settled()
+            permissions.change(now => now.delete(TWO))
+            await settled()
+            permissions.change(now => now.add(TWO))
+            expect(
+                await background.answer({ type: "fixit:enable-site", sourceId: "two.example" } as never)
+            ).toMatchObject({ data: { enabled: true } })
+            permissions.allow(ALL)
+            await settled()
+            expect(await background.answer({ type: "source:host-origins", of: "followed" } as never)).toEqual({
+                ok: true,
+                data: [TWO]
+            })
+        })
+
+        // What an older version leaves behind for a site it lost, and for one the reader took back.
+        it("is only listed, never given back unasked, when it went before this version kept a record", async () => {
+            const { setProtected } = background.worker.protectedStore
+            permissions.held.delete(ALL)
+            await setProtected("seenSiteAccess", undefined)
+            await background.restart()
+            const page = await openPage()
+            for (let round = 0; round < 2; round++) {
+                await page.turn(true)
+                await background.restart()
+                await page.turn(false)
+                expect(held()).toEqual([REQUIRED])
+                expect(page.text()).toContain("1 site you follow lost access: two.example.")
+            }
+            await page.click("Allow them again")
+            expect(held()).toEqual([REQUIRED, TWO])
+            expect(page.text()).not.toContain("lost access")
+        })
+    }
+)
+
+describe.each<[PermissionBrowser]>([["chromium"], ["firefox"]])(
     "turning Detect on all sites off in either browser: %s",
     { timeout: 30_000 },
     kind => {
@@ -450,6 +547,36 @@ describe.each<[PermissionBrowser]>([["chromium"], ["firefox"]])(
             await page.turn(false)
             expect(page.isOn()).toBe(false)
             expect(page.text()).not.toContain("left on")
+        })
+
+        it("changes nothing and says so when the record of the reader's choices cannot be read", async () => {
+            await background.follow("two.example")
+            const page = await openPage()
+            const get = IDBObjectStore.prototype.get
+            vi.spyOn(IDBObjectStore.prototype, "get").mockImplementation(function (this: IDBObjectStore, key) {
+                if (this.name === "kv") throw new Error("Internal error opening backing store")
+                return get.call(this, key as IDBValidKey)
+            })
+            await page.turn(false)
+            expect(permissions.api.remove).not.toHaveBeenCalled()
+            expect(page.isOn()).toBe(true)
+            expect(page.text()).toContain("left on because the sites you follow could not be checked")
+        })
+
+        it("can be used again, and says why it was left on, when the stored sites never answer", async () => {
+            const page = await openPage()
+            vi.spyOn(background.worker.db.archProfiles, "toArray").mockReturnValue(
+                new Promise(() => undefined) as never
+            )
+            const control = () => document.querySelector<HTMLInputElement>('input[aria-label="Detect on all sites"]')!
+            await page.turn(false)
+            expect(control().disabled).toBe(true)
+            await new Promise(resolve => setTimeout(resolve, 5100))
+            await page.settle()
+            expect(control().disabled).toBe(false)
+            expect(page.isOn()).toBe(true)
+            expect(permissions.api.remove).not.toHaveBeenCalled()
+            expect(page.text()).toContain("left on because the sites you follow could not be checked")
         })
 
         it("changes nothing when what would be lost cannot be written down", async () => {

@@ -22,6 +22,10 @@ export async function siteBackground() {
         }
     }
     let worker = await start()
+    // As the background does on every permission change.
+    const note = () => void worker.approvals.noteSiteAccess().catch(() => undefined)
+    browser.permissions.onAdded.addListener(note)
+    browser.permissions.onRemoved.addListener(note)
     await worker.protectedStore.setProtected("approvedSiteOrigins", [])
     const register = () => worker.arch.resyncStoredArchProfiles()
     await worker.ready.beginUserSourcesInit(register)

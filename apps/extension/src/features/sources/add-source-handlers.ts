@@ -909,6 +909,17 @@ async function movedChapterOnScreen(sourceId: string, pageUrl: string): Promise<
     return rows.some(row => row.sourceId === sourceId)
 }
 
+const SITES_READ_LIMIT_MS = 5000
+
+// A page waiting for the stored sites is told they could not be read when the database never answers.
+async function withinTime<T>(read: () => Promise<T>): Promise<T> {
+    let timer: ReturnType<typeof setTimeout> | undefined
+    const late = new Promise<never>((_, reject) => {
+        timer = setTimeout(() => reject(new Error("The sites you added could not be read")), SITES_READ_LIMIT_MS)
+    })
+    return Promise.race([read(), late]).finally(() => clearTimeout(timer))
+}
+
 export const addSourceHandlers: HandlerMap = {
     "source:detect": async request => detectSource(request),
     // Only the extension's own pages may follow a site (the sender gate refuses it from a web page, which
@@ -933,8 +944,10 @@ export const addSourceHandlers: HandlerMap = {
     },
     "source:host-origins": async (request): Promise<string[]> => {
         const registered = await userSourcesRegistered()
-        if (!registered || (request.of ?? "registered") !== "registered") await registerReturnedSites()
-        return profileHostOrigins(request.of)
+        return withinTime(async () => {
+            if (!registered || (request.of ?? "registered") !== "registered") await registerReturnedSites()
+            return profileHostOrigins(request.of)
+        })
     },
     "source:remove": async request => ({ removed: await deleteImportedProfile(request.id) }),
     "source:labels": async (): Promise<SourceLabelInfo[]> => {

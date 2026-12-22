@@ -34,7 +34,7 @@ import {
 import { forgetCoverLookups } from "../../core/repositories/covers"
 import { canonical, isCommittedSeedProfile, seedIsBundled } from "./seed-profiles"
 import { getSettings } from "../../settings"
-import { forgetSiteOrigins, holdsChosenAccess } from "./site-approvals"
+import { forgetSiteOrigins, holdsChosenAccess, noteSiteAccess, sitesAllowedByReader } from "./site-approvals"
 import { revokeSiteSessions } from "./site-session"
 import { onSourceDomain, validateProfileScope, withoutWww } from "./source-scope"
 import type { UpdateMode } from "./update-mode"
@@ -411,6 +411,8 @@ async function registerSeedRow(profile: SiteProfile, row: StoredArchProfile): Pr
 // seed and a restore can never displace a shipped adapter - they only fill in ids with none.
 async function registerStoredRows(options: { onlyUnresolved?: boolean }): Promise<Set<string>> {
     const registered = new Set<string>()
+    // First, so a site whose access was taken back since the last start does not count as chosen.
+    await noteSiteAccess().catch(() => undefined)
     for (const row of await listArchProfileRows()) {
         const parsed = parseProfile(row.profile)
         if (!parsed.ok) continue
@@ -1070,11 +1072,15 @@ export async function registerReturnedSites(): Promise<void> {
 
 // "followed": the sites the user chose, which is what turning "Detect on all sites" off has to keep.
 // "stored": every site still kept, registered or not.
-export type HostOriginsOf = "registered" | "followed" | "stored"
+// "allowed": the sites whose access needs no new click to be kept or given back.
+export type HostOriginsOf = "registered" | "followed" | "stored" | "allowed"
 
 // The https site patterns those profiles depend on.
 // Only https patterns: anything else is outside the optional pattern and would fail the request.
 export async function profileHostOrigins(of: HostOriginsOf = "registered"): Promise<string[]> {
+    if (of === "allowed") return sitesAllowedByReader()
+    // Rejects when the reader's choices cannot be read: holdsChosenAccess would call every site not chosen.
+    if (of === "followed") await noteSiteAccess()
     const used = await originsUsedByProfiles(
         async id => of === "stored" || (isProfileSource(id) && (of === "registered" || !(await lacksSiteAccess(id))))
     )

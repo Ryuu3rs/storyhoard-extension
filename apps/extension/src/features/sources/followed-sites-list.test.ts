@@ -4,7 +4,7 @@ import { fakeBrowser } from "wxt/testing"
 import type { HandlerContext } from "../../background/handler-types"
 import { beginUserSourcesInit } from "../../background/user-sources-ready"
 import { db } from "../../core/db/database"
-import { _resetProtectedStoreForTests } from "../../core/protected-store"
+import { _resetProtectedStoreForTests, getProtected } from "../../core/protected-store"
 import { putArchProfile } from "../../core/repositories/sources"
 import { fakePermissions } from "../../test-support/fake-permissions"
 
@@ -41,7 +41,7 @@ const profile = (host: string) => ({
     list: { itemPattern: 'href="(?<chapterUrl>/manga/{slug}/chapter-(?<chapterNumber>[0-9.]+))"' }
 })
 
-const list = async (of?: "registered" | "followed" | "stored") =>
+const list = async (of?: "registered" | "followed" | "stored" | "allowed") =>
     addSourceHandlers["source:host-origins"]!(
         { type: "source:host-origins", ...(of ? { of } : {}) },
         {} as HandlerContext
@@ -131,5 +131,33 @@ describe("the sites turning Detect on all sites off has to keep", () => {
         await list("stored")
         expect(isProfileSource("one.example")).toBe(true)
         expect(await list("followed")).toEqual([ONE])
+    })
+
+    it("counts a site followed again after its access was taken back unnoticed", async () => {
+        permissions.allow(ONE)
+        await approveSiteOrigins([ONE])
+        permissions.held.delete(ONE)
+        permissions.allow(ALL)
+        await approveSiteOrigins([ONE])
+        await putArchProfile("one.example", profile("one.example"), "user")
+        await beginUserSourcesInit(resyncStoredArchProfiles)
+        expect(await list("followed")).toEqual([ONE])
+        expect(await list("allowed")).toEqual([ONE])
+    })
+
+    it("keeps the record of choices whole when it cannot be read while another site is added", async () => {
+        permissions.allow(ALL)
+        await approveSiteOrigins([ONE])
+        const get = IDBObjectStore.prototype.get
+        const unreadable = vi.spyOn(IDBObjectStore.prototype, "get").mockImplementation(function (
+            this: IDBObjectStore,
+            key
+        ) {
+            if (this.name === "kv") throw new Error("Internal error opening backing store")
+            return get.call(this, key as IDBValidKey)
+        })
+        await expect(approveSiteOrigins([TWO])).rejects.toThrow()
+        unreadable.mockRestore()
+        expect(await getProtected("approvedSiteOrigins")).toEqual([ONE])
     })
 })
