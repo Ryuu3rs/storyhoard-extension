@@ -207,3 +207,25 @@ describe("pages on the www twin the popup still offers no add for", () => {
         expect(await pageInFront(TWIN)).toEqual({ supported: false, pageType: "none", url: TWIN })
     })
 })
+
+describe("news posts on a site whose series sit at its root", () => {
+    const addRootSite = async () => {
+        await putArchProfile(
+            HOST,
+            userProfile({ manga: "^/([^/]+)/?$", chapter: "^/([^/]+)/chapter-([0-9.]+)/?$" }),
+            "user"
+        )
+        await resyncStoredArchProfiles()
+    }
+
+    it.each([`https://${HOST}`, `https://www.${HOST}`])("are not offered as chapters on %s", async origin => {
+        await addRootSite()
+
+        expect(await pageInFront(`${origin}/news/chapter-1100`)).toMatchObject({ supported: false, pageType: "none" })
+        expect(await pageInFront(`${origin}/new-title/chapter-3`)).toMatchObject({
+            supported: true,
+            pageType: "chapter",
+            url: `https://${HOST}/new-title/chapter-3`
+        })
+    })
+})

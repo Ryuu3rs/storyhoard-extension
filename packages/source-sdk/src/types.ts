@@ -156,6 +156,9 @@ export interface SourceAdapter {
     ): Promise<{ sourceMangaId: string; url: string; title: string } | null>
     // Optional: search this source for a title. Adapters that can't search omit it.
     search?(query: string, context: SourceContext): Promise<SourceSearchResult[]>
+    // Optional: the chapter number a visit to this address is recorded under, read without network. Undefined
+    // when the address alone does not name one.
+    chapterNumberOf?(url: URL): number | undefined
     // Optional: derive manga ID and list URL from a chapter URL without network.
     // Used to prime the chapter list for panel prev/next when chapter resolve fails (bot-block).
     parseMangaUrl?(url: URL): { sourceMangaId: string; mangaUrl: string } | null
