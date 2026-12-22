@@ -10,6 +10,7 @@
     import { account } from "../../src/ui/stores/account.svelte"
     import { onDestroy, onMount, tick, untrack } from "svelte"
     import { readableError, sendRuntimeMessage } from "../../src/runtime"
+    import { originsWithoutAccess, turnOffAllSites } from "../../src/features/sources/detect-all-sites"
     import { allSitesPermission, sourceOrigins } from "../../src/features/sources/permissions"
     import {
         libraryAccessGap,
@@ -1169,8 +1170,12 @@
     }
 
     let allSitesGranted = $state(false)
-    let followedSitesLost = $state(false)
-    let followedSiteOrigins: string[] = []
+    // Raw, not a deep proxy: it goes straight to the permissions API, which cannot clone a proxy.
+    let followedSitesLost = $state.raw<string[]>([])
+    let allSitesLeftOn = $state(false)
+    // Undefined while the followed sites have not been read, or could not be.
+    let followedSiteOrigins: string[] | undefined
+    const readFollowedOrigins = () => sendRuntimeMessage<string[]>({ type: "source:host-origins" })
 
     // Host patterns the extension holds, read from the manifest first so covers need not wait for the grants.
     let permittedOrigins = $state<readonly string[]>(browser.runtime.getManifest().host_permissions ?? [])
@@ -1179,7 +1184,11 @@
     async function refreshAllSites() {
         allSitesGranted = await browser.permissions.contains(allSitesPermission()).catch(() => false)
         permittedOrigins = (await browser.permissions.getAll().catch(() => undefined))?.origins ?? permittedOrigins
-        followedSiteOrigins = await sendRuntimeMessage<string[]>({ type: "source:host-origins" }).catch(() => [])
+        if (!allSitesGranted) allSitesLeftOn = false
+        followedSiteOrigins = await readFollowedOrigins().catch(() => undefined)
+        const lost = followedSitesLost
+        const stillLost = await originsWithoutAccess(lost)
+        if (lost === followedSitesLost) followedSitesLost = stillLost
     }
 
     // Sites the library's titles use that hold no access, so the reading panel and update checks skip them.
@@ -1255,32 +1264,25 @@
     })
 
     // Each permissions.request is the first await of its click so Firefox still sees the gesture.
-    // Turning off asks for the followed sites' own patterns before the broad grant goes; both
-    // browsers grant an already-covered pattern without a prompt, and the check after the removal
-    // shows whether the browser kept them.
     async function setDetectAllSites(input: HTMLInputElement) {
-        followedSitesLost = false
+        followedSitesLost = []
+        allSitesLeftOn = false
         if (input.checked) {
             allSitesGranted = await browser.permissions.request(allSitesPermission()).catch(() => false)
             input.checked = allSitesGranted
             return
         }
-        const keep = followedSiteOrigins
-        if (keep.length > 0) await browser.permissions.request({ origins: keep }).catch(() => false)
-        await browser.permissions.remove(allSitesPermission()).catch(() => false)
-        allSitesGranted = await browser.permissions.contains(allSitesPermission()).catch(() => false)
+        const off = await turnOffAllSites(followedSiteOrigins, readFollowedOrigins)
+        allSitesGranted = await browser.permissions.contains(allSitesPermission()).catch(() => !off.done)
         input.checked = allSitesGranted
-        // The list pinned above can be stale (a site followed since this page opened, or a list that had
-        // not loaded yet), so check against a fresh one now that no prompt is needed.
-        const followed = await sendRuntimeMessage<string[]>({ type: "source:host-origins" }).catch(() => keep)
-        followedSiteOrigins = followed
-        followedSitesLost =
-            followed.length > 0 && !(await browser.permissions.contains({ origins: followed }).catch(() => false))
+        followedSiteOrigins = off.followed
+        followedSitesLost = off.lost
+        allSitesLeftOn = !off.done
     }
 
     async function regrantFollowedSites() {
-        const granted = await browser.permissions.request({ origins: followedSiteOrigins }).catch(() => false)
-        if (granted) followedSitesLost = false
+        await browser.permissions.request({ origins: followedSitesLost }).catch(() => false)
+        followedSitesLost = await originsWithoutAccess(followedSitesLost)
     }
 
     async function checkForUpdates(sourceId?: string) {
@@ -2086,7 +2088,7 @@
                         {libraryAccessText}
                         {libraryAccessBusy}
                         {libraryAccessNote}
-                        getFollowedSiteOrigins={() => followedSiteOrigins}
+                        getFollowedSiteOrigins={() => followedSiteOrigins ?? []}
                         {load}
                         {refresh}
                         {refreshAllSites}
@@ -2185,6 +2187,7 @@
                     {startSignIn}
                     {allSitesGranted}
                     {followedSitesLost}
+                    {allSitesLeftOn}
                     {setDetectAllSites}
                     {regrantFollowedSites}
                     {updateIntervalSelection}

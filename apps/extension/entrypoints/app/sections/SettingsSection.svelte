@@ -68,6 +68,7 @@
 
 <script lang="ts">
     import { SITE_BASE } from "../../../src/core/config"
+    import { followedSitesLostMessage } from "../../../src/features/sources/detect-all-sites"
     import { analyticsConfigured } from "../../../src/features/stats/analytics-usage"
     import { communityConfigured } from "../../../src/features/community/community"
     import { openExternal } from "../../../src/ui/open-external"
@@ -84,6 +85,7 @@
         startSignIn,
         allSitesGranted,
         followedSitesLost,
+        allSitesLeftOn,
         setDetectAllSites,
         regrantFollowedSites,
         updateIntervalSelection,
@@ -116,7 +118,8 @@
         onlibrarycleared: () => void
         startSignIn: () => void
         allSitesGranted: boolean
-        followedSitesLost: boolean
+        followedSitesLost: string[]
+        allSitesLeftOn: boolean
         setDetectAllSites: (input: HTMLInputElement) => Promise<void>
         regrantFollowedSites: () => Promise<void>
         updateIntervalSelection: number
@@ -293,9 +296,15 @@
                             asks once for access to all websites. StoryHoard looks at each page you open to see whether
                             it is a reader, and what it reads stays on your device. Off by default.
                         </p>
-                        {#if followedSitesLost}
+                        {#if allSitesLeftOn}
                             <p class="notice">
-                                Some sites you follow lost access.
+                                This was left on because the sites you follow could not be checked, so try again in a
+                                moment.
+                            </p>
+                        {/if}
+                        {#if followedSitesLost.length > 0}
+                            <p class="notice">
+                                {followedSitesLostMessage(followedSitesLost)}
                                 <button class="link-btn" onclick={() => void regrantFollowedSites()}
                                     >Allow them again</button>
                             </p>
