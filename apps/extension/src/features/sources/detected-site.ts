@@ -3,7 +3,7 @@
 // that the chapter links the user's own page shows belong to the same site and the same title. It is
 // what lets passive tracking work on a site that has no registered source.
 
-import { deriveChapterShape, isNonReaderHost } from "@amr/source-engine"
+import { addressNumberText, deriveChapterShape, isNonReaderHost } from "@amr/source-engine"
 import type { SourcePageMatch } from "@amr/source-sdk"
 import { isAddableUrl, isPublicSuffixHost } from "./source-scope"
 
@@ -90,8 +90,8 @@ export function detectedPageFor(rawUrl: string): DetectedPage | undefined {
     }
     const numberOf = (candidate: URL): number | undefined => {
         if (!ownOrigin(candidate) || candidate.pathname.length > MAX_PATH_LENGTH || shape.opaqueId) return undefined
-        const raw = chapterPath.exec(candidate.pathname)?.[2]
-        const value = raw === undefined ? undefined : Number(raw.replace(/[_-]/, "."))
+        const text = addressNumberText(shape.chapterMatch, candidate.pathname)
+        const value = text === undefined ? undefined : Number(text)
         return value !== undefined && Number.isFinite(value) ? value : undefined
     }
     const mangaUrl = new URL(

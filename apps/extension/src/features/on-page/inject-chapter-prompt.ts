@@ -1170,8 +1170,11 @@ export function injectChapterPrompt(
             if (/^\d+\.html$/i.test(segments[segments.length - 1] ?? "")) segments.pop()
             const last = segments[segments.length - 1] ?? ""
             const match =
-                /^(\d+(?:[._-]\d+)?)$/.exec(last) ??
-                /(?:^|[-_.])(?:chapter|chap|ch|episode|ep|c)[-_.]*(\d+(?:[._-]\d+)?)(?![0-9a-z])/i.exec(last)
+                /^(\d+(?:\.\d+|[-_]\d\d?(?!\d))?)(?:[-_]\d{3,})?$/.exec(last) ??
+                // The decimal part is ADDRESS_DECIMAL written out: an injected function cannot import.
+                /(?:^|[-_.])(?:chapter|chap|ch|episode|ep|c)[-_.]*(\d+(?:\.\d+|[-_]\d\d?(?=$|[/.?#"'&]|[-_](?:[12]\d{3}[-_]\d|(?:[eE][nN][gG]?|raw)(?![a-z]))))?)(?![0-9a-z])/i.exec(
+                    last
+                )
             if (!match) return null
             const value = Number(match[1]!.replace(/[_-]/, "."))
             return Number.isFinite(value) ? value : null

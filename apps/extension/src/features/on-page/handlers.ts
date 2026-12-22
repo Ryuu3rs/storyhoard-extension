@@ -152,7 +152,7 @@ async function findChapterByNumberInUrl(rawUrl: string) {
     const source = findSource(parsed)
     const mangaInfo = source?.parseMangaUrl?.(parsed)
     if (!source || !mangaInfo) return undefined
-    const num = chapterNumberInPath(parsed.pathname)
+    const num = source.chapterNumberOf?.(parsed) ?? chapterNumberInPath(parsed.pathname)
     if (num === undefined || !Number.isFinite(num)) return undefined
     const mangaId = `${source.manifest.id}:manga:${mangaInfo.sourceMangaId}`
     return await db.chapters

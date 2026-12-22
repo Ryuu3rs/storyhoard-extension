@@ -39,6 +39,12 @@ export function parseChapterNumber(raw: string | null | undefined): number | und
 // reaches 100_000 chapters. Mirrors the MangaHub internal-id floor used when tracking external chapters.
 export const OPAQUE_ID_MIN = 100_000
 
+// What can follow the whole number of a chapter in an address, as regex source. A dot is always the decimal point.
+// A dash or underscore is one only for a part of one or two digits that ends the segment ("chapter-12-5",
+// "chapter-12-5.html") or that a date or an English or raw version suffix follows ("chapter-12-5-2024-01-05",
+// "chapter-12-5-eng-li"). Before any other word it starts the chapter's title ("chapter-14-2-years-later" is 14).
+export const ADDRESS_DECIMAL = String.raw`(?:\.\d+|[-_]\d\d?(?=$|[/.?#"'&]|[-_](?:[12]\d{3}[-_]\d|(?:[eE][nN][gG]?|raw)(?![a-z]))))?`
+
 export type ChapterLabelKind = "chapter" | "volume" | "season" | "unreliable"
 
 export type ChapterLabel = { number?: number; kind: ChapterLabelKind; raw: string }

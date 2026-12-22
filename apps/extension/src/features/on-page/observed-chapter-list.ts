@@ -8,6 +8,7 @@
 
 import type { ChapterRecord } from "@amr/contracts"
 import {
+    ADDRESS_DECIMAL,
     OPAQUE_ID_MIN,
     createOriginAllowlist,
     latestNumberedChapter,
@@ -32,14 +33,15 @@ export type ObservedItem = { url: string; text: string }
 
 // "/chapter-12", "/ch/12.5", "/chapter-10-5", "/issue-9", "?chapter=7": a number the URL itself spells out.
 // It wins over the visible text, which the page can set to anything, and agrees with how a visit to the
-// same address is numbered. It reads what the detected matcher reads (the same keywords, a
-// dot as the decimal point, a dash or underscore only when the part after it ends the segment), so a visit and a
-// list give one chapter the same number.
+// same address is numbered. It reads what the detected matcher reads (the same keywords and the same decimal
+// rule), so a visit and a list give one chapter the same number.
 // The scan takes the LAST keyword match, because the chapter segment sits at the end of the address while a
 // slug ("catch-22") or an ancestor directory ("/ch-5/..") can carry an earlier keyword-plus-digit that is
 // not the chapter number. A detected page threads its own position-anchored reader instead (see numberOf).
-const URL_NUMBER =
-    /(?:chapter|chap|ch|episode|ep|issue)[-_./=]*(\d{1,6}(?:\.\d{1,6}|[_-]\d{1,2}(?=[/?#&.]|$))?)(?:[/?#&_.-]|$)/gi
+const URL_NUMBER = new RegExp(
+    String.raw`(?:chapter|chap|ch|episode|ep|issue)[-_./=]*(\d{1,6}${ADDRESS_DECIMAL})(?:[/?#&_.-]|$)`,
+    "gi"
+)
 
 function numberInUrl(url: URL): number | undefined {
     const haystack = url.pathname + url.search
@@ -64,8 +66,8 @@ export type ObservedListTarget = {
     language?: string | undefined
     match: (url: URL) => SourcePageMatch
     ownerOf?: ((url: URL) => string | undefined) | undefined
-    // A position-anchored number reader, when the target has one (a detected page derived from the chapter
-    // URL shape). Preferred over the generic last-keyword scan, so the list agrees with the visit exactly.
+    // A position-anchored number reader, when the target has one (the source itself, or a detected page derived from
+    // the chapter URL shape). Preferred over the generic last-keyword scan, so the list agrees with the visit exactly.
     numberOf?: ((url: URL) => number | undefined) | undefined
     allowedOrigins: readonly string[]
 }
@@ -76,6 +78,7 @@ export function observedTargetOf(source: SourceAdapter, allowedOrigins: readonly
         language: source.manifest.languages[0],
         match: url => source.match(url),
         ownerOf: url => source.parseMangaUrl?.(url)?.sourceMangaId,
+        numberOf: url => source.chapterNumberOf?.(url) ?? numberInUrl(url),
         allowedOrigins
     }
 }

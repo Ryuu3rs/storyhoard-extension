@@ -99,3 +99,16 @@ describe("matchReadChapterId", () => {
         expect(matchReadChapterId(withOneshot, 3)).toBe("c3")
     })
 })
+
+describe("a number that follows the chapter number", () => {
+    it.each([
+        ["/manga/demo/chapter-14-2-years-later", 14],
+        ["/manga/demo/chapter-12-5-the-title", 12],
+        ["/manga/demo/chapter-12-5-eng-li", 12.5],
+        ["/manga/demo/chapter-12-5-2024-01-05", 12.5],
+        ["/chapter/12-5", 12.5],
+        ["/chapter/12-5-the-return", 12]
+    ])("%s is chapter %d", (path, number) => {
+        expect(chapterNumberInPath(path)).toBe(number)
+    })
+})

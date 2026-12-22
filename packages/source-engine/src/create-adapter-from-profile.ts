@@ -32,6 +32,8 @@ import {
     type SourcePageMatch,
     type SourceSearchResult
 } from "@amr/source-sdk"
+import { addressNumberText } from "./address-number"
+import { isNonReaderSeries } from "./draft"
 import { interpolate } from "./interpolate"
 import { OG_IMAGE_COVER_PATTERN, ogImageFrom } from "./page-cover"
 import { tidySeriesTitle } from "./series-title"
@@ -90,17 +92,21 @@ function slugTitle(slug: string): string {
     return sanitizePageText(seriesNameFromSlug(slug)) || sanitizePageText(slug)
 }
 
-// "10-5" and "10_5" in a URL are the decimal chapter 10.5; the list stores the number as 10.5.
-function normalizeChapterNumber(raw: string): string {
-    return raw.replace(/^(\d+)[-_](\d+)$/, "$1.$2")
-}
-
 // A number an address spells out, unless it is an internal id: no real series reaches OPAQUE_ID_MIN
 // chapters, and some sites put a site-wide chapter id where the number would be ("/chapter-664275").
-function chapterNumberFromUrl(raw: string | undefined): string | undefined {
-    if (!raw) return undefined
-    const normalized = normalizeChapterNumber(raw)
-    return Number.parseFloat(normalized) >= OPAQUE_ID_MIN ? undefined : normalized
+function chapterNumberFromUrl(url: URL, profile: SiteProfile): string | undefined {
+    const number = profile.match.chapter ? addressNumberText(profile.match.chapter, url.pathname) : undefined
+    return number === undefined || Number.parseFloat(number) >= OPAQUE_ID_MIN ? undefined : number
+}
+
+// The number of a chapter link in a list: read from its address like a visit to it, or as the list pattern captured it
+// when the chapter pattern reads something else there.
+function chapterNumberFromLink(raw: string | undefined, chapterUrl: string, profile: SiteProfile): string | undefined {
+    if (!raw || Number.parseFloat(raw) >= OPAQUE_ID_MIN) return undefined
+    const url = new URL(chapterUrl)
+    const read = profile.match.chapter ? new RegExp(profile.match.chapter).exec(url.pathname)?.[2] : undefined
+    if (read === raw) return chapterNumberFromUrl(url, profile)
+    return raw.replace(/^(\d+)[-_](\d+)$/, "$1.$2")
 }
 
 // The chapter number a link's visible text names ("Ch. 86", "Chapter 70: Title"), as the same decimal
@@ -159,8 +165,17 @@ export function profileListsChapters(profile: Pick<SiteProfile, "list" | "match"
     return profile.list !== undefined || listsChaptersFromSeriesLinks(profile)
 }
 
-function slugFromUrl(url: URL, profile: SiteProfile): string | undefined {
+// What the profile's chapter pattern reads from an address. A post in a news, blog or forum area at the root of a site
+// has the address of a chapter when the site keeps its series at the root too, so it is refused here, where profiles
+// stored by earlier versions are read as well.
+function chapterAt(url: URL, profile: SiteProfile): RegExpMatchArray | "not-a-series" | null {
     const chapter = profile.match.chapter ? url.pathname.match(new RegExp(profile.match.chapter)) : null
+    return chapter?.[1] && isNonReaderSeries(chapter[1], url.pathname) ? "not-a-series" : chapter
+}
+
+function slugFromUrl(url: URL, profile: SiteProfile): string | undefined {
+    const chapter = chapterAt(url, profile)
+    if (chapter === "not-a-series") return undefined
     if (chapter?.[1]) return chapter[1]
     const manga = url.pathname.match(new RegExp(profile.match.manga))
     return manga?.[1]
@@ -339,11 +354,12 @@ export function createAdapterFromProfile(profile: SiteProfile): SourceAdapter {
         for (const m of globalMatches(itemPattern, html)) {
             if (++scanned > MAX_ITEMS_PER_PAGE) break
             const chapterUrl = m.groups?.chapterUrl
-            const labelNumber = textNumbered ? chapterNumberFromText(m.groups?.chapterText) : undefined
-            const numStr = textNumbered ? labelNumber : chapterNumberFromUrl(m.groups?.chapterNumber)
-            if (!chapterUrl || !numStr || seen.has(numStr)) continue
-            const ownUrl = ownChapterUrl(chapterUrl)
+            const ownUrl = chapterUrl ? ownChapterUrl(chapterUrl) : undefined
             if (!ownUrl) continue
+            const numStr = textNumbered
+                ? chapterNumberFromText(m.groups?.chapterText)
+                : chapterNumberFromLink(m.groups?.chapterNumber, ownUrl, profile)
+            if (!numStr || seen.has(numStr)) continue
             seen.add(numStr)
             const chapterTitle = scrapedTitle(m.groups?.chapterTitle, MAX_CHAPTER_TITLE_LENGTH)
             chapters.push({
@@ -484,9 +500,16 @@ export function createAdapterFromProfile(profile: SiteProfile): SourceAdapter {
 
         match(url: URL): SourcePageMatch {
             if (!matchesSourceDomain(url.hostname, profile.domains)) return "none"
-            if (profile.match.chapter && new RegExp(profile.match.chapter).test(url.pathname)) return "chapter"
+            const chapter = chapterAt(url, profile)
+            if (chapter) return chapter === "not-a-series" ? "none" : "chapter"
             if (new RegExp(profile.match.manga).test(url.pathname)) return "manga"
             return "none"
+        },
+
+        chapterNumberOf(url: URL): number | undefined {
+            const chapter = chapterAt(url, profile)
+            if (textNumbered || !chapter || chapter === "not-a-series") return undefined
+            return parseChapterNumber(chapterNumberFromUrl(url, profile))
         },
 
         // A site that appends a per-series hash to its slugs can change that hash, moving the series to a
@@ -587,9 +610,10 @@ export function createAdapterFromProfile(profile: SiteProfile): SourceAdapter {
 
         async resolveChapter(input: ResolveChapterInput, context: SourceContext): Promise<ResolvedChapter> {
             if (!input.url) throw new SourceError("invalid-input", "A chapter URL is required")
-            const chapterMatch = profile.match.chapter
-                ? input.url.pathname.match(new RegExp(profile.match.chapter))
-                : null
+            const chapterMatch = chapterAt(input.url, profile)
+            if (chapterMatch === "not-a-series") {
+                throw new SourceError("unsupported-url", `Not a recognised ${profile.name} chapter URL`)
+            }
             let slug = chapterMatch?.[1] ?? slugFromUrl(input.url, profile)
             let seriesUrl: string | undefined
             let pageNumber: string | undefined
@@ -607,7 +631,7 @@ export function createAdapterFromProfile(profile: SiteProfile): SourceAdapter {
             // A text-numbered profile's URL group, or one sized like an internal id, is never a number:
             // the chapter is keyed by that id and left unnumbered until the caller supplies the number it read.
             // A chapter page read for its series link names its own number in its title.
-            const num = textNumbered ? undefined : (chapterNumberFromUrl(chapterMatch?.[2]) ?? pageNumber)
+            const num = textNumbered ? undefined : (chapterNumberFromUrl(input.url, profile) ?? pageNumber)
             const chapterKey = num ?? chapterMatch?.[2] ?? input.url.pathname
 
             const now = context.now()

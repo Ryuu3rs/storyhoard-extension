@@ -1,5 +1,6 @@
 import { readFileSync } from "node:fs"
 import { fileURLToPath } from "node:url"
+import { ADDRESS_DECIMAL } from "@amr/source-sdk"
 import { parseHTML } from "linkedom"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { injectChapterPrompt } from "./inject-chapter-prompt"
@@ -116,6 +117,12 @@ function bodyOf(name: string): string {
     const next = source.indexOf("\n    function ", start + 10)
     return source.slice(start, next === -1 ? start + 4000 : next)
 }
+
+describe("injectChapterPrompt chapter numbers in an address", () => {
+    it("reads the decimal part by the rule every other reader of an address uses", () => {
+        expect(bodyOf("chapterNumberInUrl")).toContain(ADDRESS_DECIMAL)
+    })
+})
 
 describe("injectChapterPrompt rendered chapter list", () => {
     it("only reads the DOM: the list scrape makes no request of its own", () => {

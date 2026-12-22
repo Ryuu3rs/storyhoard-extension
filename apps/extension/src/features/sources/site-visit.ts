@@ -5,5 +5,12 @@ export const isReadSource = (sourceId: string): boolean => sourceRegistry.get(so
 
 // A visit to an address of this source, as isOnAnotherSite and trackExternalChapter take it.
 export function visitTo(source: SourceAdapter, url: string) {
-    return { sourceId: source.manifest.id, url, domains: source.manifest.domains, isSource: isReadSource }
+    const number = source.chapterNumberOf?.(new URL(url))
+    return {
+        sourceId: source.manifest.id,
+        url,
+        domains: source.manifest.domains,
+        isSource: isReadSource,
+        ...(number !== undefined ? { number } : {})
+    }
 }

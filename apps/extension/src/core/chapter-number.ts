@@ -1,18 +1,19 @@
+import { ADDRESS_DECIMAL } from "@amr/source-sdk"
+
 // The chapter number an address names, read from a "chapter" keyword in its path. A series slug can
 // itself start with a number ("/chapter/29-sai-.../chapter-44.2", "/chapter/1-2-prince/chapter-30-finale"),
 // so the LAST path segment that names a chapter decides, never an earlier one. Within that segment a
 // number that runs straight into a word ("chapter-1-the-beginning") is used only when nothing cleaner is
 // there. The query string is not read here: query parameters have their own pattern at the call site,
-// and a referrer-style "?from=chapter-11" must not override the path. A dash or underscore is the decimal point
-// only when the part after it ends the segment ("chapter-12-5" is 12.5; "chapter-12-2024-01-15" is 12), the
-// same rule the chapter-list reader uses, so a visit and a list give one chapter the same number.
-const CHAPTER_IN_SEGMENT = /(?<!\p{L})chapter[-_ ]?(\d+(?:\.\d+|[-_]\d{1,2}(?=$|\.))?)/giu
+// and a referrer-style "?from=chapter-11" must not override the path. The decimal part follows the one rule every
+// reader of an address uses (ADDRESS_DECIMAL), so a visit and a list give one chapter the same number.
+const CHAPTER_IN_SEGMENT = new RegExp(String.raw`(?<!\p{L})chapter[-_ ]?(\d+${ADDRESS_DECIMAL})`, "giu")
 const RUNS_INTO_WORD = /^[-_ ]?\p{L}/u
 const KEYWORD_SEGMENT = /^chapter$/iu
 // After a bare "/chapter/" the next segment is the chapter's number, or an opaque id the site gave it
 // ("5e8a1b2c9d0f", a uuid) that only happens to start with a digit. A number may carry any non-word
 // suffix ("12.html", "12.5.php", "12(1)", "12%20end"); digits running straight into a letter do not count.
-const NUMBER_SEGMENT = /^(\d+(?:\.\d+)?)(?![\p{L}\d])/u
+const NUMBER_SEGMENT = new RegExp(String.raw`^(\d+${ADDRESS_DECIMAL})(?![\p{L}\d])`, "u")
 const HEX_ID_SEGMENT = /^(?=[\da-f-]*[a-f])[\da-f]{8,}(?:-[\da-f]+)*$/iu
 
 function numberInSegment(text: string): string | undefined {
@@ -37,7 +38,7 @@ export function chapterNumberInPath(address: string): number | undefined {
             const next = segments[i + 1] ?? ""
             if (HEX_ID_SEGMENT.test(next)) return undefined
             const digits = NUMBER_SEGMENT.exec(next)?.[1]
-            if (digits !== undefined) return Number(digits)
+            if (digits !== undefined) return Number(digits.replace(/[-_]/u, "."))
             continue
         }
         const picked = numberInSegment(segment)
