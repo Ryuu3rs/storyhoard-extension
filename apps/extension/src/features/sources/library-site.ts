@@ -75,7 +75,8 @@ type ChapterSource = "own-series" | "any" | "none"
 function chapterPatternsOf(
     addresses: Array<string | undefined>,
     host: string,
-    series: string | undefined
+    series: string | undefined,
+    titleAddresses: readonly (string | undefined)[]
 ): { origin: string; chapter: string; manga: string; series: Record<string, unknown> } | undefined {
     for (const address of addresses) {
         const url = addableUrl(address)
@@ -86,7 +87,7 @@ function chapterPatternsOf(
             | undefined
         const { manga, chapter } = drafted?.match ?? {}
         if (typeof manga !== "string" || typeof chapter !== "string" || !drafted?.series) continue
-        const read = seriesKeyOfChapterAddress(chapter, url.pathname, "turn-on")
+        const read = seriesKeyOfChapterAddress(chapter, url.pathname, "turn-on", titleAddresses)
         if (read === undefined || (series !== undefined && read !== series)) continue
         return { origin: url.origin, chapter, manga, series: drafted.series }
     }
@@ -101,7 +102,8 @@ function profileFromRow(
     sourceId: string,
     manga: LibraryManga,
     host: string,
-    from: ChapterSource
+    from: ChapterSource,
+    titleAddresses: readonly (string | undefined)[]
 ): SiteProfile | undefined {
     const candidates: unknown[] = []
     const mangaUrl = addableUrl(manga.mangaUrl)
@@ -115,7 +117,8 @@ function profileFromRow(
             : chapterPatternsOf(
                   [manga.sourceUrl, manga.lastReadChapterUrl],
                   host,
-                  from === "own-series" ? ownSeries : undefined
+                  from === "own-series" ? ownSeries : undefined,
+                  titleAddresses
               )
     if (chapter) {
         candidates.push(
@@ -158,9 +161,10 @@ export async function librarySiteProfile(sourceId: string): Promise<SiteProfile 
         }
     }
     if (!host) return undefined
+    const titleAddresses = rows.map(manga => manga.mangaUrl)
     for (const from of ["own-series", "any", "none"] as const) {
         for (const manga of rows) {
-            const profile = profileFromRow(sourceId, manga, host, from)
+            const profile = profileFromRow(sourceId, manga, host, from, titleAddresses)
             if (profile) return profile
         }
     }

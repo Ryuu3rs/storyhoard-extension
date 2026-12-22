@@ -116,3 +116,40 @@ describe("a first page written as its own segment", () => {
         expect(seriesKeyOfChapterAddress(chapterMatch, path, "learn")).toBe(series)
     })
 })
+
+describe("a series whose name is only a number, in a folder that is not known to hold series", () => {
+    const keysOf = (path: string, series: string[]) => {
+        const shape = deriveChapterShape(path)!
+        const titles = series.map(address => `https://reader.example${address}`)
+        return (["turn-on", "learn"] as const).map(use =>
+            seriesKeyOfChapterAddress(shape.chapterMatch, path, use, titles)
+        )
+    }
+
+    it.each([
+        ["/comic/view/1234/5", "/comic/view/1234"],
+        ["/manga/detail/1234/5", "/manga/detail/1234/"],
+        ["/webtoon/en-us/1234/1", "/webtoon/en-us/1234"],
+        ["/comic/111/86/12", "/comic/111/86"]
+    ])("%s names it when a title has the address %s", (path, series) => {
+        const key = series.split("/").filter(Boolean).at(-1)
+        expect(keysOf(path, [series])).toEqual([key, key])
+    })
+
+    it.each([
+        ["no title is there", "/comic/view/1234/5", ["/comic/view/777"]],
+        ["the title is another one ending alike", "/comic/view/1234/5", ["/comic/1234", "/comic/view/12345"]],
+        ["the number is inside a title", "/manga/demo-title/12/1", ["/manga/demo-title"]],
+        [
+            "a title misnamed after a chapter is inside one",
+            "/manga/demo-title/12/1",
+            ["/manga/demo-title/12", "/manga/demo-title"]
+        ],
+        ["it is a volume", "/manga/demo-title/volume-2/1", ["/manga/demo-title/volume-2"]],
+        ["it is a short volume", "/manga/demo-title/v2/1", ["/manga/demo-title/v2"]],
+        ["it is a date inside a title", "/manga/demo-title/2024/1", ["/manga/demo-title"]]
+    ])("names none when %s", (_why, path, series) => {
+        const shape = deriveChapterShape(path)
+        expect(shape ? keysOf(path, series) : [undefined, undefined]).toEqual([undefined, undefined])
+    })
+})

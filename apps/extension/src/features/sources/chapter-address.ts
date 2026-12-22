@@ -16,11 +16,28 @@ const CHAPTER_TAIL = {
 // A chapter or volume number, never a series name ("12", "c012", "vol-2").
 const NUMBERED_SEGMENT = /^(?:c|v|vol|volume)?[-_.]?\d{1,6}(?:[._-]\d{1,6})?$/i
 
+const VOLUME_NUMBER = /^v/i
+
+const seriesPath = (address: string | undefined): string | undefined =>
+    address && URL.canParse(address) ? new URL(address).pathname.replace(/\/+$/, "") : undefined
+
 // "/manga/demo-title/12/1" reads as chapter 1 of a series called "12", when it is page 1 of chapter 12. A bare
-// number straight after a number names a series only when a directory that holds series is right in front of it.
-function readsPageAsChapter(pathname: string, slug: string, slugStart: number, numberStart: number): boolean {
+// number straight after a number names a series only when a directory that holds series is right in front of it, or
+// when it is the series address of a title in the library ("/comic/view/1234"). A volume never is one, nor is a
+// number inside the address of another title.
+function readsPageAsChapter(
+    pathname: string,
+    slug: string,
+    slugStart: number,
+    numberStart: number,
+    titleAddresses: readonly (string | undefined)[]
+): boolean {
     if (!NUMBERED_SEGMENT.test(slug) || pathname.slice(slugStart + slug.length, numberStart) !== "/") return false
-    return !holdsSeries(pathname.slice(0, slugStart).split("/").at(-2) ?? "")
+    const folder = pathname.slice(0, slugStart - 1)
+    if (holdsSeries(folder.split("/").at(-1) ?? "")) return false
+    if (VOLUME_NUMBER.test(slug)) return true
+    const titles = new Set(titleAddresses.map(seriesPath))
+    return !titles.has(`${folder}/${slug}`) || titles.has(folder)
 }
 
 // The series a chapter address names, read by a chapter pattern (group 1 the series, group 2 the number), when
@@ -30,18 +47,19 @@ function readsPageAsChapter(pathname: string, slug: string, slugStart: number, n
 // Undefined for an address that goes on (a second page of the chapter, its comments) or that the pattern does
 // not read. Keyed so a code or hash the site changes on its own does not make it another series. Only for telling
 // whether a page is a chapter of a known series; which title a chapter is filed under is decided by exact
-// matching elsewhere.
+// matching elsewhere. `titleAddresses` are the series addresses of the site's titles in the library.
 export function seriesKeyOfChapterAddress(
     chapterMatch: string,
     pathname: string,
-    use: keyof typeof CHAPTER_TAIL
+    use: keyof typeof CHAPTER_TAIL,
+    titleAddresses: readonly (string | undefined)[] = []
 ): string | undefined {
     const read = new RegExp(chapterMatch, "d").exec(pathname)
     const slug = read?.[1]
     const slugStart = read?.indices?.[1]?.[0]
     const [numberStart, numberEnd] = read?.indices?.[2] ?? []
     if (!slug || slugStart === undefined || numberStart === undefined) return undefined
-    if (readsPageAsChapter(pathname, slug, slugStart, numberStart)) return undefined
+    if (readsPageAsChapter(pathname, slug, slugStart, numberStart, titleAddresses)) return undefined
     const [rest = "", ...after] = pathname.slice(numberEnd).split("/")
     if (rest && !isChapterPost(rest)) return undefined
     const tail = after.filter(Boolean)
