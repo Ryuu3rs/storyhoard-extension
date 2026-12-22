@@ -38,6 +38,7 @@ import {
     saveDerivedSeedList,
     saveHealedRecipe,
     saveReprobedSite,
+    storedSiteFor,
     switchedOffSiteFor,
     trackingOnlySourceIds,
     twinAddressFor,
@@ -146,9 +147,20 @@ function holdSiteAdd<T>(siteId: string, work: () => Promise<T>): Promise<T> {
     return run
 }
 
-// The access each add still running obtained, by site id. A failing add takes back none of it while another add
-// of the same site runs: its grants pass to that add, which gives them back if it fails too.
+// The access each add or turn-on still running obtained, by site id. A failing one takes back none of it while
+// another of the same site runs: its grants pass to that one, which gives them back if it fails too.
 const grantsInFlight = new Map<string, Set<string[]>>()
+
+// Counts these grants as in use until the returned function is called.
+function trackGrants(siteId: string, granted: string[]): () => void {
+    const inFlight = grantsInFlight.get(siteId) ?? new Set<string[]>()
+    grantsInFlight.set(siteId, inFlight)
+    inFlight.add(granted)
+    return () => {
+        inFlight.delete(granted)
+        if (inFlight.size === 0 && grantsInFlight.get(siteId) === inFlight) grantsInFlight.delete(siteId)
+    }
+}
 
 const OTHER_ADDRESS_MESSAGE =
     "This site is already added under its other address (with or without www). Open it from there."
@@ -604,13 +616,7 @@ export async function addSourceFromTab(request: {
     const ownAddresses = [pattern, siblingPattern(url)]
     const grantedNow: string[] = ownAddresses.filter(origin => request.grantedOrigins?.includes(origin))
     const siteId = siteIdForHost(url.hostname)
-    const inFlight = grantsInFlight.get(siteId) ?? new Set<string[]>()
-    grantsInFlight.set(siteId, inFlight)
-    inFlight.add(grantedNow)
-    const settle = () => {
-        inFlight.delete(grantedNow)
-        if (inFlight.size === 0 && grantsInFlight.get(siteId) === inFlight) grantsInFlight.delete(siteId)
-    }
+    const settle = trackGrants(siteId, grantedNow)
     const giveBack = async (patterns: string[], exceptId: string): Promise<void> => {
         settle()
         await giveBackSiteAccess(siteId, patterns, exceptId)
@@ -625,9 +631,9 @@ export async function addSourceFromTab(request: {
     }
 }
 
-// Access an add of the site obtained and no longer needs goes back, unless another add of the same site is still
-// running: it passes to that add, which gives it back when it ends. An add that starts while the stored sites are
-// read still gets it, because the check is made again right before anything is revoked.
+// Access an add or turn-on of the site obtained and no longer needs goes back, unless another one of the same site
+// is still running: it passes to that one, which gives it back when it ends. One that starts while the stored
+// sites are read still gets it, because the check is made again right before anything is revoked.
 async function giveBackSiteAccess(siteId: string, patterns: string[], exceptId: string): Promise<void> {
     if (patterns.length === 0) return
     const passedToRunningAdd = (): boolean => {
@@ -831,18 +837,45 @@ async function addFromPage({
     }
 }
 
+const NOT_OFF: SourceTurnOnResult = { ok: false, reason: "not-off", message: "This site is not turned off." }
+
 // Turn a switched-off library site back on from one of its pages. The popup has already asked for the access
 // from the user's click; this only checks it is held, records it as the user's choice (as the fix-it page's
 // Turn on does), registers the stored row under its own id so the titles filed under it carry on, and puts the
 // panel on the page, which finished loading before the site was on.
+// grantedOrigins: the origins among them whose access the click was given, not held before it. Those the site does
+// not end up reading from go back here, so a popup closed meanwhile leaves none behind; access held before the
+// click, or that another site uses, stays.
 export async function turnOnSiteFromTab(request: {
     url: string
     tabId?: number | undefined
+    grantedOrigins?: readonly string[] | undefined
 }): Promise<SourceTurnOnResult> {
-    await userSourcesReady()
     const url = parseUrl(request.url)
-    const off = url ? await offSiteFor(url, knownSourceFor(url)) : undefined
-    if (!url || !off) return { ok: false, reason: "not-off", message: "This site is not turned off." }
+    if (!url) return NOT_OFF
+    const siteId = siteIdForHost(url.hostname)
+    const grantedNow = [...(request.grantedOrigins ?? [])]
+    const settle = trackGrants(siteId, grantedNow)
+    let turnedOn = false
+    try {
+        const result = await turnOnFromPage(request, url)
+        turnedOn = result.ok
+        return result
+    } finally {
+        const failed = turnedOn ? undefined : await storedSiteFor(url).catch(() => undefined)
+        settle()
+        await giveBackSiteAccess(siteId, grantedNow, failed?.id ?? "").catch(() => undefined)
+    }
+}
+
+async function turnOnFromPage(
+    request: { url: string; tabId?: number | undefined },
+    url: URL
+): Promise<SourceTurnOnResult> {
+    await userSourcesReady()
+    // A site that stayed registered while its access was missing is on as soon as the click is given that access.
+    const off = (await offSiteFor(url, knownSourceFor(url))) ?? (await storedSiteFor(url, "on"))
+    if (!off) return NOT_OFF
     if (!(await hasAccess(off.patterns))) {
         return { ok: false, reason: "permission", message: "Permission is needed to read this site." }
     }

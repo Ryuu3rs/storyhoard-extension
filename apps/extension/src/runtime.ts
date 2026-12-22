@@ -382,7 +382,9 @@ const requestSchemas = {
         z.object({
             type: z.literal("source:turn-on"),
             url: z.url(),
-            tabId: z.number().int().nonnegative().optional()
+            tabId: z.number().int().nonnegative().optional(),
+            // As for an add, but every pattern the stored site reads from, its image hosts included.
+            grantedOrigins: z.array(z.string().max(300)).max(200).optional()
         }),
     "source:list": () => z.object({ type: z.literal("source:list") }),
     "source:tracking-only": () => z.object({ type: z.literal("source:tracking-only") }),
