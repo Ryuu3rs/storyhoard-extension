@@ -191,6 +191,13 @@ describe("a series whose name has a reading word in it", () => {
         expect((await db.manga.toArray()).map(row => row.title)).toEqual(["Sword World", "Sword World"])
     })
 
+    it("the note of which name the page gave stays on this device", async () => {
+        await read("55518")
+        const { exportDatabase } = await import("../../core/repositories/backups")
+        expect((await db.manga.toArray())[0]).toMatchObject({ pageName: "Sword World Online" })
+        expect((await exportDatabase()).data.manga[0]).not.toHaveProperty("pageName")
+    })
+
     it("never renames a title its page did not name", async () => {
         await seedTitle("55516", "Sword World Online")
         await seedTitle("777", "Sword World")
