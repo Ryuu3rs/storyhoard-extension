@@ -531,6 +531,61 @@ describe("a site whose chapter addresses end in their first page", () => {
         expect(kindOf(`${folder}/1234/6/2`)).not.toBe("chapter")
     })
 
+    const OTHER_FOLDER = [
+        ["/comic/1234", "/comic/view/1234"],
+        ["/title/1234", "/read/online/1234"],
+        ["/manga/detail/1234", "/manga/read-online/1234"],
+        ["/series/1234", "/comics/action/1234"]
+    ] as const
+
+    it.each(OTHER_FOLDER)("is turned on and tracks with series at %s and chapters under %s", async (series, folder) => {
+        await db.manga.put(
+            pulled("f1", B_ID, at(series), {
+                sourceUrl: at(`${folder}/5`),
+                lastReadChapterNumber: 5,
+                lastReadChapterUrl: at(`${folder}/5`)
+            })
+        )
+        await saveLibrarySiteProfile((await librarySiteProfile(B_ID))!)
+        await resyncStoredArchProfiles()
+        expect(await read(`${folder}/6`)).toMatchObject({ added: true })
+        expect((await db.manga.toArray()).map(row => [row.id, row.lastReadChapterNumber])).toEqual([["f1", 6]])
+    })
+
+    it.each(OTHER_FOLDER)(
+        "learns from the next chapter with series at %s and chapters under %s",
+        async (series, folder) => {
+            await db.manga.put(pulled("f1", B_ID, at(series)))
+            await saveLibrarySiteProfile((await librarySiteProfile(B_ID))!)
+            await resyncStoredArchProfiles()
+            await handleTabUpdated(7, { url: at(`${folder}/5`) }, { url: at(`${folder}/5`) })
+            expect(kindOf(`${folder}/6`)).toBe("chapter")
+            expect(kindOf(`${folder}/6/2`)).not.toBe("chapter")
+        }
+    )
+
+    it("is turned on from a read chapter of a title with no series address", async () => {
+        const { mangaUrl: _none, ...row } = pulled("f1", B_ID, "", {
+            sourceUrl: at("/comic/view/1234/5"),
+            lastReadChapterUrl: at("/comic/view/1234/5")
+        })
+        await db.manga.put(row)
+        await saveLibrarySiteProfile((await librarySiteProfile(B_ID))!)
+        await resyncStoredArchProfiles()
+        expect(kindOf("/comic/view/1234/6")).toBe("chapter")
+    })
+
+    it("never files a page of one title's chapter under a title that is that number", async () => {
+        await db.manga.put(pulled("f1", B_ID, at("/manga/12"), { lastReadChapterNumber: 3 }))
+        await saveLibrarySiteProfile((await librarySiteProfile(B_ID))!)
+        await resyncStoredArchProfiles()
+        await handleTabUpdated(7, { url: at("/manga/demo-title/12/1") }, { url: at("/manga/demo-title/12/1") })
+        await read("/manga/demo-title/12/1")
+        expect(kindOf("/manga/demo-title/12/1")).not.toBe("chapter")
+        expect((await db.manga.get("f1"))?.lastReadChapterNumber).toBe(3)
+        expect(await db.chapters.where("mangaId").equals("f1").count()).toBe(0)
+    })
+
     it("does not take a stored chapter address for a series", async () => {
         await db.manga.put(
             pulled("f1", B_ID, at("/manga/demo-title"), {

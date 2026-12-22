@@ -137,9 +137,23 @@ describe("a series whose name is only a number, in a folder that is not known to
     })
 
     it.each([
-        ["no title is there", "/comic/view/1234/5", ["/comic/view/777"]],
-        ["the title is another one ending alike", "/comic/view/1234/5", ["/comic/1234", "/comic/view/12345"]],
+        "/comic/view/1234/5",
+        "/en/comic/viewer/1234/5",
+        "/manga/detail/1234/5",
+        "/manga/read-online/1234/5",
+        "/read/online/1234/5",
+        "/comics/action/1234/5",
+        "/webtoon/en-us/1234/5"
+    ])("%s names it whatever the titles are, with nothing but sections in front", path => {
+        expect(keysOf(path, [])).toEqual(["1234", "1234"])
+    })
+
+    it.each([
+        ["no title is there and a folder could be one", "/comic/111/86/12", ["/comic/111/87"]],
+        ["the title is another one ending alike", "/manga/demo-title/12/1", ["/manga/12", "/manga/demo-title/123"]],
         ["the number is inside a title", "/manga/demo-title/12/1", ["/manga/demo-title"]],
+        ["the title is called like a section", "/manga/action/12/1", ["/manga/action", "/manga/12"]],
+        ["a title is in front of the section", "/manga/demo-title/view/12/1", ["/manga/12"]],
         [
             "a title misnamed after a chapter is inside one",
             "/manga/demo-title/12/1",
@@ -151,5 +165,14 @@ describe("a series whose name is only a number, in a folder that is not known to
     ])("names none when %s", (_why, path, series) => {
         const shape = deriveChapterShape(path)
         expect(shape ? keysOf(path, series) : [undefined, undefined]).toEqual([undefined, undefined])
+    })
+
+    // A title can be called "View" or "Action", and a site can keep its titles right under a language or itself.
+    it.each(["/action/12/1", "/en/action/12/1"])("%s names none without a series directory in front", path => {
+        const folder = path.split("/").slice(0, -2).join("/")
+        const pattern = `^${folder}/([^/]+)/(\\d+)`
+        expect(seriesKeyOfChapterAddress(pattern, path, "turn-on", ["https://reader.example/12"])).toBeUndefined()
+        const known = seriesKeyOfChapterAddress(`^/comic${pattern.slice(1)}`, `/comic${path}`, "turn-on")
+        expect(known).toBe("12")
     })
 })

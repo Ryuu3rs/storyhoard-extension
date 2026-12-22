@@ -21,10 +21,25 @@ const VOLUME_NUMBER = /^v/i
 const seriesPath = (address: string | undefined): string | undefined =>
     address && URL.canParse(address) ? new URL(address).pathname.replace(/\/+$/, "") : undefined
 
+// A folder a site puts between its series directory and the number of a series: "/comic/view/1234/5",
+// "/webtoon/en-us/1234/5".
+const SECTION_FOLDER = /^(?:view(?:er)?|details?|online|read[-_]online|action|[a-z]{2}[-_][a-z]{2,4})$/i
+
+// Whether every folder in front is one of the site's own, a series directory among them, so none can be a title. A
+// language alone ("/en/") is no series directory.
+const holdsNoTitle = (folder: string): boolean => {
+    const parts = folder.split("/").filter(Boolean)
+    return (
+        parts.some(part => part.length > 2 && holdsSeries(part)) &&
+        parts.every(part => holdsSeries(part) || SECTION_FOLDER.test(part))
+    )
+}
+
 // "/manga/demo-title/12/1" reads as chapter 1 of a series called "12", when it is page 1 of chapter 12. A bare
-// number straight after a number names a series only when a directory that holds series is right in front of it, or
-// when it is the series address of a title in the library ("/comic/view/1234"). A volume never is one, nor is a
-// number inside the address of another title.
+// number straight after a number names a series only when a directory that holds series is right in front of it, when
+// it is the series address of a title in the library ("/comic/111/86"), or when no folder in front can be a title. A
+// title that is only that number ("/manga/12") proves nothing: the page would be filed under it. A volume never is a
+// series, nor is a number inside the address of another title.
 function readsPageAsChapter(
     pathname: string,
     slug: string,
@@ -37,7 +52,8 @@ function readsPageAsChapter(
     if (holdsSeries(folder.split("/").at(-1) ?? "")) return false
     if (VOLUME_NUMBER.test(slug)) return true
     const titles = new Set(titleAddresses.map(seriesPath))
-    return !titles.has(`${folder}/${slug}`) || titles.has(folder)
+    if (titles.has(folder)) return true
+    return !titles.has(`${folder}/${slug}`) && !holdsNoTitle(folder)
 }
 
 // The series a chapter address names, read by a chapter pattern (group 1 the series, group 2 the number), when
