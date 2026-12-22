@@ -874,7 +874,7 @@ export async function turnOnSiteFromTab(request: {
 // so following carries the reading history over instead of starting a second copy. Returns how many moved.
 // A linked account still holds each title under its detected id, so the old id goes out as a removal or the
 // next sync would bring it back as a second source for the same site.
-async function carryDetectedTitlesOver(url: URL, sourceId: string): Promise<number> {
+export async function carryDetectedTitlesOver(url: URL, sourceId: string): Promise<number> {
     const moves: Array<[string, string]> = []
     const moved = await promoteDetectedManga(
         detectedSourceIdFor(url.hostname),

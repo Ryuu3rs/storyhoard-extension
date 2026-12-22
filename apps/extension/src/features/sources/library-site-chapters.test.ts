@@ -19,6 +19,11 @@ vi.mock("./seed-profiles", async importOriginal => ({
     isCommittedSeedProfile: () => false,
     seedIsBundled: () => false
 }))
+vi.mock("wxt/browser", () => ({
+    get browser() {
+        return (globalThis as unknown as { browser: unknown }).browser
+    }
+}))
 const captureTabSignalsMock = vi.fn()
 vi.mock("./arch-sources", async importOriginal => ({
     ...(await importOriginal<typeof import("./arch-sources")>()),
@@ -61,7 +66,9 @@ const { detectSource } = await import("./add-source-handlers")
 const { librarySiteProfile, saveLibrarySiteProfile } = await import("./library-site")
 const { findSource } = await import("./sources")
 const { resyncStoredArchProfiles } = await import("./arch-sources")
+const { fixItHandlers } = await import("./fix-it-handlers")
 const { readerHandlers } = await import("../on-page/handlers")
+const { backgroundWorkSettled, captureChapter } = await import("../on-page/capture")
 const { handleTabUpdated } = await import("../on-page/tab-updated")
 const { beginUserSourcesInit } = await import("../../background/user-sources-ready")
 
@@ -390,6 +397,45 @@ describe("a site that puts a short code in front of some series", () => {
         await track(coded("7kqz-unknown-demo-title", 1))
 
         expect((await db.archProfiles.get(A_ID))!.profile).toEqual(before)
+    })
+})
+
+describe("a title read on a site before the site was turned on from the Library", () => {
+    const series = (slug: string) => `https://${B_HOST}/manga/${slug}`
+    const visit = async (url: string) => {
+        await captureChapter(url)
+        await backgroundWorkSettled()
+    }
+
+    it.each([
+        ["its series address alone", series("demo-title")],
+        ["a chapter", `${series("demo-title")}/chapter-5`]
+    ])("goes on as one title when the library knew the site from %s", async (_known, sourceUrl) => {
+        await db.manga.put(pulled("b1", B_ID, series("demo-title"), { sourceUrl }))
+        const url = `${series("other-tale")}/chapter-1`
+        await readerHandlers["work:track-detected"]!({ type: "work:track-detected", url }, {
+            sender: { url, tab: { id: 7, url } }
+        } as unknown as HandlerContext)
+        expect(await db.manga.get(`detected:${B_HOST}:manga:other-tale`)).toBeDefined()
+
+        expect(
+            await fixItHandlers["fixit:enable-site"]!({ type: "fixit:enable-site", sourceId: B_ID }, fromPopup)
+        ).toEqual({ enabled: true })
+        await handleTabUpdated(
+            7,
+            { url: `${series("demo-title")}/chapter-7` },
+            { url: `${series("demo-title")}/chapter-7` }
+        )
+        await visit(`${series("demo-title")}/chapter-7`)
+        await visit(`${series("other-tale")}/chapter-2`)
+
+        const titles = await db.manga.orderBy("id").toArray()
+        expect(titles.map(row => [row.id, row.lastReadChapterNumber])).toEqual([
+            ["b1", 7],
+            [`${B_ID}:manga:other-tale`, 2]
+        ])
+        const rows = await db.chapters.where("mangaId").equals(`${B_ID}:manga:other-tale`).toArray()
+        expect(rows.map(row => row.sortKey).sort()).toEqual([1, 2])
     })
 })
 
