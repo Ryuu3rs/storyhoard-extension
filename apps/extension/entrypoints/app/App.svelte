@@ -673,7 +673,7 @@
                 window.history.replaceState(null, "", window.location.pathname)
             }
         }
-        if (!loaded) await recoverReads()
+        if (!loaded) await recoverLibrary()
         // After the full list, which starts the background's views afresh, so the labels match the rows.
         void sources.loadLabels()
         try {
@@ -925,55 +925,75 @@
         settingsRead = true
     }
 
-    // Reads again what could not be read, once the background is up. Reads that fail meanwhile share the run.
-    let recovery: Promise<void> | undefined
-    function recoverReads(): Promise<void> {
-        const upToDate = () => settingsRead && libraryStore.loaded && !libraryStore.failed
-        if (upToDate()) return Promise.resolve()
-        recovery ??= backgroundStatus
-            .repeat([
-                async () => {
-                    if (!upToDate()) await refresh()
-                    return upToDate()
-                }
-            ])
-            .finally(() => (recovery = undefined))
-        return recovery
+    // The settings and the library are read, and repeated after a failure, each without waiting for the other. The
+    // first settings are applied at once, so a library that cannot be read never leaves the page on the defaults.
+    async function readSettings(): Promise<AppSettings | undefined> {
+        try {
+            const next = await sendRuntimeMessage<AppSettings>({ type: "settings:get" })
+            if (!settingsRead) applySettings(next)
+            return next
+        } catch {
+            void recoverSettings()
+            return undefined
+        }
+    }
+    const recoverSettings = backgroundStatus.repeating(async () => {
+        applySettings(await sendRuntimeMessage<AppSettings>({ type: "settings:get" }))
+        return true
+    })
+
+    // Waits for a full read already on its way instead of starting another.
+    const recoverLibrary = backgroundStatus.repeating(async () => {
+        if (!libraryStore.whole && !libraryStore.reading) await libraryStore.update()
+        if (!libraryStore.whole) return false
+        void loadUnresolved()
+        statsVersion += 1
+        loadSources()
+        await loadBesideLibrary()
+        return true
+    })
+
+    function loadSources() {
+        void sources.loadLabels()
+        void sources.loadList()
+        void sources.loadAdded()
+    }
+
+    async function loadBesideLibrary() {
+        void sendRuntimeMessage<typeof updateStatus>({ type: "updates:get" }).then(result => {
+            updateStatus = result
+        })
+        const stored = (await browser.storage.local.get("extensionUpdate"))["extensionUpdate"] as
+            | typeof extensionUpdate
+            | undefined
+        if (stored?.available) extensionUpdate = stored
+        // Fire a non-blocking check on every popup open (24h throttle in background).
+        // Ensures the banner appears promptly after a release even without a browser restart.
+        void sendRuntimeMessage<typeof extensionUpdate>({ type: "extension-update:check" }).then(result => {
+            if (result) extensionUpdate = result
+        })
+        reconcileIds = libraryStore.rows.filter(needsLiveSource).map(m => m.id)
+        reconcileDetailManga()
+        void loadCachedCovers()
     }
 
     async function load() {
         loading = true
         try {
             const ticket = libraryStore.ticket()
-            // The settings are applied even when the library cannot be read, so its page never shows the defaults.
             await Promise.all([
                 libraryStore.list().then(rows => libraryStore.set(rows, ticket)),
-                sendRuntimeMessage<AppSettings>({ type: "settings:get" }).then(applySettings)
+                readSettings().then(next => next && applySettings(next))
             ])
-
             void loadUnresolved()
             statsVersion += 1
-            void sendRuntimeMessage<typeof updateStatus>({ type: "updates:get" }).then(result => {
-                updateStatus = result
-            })
-            const stored = (await browser.storage.local.get("extensionUpdate"))["extensionUpdate"] as
-                | typeof extensionUpdate
-                | undefined
-            if (stored?.available) extensionUpdate = stored
-            // Fire a non-blocking check on every popup open (24h throttle in background).
-            // Ensures the banner appears promptly after a release even without a browser restart.
-            void sendRuntimeMessage<typeof extensionUpdate>({ type: "extension-update:check" }).then(result => {
-                if (result) extensionUpdate = result
-            })
-            reconcileIds = libraryStore.rows.filter(needsLiveSource).map(m => m.id)
+            await loadBesideLibrary()
         } catch (cause) {
-            void recoverReads()
+            void recoverLibrary()
             throw cause
         } finally {
             loading = false
         }
-        reconcileDetailManga()
-        void loadCachedCovers()
     }
 
     // Same data-fetching as load(), but for a tab that's already showing the
@@ -984,34 +1004,18 @@
     // clobber the newer one.
     // With a change batch, only the rows it names are read again (none when it touched no title).
     async function refresh(batch?: ChangeBatch) {
-        const [current, nextSettings] = await Promise.all([
-            libraryStore.update(batch),
-            sendRuntimeMessage<AppSettings>({ type: "settings:get" })
-        ]).catch(cause => {
-            void recoverReads()
-            throw cause
+        const [current, nextSettings] = await Promise.all([libraryStore.update(batch), readSettings()]).catch(cause => {
+            console.warn("[StoryHoard] The library could not be refreshed", cause)
+            void recoverLibrary()
+            return [false] as const
         })
-        // A newer refresh() call started while this one was in flight - let it win.
+        // The answer of a newer refresh() call landed first - let it win.
         if (!current) return
 
-        applySettings(nextSettings)
-        void sources.loadLabels()
-        void sources.loadList()
-        void sources.loadAdded()
+        if (nextSettings) applySettings(nextSettings)
+        loadSources()
         statsVersion += 1
-        void sendRuntimeMessage<typeof updateStatus>({ type: "updates:get" }).then(result => {
-            updateStatus = result
-        })
-        const stored = (await browser.storage.local.get("extensionUpdate"))["extensionUpdate"] as
-            | typeof extensionUpdate
-            | undefined
-        if (stored?.available) extensionUpdate = stored
-        void sendRuntimeMessage<typeof extensionUpdate>({ type: "extension-update:check" }).then(result => {
-            if (result) extensionUpdate = result
-        })
-        reconcileIds = libraryStore.rows.filter(needsLiveSource).map(m => m.id)
-        reconcileDetailManga()
-        void loadCachedCovers()
+        await loadBesideLibrary()
     }
 
     // Best-effort link for a manga: the series/detail page is more durable than

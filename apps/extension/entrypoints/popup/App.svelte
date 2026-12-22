@@ -145,10 +145,8 @@
             .then(stored => (followAllDismissed = stored[FOLLOW_ALL_DISMISSED_KEY] === true))
             .catch(() => (followAllDismissed = false))
         // Page detection and the library overview load in parallel; neither blocks the other.
-        const reads = [loadSettings, loadCurrentPage, detectCurrentPage, loadOverview]
-        void Promise.all(reads.map(read => read())).then(done =>
-            backgroundStatus.repeat(reads.filter((_, i) => !done[i]))
-        )
+        for (const read of [loadSettings, loadCurrentPage, detectCurrentPage, loadOverview])
+            void read().then(done => backgroundStatus.repeat(done ? [] : [read]))
         const revokeCovers = () => covers.revokeAll()
         window.addEventListener("pagehide", revokeCovers)
         return () => {

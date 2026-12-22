@@ -44,6 +44,8 @@ class BackgroundStatusStore {
     #known = 0
     #recheck: ReturnType<typeof setTimeout> | undefined
     #rechecks = 0
+    // The probe of repeated reads. It also serves those that come up to a second after its answer.
+    #sharedCheck: Promise<void> | undefined
 
     readonly down = $derived(this.#unreachable || this.#silent || this.#missed || this.#unreadable)
     // The page's content is replaced by the notice. A miss after answers, or a library that stopped opening
@@ -94,19 +96,29 @@ class BackgroundStatusStore {
         }, wait)
     }
 
-    // Runs reads that failed again until each one answers true. A try waits for a probe to find the library
-    // readable, so while the background stays down it is sent probes, further and further apart, and no reads. A
-    // read that still fails with the background up is given up after a few tries.
+    // Runs reads that failed again, each by itself, until it answers true. A try waits for a probe to find the
+    // library readable, so while the background stays down it is sent probes, further and further apart, and no
+    // reads. A read that still fails with the background up is given up after a few tries.
     async repeat(reads: readonly (() => Promise<boolean>)[]): Promise<void> {
-        let left = reads
+        await Promise.all(reads.map(read => this.#repeatOne(read)))
+    }
+
+    // Starts repeating the read, unless it is already being repeated.
+    repeating(read: () => Promise<boolean>): () => Promise<void> {
+        let run: Promise<void> | undefined
+        return () => (run ??= this.#repeatOne(read).finally(() => (run = undefined)))
+    }
+
+    async #repeatOne(read: () => Promise<boolean>): Promise<void> {
         let tries = 0
-        for (let waits = 0; left.length > 0 && tries < RECHECK_MS.length && !this.#unreachable; waits += 1) {
+        for (let waits = 0; tries < RECHECK_MS.length && !this.#unreachable; waits += 1) {
             await new Promise(resolve => setTimeout(resolve, recheckDelay(waits)))
-            await this.check()
+            await (this.#sharedCheck ??= this.check().finally(() =>
+                setTimeout(() => (this.#sharedCheck = undefined), 1_000)
+            ))
             if (this.down) continue
             tries += 1
-            const done = await Promise.all(left.map(read => read().catch(() => false)))
-            left = left.filter((_, i) => !done[i])
+            if (await read().catch(() => false)) return
         }
     }
 

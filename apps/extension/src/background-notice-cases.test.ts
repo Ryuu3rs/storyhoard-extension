@@ -328,6 +328,33 @@ describe("the popup when its library read fails", () => {
         expect(calls("page:current")).toBe(2)
         expect(calls("settings:get")).toBe(1)
     })
+
+    it("reads the library again without waiting for a slow look at the open page", async () => {
+        const row = { id: "t1", title: "Lantern", sourceId: "reader.example", sourceUrl: "", updatedAt: 1 }
+        let overviews = 0
+        vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] })
+        const { flushSync, mount } = await import("svelte")
+        vi.resetModules()
+        sendMessage.mockImplementation(async (request: Request) => {
+            if (request.type === "page:current")
+                return new Promise(resolve =>
+                    setTimeout(() => resolve({ ok: true, data: { supported: false } }), 40_000)
+                )
+            if (request.type !== "library:overview") return { ok: true, data: {} }
+            overviews += 1
+            if (overviews === 1) return { ok: false, error: { code: "REQUEST_FAILED", message: DB_DOWN } }
+            return { ok: true, data: { rows: [row], unreadCount: 0, sourceIds: ["reader.example"] } }
+        })
+        const { default: Popup } = await import("../entrypoints/popup/App.svelte")
+        const target = document.createElement("div")
+        document.body.append(target)
+        mount(Popup, { target })
+        await vi.advanceTimersByTimeAsync(10_000)
+        flushSync()
+
+        expect(target.textContent).toContain("Lantern")
+        expect(overviews).toBe(2)
+    })
 })
 
 describe("the library shelf a page shows", () => {

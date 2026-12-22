@@ -93,6 +93,8 @@ let failing: Set<string>
 function answer(request: Request): unknown {
     if (failing.has(request.type)) return DB_DOWN
     if (request.type === "library:list") return { ok: true, data: titles }
+    if (request.type === "library:rows")
+        return { ok: true, data: titles.filter(title => request.ids!.includes(title.id)) }
     if (request.type === "settings:get")
         return { ok: true, data: { ...defaultSettings, searchDisabledSourceIds: ["two.example"] } }
     if (request.type === "settings:update") return { ok: true, data: { ...defaultSettings, ...request.settings } }
@@ -222,6 +224,100 @@ describe("the full page when every read answers", { timeout: 30_000 }, () => {
         expect(target.textContent).toContain("Title a")
         expect(asked("library:list")).toHaveLength(1)
         expect(asked("settings:get").length).toBeLessThanOrEqual(2)
+    })
+})
+
+describe("the full page when only some of its first reads fail", { timeout: 30_000 }, () => {
+    const change = (id: string) => {
+        const message = { type: "core:changes", batch: [{ table: "manga", ids: [id] }] }
+        for (const listener of hear) listener(message, { url: "chrome-extension://storyhoard/background.js" })
+    }
+    const storedSwitches = async () => {
+        const { settingsStore } = await import("./ui/stores/settings.svelte")
+        return settingsStore.value?.searchDisabledSourceIds
+    }
+
+    it("reads the settings again, and not the library", async () => {
+        failing = new Set(["settings:get"])
+        await openApp()
+        failing.clear()
+        await wait(10 * MINUTE)
+        expect(await storedSwitches()).toEqual(["two.example"])
+        expect(asked("settings:get")).toHaveLength(2)
+        expect(asked("library:list")).toHaveLength(1)
+    })
+
+    it("never reads the whole library again while the settings stay unreadable and titles change", async () => {
+        failing = new Set(["settings:get"])
+        const { target } = await openApp()
+        for (let i = 0; i < 3; i++) {
+            change(titles[0]!.id)
+            await wait(10 * MINUTE)
+        }
+        expect(target.textContent).toContain("Title a")
+        expect(asked("library:rows")).toHaveLength(3)
+        expect(asked("library:list")).toHaveLength(1)
+    })
+
+    it("reads the library again, and not the settings", async () => {
+        failing = new Set(["library:list"])
+        const { libraryStore } = await openApp()
+        failing.clear()
+        await wait(10 * MINUTE)
+        expect(libraryStore.rows).toHaveLength(3)
+        expect(asked("library:list")).toHaveLength(2)
+        expect(asked("settings:get")).toHaveLength(1)
+    })
+
+    it("applies the settings once they can be read, while the library still fails", async () => {
+        failing = new Set(["library:list", "settings:get"])
+        const { libraryStore } = await openApp()
+        expect(await storedSwitches()).toBeUndefined()
+        failing.delete("settings:get")
+        await wait(MINUTE)
+        expect(libraryStore.failed).toBe(true)
+        expect(await storedSwitches()).toEqual(["two.example"])
+    })
+
+    it("applies settings that a change brought, while the library still fails", async () => {
+        failing = new Set(["library:list", "settings:get"])
+        await openApp()
+        await wait(20 * MINUTE)
+        failing.delete("settings:get")
+        change(titles[0]!.id)
+        await wait(1_000)
+        expect(await storedSwitches()).toEqual(["two.example"])
+    })
+
+    it("waits for a full read a change started instead of starting another", async () => {
+        failing = new Set(["library:list"])
+        const { target } = await openApp()
+        sendMessage.mockImplementation(async (request: Request) => {
+            if (request.type === "library:list") await new Promise(resolve => setTimeout(resolve, 5_000))
+            return answer(request)
+        })
+        failing.clear()
+        change(titles[0]!.id)
+        await wait(MINUTE)
+        expect(target.textContent).toContain("Title a")
+        expect(asked("library:list")).toHaveLength(2)
+    })
+
+    it("asks for everything else an opened library shows once it recovered", async () => {
+        const beside = ["title:unresolved", "updates:get", "extension-update:check", "sources:list", "sources:labels"]
+        await openApp()
+        const whenHealthy = beside.filter(type => asked(type).length > 0)
+        sendMessage.mockClear()
+        document.body.innerHTML = ""
+        vi.resetModules()
+
+        failing = new Set(["library:list"])
+        await openApp()
+        expect(asked("title:unresolved")).toHaveLength(0)
+        failing.clear()
+        await wait(MINUTE)
+        expect(beside.filter(type => asked(type).length > 0)).toEqual(whenHealthy)
+        expect(asked("title:unresolved")).toHaveLength(1)
     })
 })
 

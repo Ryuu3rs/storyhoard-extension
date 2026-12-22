@@ -180,4 +180,25 @@ describe("reads repeated after they failed", () => {
         await vi.advanceTimersByTimeAsync(HOUR)
         expect(sendMessage).not.toHaveBeenCalled()
     })
+
+    it("share one probe when several come at once, and one run when the same read fails again", async () => {
+        vi.useFakeTimers()
+        const { backgroundStatus } = await fresh()
+        sendMessage.mockResolvedValue({ ok: true, data: true })
+        const read = vi.fn(async () => true)
+        const other = vi.fn(async () => true)
+        const again = backgroundStatus.repeating(read)
+        void again()
+        void again()
+        void backgroundStatus.repeating(other)()
+
+        await vi.advanceTimersByTimeAsync(HOUR)
+        expect(read).toHaveBeenCalledTimes(1)
+        expect(other).toHaveBeenCalledTimes(1)
+        expect(pings()).toBe(1)
+
+        void again()
+        await vi.advanceTimersByTimeAsync(HOUR)
+        expect(read).toHaveBeenCalledTimes(2)
+    })
 })

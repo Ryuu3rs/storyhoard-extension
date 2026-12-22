@@ -336,4 +336,21 @@ describe("library store when a read failed or has not answered yet", () => {
         expect(ids(libraryStore.rows)).toEqual(["a"])
         expect(libraryStore.failed).toBe(true)
     })
+
+    it("shows an answer while a newer read is on its way, and drops it once the newer one landed", async () => {
+        const { libraryStore } = await freshStore()
+        libraryStore.set([at("a", 1)])
+        const answers: Array<(rows: LibraryManga[]) => void> = []
+        sendRuntimeMessage.mockImplementation(() => new Promise(resolve => answers.push(resolve)))
+        const reads = [libraryStore.update(), libraryStore.update(), libraryStore.update()]
+
+        answers[0]!([at("b", 2)])
+        expect(await reads[0]).toBe(true)
+        expect(ids(libraryStore.rows)).toEqual(["b"])
+        answers[2]!([at("d", 4)])
+        expect(await reads[2]).toBe(true)
+        answers[1]!([at("c", 3)])
+        expect(await reads[1]).toBe(false)
+        expect(ids(libraryStore.rows)).toEqual(["d"])
+    })
 })

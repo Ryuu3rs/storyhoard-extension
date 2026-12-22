@@ -21,6 +21,8 @@ class LibraryStore {
     // so an empty list then is not an empty library.
     failed = $state(false)
     #generation = 0
+    // The ticket of the newest full read whose rows are shown.
+    #landed = 0
     // Full reads started, and the ones still waiting for an answer.
     #fullReads = 0
     #fullReadsWaiting = 0
@@ -28,8 +30,17 @@ class LibraryStore {
     #rowRequest = 0
     readonly #latestRowRequest = new Map<string, number>()
 
-    // A full read of every row. Callers that apply the answer later take a ticket first and check it is still
-    // current, so a slower older answer never lands over a newer one.
+    // The rows on screen are the whole library.
+    get whole(): boolean {
+        return this.loaded && !this.failed
+    }
+
+    get reading(): boolean {
+        return this.#fullReadsWaiting > 0
+    }
+
+    // A full read of every row. Callers that apply the answer later take a ticket first and hand it to set, so a
+    // slower older answer never lands over a newer one.
     async list(): Promise<LibraryManga[]> {
         const generation = this.#generation
         this.#fullReads += 1
@@ -54,14 +65,15 @@ class LibraryStore {
         return ticket === this.#generation
     }
 
-    // Shows a full read's rows. An answer a newer read overtook is dropped, unless nothing is on screen yet: then
-    // it is shown until the newer one answers, and says nothing about a newer one that failed.
+    // Shows a full read's rows, unless a newer read has already landed. One that has only started does not count:
+    // the answer is shown until then, so an action finds its own change in the rows it asked for. An older answer
+    // says nothing about a newer read that failed.
     set(rows: LibraryManga[], ticket = this.#generation): boolean {
-        const overtaken = !this.isCurrent(ticket)
-        if (overtaken && this.loaded) return false
+        if (ticket < this.#landed) return false
+        this.#landed = ticket
         this.rows = rows
         this.loaded = true
-        if (!overtaken) this.failed = false
+        if (this.isCurrent(ticket)) this.failed = false
         return true
     }
 
@@ -73,12 +85,12 @@ class LibraryStore {
     // Brings the rows up to date after a change batch (none: after an unknown change). A batch that changed no
     // title asks for nothing, one that names its titles asks for just those rows, anything else reads every
     // row. So does any change while the rows on screen are not the whole library: before the first read answered,
-    // or after a read failed. Resolves false when a newer full read made this one's answer stale.
+    // or after a read failed. Resolves false when a newer full read landed first.
     async update(batch?: ChangeBatch): Promise<boolean> {
         const changed = changedRows(batch)
         if (changed === "none") return true
         // A full read already on its way may have read before this change; reading again settles it.
-        if (changed === "all" || this.#fullReadsWaiting > 0 || !this.loaded || this.failed) {
+        if (changed === "all" || this.reading || !this.whole) {
             const ticket = this.ticket()
             return this.set(await this.list(), ticket)
         }
