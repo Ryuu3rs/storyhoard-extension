@@ -1,7 +1,7 @@
 import { stripSlugHash } from "@amr/source-engine"
 import { browser } from "wxt/browser"
 import type { HandlerMap } from "../../background/handler-types"
-import { isSlugLikeTitle, refreshExternalMangaMetadata } from "../on-page"
+import { isSlugLikeTitle, joinOpenTabs, refreshExternalMangaMetadata } from "../on-page"
 import {
     isProfileSource,
     lacksSiteAccess,
@@ -141,6 +141,7 @@ export const fixItHandlers: HandlerMap = {
         await approveSiteOrigins(patterns)
         await registerStoredArchProfiles({ onlyUnresolved: true })
         await forgetCoverLookups(request.sourceId)
+        void joinOpenTabs(request.sourceId).catch(() => undefined)
         return { enabled: getSourceById(request.sourceId) !== undefined && !(await lacksSiteAccess(request.sourceId)) }
     },
 

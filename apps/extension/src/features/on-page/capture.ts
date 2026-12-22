@@ -56,7 +56,7 @@ const PAGE_TURN_WAIT_MS = 10 * 60_000
 const FAILED_PAGE_TURN_WAIT_MS = 60_000
 const pageTurnWaitUntil = new Map<string, number>()
 
-// Series page reads a visit starts without waiting for them, for the title and cover.
+// Captures under way, and the series page reads a visit starts without waiting for them, for the title and cover.
 const backgroundWork = new Set<Promise<void>>()
 
 export function inBackground(work: Promise<void>): void {
@@ -91,7 +91,9 @@ export async function captureChapter(rawUrl: string) {
     }
     capturingUrls.add(chapterUrl)
     try {
-        const result = await doCaptureChapter(chapterUrl)
+        const capture = doCaptureChapter(chapterUrl)
+        inBackground(capture.then(() => undefined))
+        const result = await capture
         if (isPageTurn) {
             pageTurnWaitUntil.set(
                 chapterUrl,

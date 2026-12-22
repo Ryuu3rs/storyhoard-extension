@@ -1,0 +1,447 @@
+import "fake-indexeddb/auto"
+import { sourceRegistry } from "@amr/sources"
+import type { CaptureSignals, SiteProfile } from "@amr/source-engine"
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
+import { fakeBrowser } from "wxt/testing"
+import type { HandlerContext } from "../../background/handler-types"
+import { db } from "../../core/db/database"
+import { _resetProtectedStoreForTests } from "../../core/protected-store"
+import { storageReturnsCopies } from "../../test-support/fake-storage"
+
+// Two tabs are open on one site nothing reads yet. The site is added, or turned back on, from the first; these follow
+// the chapter being read in the second.
+
+// What the script that reads a page answers, by tab.
+const pageSignals = vi.fn()
+const probeSourceMock = vi.fn()
+vi.mock("@amr/source-engine", async importOriginal => ({
+    ...(await importOriginal<typeof import("@amr/source-engine")>()),
+    probeSource: (...args: unknown[]) => probeSourceMock(...args)
+}))
+vi.mock("../updates/chapter-cache", async importOriginal => ({
+    ...(await importOriginal<typeof import("../updates/chapter-cache")>()),
+    scheduleChapterListRefresh: vi.fn()
+}))
+const settings = vi.hoisted(() => ({ language: "en", autoAdd: true, markReadOnVisit: true }))
+const settingsGate = vi.hoisted(() => ({ wait: undefined as Promise<void> | undefined }))
+vi.mock("wxt/browser", () => ({
+    get browser() {
+        return (globalThis as unknown as { browser: unknown }).browser
+    }
+}))
+vi.mock("../../settings", () => ({
+    getSettings: async () => {
+        await settingsGate.wait
+        return { ...settings }
+    }
+}))
+vi.mock("../updates/notifications", () => ({ notifyNewChapters: vi.fn() }))
+vi.mock("./tab-fetch", async importOriginal => ({
+    ...(await importOriginal<typeof import("./tab-fetch")>()),
+    fetchChapterHtmlViaTab: vi.fn(async () => Promise.reject(new Error("no tab")))
+}))
+
+storageReturnsCopies()
+const permissions = { contains: vi.fn(), request: vi.fn(), remove: vi.fn(), getAll: vi.fn() }
+const tabs = { get: vi.fn(), query: vi.fn() }
+type Injection = { target: { tabId: number }; func: { name: string }; args?: unknown[] }
+const executeScript = vi.fn(async (injection: Injection) =>
+    injection.func.name === "captureInspector" ? [{ result: await pageSignals(injection.target.tabId) }] : []
+)
+const badges = new Map<number, string>()
+const setBadgeText = vi.fn(async ({ tabId, text }: { tabId?: number; text: string | null }) => {
+    if (tabId === undefined) return
+    if (text) badges.set(tabId, text)
+    else badges.delete(tabId)
+})
+const getBadgeText = vi.fn(async ({ tabId }: { tabId: number }) => badges.get(tabId) ?? "")
+vi.stubGlobal("browser", {
+    permissions,
+    tabs,
+    scripting: { executeScript },
+    storage: fakeBrowser.storage,
+    runtime: { getURL: (p: string) => `chrome-extension://amr-id/${p}`, getManifest: () => ({ host_permissions: [] }) },
+    action: { setBadgeBackgroundColor: vi.fn().mockResolvedValue(undefined), setBadgeText, getBadgeText },
+    alarms: { create: vi.fn(), clear: vi.fn() }
+})
+vi.stubGlobal(
+    "fetch",
+    vi.fn(async () => Promise.reject(new Error("offline")))
+)
+
+const { addSourceHandlers } = await import("./add-source-handlers")
+const { readerHandlers } = await import("../on-page/handlers")
+const { fixItHandlers } = await import("./fix-it-handlers")
+const { libraryHandlers } = await import("../library/handlers")
+const { closeTab, handleTabUpdated } = await import("../on-page/tab-updated")
+const { backgroundWorkSettled } = await import("../on-page/capture")
+const { beginUserSourcesInit } = await import("../../background/user-sources-ready")
+const { deleteImportedProfile, resyncStoredArchProfiles } = await import("./arch-sources")
+const { putArchProfile } = await import("../../core/repositories/sources")
+
+const HOST = "reader.example"
+const FIRST_TAB = 7
+const SECOND_TAB = 8
+const FIRST_URL = `https://${HOST}/manga/demo-title/chapter-2`
+const SECOND_URL = `https://${HOST}/manga/other-title/chapter-9`
+const SECOND_TITLE = `${HOST}:manga:other-title`
+const fromPopup = { sender: { url: "chrome-extension://amr-id/popup.html" } } as unknown as HandlerContext
+const fromPage = (id: number, url: string) => ({ sender: { tab: { id, url } } }) as unknown as HandlerContext
+
+const signalsOf = (url: string): CaptureSignals => {
+    const base = url.replace(/chapter-\d+$/, "chapter-")
+    const number = Number(/chapter-(\d+)$/.exec(url)![1])
+    return {
+        url,
+        ogTitle: `Demo Chapter ${number} | Example Reader`,
+        ogSiteName: "Example Reader",
+        links: [
+            { href: new URL(`${base}${number - 1}`).pathname, text: "Prev" },
+            { href: new URL(`${base}${number + 1}`).pathname, text: "Next" }
+        ],
+        images: [],
+        largeImages: 6,
+        readerContainer: true
+    } as unknown as CaptureSignals
+}
+
+type Answer = { ok: boolean; supported?: boolean; tracked?: boolean; reason?: string; mangaId?: string }
+
+async function addFromFirstTab(): Promise<void> {
+    const added = (await addSourceHandlers["source:add-from-tab"]!(
+        { type: "source:add-from-tab", url: FIRST_URL, tabId: FIRST_TAB },
+        fromPopup
+    )) as Answer
+    expect(added.ok).toBe(true)
+    expect(sourceRegistry.get(HOST)).toBeDefined()
+}
+
+// The site in the library but switched off: its row is stored and its access is gone.
+async function siteSwitchedOff(): Promise<void> {
+    await addFromFirstTab()
+    await switchOff()
+}
+
+async function switchOff(): Promise<void> {
+    const profile = (await db.archProfiles.get(HOST))!.profile
+    sourceRegistry.unregister(HOST)
+    await db.archProfiles.clear()
+    await putArchProfile(HOST, profile, "user")
+    permissions.contains.mockResolvedValue(false)
+    await resyncStoredArchProfiles()
+    expect(sourceRegistry.get(HOST)).toBeUndefined()
+    executeScript.mockClear()
+}
+
+async function turnOnFromFirstTab(): Promise<void> {
+    permissions.contains.mockResolvedValue(true)
+    const on = (await addSourceHandlers["source:turn-on"]!(
+        { type: "source:turn-on", url: FIRST_URL, tabId: FIRST_TAB },
+        fromPopup
+    )) as Answer
+    expect(on).toMatchObject({ ok: true, id: HOST })
+}
+
+// The panel on the tab: the last one put there, as a panel of another mode replaces the one before it.
+const panelOn = (tabId: number) =>
+    executeScript.mock.calls
+        .map(([injection]) => injection)
+        .filter(injection => injection.target.tabId === tabId && typeof injection.args?.[4] === "string")
+        .at(-1)?.args![4]
+
+const open = (url = SECOND_URL) => {
+    openTabs.set(SECOND_TAB, { url, status: "loading" })
+    return handleTabUpdated(SECOND_TAB, { url, status: "loading" }, { url })
+}
+const loaded = (url = SECOND_URL) => {
+    openTabs.set(SECOND_TAB, { url, status: "complete" })
+    return handleTabUpdated(SECOND_TAB, { status: "complete" }, { url })
+}
+// What the detected panel sends as it opens, and when the reader presses Mark read on it.
+const panelReport = (extra: { markRead?: boolean } = {}, sender = SECOND_URL) =>
+    readerHandlers["work:track-detected"]!(
+        { type: "work:track-detected", url: SECOND_URL, ...extra },
+        fromPage(SECOND_TAB, sender)
+    ) as Promise<Answer>
+
+// Lets work that was started without being waited for finish.
+async function settle(): Promise<void> {
+    for (let i = 0; i < 10; i++) {
+        await new Promise(resolve => setTimeout(resolve, 0))
+        await backgroundWorkSettled()
+    }
+}
+
+// Everything the library holds about the second tab's chapter, and what that tab shows.
+async function secondTab() {
+    await settle()
+    const rows = await db.chapters.where("url").equals(SECOND_URL).toArray()
+    const progress = (await db.progress.toArray()).filter(p => rows.some(row => row.id === p.chapterId))
+    const titles = (await db.manga.toArray()).filter(manga => manga.id.endsWith(":manga:other-title"))
+    return {
+        titles: titles.map(manga => manga.id),
+        chapters: rows.map(row => row.mangaId),
+        read: progress.filter(p => p.completed).length,
+        panel: panelOn(SECOND_TAB),
+        badge: badges.get(SECOND_TAB)
+    }
+}
+
+const RECORDED_ONCE = {
+    titles: [SECOND_TITLE],
+    chapters: [SECOND_TITLE],
+    read: 1,
+    panel: "followed",
+    badge: undefined
+}
+
+const openTabs = new Map<number, { url: string; status: string }>()
+
+afterEach(settle)
+
+beforeEach(async () => {
+    vi.clearAllMocks()
+    settings.autoAdd = true
+    settings.markReadOnVisit = true
+    settingsGate.wait = undefined
+    badges.clear()
+    fakeBrowser.reset()
+    await _resetProtectedStoreForTests()
+    beginUserSourcesInit(async () => undefined)
+    sourceRegistry.unregister(HOST)
+    closeTab(FIRST_TAB)
+    closeTab(SECOND_TAB)
+    openTabs.clear()
+    openTabs.set(FIRST_TAB, { url: FIRST_URL, status: "complete" })
+    await Promise.all([
+        db.archProfiles.clear(),
+        db.manga.clear(),
+        db.chapters.clear(),
+        db.progress.clear(),
+        db.historyEvents.clear(),
+        db.sourceLinks.clear(),
+        db.sourcePrefs.clear(),
+        db.versions.clear()
+    ])
+    tabs.query.mockImplementation(async () => [...openTabs].map(([id, tab]) => ({ id, ...tab })))
+    tabs.get.mockImplementation(async (id: number) => ({ id, ...openTabs.get(id) }))
+    pageSignals.mockImplementation(async (id: number) => signalsOf(openTabs.get(id)!.url))
+    permissions.contains.mockResolvedValue(true)
+    permissions.request.mockResolvedValue(true)
+    permissions.getAll.mockResolvedValue({ origins: [] })
+    probeSourceMock.mockImplementation(async (profile: SiteProfile) => ({
+        ok: true,
+        effectiveOrigin: profile.origin,
+        originCorrected: false,
+        profile,
+        stages: [{ stage: "chapters", ok: true, detail: "2 chapter(s)" }]
+    }))
+})
+
+// The page is read for reader content while the site is added or turned on, and answers after.
+async function whileThePageIsChecked(work: () => Promise<void>): Promise<void> {
+    let answer!: () => void
+    const checking = new Promise<void>(resolve => (answer = resolve))
+    let asked = false
+    pageSignals.mockImplementation(async (id: number) => {
+        if (id === SECOND_TAB) {
+            asked = true
+            await checking
+        }
+        return signalsOf(openTabs.get(id)!.url)
+    })
+    const load = loaded()
+    await vi.waitFor(() => expect(asked).toBe(true))
+    await work()
+    answer()
+    await load
+}
+
+describe("a chapter open in a second tab when its site is not added", () => {
+    it("stays a detected title with the detected panel", async () => {
+        await open()
+        await loaded()
+        await panelReport()
+        expect(await secondTab()).toEqual({
+            titles: [`detected:${HOST}:manga:other-title`],
+            chapters: [`detected:${HOST}:manga:other-title`],
+            read: 1,
+            panel: "detected",
+            badge: "+"
+        })
+    })
+})
+
+describe.each([
+    { how: "added", before: async () => undefined, follow: addFromFirstTab },
+    { how: "turned back on", before: siteSwitchedOff, follow: turnOnFromFirstTab }
+])("a chapter open in a second tab when its site is $how from the first", ({ how, before, follow }) => {
+    // Host access comes with the click, before the add starts its checks. A site turned on had none until then.
+    const accessGranted = () => permissions.contains.mockResolvedValue(true)
+
+    beforeEach(before)
+
+    it("is recorded once when it was still loading", async () => {
+        await open()
+        await follow()
+        await loaded()
+        expect(await secondTab()).toEqual(RECORDED_ONCE)
+    })
+
+    it("is recorded once when it is opened after", async () => {
+        await follow()
+        await open()
+        await loaded()
+        expect(await secondTab()).toEqual(RECORDED_ONCE)
+    })
+
+    it("is recorded once when the page was still being checked", async () => {
+        await open()
+        accessGranted()
+        await whileThePageIsChecked(follow)
+        expect(await secondTab()).toEqual(RECORDED_ONCE)
+    })
+
+    it("is recorded once when the check had answered and the panel had reported it", async () => {
+        await open()
+        accessGranted()
+        await loaded()
+        expect(panelOn(SECOND_TAB)).toBe("detected")
+        await panelReport()
+        await follow()
+        expect(await secondTab()).toEqual(RECORDED_ONCE)
+    })
+
+    it("is recorded once when the panel's report comes too late to be kept as a detected title", async () => {
+        await open()
+        accessGranted()
+        await loaded()
+        await follow()
+        await panelReport()
+        expect(await secondTab()).toEqual(RECORDED_ONCE)
+    })
+
+    it("is recorded once when the page only had the add hint, without access to read it", async () => {
+        permissions.contains.mockResolvedValue(false)
+        await open()
+        await loaded()
+        expect(badges.get(SECOND_TAB)).toBe("+")
+        if (how === "added") accessGranted()
+        await follow()
+        expect(await secondTab()).toEqual(RECORDED_ONCE)
+    })
+
+    it("takes a Mark read pressed on the old panel after, with mark read on visit off", async () => {
+        settings.markReadOnVisit = false
+        await open()
+        accessGranted()
+        await loaded()
+        await follow()
+        expect(await secondTab()).toEqual({ ...RECORDED_ONCE, read: 0 })
+
+        expect(await panelReport({ markRead: true })).toMatchObject({ tracked: true, mangaId: SECOND_TITLE })
+        expect(await secondTab()).toEqual(RECORDED_ONCE)
+    })
+
+    it("keeps a Mark read pressed on the old panel before", async () => {
+        settings.markReadOnVisit = false
+        await open()
+        accessGranted()
+        await loaded()
+        expect(await panelReport({ markRead: true })).toMatchObject({ tracked: true })
+        await follow()
+        expect(await secondTab()).toEqual(RECORDED_ONCE)
+    })
+
+    it("takes a Mark read that was waiting while the site was followed", async () => {
+        settings.markReadOnVisit = false
+        await open()
+        accessGranted()
+        await loaded()
+        let release!: () => void
+        settingsGate.wait = new Promise(resolve => (release = resolve))
+        const marked = panelReport({ markRead: true })
+        settingsGate.wait = undefined
+        await follow()
+        release()
+        expect(await marked).toMatchObject({ tracked: true, mangaId: SECOND_TITLE })
+        expect(await secondTab()).toEqual(RECORDED_ONCE)
+    })
+})
+
+describe("a chapter open in a tab when its site is turned on from the Sources page", () => {
+    it("is recorded once, with the site's panel", async () => {
+        await siteSwitchedOff()
+        await open()
+        await loaded()
+        permissions.contains.mockResolvedValue(true)
+        const on = await fixItHandlers["fixit:enable-site"]!(
+            { type: "fixit:enable-site", sourceId: HOST } as never,
+            fromPopup
+        )
+        expect(on).toEqual({ enabled: true })
+        expect(await secondTab()).toEqual(RECORDED_ONCE)
+    })
+})
+
+describe("the reader's choices on a chapter open in a second tab when its site is added", () => {
+    it("adds no title with automatic adding off, by visit or by the panel's Mark read", async () => {
+        settings.autoAdd = false
+        await open()
+        await loaded()
+        await addFromFirstTab()
+        expect(await panelReport({ markRead: true })).toMatchObject({ tracked: false, reason: "not-kept" })
+        expect(await secondTab()).toMatchObject({ titles: [], chapters: [], panel: "followed" })
+    })
+
+    it("does not bring back a title removed after the visit was kept", async () => {
+        await open()
+        await loaded()
+        await panelReport()
+        await Promise.all([db.manga.clear(), db.chapters.clear(), db.progress.clear(), db.sourceLinks.clear()])
+        await handleTabUpdated(SECOND_TAB, { url: `${SECOND_URL}#p4` }, { url: `${SECOND_URL}#p4` })
+        await addFromFirstTab()
+        expect(await secondTab()).toMatchObject({ titles: [], chapters: [], panel: "followed" })
+    })
+
+    it("does not bring back a title removed while the site was off and the chapter open", async () => {
+        await addFromFirstTab()
+        await open(`https://${HOST}/manga/other-title/chapter-8`)
+        await loaded(`https://${HOST}/manga/other-title/chapter-8`)
+        expect(await secondTab()).toMatchObject({ titles: [SECOND_TITLE] })
+        await switchOff()
+        await open()
+        await loaded()
+        await libraryHandlers["library:remove"]!({ type: "library:remove", mangaId: SECOND_TITLE }, fromPopup)
+        await turnOnFromFirstTab()
+        expect(await secondTab()).toMatchObject({ titles: [], chapters: [], panel: "followed" })
+    })
+
+    it("records nothing under a site removed again before the page finished loading", async () => {
+        await open()
+        await addFromFirstTab()
+        await deleteImportedProfile(HOST)
+        await loaded()
+        const second = await secondTab()
+        expect(second).toMatchObject({ titles: [], chapters: [], panel: "detected" })
+    })
+
+    it("refuses a Mark read for the site that comes from a page of another site", async () => {
+        await addFromFirstTab()
+        const answer = await panelReport({ markRead: true }, "https://other.example/manga/other-title/chapter-9")
+        expect(answer).toEqual({ supported: false })
+        expect(await secondTab()).toMatchObject({ titles: [], chapters: [] })
+    })
+
+    it("records the chapter the asking tab moved on to while the site was added", async () => {
+        const next = `https://${HOST}/manga/demo-title/chapter-3`
+        await handleTabUpdated(FIRST_TAB, { url: next, status: "loading" }, { url: next })
+        await addFromFirstTab()
+        openTabs.set(FIRST_TAB, { url: next, status: "complete" })
+        await handleTabUpdated(FIRST_TAB, { status: "complete" }, { url: next })
+        await settle()
+        expect((await db.chapters.where("url").equals(next).toArray()).map(row => row.mangaId)).toEqual([
+            `${HOST}:manga:demo-title`
+        ])
+    })
+})

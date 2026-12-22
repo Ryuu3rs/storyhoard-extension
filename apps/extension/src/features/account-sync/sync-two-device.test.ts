@@ -1182,6 +1182,95 @@ describe("a site read without adding it, on two devices", () => {
     })
 })
 
+// The site is added on A from one tab while two more of its chapters are open there: one gets recorded as its tab is
+// joined to the site, the other by a Mark read on the panel that was already up.
+describe("a site added on one device with more of its chapters open", () => {
+    const SITE = "reader.example"
+    const seriesUrl = (slug: string) => `https://${SITE}/manga/${slug}`
+    const slugOf = (url: URL) => /^\/manga\/([^/]+)\/chapter-/.exec(url.pathname)?.[1]
+    const adapter = {
+        manifest: { id: SITE, name: "Reader", domains: [SITE] },
+        match: (url: URL) => (slugOf(url) ? "chapter" : "none"),
+        parseMangaUrl: (url: URL) => {
+            const slug = slugOf(url)
+            return slug ? { sourceMangaId: slug, mangaUrl: seriesUrl(slug) } : undefined
+        }
+    }
+
+    it.each(SEEDS)("leaves each title once on both, under the site (seed %i)", async seed => {
+        const { promoteDetectedManga } = await import("../../core/repositories/library")
+        const { recordTombstone } = await import("./account")
+        const { captureChapter } = await import("../on-page")
+        const { readerHandlers } = await import("../on-page/handlers")
+        const from = `detected:${SITE}`
+        const held = (slug: string, n: number) =>
+            title(`${from}:manga:${slug}`, {
+                sourceId: from,
+                sourceMangaId: slug,
+                mangaUrl: seriesUrl(slug),
+                sourceUrl: `${seriesUrl(slug)}/chapter-${n}`,
+                lastReadChapterNumber: n
+            })
+        const [a, b] = await startWith(held("quiet", 2), held("harbor", 5), title("y"))
+        vi.mocked(resolveChapterUrl).mockRejectedValue(new Error("offline"))
+        const siteIsOn = <T>(act: () => Promise<T>) => {
+            vi.mocked(findSource).mockImplementation(url =>
+                url.hostname === SITE ? (adapter as unknown as ReturnType<typeof findSource>) : undefined
+            )
+            return act().finally(() => vi.mocked(findSource).mockReset())
+        }
+        const add = () =>
+            on(a, () =>
+                siteIsOn(async () => {
+                    tick()
+                    const moves: [string, string][] = []
+                    await promoteDetectedManga(from, SITE, undefined, (f, t) => moves.push([f, t]))
+                    for (const [f, t] of moves) await recordTombstone(f, t)
+                })
+            )
+        const joined = () =>
+            on(a, () =>
+                siteIsOn(async () => {
+                    tick()
+                    await captureChapter(`${seriesUrl("harbor")}/chapter-6`)
+                })
+            )
+        const marked = () =>
+            on(a, () =>
+                siteIsOn(async () => {
+                    tick()
+                    const url = `${seriesUrl("lantern")}/chapter-9`
+                    const answer = await readerHandlers["work:track-detected"]!(
+                        { type: "work:track-detected", url, markRead: true },
+                        { sender: { tab: { id: 8, url } } } as never
+                    )
+                    expect(answer).toMatchObject({ tracked: true })
+                })
+            )
+        const random = rng(seed)
+        const steps = shuffle(
+            [joined, marked, () => sync(a), () => sync(b), () => on(b, () => rateHere("y", 4))],
+            random
+        )
+        steps.splice(Math.floor(random() * 2), 0, add)
+        for (const step of steps) await step()
+        await converge(a, b)
+        await converge(a, b)
+
+        const read = (rows: Partial<LibraryManga>[]) =>
+            Object.fromEntries(rows.map(row => [row.id, row.lastReadChapterNumber]).sort())
+        const want = {
+            [`${SITE}:manga:harbor`]: 6,
+            [`${SITE}:manga:lantern`]: 9,
+            [`${SITE}:manga:quiet`]: 2,
+            y: undefined
+        }
+        expect([read(a.manga), read(b.manga)]).toEqual([want, want])
+        expect([...account.live().keys()].sort()).toEqual(Object.keys(want).sort())
+        for (const device of [a, b]) await settled(device)
+    })
+})
+
 describe("two series of one site opened on two devices", () => {
     const seriesUrl = (slug: string) => `https://demo.example/novel/${slug}`
     const seriesIdOf = (url: string) => /\/novel\/([^/]+)/.exec(url)?.[1]

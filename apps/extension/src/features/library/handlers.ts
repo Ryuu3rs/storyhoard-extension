@@ -44,7 +44,7 @@ import {
     isReadSource
 } from "../sources"
 import { getSettings } from "../../settings"
-import { isBotBlocked } from "../on-page"
+import { forgetVisitsOf, isBotBlocked } from "../on-page"
 import { ensureOwnSourceVersions, matchReadChapterByUrl } from "../titles"
 import { libraryOverview, listTitles, titlesByIds, withDisplayValues } from "./library-views"
 import { fetchCoverBlob } from "./covers"
@@ -123,6 +123,7 @@ async function removeFromLibraryAndAccount<T>(
     await forgetSyncShadows(removed).catch((error: unknown) =>
         diag.warn("account-sync", "could not forget the shadows of removed titles", { error: String(error) })
     )
+    if (replacedBy === undefined) await forgetVisitsOf(removed).catch(() => undefined)
     return value
 }
 

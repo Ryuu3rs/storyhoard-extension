@@ -48,7 +48,7 @@ import {
     type HealTarget
 } from "./arch-sources"
 import { recordTombstone } from "../account-sync"
-import { clearAddAvailableBadge, injectPanelForTab } from "../on-page"
+import { clearAddAvailableBadge, injectPanelForTab, joinOpenTabs } from "../on-page"
 import { userSourcesReady } from "../../background/user-sources-ready"
 import { detectedSourceIdFor, siteIdForHost } from "./detected-site"
 import { diag } from "../../core/log"
@@ -819,6 +819,7 @@ async function addFromPage({
     // The page is already open and finished loading, so no navigation event will bring the panel up. If
     // the observe-only panel is showing, this one replaces it with the followed panel.
     await injectPanelForTab(tab.id, request.url).catch(() => false)
+    void joinOpenTabs(profile.id, { tabId: tab.id, url: request.url }).catch(() => undefined)
     await giveBackUnused([...profile.origins, ...(profile.imageOrigins ?? [])], profile.id)
     return {
         ok: true,
@@ -859,6 +860,7 @@ export async function turnOnSiteFromTab(request: {
         await clearAddAvailableBadge(tab.id).catch(() => undefined)
         await injectPanelForTab(tab.id, request.url).catch(() => false)
     }
+    void joinOpenTabs(off.id, tab && { tabId: tab.id, url: request.url }).catch(() => undefined)
     return {
         ok: true,
         id: off.id,
