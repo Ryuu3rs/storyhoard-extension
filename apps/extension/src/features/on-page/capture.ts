@@ -33,6 +33,7 @@ import { diag } from "../../core/log"
 import { titleKey } from "../../core/work-identity"
 import { ADD_AVAILABLE_BADGE } from "./follow-all-offer"
 import {
+    isPostOutsideSeries,
     adoptFormerSeriesEntries,
     findSource,
     isHostnameTitle,
@@ -117,7 +118,7 @@ async function doCaptureChapter(url: string) {
     const parsedUrl = new URL(url)
     const source = findSource(parsedUrl)
 
-    if (!source || source.match(parsedUrl) !== "chapter") {
+    if (!source || source.match(parsedUrl) !== "chapter" || (await isPostOutsideSeries(source, parsedUrl))) {
         return { supported: false as const }
     }
 

@@ -365,6 +365,20 @@ describe("migrateLegacyImport - read-progress derivation", () => {
 // ---------------------------------------------------------------------------
 // migrateLegacyImport - bookmarks (real shape from user's export)
 // ---------------------------------------------------------------------------
+describe("migrateLegacyImport - a chapter title that starts with a number", () => {
+    it.each([
+        ["chapter-14-2-years-later", 14],
+        ["chapter-15-100-days-left", 15],
+        ["chapter-101-5", 101.5],
+        ["chapter-101.5", 101.5],
+        ["chapter-12-5-extra", 12.5]
+    ])("reads %s as chapter %d", (ending, number) => {
+        const site = "https://reader.example/manga/demo-title"
+        const result = migrateLegacyImport({ mangas: [{ n: "Demo Title", u: site, l: `${site}/${ending}` }] })
+        expect(result.envelope).toMatchObject({ data: { manga: [{ lastReadChapterNumber: number }] } })
+    })
+})
+
 describe("migrateLegacyImport - bookmarks", () => {
     const sampleBookmark = {
         m: "MangaDex V5",
