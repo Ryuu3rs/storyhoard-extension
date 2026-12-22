@@ -300,7 +300,7 @@ export function withDerivedList(seed: SiteProfile, derived: unknown): SiteProfil
 // A seed row without what a visit teaches it: its chapter address and the shapes it learned.
 function apartFromLearning(row: StoredArchProfile): string {
     const { profile, learnedChapter: _mark, learnedChapters: _shapes, ...rest } = row
-    return canonical([rest, profileApartFromChapter(profile as SiteProfile)])
+    return canonical([{ ...rest, origin: rowOrigin(row) }, profileApartFromChapter(profile as SiteProfile)])
 }
 
 function profileApartFromChapter({ match, ...profile }: SiteProfile): unknown {
@@ -320,26 +320,29 @@ export async function seedRowOf(seed: SiteProfile): Promise<StoredArchProfile | 
 }
 
 // Store and register a list derived for a seed row. A chapter address the row learned since is kept beside it.
-// "changed" when anything else about the row did: a profile the user imported or restored in the meantime, or a
-// list put there, always wins. "refused" when the row is the same but cannot take this list.
+// "changed" when anything else about the row did: a profile the user imported or restored in the meantime always
+// wins. So does a list put there, which is "saved" too when it works: another check of the site got there first.
+// "refused" when the row is the same but cannot take this list.
 export async function saveDerivedSeedList(
     before: StoredArchProfile,
     derived: DerivedSeedList
 ): Promise<"saved" | "changed" | "refused"> {
-    const withList = (row: StoredArchProfile) => {
+    const withList = (row: StoredArchProfile, list: unknown = derived) => {
         const current = storedRowProfile(row)
-        return current && withDerivedList(withSoundChapter(current, row), derived)
+        return current && withDerivedList(withSoundChapter(current, row), list)
     }
     let changed = true
     const stored = await storeDerivedSeedList(before.id, derived, row => {
         changed = !storedRowProfile(row) || apartFromLearning(row) !== apartFromLearning(before)
         return !changed && withList(row) !== undefined
     })
-    if (!stored) return changed ? "changed" : "refused"
+    if (!stored && !changed) return "refused"
     const row = await db.archProfiles.get(before.id)
     if (!row) return "changed"
-    const merged = withList(row)
-    return merged && registerProfile(merged, otherLearnedShapes(row, merged)) ? "saved" : "refused"
+    const merged = withList(row, row.derivedList ?? null)
+    const onlyListed = apartFromLearning({ ...row, derivedList: before.derivedList }) === apartFromLearning(before)
+    if (!merged || !onlyListed) return "changed"
+    return registerProfile(merged, otherLearnedShapes(row, merged)) ? "saved" : "refused"
 }
 
 // The profile a seed row registers as: the seed itself, plus its derived list when that is valid and the

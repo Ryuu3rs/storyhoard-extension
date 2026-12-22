@@ -2,7 +2,7 @@ import "fake-indexeddb/auto"
 import { sourceRegistry } from "@amr/sources"
 import { parseProfile, type CaptureSignals, type SiteProfile } from "@amr/source-engine"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
-import { db } from "../../core/db/database"
+import { db, type StoredArchProfile } from "../../core/db/database"
 import { putArchProfile } from "../../core/repositories/sources"
 
 // Tab A works out a site's chapter list (a live check that takes a while) while tab B opens a chapter of another
@@ -42,7 +42,7 @@ vi.mock("./arch-sources", async importOriginal => ({
 vi.mock("./seed-profiles", async importOriginal => ({
     ...(await importOriginal<typeof import("./seed-profiles")>()),
     loadSeedProfiles: () => new Map(),
-    isCommittedSeedProfile: () => false,
+    isCommittedSeedProfile: () => true,
     seedIsBundled: () => false
 }))
 vi.mock("../../settings", () => ({ getSettings: async () => ({ language: "en" }) }))
@@ -83,7 +83,7 @@ vi.stubGlobal("browser", {
 })
 
 const { findSource } = await import("./sources")
-const { deriveSeedListOnVisit } = await import("./add-source-handlers")
+const { addSourceFromTab, deriveSeedListOnVisit } = await import("./add-source-handlers")
 const { beginUserSourcesInit } = await import("../../background/user-sources-ready")
 const {
     isTrackingOnlySource,
@@ -349,5 +349,77 @@ describe("a site changed in another way while its chapter list is being worked o
         now += 60 * 60 * 1000
         await deriveSeedListOnVisit(7, CHAPTER_URL)
         expect(isTrackingOnlySource(SEED_ID)).toBe(true)
+    })
+})
+
+describe("a site whose list two checks work out at once", () => {
+    const access = `https://www.${HOST}/*`
+    const add = () => addSourceFromTab({ url: CHAPTER_URL, tabId: 7, grantedOrigins: [access] })
+    const visit = () => deriveSeedListOnVisit(7, CHAPTER_URL)
+
+    it.each([
+        ["the visit's own check first", visit, add, "seed" as const],
+        ["the popup's Add first", add, visit, "seed" as const],
+        ["the visit's first, on a row that does not say who wrote it", visit, add, undefined]
+    ])("is upgraded for the popup: %s", async (_order, first, second, origin) => {
+        const { origin: _origin, ...row } = (await SEED_ROW())!
+        await db.archProfiles.put({ ...row, ...(origin ? { origin } : {}) })
+        tabs.query.mockResolvedValue([{ id: 7, url: CHAPTER_URL }])
+        let release!: () => void
+        const gate = new Promise<void>(resolve => (release = resolve))
+        onFetch = () => gate
+        const one = first()
+        await vi.waitFor(() => expect(fetched.length).toBeGreaterThan(0))
+        const two = second()
+        await new Promise(resolve => setTimeout(resolve, 30))
+        release()
+        const answers = await Promise.all([one, two])
+        expect(answers.find(answer => answer !== undefined)).toMatchObject({ ok: true, upgraded: true })
+        expect((await SEED_ROW())?.derivedList).toBeDefined()
+        expect(isTrackingOnlySource(SEED_ID)).toBe(false)
+        expect(await listReadFailures()).toEqual({})
+    })
+})
+
+describe("a list landing at the same moment as another write", () => {
+    const list = {
+        list: { itemPattern: `href="(?<chapterUrl>/series/{slug}/chapter-(?<chapterNumber>\\d+))"` }
+    } as Parameters<typeof saveDerivedSeedList>[1]
+
+    // Starts `one`, then `two` after a different number of turns each time, so every interleaving is met.
+    async function interleaved(
+        one: (row: StoredArchProfile) => Promise<unknown>,
+        two: (row: StoredArchProfile) => Promise<unknown>,
+        turns: number
+    ) {
+        sourceRegistry.unregister(SEED_ID)
+        await db.archProfiles.clear()
+        await installSeed()
+        const row = (await SEED_ROW())!
+        const first = one(row)
+        for (let turn = 0; turn < turns; turn++) {
+            await (turn % 7 === 6 ? new Promise(resolve => setTimeout(resolve, 0)) : Promise.resolve())
+        }
+        return await Promise.all([first, two(row)])
+    }
+
+    it("keeps the list and both addresses beside a chapter address being learned", async () => {
+        for (let turns = 0; turns < 40; turns++) {
+            const [, saved] = await interleaved(learnOther, before => saveDerivedSeedList(before, list), turns)
+            expect(saved, `${turns} turns`).toBe("saved")
+            expect(isTrackingOnlySource(SEED_ID), `${turns} turns`).toBe(false)
+            expectBothChaptersRead()
+        }
+    })
+
+    it("leaves the site as the row says beside a restore", async () => {
+        const restore = async () => {
+            await db.archProfiles.put({ id: SEED_ID, profile: seedProfile(), importedAt: 9, origin: "seed" })
+            await resyncStoredArchProfiles()
+        }
+        for (let turns = 0; turns < 30; turns++) {
+            await interleaved(before => saveDerivedSeedList(before, list), restore, turns)
+            expect(isTrackingOnlySource(SEED_ID), `${turns} turns`).toBe((await SEED_ROW())?.derivedList === undefined)
+        }
     })
 })
