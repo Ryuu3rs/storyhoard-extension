@@ -21,7 +21,7 @@ import {
     EXTERNAL_CHAPTER_TITLE,
     type SeriesMatchers
 } from "../chapter-urls"
-import { chapterNumberInPath, misreadFrom } from "../chapter-number"
+import { chapterNumberInPath, misreadFrom, realHalfOf } from "../chapter-number"
 import { saveProgress } from "./progress"
 import { recordFirstTitleAdded } from "./analytics"
 
@@ -189,20 +189,39 @@ async function withPlainAddress(visited: ChapterRecord): Promise<ChapterRecord> 
         : visited
 }
 
-export async function saveResolvedChapter(input: {
+// Chapters read as whole numbers, each under the row the title already holds it by when that is a real half chapter
+// (see realHalfOf). Every list and visit goes through this before it is stored.
+export function underTheirHalves<T extends ChapterRecord>(
+    chapters: readonly T[],
+    stored: readonly ChapterRecord[]
+): T[] {
+    if (stored.every(row => Number.isInteger(row.sortKey))) return [...chapters]
+    return chapters.map(chapter => {
+        const half = realHalfOf(chapter.url, chapter.sortKey, stored)
+        return half ? { ...chapter, id: half.id, sortKey: half.sortKey, title: half.title } : chapter
+    })
+}
+
+// Returns the visited chapter as it was stored.
+export async function saveResolvedChapter<T extends ChapterRecord>(input: {
     manga: MangaRecord
-    chapter: ChapterRecord
+    chapter: T
     sourceLink: SourceLinkRecord
     chapters?: ChapterRecord[]
-}): Promise<void> {
-    await trackTitles(
+}): Promise<T> {
+    return trackTitles(
         [input.manga.id],
         () =>
             db.transaction("rw", db.manga, db.sourceLinks, db.chapters, async () => {
-                const manga = captureTitle(await db.manga.get(input.manga.id), input)
+                const stored = await db.chapters.where("mangaId").equals(input.manga.id).toArray()
+                const chapter = underTheirHalves([input.chapter], stored)[0]!
+                const manga = captureTitle(await db.manga.get(input.manga.id), { ...input, chapter })
                 await db.manga.put(manga)
                 await db.sourceLinks.put(input.sourceLink)
-                await db.chapters.bulkPut(input.chapters ?? [await withPlainAddress(input.chapter)])
+                await db.chapters.bulkPut(
+                    input.chapters ? underTheirHalves(input.chapters, stored) : [await withPlainAddress(chapter)]
+                )
+                return chapter
             }),
         ["sourceLinks", "chapters"]
     )
@@ -249,15 +268,16 @@ export async function putChapters(chapters: ChapterRecord[]): Promise<void> {
                 const present = (await Promise.all(ids.map(id => db.manga.get(id)))).filter(
                     (m): m is LibraryManga => m !== undefined
                 )
+                const rows: ChapterRecord[] = []
                 for (const manga of present) {
-                    await dropRenumberedRows(
-                        manga,
-                        await db.chapters.where("mangaId").equals(manga.id).toArray(),
-                        chapters.filter(c => c.mangaId === manga.id)
+                    const stored = await db.chapters.where("mangaId").equals(manga.id).toArray()
+                    const listed = underTheirHalves(
+                        chapters.filter(c => c.mangaId === manga.id),
+                        stored
                     )
+                    await dropRenumberedRows(manga, stored, listed)
+                    rows.push(...listed)
                 }
-                const live = new Set(present.map(m => m.id))
-                const rows = chapters.filter(c => live.has(c.mangaId))
                 if (rows.length > 0) await db.chapters.bulkPut(rows)
             }),
         ["chapters"]
@@ -531,14 +551,10 @@ export async function foldVisitRows(
 // the row would move back and forth. The title keeps its read number: 6.2024 still means chapter 6 was read and not
 // 7, the next chapter read replaces it, and lowering it would need a progress reset, which can undo a further read
 // another device has not sent yet. The latest chapter is lowered, or the title would show a new chapter that is not
-// there. Must run inside a transaction over chapters, manga, progress and historyEvents.
+// there. A real half chapter (see realHalfOf) is not visited under the whole number, so it never gets here. Must run
+// inside a transaction over chapters, manga, progress and historyEvents.
 export async function foldMisreadRows(
-    manga: {
-        id: string
-        lastReadChapterId?: string | undefined
-        latestChapterId?: string | undefined
-        latestChapterNumber?: number | undefined
-    },
+    manga: LibraryManga,
     stored: readonly ChapterRecord[],
     visited: { id: string; url: string; sortKey: number },
     { readBySource }: { readBySource: boolean }
@@ -549,11 +565,11 @@ export async function foldMisreadRows(
         if (row.id === visited.id || Math.trunc(row.sortKey) !== visited.sortKey) return false
         if (chapterAddressKey(row.url) !== address) return false
         const misread = misreadFrom(row.url, row.sortKey, visited.sortKey)
-        return misread === "date" || (misread === "title" && readBySource)
+        return misread === "date" || (misread !== undefined && readBySource)
     })
     if (misreads.length === 0) return
     const kept = stored.filter(row => !misreads.includes(row) && isNumberedChapter(row.sortKey))
-    const latest = latestWithoutMisreads(manga.latestChapterNumber, misreads, [visited, ...kept])
+    const latest = latestWithoutMisreads(manga, misreads, [visited, ...kept])
     await trackTitles(
         [manga.id],
         async () => {
@@ -567,7 +583,7 @@ export async function foldMisreadRows(
 // The title's latest chapter once its misread rows are gone: the highest chapter left, when the latest was the number
 // one of them had and no chapter left is that high.
 function latestWithoutMisreads(
-    latest: number | undefined,
+    { latestChapterNumber: latest }: LibraryManga,
     misreads: readonly ChapterRecord[],
     left: readonly { id: string; sortKey: number }[]
 ): Partial<LibraryManga> | undefined {
@@ -627,20 +643,17 @@ async function moveChapterRows(
 //   number now (a "Vol.4 - Chapter 26.2" entry once stored as chapter 4). The page relabelled nothing.
 // - a row saved with no number (a visit to an address that holds only the site's chapter id), which the
 //   list's label now numbers. A read visit then moves the read chapter forward to it.
-// A relabelled numbered link keeps its first row (see recordObservedChapters). Must run inside a transaction
-// over chapters, manga, progress and historyEvents.
+// A relabelled numbered link keeps its first row (see recordObservedChapters). A latest chapter that came from a
+// misread row goes down with it, as in foldMisreadRows. Must run inside a transaction over chapters, manga, progress
+// and historyEvents.
 export async function dropRenumberedRows(
-    manga: {
-        id: string
-        lastReadChapterId?: string | undefined
-        lastReadChapterNumber?: number | undefined
-        latestChapterId?: string | undefined
-    },
+    manga: LibraryManga,
     stored: readonly ChapterRecord[],
     listed: readonly ChapterRecord[]
 ): Promise<void> {
     const listedByUrl = new Map(listed.map(chapter => [chapter.url, chapter]))
     const moves = new Map<string, string>()
+    const misreads: ChapterRecord[] = []
     let readTo: ChapterRecord | undefined
     for (const row of stored) {
         if (isVisitRow(row.id)) continue
@@ -650,6 +663,7 @@ export async function dropRenumberedRows(
         const numbered = !isNumberedChapter(row.sortKey) && isNumberedChapter(next.sortKey)
         if (!renumbered && !numbered) continue
         moves.set(row.id, next.id)
+        if (misreadFrom(row.url, row.sortKey, next.sortKey)) misreads.push(row)
         if (numbered && (await db.progress.get(row.id))?.completed && next.sortKey > (readTo?.sortKey ?? -1)) {
             readTo = next
         }
@@ -659,13 +673,18 @@ export async function dropRenumberedRows(
         readTo && readTo.sortKey > (manga.lastReadChapterNumber ?? -1)
             ? { lastReadChapterNumber: readTo.sortKey, lastReadChapterId: readTo.id }
             : undefined
+    const targets = new Set(moves.values())
+    const movedOnto = listed.filter(chapter => targets.has(chapter.id))
+    const kept = stored.filter(row => !moves.has(row.id) && isNumberedChapter(row.sortKey))
+    const latest = latestWithoutMisreads(manga, misreads, [...movedOnto, ...kept])
     await trackTitles(
         [manga.id],
         async () => {
             // The new row has to exist before the pointers move onto it.
-            await db.chapters.bulkPut(listed.filter(chapter => [...moves.values()].includes(chapter.id)))
+            await db.chapters.bulkPut(movedOnto)
             await moveChapterRows(manga, moves)
             if (read) await db.manga.update(manga.id, read)
+            if (latest) await db.manga.update(manga.id, latest)
         },
         ["chapters", "progress", "historyEvents"]
     )
@@ -1078,6 +1097,10 @@ export async function trackExternalChapter(input: {
                 if (Number.isFinite(knownMax) && number - knownMax > MAX_GAP) number = urlNumber
             }
 
+            const stored = number === undefined ? [] : await db.chapters.where("mangaId").equals(manga.id).toArray()
+            const readBySource = number === given
+            if (number !== undefined) number = realHalfOf(url, number, stored)?.sortKey ?? number
+
             const answer = {
                 tracked: true,
                 title: manga.title,
@@ -1110,7 +1133,6 @@ export async function trackExternalChapter(input: {
             }
             // A chapter the title's list already holds under its own id is that same chapter: record the visit
             // against it rather than minting a second row for the number. Only when exactly one row has the number.
-            const stored = number === undefined ? [] : await db.chapters.where("mangaId").equals(manga.id).toArray()
             const listed = stored.filter(c => c.sortKey === number && !isVisitRow(c.id))
             const chapterId = listed.length === 1 ? listed[0]!.id : `${manga.id}:ext:${chapterKey}`
             if (listed.length !== 1) {
@@ -1127,7 +1149,7 @@ export async function trackExternalChapter(input: {
             }
             if (number !== undefined) {
                 const visited = { id: chapterId, url, sortKey: number }
-                await foldMisreadRows(manga, stored, visited, { readBySource: number === given })
+                await foldMisreadRows(manga, stored, visited, { readBySource })
             }
             // A visit recorded against a row the list gave, which may already hold a reading position, keeps the
             // furthest page rather than resetting it.

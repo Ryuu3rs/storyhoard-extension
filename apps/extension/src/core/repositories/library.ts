@@ -12,7 +12,13 @@ import { mergeRelinkedTitle, mergeTitleRows, foldFurtherRead, applyLatest } from
 import { liveShadow, type SyncShadow } from "./shadows"
 import { holdPromotion } from "../promotion-lock"
 import { laterCopyValues, type SyncValues } from "../../features/account-sync/sync-merge"
-import { remapExternalChapterProgress, findCanonicalChapter, fixupDanglingChapterIds, foldVisitRows } from "./chapters"
+import {
+    remapExternalChapterProgress,
+    findCanonicalChapter,
+    fixupDanglingChapterIds,
+    foldVisitRows,
+    underTheirHalves
+} from "./chapters"
 import { chapterAddressKey, sameHostSlug } from "../chapter-urls"
 import { isNumberedChapter } from "@amr/source-sdk"
 import { afterCommit } from "../events"
@@ -1276,12 +1282,13 @@ export async function applyUpdateCheckResult(input: {
                 const stored = input.profileListed
                     ? await db.chapters.where("mangaId").equals(input.mangaId).toArray()
                     : []
-                await db.chapters.bulkPut(input.chapters)
+                const chapters = underTheirHalves(input.chapters, stored)
+                await db.chapters.bulkPut(chapters)
                 if (input.purgeStaleMangahub) {
-                    await input.purgeStaleMangahub(new Set(input.chapters.map(c => c.id)))
+                    await input.purgeStaleMangahub(new Set(chapters.map(c => c.id)))
                 }
-                if (input.profileListed) await foldVisitRows(current, stored, input.chapters)
-                const latest = input.latest
+                if (input.profileListed) await foldVisitRows(current, stored, chapters)
+                const latest = input.latest && underTheirHalves([input.latest], stored)[0]
                 const previousNumber = input.profileListed
                     ? current.latestChapterNumber
                     : input.previousLatestChapterNumber

@@ -1450,6 +1450,110 @@ describe("a chapter filed under a misread number, opened again on two devices", 
     )
 })
 
+describe("a half chapter with a title in its address, on two devices", () => {
+    const id = "demo:manga:m"
+    const series = "https://demo.example/manga/m"
+    const WHOLE = `${series}/chapter-12-the-middle`
+    const HALF = `${series}/chapter-12-5-the-extra`
+    const half = `${id}:ext:ch-12.5`
+    const open = (number: number, url: string) => {
+        tick()
+        return trackExternalChapter({
+            url,
+            sourceId: "demo",
+            number,
+            createIfMissing: false,
+            mangaInfo: { sourceMangaId: "m", mangaUrl: series }
+        })
+    }
+    const hold = async (rows: [number, string][]) => {
+        for (const [sortKey, url] of rows) {
+            const chapterId = `${id}:ext:ch-${sortKey}`
+            await db.chapters.put({
+                id: chapterId,
+                mangaId: id,
+                sourceId: "demo",
+                title: `Chapter ${sortKey}`,
+                url,
+                sortKey
+            })
+            await db.progress.put({ mangaId: id, chapterId, pageIndex: 0, pageCount: 1, completed: true, updatedAt: 5 })
+            await db.historyEvents.add({ mangaId: id, chapterId, type: "completed", occurredAt: 5 })
+        }
+    }
+    const rowTables: Table[] = [db.chapters, db.progress, db.historyEvents]
+    let held: Map<Device, unknown[][]>
+    const onRows = async <T>(device: Device, act: () => Promise<T>): Promise<T> =>
+        on(device, async () => {
+            for (const [i, rows] of (held.get(device) ?? []).entries()) await rowTables[i]!.bulkPut(rows)
+            const result = await act()
+            held.set(device, await Promise.all(rowTables.map(table => table.toArray())))
+            return result
+        })
+    const numbersOn = (device: Device) =>
+        onRows(device, async () => (await db.chapters.toArray()).map(row => row.sortKey).sort((x, y) => x - y))
+
+    beforeEach(() => {
+        held = new Map()
+    })
+
+    it.each(["A", "B"].flatMap(first => SEEDS.map(seed => ({ first, seed }))))(
+        "opened first on the device that has no row for it, then synced ($first first, seed $seed)",
+        async ({ first, seed }) => {
+            const [a, b] = await startWith(
+                title(id, {
+                    sourceMangaId: "m",
+                    sourceUrl: WHOLE,
+                    mangaUrl: series,
+                    latestChapterNumber: 12.5,
+                    lastReadChapterNumber: 12.5,
+                    lastReadAt: Date.now(),
+                    rating: 3
+                })
+            )
+            await onRows(a, () =>
+                hold([
+                    [12, WHOLE],
+                    [12.5, HALF]
+                ])
+            )
+            await onRows(b, () => hold([[12, WHOLE]]))
+            await onRows(b, () => open(12, HALF))
+            for (const device of first === "A" ? [a, b] : [b, a]) await sync(device)
+            const steps = shuffle(
+                [
+                    () => onRows(a, () => open(12, HALF)),
+                    () => onRows(b, () => open(12, HALF)),
+                    () => onRows(a, () => open(12, WHOLE)),
+                    () => on(b, () => rateHere(id, 5)),
+                    () => sync(a),
+                    () => sync(b)
+                ],
+                rng(seed)
+            )
+            for (const step of steps) await step()
+            await converge(a, b)
+
+            expect([await numbersOn(a), await numbersOn(b)]).toEqual([[12, 12.5], [12]])
+            await onRows(a, async () => {
+                expect((await db.chapters.get(half))?.url).toBe(HALF)
+                expect(await db.progress.get(half)).toMatchObject({ completed: true })
+                const events = await db.historyEvents.where("chapterId").equals(half).toArray()
+                expect(events.filter(event => event.type === "completed").map(event => event.occurredAt)).toEqual([5])
+            })
+            for (const row of [a.manga[0], b.manga[0], account.rows.get(id)]) {
+                expect(row).toMatchObject({ lastReadChapterNumber: 12.5, latestChapterNumber: 12.5, rating: 5 })
+                expect(row?.progressResetAt ?? undefined).toBeUndefined()
+                expect(row?.latestResetAt ?? undefined).toBeUndefined()
+            }
+            const sent = account.answers.length
+            await converge(a, b)
+            expect(account.answers.length, "pushes after both devices settled").toBe(sent)
+            for (const device of [a, b]) await settled(device)
+        }
+    )
+})
+
 describe("an AniList completion pulled on one device", () => {
     // A has read past both its latest and AniList's total. Invariant 1: the completion never lowers that read, so
     // nothing lower goes to the account, both devices keep 105 with its link, and A keeps the chapter id it had.

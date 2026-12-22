@@ -267,7 +267,7 @@ async function doCaptureChapter(url: string) {
     const coverUrl = resolved.manga.manga.coverUrl
     const coverFresh = coverUrl ? await hasFreshCover(resolved.manga.manga.id, coverUrl) : false
 
-    await saveResolvedChapter({
+    const chapter = await saveResolvedChapter({
         manga: keepStoredIdentity
             ? {
                   ...resolved.manga.manga,
@@ -287,7 +287,7 @@ async function doCaptureChapter(url: string) {
             updatedAt: Date.now()
         }
     })
-    await foldEarlierVisitRows(resolved.manga.manga.id, resolved.chapter, url)
+    await foldEarlierVisitRows(resolved.manga.manga.id, chapter, url)
     // Mark the visited chapter read (ratcheting forward only, never regressing) so reading on
     // the source site keeps progress current, same as the AMR reader would. saveResolvedChapter
     // has already written this chapter row, so saveProgress can look up its sortKey.
@@ -295,7 +295,7 @@ async function doCaptureChapter(url: string) {
         try {
             await saveProgress({
                 mangaId: resolved.manga.manga.id,
-                chapterId: resolved.chapter.id,
+                chapterId: chapter.id,
                 pageIndex: 0,
                 pageCount: 1,
                 completed: true,

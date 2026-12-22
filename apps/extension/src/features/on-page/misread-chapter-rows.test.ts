@@ -41,7 +41,8 @@ vi.stubGlobal("fetch", async () => Promise.reject(new Error("offline")))
 
 const { librarySiteProfile, saveLibrarySiteProfile } = await import("../sources/library-site")
 const { resyncStoredArchProfiles } = await import("../sources/arch-sources")
-const { trackExternalChapter } = await import("../../core/repositories/chapters")
+const { putChapters, saveResolvedChapter, trackExternalChapter } = await import("../../core/repositories/chapters")
+const { applyUpdateCheckResult } = await import("../../core/repositories/library")
 const { beginUserSourcesInit } = await import("../../background/user-sources-ready")
 const { readerHandlers } = await import("./handlers")
 const { captureChapter } = await import("./capture")
@@ -323,4 +324,257 @@ describe("a chapter that only looks like a misread one", () => {
         await visitAs(undefined, TITLED)
         expect((await stored()).numbers).toEqual([14, 14.2])
     })
+})
+
+describe("a half chapter with a title in its address", () => {
+    const WHOLE = at("/chapter-12-the-middle")
+    const HALF = at("/chapter-12-5-the-extra")
+    const ids = { detected: DETECTED_TITLE, added: `${SITE}:manga:demo-title` }
+    type Site = keyof typeof ids
+    const rowId = (site: Site, number: number) =>
+        `${site === "detected" ? DETECTED : SITE}:chapter:demo-title:${number}`
+    const call = (type: string, url: string, extra: object = {}) =>
+        (readerHandlers as unknown as Record<string, (request: unknown, ctx: unknown) => Promise<unknown>>)[type]!(
+            { type, url, ...extra },
+            { sender: { url, tab: { id: 7, url } } }
+        )
+    const showList = (page: string, urls: string[]) =>
+        call("work:record-chapter-list", page, { items: urls.map(url => ({ url, text: "Read" })) })
+    const visits: Record<Site, Record<string, (url: string) => Promise<unknown>>> = {
+        detected: { visit: visitDetected },
+        added: { visit: captureChapter, "Mark read": url => call("chapter:track", url) }
+    }
+    const EVERY_WAY = [
+        ["detected", "visit"],
+        ["added", "visit"],
+        ["added", "Mark read"]
+    ] as [Site, string][]
+
+    // Chapters as 0.35.3 kept them, each finished on its own day.
+    async function keptBefore(site: Site, rows: [number, string][], title: Partial<LibraryManga>): Promise<void> {
+        for (const [number, url] of rows) await readBefore(ids[site], number, url, { id: rowId(site, number) })
+        await db.manga.update(ids[site], title)
+        if (site === "added") {
+            await saveLibrarySiteProfile((await librarySiteProfile(SITE))!)
+            await resyncStoredArchProfiles()
+        }
+    }
+    const addresses = async () =>
+        (await db.chapters.toArray()).sort((a, b) => a.sortKey - b.sortKey).map(row => [row.sortKey, row.url])
+
+    it.each(EVERY_WAY)("stays its own chapter beside the whole one (%s, %s)", async (site, how) => {
+        await keptBefore(
+            site,
+            [
+                [12, WHOLE],
+                [12.5, HALF]
+            ],
+            { latestChapterNumber: 12.5, lastReadChapterNumber: 12 }
+        )
+        for (let i = 0; i < 2; i++) await visits[site][how]!(HALF)
+
+        const { title, progress, history, titles } = await stored()
+        expect(await addresses()).toEqual([
+            [12, WHOLE],
+            [12.5, HALF]
+        ])
+        expect(progress.map(row => [row.chapterId, row.completed]).sort()).toEqual([
+            [rowId(site, 12), true],
+            [rowId(site, 12.5), true]
+        ])
+        for (const number of [12, 12.5]) {
+            expect(history).toContainEqual({ chapterId: rowId(site, number), type: "completed", occurredAt: 5 })
+        }
+        expect(title).toMatchObject({ lastReadChapterNumber: 12.5, latestChapterNumber: 12.5 })
+        expect(title.latestResetAt).toBeUndefined()
+        expect([unreadChapterCount(title), titles]).toEqual([0, 1])
+    })
+
+    it.each(EVERY_WAY)("is marked read when it was not (%s, %s)", async (site, how) => {
+        await keptBefore(
+            site,
+            [
+                [12, WHOLE],
+                [12.5, HALF]
+            ],
+            { latestChapterNumber: 12.5, lastReadChapterNumber: 12 }
+        )
+        await db.progress.delete(rowId(site, 12.5))
+        await visits[site][how]!(HALF)
+        expect(await db.progress.get(rowId(site, 12.5))).toMatchObject({ completed: true })
+        expect(unreadChapterCount((await stored()).title)).toBe(0)
+    })
+
+    it.each(["detected", "added"] as Site[])("survives a list that shows only it, or both (%s)", async site => {
+        await keptBefore(
+            site,
+            [
+                [12, WHOLE],
+                [12.5, HALF]
+            ],
+            { latestChapterNumber: 12.5, lastReadChapterNumber: 12.5 }
+        )
+        await db.chapters.toCollection().modify({ title: "Read" })
+        for (const urls of [[HALF], [WHOLE, HALF], [HALF, WHOLE]]) {
+            await showList(HALF, urls)
+            expect(await addresses()).toEqual([
+                [12, WHOLE],
+                [12.5, HALF]
+            ])
+        }
+        const { title, history } = await stored()
+        expect(title.latestChapterNumber).toBe(12.5)
+        expect(history.filter(event => event.chapterId === rowId(site, 12.5))).toHaveLength(2)
+    })
+
+    it.each(["an update check", "a refreshed list", "a title saved again"])(
+        "survives %s that read only it, as the whole number",
+        async how => {
+            await keptBefore(
+                "added",
+                [
+                    [12, WHOLE],
+                    [12.5, HALF]
+                ],
+                { latestChapterNumber: 12.5, lastReadChapterNumber: 12.5 }
+            )
+            await db.chapters.toCollection().modify({ title: "Read" })
+            const listed = {
+                id: rowId("added", 12),
+                mangaId: ids.added,
+                sourceId: SITE,
+                title: "Read",
+                url: HALF,
+                sortKey: 12
+            }
+            if (how === "a refreshed list") await putChapters([listed])
+            else if (how === "a title saved again") {
+                const manga = (await db.manga.get(ids.added))!
+                const sourceLink = {
+                    mangaId: manga.id,
+                    sourceId: SITE,
+                    url: at(""),
+                    title: manga.title,
+                    addedAt: 5,
+                    updatedAt: 5
+                }
+                await saveResolvedChapter({ manga, chapter: listed, sourceLink, chapters: [listed] })
+            } else {
+                await applyUpdateCheckResult({
+                    mangaId: ids.added,
+                    chapters: [listed],
+                    latest: listed,
+                    previousLatestChapterId: undefined,
+                    previousLatestChapterNumber: 12.5,
+                    profileListed: true
+                })
+            }
+            expect(await addresses()).toEqual([
+                [12, WHOLE],
+                [12.5, HALF]
+            ])
+            const { title, history } = await stored()
+            expect(title).toMatchObject({ latestChapterNumber: 12.5, lastReadChapterNumber: 12.5 })
+            expect(history.filter(event => event.chapterId === rowId("added", 12.5))).toHaveLength(2)
+        }
+    )
+
+    it("keeps a misread number beside a plain chapter, and is not left as new once opened", async () => {
+        await keptBefore(
+            "detected",
+            [
+                [14, at("/chapter-14")],
+                [14.2, TITLED]
+            ],
+            {
+                latestChapterNumber: 14.2,
+                lastReadChapterNumber: 14
+            }
+        )
+        expect(unreadChapterCount((await stored()).title)).toBe(1)
+        await visitDetected(TITLED)
+        const { title } = await stored()
+        expect(await addresses()).toEqual([
+            [14, at("/chapter-14")],
+            [14.2, TITLED]
+        ])
+        expect([title.lastReadChapterNumber, unreadChapterCount(title)]).toEqual([14.2, 0])
+    })
+
+    it("counts as the whole chapter when that one is only seen after it was opened", async () => {
+        await keptBefore("detected", [[12.5, HALF]], { latestChapterNumber: 12.5, lastReadChapterNumber: 12.5 })
+        await visitDetected(HALF)
+        expect(await addresses()).toEqual([[12, HALF]])
+        await showList(HALF, [WHOLE, HALF])
+        await visitDetected(HALF)
+        const { title, progress, history } = await stored()
+        expect(await addresses()).toEqual([[12, WHOLE]])
+        expect(progress).toMatchObject([{ completed: true }])
+        expect(history.filter(event => event.occurredAt === 5)).toHaveLength(1)
+        expect([title.lastReadChapterNumber, unreadChapterCount(title)]).toEqual([12.5, 0])
+    })
+
+    it.each([
+        ["a date", 12.2024, "/chapter-12-2024-01-05"],
+        ["three digits", 12.105, "/chapter-12-105"]
+    ])("is never read from %s", async (_what, wrong, path) => {
+        await keptBefore(
+            "detected",
+            [
+                [12, at("/chapter-12")],
+                [wrong, at(path)]
+            ],
+            {
+                latestChapterNumber: wrong,
+                lastReadChapterNumber: 12
+            }
+        )
+        await visitDetected(at(path))
+        const { title } = await stored()
+        expect(await addresses()).toEqual([[12, at("/chapter-12")]])
+        expect([title.latestChapterNumber, unreadChapterCount(title)]).toEqual([12, 0])
+    })
+
+    it.each([
+        [
+            "titled",
+            [
+                [13, "/chapter-13-the-door"],
+                [14.2, "/chapter-14-2-years-later"]
+            ]
+        ],
+        [
+            "dated",
+            [
+                [13.2024, "/chapter-13-2024-01-08"],
+                [14.2024, "/chapter-14-2024-01-15"]
+            ]
+        ],
+        [
+            "three digits",
+            [
+                [13.105, "/chapter-13-105"],
+                [14.106, "/chapter-14-106"]
+            ]
+        ]
+    ] as [string, [number, string][]][])(
+        "a misread latest goes down when the page's list is read first (%s)",
+        async (_form, rows) => {
+            const [older, newest] = rows.map(([number, path]) => [number, at(path)] as [number, string])
+            await keptBefore("detected", [older!, newest!], {
+                latestChapterId: rowId("detected", newest![0]),
+                latestChapterNumber: newest![0],
+                lastReadChapterNumber: older![0]
+            })
+            await db.chapters.toCollection().modify({ title: "Read" })
+            await visitDetected(older![1])
+            await showList(older![1], [older![1], newest![1]])
+            expect((await stored()).title).toMatchObject({
+                latestChapterId: rowId("detected", 14),
+                latestChapterNumber: 14
+            })
+            await visitDetected(newest![1])
+            expect(unreadChapterCount((await stored()).title)).toBe(0)
+        }
+    )
 })

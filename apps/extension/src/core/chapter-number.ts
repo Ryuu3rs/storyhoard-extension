@@ -1,4 +1,5 @@
 import { ADDRESS_DECIMAL } from "@amr/source-sdk"
+import { chapterAddressKey } from "./chapter-urls"
 
 // The chapter number an address names, read from a "chapter" keyword in its path. A series slug can
 // itself start with a number ("/chapter/29-sai-.../chapter-44.2", "/chapter/1-2-prince/chapter-30-finale"),
@@ -48,21 +49,39 @@ export function chapterNumberInPath(address: string): number | undefined {
 }
 
 // How an older release misread a chapter's number out of its address: it took what follows the number for its
-// decimals, the year of a date ("chapter-6-2024-01-05" as 6.2024), a number that opens the chapter's title
-// ("chapter-14-2-years-later" as 14.2) or three digits and more ("chapter-12-105" as 12.105). One or two digits that
-// end the address ("chapter-12-5") are a real decimal.
+// decimals, the year of a date ("chapter-6-2024-01-05" as 6.2024), three digits and more ("chapter-12-105" as
+// 12.105) or a number that opens the chapter's title ("chapter-14-2-years-later" as 14.2). Only the last can also be
+// right, see realHalfOf. One or two digits that end the address ("chapter-12-5") are a real decimal.
 const NUMBER_AND_MORE =
     /(?<![\p{L}\d])(?:chapter|chap|ch|c|episode|ep|issue)?(\d{1,6})(?=[-_](\d{1,6})(?![\p{L}\d])([^/]*))/giu
 const DATE_AFTER_NUMBER = /^(?:19|20)\d\d[-_]\d\d?[-_]\d\d?(?!\d)/
 
-export function misreadFrom(address: string, wrong: number, right: number): "date" | "title" | undefined {
+export function misreadFrom(address: string, wrong: number, right: number): "date" | "digits" | "title" | undefined {
     if (Math.trunc(wrong) !== right || wrong === right || !URL.canParse(address)) return undefined
     for (const [, number, after = "", rest = ""] of new URL(address).pathname.matchAll(NUMBER_AND_MORE)) {
         if (Number(number) !== right || Number(`${number}.${after}`) !== wrong) continue
         if (DATE_AFTER_NUMBER.test(after + rest)) return "date"
-        if (after.length > 2 || /^[-_]./.test(rest)) return "title"
+        if (after.length > 2) return "digits"
+        if (/^[-_]./.test(rest)) return "title"
     }
     return undefined
+}
+
+// The row that holds this address as a real half chapter, for an address read as the whole number `read`. Nothing in
+// "chapter-12-5-the-extra" tells it from "chapter-14-2-years-later", so the title's own rows do: it is chapter 12.5
+// when a row has that number at this very address and another address is chapter 12.
+export function realHalfOf<T extends { url: string; sortKey: number }>(
+    address: string,
+    read: number,
+    rows: readonly T[]
+): T | undefined {
+    const halves = rows.filter(row => misreadFrom(row.url, row.sortKey, read) === "title")
+    if (halves.length === 0) return undefined
+    const key = chapterAddressKey(address)
+    if (key === undefined) return undefined
+    const isElsewhere = (row: T) => (chapterAddressKey(row.url) ?? key) !== key
+    if (!rows.some(row => row.sortKey === read && isElsewhere(row))) return undefined
+    return halves.find(row => chapterAddressKey(row.url) === key)
 }
 
 // After a source switch the old lastReadChapterId points at a now-deleted chapter

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest"
-import { chapterNumberInPath, matchReadChapterId, misreadFrom } from "./chapter-number"
+import { chapterNumberInPath, matchReadChapterId, misreadFrom, realHalfOf } from "./chapter-number"
 
 describe("chapterNumberInPath", () => {
     it("reads the chapter keyword after a series name that starts with a number", () => {
@@ -74,11 +74,11 @@ describe("misreadFrom", () => {
         ["/manga/x/chapter-06_2024_1_5/", 6.2024, 6, "date"],
         ["/x-chapter-14-2-years-later", 14.2, 14, "title"],
         ["/manga/x/ep-3-10-little-words/viewer", 3.1, 3, "title"],
-        ["/manga/x/chapter-6-2024-the-return", 6.2024, 6, "title"],
+        ["/manga/x/chapter-6-2024-the-return", 6.2024, 6, "digits"],
         ["/manga/x/chapter-12-5-the-title", 12.5, 12, "title"],
-        ["/manga/x/chapter-12-105", 12.105, 12, "title"],
-        ["/manga/x/c12-105/", 12.105, 12, "title"],
-        ["/manga/x/12-105", 12.105, 12, "title"],
+        ["/manga/x/chapter-12-105", 12.105, 12, "digits"],
+        ["/manga/x/c12-105/", 12.105, 12, "digits"],
+        ["/manga/x/12-105", 12.105, 12, "digits"],
         ["/manga/7-12-things/chapter-7-12-more", 7.12, 7, "title"]
     ])("%s read as %d is a misreading of %d (%s)", (path, wrong, right, kind) => {
         expect(misreadFrom(at(path), wrong, right)).toBe(kind)
@@ -152,5 +152,33 @@ describe("a number that follows the chapter number", () => {
         ["/chapter/12-5-the-return", 12]
     ])("%s is chapter %d", (path, number) => {
         expect(chapterNumberInPath(path)).toBe(number)
+    })
+})
+
+describe("realHalfOf", () => {
+    const at = (path: string) => `https://reader.example/manga/x/${path}`
+    const row = (sortKey: number, path: string) => ({ sortKey, url: at(path) })
+    const half = row(12.5, "chapter-12-5-the-extra")
+
+    it("is the row that has the half number at this address when another address is the whole chapter", () => {
+        expect(realHalfOf(half.url, 12, [row(12, "chapter-12-the-middle"), half])).toBe(half)
+        expect(realHalfOf(`${half.url}/`, 12, [half, row(12, "chapter-12")])).toBe(half)
+    })
+
+    it.each([
+        ["no row is the whole chapter", [row(11, "chapter-11"), half]],
+        ["the whole one is at the same address", [row(12, "chapter-12-5-the-extra"), half]],
+        ["no row has the half number", [row(12, "chapter-12")]],
+        ["another address has the half number", [row(12, "chapter-12"), row(12.5, "chapter-12-5-another")]],
+        ["the row has another part", [row(12, "chapter-12"), row(12.6, "chapter-12-5-the-extra")]]
+    ])("is nothing when %s", (_why, rows) => {
+        expect(realHalfOf(half.url, 12, rows)).toBeUndefined()
+    })
+
+    it.each([
+        ["a date", 12.2024, "chapter-12-2024-01-05"],
+        ["three digits", 12.105, "chapter-12-105"]
+    ])("is never %s", (_what, wrong, path) => {
+        expect(realHalfOf(at(path), 12, [row(12, "chapter-12"), row(wrong, path)])).toBeUndefined()
     })
 })
