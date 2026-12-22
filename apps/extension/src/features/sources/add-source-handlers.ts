@@ -857,7 +857,7 @@ async function addFromPage({
 
 // Sites a turn-on worked for since they were last seen off. Another turn-on of one that fails afterwards, from a
 // second popup, leaves the site its access.
-const turnedOnSites = new Set<string>()
+export const turnedOnSites = new Set<string>()
 
 const NOT_OFF: SourceTurnOnResult = { ok: false, reason: "not-off", message: "This site is not turned off." }
 

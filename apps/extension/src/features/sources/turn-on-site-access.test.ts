@@ -50,12 +50,17 @@ vi.stubGlobal("browser", {
     permissions,
     tabs: { get: vi.fn(async () => undefined), query: vi.fn(async () => []) },
     storage: fakeBrowser.storage,
-    runtime: { getURL: (p: string) => `chrome-extension://amr-id/${p}`, getManifest: () => ({ host_permissions: [] }) },
+    runtime: {
+        id: "amr-id",
+        getURL: (p: string) => `chrome-extension://amr-id/${p}`,
+        getManifest: () => ({ host_permissions: [] })
+    },
     action: { setBadgeText: vi.fn(async () => undefined), setBadgeBackgroundColor: vi.fn(async () => undefined) }
 })
 
 const { addSourceHandlers, detectSource } = await import("./add-source-handlers")
 const archSources = await import("./arch-sources")
+const { fixItHandlers } = await import("./fix-it-handlers")
 const { completeSiteGrant } = await import("./site-grant")
 const { SITE_GRANT_INTENT_KEY } = await import("./site-grant-intent")
 const { beginUserSourcesInit } = await import("../../background/user-sources-ready")
@@ -298,6 +303,26 @@ describe("a turn-on that fails after access was given", () => {
         const failing = turnOn(CHAPTER, granted).catch(() => ({ ok: false }))
         await new Promise(resolve => setTimeout(resolve, 30))
         if (startsFirst) expect(await turnOn(CHAPTER, [])).toMatchObject({ ok: true })
+        fail()
+
+        expect((await failing).ok).toBe(false)
+        expect([...held]).toEqual([BARE])
+        expect(await archSources.lacksSiteAccess(HOST)).toBe(false)
+    })
+
+    it("leaves the site its access when it was turned on from the library meanwhile", async () => {
+        await storeSwitchedOffSite([BARE])
+        const { granted } = await clickTurnOn(CHAPTER)
+        let fail!: () => void
+        const late = new Promise<never>((_, reject) => (fail = () => reject(new Error("storage is busy"))))
+        vi.spyOn(db.archProfiles, "get").mockImplementationOnce(() => late as never)
+        const failing = turnOn(CHAPTER, granted).catch(() => ({ ok: false }))
+        await new Promise(resolve => setTimeout(resolve, 30))
+        const fromLibrary = await fixItHandlers["fixit:enable-site"]!(
+            { type: "fixit:enable-site", sourceId: HOST },
+            fromPopup
+        )
+        expect(fromLibrary).toEqual({ enabled: true })
         fail()
 
         expect((await failing).ok).toBe(false)
