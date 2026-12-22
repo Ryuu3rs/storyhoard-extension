@@ -18,6 +18,7 @@ export {
     NUMBER_SOURCES,
     LIST_SOURCES,
     MAX_RENDERED_SELECTOR_LENGTH,
+    MAX_REGEX_LENGTH,
     type ListSource,
     regexComplexityIssue,
     type NumberSource,
@@ -26,12 +27,15 @@ export {
 } from "./profile-schema"
 export { interpolate, InterpolationError, type InterpolationScope } from "./interpolate"
 export { seriesNameFromSlug, seriesSlugKey, stripSlugHash } from "./slug"
+export { samplePathOf } from "./sample-path"
 export { hintedSeriesTitle, isTitlePadding, tidySeriesTitle, type SeriesTitleHints } from "./series-title"
 export { probeSource, type ProbeReport, type ProbeStage } from "./probe"
 export {
     draftProfileFromSignals,
     draftProfileFromChapterPage,
     deriveChapterShape,
+    isChapterPost,
+    isFirstPageMarker,
     isNonReaderHost,
     looksLikeChapterUrl,
     looksLikeReaderPage,

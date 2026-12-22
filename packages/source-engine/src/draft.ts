@@ -8,6 +8,7 @@
 
 import { OPAQUE_ID_MIN, parseChapterLabel, type ChapterLabelKind } from "@amr/source-sdk"
 import { OG_IMAGE_COVER_PATTERN } from "./page-cover"
+import { MAX_REGEX_LENGTH } from "./profile-schema"
 import { slugPattern } from "./slug"
 
 export type CaptureSignals = {
@@ -269,13 +270,59 @@ function baseDraft(signals: CaptureSignals, listPattern: string | undefined): Re
 // the series URL template and a chapter-list item pattern, with no need to guess from page links.
 
 // A chapter number is bounded, and "10-5" / "10_5" is the decimal 10.5 (the engine normalizes it), so a
-// numeric dash suffix is part of the number and never a pinned literal suffix.
-const NUMBER = "[0-9]{1,6}(?:[._-][0-9]{1,6})?"
+// numeric dash suffix is part of the number and never a pinned literal suffix. A date after the number
+// ("chapter-12-2024-01-05") is not a decimal part.
+const NOT_A_DATE = "(?!(?:19|20)\\d\\d[-_]\\d\\d?[-_]\\d\\d?(?!\\d))"
+const NUMBER = `\\d{1,6}(?:[._-]${NOT_A_DATE}\\d{1,6})?`
 const CHAPTER_WORD = "(?:chapter|chap|ch|episode|ep|issue)"
 const CHAPTER_SEGMENT = new RegExp(
-    `^(?<lead>(?:[^/]*[-_])?)(?<kw>${CHAPTER_WORD}[-_.]*)(?<num>\\d{1,6}(?:[._-]\\d{1,6})?)(?<post>(?:[-_][^/]*)?)$`,
+    `^(?<lead>(?:[^/]*[-_])?)(?<kw>${CHAPTER_WORD}[-_.]*)(?<num>${NUMBER})(?<post>(?:[-_][^/]*)?)$`,
     "i"
 )
+// The words after the number in a chapter segment under a series directory ("chapter-12-the-big-fight",
+// "chapter-12-2024-01-05") belong to that one chapter, so they stay open: to the end of the segment in an address,
+// and to the end of the attribute in an href. Words that name another page of the chapter are not a title: "page" with
+// a number anywhere ("chapter-4-page-2-the-fight"); at the end of the segment after any title, a page number
+// ("chapter-4-p2-of-20"), a page image ("chapter-4-001.jpg"), a review or reply word, or the comments with at most a
+// short page number ("chapter-4-the-big-fight-comments", "chapter-4-comments-2"); and right after the number a
+// download, print or report page, with at most a number or a file format after it ("chapter-4-download-zip"). The
+// same words inside a title ("chapter-12-the-download", "chapter-5-print-club", "chapter-12-reply-1988") are the
+// title. "pg" names a page with a separator or a single padded digit ("pg-2", "pg02"); with more digits it is a title
+// ("pg13"). Words in lower case, capitalised or upper case and file formats and image types in lower or upper case, written out
+// rather than one class per letter so a drafted pattern stays within the profile limit.
+const anyCase = (source: string): string => source.replace(/[a-z]/g, c => `[${c}${c.toUpperCase()}]`)
+const wordForms = (...words: string[]): string =>
+    `(?:${words.map(word => `[${word[0]}${word[0]!.toUpperCase()}]${word.slice(1)}|${word.toUpperCase()}`).join("|")})`
+const PAGE_WORD = `${anyCase("pages?")}[-_.]?\\d+(?![^\\W_])`
+const PAGE_NUMBER = "[pP](?:[-_.]?\\d+|[gG](?:[-_.]\\d+|0*\\d))(?:[-_][oO][fF][-_]\\d+)?"
+const COMMENTS_WORD = `${wordForms("comments?", "dis(?:cuss(?:ions?)?|qus)")}(?:[-_.]\\d{1,3})?`
+const REVIEW_WORD = "[rR]e(?:ply|plies|views?)|RE(?:PLY|PLIES|VIEWS?)"
+const ALONE_WORD = wordForms("downloads?", "report", "print", "share", "edit", "login", "dl")
+const FORMAT = "zip|pdf|cb[zr]|epub|rar|version|pages?"
+const NUMBER_OR_FORMAT = `(?:[-_.](?:\\d+|${FORMAT}|${FORMAT.toUpperCase()}))?`
+const FILE_EXTENSION = "(?:\\.\\w{1,5})?"
+const PAGE_IMAGE = "\\d+\\.(?:jpe?g|png|webp|gif|avif|JPE?G|PNG|WEBP|GIF|AVIF)"
+const notAnotherPage = (part: string): string =>
+    `(?!(?:(?:[-_]\\d+)?[-_.]${ALONE_WORD}${NUMBER_OR_FORMAT}|${part}*?[-_.](?:${COMMENTS_WORD}|${REVIEW_WORD}|${PAGE_NUMBER}|${PAGE_IMAGE}))${FILE_EXTENSION}(?!${part})|${part}*?[-_.]${PAGE_WORD})`
+const CHAPTER_POST = `(?:${notAnotherPage("[^/]")}[-_][^/]*)?`
+// In a list a chapter ending stops at the quote, query or fragment of its href. Raw spaces stay in, as in a slug written unencoded.
+const ITEM_CHAPTER_POST = `(?:${notAnotherPage("[^/\"'#?]")}[-_][^/"'#?]*)?`
+const OPEN_POST = new RegExp(`^${CHAPTER_POST}$`)
+// A site whose every chapter address ends in a first-page marker ("chapter-12-page-1", "chapter-12-p1"). Every spelling
+// of it is one shape, so a site that writes several learns it once. Only a page file extension may follow it.
+const PAGE_FILE_TYPE = anyCase("(?:s?html?|php|aspx?|jsp)")
+const FIRST_PAGE_MARKER = `[-_]${anyCase("(?:pages?|pg|p)")}[-_.]?0*1(?:\\.${PAGE_FILE_TYPE})?`
+const FIRST_PAGE_POST = new RegExp(`^${FIRST_PAGE_MARKER}$`)
+const BARE_FILE_EXTENSION = new RegExp(`^\\.${PAGE_FILE_TYPE}$`)
+export function isFirstPageMarker(afterNumber: string): boolean {
+    return FIRST_PAGE_POST.test(afterNumber)
+}
+// Whether what follows the chapter number in its own segment leaves the address the chapter itself: nothing, a chapter
+// title, a first-page marker or a page file extension. The one rule for drafting a chapter shape and for reading a
+// chapter address.
+export function isChapterPost(afterNumber: string): boolean {
+    return OPEN_POST.test(afterNumber) || isFirstPageMarker(afterNumber) || BARE_FILE_EXTENSION.test(afterNumber)
+}
 const CHAPTER_KEYWORD_SEGMENT = /^(?:chapter|chap|ch|episode|ep)$/i
 // Path directories that mark a series/reader area, so a bare numeric segment under one
 // ("/manga/<slug>/42", "/comic/<slug>/105") can be read as the chapter number even with no
@@ -296,7 +343,7 @@ const HEX_TOKEN_ID = "[0-9a-fA-F-]{12,40}"
 const ULID_ID = "[0-9A-Z]{26}"
 const VOLUME_SEGMENT = /^(?:v|vol|volume)[-_.]?\d{1,4}$/i
 // A title's chapters can sit under a volume directory or not, even on one site.
-const OPTIONAL_VOLUME = "(?:[vV](?:ol|olume)?[-_.]?[0-9]{1,4}/)?"
+const OPTIONAL_VOLUME = "(?:[vV](?:[oO][lL](?:[uU][mM][eE])?)?[-_.]?\\d{1,4}/)?"
 // "c12": too short to trust alone, so it needs a reader directory in front.
 const C_NUMBER_SEGMENT = /^c\d{1,6}(?:\.\d{1,6})?$/i
 const PAGE_FILE_SEGMENT = /^\d{1,4}\.html$/i
@@ -353,6 +400,8 @@ export function deriveChapterShape(pathname: string): ChapterShape | undefined {
         // When the chapter is the only segment there is no directory in front to test.
         if (ci >= 1 && CHAPTER_SEGMENT.test(segs[ci - 1]!)) continue
         const { lead, kw, post, num: rawNum } = m.groups as { lead: string; kw: string; post: string; num: string }
+        // A page of the chapter (its comments, page 2) is not a chapter, whatever form the address takes.
+        if (!isChapterPost(post)) return undefined
         opaqueId = Number.parseFloat(rawNum.replace(/[_-]/, ".")) >= OPAQUE_ID_MIN
         const leadTitle = lead.slice(0, -1)
         const before = ci >= 1 ? segs[ci - 1]!.toLowerCase() : ""
@@ -386,15 +435,17 @@ export function deriveChapterShape(pathname: string): ChapterShape | undefined {
         // Non-embedded needs a directory in front to name the series; a bare numbered chapter at the
         // root ("/chapter-12") with no title cannot, so it is not a recognisable shape.
         if (ci < 1) continue
-        // A series-name lead ("one-piece-chapter-12") stays generic so it matches every series.
-        const piece = (num: string): string =>
-            `${lead ? "[^/\"'<>]*[-_]" : ""}${escapeRegex(kw)}${num}${escapeRegex(post)}`
+        // A series-name lead ("one-piece-chapter-12") stays generic so it matches every series. A first-page
+        // marker after the number stays a first-page marker in any spelling.
+        const openPost = !isFirstPageMarker(post)
+        const piece = (num: string, open: string): string =>
+            `${lead ? "[^/\"'<>]*[-_]" : ""}${escapeRegex(kw)}${num}${post ? (openPost ? open : FIRST_PAGE_MARKER) : ""}`
         // A volume directory is not the series, unless a reader directory sits right in front of it, which
         // makes it the only thing that can name the series ("/manga/volume-3/chapter-1").
         const overVolume = ci >= 2 && VOLUME_SEGMENT.test(segs[ci - 1]!) && !READER_DIR_SEGMENT.test(segs[ci - 2]!)
         slugIdx = overVolume ? ci - 2 : ci - 1
-        chapterPieces = [`${OPTIONAL_VOLUME}${piece(`(${NUMBER})`)}`]
-        itemChapterPieces = [`${OPTIONAL_VOLUME}${piece(`(?<chapterNumber>${NUMBER})`)}`]
+        chapterPieces = [`${OPTIONAL_VOLUME}${piece(`(${NUMBER})`, CHAPTER_POST)}`]
+        itemChapterPieces = [`${OPTIONAL_VOLUME}${piece(`(?<chapterNumber>${NUMBER})`, ITEM_CHAPTER_POST)}`]
         tail = segs.slice(ci + 1)
     }
     if (slugIdx < 0) {
@@ -477,12 +528,15 @@ export function deriveChapterShape(pathname: string): ChapterShape | undefined {
     const seriesToken = embeddedTitle === undefined ? ["{slug}"] : []
     const chapterPath = [...prefixRegex, ...seriesRegex, ...chapterPieces, ...tailRegex].join("/")
     const itemPath = [...prefixRegex, ...seriesToken, ...itemChapterPieces, ...tailRegex].join("/")
-    const itemUrl = (path: string): string => `(?<chapterUrl>(?:(?:https?:)?//[^"'/]+)?/${path}/?)`
+    const itemUrl = (path: string): string =>
+        `(?=[^"'<>]{0,${MAX_LINK_LENGTH}}["'])(?<chapterUrl>(?:(?:https?:)?//[^"'/]+)?/${path}/?)`
     // The number group becomes non-capturing: the visible anchor text is the number source here. One
     // optional wrapper tag (a <span> inside the <a>) is tolerated before the text.
     const itemTextPath = itemPath.replace("(?<chapterNumber>", "(?:")
-    return {
-        chapterMatch: `^/${chapterPath}/?$`,
+    const chapterMatch = `^/${chapterPath}/?$`
+    if (!new RegExp(chapterMatch).test(pathname)) return undefined
+    const shape = {
+        chapterMatch,
         mangaMatch: `^/${[...prefixRegex, "([^/]+)"].join("/")}/?$`,
         seriesTemplate: `/${[...prefix, "{slug}"].join("/")}`,
         itemPattern: `href=["']${itemUrl(itemPath)}["']`,
@@ -490,6 +544,9 @@ export function deriveChapterShape(pathname: string): ChapterShape | undefined {
         opaqueId,
         slug
     }
+    // A shape a profile would refuse is never offered.
+    const patterns = [shape.chapterMatch, shape.mangaMatch, shape.itemPattern, shape.itemTextPattern]
+    return patterns.every(pattern => pattern.length <= MAX_REGEX_LENGTH) ? shape : undefined
 }
 
 // Cheap URL-only check: does this look like a chapter/reader page? Needs no DOM and no host access.

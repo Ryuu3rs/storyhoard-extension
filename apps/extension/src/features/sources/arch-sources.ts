@@ -22,6 +22,7 @@ import {
 import { db, type ArchProfileOrigin, type StoredArchProfile } from "../../core/db/database"
 import {
     deleteArchProfile,
+    isSoundChapterShape,
     listArchProfileRows,
     MAX_LEARNED_CHAPTERS,
     replaceArchProfileRecipe,
@@ -324,24 +325,38 @@ async function seedRowProfile(seed: SiteProfile, row: StoredArchProfile): Promis
 }
 
 // Every chapter shape a seed row learned, oldest first, ending with the profile's own, at most
-// MAX_LEARNED_CHAPTERS. Each one is re-checked as a chapter pattern of that profile, because a restore or pull can
-// write anything there.
+// MAX_LEARNED_CHAPTERS. Each one is re-checked as a sound chapter pattern of that profile, the profile's own too,
+// because a restore or pull can write anything there.
 function learnedShapesOf(row: StoredArchProfile, profile: SiteProfile): string[] {
     const own = profile.match.chapter
     if (own === undefined) return []
     const others = seedRowShapes(row).filter(
         chapter => chapter !== own && parseProfile({ ...profile, match: { ...profile.match, chapter } }).ok
     )
-    return [...others, own].slice(-MAX_LEARNED_CHAPTERS)
+    return [...others, ...(isSoundChapterShape(own, row) ? [own] : [])].slice(-MAX_LEARNED_CHAPTERS)
 }
 
 function otherLearnedShapes(row: StoredArchProfile, profile: SiteProfile): string[] {
     return learnedShapesOf(row, profile).filter(shape => shape !== profile.match.chapter)
 }
 
-// Register a seed row's profile with every chapter shape it learned.
+// The profile with a sound chapter address: its own, else the newest sound shape the row learned, else none (the
+// row is then recognised by its series pages). A row pulled or restored from elsewhere can carry an unsound one.
+function withSoundChapter(profile: SiteProfile, row: StoredArchProfile): SiteProfile {
+    const chapter = profile.match.chapter
+    if (chapter === undefined || isSoundChapterShape(chapter, row)) return profile
+    const { chapter: _unsound, ...seriesOnly } = profile.match
+    for (const learned of seedRowShapes(row).reverse()) {
+        const promoted = parseProfile({ ...profile, match: { ...seriesOnly, chapter: learned } })
+        if (promoted.ok) return promoted.profile
+    }
+    return { ...profile, match: seriesOnly }
+}
+
+// Register a seed row's profile with every sound chapter shape it learned.
 async function registerSeedRow(profile: SiteProfile, row: StoredArchProfile): Promise<boolean> {
-    return registerProfile(await seedRowProfile(profile, row), otherLearnedShapes(row, profile))
+    const sound = withSoundChapter(profile, row)
+    return registerProfile(await seedRowProfile(sound, row), otherLearnedShapes(row, sound))
 }
 
 // Register every persisted profile into the live registry. Exported so a backup restore or sync

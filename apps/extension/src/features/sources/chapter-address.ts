@@ -1,4 +1,4 @@
-import { seriesSlugKey } from "@amr/source-engine"
+import { isChapterPost, seriesSlugKey } from "@amr/source-engine"
 
 // A page about a chapter rather than the chapter itself.
 const NOT_THE_CHAPTER =
@@ -14,7 +14,8 @@ const CHAPTER_TAIL = {
 }
 
 // The series a chapter address names, read by a chapter pattern (group 1 the series, group 2 the number), when
-// the address ends at the chapter: after its number only the chapter's own suffix and at most two such words.
+// the address ends at the chapter: after its number, in its own segment, only what a drafted chapter shape reads as
+// the chapter (isChapterPost), then at most two segments of the words above.
 // Undefined for an address that goes on (a second page of the chapter, its comments) or that the pattern does
 // not read. Keyed so a code or hash the site changes on its own does not make it another series. Only for telling
 // whether a page is a chapter of a known series; which title a chapter is filed under is decided by exact
@@ -28,9 +29,11 @@ export function seriesKeyOfChapterAddress(
     const slug = read?.[1]
     const numberEnd = read?.indices?.[2]?.[1]
     if (!slug || numberEnd === undefined) return undefined
-    const tail = pathname.slice(numberEnd).split("/").slice(1).filter(Boolean)
+    const [rest = "", ...after] = pathname.slice(numberEnd).split("/")
+    if (rest && !isChapterPost(rest)) return undefined
+    const tail = after.filter(Boolean)
     const ends = (word: string) =>
-        CHAPTER_TAIL[use].test(word) && !word.split(/[-_]/).some(part => NOT_THE_CHAPTER.test(part))
+        CHAPTER_TAIL[use].test(word) && !word.split(/[-_.]/).some(part => NOT_THE_CHAPTER.test(part))
     return tail.length <= 2 && tail.every(ends) ? seriesSlugKey(slug) : undefined
 }
 
