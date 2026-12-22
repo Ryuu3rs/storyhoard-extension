@@ -30,6 +30,7 @@ import {
     isTextNumberedSource,
     isVerifiedOfficialHost,
     labelForSource,
+    lacksSiteAccess,
     learnSiteChapterAddress,
     listChaptersBySource,
     registrableDomain,
@@ -428,13 +429,19 @@ export const readerHandlers: HandlerMap = {
             return { supported: false }
         }
         await learnSiteChapterAddress(parsedUrl)
-        const source = findSource(parsedUrl)
-        const isPost = source !== undefined && (await isPostOutsideSeries(source, parsedUrl))
-        const pageType = isPost ? "none" : (source?.match(parsedUrl) ?? "none")
+        // A chapter on the www twin of an added site is named by its address there, so adding it needs only the
+        // access that site already has. A site whose access was taken back is not read through its twin.
+        const siteUrl = siteAddressOf(url)
+        const twin = siteUrl === url ? undefined : findSource(new URL(siteUrl))
+        const address = twin && !(await lacksSiteAccess(twin.manifest.id)) ? siteUrl : url
+        const pageUrl = new URL(address)
+        const source = findSource(pageUrl)
+        const isPost = source !== undefined && (await isPostOutsideSeries(source, pageUrl))
+        const pageType = isPost ? "none" : (source?.match(pageUrl) ?? "none")
         return {
             supported: Boolean(source) && pageType !== "none",
             pageType,
-            url,
+            url: address,
             ...(source ? { sourceName: await labelForSource(source.manifest.id) } : {})
         }
     },
