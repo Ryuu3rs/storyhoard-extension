@@ -10,7 +10,8 @@ export type SiteGrantIntent = {
     url: string
     tabId?: number
     origins: string[]
-    // The origins among them whose access was not held before the click: an add that fails gives back only these.
+    // The origins among them whose access was not held before the click: an add or turn-on that fails gives back
+    // only these.
     granted?: string[]
     at: number
 }
