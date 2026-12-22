@@ -1,5 +1,5 @@
 import type { ChapterRecord, MangaRecord, SourceLinkRecord, ReadingProgress } from "@amr/contracts"
-import { isNumberedChapter, sanitizePageText } from "@amr/source-sdk"
+import { isNumberedChapter, isPlainerAddress, sanitizePageText } from "@amr/source-sdk"
 import { trackTitles, db, type LibraryManga, trackKeys, TITLE_STORES } from "../db/database"
 import { rekeyManga } from "./library"
 import { captureTitle, applyLatest, isOnAnotherSite } from "./titles"
@@ -180,6 +180,15 @@ export async function fixupDanglingChapterIds(
     }
 }
 
+// A visit to "chapter-12-5-the-title" is recorded as chapter 12. The row of the plain "chapter-12" keeps its address, so
+// opening chapter 12 never opens the other page.
+async function withPlainAddress(visited: ChapterRecord): Promise<ChapterRecord> {
+    const stored = await db.chapters.get(visited.id)
+    return stored && isPlainerAddress(stored.url, visited.url, visited.sortKey)
+        ? { ...visited, url: stored.url }
+        : visited
+}
+
 export async function saveResolvedChapter(input: {
     manga: MangaRecord
     chapter: ChapterRecord
@@ -193,7 +202,7 @@ export async function saveResolvedChapter(input: {
                 const manga = captureTitle(await db.manga.get(input.manga.id), input)
                 await db.manga.put(manga)
                 await db.sourceLinks.put(input.sourceLink)
-                await db.chapters.bulkPut(input.chapters ?? [input.chapter])
+                await db.chapters.bulkPut(input.chapters ?? [await withPlainAddress(input.chapter)])
             }),
         ["sourceLinks", "chapters"]
     )
@@ -1113,7 +1122,8 @@ export async function trackExternalChapter(input: {
                     url,
                     sortKey: number ?? Number.POSITIVE_INFINITY
                 }
-                await trackKeys("chapters", [chapterId], () => db.chapters.put(row))
+                const kept = await withPlainAddress(row)
+                await trackKeys("chapters", [chapterId], () => db.chapters.put(kept))
             }
             if (number !== undefined) {
                 const visited = { id: chapterId, url, sortKey: number }

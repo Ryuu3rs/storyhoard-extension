@@ -13,7 +13,14 @@
 import type { OfficialSite } from "../sources"
 import type { PanelMode, PanelState, PanelStateInput, PanelText } from "./panel-state"
 
-export type ChapterPromptSupport = { sourceName: string; sourceUrl: string | null; amrUrl: string; amrLabel: string }
+export type ChapterPromptSupport = {
+    sourceName: string
+    sourceUrl: string | null
+    amrUrl: string
+    amrLabel: string
+    // ADDRESS_DECIMAL: a function injected into the page cannot import it.
+    addressDecimal: string
+}
 
 // What the background hands the panel about a profile-backed source's rendered chapter list: the CSS
 // selectors it declares for it ({} when it declares none). Null/undefined for every other site, which
@@ -1169,9 +1176,10 @@ export function injectChapterPrompt(
             const segments = new URL(url).pathname.split("/").filter(Boolean)
             if (/^\d+\.html$/i.test(segments[segments.length - 1] ?? "")) segments.pop()
             const last = segments[segments.length - 1] ?? ""
+            const number = `(\\d+${_support?.addressDecimal ?? ""})`
             const match =
-                /^(\d+(?:[._-]\d+)?)$/.exec(last) ??
-                /(?:^|[-_.])(?:chapter|chap|ch|episode|ep|c)[-_.]*(\d+(?:[._-]\d+)?)(?![0-9a-z])/i.exec(last)
+                new RegExp(`^${number}(?:[-_]\\d{3,})?$`, "i").exec(last) ??
+                new RegExp(`(?:^|[-_.])(?:chapter|chap|ch|episode|ep|c)[-_.]*${number}(?![0-9a-z])`, "i").exec(last)
             if (!match) return null
             const value = Number(match[1]!.replace(/[_-]/, "."))
             return Number.isFinite(value) ? value : null

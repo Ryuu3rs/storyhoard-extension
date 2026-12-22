@@ -6,7 +6,7 @@
 // list/pages patterns. The result is a starting point the user reviews and the import-time
 // health-check validates - it is not expected to be perfect, just close.
 
-import { OPAQUE_ID_MIN, parseChapterLabel, type ChapterLabelKind } from "@amr/source-sdk"
+import { ADDRESS_DECIMAL, OPAQUE_ID_MIN, parseChapterLabel, type ChapterLabelKind } from "@amr/source-sdk"
 import { OG_IMAGE_COVER_PATTERN } from "./page-cover"
 import { MAX_REGEX_LENGTH } from "./profile-schema"
 import { slugPattern } from "./slug"
@@ -272,8 +272,9 @@ function baseDraft(signals: CaptureSignals, listPattern: string | undefined): Re
 // A chapter number is bounded, and "10-5" / "10_5" is the decimal 10.5 (the engine normalizes it), so a
 // numeric dash suffix is part of the number and never a pinned literal suffix. A date after the number
 // ("chapter-12-2024-01-05") is not a decimal part.
-const NOT_A_DATE = "(?!(?:19|20)\\d\\d[-_]\\d\\d?[-_]\\d\\d?(?!\\d))"
+const NOT_A_DATE = "(?![12]\\d{3}[-_]\\d\\d?[-_]\\d\\d?(?!\\d))"
 const NUMBER = `\\d{1,6}(?:[._-]${NOT_A_DATE}\\d{1,6})?`
+const WHOLE_NUMBER = new RegExp(`^\\d+${ADDRESS_DECIMAL}`, "i")
 const CHAPTER_WORD = "(?:chapter|chap|ch|episode|ep|issue)"
 const CHAPTER_SEGMENT = new RegExp(
     `^(?<lead>(?:[^/]*[-_])?)(?<kw>${CHAPTER_WORD}[-_.]*)(?<num>${NUMBER})(?<post>(?:[-_][^/]*)?)$`,
@@ -306,7 +307,8 @@ const notAnotherPage = (part: string): string =>
     `(?!(?:(?:[-_]\\d+)?[-_.]${ALONE_WORD}${NUMBER_OR_FORMAT}|${part}*?[-_.](?:${COMMENTS_WORD}|${REVIEW_WORD}|${PAGE_NUMBER}|${PAGE_IMAGE}))${FILE_EXTENSION}(?!${part})|${part}*?[-_.]${PAGE_WORD})`
 const CHAPTER_POST = `(?:${notAnotherPage("[^/]")}[-_][^/]*)?`
 // In a list a chapter ending stops at the quote, query or fragment of its href. Raw spaces stay in, as in a slug written unencoded.
-const ITEM_CHAPTER_POST = `(?:${notAnotherPage("[^/\"'#?]")}[-_][^/"'#?]*)?`
+const ITEM_PART = "[^/\"'#?]"
+const ITEM_CHAPTER_POST = `(?:${notAnotherPage(ITEM_PART)}[-_]${ITEM_PART}*)?`
 const OPEN_POST = new RegExp(`^${CHAPTER_POST}$`)
 // A site whose every chapter address ends in a first-page marker ("chapter-12-page-1", "chapter-12-p1"). Every spelling
 // of it is one shape, so a site that writes several learns it once. Only a page file extension may follow it.
@@ -356,6 +358,17 @@ const LANGUAGE_SEGMENT = /^[a-z]{2}$/i
 // comic readers (wiki articles, podcasts, TV, news, blogs, ...). A path under one is never drafted.
 const NON_READER_SEGMENT =
     /^(?:wiki|wikis|news|blog|blogs|article|articles|podcast|podcasts|tv|television|video|videos|watch|movie|movies|film|films|radio|music|album|albums|forum|forums|topic|topics|thread|threads|docs|doc|help|support|course|courses|lesson|lessons|tutorial|tutorials|learn)$/i
+
+const LANGUAGE_FOLDER = /^[a-z]{2}(?:[-_][a-z]{2,4})?$/i
+
+// True for an address whose series would be a non-reader area of the site ("/news/chapter-1100-release-date"). A series
+// can carry such a word as its whole name, so only one at the root of the site, or right under a language, counts.
+export function isNonReaderSeries(slug: string, pathname: string): boolean {
+    if (!NON_READER_SEGMENT.test(slug)) return false
+    const folders = pathname.split("/").slice(1, -1)
+    const at = folders.indexOf(slug)
+    return at === 0 || (at === 1 && LANGUAGE_FOLDER.test(folders[0]!))
+}
 
 export type ChapterShape = {
     // Path regexes: for `chapterMatch`, group 1 is the series slug and group 2 the chapter number.
@@ -426,9 +439,12 @@ export function deriveChapterShape(pathname: string): ChapterShape | undefined {
         if (embedded) {
             embeddedTitle = leadTitle
             slugIdx = ci
-            const titled = (num: string): string => `([^/"'<>]+?)[-_]${escapeRegex(kw)}${num}${escapeRegex(post)}`
-            chapterPieces = [titled(`(${NUMBER})`)]
-            itemChapterPieces = [`{slug}[-_]${escapeRegex(kw)}(?<chapterNumber>${NUMBER})${escapeRegex(post)}`]
+            // The words after the number are fixed here, without the decimal of "chapter-12-5.html".
+            const numberAndPost = rawNum + post
+            const ruled = WHOLE_NUMBER.exec(numberAndPost)![0].length
+            const ending = escapeRegex(numberAndPost.slice(Math.max(ruled, rawNum.length)))
+            chapterPieces = [`([^/"'<>]+?)[-_]${escapeRegex(kw)}(${NUMBER})${ending}`]
+            itemChapterPieces = [`{slug}[-_]${escapeRegex(kw)}(?<chapterNumber>${NUMBER})${ending}`]
             tail = segs.slice(ci + 1)
             continue
         }
@@ -438,14 +454,18 @@ export function deriveChapterShape(pathname: string): ChapterShape | undefined {
         // A series-name lead ("one-piece-chapter-12") stays generic so it matches every series. A first-page
         // marker after the number stays a first-page marker in any spelling.
         const openPost = !isFirstPageMarker(post)
-        const piece = (num: string, open: string): string =>
-            `${lead ? "[^/\"'<>]*[-_]" : ""}${escapeRegex(kw)}${num}${post ? (openPost ? open : FIRST_PAGE_MARKER) : ""}`
+        // After a series-name lead only the last chapter word of the segment is the chapter, which also keeps a
+        // segment that repeats it from being read again from every one of them.
+        const last = (part: string): string =>
+            lead ? `(?![^\\W_]|\\.|${part}*?[-_]${escapeRegex(kw)}\\d+(?![^\\W_]|\\.))` : ""
+        const piece = (group: string, part: string, open: string): string =>
+            `${lead ? "[^/\"'<>]*[-_]" : ""}${escapeRegex(kw)}(${group}${NUMBER})${post ? (openPost ? last(part) + open : FIRST_PAGE_MARKER) : ""}`
         // A volume directory is not the series, unless a reader directory sits right in front of it, which
         // makes it the only thing that can name the series ("/manga/volume-3/chapter-1").
         const overVolume = ci >= 2 && VOLUME_SEGMENT.test(segs[ci - 1]!) && !READER_DIR_SEGMENT.test(segs[ci - 2]!)
         slugIdx = overVolume ? ci - 2 : ci - 1
-        chapterPieces = [`${OPTIONAL_VOLUME}${piece(`(${NUMBER})`, CHAPTER_POST)}`]
-        itemChapterPieces = [`${OPTIONAL_VOLUME}${piece(`(?<chapterNumber>${NUMBER})`, ITEM_CHAPTER_POST)}`]
+        chapterPieces = [`${OPTIONAL_VOLUME}${piece("", "[^/]", CHAPTER_POST)}`]
+        itemChapterPieces = [`${OPTIONAL_VOLUME}${piece("?<chapterNumber>", ITEM_PART, ITEM_CHAPTER_POST)}`]
         tail = segs.slice(ci + 1)
     }
     if (slugIdx < 0) {
@@ -532,7 +552,10 @@ export function deriveChapterShape(pathname: string): ChapterShape | undefined {
         `(?=[^"'<>]{0,${MAX_LINK_LENGTH}}["'])(?<chapterUrl>(?:(?:https?:)?//[^"'/]+)?/${path}/?)`
     // The number group becomes non-capturing: the visible anchor text is the number source here. One
     // optional wrapper tag (a <span> inside the <a>) is tolerated before the text.
-    const itemTextPath = itemPath.replace("(?<chapterNumber>", "(?:")
+    // A date needs no telling apart from a decimal then, which leaves the longest address shapes room under the limit.
+    const itemTextPath = itemPath
+        .replace(`(?<chapterNumber>${NUMBER})`, NUMBER.replace(NOT_A_DATE, ""))
+        .replace("(?<chapterNumber>", "(?:")
     const chapterMatch = `^/${chapterPath}/?$`
     if (!new RegExp(chapterMatch).test(pathname)) return undefined
     const shape = {
