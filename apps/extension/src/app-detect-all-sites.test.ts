@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from "vitest"
 import { defaultSettings } from "./settings"
+import { fakePermissions, type PermissionBrowser } from "./test-support/fake-permissions"
 import { press, stubDocument } from "./test-support/mounted-page"
 
 stubDocument()
@@ -10,44 +11,18 @@ vi.mock("./core/views/covers", async importOriginal => ({
 }))
 
 const ALL = "https://*/*"
+const REQUIRED = "https://account.example/*"
 const ONE = "https://one.example/*"
 const WWW_ONE = "https://www.one.example/*"
 const TWO = "https://two.example/*"
 
-// What the browser holds. A pattern the all-sites access covers is granted without a prompt; any other shows one,
-// answered by `promptAnswer`. `clickOnly`, as in Firefox: a request made after the click's first wait is refused.
-let held: Set<string>
-let clickOnly: boolean
-let inClick: boolean
-let promptAnswer: boolean
-let keepsCovered: boolean
-let prompts: string[][]
-const changed: Array<() => void> = []
-const holds = (origin: string) => held.has(origin) || (held.has(ALL) && origin.startsWith("https://"))
-const permissions = {
-    getAll: async () => ({ origins: [...held] }),
-    contains: vi.fn(async ({ origins }: { origins: string[] }) => origins.every(holds)),
-    request: vi.fn(async ({ origins }: { origins: string[] }) => {
-        if (clickOnly && !inClick) throw new Error("may only be called from a user input handler")
-        if (!origins.every(holds)) {
-            prompts.push(origins)
-            if (!promptAnswer) return false
-        } else if (!keepsCovered) return true
-        for (const origin of origins) held.add(origin)
-        for (const listener of changed) listener()
-        return true
-    }),
-    remove: vi.fn(async ({ origins }: { origins: string[] }) => {
-        for (const origin of origins) held.delete(origin)
-        for (const listener of changed) listener()
-        return true
-    }),
-    onAdded: { addListener: (listener: () => void) => changed.push(listener), removeListener: () => undefined },
-    onRemoved: { addListener: () => undefined, removeListener: () => undefined }
-}
+let permissions: ReturnType<typeof fakePermissions>
+// Undefined while the background cannot say which sites are followed.
+let followed: string[] | undefined
+let stored: Record<string, unknown>
+const storageListeners = new Set<(changes: Record<string, unknown>) => void>()
 
 type Request = { type: string }
-let followed: string[] | undefined
 const sendMessage = vi.fn(async (request: Request): Promise<unknown> => {
     if (request.type === "source:host-origins")
         return followed
@@ -59,19 +34,38 @@ const sendMessage = vi.fn(async (request: Request): Promise<unknown> => {
 })
 
 const event = { addListener: () => undefined, removeListener: () => undefined }
-vi.stubGlobal("browser", {
+const extension = {
     runtime: {
         id: "storyhoard",
         sendMessage,
         onMessage: event,
-        getManifest: () => ({ version: "0.0.0", host_permissions: [] }),
+        getManifest: () => ({ version: "0.0.0", host_permissions: [REQUIRED] }),
         getURL: (path: string) => `chrome-extension://storyhoard/${path.replace(/^\//, "")}`,
         getPlatformInfo: async () => ({ os: "win" })
     },
-    permissions,
-    storage: { local: { get: async () => ({}), set: async () => undefined }, onChanged: event },
+    get permissions() {
+        return permissions.api
+    },
+    storage: {
+        local: {
+            get: async (keys: unknown) => {
+                const names = typeof keys === "string" ? [keys] : Array.isArray(keys) ? keys : Object.keys(stored)
+                return structuredClone(Object.fromEntries(names.filter(n => n in stored).map(n => [n, stored[n]])))
+            },
+            set: async (values: Record<string, unknown>) => {
+                Object.assign(stored, structuredClone(values))
+                const changes = Object.fromEntries(Object.keys(values).map(key => [key, {}]))
+                for (const listener of [...storageListeners]) listener(changes)
+            }
+        },
+        onChanged: {
+            addListener: (listener: (changes: Record<string, unknown>) => void) => storageListeners.add(listener),
+            removeListener: (listener: (changes: Record<string, unknown>) => void) => storageListeners.delete(listener)
+        }
+    },
     tabs: { query: async () => [], create: async () => undefined }
-})
+}
+vi.stubGlobal("browser", extension)
 vi.stubGlobal("HTMLMediaElement", class {})
 vi.stubGlobal("__BUILD_ID__", "test")
 for (const observer of ["MutationObserver", "IntersectionObserver"])
@@ -96,12 +90,17 @@ Object.assign(window, {
     location: { search: "", pathname: "/app.html", href: "chrome-extension://storyhoard/app.html" }
 })
 
-const LEFT_ON = "This was left on because the sites you follow could not be checked"
+type Section = "Settings" | "Library"
 
-async function openSettings() {
+async function openPage(section: Section = "Settings") {
+    vi.resetModules()
+    storageListeners.clear()
+    document.body.innerHTML = ""
     const { flushSync, mount } = await import("svelte")
     const { nav } = await import("./ui/stores/nav.svelte")
-    nav.section = "Settings"
+    const { sources } = await import("./ui/stores/sources.svelte")
+    nav.section = section
+    await import("../entrypoints/app/SiteAccessNotice.svelte")
     await import("../entrypoints/app/sections/SettingsSection.svelte")
     const { default: App } = await import("../entrypoints/app/App.svelte")
     const target = document.createElement("div")
@@ -114,186 +113,286 @@ async function openSettings() {
     await settle()
     await vi.dynamicImportSettled()
     await settle()
-    const input = target.querySelector<HTMLInputElement>('input[aria-label="Detect on all sites"]')!
-    expect(input).not.toBeNull()
-    prompts = []
-    const during = async (act: () => void) => {
-        inClick = true
-        act()
-        inClick = false
-        await settle()
-    }
+    const button = (label: string) =>
+        [...target.querySelectorAll("button")].find(
+            b => b.textContent === label || b.getAttribute("aria-label") === label
+        )
+    const input = () => target.querySelector<HTMLInputElement>('input[aria-label="Detect on all sites"]')!
     return {
-        input,
+        isOn: () => input().checked,
         turn: (on: boolean) =>
-            during(() => {
-                input.checked = on
-                press(input, "change")
-            }),
-        allowAgain: () =>
-            during(() =>
-                press([...target.querySelectorAll("button")].find(b => b.textContent === "Allow them again")!)
-            ),
-        browserChanges: (change: () => void) => {
-            change()
-            for (const listener of changed) listener()
-            return settle()
+            permissions.click(() => {
+                input().checked = on
+                press(input(), "change")
+            }, settle),
+        click: (label: string) => permissions.click(() => press(button(label)!), settle),
+        has: (label: string) => button(label) !== undefined,
+        settle,
+        removeSite: async () => {
+            sources.added = []
+            flushSync()
+            await settle()
         },
         text: () => (target.textContent ?? "").replace(/\s+/g, " ")
     }
 }
 
+function use(kind: PermissionBrowser) {
+    vi.stubEnv("BROWSER", kind === "firefox" ? "firefox" : "chrome")
+    permissions = fakePermissions(kind, [REQUIRED])
+    permissions.allow(ALL)
+}
+
+const held = () => [...permissions.held].sort()
+const SITES = [ONE, TWO, WWW_ONE]
+const LOST_REQUIRED = "so account sync, AniList and the official sources do not work"
+
 beforeEach(() => {
-    vi.resetModules()
     vi.clearAllMocks()
-    document.body.innerHTML = ""
-    changed.length = 0
-    held = new Set([ALL])
+    stored = {}
     followed = [ONE, WWW_ONE, TWO]
-    promptAnswer = true
-    keepsCovered = true
-    inClick = false
 })
 
-describe.each([
-    ["Firefox, which takes a request only straight from the click", true],
-    ["Chromium", false]
-])("turning Detect on all sites off in %s", { timeout: 30_000 }, (_browser, onlyFromClick) => {
-    beforeEach(() => {
-        clickOnly = onlyFromClick
+describe("turning Detect on all sites off in Chromium", { timeout: 30_000 }, () => {
+    beforeEach(() => use("chromium"))
+
+    it("keeps the followed sites and asks once for the access the extension always needs", async () => {
+        const page = await openPage()
+        expect(page.text()).toContain("When you turn this off, your browser asks once more")
+        await page.turn(false)
+
+        expect(held()).toEqual([REQUIRED, ...SITES].sort())
+        expect(permissions.prompts).toEqual([[REQUIRED]])
+        expect(page.isOn()).toBe(false)
+        expect(page.text()).not.toContain("lost access")
     })
 
-    it("keeps each followed site's own access, without a prompt", async () => {
-        const settings = await openSettings()
-        await settings.turn(false)
+    it("has the followed sites back before the prompt is answered", async () => {
+        const page = await openPage()
+        permissions.state.answer = "never"
+        await page.turn(false)
 
-        expect([...held].sort()).toEqual([ONE, TWO, WWW_ONE].sort())
-        expect(settings.input.checked).toBe(false)
-        expect(prompts).toEqual([])
-        expect(settings.text()).not.toContain("lost access")
-        expect(settings.text()).not.toContain(LEFT_ON)
+        expect(held()).toEqual(SITES)
+        expect(page.isOn()).toBe(false)
     })
 
-    it("changes nothing and says so when the followed sites cannot be read, and works once they can", async () => {
-        followed = undefined
-        const settings = await openSettings()
-        await settings.turn(false)
+    it("says what stops working when the prompt is refused, and asks again from the button", async () => {
+        const page = await openPage()
+        permissions.state.answer = false
+        await page.turn(false)
 
-        expect(permissions.remove).not.toHaveBeenCalled()
-        expect([...held]).toEqual([ALL])
-        expect(settings.input.checked).toBe(true)
-        expect(settings.text()).toContain(LEFT_ON)
+        expect(held()).toEqual(SITES)
+        expect(page.text()).toContain(LOST_REQUIRED)
+        expect(page.text()).toContain("Restarting your browser")
+        expect(page.has("Allow them again")).toBe(false)
 
-        followed = [ONE]
-        await settings.turn(false)
-        if (settings.input.checked) await settings.turn(false)
-        expect([...held]).toEqual([ONE])
-        expect(settings.input.checked).toBe(false)
-        expect(settings.text()).not.toContain(LEFT_ON)
+        await page.click("Allow access")
+        expect(page.text()).toContain(LOST_REQUIRED)
+
+        permissions.state.answer = true
+        await page.click("Allow access")
+        expect(held()).toEqual([REQUIRED, ...SITES].sort())
+        expect(page.text()).not.toContain(LOST_REQUIRED)
     })
 
-    it("changes nothing when the followed sites could be read before but not at the click", async () => {
-        const settings = await openSettings()
-        followed = undefined
-        await settings.turn(false)
+    it("removes nothing, and says so, when the browser no longer counts the click", async () => {
+        const page = await openPage()
+        permissions.state.clickIsStale = true
+        await page.turn(false)
 
-        expect(permissions.remove).not.toHaveBeenCalled()
-        expect(held.has(ALL)).toBe(true)
-        expect(settings.text()).toContain(LEFT_ON)
+        expect(permissions.api.remove).not.toHaveBeenCalled()
+        expect(page.isOn()).toBe(true)
+        expect(page.text()).toContain("your browser did not let the sites you follow keep their access")
     })
 
-    it("does not cut off a site followed since the page was opened", async () => {
-        followed = [ONE]
-        const settings = await openSettings()
-        followed = [ONE, TWO]
-        await settings.turn(false)
-        if (settings.input.checked) await settings.turn(false)
+    it("tells a reader who lost the needed access earlier, on any page, until it is back", async () => {
+        permissions.held.clear()
+        const page = await openPage("Library")
+        expect(page.text()).toContain(LOST_REQUIRED)
 
-        expect([...held].sort()).toEqual([ONE, TWO])
-        expect(settings.input.checked).toBe(false)
+        await page.click("Allow access")
+        expect(held()).toEqual([REQUIRED])
+        expect(page.text()).not.toContain(LOST_REQUIRED)
     })
 
-    it("turns off straight away when no site is followed", async () => {
-        followed = []
-        const settings = await openSettings()
-        await settings.turn(false)
+    it("keeps that notice closed once closed, until the switch is turned off again", async () => {
+        permissions.held.clear()
+        await (await openPage()).click("Close this notice")
+        const page = await openPage()
+        expect(page.text()).not.toContain(LOST_REQUIRED)
 
-        expect([...held]).toEqual([])
-        expect(settings.input.checked).toBe(false)
-        expect(permissions.request).not.toHaveBeenCalled()
-    })
-
-    it("counts the sites that lost access, and stops saying so once they are allowed again", async () => {
-        keepsCovered = false
-        const settings = await openSettings()
-        await settings.turn(false)
-        expect(settings.text()).toContain("2 sites you follow lost access.")
-
-        promptAnswer = false
-        await settings.allowAgain()
-        expect(settings.text()).toContain("2 sites you follow lost access.")
-
-        promptAnswer = true
-        await settings.allowAgain()
-        expect(prompts.at(-1)).toEqual([ONE, WWW_ONE, TWO])
-        expect(settings.text()).not.toContain("lost access")
-    })
-
-    it("counts only the sites without access when others held access of their own", async () => {
-        keepsCovered = false
-        held = new Set([ALL, ONE, WWW_ONE])
-        const settings = await openSettings()
-        await settings.turn(false)
-
-        expect(settings.text()).toContain("1 site you follow lost access.")
-        await settings.allowAgain()
-        expect(prompts).toEqual([[TWO]])
-    })
-
-    it("stops saying a site lost access when it was allowed from somewhere else", async () => {
-        keepsCovered = false
-        followed = [TWO]
-        const settings = await openSettings()
-        await settings.turn(false)
-        expect(settings.text()).toContain("1 site you follow lost access.")
-
-        await settings.browserChanges(() => held.add(TWO))
-        expect(settings.text()).not.toContain("lost access")
-    })
-
-    it("has removed nothing when the page is closed before the followed sites were read", async () => {
-        const settings = await openSettings()
-        const answer = sendMessage.getMockImplementation()!
-        sendMessage.mockImplementation(request =>
-            request.type === "source:host-origins" ? new Promise(() => undefined) : answer(request)
-        )
-        await settings.turn(false)
-        sendMessage.mockImplementation(answer)
-
-        expect(held.has(ALL)).toBe(true)
-        expect(permissions.remove).not.toHaveBeenCalled()
-    })
-
-    it("shows the switch off, with nothing to say, once the access is removed in the browser settings", async () => {
-        followed = undefined
-        const settings = await openSettings()
-        await settings.turn(false)
-        expect(settings.text()).toContain(LEFT_ON)
-
-        await settings.browserChanges(() => held.delete(ALL))
-        expect(settings.input.checked).toBe(false)
-        expect(settings.text()).not.toContain(LEFT_ON)
-    })
-
-    it("asks for nothing beyond the followed sites when turned off, and all sites only when turned on", async () => {
-        const settings = await openSettings()
-        await settings.turn(false)
-        expect(permissions.request.mock.calls.flatMap(([asked]) => asked.origins)).toEqual([ONE, WWW_ONE, TWO])
-
-        promptAnswer = false
-        await settings.turn(true)
-        expect(prompts).toEqual([[ALL]])
-        expect(settings.input.checked).toBe(false)
-        expect([...held].sort()).toEqual([ONE, TWO, WWW_ONE].sort())
+        permissions.allow(ALL)
+        permissions.change(() => undefined)
+        await page.settle()
+        permissions.state.answer = false
+        await page.turn(false)
+        expect(page.text()).toContain(LOST_REQUIRED)
     })
 })
+
+describe("turning Detect on all sites off in Firefox", { timeout: 30_000 }, () => {
+    beforeEach(() => use("firefox"))
+
+    it("says beforehand how many sites lose access, and lists and counts them at once", async () => {
+        permissions.allow(ONE, WWW_ONE)
+        followed = [ONE, WWW_ONE, TWO, "https://three.example/*"]
+        const page = await openPage()
+        expect(page.text()).toContain("When you turn this off, 2 sites you follow lose access until you allow them")
+        await page.turn(false)
+
+        expect(held()).toEqual([REQUIRED, ONE, WWW_ONE].sort())
+        expect(permissions.prompts).toEqual([])
+        expect(page.isOn()).toBe(false)
+        expect(page.text()).toContain("2 sites you follow lost access: two.example, three.example.")
+        expect(page.text()).not.toContain("When you turn this off")
+
+        await page.click("Allow them again")
+        expect(permissions.prompts).toEqual([[TWO, "https://three.example/*"]])
+        expect(page.text()).not.toContain("lost access")
+    })
+
+    it("warns of nothing, and lists nothing, when each followed site has access of its own", async () => {
+        permissions.allow(ONE, WWW_ONE, TWO)
+        const page = await openPage()
+        expect(page.text()).not.toContain("When you turn this off")
+        await page.turn(false)
+        expect(page.text()).not.toContain("lost access")
+        expect(held()).toEqual([REQUIRED, ...SITES].sort())
+    })
+
+    it("keeps the notice when the prompt is refused, and after the page is opened again", async () => {
+        await (await openPage()).turn(false)
+        const page = await openPage("Library")
+        expect(page.text()).toContain("2 sites you follow lost access: one.example, two.example.")
+
+        permissions.state.answer = false
+        await page.click("Allow them again")
+        expect(page.text()).toContain("2 sites you follow lost access")
+    })
+
+    it("does not show a closed notice again", async () => {
+        const page = await openPage()
+        await page.turn(false)
+        await page.click("Close this notice")
+        expect(page.text()).not.toContain("lost access")
+        expect((await openPage()).text()).not.toContain("lost access")
+    })
+
+    it("no longer counts or asks for a site removed from the library", async () => {
+        const page = await openPage()
+        await page.turn(false)
+        followed = [ONE, WWW_ONE]
+        await page.removeSite()
+        expect(page.text()).toContain("1 site you follow lost access: one.example.")
+
+        await page.click("Allow them again")
+        expect(permissions.prompts).toEqual([[ONE, WWW_ONE]])
+    })
+
+    it("drops a site allowed from somewhere else, and does not bring it back later", async () => {
+        const page = await openPage()
+        await page.turn(false)
+        permissions.change(now => now.add(TWO))
+        await page.settle()
+        expect(page.text()).toContain("1 site you follow lost access: one.example.")
+
+        permissions.change(now => now.delete(TWO))
+        await page.settle()
+        expect(page.text()).toContain("1 site you follow lost access: one.example.")
+    })
+
+    it("does not call access the user took back in the browser settings lost", async () => {
+        permissions.held.clear()
+        expect((await openPage()).text()).not.toContain("lost access")
+    })
+})
+
+describe.each<[PermissionBrowser]>([["chromium"], ["firefox"]])(
+    "turning Detect on all sites off in either browser: %s",
+    { timeout: 30_000 },
+    kind => {
+        beforeEach(() => use(kind))
+
+        it("changes nothing and says so when the followed sites cannot be read, and works once they can", async () => {
+            followed = undefined
+            const page = await openPage()
+            await page.turn(false)
+            expect(permissions.api.remove).not.toHaveBeenCalled()
+            expect(held()).toEqual([ALL, REQUIRED].sort())
+            expect(page.isOn()).toBe(true)
+            expect(page.text()).toContain("left on because the sites you follow could not be checked")
+
+            followed = []
+            await page.turn(false)
+            expect(page.isOn()).toBe(false)
+            expect(page.text()).not.toContain("left on")
+        })
+
+        it("changes nothing when what would be lost cannot be written down", async () => {
+            const page = await openPage()
+            vi.spyOn(extension.storage.local, "set").mockRejectedValueOnce(new Error("QuotaExceededError"))
+            await page.turn(false)
+            expect(permissions.api.remove).not.toHaveBeenCalled()
+            expect(page.isOn()).toBe(true)
+            expect(page.text()).toContain("left on because the sites you follow could not be checked")
+        })
+
+        it("says so when the browser does not take the access back", async () => {
+            permissions.state.removeFails = true
+            const page = await openPage()
+            await page.turn(false)
+            expect(page.isOn()).toBe(true)
+            expect(page.text()).toContain("could not be turned off because your browser kept the access")
+            expect(page.text()).not.toContain("lost access")
+        })
+
+        it("counts a site followed since the page was opened", async () => {
+            followed = [ONE]
+            const page = await openPage()
+            followed = [ONE, TWO]
+            await page.turn(false)
+            if (kind === "chromium") expect(held()).toEqual([REQUIRED, ONE, TWO].sort())
+            else expect(page.text()).toContain("2 sites you follow lost access: one.example, two.example.")
+        })
+
+        it("says nothing about followed sites when none is followed", async () => {
+            followed = []
+            const page = await openPage()
+            await page.turn(false)
+            expect(held()).toEqual([REQUIRED])
+            expect(page.isOn()).toBe(false)
+            expect(page.text()).not.toContain("lost access")
+        })
+
+        it("has removed nothing when the page is closed before the followed sites were read", async () => {
+            const page = await openPage()
+            sendMessage.mockImplementationOnce(() => new Promise(() => undefined))
+            await page.turn(false)
+            expect(permissions.api.remove).not.toHaveBeenCalled()
+            expect(held()).toEqual([ALL, REQUIRED].sort())
+        })
+
+        it("shows the switch off once all-sites access is taken back in the browser settings", async () => {
+            followed = undefined
+            const page = await openPage()
+            await page.turn(false)
+            permissions.change(now => now.delete(ALL))
+            await page.settle()
+            expect(page.isOn()).toBe(false)
+            expect(page.text()).not.toContain("left on")
+        })
+
+        it("asks for all sites only when turned on, and stays off when that is refused", async () => {
+            permissions = fakePermissions(kind, [REQUIRED])
+            permissions.state.answer = false
+            const page = await openPage()
+            await page.turn(true)
+            expect(permissions.prompts).toEqual([[ALL]])
+            expect(page.isOn()).toBe(false)
+
+            permissions.state.answer = true
+            await page.turn(true)
+            expect(page.isOn()).toBe(true)
+        })
+    }
+)

@@ -50,7 +50,7 @@ import {
 } from "./arch-sources"
 import { recordTombstone } from "../account-sync"
 import { clearAddAvailableBadge, injectPanelForTab } from "../on-page"
-import { userSourcesReady } from "../../background/user-sources-ready"
+import { userSourcesReady, userSourcesRegistered } from "../../background/user-sources-ready"
 import { detectedSourceIdFor, siteIdForHost } from "./detected-site"
 import { diag } from "../../core/log"
 import { db } from "../../core/db/database"
@@ -930,9 +930,9 @@ export const addSourceHandlers: HandlerMap = {
         await userSourcesReady()
         return trackingOnlySourceIds()
     },
-    "source:host-origins": async (): Promise<string[]> => {
-        await userSourcesReady()
-        return profileHostOrigins()
+    "source:host-origins": async (request): Promise<string[]> => {
+        if (!(await userSourcesRegistered())) throw new Error("The sites you added could not be read")
+        return profileHostOrigins(request.of)
     },
     "source:remove": async request => ({ removed: await deleteImportedProfile(request.id) }),
     "source:labels": async (): Promise<SourceLabelInfo[]> => {

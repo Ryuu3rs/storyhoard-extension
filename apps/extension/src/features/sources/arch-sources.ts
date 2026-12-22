@@ -1041,12 +1041,10 @@ export async function listImportedProfiles(): Promise<AddedSource[]> {
     return out
 }
 
-// Host-access patterns held by every OTHER registered profile, so a revoke never pulls access a
-// still-registered source depends on.
-async function originsUsedByOtherProfiles(exceptId: string): Promise<Set<string>> {
+async function originsUsedByProfiles(counts: (id: string) => boolean | Promise<boolean>): Promise<Set<string>> {
     const used = new Set<string>()
     for (const row of await listArchProfileRows()) {
-        if (row.id === exceptId || !isProfileSource(row.id)) continue
+        if (!(await counts(row.id))) continue
         const scoped = storedRowAccessPatterns(row)
         if (scoped.length > 0) {
             for (const pattern of scoped) used.add(pattern)
@@ -1061,11 +1059,23 @@ async function originsUsedByOtherProfiles(exceptId: string): Promise<Set<string>
     return used
 }
 
-// The https site patterns every registered profile depends on. Turning "Detect on all sites" off
-// pins these first, so the sites the user follows keep their access once the broad grant goes.
+// "followed": the sites the user chose, which is what turning "Detect on all sites" off has to keep.
+// "stored": every site still kept, registered or not, once those whose access came back are registered again.
+export type HostOriginsOf = "registered" | "followed" | "stored"
+
+// The https site patterns those profiles depend on.
 // Only https patterns: anything else is outside the optional pattern and would fail the request.
-export async function profileHostOrigins(): Promise<string[]> {
-    return [...(await originsUsedByOtherProfiles(""))].filter(pattern => pattern.startsWith("https://"))
+export async function profileHostOrigins(of: HostOriginsOf = "registered"): Promise<string[]> {
+    if (of === "stored") {
+        const before = new Set(profileAdapters.keys())
+        for (const id of await registerStoredRows({ onlyUnresolved: true })) {
+            if (!before.has(id)) await forgetCoverLookups(id)
+        }
+    }
+    const used = await originsUsedByProfiles(
+        async id => of === "stored" || (isProfileSource(id) && (of === "registered" || !(await lacksSiteAccess(id))))
+    )
+    return [...used].filter(pattern => pattern.startsWith("https://"))
 }
 
 // Give back the host access a user-added source held, except for any origin another registered
@@ -1076,7 +1086,8 @@ export async function revokeOriginsNotUsedByOthers(
     exceptId: string,
     keep?: () => boolean
 ): Promise<string[]> {
-    const shared = await originsUsedByOtherProfiles(exceptId)
+    // Access a still-registered source depends on is never pulled.
+    const shared = await originsUsedByProfiles(id => id !== exceptId && isProfileSource(id))
     const revocable = [...new Set(origins)].filter(pattern => !shared.has(pattern))
     if (revocable.length === 0 || keep?.()) return []
     try {
