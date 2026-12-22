@@ -43,6 +43,10 @@ describe("the number of a chapter address that may carry a title", () => {
         ["12-2nd-year", "12"],
         ["12-5-enemies", "12"],
         ["12-5-rawhide", "12"],
+        ["12-5-extraordinary", "12"],
+        ["12-5-special-agents", "12"],
+        ["9-10-raw-eggs", "9"],
+        ["12-5-hdr", "12"],
         ["12-2024-01-05", "12"],
         ["12-105", "12"]
     ])("a title that starts with a number is not a decimal: %s is %s", (ending, number) => {
@@ -59,7 +63,27 @@ describe("the number of a chapter address that may carry a title", () => {
         ["12-5-2024-01-05", "12.5"],
         ["12-5-eng-li", "12.5"],
         ["12-5-en", "12.5"],
-        ["12-5-raw", "12.5"]
+        ["12-5-raw", "12.5"],
+        ["12-5-RAW", "12.5"],
+        ["12-5-Raw", "12.5"],
+        ["12-5-hq", "12.5"],
+        ["12-5-v2", "12.5"],
+        ["12-5-uncensored", "12.5"],
+        ["12-5-full-color", "12.5"],
+        ["12-5-end", "12.5"],
+        ["12-5-extra", "12.5"],
+        ["12-5-extra-2", "12.5"],
+        ["12-5-special-episode", "12.5"],
+        ["12-5-omake", "12.5"],
+        ["12-5-side-story", "12.5"],
+        ["12-5-epilogue", "12.5"],
+        ["12-5-english", "12.5"],
+        ["12-5-bahasa-indonesia", "12.5"],
+        ["12-5-sub-indo", "12.5"],
+        ["12-5-espa%C3%B1ol", "12.5"],
+        ["12-5-pt-br", "12.5"],
+        ["12_5_extra_raw_v2.html", "12.5"],
+        ["12-5-extra-english-2024-01-05", "12.5"]
     ])("a real decimal stays one: %s is %s", (ending, number) => {
         expect(read(ending)).toBe(number)
     })
@@ -76,9 +100,25 @@ describe("the number of a flat chapter address whose own title starts with a num
 })
 
 describe("a fixed ending the site puts after every number", () => {
-    it("leaves a dash decimal a decimal", () => {
-        const profile = profileFrom("/reader/en/demo-title-chapter-12-hq")
-        expect(visitNumber(profile, "/reader/en/demo-title-chapter-12-5-hq")).toBe(12.5)
+    it.each(["12", "12-5"])("leaves a dash decimal a decimal when the site was added from chapter %s", from => {
+        const at = (number: string) => `/reader/en/demo-title-chapter-${number}-bahasa-indonesia`
+        const profile = profileFrom(at(from))
+        expect(visitNumber(profile, at("12-5"))).toBe(12.5)
+        expect(visitNumber(profile, at("12"))).toBe(12)
+    })
+
+    it.each(["14", "14-2"])("leaves a title a title when the site was added from chapter %s", from => {
+        const at = (number: string) => `/demo-title-chapter-${number}-years-later`
+        expect(visitNumber(profileFrom(at(from)), at("14-2"))).toBe(14)
+    })
+
+    it("keeps a first-page marker after a decimal", () => {
+        const at = (number: string) => `/manga/demo-title/chapter-${number}-page-1`
+        expect(visitNumber(profileFrom(at("12")), at("12-5"))).toBe(12.5)
+    })
+
+    it("is not read into the number when the pattern itself names a second number", () => {
+        expect(addressNumberText("^/([^/]+)/chapter-(\\d+)-\\d+/?$", "/demo/chapter-2-5")).toBe("2")
     })
 })
 
@@ -122,5 +162,31 @@ describe("a list and a visit", () => {
         const byPath = new Map(listed.map(chapter => [new URL(chapter.url).pathname, chapter.sortKey]))
         expect(paths.map(path => byPath.get(path))).toEqual([14, 13.5, 12, 11.5, 10])
         expect(paths.map(path => visitNumber(profile, path))).toEqual([14, 13.5, 12, 11.5, 10])
+    })
+
+    it.each([
+        [
+            ["12-5-the-title", "12", "11"],
+            ["12", "11"]
+        ],
+        [
+            ["12", "12-5-the-title", "11"],
+            ["12", "11"]
+        ],
+        [
+            ["12-5-the-title", "11"],
+            ["12-5-the-title", "11"]
+        ],
+        [
+            ["12-5-extra", "12", "11"],
+            ["12-5-extra", "12", "11"]
+        ]
+    ])("of %j the list keeps %j: the plain address is chapter 12", (endings, kept) => {
+        const at = (ending: string) => `/manga/demo-title/chapter-${ending}`
+        const adapter = createAdapterFromProfile(profileFrom(at("1-the-start")))
+        const html = endings.map(ending => `<a href="${at(ending)}">read</a>`).join("")
+        const manga = { sourceMangaId: "demo-title", url: `${ORIGIN}/manga/demo-title`, manga: { id: "demo" } }
+        const listed = adapter.listChaptersFromHtml!({ manga } as ListChaptersInput, html)
+        expect(listed.map(chapter => new URL(chapter.url).pathname)).toEqual(kept.map(at))
     })
 })

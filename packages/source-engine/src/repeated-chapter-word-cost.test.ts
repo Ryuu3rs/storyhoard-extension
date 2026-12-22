@@ -26,7 +26,8 @@ const HOSTILE = [
     ["one that runs into a letter", "-chapter-1x"],
     ["one with a decimal", "-chapter-1-2"],
     ["one with a dot", "-chapter-1."],
-    ["one with a page word", "-chapter-1-page"]
+    ["one with a page word", "-chapter-1-page"],
+    ["one that alternates with a dot", "-chapter-1-chapter-1."]
 ] as const
 
 describe.each(HOSTILE)("an address made of %s", (_, unit) => {
@@ -62,7 +63,8 @@ describe("the last chapter word of an address", () => {
     it.each([
         ["demo-chapter-12-the-gate", "12"],
         ["chapter-1-club-chapter-12-the-gate", "12"],
-        ["demo-chapter-12-chapter-13th", "12"]
+        ["demo-chapter-12-chapter-13th", "12"],
+        ["demo-chapter-12-chapter-3.html", "12"]
     ])("%s is chapter %s", (segment, number) => {
         expect(read(segment)).toBe(number)
     })

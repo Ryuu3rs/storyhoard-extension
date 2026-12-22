@@ -105,6 +105,8 @@ describe("a number that follows the chapter number", () => {
         ["/manga/demo/chapter-14-2-years-later", 14],
         ["/manga/demo/chapter-12-5-the-title", 12],
         ["/manga/demo/chapter-12-5-eng-li", 12.5],
+        ["/manga/demo/chapter-12-5-Bonus", 12.5],
+        ["/chapter/12-5-RAW", 12.5],
         ["/manga/demo/chapter-12-5-2024-01-05", 12.5],
         ["/chapter/12-5", 12.5],
         ["/chapter/12-5-the-return", 12]

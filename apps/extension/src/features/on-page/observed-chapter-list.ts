@@ -11,6 +11,7 @@ import {
     ADDRESS_DECIMAL,
     OPAQUE_ID_MIN,
     createOriginAllowlist,
+    isPlainerAddress,
     latestNumberedChapter,
     parseChapterLabel,
     sanitizeScrapedText,
@@ -86,7 +87,8 @@ export function observedTargetOf(source: SourceAdapter, allowedOrigins: readonly
 // The chapter rows an observed list yields for one tracked title, first entry winning per number and
 // per address. Drops, without error: a link that is not a chapter of this site on its own origins, a
 // link that belongs to a different title (a "latest updates" widget), an entry naming no chapter
-// number, and anything past the item cap, a duplicate number or a duplicate address.
+// number, and anything past the item cap, a duplicate number or a duplicate address. Of two addresses with one
+// number, the plainer one is that chapter and the other is left out, as a visit to it gives no other number.
 export function chaptersFromObservedList(
     input: ObservedListTarget & {
         sourceMangaId: string
@@ -118,7 +120,9 @@ export function chaptersFromObservedList(
         const label = sanitizePageText(sanitizeScrapedText(item.text), MAX_TITLE_LENGTH)
         const fromUrl = input.numberFromUrl ? (input.numberOf ? input.numberOf(url) : numberInUrl(url)) : undefined
         const number = usableNumber(fromUrl) ? fromUrl : parseChapterLabel(label).number
-        if (!usableNumber(number) || byNumber.has(number)) continue
+        if (!usableNumber(number)) continue
+        const listed = byNumber.get(number)
+        if (listed && !(number === fromUrl && isPlainerAddress(address, listed.url, number))) continue
         byNumber.set(number, {
             id: `${sourceId}:chapter:${sourceMangaId}:${number}`,
             mangaId,

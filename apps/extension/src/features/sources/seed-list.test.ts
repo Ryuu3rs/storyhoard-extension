@@ -487,6 +487,31 @@ describe("nothing is derived without good evidence", () => {
         expect((await db.archProfiles.get(SEED_ID))?.derivedList).toBeUndefined()
     })
 
+    it("reads the seed's number by the rule the list uses when the chapter's title starts with a number", async () => {
+        await installSeed()
+        const profile = seedProfile()
+        const parsed = parseProfile({
+            ...profile,
+            match: { manga: profile.match.manga, chapter: "^/series/([^/]+)/chapter-(\\d+(?:[.-]\\d+)?)[^/]*/?$" }
+        })
+        if (!parsed.ok) throw new Error(parsed.error)
+        testSeed.profile = () => parsed.profile
+        try {
+            await putArchProfile(SEED_ID, parsed.profile, "seed")
+            registerProfile(parsed.profile)
+            const url = `https://${HOST}${TITLE_PATH}/chapter-14-2-years-later`
+            captureTabSignalsMock.mockResolvedValue({ ...readerSignals, url })
+            tabs.get.mockResolvedValue({ id: 7, url })
+            titlePage = `<html><head><title>Demo Title</title></head><body><a href="${TITLE_PATH}/chapter-14-2-years-later">x</a><a href="${TITLE_PATH}/chapter-13-the-gate">y</a></body></html>`
+
+            await deriveSeedListOnVisit(7, url)
+
+            expect((await db.archProfiles.get(SEED_ID))?.derivedList).toBeDefined()
+        } finally {
+            testSeed.profile = seedProfile
+        }
+    })
+
     it("stores nothing when the list numbers the chapter differently from the seed", async () => {
         await installSeed()
         const url = `https://${HOST}/series/demo-title/chapter-2-5`

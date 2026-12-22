@@ -13,7 +13,7 @@ const KEYWORD_SEGMENT = /^chapter$/iu
 // After a bare "/chapter/" the next segment is the chapter's number, or an opaque id the site gave it
 // ("5e8a1b2c9d0f", a uuid) that only happens to start with a digit. A number may carry any non-word
 // suffix ("12.html", "12.5.php", "12(1)", "12%20end"); digits running straight into a letter do not count.
-const NUMBER_SEGMENT = new RegExp(String.raw`^(\d+${ADDRESS_DECIMAL})(?![\p{L}\d])`, "u")
+const NUMBER_SEGMENT = new RegExp(String.raw`^(\d+${ADDRESS_DECIMAL})(?![\p{L}\d])`, "iu")
 const HEX_ID_SEGMENT = /^(?=[\da-f-]*[a-f])[\da-f]{8,}(?:-[\da-f]+)*$/iu
 
 function numberInSegment(text: string): string | undefined {

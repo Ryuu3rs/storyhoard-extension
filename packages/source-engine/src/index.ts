@@ -38,6 +38,7 @@ export {
     isChapterPost,
     isFirstPageMarker,
     isNonReaderHost,
+    isNonReaderSeries,
     looksLikeChapterUrl,
     looksLikeReaderPage,
     scoreReaderPage,

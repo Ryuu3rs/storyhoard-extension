@@ -39,11 +39,28 @@ export function parseChapterNumber(raw: string | null | undefined): number | und
 // reaches 100_000 chapters. Mirrors the MangaHub internal-id floor used when tracking external chapters.
 export const OPAQUE_ID_MIN = 100_000
 
-// What can follow the whole number of a chapter in an address, as regex source. A dot is always the decimal point.
-// A dash or underscore is one only for a part of one or two digits that ends the segment ("chapter-12-5",
-// "chapter-12-5.html") or that a date or an English or raw version suffix follows ("chapter-12-5-2024-01-05",
-// "chapter-12-5-eng-li"). Before any other word it starts the chapter's title ("chapter-14-2-years-later" is 14).
-export const ADDRESS_DECIMAL = String.raw`(?:\.\d+|[-_]\d\d?(?=$|[/.?#"'&]|[-_](?:[12]\d{3}[-_]\d|(?:[eE][nN][gG]?|raw)(?![a-z]))))?`
+// The words that can end a chapter address without being its title, as regex source for a pattern that ignores case.
+// A half chapter can carry a number of its own ("omake-2").
+const HALF_CHAPTER_WORD = String.raw`(?:(?:extra|special|bonus|side)[-_](?:chapter|episode|story|stories|edition)|extras?|specials?|bonus|omakes?|sidestor(?:y|ies)|gaiden|spin-?off|interludes?|intermission|epilogue|prologue|afterword|foreword|one-?shot|author-?s?-notes?|teaser|preview)(?:[-_]\d\d?)?`
+const LANGUAGE_WORD =
+    "english|bahasa|indo(?:nesian?)?|spanish|espa(?:n|%c3%b1)ol|castellano|latino|portugu(?:e|%c3%aa)se?|brazilian|french|fran(?:c|%c3%a7)ais|german|deutsch|italiano?|russian|polish|polski|turkish|turkce|arabic|thai|vietnamese|viet|japanese|korean|chinese|malay|melayu|filipino|tagalog|hindi|ukrainian|persian|es-la|pt-br|en|eng|id|es|esp|pt|por|fr|de|it|ru|pl|tr|ar|th|vi|vn|ja|jp|jpn|ko|kr|kor|zh|cn"
+const RELEASE_WORD = String.raw`raws?|hq|lq|hd|uhd|v(?:er|ersion)?[-_]?\d\d?|version|uncensored|decensored|censored|(?:full-)?colou?r(?:ed)?|sub|subs|subbed|subtitles?|scans?|scanlation|translated|translation|official|unofficial|fix|fixed|revised|remaster(?:ed)?|updated|re-?upload(?:ed)?|digital|nsfw|sfw|end|final|fin`
+const FIRST_PAGE = "(?:pages?|pg|p)[-_.]?0*1"
+const SEGMENT_END = `(?=$|[/.?#"'&]|[-_][12]\\d{3}[-_]\\d)`
+
+// What can follow the whole number of a chapter in an address, as regex source for a pattern that ignores case. A dot
+// is always the decimal point. A dash or underscore is one only for a part of one or two digits with nothing but the
+// words above, a date or a file extension after it ("chapter-12-5", "chapter-12-5-sub-indo", "chapter-12-5.html"); a
+// language code can carry the name of one group ("chapter-12-5-eng-li"). Before any other word the second number
+// starts the chapter's title ("chapter-14-2-years-later" is 14).
+export const ADDRESS_DECIMAL = `(?:\\.\\d+|[-_]\\d\\d?(?=(?:[-_](?:${HALF_CHAPTER_WORD}|${LANGUAGE_WORD}|${RELEASE_WORD}|${FIRST_PAGE}))*${SEGMENT_END}|[-_]eng?[-_][a-z\\d]+${SEGMENT_END}))?`
+
+// Of two addresses read as one chapter number, whether the first is that chapter more plainly: nothing says so of
+// "chapter-12-5-the-title" when "chapter-12" is there too.
+export function isPlainerAddress(address: string, other: string, chapterNumber: number): boolean {
+    const secondNumber = new RegExp(`(?<![\\d.])0*${String(chapterNumber).replace(".", "[-_.]")}[-_]\\d`)
+    return secondNumber.test(other) && !secondNumber.test(address)
+}
 
 export type ChapterLabelKind = "chapter" | "volume" | "season" | "unreliable"
 

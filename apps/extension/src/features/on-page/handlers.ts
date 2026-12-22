@@ -13,6 +13,7 @@ import { diag } from "../../core/log"
 import { OPAQUE_ID_MIN, parseChapterLabel } from "@amr/source-sdk"
 import { workKeyOf } from "../../core/work-identity"
 import {
+    isPostOutsideSeries,
     adoptFormerSeriesEntries,
     captureTabSignals,
     chapterListForUrl,
@@ -290,7 +291,7 @@ async function trackChapterOnSite(
     const parsedUrl = new URL(url)
     const source = findSource(parsedUrl)
     const pageType = source?.match(parsedUrl)
-    if (!source || pageType !== "chapter") {
+    if (!source || pageType !== "chapter" || (await isPostOutsideSeries(source, parsedUrl))) {
         // The caller tells the user which address to paste instead, so a series page is named as one.
         return pageType === "manga"
             ? { supported: false as const, seriesPage: true as const }
@@ -428,7 +429,8 @@ export const readerHandlers: HandlerMap = {
         }
         await learnSiteChapterAddress(parsedUrl)
         const source = findSource(parsedUrl)
-        const pageType = source?.match(parsedUrl) ?? "none"
+        const isPost = source !== undefined && (await isPostOutsideSeries(source, parsedUrl))
+        const pageType = isPost ? "none" : (source?.match(parsedUrl) ?? "none")
         return {
             supported: Boolean(source) && pageType !== "none",
             pageType,
