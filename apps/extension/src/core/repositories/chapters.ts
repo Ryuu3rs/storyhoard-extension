@@ -521,24 +521,51 @@ export async function foldVisitRows(
 // which nothing reads as decimals any more; for a titled address the source may still disagree with the path, and
 // the row would move back and forth. The title keeps its read number: 6.2024 still means chapter 6 was read and not
 // 7, the next chapter read replaces it, and lowering it would need a progress reset, which can undo a further read
-// another device has not sent yet. Must run inside a transaction over chapters, manga, progress and historyEvents.
+// another device has not sent yet. The latest chapter is lowered, or the title would show a new chapter that is not
+// there. Must run inside a transaction over chapters, manga, progress and historyEvents.
 export async function foldMisreadRows(
-    manga: { id: string; lastReadChapterId?: string | undefined; latestChapterId?: string | undefined },
+    manga: {
+        id: string
+        lastReadChapterId?: string | undefined
+        latestChapterId?: string | undefined
+        latestChapterNumber?: number | undefined
+    },
     stored: readonly ChapterRecord[],
     visited: { id: string; url: string; sortKey: number },
     { readBySource }: { readBySource: boolean }
 ): Promise<void> {
     const address = chapterAddressKey(visited.url)
     if (address === undefined || !isNumberedChapter(visited.sortKey)) return
-    const moves = new Map<string, string>()
-    for (const row of stored) {
-        if (row.id === visited.id || Math.trunc(row.sortKey) !== visited.sortKey) continue
-        if (chapterAddressKey(row.url) !== address) continue
+    const misreads = stored.filter(row => {
+        if (row.id === visited.id || Math.trunc(row.sortKey) !== visited.sortKey) return false
+        if (chapterAddressKey(row.url) !== address) return false
         const misread = misreadFrom(row.url, row.sortKey, visited.sortKey)
-        if (misread === "date" || (misread === "title" && readBySource)) moves.set(row.id, visited.id)
-    }
-    if (moves.size === 0) return
-    await trackTitles([manga.id], () => moveChapterRows(manga, moves), ["chapters", "progress", "historyEvents"])
+        return misread === "date" || (misread === "title" && readBySource)
+    })
+    if (misreads.length === 0) return
+    const kept = stored.filter(row => !misreads.includes(row) && isNumberedChapter(row.sortKey))
+    const latest = latestWithoutMisreads(manga.latestChapterNumber, misreads, [visited, ...kept])
+    await trackTitles(
+        [manga.id],
+        async () => {
+            await moveChapterRows(manga, new Map(misreads.map(row => [row.id, visited.id])))
+            if (latest) await db.manga.update(manga.id, latest)
+        },
+        ["chapters", "progress", "historyEvents"]
+    )
+}
+
+// The title's latest chapter once its misread rows are gone: the highest chapter left, when the latest was the number
+// one of them had and no chapter left is that high.
+function latestWithoutMisreads(
+    latest: number | undefined,
+    misreads: readonly ChapterRecord[],
+    left: readonly { id: string; sortKey: number }[]
+): Partial<LibraryManga> | undefined {
+    if (latest === undefined || !misreads.some(row => row.sortKey === latest)) return undefined
+    const top = left.reduce((highest, row) => (row.sortKey > highest.sortKey ? row : highest))
+    if (top.sortKey >= latest) return undefined
+    return applyLatest(latest, { chapterId: top.id, number: top.sortKey }, Date.now(), { isNew: false })
 }
 
 // Move each chapter row's progress, history and the title's read/latest pointers onto another row id, then

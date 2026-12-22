@@ -1296,8 +1296,8 @@ describe("a title moved to another site and read once more on the old one", () =
     })
 })
 
-// An older release read "chapter-6-2024-01-06" as 6.2024 and "chapter-14-2-years-later" as 14.2. The number it left
-// on the title is not lowered here, so no device can lose a further read over it.
+// An older release read "chapter-6-2024-01-06" as 6.2024 and "chapter-14-2-years-later" as 14.2. The read number it
+// left on the title is not lowered here, so no device can lose a further read over it.
 describe("a chapter filed under a misread number, opened again on two devices", () => {
     const id = "demo:manga:m"
     const series = "https://demo.example/manga/m"
@@ -1386,6 +1386,61 @@ describe("a chapter filed under a misread number, opened again on two devices", 
                     )
                     expect(finished.map(event => event.occurredAt)).toEqual([5])
                 })
+            }
+            const sent = account.answers.length
+            await converge(a, b)
+            expect(account.answers.length, "pushes after both devices settled").toBe(sent)
+            for (const device of [a, b]) await settled(device)
+        }
+    )
+
+    // The misread chapter was also the latest one. A opens it again; B only holds the old number, or reads on.
+    it.each(
+        misread.flatMap(form =>
+            SEEDS.flatMap(seed =>
+                [false, true].flatMap(further => [false, true].map(wasRead => ({ ...form, seed, further, wasRead })))
+            )
+        )
+    )(
+        "$timing, the latest goes down everywhere and no read does (seed $seed, further read $further, read before $wasRead)",
+        async ({ right, wrong, tail, seed, further, wasRead }) => {
+            const url = `${series}/chapter-${right}${tail}`
+            const before = wasRead ? wrong : right - 1
+            const [a, b] = await startWith(
+                title(id, {
+                    sourceMangaId: "m",
+                    sourceUrl: url,
+                    mangaUrl: series,
+                    latestChapterNumber: wrong,
+                    lastReadChapterNumber: before,
+                    lastReadAt: Date.now(),
+                    rating: 3
+                })
+            )
+            const held = new Map<Device, unknown[][]>()
+            for (const device of [a, b]) await onRows(device, held, () => fileUnder(wrong, url))
+            const steps = shuffle(
+                [
+                    () => onRows(a, held, () => read(right, tail)),
+                    () => onRows(a, held, () => read(right, tail)),
+                    ...(further ? [() => onRows(b, held, () => read(right + 3))] : []),
+                    () => on(b, () => rateHere(id, 5)),
+                    () => sync(a),
+                    () => sync(b)
+                ],
+                rng(seed)
+            )
+            for (const step of steps) await step()
+            await converge(a, b)
+
+            const position = further ? right + 3 : Math.max(before, right)
+            for (const row of [a.manga[0], b.manga[0], account.rows.get(id)]) {
+                expect(row).toMatchObject({
+                    lastReadChapterNumber: position,
+                    latestChapterNumber: right,
+                    rating: 5
+                })
+                expect(row?.progressResetAt ?? undefined).toBeUndefined()
             }
             const sent = account.answers.length
             await converge(a, b)

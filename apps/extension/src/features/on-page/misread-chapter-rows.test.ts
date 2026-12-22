@@ -45,6 +45,7 @@ const { trackExternalChapter } = await import("../../core/repositories/chapters"
 const { beginUserSourcesInit } = await import("../../background/user-sources-ready")
 const { readerHandlers } = await import("./handlers")
 const { captureChapter } = await import("./capture")
+const { unreadChapterCount } = await import("../library/reading-status")
 
 const HOST = "reader.example"
 const SITE = "seed-demo"
@@ -217,11 +218,70 @@ describe("a chapter an older release filed under a number it misread, opened aga
         expect(title.progressResetAt).toBeUndefined()
     })
 
-    it("moves the latest chapter along when it was that row", async () => {
-        const id = await readBefore(DETECTED_TITLE, 6.2024, DATED)
-        await db.manga.update(DETECTED_TITLE, { latestChapterId: id, latestChapterNumber: 6.2024 })
-        await visitDetected(DATED)
-        expect((await stored()).title.latestChapterId).toBe(`${DETECTED_TITLE}:ext:ch-6`)
+    // The title's latest chapter as the misread row left it, with chapter 13 the last one read.
+    async function misreadLatest(chapters: readonly [number, string][] = []): Promise<void> {
+        const id = await readBefore(DETECTED_TITLE, 14.2, TITLED, { lastReadChapterNumber: 13 })
+        await db.manga.update(DETECTED_TITLE, { latestChapterId: id, latestChapterNumber: 14.2 })
+        await db.chapters.bulkPut(
+            chapters.map(([number, path]) => ({
+                id: `${DETECTED}:chapter:demo-title:${number}`,
+                mangaId: DETECTED_TITLE,
+                sourceId: DETECTED,
+                title: `Ch.${number}`,
+                url: at(path),
+                sortKey: number
+            }))
+        )
+    }
+
+    it("lowers the latest chapter with the row, so the title shows nothing new", async () => {
+        await misreadLatest([[13, "/chapter-13"]])
+        expect(unreadChapterCount((await stored()).title)).toBe(1)
+        for (let i = 0; i < 2; i++) {
+            await visitAs(14, TITLED)
+            const { title } = await stored()
+            expect(title).toMatchObject({
+                latestChapterId: `${DETECTED_TITLE}:ext:ch-14`,
+                latestChapterNumber: 14,
+                lastReadChapterNumber: 14
+            })
+            expect(title.latestResetAt).toBeGreaterThan(0)
+            expect(unreadChapterCount(title)).toBe(0)
+        }
+        const [first, second] = [(await stored()).title.latestResetAt, await visitAs(14, TITLED)]
+        expect(second.tracked && (await stored()).title.latestResetAt).toBe(first)
+    })
+
+    it("lowers it to the highest chapter left", async () => {
+        await misreadLatest([[14.1, "/chapter-14-1"]])
+        await visitAs(14, TITLED)
+        expect((await stored()).title).toMatchObject({
+            latestChapterId: `${DETECTED}:chapter:demo-title:14.1`,
+            latestChapterNumber: 14.1
+        })
+    })
+
+    it("lowers it when the site records the chapter itself", async () => {
+        const mangaId = `${SITE}:manga:demo-title`
+        await readBefore(mangaId, 6.2024, DATED, { latestChapterNumber: 6.2024 })
+        await saveLibrarySiteProfile((await librarySiteProfile(SITE))!)
+        await resyncStoredArchProfiles()
+        await captureChapter(DATED)
+        expect((await stored()).title.latestChapterNumber).toBe(6)
+    })
+
+    it.each([
+        ["another chapter has that number", 14.2, [[14.2, "/chapter-14-2"]]],
+        ["a later chapter is known", 15, [[15, "/chapter-15"]]],
+        ["it did not come from the row", 14.5, []],
+        ["a later chapter is listed", 14.2, [[15, "/chapter-15"]]]
+    ] as const)("leaves the latest number alone when %s", async (_why, latest, chapters) => {
+        await misreadLatest(chapters as unknown as [number, string][])
+        await db.manga.update(DETECTED_TITLE, { latestChapterNumber: latest })
+        await visitAs(14, TITLED)
+        const { title } = await stored()
+        expect(title.latestChapterNumber).toBe(latest)
+        expect(title.latestResetAt).toBeUndefined()
     })
 })
 
