@@ -19,7 +19,7 @@ import { chapterUrlWithoutPage } from "../../core/chapter-urls"
 import { getSettings } from "../../settings"
 import { captureChapter, clearAddAvailableBadge, nameTitleFromTab, setAddAvailableBadge } from "./capture"
 import { injectPanelForTab } from "./panel-injection"
-import { forgetVisit, noteVisit, takeVisit } from "./unrecorded-visits"
+import { forgetVisit, noteVisit, tabChange, takeVisit } from "./unrecorded-visits"
 import { userSourcesReady } from "../../background/user-sources-ready"
 
 // A single-page reader changes its address without a page load: tabs.onUpdated reports the new url
@@ -235,6 +235,7 @@ export async function handleTabUpdated(
     changeInfo: { url?: string | undefined; status?: string | undefined },
     tab: { url?: string | undefined; incognito?: boolean }
 ): Promise<void> {
+    const change = tabChange()
     // Leaving a page drops its "Add available" badge. Awaited so a hint set for the new page below
     // can never be wiped by this clear landing late.
     // A reload keeps the address, so a loading event also forgets the offer; otherwise the same url
@@ -265,8 +266,8 @@ export async function handleTabUpdated(
 
     if (changeInfo.url && !internal && !isInternalUrl(changeInfo.url)) {
         captureVisit(changeInfo.url)
-        if (tab.incognito || !detectedPageFor(changeInfo.url)) await forgetVisit(tabId)
-        else await noteVisit(tabId, changeInfo.url, chapterSourceOf(changeInfo.url) !== undefined)
+        if (tab.incognito || !detectedPageFor(changeInfo.url)) await forgetVisit(tabId, change)
+        else await noteVisit(tabId, changeInfo.url, chapterSourceOf(changeInfo.url) !== undefined, change)
     }
 
     if (changeInfo.status === "complete" && tab.url && !internal && !isInternalUrl(tab.url)) {

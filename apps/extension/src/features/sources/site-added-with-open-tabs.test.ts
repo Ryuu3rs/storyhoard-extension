@@ -1,5 +1,4 @@
 import "fake-indexeddb/auto"
-import { sourceRegistry } from "@amr/sources"
 import type { CaptureSignals, SiteProfile } from "@amr/source-engine"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { fakeBrowser } from "wxt/testing"
@@ -69,16 +68,68 @@ vi.stubGlobal(
     vi.fn(async () => new Response("gone", { status: 404 }))
 )
 
-const { addSourceHandlers } = await import("./add-source-handlers")
-const { readerHandlers } = await import("../on-page/handlers")
-const { fixItHandlers } = await import("./fix-it-handlers")
-const { libraryHandlers } = await import("../library/handlers")
-const { closeTab, handleTabUpdated } = await import("../on-page/tab-updated")
-const { backgroundWorkSettled, captureChapter } = await import("../on-page/capture")
-const { applyRemoteItem } = await import("../account-sync/account-handlers")
-const { beginUserSourcesInit } = await import("../../background/user-sources-ready")
-const { deleteImportedProfile, resyncStoredArchProfiles } = await import("./arch-sources")
-const { putArchProfile } = await import("../../core/repositories/sources")
+const loadBackground = async () => ({
+    ...(await import("@amr/sources")),
+    ...(await import("./add-source-handlers")),
+    ...(await import("../on-page/handlers")),
+    ...(await import("./fix-it-handlers")),
+    ...(await import("../library/handlers")),
+    ...(await import("../on-page/tab-updated")),
+    ...(await import("../on-page/capture")),
+    ...(await import("../account-sync/account-handlers")),
+    ...(await import("../data-sync/data-sync-settings-handlers")),
+    ...(await import("../../background/user-sources-ready")),
+    ...(await import("./arch-sources")),
+    ...(await import("../../core/repositories/sources"))
+})
+type Background = Awaited<ReturnType<typeof loadBackground>>
+let sourceRegistry: Background["sourceRegistry"]
+let addSourceHandlers: Background["addSourceHandlers"]
+let readerHandlers: Background["readerHandlers"]
+let fixItHandlers: Background["fixItHandlers"]
+let libraryHandlers: Background["libraryHandlers"]
+let dataSyncSettingsHandlers: Background["dataSyncSettingsHandlers"]
+let closeTab: Background["closeTab"]
+let handleTabUpdated: Background["handleTabUpdated"]
+let backgroundWorkSettled: Background["backgroundWorkSettled"]
+let captureChapter: Background["captureChapter"]
+let applyRemoteItem: Background["applyRemoteItem"]
+let beginUserSourcesInit: Background["beginUserSourcesInit"]
+let deleteImportedProfile: Background["deleteImportedProfile"]
+let resyncStoredArchProfiles: Background["resyncStoredArchProfiles"]
+let putArchProfile: Background["putArchProfile"]
+const run = (background: Background) =>
+    ({
+        sourceRegistry,
+        addSourceHandlers,
+        readerHandlers,
+        fixItHandlers,
+        libraryHandlers,
+        dataSyncSettingsHandlers,
+        closeTab,
+        handleTabUpdated,
+        backgroundWorkSettled,
+        captureChapter,
+        applyRemoteItem,
+        beginUserSourcesInit,
+        deleteImportedProfile,
+        resyncStoredArchProfiles,
+        putArchProfile
+    } = background)
+run(await loadBackground())
+
+// The browser stops the worker and starts another: every module is loaded again and nothing in memory is left. The
+// added sources are registered by the time this settles, or, given `ready`, once that does.
+async function restartWorker(ready?: Promise<void>): Promise<void> {
+    await settle()
+    vi.resetModules()
+    run(await loadBackground())
+    const registered = beginUserSourcesInit(async () => {
+        await ready
+        await resyncStoredArchProfiles()
+    })
+    if (!ready) await registered
+}
 
 const HOST = "reader.example"
 const FIRST_TAB = 7
@@ -197,7 +248,7 @@ const RECORDED_ONCE = {
     badge: undefined
 }
 
-const openTabs = new Map<number, { url: string; status: string }>()
+const openTabs = new Map<number, { url: string; status: string; incognito?: boolean }>()
 
 afterEach(settle)
 
@@ -552,7 +603,6 @@ describe("a title removed while a chapter of it stays open", () => {
 
     it("stays removed when a restore took it out", async () => {
         const { createBackup, listBackups } = await import("../../core/repositories/backups")
-        const { dataSyncSettingsHandlers } = await import("../data-sync/data-sync-settings-handlers")
         await addFromFirstTab()
         await createBackup("auto")
         const [backup] = await listBackups()
@@ -561,10 +611,18 @@ describe("a title removed while a chapter of it stays open", () => {
         await switchOff()
         await open()
         await loaded()
+        const set = fakeBrowser.storage.session.set
+        const titlesWhenMarked: string[][] = []
+        vi.spyOn(fakeBrowser.storage.session, "set").mockImplementation(async items => {
+            if (JSON.stringify(items).includes("titleRemoved")) titlesWhenMarked.push(await siteTitles())
+            await set(items)
+        })
         await dataSyncSettingsHandlers["data:backup:restore"]!(
             { type: "data:backup:restore", id: backup!.id },
             fromPopup
         )
+        vi.mocked(fakeBrowser.storage.session.set).mockRestore()
+        expect(titlesWhenMarked[0]).toEqual([SECOND_TITLE])
         expect(await siteTitles()).toEqual([])
         await turnOnFromFirstTab()
         await settle()
@@ -663,18 +721,130 @@ it.each(READS)("records nothing for a site removed while its chapter was being r
     expect(await secondTab()).toMatchObject({ titles: [], chapters: [] })
 })
 
-it("keeps nothing of a page on a site that was never added, and no private tab's visit at all", async () => {
-    permissions.contains.mockResolvedValue(false)
-    await openIn(SECOND_TAB, "https://nobody.example/manga/secret/chapter-1?token=abc")
-    expect(await fakeBrowser.storage.session.get()).toEqual({})
+async function keptPages(): Promise<unknown> {
+    await settle()
+    return (await fakeBrowser.storage.session.get("openChapterPages")).openChapterPages ?? []
+}
 
-    openTabs.set(THIRD_TAB, { url: SECOND_URL, status: "complete" })
-    await handleTabUpdated(THIRD_TAB, { url: SECOND_URL, status: "loading" }, { url: SECOND_URL, incognito: true })
-    permissions.contains.mockResolvedValue(true)
+it("keeps the page of a site that was never added without its query, and only while the tab is on it", async () => {
+    permissions.contains.mockResolvedValue(false)
+    const page = "https://nobody.example/manga/secret/chapter-1"
+    const leaveFor = (url: string) => handleTabUpdated(SECOND_TAB, { url, status: "loading" }, { url })
+    for (const next of ["https://nobody.example/", "chrome://newtab/", "chrome-extension://amr-id/library.html"]) {
+        await openIn(SECOND_TAB, `${page}?token=abc#key`)
+        expect(await keptPages()).toEqual([[SECOND_TAB, { page, at: expect.any(Number), recorded: false }]])
+        await leaveFor(next)
+        expect(await keptPages()).toEqual([])
+    }
+    await openIn(SECOND_TAB, page)
+    closeTab(SECOND_TAB)
+    expect(await keptPages()).toEqual([])
+})
+
+it("keeps nothing of a private tab, whose chapter is not recorded when its site is added", async () => {
+    const page = { url: SECOND_URL, incognito: true }
+    openTabs.set(SECOND_TAB, { ...page, status: "complete" })
+    await handleTabUpdated(SECOND_TAB, { url: SECOND_URL, status: "loading" }, page)
+    await handleTabUpdated(SECOND_TAB, { status: "complete" }, page)
+    expect(await keptPages()).toEqual([])
+    await restartWorker()
     await addFromFirstTab()
     await settle()
     expect(await siteTitles()).toEqual([])
-    expect(await fakeBrowser.storage.session.get()).toEqual({})
+    await db.manga.put({ ...(await db.manga.toArray())[0]!, id: SECOND_TITLE, sourceMangaId: "other-title" })
+    await remove(SECOND_TITLE)
+    expect(JSON.stringify(await fakeBrowser.storage.session.get())).not.toContain("other-title")
+})
+
+describe("a worker that stopped while a chapter was read", () => {
+    const THIRD_URL = `https://${HOST}/manga/third-title/chapter-4`
+    const titles = async () => (await db.manga.toArray()).map(manga => manga.id).sort()
+
+    it("still records the chapters open in two other tabs when their site is added", async () => {
+        permissions.contains.mockResolvedValue(false)
+        await openIn(SECOND_TAB, SECOND_URL)
+        await restartWorker()
+        await openIn(THIRD_TAB, THIRD_URL)
+        await restartWorker()
+        permissions.contains.mockResolvedValue(true)
+        await addFromFirstTab()
+        expect(await secondTab()).toEqual(RECORDED_ONCE)
+        expect(await titles()).toContain(`${HOST}:manga:third-title`)
+        expect(panelOn(THIRD_TAB)).toBe("followed")
+    })
+
+    it("still records it when the site is turned on, and once only", async () => {
+        await siteSwitchedOff()
+        await openIn(SECOND_TAB, SECOND_URL)
+        await restartWorker()
+        await turnOnFromFirstTab()
+        expect(await secondTab()).toEqual(RECORDED_ONCE)
+        const visits = await db.historyEvents.count()
+        await switchOff()
+        await restartWorker()
+        await turnOnFromFirstTab()
+        await settle()
+        expect(await db.historyEvents.count()).toBe(visits)
+    })
+
+    it.each([
+        ["before the removal", true, false],
+        ["after it", false, true],
+        ["before and after it", true, true]
+    ])("keeps a removed title out, stopped %s", async (_when, before, after) => {
+        await openedWhileOff()
+        await openIn(THIRD_TAB, THIRD_URL)
+        if (before) await restartWorker()
+        await remove(SECOND_TITLE)
+        if (after) await restartWorker()
+        await scrollTo("#p4")
+        await turnOnFromFirstTab()
+        await settle()
+        expect(await titles()).toEqual([`${HOST}:manga:third-title`])
+    })
+
+    it("does not bring cleared history back", async () => {
+        await open()
+        await loaded()
+        await panelReport()
+        await restartWorker()
+        await libraryHandlers["library:clear-history"]!({ type: "library:clear-history" }, fromPopup)
+        await restartWorker()
+        await addFromFirstTab()
+        expect(await secondTab()).toMatchObject({ titles: [SECOND_TITLE] })
+        expect(await db.progress.count()).toBe(0)
+        expect(await db.historyEvents.count()).toBe(0)
+    })
+
+    it("keeps nothing of a tab opened and closed while the next one is still starting", async () => {
+        permissions.contains.mockResolvedValue(false)
+        let start!: () => void
+        await restartWorker(new Promise<void>(resolve => (start = resolve)))
+        const opening = open()
+        await new Promise(resolve => setTimeout(resolve, 5))
+        openTabs.delete(SECOND_TAB)
+        closeTab(SECOND_TAB)
+        start()
+        await opening
+        expect(await keptPages()).toEqual([])
+    })
+
+    it("handles a page opened, and a title removed, while the next one is still starting", async () => {
+        await openedWhileOff()
+        await openIn(THIRD_TAB, THIRD_URL)
+        let start!: () => void
+        await restartWorker(new Promise<void>(resolve => (start = resolve)))
+        const next = `https://${HOST}/manga/other-title/chapter-10`
+        openTabs.set(SECOND_TAB, { url: next, status: "loading" })
+        const opening = handleTabUpdated(SECOND_TAB, { url: next, status: "loading" }, { url: next })
+        const removing = remove(SECOND_TITLE)
+        await vi.waitFor(async () => expect(await db.manga.get(SECOND_TITLE)).toBeUndefined())
+        start()
+        await Promise.all([opening, removing])
+        await turnOnFromFirstTab()
+        await settle()
+        expect(await titles()).toEqual([`${HOST}:manga:third-title`])
+    })
 })
 
 it("does not bring cleared history back when a chapter recorded as detected gets its site", async () => {

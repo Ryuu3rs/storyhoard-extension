@@ -74,6 +74,8 @@ export const dataSyncSettingsHandlers: HandlerMap = {
     "data:backup:restore": async request => {
         return rewriteLibrary(async account => {
             const before = await db.manga.toArray()
+            // Before anything is deleted, in case the worker stops midway. Pages of titles that stay lose nothing.
+            await noteTitlesRemoved(before).catch(() => undefined)
             const result = await restoreBackup(request.id, account)
             const kept = new Set(await db.manga.toCollection().primaryKeys())
             await noteTitlesRemoved(before.filter(title => !kept.has(title.id))).catch(() => undefined)
