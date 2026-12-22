@@ -5,6 +5,7 @@
 import { matchesSourceDomain, type SourceAdapter, type SourceChapter } from "@amr/source-sdk"
 import { sourceRegistry } from "@amr/sources"
 import {
+    addressNumberText,
     deriveChapterShape,
     draftProfileFromChapterPage,
     looksLikeChapterUrl,
@@ -340,8 +341,7 @@ function seedListHoldsUp(
     }
     const here = chapters.find(chapter => pathOf(chapter.url) === pathOf(url.href))
     if (!here) return false
-    const rawNumber = seed.match.chapter ? new RegExp(seed.match.chapter).exec(url.pathname)?.[2] : undefined
-    const seedNumber = rawNumber === undefined ? Number.NaN : Number(rawNumber.replace(/[_-]/, "."))
+    const seedNumber = Number(seed.match.chapter && addressNumberText(seed.match.chapter, url.pathname))
     return !Number.isFinite(seedNumber) || here.sortKey === seedNumber
 }
 
