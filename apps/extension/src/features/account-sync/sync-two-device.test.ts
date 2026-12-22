@@ -1182,60 +1182,6 @@ describe("a site read without adding it, on two devices", () => {
     })
 })
 
-// Version 0.35.3 cut "Online" off a name when the address did not spell it. The whole name is for new titles only.
-describe("a name an older version cut, on two devices", () => {
-    const pageUrl = "https://demo.example/novel/4821-sword-world-online/chapter-5"
-    const nameIt = (mangaId: string) => {
-        tick()
-        const signals = { url: pageUrl, ogTitle: "Sword World Online Chapter 5", heading: "Sword World Online" }
-        const executeScript = async () => [{ result: signals }]
-        vi.stubGlobal("browser", { ...fakeBrowser, scripting: { executeScript } })
-        return nameTitleFromPage({ tabId: 1, pageUrl, mangaId, sourceMangaId: "4821-sword-world-online" }).finally(() =>
-            vi.stubGlobal("browser", fakeBrowser)
-        )
-    }
-    const row = (named: string) =>
-        title("sword", {
-            title: named,
-            normalizedTitle: named.toLowerCase(),
-            sourceMangaId: "4821-sword-world-online",
-            mangaUrl: "https://demo.example/novel/4821-sword-world-online"
-        })
-
-    it.each(SEEDS)("keeps the cut name everywhere, and sends nothing (seed %i)", async seed => {
-        const [a, b] = await startWith(row("Sword World"))
-        const sent = account.answers.length
-        const steps = [
-            () => on(a, () => nameIt("sword")),
-            () => on(b, () => nameIt("sword")),
-            () => sync(a),
-            () => sync(b)
-        ]
-        for (const step of shuffle(steps, rng(seed))) await step()
-        await converge(a, b)
-        for (const rows of [a.manga, b.manga, [...account.rows.values()]]) {
-            expect(rows.map(r => r.title)).toEqual(["Sword World"])
-        }
-        expect(account.answers.length).toBe(sent)
-    })
-
-    it.each(SEEDS)("one device still cutting it, the other not: one title, one name (seed %i)", async seed => {
-        const [a, b] = await startWith(row("4821 Sword World Online"))
-        const cutIt = () => {
-            tick()
-            return titles.setSeriesDetails("sword", { name: { title: "Sword World", normalizedTitle: "sword world" } })
-        }
-        const steps = [() => on(a, cutIt), () => on(b, () => nameIt("sword")), () => sync(a), () => sync(b)]
-        for (const step of shuffle(steps, rng(seed))) await step()
-        await converge(a, b)
-        const names = [a.manga, b.manga, [...account.rows.values()]].map(rows => rows.map(r => r.title))
-        expect(names[0]).toHaveLength(1)
-        expect(["Sword World", "Sword World Online"]).toContain(names[0]![0])
-        expect(names).toEqual([names[0], names[0], names[0]])
-        for (const device of [a, b]) await settled(device)
-    })
-})
-
 describe("two series of one site opened on two devices", () => {
     const seriesUrl = (slug: string) => `https://demo.example/novel/${slug}`
     const seriesIdOf = (url: string) => /\/novel\/([^/]+)/.exec(url)?.[1]
@@ -4870,6 +4816,60 @@ describe("a placeholder named after a site, repaired on one device while the oth
             },
             placeholder: a.manga.some(m => m.id === STUB)
         }).toEqual({ real: { a: false, account: false }, placeholder: true })
+        for (const device of [a, b]) await settled(device)
+    })
+})
+
+// Version 0.35.3 cut "Online" off a name when the address did not spell it. The whole name is for new titles only.
+describe("a name an older version cut, on two devices", () => {
+    const pageUrl = "https://demo.example/novel/4821-sword-world-online/chapter-5"
+    const nameIt = (mangaId: string) => {
+        tick()
+        const signals = { url: pageUrl, ogTitle: "Sword World Online Chapter 5", heading: "Sword World Online" }
+        const executeScript = async () => [{ result: signals }]
+        vi.stubGlobal("browser", { ...fakeBrowser, scripting: { executeScript } })
+        return nameTitleFromPage({ tabId: 1, pageUrl, mangaId, sourceMangaId: "4821-sword-world-online" }).finally(() =>
+            vi.stubGlobal("browser", fakeBrowser)
+        )
+    }
+    const row = (named: string) =>
+        title("sword", {
+            title: named,
+            normalizedTitle: named.toLowerCase(),
+            sourceMangaId: "4821-sword-world-online",
+            mangaUrl: "https://demo.example/novel/4821-sword-world-online"
+        })
+
+    it.each(SEEDS)("keeps the cut name everywhere, and sends nothing (seed %i)", async seed => {
+        const [a, b] = await startWith(row("Sword World"))
+        const sent = account.answers.length
+        const steps = [
+            () => on(a, () => nameIt("sword")),
+            () => on(b, () => nameIt("sword")),
+            () => sync(a),
+            () => sync(b)
+        ]
+        for (const step of shuffle(steps, rng(seed))) await step()
+        await converge(a, b)
+        for (const rows of [a.manga, b.manga, [...account.rows.values()]]) {
+            expect(rows.map(r => r.title)).toEqual(["Sword World"])
+        }
+        expect(account.answers.length).toBe(sent)
+    })
+
+    it.each(SEEDS)("one device still cutting it, the other not: one title, one name (seed %i)", async seed => {
+        const [a, b] = await startWith(row("4821 Sword World Online"))
+        const cutIt = () => {
+            tick()
+            return titles.setSeriesDetails("sword", { name: { title: "Sword World", normalizedTitle: "sword world" } })
+        }
+        const steps = [() => on(a, cutIt), () => on(b, () => nameIt("sword")), () => sync(a), () => sync(b)]
+        for (const step of shuffle(steps, rng(seed))) await step()
+        await converge(a, b)
+        const names = [a.manga, b.manga, [...account.rows.values()]].map(rows => rows.map(r => r.title))
+        expect(names[0]).toHaveLength(1)
+        expect(["Sword World", "Sword World Online"]).toContain(names[0]![0])
+        expect(names).toEqual([names[0], names[0], names[0]])
         for (const device of [a, b]) await settled(device)
     })
 })
