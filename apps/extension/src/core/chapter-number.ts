@@ -46,6 +46,24 @@ export function chapterNumberInPath(address: string): number | undefined {
     return undefined
 }
 
+// How an older release misread a chapter's number out of its address: it took what follows the number for its
+// decimals, the year of a date ("chapter-6-2024-01-05" as 6.2024), a number that opens the chapter's title
+// ("chapter-14-2-years-later" as 14.2) or three digits and more ("chapter-12-105" as 12.105). One or two digits that
+// end the address ("chapter-12-5") are a real decimal.
+const NUMBER_AND_MORE =
+    /(?<![\p{L}\d])(?:chapter|chap|ch|c|episode|ep|issue)?(\d{1,6})(?=[-_](\d{1,6})(?![\p{L}\d])([^/]*))/giu
+const DATE_AFTER_NUMBER = /^(?:19|20)\d\d[-_]\d\d?[-_]\d\d?(?!\d)/
+
+export function misreadFrom(address: string, wrong: number, right: number): "date" | "title" | undefined {
+    if (Math.trunc(wrong) !== right || wrong === right || !URL.canParse(address)) return undefined
+    for (const [, number, after = "", rest = ""] of new URL(address).pathname.matchAll(NUMBER_AND_MORE)) {
+        if (Number(number) !== right || Number(`${number}.${after}`) !== wrong) continue
+        if (DATE_AFTER_NUMBER.test(after + rest)) return "date"
+        if (after.length > 2 || /^[-_]./.test(rest)) return "title"
+    }
+    return undefined
+}
+
 // After a source switch the old lastReadChapterId points at a now-deleted chapter
 // row from the previous mirror. Re-point it at the equivalent chapter in the new
 // mirror by the source-independent read NUMBER: the chapter with the greatest

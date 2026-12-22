@@ -20,6 +20,7 @@ import { hasReaderValues } from "../../core/repositories/title-fields"
 import { isOnAnotherSite, setSeriesDetails, type SeriesDetails } from "../../core/repositories/titles"
 import {
     findSameSourceTitle,
+    foldMisreadRows,
     foldVisitRows,
     saveResolvedChapter,
     trackExternalChapter
@@ -376,7 +377,8 @@ async function recordOnTrackedTitle(
 }
 
 // A title moved over from a detected site, or recorded from an earlier visit, keeps the row that visit made for
-// this chapter. Fold it into the row just saved, so capturing the page again leaves one row and one progress.
+// this chapter, and an older release may have filed it under a number it misread. Fold it into the row just saved,
+// so capturing the page again leaves one row and one progress.
 async function foldEarlierVisitRows(mangaId: string, chapter: SourceChapter, pageUrl: string): Promise<void> {
     try {
         await db.transaction("rw", [db.manga, db.chapters, db.progress, db.historyEvents], async () => {
@@ -387,6 +389,9 @@ async function foldEarlierVisitRows(mangaId: string, chapter: SourceChapter, pag
                 row => row.mangaId === mangaId && row.id !== chapter.id
             )
             if (earlier.length > 0) await foldVisitRows(manga, earlier, [chapter])
+            const current = await db.manga.get(mangaId)
+            const stored = await db.chapters.where("mangaId").equals(mangaId).toArray()
+            if (current) await foldMisreadRows(current, stored, chapter, { readBySource: true })
         })
     } catch (error) {
         console.debug("[AMR] Folding an earlier visit row failed", { mangaId, error })

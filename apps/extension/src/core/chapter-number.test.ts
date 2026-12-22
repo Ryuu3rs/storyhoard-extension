@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest"
-import { chapterNumberInPath, matchReadChapterId } from "./chapter-number"
+import { chapterNumberInPath, matchReadChapterId, misreadFrom } from "./chapter-number"
 
 describe("chapterNumberInPath", () => {
     it("reads the chapter keyword after a series name that starts with a number", () => {
@@ -63,6 +63,46 @@ describe("chapterNumberInPath", () => {
     it("returns undefined when the path names no chapter", () => {
         expect(chapterNumberInPath("/manga/x")).toBeUndefined()
         expect(chapterNumberInPath("/chapter/")).toBeUndefined()
+    })
+})
+
+describe("misreadFrom", () => {
+    const at = (path: string) => `https://reader.example${path}`
+
+    it.each([
+        ["/manga/x/chapter-6-2024-01-05", 6.2024, 6, "date"],
+        ["/manga/x/chapter-06_2024_1_5/", 6.2024, 6, "date"],
+        ["/x-chapter-14-2-years-later", 14.2, 14, "title"],
+        ["/manga/x/ep-3-10-little-words/viewer", 3.1, 3, "title"],
+        ["/manga/x/chapter-6-2024-the-return", 6.2024, 6, "title"],
+        ["/manga/x/chapter-12-5-the-title", 12.5, 12, "title"],
+        ["/manga/x/chapter-12-105", 12.105, 12, "title"],
+        ["/manga/x/c12-105/", 12.105, 12, "title"],
+        ["/manga/x/12-105", 12.105, 12, "title"],
+        ["/manga/7-12-things/chapter-7-12-more", 7.12, 7, "title"]
+    ])("%s read as %d is a misreading of %d (%s)", (path, wrong, right, kind) => {
+        expect(misreadFrom(at(path), wrong, right)).toBe(kind)
+    })
+
+    it.each([
+        ["/manga/x/chapter-12-5", 12.5, 12],
+        ["/manga/x/chapter-12-5/", 12.5, 12],
+        ["/manga/x/chapter-12-5.html", 12.5, 12],
+        ["/manga/x/chapter-12.5-the-end", 12.5, 12],
+        ["/manga/x/chapter-14-2-years-later", 14.3, 14],
+        ["/manga/x/chapter-14-2-years-later", 14.2, 13],
+        ["/manga/x/chapter-14-2-years-later", 14, 14],
+        ["/manga/x/chapter-12-5/2", 12.5, 12],
+        ["/manga/x/chapter-112-105", 12.105, 12],
+        ["/manga/x/chapter-12-1055", 12.105, 12],
+        ["/manga/x/5e8a14-2-years-later", 14.2, 14],
+        ["/manga/x/0b6a8d55-1111-2222-3333-444444444444", 55.1111, 55]
+    ])("%s read as %d is not a misreading of %d", (path, wrong, right) => {
+        expect(misreadFrom(at(path), wrong, right)).toBeUndefined()
+    })
+
+    it("does not read an address that is not one", () => {
+        expect(misreadFrom("chapter-6-2024-01-05", 6.2024, 6)).toBeUndefined()
     })
 })
 

@@ -1,4 +1,5 @@
 import "fake-indexeddb/auto"
+import type { Table } from "dexie"
 import { fakeBrowser } from "wxt/testing"
 import { storageReturnsCopies } from "../../test-support/fake-storage"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
@@ -1293,6 +1294,105 @@ describe("a title moved to another site and read once more on the old one", () =
         expect(account.answers.length, "pushes after both devices settled").toBe(sent)
         for (const device of [a, b]) await settled(device)
     })
+})
+
+// An older release read "chapter-6-2024-01-06" as 6.2024 and "chapter-14-2-years-later" as 14.2. The number it left
+// on the title is not lowered here, so no device can lose a further read over it.
+describe("a chapter filed under a misread number, opened again on two devices", () => {
+    const id = "demo:manga:m"
+    const series = "https://demo.example/manga/m"
+    const read = (n: number, tail = "") => {
+        tick()
+        return trackExternalChapter({
+            url: `${series}/chapter-${n}${tail}`,
+            sourceId: "demo",
+            number: n,
+            createIfMissing: false,
+            mangaInfo: { sourceMangaId: "m", mangaUrl: series }
+        })
+    }
+    const misread = [
+        { timing: "dated", right: 6, wrong: 6.2024, tail: "-2024-01-06" },
+        { timing: "titled", right: 14, wrong: 14.2, tail: "-2-years-later" }
+    ] as const
+    // `on` keeps what an account carries and the settings, so the rows only this device has are kept here.
+    const rowTables: Table[] = [db.chapters, db.progress, db.historyEvents]
+    const onRows = async <T>(device: Device, held: Map<Device, unknown[][]>, act: () => Promise<T>): Promise<T> =>
+        on(device, async () => {
+            for (const [i, rows] of (held.get(device) ?? []).entries()) await rowTables[i]!.bulkPut(rows)
+            const result = await act()
+            held.set(device, await Promise.all(rowTables.map(table => table.toArray())))
+            return result
+        })
+    const fileUnder = async (wrong: number, url: string) => {
+        const chapterId = `${id}:ext:ch-${wrong}`
+        await db.chapters.put({
+            id: chapterId,
+            mangaId: id,
+            sourceId: "demo",
+            title: `Chapter ${wrong}`,
+            url,
+            sortKey: wrong
+        })
+        await db.progress.put({ mangaId: id, chapterId, pageIndex: 0, pageCount: 1, completed: true, updatedAt: 5 })
+        await db.historyEvents.add({ mangaId: id, chapterId, type: "completed", occurredAt: 5 })
+        await db.manga.update(id, { lastReadChapterId: chapterId })
+    }
+
+    it.each(misread.flatMap(form => SEEDS.flatMap(seed => [false, true].map(further => ({ ...form, seed, further })))))(
+        "$timing, one row each and the furthest read everywhere (seed $seed, further read $further)",
+        async ({ right, wrong, tail, seed, further }) => {
+            const url = `${series}/chapter-${right}${tail}`
+            const [a, b] = await startWith(
+                title(id, {
+                    sourceMangaId: "m",
+                    sourceUrl: url,
+                    mangaUrl: series,
+                    lastReadChapterNumber: wrong,
+                    lastReadChapterUrl: url,
+                    lastReadAt: Date.now(),
+                    rating: 3
+                })
+            )
+            const held = new Map<Device, unknown[][]>()
+            for (const device of [a, b]) await onRows(device, held, () => fileUnder(wrong, url))
+            const steps = shuffle(
+                [
+                    () => onRows(a, held, () => read(right, tail)),
+                    () => onRows(b, held, () => read(right, tail)),
+                    () => onRows(a, held, () => read(right, tail)),
+                    ...(further ? [() => onRows(b, held, () => read(right + 3))] : []),
+                    () => on(a, () => rateHere(id, 5)),
+                    () => sync(a),
+                    () => sync(b)
+                ],
+                rng(seed)
+            )
+            for (const step of steps) await step()
+            await converge(a, b)
+
+            const position = further ? right + 3 : wrong
+            for (const row of [a.manga[0], b.manga[0], account.rows.get(id)]) {
+                expect(row).toMatchObject({ lastReadChapterNumber: position, rating: 5 })
+                expect(row?.progressResetAt ?? undefined).toBeUndefined()
+            }
+            for (const device of [a, b]) {
+                await onRows(device, held, async () => {
+                    const rows = (await db.chapters.toArray()).filter(row => row.url === url)
+                    expect(rows.map(row => row.sortKey)).toEqual([right])
+                    expect(await db.progress.get(rows[0]!.id)).toMatchObject({ completed: true })
+                    const finished = (await db.historyEvents.toArray()).filter(
+                        event => event.chapterId === rows[0]!.id && event.type === "completed"
+                    )
+                    expect(finished.map(event => event.occurredAt)).toEqual([5])
+                })
+            }
+            const sent = account.answers.length
+            await converge(a, b)
+            expect(account.answers.length, "pushes after both devices settled").toBe(sent)
+            for (const device of [a, b]) await settled(device)
+        }
+    )
 })
 
 describe("an AniList completion pulled on one device", () => {

@@ -5,6 +5,7 @@ import { rekeyManga } from "./library"
 import { captureTitle, applyLatest, isOnAnotherSite } from "./titles"
 import {
     isVisitRow,
+    chapterAddressKey,
     chapterUrlWithoutPage,
     sameHostSlug,
     normalizedSlugOf,
@@ -20,7 +21,7 @@ import {
     EXTERNAL_CHAPTER_TITLE,
     type SeriesMatchers
 } from "../chapter-urls"
-import { chapterNumberInPath } from "../chapter-number"
+import { chapterNumberInPath, misreadFrom } from "../chapter-number"
 import { saveProgress } from "./progress"
 import { recordFirstTitleAdded } from "./analytics"
 
@@ -508,6 +509,33 @@ export async function foldVisitRows(
     for (const visit of visits) {
         const target = listedByNumber.get(visit.sortKey)
         if (target && target.id !== visit.id) moves.set(visit.id, target.id)
+    }
+    if (moves.size === 0) return
+    await trackTitles([manga.id], () => moveChapterRows(manga, moves), ["chapters", "progress", "historyEvents"])
+}
+
+// Rows an older release filed for this same address under a number it misread (see misreadFrom), moved onto the row
+// just visited with their progress and history. Only the very same address counts, and only a number that came from
+// misreading it: any other number for the address can be the page's own word. `readBySource`: the source's own
+// pattern read the new number, the one that made the old one. A number read from the path alone moves only dates,
+// which nothing reads as decimals any more; for a titled address the source may still disagree with the path, and
+// the row would move back and forth. The title keeps its read number: 6.2024 still means chapter 6 was read and not
+// 7, the next chapter read replaces it, and lowering it would need a progress reset, which can undo a further read
+// another device has not sent yet. Must run inside a transaction over chapters, manga, progress and historyEvents.
+export async function foldMisreadRows(
+    manga: { id: string; lastReadChapterId?: string | undefined; latestChapterId?: string | undefined },
+    stored: readonly ChapterRecord[],
+    visited: { id: string; url: string; sortKey: number },
+    { readBySource }: { readBySource: boolean }
+): Promise<void> {
+    const address = chapterAddressKey(visited.url)
+    if (address === undefined || !isNumberedChapter(visited.sortKey)) return
+    const moves = new Map<string, string>()
+    for (const row of stored) {
+        if (row.id === visited.id || Math.trunc(row.sortKey) !== visited.sortKey) continue
+        if (chapterAddressKey(row.url) !== address) continue
+        const misread = misreadFrom(row.url, row.sortKey, visited.sortKey)
+        if (misread === "date" || (misread === "title" && readBySource)) moves.set(row.id, visited.id)
     }
     if (moves.size === 0) return
     await trackTitles([manga.id], () => moveChapterRows(manga, moves), ["chapters", "progress", "historyEvents"])
@@ -1046,12 +1074,8 @@ export async function trackExternalChapter(input: {
             }
             // A chapter the title's list already holds under its own id is that same chapter: record the visit
             // against it rather than minting a second row for the number. Only when exactly one row has the number.
-            const listed =
-                number === undefined
-                    ? []
-                    : (await db.chapters.where("mangaId").equals(manga.id).toArray()).filter(
-                          c => c.sortKey === number && !isVisitRow(c.id)
-                      )
+            const stored = number === undefined ? [] : await db.chapters.where("mangaId").equals(manga.id).toArray()
+            const listed = stored.filter(c => c.sortKey === number && !isVisitRow(c.id))
             const chapterId = listed.length === 1 ? listed[0]!.id : `${manga.id}:ext:${chapterKey}`
             if (listed.length !== 1) {
                 const row: ChapterRecord = {
@@ -1063,6 +1087,10 @@ export async function trackExternalChapter(input: {
                     sortKey: number ?? Number.POSITIVE_INFINITY
                 }
                 await trackKeys("chapters", [chapterId], () => db.chapters.put(row))
+            }
+            if (number !== undefined) {
+                const visited = { id: chapterId, url, sortKey: number }
+                await foldMisreadRows(manga, stored, visited, { readBySource: number === given })
             }
             // A visit recorded against a row the list gave, which may already hold a reading position, keeps the
             // furthest page rather than resetting it.
