@@ -1,5 +1,6 @@
 import { createRequire } from "node:module"
 import { dirname, join } from "node:path"
+import { fileURLToPath } from "node:url"
 import { compile, compileModule } from "svelte/compiler"
 import type { Plugin } from "vite"
 import { defineConfig } from "vitest/config"
@@ -26,6 +27,15 @@ export function svelteModules(): Plugin {
     }
 }
 
+// Large test libraries are slow in fake-indexeddb itself; the stand-in explains why and changes nothing else.
+export function fastIndexedDb(): Plugin {
+    const replacement = fileURLToPath(new URL("./test-support/fast-fake-indexeddb.mjs", import.meta.url))
+    return {
+        name: "amr:fast-indexed-db",
+        config: () => ({ resolve: { alias: [{ find: /^fake-indexeddb\/auto$/, replacement }] } })
+    }
+}
+
 export default defineConfig({
-    plugins: [svelteModules()]
+    plugins: [svelteModules(), fastIndexedDb()]
 })
