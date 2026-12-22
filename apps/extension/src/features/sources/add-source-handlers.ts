@@ -38,6 +38,7 @@ import {
     saveDerivedSeedList,
     saveHealedRecipe,
     saveReprobedSite,
+    seedRowOf,
     switchedOffSiteFor,
     trackingOnlySourceIds,
     twinAddressFor,
@@ -96,6 +97,7 @@ export type SourceAddFailure =
     | "unverified"
     | "blocked"
     | "tab"
+    | "changed"
 
 // tier: where the chapter list is read from ("fetch" a background request, "tab" a rendered background
 // tab, "on-visit" only the user's own tab). updateMode is the same fact in the words the popup uses.
@@ -200,6 +202,8 @@ function siblingPattern(url: URL): string {
     const twin = host.startsWith("www.") ? host.slice(4) : `www.${host}`
     return `${url.protocol}//${twin}${url.port ? `:${url.port}` : ""}/*`
 }
+
+const changedMeanwhile = () => fail("changed", "This site changed meanwhile.")
 
 function fail(reason: SourceAddFailure, message: string): SourceAddResult {
     return { ok: false, reason, message }
@@ -343,6 +347,8 @@ function draftedList(drafted: unknown): DerivedSeedList {
 // and live check a new site gets. Only the list comes from the draft: the seed keeps its id, domains and
 // address patterns, so the titles already filed under it keep resolving under the same ids.
 export async function deriveSeedList(seed: SiteProfile, url: URL, signals: CaptureSignals): Promise<SourceAddResult> {
+    const row = await seedRowOf(seed)
+    if (!row) return changedMeanwhile()
     const source = sourceRegistry.get(seed.id)
     const identity = source?.parseMangaUrl?.(url) ?? undefined
     if (!source || !identity) {
@@ -364,8 +370,9 @@ export async function deriveSeedList(seed: SiteProfile, url: URL, signals: Captu
             "Found this title's page but no chapter list in it, so new chapters are still picked up when you open the site."
         )
     }
-    const saved = await saveDerivedSeedList(seed, tiered.tier === "tab" ? { ...derived, listSource: "tab" } : derived)
-    if (!saved) return fail("unsupported", "This site is already added.")
+    const saved = await saveDerivedSeedList(row, tiered.tier === "tab" ? { ...derived, listSource: "tab" } : derived)
+    if (saved === "changed") return changedMeanwhile()
+    if (saved === "refused") return fail("unsupported", "Couldn't work out this site's chapter list from this page.")
     return {
         ok: true,
         id: seed.id,
@@ -394,7 +401,7 @@ async function reprobeOnVisitSite(site: SiteProfile, url: URL): Promise<SourceAd
             "Found this title's page but no chapter list in it, so new chapters are still picked up when you open the site."
         )
     }
-    if (!(await saveReprobedSite(site, tiered.tier))) return fail("unsupported", "This site changed meanwhile.")
+    if (!(await saveReprobedSite(site, tiered.tier))) return changedMeanwhile()
     return {
         ok: true,
         id: site.id,
@@ -412,7 +419,8 @@ const derivingSeeds = new Set<string>()
 // The user's visit to a site they already track as recognition-only, or added as on-visit, is what gives it a
 // list back. This runs without a click, so it asks for nothing: no host access means nothing happens, and a
 // site whose list could not be worked out is left alone for a day rather than checked again on every chapter
-// page. Why it could not is kept for the fix-it page.
+// page. Why it could not is kept for the fix-it page. A site that changed while it was checked was not judged at
+// all, so nothing is kept and the next visit checks it again.
 export async function deriveSeedListOnVisit(tabId: number, rawUrl: string): Promise<void> {
     const url = parseUrl(rawUrl)
     if (!url) return
@@ -430,11 +438,18 @@ export async function deriveSeedListOnVisit(tabId: number, rawUrl: string): Prom
         if (!signals) return
         await browser.storage.local.set({ [SEED_DERIVE_STAMPS_KEY]: { ...stamps, [target.id]: Date.now() } })
         const result = seed ? await deriveSeedList(seed, url, signals) : await reprobeOnVisitSite(target, url)
+        if (!result.ok && result.reason === "changed") return await forgetDeriveStamp(target.id)
         await noteListReadResult(target.id, result.ok ? undefined : result.message).catch(() => undefined)
         if (!result.ok) diag.info("add-site", `no chapter list derived for ${target.id}`, { reason: result.reason })
     } finally {
         derivingSeeds.delete(target.id)
     }
+}
+
+async function forgetDeriveStamp(sourceId: string): Promise<void> {
+    const stored = await browser.storage.local.get(SEED_DERIVE_STAMPS_KEY)
+    const { [sourceId]: _stamp, ...rest } = (stored[SEED_DERIVE_STAMPS_KEY] ?? {}) as Record<string, number>
+    await browser.storage.local.set({ [SEED_DERIVE_STAMPS_KEY]: rest })
 }
 
 // The tab's page, only while it is still the chapter page being asked about and looks like a reader.

@@ -42,7 +42,7 @@ test("the sidebar collapses to an icon rail, navigates, and remembers the choice
         const expand = page.getByRole("button", { name: "Expand sidebar" })
         await expect(expand).toHaveAttribute("aria-expanded", "false")
         await expect.poll(async () => (await sidebar(page).boundingBox()).width).toBeLessThan(80)
-        expect(await labelOpacity(page, "Library")).toBe("0")
+        await expect.poll(() => labelOpacity(page, "Library")).toBe("0")
         await expect(page.locator(".brand-name")).toBeHidden()
         await expect(page.locator(".sidebar-version")).toBeHidden()
         const icons = nav(page).locator("svg.nav-icon")
