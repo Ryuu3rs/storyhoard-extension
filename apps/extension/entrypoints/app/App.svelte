@@ -546,7 +546,8 @@
 
     // Sources excluded from aggregate search (Home search + mirror finder). Mirrors
     // settings.searchDisabledSourceIds and is updated optimistically on toggle.
-    let searchDisabledSourceIds = $state<string[]>([])
+    // Undefined until the stored settings are read: a list built on the default would replace the user's.
+    let searchDisabledSourceIds = $state<string[] | undefined>()
     let checkingUpdates = $state(false)
     let detailManga = $state<LibraryManga | null>(null)
     let changeDialog = $state<{ mangaId: string; title: string; candidate: SourceCandidate | null } | null>(null)
@@ -662,6 +663,8 @@
             await load()
             loaded = true
             if (import.meta.env.PERF_HARNESS) void tick().then(() => markAfterPaint("amr:app-library-painted"))
+        } catch (cause) {
+            console.warn("[StoryHoard] The library page could not be read", cause)
         } finally {
             // Also when the load failed: the click that opened this page is answered either way.
             if (openLink) {
@@ -670,6 +673,7 @@
                 window.history.replaceState(null, "", window.location.pathname)
             }
         }
+        if (!loaded) await recoverReads()
         // After the full list, which starts the background's views afresh, so the labels match the rows.
         void sources.loadLabels()
         try {
@@ -911,18 +915,41 @@
         }, 1000)
     }
 
+    let settingsRead = false
+    function applySettings(next: AppSettings) {
+        settingsStore.set(next)
+        updateIntervalSelection = next.updateIntervalMinutes
+        noGapSelection = next.noGapContinuous
+        autoPauseDays = next.autoPauseDays ?? 0
+        searchDisabledSourceIds = next.searchDisabledSourceIds ?? []
+        settingsRead = true
+    }
+
+    // Reads again what could not be read, once the background is up. Reads that fail meanwhile share the run.
+    let recovery: Promise<void> | undefined
+    function recoverReads(): Promise<void> {
+        const upToDate = () => settingsRead && libraryStore.loaded && !libraryStore.failed
+        if (upToDate()) return Promise.resolve()
+        recovery ??= backgroundStatus
+            .repeat([
+                async () => {
+                    if (!upToDate()) await refresh()
+                    return upToDate()
+                }
+            ])
+            .finally(() => (recovery = undefined))
+        return recovery
+    }
+
     async function load() {
         loading = true
         try {
-            const [, nextSettings] = await Promise.all([
-                libraryStore.list().then(rows => libraryStore.set(rows)),
-                sendRuntimeMessage<AppSettings>({ type: "settings:get" })
+            const ticket = libraryStore.ticket()
+            // The settings are applied even when the library cannot be read, so its page never shows the defaults.
+            await Promise.all([
+                libraryStore.list().then(rows => libraryStore.set(rows, ticket)),
+                sendRuntimeMessage<AppSettings>({ type: "settings:get" }).then(applySettings)
             ])
-            settingsStore.set(nextSettings)
-            updateIntervalSelection = nextSettings.updateIntervalMinutes
-            noGapSelection = nextSettings.noGapContinuous
-            autoPauseDays = nextSettings.autoPauseDays ?? 0
-            searchDisabledSourceIds = nextSettings.searchDisabledSourceIds ?? []
 
             void loadUnresolved()
             statsVersion += 1
@@ -939,6 +966,9 @@
                 if (result) extensionUpdate = result
             })
             reconcileIds = libraryStore.rows.filter(needsLiveSource).map(m => m.id)
+        } catch (cause) {
+            void recoverReads()
+            throw cause
         } finally {
             loading = false
         }
@@ -957,18 +987,17 @@
         const [current, nextSettings] = await Promise.all([
             libraryStore.update(batch),
             sendRuntimeMessage<AppSettings>({ type: "settings:get" })
-        ])
+        ]).catch(cause => {
+            void recoverReads()
+            throw cause
+        })
         // A newer refresh() call started while this one was in flight - let it win.
         if (!current) return
 
-        settingsStore.set(nextSettings)
-        updateIntervalSelection = nextSettings.updateIntervalMinutes
-        noGapSelection = nextSettings.noGapContinuous
-        autoPauseDays = nextSettings.autoPauseDays ?? 0
+        applySettings(nextSettings)
         void sources.loadLabels()
         void sources.loadList()
         void sources.loadAdded()
-        searchDisabledSourceIds = nextSettings.searchDisabledSourceIds ?? []
         statsVersion += 1
         void sendRuntimeMessage<typeof updateStatus>({ type: "updates:get" }).then(result => {
             updateStatus = result

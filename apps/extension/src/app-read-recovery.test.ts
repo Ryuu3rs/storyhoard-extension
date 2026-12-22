@@ -1,0 +1,249 @@
+import { parseHTML } from "linkedom"
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
+import { defaultSettings } from "./settings"
+
+const dom = parseHTML("<!doctype html><html><head></head><body></body></html>")
+for (const name of ["window", "document", "navigator", "Node", "Element", "HTMLElement", "Text", "Comment", "Event"])
+    vi.stubGlobal(name, (dom as unknown as Record<string, unknown>)[name])
+// Svelte reads firstChild and nextSibling through the getters on Node.prototype; linkedom answers them only on
+// its subclasses, so the base getters are pointed there.
+for (const key of ["firstChild", "nextSibling"]) {
+    Object.defineProperty(dom.Node.prototype, key, {
+        configurable: true,
+        get(this: object) {
+            for (let proto = Object.getPrototypeOf(this); proto && proto !== dom.Node.prototype; ) {
+                const getter = Object.getOwnPropertyDescriptor(proto, key)?.get
+                if (getter) return getter.call(this)
+                proto = Object.getPrototypeOf(proto)
+            }
+            return null
+        }
+    })
+}
+
+vi.mock("./core/views/covers", async importOriginal => ({
+    ...(await importOriginal<typeof import("./core/views/covers")>()),
+    savedCoversFor: async () => new Map()
+}))
+
+const sendMessage = vi.fn()
+const event = { addListener: () => undefined, removeListener: () => undefined }
+let hear: Array<(message: unknown, sender: unknown) => void> = []
+vi.stubGlobal("browser", {
+    runtime: {
+        id: "storyhoard",
+        sendMessage,
+        onMessage: { ...event, addListener: (listener: (typeof hear)[number]) => hear.push(listener) },
+        getManifest: () => ({ version: "0.0.0", host_permissions: [] }),
+        getURL: (path: string) => `chrome-extension://storyhoard/${path.replace(/^\//, "")}`,
+        getPlatformInfo: async () => ({ os: "win" })
+    },
+    permissions: {
+        getAll: async () => ({ origins: [] }),
+        contains: async () => false,
+        onAdded: event,
+        onRemoved: event
+    },
+    storage: { local: { get: async () => ({}), set: async () => undefined }, onChanged: event },
+    tabs: { query: async () => [], create: async () => undefined }
+})
+vi.stubGlobal("HTMLMediaElement", class {})
+vi.stubGlobal("__BUILD_ID__", "test")
+vi.stubGlobal(
+    "MutationObserver",
+    class {
+        observe() {}
+        disconnect() {}
+        takeRecords() {}
+    }
+)
+vi.stubGlobal("fetch", async () => new Response(null, { status: 503 }))
+vi.stubGlobal("requestIdleCallback", () => 0)
+Object.defineProperty(dom.document, "visibilityState", { value: "visible" })
+Object.assign(dom.window, {
+    location: { search: "", pathname: "/app.html", href: "chrome-extension://storyhoard/app.html" }
+})
+
+type Request = { type: string; ids?: string[]; settings?: Record<string, unknown> }
+const DB_DOWN = { ok: false, error: { code: "REQUEST_FAILED", message: "Internal error opening backing store" } }
+const MINUTE = 60_000
+const titles = ["a", "b", "c"].map((id, i) => ({
+    id: `reader.example:manga:${id}`,
+    title: `Title ${id}`,
+    normalizedTitle: `title ${id}`,
+    sourceId: "reader.example",
+    sourceUrl: `https://reader.example/manga/${id}/chapter-1`,
+    authors: [],
+    status: "unknown",
+    addedAt: 1,
+    updatedAt: 9 - i
+}))
+const sourceList = ["one.example", "two.example"].map((id, i) => ({
+    id,
+    label: id,
+    position: i + 1,
+    official: false,
+    domains: [id],
+    capabilities: [],
+    canSearch: true
+}))
+
+let failing: Set<string>
+
+function answer(request: Request): unknown {
+    if (failing.has(request.type)) return DB_DOWN
+    if (request.type === "library:list") return { ok: true, data: titles }
+    if (request.type === "settings:get")
+        return { ok: true, data: { ...defaultSettings, searchDisabledSourceIds: ["two.example"] } }
+    if (request.type === "settings:update") return { ok: true, data: { ...defaultSettings, ...request.settings } }
+    if (request.type === "sources:list") return { ok: true, data: sourceList }
+    if (request.type === "health:ping") return { ok: true, data: true }
+    if (request.type === "source:permission:check") return { ok: true, data: false }
+    return { ok: true, data: [] }
+}
+
+const asked = (type: string) => sendMessage.mock.calls.map(([r]) => r as Request).filter(r => r.type === type)
+
+async function wait(ms: number) {
+    const { flushSync } = await import("svelte")
+    await vi.advanceTimersByTimeAsync(ms)
+    flushSync()
+}
+
+// linkedom calls Svelte's one shared click listener with the button as its element, which Svelte ignores, so the
+// handler it keeps on the button is called instead.
+function press(button: HTMLElement) {
+    const kept = Object.getOwnPropertySymbols(button).map(
+        key => (button as unknown as Record<symbol, { click?: () => void } | undefined>)[key]?.click
+    )
+    const handler = kept.find(click => click !== undefined)
+    if (!handler) throw new Error("the button has no click handler")
+    handler.call(button)
+}
+
+async function openApp(section: "Library" | "Sources" = "Library") {
+    const { mount } = await import("svelte")
+    const { nav } = await import("./ui/stores/nav.svelte")
+    nav.section = section
+    // Loaded up front, so a page's own lazy import does not outlive the fake clock.
+    await import("../entrypoints/app/sections/LibrarySection.svelte")
+    await import("../entrypoints/app/sections/SourcesSection.svelte")
+    const { default: App } = await import("../entrypoints/app/App.svelte")
+    const { libraryStore } = await import("./ui/stores/library.svelte")
+    const target = document.createElement("div")
+    document.body.append(target)
+    mount(App, { target })
+    await wait(0)
+    await vi.dynamicImportSettled()
+    await wait(0)
+    const switchFor = (id: string) =>
+        [...target.querySelectorAll("button")].find(b => b.getAttribute("aria-label") === `Search ${id}`)!
+    return { target, libraryStore, switchFor }
+}
+
+beforeEach(() => {
+    vi.resetModules()
+    vi.useFakeTimers()
+    vi.spyOn(console, "warn").mockImplementation(() => undefined)
+    failing = new Set()
+    hear = []
+    sendMessage.mockReset()
+    sendMessage.mockImplementation(async (request: Request) => answer(request))
+    document.body.innerHTML = ""
+})
+afterEach(() => {
+    vi.useRealTimers()
+    vi.restoreAllMocks()
+})
+
+describe("the full page when its first library read fails", { timeout: 30_000 }, () => {
+    it("reads the library itself once the database opens again, and finishes opening", async () => {
+        failing = new Set(["library:list", "library:rows", "health:ping"])
+        const { target, libraryStore } = await openApp()
+        expect(libraryStore.failed).toBe(true)
+
+        await wait(10 * MINUTE)
+        expect(asked("library:list")).toHaveLength(1)
+        expect(asked("source:permission:check")).toHaveLength(0)
+
+        failing.clear()
+        await wait(MINUTE)
+
+        expect(libraryStore.rows.map(row => row.title)).toEqual(["Title a", "Title b", "Title c"])
+        expect(target.textContent).toContain("Title c")
+        expect(target.textContent).not.toContain("could not read your library")
+        expect(asked("library:list")).toHaveLength(2)
+        expect(asked("source:permission:check").length).toBeGreaterThan(0)
+    })
+
+    it("still applies the stored settings", async () => {
+        failing = new Set(["library:list"])
+        await openApp()
+        const { settingsStore } = await import("./ui/stores/settings.svelte")
+        expect(settingsStore.value?.searchDisabledSourceIds).toEqual(["two.example"])
+    })
+
+    it("stops asking when the background answers but the list keeps failing", async () => {
+        failing = new Set(["library:list"])
+        await openApp()
+        await wait(60 * MINUTE)
+        const reads = asked("library:list").length
+        expect(reads).toBeLessThanOrEqual(7)
+        await wait(60 * MINUTE)
+        expect(asked("library:list")).toHaveLength(reads)
+    })
+})
+
+describe("a title changed while the first library read is slow", { timeout: 30_000 }, () => {
+    it("is not put back to how it was when that read answers last", async () => {
+        const lists: Array<(rows: unknown) => void> = []
+        sendMessage.mockImplementation(async (request: Request) =>
+            request.type === "library:list" ? new Promise(resolve => lists.push(resolve)) : answer(request)
+        )
+        const { libraryStore } = await openApp()
+        const message = { type: "core:changes", batch: [{ table: "manga", ids: [titles[0]!.id] }] }
+        for (const listener of hear) listener(message, { url: "chrome-extension://storyhoard/background.js" })
+        await wait(1_000)
+        expect(lists).toHaveLength(2)
+
+        lists[1]!({ ok: true, data: [{ ...titles[0]!, title: "New name" }, titles[1], titles[2]] })
+        await wait(0)
+        lists[0]!({ ok: true, data: titles })
+        await wait(0)
+
+        expect(libraryStore.rows[0]!.title).toBe("New name")
+    })
+})
+
+describe("the full page when every read answers", { timeout: 30_000 }, () => {
+    it("reads the library once", async () => {
+        const { target } = await openApp()
+        await wait(10 * MINUTE)
+        expect(target.textContent).toContain("Title a")
+        expect(asked("library:list")).toHaveLength(1)
+        expect(asked("settings:get").length).toBeLessThanOrEqual(2)
+    })
+})
+
+describe("the title search switches when the settings could not be read", { timeout: 30_000 }, () => {
+    it("save nothing built on the defaults, and keep the stored choices once the settings are read", async () => {
+        failing = new Set(["settings:get"])
+        const { switchFor } = await openApp("Sources")
+        const { sources } = await import("./ui/stores/sources.svelte")
+        await sources.loadList()
+        await wait(0)
+        expect(switchFor("one.example")).toBeDefined()
+        press(switchFor("one.example"))
+        await wait(0)
+        expect(asked("settings:update")).toEqual([])
+
+        failing.clear()
+        await wait(MINUTE)
+        expect(switchFor("two.example").getAttribute("aria-checked")).toBe("false")
+        press(switchFor("one.example"))
+        await wait(0)
+        expect(asked("settings:update").map(r => r.settings)).toEqual([
+            { searchDisabledSourceIds: ["two.example", "one.example"] }
+        ])
+    })
+})

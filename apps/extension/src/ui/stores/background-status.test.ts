@@ -131,3 +131,53 @@ describe("a page whose background answers", () => {
         expect(backgroundStatus.down).toBe(false)
     })
 })
+
+describe("reads repeated after they failed", () => {
+    const DOWN = { ok: false, error: { code: "REQUEST_FAILED", message: "backing store" } }
+    const HOUR = 60 * 60_000
+    const pings = () => sendMessage.mock.calls.filter(([r]) => (r as { type: string }).type === "health:ping").length
+
+    it("are not made while the library cannot be opened, and once each when it can", async () => {
+        vi.useFakeTimers()
+        const { backgroundStatus } = await fresh()
+        sendMessage.mockResolvedValue(DOWN)
+        const read = vi.fn(async () => true)
+        const other = vi.fn(async () => true)
+        const repeated = backgroundStatus.repeat([read, other])
+
+        await vi.advanceTimersByTimeAsync(HOUR)
+        expect(read).not.toHaveBeenCalled()
+        expect(pings()).toBeGreaterThan(5)
+        expect(pings()).toBeLessThan(150)
+
+        sendMessage.mockResolvedValue({ ok: true, data: true })
+        await vi.advanceTimersByTimeAsync(60_000)
+        await repeated
+        expect(read).toHaveBeenCalledTimes(1)
+        expect(other).toHaveBeenCalledTimes(1)
+    })
+
+    it("are repeated alone when the others answered, and given up when they never do", async () => {
+        vi.useFakeTimers()
+        const { backgroundStatus } = await fresh()
+        sendMessage.mockResolvedValue({ ok: true, data: true })
+        const good = vi.fn(async () => true)
+        const broken = vi.fn(async () => {
+            throw new Error("bad row")
+        })
+        const repeated = backgroundStatus.repeat([good, broken])
+
+        await vi.advanceTimersByTimeAsync(HOUR)
+        await repeated
+        expect(good).toHaveBeenCalledTimes(1)
+        expect(broken).toHaveBeenCalledTimes(6)
+    })
+
+    it("send nothing when no read failed", async () => {
+        vi.useFakeTimers()
+        const { backgroundStatus } = await fresh()
+        await backgroundStatus.repeat([])
+        await vi.advanceTimersByTimeAsync(HOUR)
+        expect(sendMessage).not.toHaveBeenCalled()
+    })
+})

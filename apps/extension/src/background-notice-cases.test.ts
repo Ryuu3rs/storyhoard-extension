@@ -294,6 +294,40 @@ describe("the popup when its library read fails", () => {
         expect(target.textContent).toContain(EMPTY_LIBRARY)
         expect(target.textContent).not.toContain("could not read your library")
     })
+
+    it("reads the failed parts again once the library opens, and nothing while it does not", async () => {
+        let opens = false
+        const row = { id: "t1", title: "Lantern", sourceId: "reader.example", sourceUrl: "", updatedAt: 1 }
+        const calls = (type: string) =>
+            sendMessage.mock.calls.filter(([request]) => (request as Request).type === type).length
+        vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] })
+        const { flushSync, mount } = await import("svelte")
+        vi.resetModules()
+        sendMessage.mockImplementation(async (request: Request) => {
+            if (request.type === "settings:get") return { ok: true, data: {} }
+            if (!opens) return { ok: false, error: { code: "REQUEST_FAILED", message: DB_DOWN } }
+            if (request.type === "library:overview")
+                return { ok: true, data: { rows: [row], unreadCount: 0, sourceIds: ["reader.example"] } }
+            return { ok: true, data: { supported: false } }
+        })
+        const { default: Popup } = await import("../entrypoints/popup/App.svelte")
+        const target = document.createElement("div")
+        document.body.append(target)
+        mount(Popup, { target })
+        await vi.advanceTimersByTimeAsync(10 * 60_000)
+        expect(calls("library:overview")).toBe(1)
+
+        opens = true
+        await vi.advanceTimersByTimeAsync(2 * 60_000)
+        flushSync()
+
+        expect(target.textContent).toContain("Lantern")
+        expect(target.textContent).not.toContain("could not read your library")
+        expect(target.querySelector("[data-background-down]")).toBeNull()
+        expect(calls("library:overview")).toBe(2)
+        expect(calls("page:current")).toBe(2)
+        expect(calls("settings:get")).toBe(1)
+    })
 })
 
 describe("the library shelf a page shows", () => {

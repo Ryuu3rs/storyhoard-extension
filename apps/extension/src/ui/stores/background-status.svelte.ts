@@ -13,6 +13,7 @@ export const BACKGROUND_PROBE_TIMEOUT_MS = 15_000
 // After a missed message on a page that had answers, or a probe that found the library unreadable, how long
 // until the store asks again by itself, doubling up to the last value while the background stays away.
 const RECHECK_MS = [2_000, 4_000, 8_000, 16_000, 32_000, 60_000]
+const recheckDelay = (asked: number) => RECHECK_MS[Math.min(asked, RECHECK_MS.length - 1)]
 
 // Reads that answer only once the library database opened, so one that succeeds proves the library readable.
 const LIBRARY_READS: ReadonlySet<string> = new Set(["library:list", "library:overview", "library:rows", "library:get"])
@@ -85,12 +86,28 @@ class BackgroundStatusStore {
 
     #scheduleRecheck(): void {
         if (this.#recheck !== undefined) return
-        const wait = RECHECK_MS[Math.min(this.#rechecks, RECHECK_MS.length - 1)]
+        const wait = recheckDelay(this.#rechecks)
         this.#rechecks += 1
         this.#recheck = setTimeout(() => {
             this.#recheck = undefined
             void this.check()
         }, wait)
+    }
+
+    // Runs reads that failed again until each one answers true. A try waits for a probe to find the library
+    // readable, so while the background stays down it is sent probes, further and further apart, and no reads. A
+    // read that still fails with the background up is given up after a few tries.
+    async repeat(reads: readonly (() => Promise<boolean>)[]): Promise<void> {
+        let left = reads
+        let tries = 0
+        for (let waits = 0; left.length > 0 && tries < RECHECK_MS.length && !this.#unreachable; waits += 1) {
+            await new Promise(resolve => setTimeout(resolve, recheckDelay(waits)))
+            await this.check()
+            if (this.down) continue
+            tries += 1
+            const done = await Promise.all(left.map(read => read().catch(() => false)))
+            left = left.filter((_, i) => !done[i])
+        }
     }
 
     // One small request that opens the library database. Resolves once it is answered, refused, or out of time.
