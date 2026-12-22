@@ -31,7 +31,7 @@ export { inSlowLane, readProfileHealth, recordProfileRuns, type ProfileRunObserv
 export { runSourceMigrationSeed } from "./seed-register"
 export { onSiteApprovalsChanged } from "./site-approvals"
 export { recordChallengedSites } from "./site-session"
-export { isReadSource, visitTo } from "./site-visit"
+export { isPostOutsideSeries, isReadSource, visitTo } from "./site-visit"
 export { getRankedSourceOrder, labelForSource, listSourceLabels, listSourcePingTargets } from "./source-prefs"
 export { isAddableUrl, onSourceDomain, registrableDomain } from "./source-scope"
 export {
