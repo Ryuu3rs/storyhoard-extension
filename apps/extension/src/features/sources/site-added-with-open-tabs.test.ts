@@ -364,6 +364,7 @@ describe.each([
         let release!: () => void
         settingsGate.wait = new Promise(resolve => (release = resolve))
         const marked = panelReport({ markRead: true })
+        settingsGate.wait = undefined
         await follow()
         release()
         expect(await marked).toMatchObject({ tracked: true, mangaId: SECOND_TITLE })
