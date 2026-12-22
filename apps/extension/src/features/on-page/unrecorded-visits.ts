@@ -1,26 +1,28 @@
 import { seriesSlugKey } from "@amr/source-engine"
 import { chapterUrlWithoutPage } from "../../core/chapter-urls"
 import { db, type LibraryManga } from "../../core/db/database"
-import { detectedPageFor, isDetectedSourceId, onSourceDomain, DETECTED_SOURCE_PREFIX } from "../sources"
+import { detectedPageFor, DETECTED_SOURCE_PREFIX, isDetectedSourceId, onSourceDomain } from "../sources"
 
 // The chapter each tab is on, one visit for as long as the tab stays on that page: a page turn or a fragment the
 // reader rewrites is the same visit. `recorded` is set once the library has it. When a site is added or turned on, a
 // visit nothing recorded is recorded then. A removal of its title since the page was opened, here or on another
 // device, sets `titleRemoved`: the visit can still move a title that is in the library forward, but never add it.
-// Held in storage.session too, because the worker is often stopped between opening the page and adding the site.
+//
+// Visits are held in memory only, and one lost when the worker stops is not recorded. What must outlast the worker is
+// a removal, or the page's next fragment would count as a new visit: storage.session holds the tab and page of those,
+// until the tab leaves the page or closes. Callers keep nothing for private windows.
 type Visit = { page: string; at: number; recorded: boolean; titleRemoved?: true }
-const STORE_KEY = "unrecordedVisits"
+const STORE_KEY = "removedTitlePages"
 
 let loaded: Promise<Map<number, Visit>> | undefined
 let saving: Promise<unknown> = Promise.resolve()
 
-// Which page an address is: origin, path and query. The #fragment only counts for "#/..." routing, so a
-// reader that rewrites the fragment as the user scrolls is still one page, while ?ch=5 and ?ch=6 are two.
-export function pageKey(url: URL): string {
-    return url.origin + url.pathname + url.search + (url.hash.startsWith("#/") ? url.hash : "")
+// Only the path says which chapter a page is (detectedPageFor reads nothing else), so the query and the fragment,
+// which can carry a token, are never kept.
+function pageOf(url: string): string {
+    const { origin, pathname } = new URL(chapterUrlWithoutPage(url))
+    return origin + pathname
 }
-
-const pageOf = (url: string): string => pageKey(new URL(chapterUrlWithoutPage(url)))
 
 function visits(): Promise<Map<number, Visit>> {
     loaded ??= load()
@@ -30,15 +32,16 @@ function visits(): Promise<Map<number, Visit>> {
 async function load(): Promise<Map<number, Visit>> {
     try {
         const stored = (await browser.storage?.session?.get(STORE_KEY))?.[STORE_KEY]
-        return new Map(Array.isArray(stored) ? stored : [])
+        const pages = Array.isArray(stored) ? (stored as [number, string][]) : []
+        return new Map(pages.map(([tabId, page]) => [tabId, { page, at: 0, recorded: true, titleRemoved: true }]))
     } catch {
         return new Map()
     }
 }
 
 function save(held: Map<number, Visit>): void {
-    const entries = [...held]
-    saving = saving.then(() => browser.storage?.session?.set({ [STORE_KEY]: entries })).catch(() => undefined)
+    const pages = [...held].flatMap(([tabId, { page, titleRemoved }]) => (titleRemoved ? [[tabId, page]] : []))
+    saving = saving.then(() => browser.storage?.session?.set({ [STORE_KEY]: pages })).catch(() => undefined)
 }
 
 export async function noteVisit(tabId: number, url: string, recorded: boolean): Promise<void> {
@@ -46,28 +49,28 @@ export async function noteVisit(tabId: number, url: string, recorded: boolean): 
     const page = pageOf(url)
     const visit = held.get(tabId)
     if (visit?.page === page) {
-        if (!recorded || visit.recorded) return
-        held.set(tabId, { ...visit, recorded })
-    } else {
-        held.set(tabId, { page, at: Date.now(), recorded })
+        visit.recorded ||= recorded
+        return
     }
-    save(held)
+    held.set(tabId, { page, at: Date.now(), recorded })
+    if (visit?.titleRemoved) save(held)
 }
 
 export async function forgetVisit(tabId: number): Promise<void> {
     const held = await visits()
-    if (held.delete(tabId)) save(held)
+    const visit = held.get(tabId)
+    held.delete(tabId)
+    if (visit?.titleRemoved) save(held)
 }
 
-// Hands this page's visit to the one caller that records it, and says whether it may add its title. Undefined when
-// it is recorded already.
-export async function takeVisit(tabId: number, url: string): Promise<{ mayAdd: boolean } | undefined> {
-    const held = await visits()
-    const visit = held.get(tabId)
+// Hands this page's visit to the one caller that records it. What it returns says, whenever it is asked, whether the
+// visit may add its title: a removal can still land before the visit is written. Undefined when it is recorded
+// already.
+export async function takeVisit(tabId: number, url: string): Promise<(() => boolean) | undefined> {
+    const visit = (await visits()).get(tabId)
     if (!visit || visit.recorded || visit.page !== pageOf(url)) return undefined
-    held.set(tabId, { ...visit, recorded: true })
-    save(held)
-    return { mayAdd: !visit.titleRemoved }
+    visit.recorded = true
+    return () => !visit.titleRemoved
 }
 
 export type RemovedTitle = { id: string } & {
@@ -77,23 +80,39 @@ export type RemovedTitle = { id: string } & {
         | undefined
 }
 
-// Titles left the library, at `at`: pages of them opened before then no longer add them.
+// Titles leave the library, at `at`: pages of them opened before then no longer add them. An open page whose visit
+// was lost with the worker counts as opened before.
 export async function noteTitlesRemoved(titles: readonly RemovedTitle[], at = Date.now()): Promise<void> {
+    if (titles.length === 0) return
     const held = await visits()
+    const open = new Map(held)
+    for (const { id, url, incognito } of await openTabs()) {
+        if (id === undefined || !url || incognito || held.has(id) || !detectedPageFor(url)) continue
+        open.set(id, { page: pageOf(url), at: 0, recorded: true })
+    }
+    let bySlug: Map<string, RemovedTitle[]> | undefined
     let changed = false
-    for (const [tabId, { page, at: openedAt, titleRemoved }] of [...held]) {
-        const open = titleRemoved || openedAt > at ? undefined : detectedPageFor(page)
-        if (!open) continue
-        const slug = seriesSlugKey(open.sourceMangaId)
-        for (const title of titles) {
-            if (!namesSeries(title, slug) || !(await isOnSite(title, new URL(page).hostname, open.sourceId))) continue
-            const visit = held.get(tabId)
-            if (visit?.page === page) held.set(tabId, { ...visit, titleRemoved: true })
+    for (const [tabId, visit] of open) {
+        const page = visit.titleRemoved || visit.at > at ? undefined : detectedPageFor(visit.page)
+        if (!page) continue
+        bySlug ??= titlesBySlug(titles)
+        for (const title of bySlug.get(seriesSlugKey(page.sourceMangaId)) ?? []) {
+            if (!(await isOnSite(title, new URL(visit.page).hostname))) continue
+            visit.titleRemoved = true
+            if (!held.has(tabId)) held.set(tabId, visit)
             changed = true
             break
         }
     }
     if (changed) save(held)
+}
+
+async function openTabs() {
+    try {
+        return await browser.tabs.query({})
+    } catch {
+        return []
+    }
 }
 
 const addressesOf = (title: RemovedTitle): URL[] =>
@@ -102,21 +121,32 @@ const addressesOf = (title: RemovedTitle): URL[] =>
     )
 
 // Whatever the title's id says, any address it had can name the series: a site can change the id it gives one.
-function namesSeries(title: RemovedTitle, slug: string): boolean {
-    const names = [
-        title.id.split(":manga:")[1],
-        title.sourceMangaId,
-        ...addressesOf(title).flatMap(address => address.pathname.split("/"))
-    ]
-    return names.some(name => !!name && seriesSlugKey(name) === slug)
+function titlesBySlug(titles: readonly RemovedTitle[]): Map<string, RemovedTitle[]> {
+    const bySlug = new Map<string, RemovedTitle[]>()
+    for (const title of titles) {
+        const names = [
+            title.id.split(":manga:")[1],
+            title.sourceMangaId,
+            ...addressesOf(title).flatMap(address => address.pathname.split("/"))
+        ]
+        for (const slug of new Set(names.flatMap(name => (name ? [seriesSlugKey(name)] : [])))) {
+            const named = bySlug.get(slug)
+            if (named) named.push(title)
+            else bySlug.set(slug, [title])
+        }
+    }
+    return bySlug
 }
 
-// A title that names no site counts as on this one: losing a visit is better than bringing a removed title back.
-async function isOnSite(title: RemovedTitle, host: string, detectedSourceId: string): Promise<boolean> {
-    const sourceId = title.sourceId ?? title.id.split(":manga:")[0]!
-    if ((isDetectedSourceId(sourceId) ? sourceId : DETECTED_SOURCE_PREFIX + sourceId) === detectedSourceId) return true
-    const profile = (await db.archProfiles.get(sourceId))?.profile as { domains?: unknown } | undefined
-    const domains = Array.isArray(profile?.domains) ? profile.domains.filter(domain => typeof domain === "string") : []
-    const hosts = [...addressesOf(title).map(address => address.hostname), ...domains]
+// A site the user added has its host as its id, and a detected one "detected:" and its host. A title that names no
+// site at all counts as on this one: losing a visit is better than bringing a removed title back.
+async function isOnSite(title: RemovedTitle, host: string): Promise<boolean> {
+    const hosts = addressesOf(title).map(address => address.hostname)
+    for (const sourceId of new Set([title.id.split(":manga:")[0]!, title.sourceId ?? ""])) {
+        const named = isDetectedSourceId(sourceId) ? sourceId.slice(DETECTED_SOURCE_PREFIX.length) : sourceId
+        if (named.includes(".")) hosts.push(named)
+        const profile = (await db.archProfiles.get(sourceId))?.profile as { domains?: unknown } | undefined
+        if (Array.isArray(profile?.domains)) hosts.push(...profile.domains.filter(domain => typeof domain === "string"))
+    }
     return hosts.length === 0 || onSourceDomain(host, hosts)
 }

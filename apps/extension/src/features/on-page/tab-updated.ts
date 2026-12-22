@@ -19,13 +19,19 @@ import { chapterUrlWithoutPage } from "../../core/chapter-urls"
 import { getSettings } from "../../settings"
 import { captureChapter, clearAddAvailableBadge, nameTitleFromTab, setAddAvailableBadge } from "./capture"
 import { injectPanelForTab } from "./panel-injection"
-import { forgetVisit, noteVisit, pageKey, takeVisit } from "./unrecorded-visits"
+import { forgetVisit, noteVisit, takeVisit } from "./unrecorded-visits"
 import { userSourcesReady } from "../../background/user-sources-ready"
 
 // A single-page reader changes its address without a page load: tabs.onUpdated reports the new url
 // but never status "complete". The page is given a moment to render the new chapter before it is
 // inspected.
 const SPA_SETTLE_MS = 1200
+
+// Which page an address is: origin, path and query. The #fragment only counts for "#/..." routing, so a
+// reader that rewrites the fragment as the user scrolls is still one page, while ?ch=5 and ?ch=6 are two.
+function pageKey(url: URL): string {
+    return url.origin + url.pathname + url.search + (url.hash.startsWith("#/") ? url.hash : "")
+}
 
 // The last page a tab was offered "add" for, so the url event and the later "complete" event for the
 // same navigation inspect the page once.
@@ -180,9 +186,9 @@ function captureVisit(...visit: Parameters<typeof captureChapter>): void {
 // A visit is recorded when the tab's address changes. One that came before its site was added or turned on is
 // recorded here instead, once.
 async function showFollowedPage(tabId: number, rawUrl: string): Promise<void> {
-    const visit = await takeVisit(tabId, rawUrl)
+    const mayAdd = await takeVisit(tabId, rawUrl)
     // On the chapter's own address: the wait between page turns began when nothing read the site.
-    if (visit) captureVisit(chapterUrlWithoutPage(rawUrl), visit)
+    if (mayAdd) captureVisit(chapterUrlWithoutPage(rawUrl), mayAdd)
     await injectPanelForTab(tabId, rawUrl)
 }
 
@@ -227,7 +233,7 @@ async function learnChapterAddressOf(rawUrl: string): Promise<void> {
 export async function handleTabUpdated(
     tabId: number,
     changeInfo: { url?: string | undefined; status?: string | undefined },
-    tab: { url?: string | undefined }
+    tab: { url?: string | undefined; incognito?: boolean }
 ): Promise<void> {
     // Leaving a page drops its "Add available" badge. Awaited so a hint set for the new page below
     // can never be wiped by this clear landing late.
@@ -259,9 +265,8 @@ export async function handleTabUpdated(
 
     if (changeInfo.url && !internal && !isInternalUrl(changeInfo.url)) {
         captureVisit(changeInfo.url)
-        const isRead = chapterSourceOf(changeInfo.url) !== undefined
-        if (isRead || detectedPageFor(changeInfo.url)) await noteVisit(tabId, changeInfo.url, isRead)
-        else await forgetVisit(tabId)
+        if (tab.incognito || !detectedPageFor(changeInfo.url)) await forgetVisit(tabId)
+        else await noteVisit(tabId, changeInfo.url, chapterSourceOf(changeInfo.url) !== undefined)
     }
 
     if (changeInfo.status === "complete" && tab.url && !internal && !isInternalUrl(tab.url)) {

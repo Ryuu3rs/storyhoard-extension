@@ -1357,6 +1357,22 @@ describe("a site added on one device with its chapters open in other tabs", () =
         }
     )
 
+    it.each(["elsewhere.example", "detected:elsewhere.example"])(
+        "removing the title of the same name on %s does not count against the one open here, after a sync either",
+        async sourceId => {
+            const id = `${sourceId}:manga:harbor`
+            const mangaUrl = "https://elsewhere.example/manga/harbor"
+            const elsewhere = { sourceId, sourceMangaId: "harbor", mangaUrl, sourceUrl: `${mangaUrl}/chapter-5` }
+            const [a] = await startWith(title(id, elsewhere), title("y"))
+            await on(a, () => openTab(8, chapterOf("harbor", 6)))
+            await on(a, () => removeHere(id))
+            await sync(a)
+            await sync(a)
+            await on(a, () => siteIsOn(joinTabs))
+            expect(a.manga.map(m => m.id).sort()).toEqual([HARBOR, "y"])
+        }
+    )
+
     it("a removal the account answers a push with keeps the open tab from adding the title", async () => {
         const [a, b] = await startWith(siteTitle(SITE, "harbor", 5), title("y"))
         await on(a, () => openTab(8, chapterOf("harbor", 6)))

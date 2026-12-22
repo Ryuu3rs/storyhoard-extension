@@ -83,6 +83,7 @@ const { putArchProfile } = await import("../../core/repositories/sources")
 const HOST = "reader.example"
 const FIRST_TAB = 7
 const SECOND_TAB = 8
+const THIRD_TAB = 9
 const FIRST_URL = `https://${HOST}/manga/demo-title/chapter-2`
 const SECOND_URL = `https://${HOST}/manga/other-title/chapter-9`
 const SECOND_TITLE = `${HOST}:manga:other-title`
@@ -212,6 +213,7 @@ beforeEach(async () => {
     sourceRegistry.unregister(HOST)
     closeTab(FIRST_TAB)
     closeTab(SECOND_TAB)
+    closeTab(THIRD_TAB)
     openTabs.clear()
     openTabs.set(FIRST_TAB, { url: FIRST_URL, status: "complete" })
     await Promise.all([
@@ -522,6 +524,77 @@ describe("a title removed while a chapter of it stays open", () => {
         expect((await db.manga.get(SECOND_TITLE))?.lastReadChapterNumber).toBe(10)
     })
 
+    it("stays removed when a restore took it out", async () => {
+        const { createBackup, listBackups } = await import("../../core/repositories/backups")
+        const { dataSyncSettingsHandlers } = await import("../data-sync/data-sync-settings-handlers")
+        await addFromFirstTab()
+        await createBackup("auto")
+        const [backup] = await listBackups()
+        await openIn(SECOND_TAB, `https://${HOST}/manga/other-title/chapter-8`)
+        await settle()
+        await switchOff()
+        await open()
+        await loaded()
+        await dataSyncSettingsHandlers["data:backup:restore"]!(
+            { type: "data:backup:restore", id: backup!.id },
+            fromPopup
+        )
+        expect(await siteTitles()).toEqual([])
+        await turnOnFromFirstTab()
+        await settle()
+        expect(await siteTitles()).toEqual([])
+    })
+
+    it("stays removed when the library was cleared", async () => {
+        await openedWhileOff()
+        await libraryHandlers["library:clear"]!({ type: "library:clear" }, fromPopup)
+        await turnOnFromFirstTab()
+        await settle()
+        expect(await siteTitles()).toEqual([])
+    })
+
+    it.each(["address only", "whole chapter"])(
+        "stays removed when that happens while its visit is being read (%s)",
+        async how => {
+            await openedWhileOff()
+            let release!: () => void
+            const gate = new Promise<void>(resolve => (release = resolve))
+            const reading = vi.fn()
+            const match = sourceRegistry.match.bind(sourceRegistry)
+            vi.spyOn(sourceRegistry, "match").mockImplementation(url => {
+                const source = match(url)
+                if (!source) return undefined
+                const resolveChapter: typeof source.resolveChapter = async (...asked) => {
+                    reading()
+                    await gate
+                    if (how === "address only") throw new Error("blocked")
+                    return await source.resolveChapter(...asked)
+                }
+                return { ...source, resolveChapter }
+            })
+            await turnOnFromFirstTab()
+            await vi.waitFor(() => expect(reading).toHaveBeenCalled())
+            await remove(SECOND_TITLE)
+            release()
+            await settle()
+            vi.mocked(sourceRegistry.match).mockRestore()
+            expect(await siteTitles()).toEqual([])
+        }
+    )
+
+    it.each([
+        ["before", [SECOND_TAB, THIRD_TAB]],
+        ["after", [THIRD_TAB, SECOND_TAB]]
+    ])("comes back with the same chapter opened again in a tab listed %s the old one", async (_order, order) => {
+        await openedWhileOff()
+        await remove(SECOND_TITLE)
+        await openIn(THIRD_TAB, SECOND_URL)
+        tabs.query.mockImplementation(async () => order.map(id => ({ id, ...openTabs.get(id)! })))
+        await turnOnFromFirstTab()
+        await settle()
+        expect(await siteTitles()).toEqual([SECOND_TITLE])
+    })
+
     it("does not count against a title of the same name on another site", async () => {
         permissions.contains.mockResolvedValue(false)
         await open()
@@ -581,4 +654,30 @@ it("records nothing for a site removed while the visit was being recorded", asyn
     release()
     await capture
     expect(await secondTab()).toMatchObject({ titles: [], chapters: [] })
+})
+
+it("keeps nothing of a page on a site that was never added, and no private tab's visit at all", async () => {
+    permissions.contains.mockResolvedValue(false)
+    await openIn(SECOND_TAB, "https://nobody.example/manga/secret/chapter-1?token=abc")
+    expect(await fakeBrowser.storage.session.get()).toEqual({})
+
+    openTabs.set(THIRD_TAB, { url: SECOND_URL, status: "complete" })
+    await handleTabUpdated(THIRD_TAB, { url: SECOND_URL, status: "loading" }, { url: SECOND_URL, incognito: true })
+    permissions.contains.mockResolvedValue(true)
+    await addFromFirstTab()
+    await settle()
+    expect(await siteTitles()).toEqual([])
+    expect(await fakeBrowser.storage.session.get()).toEqual({})
+})
+
+it("does not bring cleared history back when a chapter recorded as detected gets its site", async () => {
+    await open()
+    await loaded()
+    await panelReport()
+    expect(await db.progress.count()).toBe(1)
+    await libraryHandlers["library:clear-history"]!({ type: "library:clear-history" }, fromPopup)
+    await addFromFirstTab()
+    expect(await secondTab()).toMatchObject({ titles: [SECOND_TITLE] })
+    expect(await db.progress.count()).toBe(0)
+    expect(await db.historyEvents.count()).toBe(0)
 })

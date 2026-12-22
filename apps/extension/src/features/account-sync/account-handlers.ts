@@ -244,9 +244,8 @@ async function backupBeforePulledDelete(): Promise<void> {
 }
 
 async function removePulled(local: LibraryManga, deletedAt: number): Promise<boolean> {
-    const removed = await removeSyncedMangaUnlessNewer(local.id, deletedAt)
-    if (removed) await noteTitlesRemoved([local]).catch(() => undefined)
-    return removed
+    await noteTitlesRemoved([local]).catch(() => undefined)
+    return await removeSyncedMangaUnlessNewer(local.id, deletedAt)
 }
 
 async function followedSiteOf(sourceId: string | null | undefined): Promise<string | undefined> {

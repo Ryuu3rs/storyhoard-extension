@@ -44,7 +44,7 @@ import {
     isReadSource
 } from "../sources"
 import { getSettings } from "../../settings"
-import { isBotBlocked, noteTitlesRemoved, type RemovedTitle } from "../on-page"
+import { isBotBlocked, noteTitlesRemoved } from "../on-page"
 import { ensureOwnSourceVersions, matchReadChapterByUrl } from "../titles"
 import { libraryOverview, listTitles, titlesByIds, withDisplayValues } from "./library-views"
 import { fetchCoverBlob } from "./covers"
@@ -117,12 +117,14 @@ async function removeFromLibraryAndAccount<T>(
     replacedBy: string | undefined,
     remove: () => Promise<{ removed: readonly string[]; value: T }>
 ): Promise<T> {
-    let leaving: RemovedTitle[] = []
     const { removed, value } = await removeEverywhere(
         async () => {
-            const present = await ids()
-            if (replacedBy === undefined) leaving = (await db.manga.bulkGet([...present])).flatMap(row => row ?? [])
-            return present
+            const leaving = await ids()
+            if (replacedBy === undefined) {
+                const titles = (await db.manga.bulkGet([...leaving])).flatMap(row => row ?? [])
+                await noteTitlesRemoved(titles).catch(() => undefined)
+            }
+            return leaving
         },
         replacedBy,
         remove
@@ -132,8 +134,6 @@ async function removeFromLibraryAndAccount<T>(
     await forgetSyncShadows(removed).catch((error: unknown) =>
         diag.warn("account-sync", "could not forget the shadows of removed titles", { error: String(error) })
     )
-    const gone = new Set(removed)
-    await noteTitlesRemoved(leaving.filter(title => gone.has(title.id))).catch(() => undefined)
     return value
 }
 

@@ -48,7 +48,7 @@ import { seriesNameFromPage, type PageNameSignals } from "./series-name"
 
 // URLs currently being captured - deduplicate concurrent calls for the same URL
 // (e.g. rapid navigation events or the same URL from multiple listener paths).
-const capturingUrls = new Set<string>()
+const capturingUrls = new Map<string, { mayAdd: () => boolean; done: Promise<unknown> }>()
 
 // A page turn in a reader that keeps the page in its address is the same chapter, so it costs no request
 // until this wait has passed. A chapter that failed gets a shorter wait, so a page that recovers still counts.
@@ -80,19 +80,24 @@ function isPageTurnWaiting(chapterUrl: string): boolean {
     return false
 }
 
-// `mayAdd` false: the visit only moves a title already in the library forward, as with automatic adding off.
-export async function captureChapter(rawUrl: string, { mayAdd = true }: { mayAdd?: boolean } = {}) {
+// `mayAdd` false: the visit only moves a title already in the library forward, as with automatic adding off. It is
+// asked again as the title is written, and a visit that may add still runs after one of the same chapter that may not.
+export async function captureChapter(rawUrl: string, mayAdd: () => boolean = () => true) {
     // A chapter read on the www twin of a site the user added is recorded under that site, on its own address. The
     // page number comes off first: the site reads the chapter's address, not one page of it.
     const pageless = chapterUrlWithoutPage(rawUrl)
     const chapterUrl = readByItsOwnSource(pageless) ? pageless : sourceAddressFor(pageless)
     const isPageTurn = pageless !== rawUrl
-    if (capturingUrls.has(chapterUrl) || (isPageTurn && isPageTurnWaiting(chapterUrl))) {
-        return { supported: true as const, added: false as const }
+    if (isPageTurn && isPageTurnWaiting(chapterUrl)) return { supported: true as const, added: false as const }
+    let running = capturingUrls.get(chapterUrl)
+    while (running) {
+        if (running.mayAdd() || !mayAdd()) return { supported: true as const, added: false as const }
+        await running.done.catch(() => undefined)
+        running = capturingUrls.get(chapterUrl)
     }
-    capturingUrls.add(chapterUrl)
+    const capture = doCaptureChapter(chapterUrl, mayAdd)
+    capturingUrls.set(chapterUrl, { mayAdd, done: capture })
     try {
-        const capture = doCaptureChapter(chapterUrl, mayAdd)
         inBackground(capture.then(() => undefined))
         const result = await capture
         if (isPageTurn) {
@@ -115,7 +120,7 @@ function readByItsOwnSource(url: string): boolean {
     }
 }
 
-async function doCaptureChapter(url: string, mayAdd: boolean) {
+async function doCaptureChapter(url: string, mayAdd: () => boolean) {
     const parsedUrl = new URL(url)
     const source = findSource(parsedUrl)
 
@@ -125,7 +130,7 @@ async function doCaptureChapter(url: string, mayAdd: boolean) {
 
     const settings = await getSettings()
     const markRead = settings.markReadOnVisit ?? true
-    if (!settings.autoAdd || !mayAdd) {
+    if (!settings.autoAdd || !mayAdd()) {
         // Auto-add is off, so don't create anything - but still advance read progress for a
         // title already in the library (createIfMissing:false), so opening a chapter on the
         // source site of a book you already track keeps your position current.
@@ -178,6 +183,7 @@ async function doCaptureChapter(url: string, mayAdd: boolean) {
             tracked = await trackExternalChapter({
                 ...visitTo(source, url),
                 completed: markRead,
+                mayCreate: mayAdd,
                 ...(mangaInfo ? { mangaInfo } : {}),
                 matchers: seriesMatchers(source)
             })
@@ -190,6 +196,7 @@ async function doCaptureChapter(url: string, mayAdd: boolean) {
             })
             return { supported: true as const, added: false as const }
         }
+        if (tracked.reason === "not-kept") return { supported: true as const, added: false as const }
         if (!tracked.tracked) {
             diag.warn("capture", "Chapter not recorded: its title could not be read and the address names none", {
                 source: source.manifest.id,
@@ -271,7 +278,8 @@ async function doCaptureChapter(url: string, mayAdd: boolean) {
     const coverUrl = resolved.manga.manga.coverUrl
     const coverFresh = coverUrl ? await hasFreshCover(resolved.manga.manga.id, coverUrl) : false
 
-    await saveResolvedChapter({
+    const saved = await saveResolvedChapter({
+        mayCreate: mayAdd,
         manga: keepStoredIdentity
             ? {
                   ...resolved.manga.manga,
@@ -291,6 +299,7 @@ async function doCaptureChapter(url: string, mayAdd: boolean) {
             updatedAt: Date.now()
         }
     })
+    if (saved === false) return { supported: true as const, added: false as const }
     await foldEarlierVisitRows(resolved.manga.manga.id, resolved.chapter, url)
     // Mark the visited chapter read (ratcheting forward only, never regressing) so reading on
     // the source site keeps progress current, same as the AMR reader would. saveResolvedChapter
