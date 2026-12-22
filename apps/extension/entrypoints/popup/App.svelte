@@ -65,7 +65,7 @@
     // so the click handler can call permissions.request as its very first await: Firefox only honours
     // the request while the click's user gesture is still live.
     let accessHeldBefore = false
-    // Each of the detected site's addresses whose access was already held then: an add gives back only the others.
+    // Each of the detected site's addresses whose access was already held then: an add or turn-on gives back only the others.
     let originsHeldBefore: string[] = []
     // The same for the registered source's chapter on screen, which "Add to library" adds.
     let pageAccessHeld = false
@@ -288,7 +288,7 @@
         message = ""
         findOnSourceId = null
         const origins = $state.snapshot(detected.permissionOrigins)
-        const requestedNow = !accessHeldBefore
+        const grantedOrigins = origins.filter(origin => !originsHeldBefore.includes(origin))
         if (handOffSiteGrant("turn-on", origins)) return
         try {
             if (!(await browser.permissions.request({ origins }))) {
@@ -298,10 +298,11 @@
             const result = await sendRuntimeMessage<TurnOnResult>({
                 type: "source:turn-on",
                 url: activeTab.url,
-                ...(activeTab.id !== undefined ? { tabId: activeTab.id } : {})
+                ...(activeTab.id !== undefined ? { tabId: activeTab.id } : {}),
+                grantedOrigins
             })
+            // As with an add, a turn-on that fails gives back the access it was given itself.
             if (!result.ok) {
-                if (requestedNow) await browser.permissions.remove({ origins }).catch(() => false)
                 message = result.message
                 return
             }
