@@ -67,7 +67,18 @@
 </script>
 
 <script lang="ts">
+    import { onMount } from "svelte"
+    import SiteAccessNotice from "../SiteAccessNotice.svelte"
     import { SITE_BASE } from "../../../src/core/config"
+    import {
+        allSitesHeld,
+        followedThroughAllSites,
+        requestAccess,
+        siteNames,
+        turnOffAllSites,
+        type AllSitesOff
+    } from "../../../src/features/sources/detect-all-sites"
+    import { ALL_SITES_ORIGIN } from "../../../src/features/sources/permissions"
     import { analyticsConfigured } from "../../../src/features/stats/analytics-usage"
     import { communityConfigured } from "../../../src/features/community/community"
     import { openExternal } from "../../../src/ui/open-external"
@@ -82,10 +93,6 @@
         onjumped,
         onlibrarycleared,
         startSignIn,
-        allSitesGranted,
-        followedSitesLost,
-        setDetectAllSites,
-        regrantFollowedSites,
         updateIntervalSelection,
         updateIntervalSaved,
         changeUpdateInterval,
@@ -115,10 +122,6 @@
         onjumped: () => void
         onlibrarycleared: () => void
         startSignIn: () => void
-        allSitesGranted: boolean
-        followedSitesLost: boolean
-        setDetectAllSites: (input: HTMLInputElement) => Promise<void>
-        regrantFollowedSites: () => Promise<void>
         updateIntervalSelection: number
         updateIntervalSaved: boolean
         changeUpdateInterval: (value: string) => Promise<void>
@@ -181,6 +184,55 @@
             onjumped()
         }
     })
+
+    let allSitesGranted = $state(false)
+    let allSitesBusy = $state(false)
+    let allSitesLeftOn = $state<Exclude<AllSitesOff, "off"> | null>(null)
+    let losesAccess = $state<string[]>([])
+    const LEFT_ON = {
+        unread: "This was left on because the sites you follow could not be checked, so try again in a moment.",
+        unkept: "This was left on because your browser did not let the sites you follow keep their access. Try again.",
+        refused:
+            "This could not be turned off because your browser kept the access. You can remove it in your browser's extension settings."
+    }
+
+    async function readAllSites() {
+        allSitesGranted = await allSitesHeld()
+        if (!allSitesGranted) allSitesLeftOn = null
+        // Not waited for: the switch is usable again before the sites have been counted.
+        void followedThroughAllSites()
+            .catch(() => [])
+            .then(sites => (losesAccess = siteNames(sites)))
+    }
+
+    onMount(() => {
+        const onChanged = () => void readAllSites()
+        onChanged()
+        browser.permissions.onAdded.addListener(onChanged)
+        browser.permissions.onRemoved.addListener(onChanged)
+        // A site followed in another tab changes how many lose access.
+        document.addEventListener("visibilitychange", onChanged)
+        return () => {
+            document.removeEventListener("visibilitychange", onChanged)
+            browser.permissions.onAdded.removeListener(onChanged)
+            browser.permissions.onRemoved.removeListener(onChanged)
+        }
+    })
+
+    // The request is the first await so the click still counts as the user's gesture in Firefox.
+    async function setDetectAllSites(input: HTMLInputElement) {
+        allSitesLeftOn = null
+        allSitesBusy = true
+        if (input.checked) {
+            await requestAccess([ALL_SITES_ORIGIN])
+        } else {
+            const result = await turnOffAllSites()
+            if (result !== "off") allSitesLeftOn = result
+        }
+        await readAllSites()
+        input.checked = allSitesGranted
+        allSitesBusy = false
+    }
 
     async function updateSetting(patch: Partial<AppSettings>) {
         try {
@@ -293,19 +345,32 @@
                             asks once for access to all websites. StoryHoard looks at each page you open to see whether
                             it is a reader, and what it reads stays on your device. Off by default.
                         </p>
-                        {#if followedSitesLost}
-                            <p class="notice">
-                                Some sites you follow lost access.
-                                <button class="link-btn" onclick={() => void regrantFollowedSites()}
-                                    >Allow them again</button>
+                        {#if allSitesGranted && import.meta.env.BROWSER !== "firefox"}
+                            <p class="muted">
+                                When you turn this off, your browser asks once more so that account sync, AniList and
+                                the official sources keep working.
+                            </p>
+                        {:else if losesAccess.length > 0}
+                            <p class="muted">
+                                When you turn this off, {losesAccess.length === 1
+                                    ? "1 site you follow loses"
+                                    : `${losesAccess.length} sites you follow lose`} access until you allow {losesAccess.length ===
+                                1
+                                    ? "it"
+                                    : "them"} again with the button shown here.
                             </p>
                         {/if}
+                        {#if allSitesLeftOn}
+                            <p class="notice">{LEFT_ON[allSitesLeftOn]}</p>
+                        {/if}
+                        <SiteAccessNotice />
                     </div>
                     <label class="toggle">
                         <input
                             type="checkbox"
                             aria-label="Detect on all sites"
                             checked={allSitesGranted}
+                            disabled={allSitesBusy}
                             onchange={e => void setDetectAllSites(e.currentTarget)} />
                         <span class="track"></span>
                     </label>
