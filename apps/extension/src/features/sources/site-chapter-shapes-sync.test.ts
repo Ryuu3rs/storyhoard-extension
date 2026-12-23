@@ -9,6 +9,10 @@ import { db, type LibraryManga, type StoredArchProfile } from "../../core/db/dat
 import { incomingArchProfileRow, putArchProfile, wouldDowngradeArchProfile } from "../../core/repositories/sources"
 import { _resetProtectedStoreForTests } from "../../core/protected-store"
 import { storageReturnsCopies } from "../../test-support/fake-storage"
+import { skipPauses } from "../../test-support/skip-pauses"
+
+// An address change nothing recognises waits 1.2 s for the page to settle before anything is offered.
+skipPauses(2000)
 
 vi.mock("./seed-profiles", async importOriginal => ({
     ...(await importOriginal<typeof import("./seed-profiles")>()),
@@ -352,7 +356,7 @@ describe("words after a chapter number", () => {
             await visit(`https://${HOST}/manga/demo-title/chapter-4/${word}`)
         }
         expect(isChapter(DEMO_5)).toBe(true)
-    }, 20000) // each visit to a page no source reads waits out the 1.2 s single-page settle before offering to add
+    }, 20000)
 
     it("comment-like words are refused", () => {
         expect(keyOf("/manga/demo-title/chapter-4/discuss")).toBeUndefined()
