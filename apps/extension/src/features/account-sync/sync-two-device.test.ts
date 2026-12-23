@@ -5198,15 +5198,18 @@ describe("a name an older version cut, on two devices", () => {
 })
 
 describe("one series on two sites, on a device with this version and one that still cuts the name", () => {
-    const pageUrl = "https://demo.example/novel/55511/chapter-5"
-    const nameHere = () => {
+    const nameHere = (id = "here", slug = "55511") => {
         tick()
+        const pageUrl = `https://demo.example/novel/${slug}/chapter-5`
         const signals = { url: pageUrl, ogTitle: "Sword World Online Chapter 5", heading: "Sword World Online" }
         vi.stubGlobal("browser", { ...fakeBrowser, scripting: { executeScript: async () => [{ result: signals }] } })
-        return nameTitleFromPage({ tabId: 1, pageUrl, mangaId: "here", sourceMangaId: "55511" }).finally(() =>
+        return nameTitleFromPage({ tabId: 1, pageUrl, mangaId: id, sourceMangaId: slug }).finally(() =>
             vi.stubGlobal("browser", fakeBrowser)
         )
     }
+    const unnamed = (id = "here", slug = "55511") =>
+        title(id, { title: slug, normalizedTitle: slug, sourceMangaId: slug })
+    const names = (device: Device) => device.manga.map(row => row.title).sort()
     const cutThere = async () => {
         tick()
         await db.manga.put(title("there", { title: "Sword World", normalizedTitle: "sword world", sourceId: "other" }))
@@ -5214,7 +5217,7 @@ describe("one series on two sites, on a device with this version and one that st
 
     it.each(SEEDS)("is one entry whichever name came first (seed %i)", async seed => {
         const [a, b] = await startWith(title("here", { title: "55511", normalizedTitle: "55511" }))
-        const steps = [() => on(a, nameHere), () => on(b, cutThere), () => sync(a), () => sync(b)]
+        const steps = [() => on(a, () => nameHere()), () => on(b, cutThere), () => sync(a), () => sync(b)]
         for (const step of shuffle(steps, rng(seed))) await step()
         await converge(a, b)
         const both = [
@@ -5224,6 +5227,65 @@ describe("one series on two sites, on a device with this version and one that st
         for (const { manga } of [a, b]) expect(manga.map(row => [row.id, row.title]).sort()).toEqual(both)
         expect([...account.rows.values()].map(row => [row.clientId, row.title]).sort()).toEqual(both)
         for (const device of [a, b]) await settled(device)
+    })
+
+    it.each(["A", "a third device"])(
+        "a title removed on B stays removed when the cut name comes from %s",
+        async from => {
+            const [a, b] = await startWith(unnamed())
+            await on(a, () => nameHere())
+            await converge(a, b)
+            await on(b, () => removeHere("here"))
+            const c = from === "A" ? a : newDevice("C")
+            if (c !== a) await sync(c)
+            await on(c, cutThere)
+            if (c !== a) await sync(c)
+            await sync(a)
+            await converge(a, b)
+            for (const { manga } of [a, b]) expect(manga.map(row => row.id)).toEqual(["there"])
+            const live = [...account.rows.values()].filter(row => !row.deleted)
+            expect(live.map(row => row.clientId)).toEqual(["there"])
+        }
+    )
+
+    it.each(SEEDS)("two sites each named on another device both take the cut name (seed %i)", async seed => {
+        const [a, b] = await startWith(unnamed(), unnamed("second", "66611"))
+        const steps = [
+            () => on(a, () => nameHere()),
+            () => on(b, () => nameHere("second", "66611")),
+            () => on(a, () => readHere("here", 7)),
+            () => sync(a),
+            () => sync(b)
+        ]
+        for (const step of shuffle(steps, rng(seed))) await step()
+        await converge(a, b)
+        for (const device of [a, b]) expect(names(device)).toEqual(["Sword World Online", "Sword World Online"])
+        await on(a, cutThere)
+        await converge(a, b)
+        await converge(a, b)
+        for (const device of [a, b]) {
+            expect(names(device)).toEqual(["Sword World", "Sword World", "Sword World"])
+            expect(device.manga.find(row => row.id === "here")!.lastReadChapterNumber).toBe(7)
+            await settled(device)
+        }
+        expect([...account.rows.values()].map(row => row.title)).toEqual(names(a))
+    })
+
+    it("the whole name given back on another device is not cut again", async () => {
+        const [a, b] = await startWith(unnamed())
+        await on(a, () => nameHere())
+        await on(a, cutThere)
+        await converge(a, b)
+        expect(names(a)).toEqual(["Sword World", "Sword World"])
+        await on(b, () => {
+            tick()
+            const name = { title: "Sword World Online", normalizedTitle: "sword world online" }
+            return titles.setSeriesDetails("here", { name })
+        })
+        await converge(a, b)
+        for (const { manga } of [a, b]) {
+            expect(manga.find(row => row.id === "here")!.title).toBe("Sword World Online")
+        }
     })
 })
 

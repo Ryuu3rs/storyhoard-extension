@@ -206,6 +206,15 @@ describe("a series whose name has a reading word in it", () => {
         expect((await db.manga.get(mangaIdOf("55519")))!.title).toBe("Sword World: Online")
     })
 
+    it("stays one entry with a title no page can have named, after a sync too", async () => {
+        await read("55520")
+        await seedTitle("778", "Sword World Online")
+        await db.manga.update(mangaIdOf("778"), { sourceMangaId: undefined } as never)
+        await seedTitle("777", "Sword World")
+        await joinCutNames({ synced: true })
+        expect((await db.manga.get(mangaIdOf("55520")))!.title).toBe("Sword World Online")
+    })
+
     it("the note of which name the page gave stays on this device", async () => {
         await read("55518")
         const { exportDatabase } = await import("../../core/repositories/backups")

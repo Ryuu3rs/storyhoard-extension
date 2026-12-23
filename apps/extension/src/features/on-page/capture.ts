@@ -651,24 +651,30 @@ const isNamedByPage = (title: LibraryManga): boolean => title.pageName !== undef
 
 // The name an older release cut, when the library holds a title under it and none under the whole one but those their
 // page named, which take the cut name as well. Titles of the same series on two sites are one entry by their name, so a
-// second site takes the name the first one was given.
+// second site takes the name the first one was given. After a sync a whole name another site has can be one its page gave
+// on another device, which renames that title itself.
 async function storedCutName(
     name: string,
-    { mangaId, sourceMangaId }: { mangaId: string; sourceMangaId: string }
+    { mangaId, sourceMangaId }: { mangaId: string; sourceMangaId: string },
+    synced = false
 ): Promise<string | undefined> {
     const cut = nameAsOnceCut(name, sourceMangaId)
     if (cut === undefined) return undefined
     const others = (await db.manga.toArray()).filter(row => row.id !== mangaId)
-    if (others.some(row => titleKey(row.title) === titleKey(name) && !isNamedByPage(row))) return undefined
+    const namedElsewhere = (row: LibraryManga): boolean =>
+        synced && !!row.sourceMangaId && nameAsOnceCut(row.title, row.sourceMangaId) !== undefined
+    const keepsName = (row: LibraryManga): boolean => !isNamedByPage(row) && !namedElsewhere(row)
+    if (others.some(row => titleKey(row.title) === titleKey(name) && keepsName(row))) return undefined
     return others.find(row => titleKey(row.title) === titleKey(cut))?.title
 }
 
 // A title under the cut name can arrive after its series was named in full: from a device on an older release, or from a
 // second site whose page does not say. The titles named in full by their own page here then take the cut name, so the
 // series is one entry whichever came first. A name from anywhere else is never touched.
-export async function joinCutNames(): Promise<void> {
+export async function joinCutNames({ synced = false } = {}): Promise<void> {
     for (const title of await db.manga.filter(isNamedByPage).toArray()) {
-        const cut = await storedCutName(title.title, { mangaId: title.id, sourceMangaId: title.sourceMangaId ?? "" })
+        const ids = { mangaId: title.id, sourceMangaId: title.sourceMangaId ?? "" }
+        const cut = await storedCutName(title.title, ids, synced)
         if (cut === undefined) continue
         await db.transaction("rw", db.manga, async () => {
             if ((await db.manga.get(title.id))?.title !== title.title) return
