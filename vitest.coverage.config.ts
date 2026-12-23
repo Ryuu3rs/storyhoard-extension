@@ -1,5 +1,5 @@
 import { defineConfig } from "vitest/config"
-import { fastIndexedDb, svelteModules } from "./apps/extension/vitest.config"
+import { fastIndexedDb, HANG_LIMIT_MS, svelteModules } from "./apps/extension/vitest.config"
 
 export default defineConfig({
     plugins: [svelteModules(), fastIndexedDb()],
@@ -7,6 +7,8 @@ export default defineConfig({
         include: ["packages/*/src/**/*.test.ts", "apps/extension/src/**/*.test.ts"],
         exclude: ["**/node_modules/**", "**/archive/**", "**/tooling/**"],
         environment: "node",
+        testTimeout: HANG_LIMIT_MS,
+        hookTimeout: HANG_LIMIT_MS,
         coverage: {
             provider: "v8",
             include: ["packages/*/src/**/*.ts", "apps/extension/src/**/*.ts"],

@@ -12,7 +12,7 @@ permissions:
     contents: read
 
 jobs:
-    validate:
+    static-checks:
         runs-on: ubuntu-latest
         timeout-minutes: 20
 
@@ -41,6 +41,80 @@ jobs:
             - name: Typecheck
               run: npm run typecheck
 
+    unit-tests:
+        runs-on: ubuntu-latest
+        timeout-minutes: 20
+
+        steps:
+            - name: Checkout
+              uses: actions/checkout@v7
+
+            - name: Setup Node.js
+              uses: actions/setup-node@v7
+              with:
+                  node-version: 22
+                  cache: npm
+
+            - name: Use npm 11
+              run: npm install -g npm@11
+
+            - name: Install
+              run: npm install
+
+            - name: Test
+              run: npm run test
+
+    coverage:
+        runs-on: ubuntu-latest
+        timeout-minutes: 20
+
+        steps:
+            - name: Checkout
+              uses: actions/checkout@v7
+
+            - name: Setup Node.js
+              uses: actions/setup-node@v7
+              with:
+                  node-version: 22
+                  cache: npm
+
+            - name: Use npm 11
+              run: npm install -g npm@11
+
+            - name: Install
+              run: npm install
+
+            - name: Coverage
+              run: npm run test:coverage
+
+            - name: Upload coverage report
+              uses: actions/upload-artifact@v7
+              with:
+                  name: coverage-report
+                  path: coverage/
+                  if-no-files-found: ignore
+                  retention-days: 14
+
+    build:
+        runs-on: ubuntu-latest
+        timeout-minutes: 20
+
+        steps:
+            - name: Checkout
+              uses: actions/checkout@v7
+
+            - name: Setup Node.js
+              uses: actions/setup-node@v7
+              with:
+                  node-version: 22
+                  cache: npm
+
+            - name: Use npm 11
+              run: npm install -g npm@11
+
+            - name: Install
+              run: npm install
+
             - name: Build Chromium
               run: npm run build
 
@@ -58,20 +132,6 @@ jobs:
             - name: Bundle budget
               run: npm run check:bundle-budget
 
-            - name: Test
-              run: npm run test
-
-            - name: Coverage
-              run: npm run test:coverage
-
-            - name: Upload coverage report
-              uses: actions/upload-artifact@v7
-              with:
-                  name: coverage-report
-                  path: coverage/
-                  if-no-files-found: ignore
-                  retention-days: 14
-
             - name: Package Firefox
               run: npm run zip:firefox
 
@@ -83,9 +143,21 @@ jobs:
                   include-hidden-files: true
                   retention-days: 14
 
+    # Branch protection requires a check named validate; it passes only when every job it needs passed.
+    validate:
+        needs: [static-checks, unit-tests, coverage, build]
+        if: always()
+        runs-on: ubuntu-24.04
+        timeout-minutes: 5
+        steps:
+            - name: All checks passed
+              run: >-
+                  test "${{ needs.static-checks.result }} ${{ needs.unit-tests.result }}
+                  ${{ needs.coverage.result }} ${{ needs.build.result }}" = "success success success success"
+
     browser-smoke-builds:
         name: Browser smoke (${{ matrix.label }})
-        needs: validate
+        needs: build
         # Pinned to 24.04 LTS: ubuntu-latest moved to 26.04, which Playwright's
         # `install --with-deps` does not support yet ("does not support chromium on
         # ubuntu26.04-x64"). Revisit when the bundled Playwright gains 26.04 support.
@@ -95,11 +167,13 @@ jobs:
             fail-fast: false
             matrix:
                 include:
-                    - label: shipped build
-                      build: neutral
-                      artifact: extension-builds
+                    - { label: chromium 1 of 4, id: chromium-1, run: test:chromium -- --shard=1/4 }
+                    - { label: chromium 2 of 4, id: chromium-2, run: test:chromium -- --shard=2/4 }
+                    - { label: chromium 3 of 4, id: chromium-3, run: test:chromium -- --shard=3/4 }
+                    - { label: chromium 4 of 4, id: chromium-4, run: test:chromium -- --shard=4/4 }
+                    - { label: firefox, id: firefox, run: test:firefox }
         env:
-            AMR_EXPECT_BUILD: ${{ matrix.build }}
+            AMR_EXPECT_BUILD: neutral
 
         steps:
             - name: Checkout
@@ -118,7 +192,7 @@ jobs:
             - name: Download extension builds
               uses: actions/download-artifact@v8
               with:
-                  name: ${{ matrix.artifact }}
+                  name: extension-builds
                   path: apps/extension/.output/
 
             - name: Install browser test dependencies
@@ -132,17 +206,15 @@ jobs:
             - name: Manifest policy
               run: npm run test:manifest --workspace @amr/browser-tests
 
-            - name: Chromium smoke
-              run: npm run test:chromium --workspace @amr/browser-tests
-
-            - name: Firefox smoke
-              run: npm run test:firefox --workspace @amr/browser-tests
+            - name: Browser smoke
+              working-directory: tooling/browser-tests
+              run: npm run ${{ matrix.run }}
 
             - name: Upload browser test artifacts
               if: always()
               uses: actions/upload-artifact@v7
               with:
-                  name: browser-test-artifacts-${{ matrix.build }}
+                  name: browser-test-artifacts-${{ matrix.id }}
                   path: tooling/browser-tests/artifacts/
                   if-no-files-found: ignore
                   retention-days: 14
