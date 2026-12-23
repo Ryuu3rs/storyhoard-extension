@@ -7,7 +7,7 @@ function covers(pattern: string, origin: string): boolean {
     if (pattern === origin) return true
     if (pattern === ALL_SITES_ORIGIN) return origin.startsWith("https://")
     const wildcard = /^https:\/\/\*(\.[^/]+)\//.exec(pattern)?.[1]
-    return wildcard !== undefined && new URL(origin.replace("*.", "").slice(0, -1)).hostname.endsWith(wildcard)
+    return wildcard !== undefined && `.${new URL(origin.replace("*.", "").slice(0, -1)).hostname}`.endsWith(wildcard)
 }
 
 // Host permissions as Chromium 148 and Firefox 150 were seen to handle them, prompts on:

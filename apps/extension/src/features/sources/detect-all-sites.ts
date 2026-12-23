@@ -49,22 +49,35 @@ async function followedSites(): Promise<string[]> {
     return [...new Set([...followed, ...earlier])]
 }
 
+// Nothing was removed, so the notice goes back to what it listed before, less what left it meanwhile. A site listed
+// without having lost anything would be asked for after the reader takes its access back.
+async function putBack(earlier: StoredNotice): Promise<void> {
+    const now = await storedNotice()
+    await storeNotice({ ...earlier, followed: earlier.followed.filter(origin => now.followed.includes(origin)) })
+}
+
 export async function turnOffAllSites(): Promise<AllSitesOff> {
     // Another page turned it off already. In Chromium a second removal would take the sites' own access again.
     if (!(await allSitesHeld())) return "off"
-    const keep = await followedSites()
+    const read = await followedSites()
         .then(async followed => {
             const allowed = onFirefox() ? [] : await hostOrigins("allowed")
+            const earlier = await storedNotice()
             // Stored before anything is removed, so a page closed halfway still says what was lost.
             await storeNotice({ followed, requiredHidden: false })
             // The others stay in the notice: the reader may have taken their access back.
-            return followed.filter(origin => allowed.includes(origin))
+            return { earlier, keep: followed.filter(origin => allowed.includes(origin)) }
         })
         .catch(() => undefined)
-    if (!keep) return "unread"
+    if (!read) return "unread"
+    const { earlier, keep } = read
     // Also the proof that the click still counts, so the request after the removal goes through.
-    if (!(await requestAccess(keep))) return "unkept"
+    if (!(await requestAccess(keep))) {
+        await putBack(earlier).catch(() => undefined)
+        return "unkept"
+    }
     await browser.permissions.remove(allSitesPermission()).catch(() => false)
+    // The notice stays as it is: the reader is sent to the browser's settings, where these sites lose their access.
     if (await allSitesHeld()) return "refused"
     await requestAccess(keep)
     void requiredWithoutAccess().then(requestAccess)

@@ -23,7 +23,7 @@ vi.stubGlobal("browser", {
 
 const { addSourceHandlers } = await import("./add-source-handlers")
 const { isProfileSource, resyncStoredArchProfiles } = await import("./arch-sources")
-const { approveSiteOrigins, forgetSiteOrigins } = await import("./site-approvals")
+const { approveSiteOrigins, forgetSiteOrigins, noteSiteAccess } = await import("./site-approvals")
 
 const profile = (host: string) => ({
     profileFormat: 2,
@@ -118,6 +118,41 @@ describe("the sites turning Detect on all sites off has to keep", () => {
 
         unreadable.mockRestore()
         expect(await list("followed")).toEqual([ONE])
+    })
+
+    // Each request checks a site's access twice: when it registers the sites, and when it picks the chosen ones.
+    it.each([
+        ["read already", resyncStoredArchProfiles, 2],
+        ["not read yet since the background started", async () => undefined, 1]
+    ])("refuses to answer while the access of a site cannot be checked: a site %s", async (_name, start, failing) => {
+        permissions.allow(ALL)
+        await approveSiteOrigins([ONE])
+        await putArchProfile("one.example", profile("one.example"), "user")
+        await beginUserSourcesInit(start)
+        const contains = permissions.api.contains
+        const answer = contains.getMockImplementation()!
+        let checks = 0
+        contains.mockImplementation(async asked => {
+            if (++checks === failing) throw new Error("the browser is busy")
+            return answer(asked)
+        })
+        await expect(list("followed")).rejects.toThrow("busy")
+        expect(await list("followed")).toEqual([ONE])
+    })
+
+    it("hears every failed read when the browser's storage is not there", async () => {
+        const unheard: unknown[] = []
+        const hear = (error: unknown) => unheard.push(error)
+        process.on("unhandledRejection", hear)
+        const storage = vi.spyOn(fakeBrowser.storage.local, "get").mockImplementation(() => {
+            throw new Error("no storage")
+        })
+        await _resetProtectedStoreForTests()
+        await expect(noteSiteAccess()).rejects.toThrow("no storage")
+        await new Promise(resolve => setTimeout(resolve, 0))
+        storage.mockRestore()
+        process.off("unhandledRejection", hear)
+        expect(unheard).toEqual([])
     })
 
     it("still names a kept site that lost its access, and reads it again once the access is back", async () => {

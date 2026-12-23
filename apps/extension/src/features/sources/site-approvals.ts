@@ -76,13 +76,13 @@ type SeenAccess = { allSites: boolean; sites: Record<string, "own" | "all" | "lo
 // the removal events name: choosing "on specific sites" in Chromium 148's settings sends two of them, all sites first
 // and each single site after it, which looks the same as the reader taking that one site back.
 async function lookAtAccess(chosenNow: readonly string[] = []): Promise<void> {
-    const [stored, approved, permissions, local] = await Promise.all([
-        getProtected<SeenAccess>("seenSiteAccess"),
-        approvedOrigins(),
-        browser.permissions.getAll(),
-        browser.storage.local.get(SITE_ACCESS_NOTICE_KEY)
-    ])
-    const before = stored ?? { allSites: false, sites: {} }
+    // One after another: a read started beside one that throws at once would fail with nobody listening.
+    const permissions = await browser.permissions.getAll()
+    const local = await browser.storage.local.get(SITE_ACCESS_NOTICE_KEY)
+    const stored = await getProtected<Partial<SeenAccess>>("seenSiteAccess")
+    const approved = await approvedOrigins()
+    // A damaged record counts as none, or no look would ever succeed again.
+    const before = { allSites: stored?.allSites === true, sites: stored?.sites ?? {} }
     const required = requiredGrants()
     const granted = (permissions.origins ?? []).filter(pattern => !required.has(pattern))
     const allSites = granted.some(coversAllSites)
@@ -95,7 +95,9 @@ async function lookAtAccess(chosenNow: readonly string[] = []): Promise<void> {
     for (const origin of new Set([...Object.keys(before.sites), ...approved, ...own])) {
         const was = before.sites[origin]
         const address = origin.replace("*.", "").replace(/\*$/, "")
-        const covered = URL.canParse(address) && named.some(pattern => patternCoversUrl(pattern, new URL(address)))
+        // A site that had access of its own keeps it when the reader widened it to the site's subdomains.
+        const covering = was === "own" ? own : named
+        const covered = URL.canParse(address) && covering.some(pattern => patternCoversUrl(pattern, new URL(address)))
         if (covered || own.includes(origin)) sites[origin] = "own"
         else if (allSites && (was === "all" || chosenNow.includes(origin))) sites[origin] = "all"
         else if (was === "own" && !(before.allSites && !allSites && listed.includes(origin))) takenBack.push(origin)
@@ -135,18 +137,19 @@ function requiredGrants(): Set<string> {
 
 // True when the browser grants every origin AND each one was chosen by the user. Without a wildcard-host
 // grant every grant the browser holds is one the user gave site by site. With one, an origin counts only
-// when its exact pattern is a grant of its own or the user approved it in this browser.
-export async function holdsChosenAccess(origins: readonly string[]): Promise<boolean> {
+// when its exact pattern is a grant of its own or the user approved it in this browser. Rejects when that cannot be
+// read.
+export async function readChosenAccess(origins: readonly string[]): Promise<boolean> {
     if (origins.length === 0) return false
-    try {
-        if (!(await browser.permissions.contains({ origins: [...origins] }))) return false
-        const granted = new Set((await browser.permissions.getAll()).origins ?? [])
-        const required = requiredGrants()
-        if (![...granted].some(pattern => isWildcardHostGrant(pattern) && !required.has(pattern))) return true
-        if (origins.every(origin => granted.has(origin))) return true
-        const approved = await approvedOrigins()
-        return origins.every(origin => granted.has(origin) || approved.has(origin))
-    } catch {
-        return false
-    }
+    if (!(await browser.permissions.contains({ origins: [...origins] }))) return false
+    const granted = new Set((await browser.permissions.getAll()).origins ?? [])
+    const required = requiredGrants()
+    if (![...granted].some(pattern => isWildcardHostGrant(pattern) && !required.has(pattern))) return true
+    if (origins.every(origin => granted.has(origin))) return true
+    const approved = await approvedOrigins()
+    return origins.every(origin => granted.has(origin) || approved.has(origin))
 }
+
+// The same, with access that cannot be read counted as not chosen.
+export const holdsChosenAccess = (origins: readonly string[]): Promise<boolean> =>
+    readChosenAccess(origins).catch(() => false)

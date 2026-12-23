@@ -234,6 +234,27 @@ describe("turning Detect on all sites off in Chromium", { timeout: 30_000 }, () 
         expect(page.text()).toContain("your browser did not let the sites you follow keep their access")
     })
 
+    it("asks for no site the reader takes back after the click ran out, and keeps an earlier notice", async () => {
+        await background.follow("three.example", { chosen: false })
+        permissions.allow(...SITES)
+        await background.worker.approvals.noteSiteAccess()
+        const earlier = { followed: [THREE], requiredHidden: true }
+        stored["siteAccessNotice"] = earlier
+        const page = await openPage()
+        permissions.state.clickIsStale = true
+        await page.turn(false)
+        expect(page.isOn()).toBe(true)
+        expect(stored["siteAccessNotice"]).toEqual(earlier)
+
+        permissions.state.clickIsStale = false
+        permissions.change(now => [ALL, ...SITES].forEach(origin => now.delete(origin)))
+        await page.settle()
+        expect(page.text()).toContain("1 site you follow lost access: three.example.")
+        await page.turn(true)
+        await page.turn(false)
+        expect(held()).toEqual([REQUIRED])
+    })
+
     it("tells a reader who lost the needed access earlier, on any page, until it is back", async () => {
         permissions.held.clear()
         const page = await openPage("Library")
@@ -489,6 +510,23 @@ describe.each<[PermissionBrowser]>([["chromium"], ["firefox"]])(
             expect(stored["siteAccessNotice"]).toEqual({ followed: [ONE], requiredHidden: true })
         })
 
+        it("is not taken back when the reader allowed the site's subdomains instead", async () => {
+            permissions.allow(TWO)
+            permissions.held.delete(ALL)
+            await settled()
+            permissions.change(now => {
+                now.add("https://*.two.example/*")
+                now.delete(TWO)
+            })
+            await settled()
+            await background.restart()
+            expect(background.worker.arch.isProfileSource("two.example")).toBe(true)
+            expect(await background.answer({ type: "source:host-origins", of: "followed" } as never)).toEqual({
+                ok: true,
+                data: [TWO]
+            })
+        })
+
         it("is on again once the reader turns the site on", async () => {
             permissions.allow(TWO)
             permissions.held.delete(ALL)
@@ -658,6 +696,28 @@ describe.each<[PermissionBrowser]>([["chromium"], ["firefox"]])(
             expect(page.isOn()).toBe(true)
             expect(page.text()).toContain("could not be turned off because your browser kept the access")
             expect(page.text()).not.toContain("lost access")
+        })
+
+        it("lists the followed sites once the reader removes the access the browser kept", async () => {
+            await background.follow("two.example")
+            permissions.state.removeFails = true
+            const page = await openPage()
+            await page.turn(false)
+            permissions.change(now => [ALL, TWO].forEach(origin => now.delete(origin)))
+            await page.settle()
+            expect(page.isOn()).toBe(false)
+            expect(page.text()).toContain("1 site you follow lost access: two.example.")
+        })
+
+        it("can be turned off with a damaged record of the access held, as if there was none", async () => {
+            await background.follow("two.example")
+            await background.worker.protectedStore.setProtected("seenSiteAccess", { allSites: true })
+            await background.restart()
+            const page = await openPage()
+            await page.turn(false)
+            expect(held()).toEqual([REQUIRED])
+            expect(page.isOn()).toBe(false)
+            expect(page.text()).toContain("1 site you follow lost access: two.example.")
         })
 
         it("counts a site followed since the page was opened", async () => {
