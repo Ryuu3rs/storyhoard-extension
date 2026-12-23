@@ -20,7 +20,7 @@ import {
     type SourcePageMatch
 } from "@amr/source-sdk"
 import { db, trackTitles } from "../../core/db/database"
-import { dropRenumberedRows, foldVisitRows, isPartFiledWhole } from "../../core/repositories/chapters"
+import { dropRenumberedRows, foldVisitRows, partsFiledWhole } from "../../core/repositories/chapters"
 import { MAX_GAP, isVisitRow } from "../../core/chapter-urls"
 import { notifyNewChapters } from "../updates"
 import { sanitizePageText } from "../../core/page-text"
@@ -219,7 +219,7 @@ export async function recordObservedChapters(input: {
                         updatedAt: Date.now()
                     })
                     // A part already held under the whole number, and the parts before it, are no new chapters.
-                    const parts = chapters.filter(chapter => held.some(row => isPartFiledWhole(row, chapter)))
+                    const parts = partsFiledWhole(held, chapters)
                     const knownTo = Math.max(manga.latestChapterNumber ?? -1, ...parts.map(part => part.sortKey))
                     if (manga.latestChapterNumber !== undefined && latest.sortKey > knownTo) announce = manga.title
                 }

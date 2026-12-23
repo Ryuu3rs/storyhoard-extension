@@ -89,6 +89,7 @@ const { applyUpdateCheckResult } = await import("../../core/repositories/library
 const titles = await import("../../core/repositories/titles")
 const { runAniListImport, runAniListSync } = await import("../anilist/handlers")
 const { detectedPageFor } = await import("../sources")
+const { chaptersFromObservedList, recordObservedChapters } = await import("../on-page/observed-chapter-list")
 const { trackExternalChapter } = await import("../../core/repositories/chapters")
 const { setMangaNote } = await import("../../core/repositories/library")
 const { createBackup, exportDatabase, importDatabase } = await import("../../core/repositories/backups")
@@ -393,10 +394,15 @@ function serve() {
 
 // --- devices ------------------------------------------------------------------------------------------------
 
+// What a device holds of the chapters it has seen and read. Never synced, so each device keeps its own.
+const READING_TABLES = ["chapters", "progress", "historyEvents"] as const
+type ReadingTable = (typeof READING_TABLES)[number]
+
 type Device = {
     name: string
     manga: LibraryManga[]
     covers: CoverCacheRecord[]
+    reading: Record<ReadingTable, unknown[]>
     shadows: SyncShadow[]
     profile: unknown
     storage: Record<string, unknown>
@@ -412,6 +418,7 @@ function newDevice(name: string): Device {
         test: currentTest,
         manga: [],
         covers: [],
+        reading: { chapters: [], progress: [], historyEvents: [] },
         shadows: [],
         profile: { token: TOKEN, userId: "u1", invalid: false, lastPushAt: 0, lastSyncAt: 0, autoSync: true },
         storage: {}
@@ -433,6 +440,7 @@ async function load(device: Device) {
     )
     await db.manga.bulkPut(device.manga)
     await db.covers.bulkPut(device.covers)
+    for (const table of READING_TABLES) await db.table(table).bulkPut(device.reading[table])
     await db.syncShadow.bulkPut(device.shadows)
     await setProtected("account", device.profile)
     await fakeBrowser.storage.local.clear()
@@ -442,6 +450,7 @@ async function load(device: Device) {
 async function save(device: Device) {
     device.manga = await db.manga.toArray()
     device.covers = await db.covers.toArray()
+    for (const table of READING_TABLES) device.reading[table] = await db.table(table).toArray()
     device.shadows = await db.syncShadow.toArray()
     device.profile = await getProtected("account")
     device.storage = await fakeBrowser.storage.local.get()
@@ -1197,21 +1206,50 @@ describe("a chapter in parts, on a device with this version and one with version
         })
     }
     const here = (path: string) => visit(path, detectedPageFor(site + path)!.numberOf(new URL(site + path))!)
+    const mangaId = `${src}:manga:quiet`
+    const stored = title(mangaId, {
+        sourceId: src,
+        sourceMangaId: "quiet",
+        mangaUrl: `${site}/manga/quiet`,
+        sourceUrl: site + part,
+        lastReadChapterNumber: 5,
+        latestChapterNumber: 5
+    })
+    const listHere = () => {
+        tick()
+        const { allowedOrigins, match, ownerOf, numberOf } = detectedPageFor(site + part)!
+        const paths = [part, "/manga/quiet/chapter-5-part-1", "/manga/quiet/chapter-4", "/manga/quiet/chapter-3"]
+        const items = paths.map(path => ({ url: site + path, text: "Read" }))
+        const page = { sourceId: src, allowedOrigins, match, ownerOf, numberOf, numberFromUrl: true }
+        const chapters = chaptersFromObservedList({ ...page, sourceMangaId: "quiet", mangaId, items })
+        return recordObservedChapters({ mangaId, chapters })
+    }
+    const positions = (a: Device, b: Device) =>
+        [a.manga[0], b.manga[0], account.rows.get(mangaId)].map(row => row?.["lastReadChapterNumber"])
+
+    it.each(["on this device", "on the other one"])("a position set back %s stays when a list is read", async where => {
+        const [a, b] = await startWith(stored)
+        await on(a, () => visit(part, 5))
+        await converge(a, b)
+        tick()
+        const setBack = () => titles.setChapterNumbers(mangaId, { lastReadChapterNumber: 3 })
+        await on(where === "on this device" ? a : b, setBack)
+        await converge(a, b)
+        await on(a, listHere)
+        await converge(a, b)
+        expect(positions(a, b)).toEqual([3, 3, 3])
+        await on(a, () => here(part))
+        await converge(a, b)
+        expect(positions(a, b)).toEqual([5.2, 5.2, 5.2])
+    })
 
     it.each(SEEDS)("a part read as 5 and then as 5.2 only goes forward (seed %i)", async seed => {
-        const mangaId = `${src}:manga:quiet`
-        const stored = title(mangaId, {
-            sourceId: src,
-            sourceMangaId: "quiet",
-            mangaUrl: `${site}/manga/quiet`,
-            sourceUrl: site + part,
-            lastReadChapterNumber: 5,
-            latestChapterNumber: 5
-        })
         const [a, b] = await startWith(stored)
+        await on(a, () => visit(part, 5))
         const steps = shuffle(
             [
                 () => on(a, () => here(part)),
+                () => on(a, listHere),
                 () => on(b, () => visit(part, 5)),
                 () => on(b, () => here("/manga/quiet/chapter-4")),
                 () => sync(a),
@@ -1221,6 +1259,9 @@ describe("a chapter in parts, on a device with this version and one with version
         )
         for (const step of steps) await step()
         await converge(a, b)
+        const held = a.reading.chapters as { id: string; url: string; sortKey: number }[]
+        expect(held.filter(row => row.url === site + part).map(row => row.sortKey)).toEqual([5.2])
+        expect(a.manga[0]!.lastReadChapterId).toBe(held.find(row => row.sortKey === 5.2)!.id)
         for (const row of [a.manga[0], b.manga[0], account.rows.get(mangaId)]) {
             expect(row).toMatchObject({
                 title: stored.title,

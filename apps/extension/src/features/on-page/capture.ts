@@ -20,7 +20,9 @@ import { hasReaderValues } from "../../core/repositories/title-fields"
 import { isOnAnotherSite, setSeriesDetails, type SeriesDetails } from "../../core/repositories/titles"
 import {
     findSameSourceTitle,
+    dropRenumberedRows,
     foldVisitRows,
+    partsFiledWhole,
     saveResolvedChapter,
     trackExternalChapter
 } from "../../core/repositories/chapters"
@@ -402,6 +404,8 @@ async function foldEarlierVisitRows(mangaId: string, chapter: SourceChapter, pag
             const earlier = (await db.chapters.where("url").anyOf(urls).toArray()).filter(
                 row => row.mangaId === mangaId && row.id !== chapter.id
             )
+            const parts = partsFiledWhole(earlier, [chapter])
+            if (parts.length > 0) await dropRenumberedRows(manga, earlier, parts)
             if (earlier.length > 0) await foldVisitRows(manga, earlier, [chapter])
         })
     } catch (error) {

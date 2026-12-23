@@ -94,6 +94,8 @@ const recordPageList = (path: string, paths: string[]) =>
         },
         senderAt(path)
     )
+const { setChapterNumbers } = await import("../../core/repositories/titles")
+const { applyUpdateCheckResult } = await import("../../core/repositories/library")
 type Visited = { tracked: boolean; mangaId: string; chapterNumber: number | null }
 const visitUnadded = async (path: string) => (await visitUnaddedSite(path)) as Visited
 const rows = async () =>
@@ -257,6 +259,130 @@ describe("a chapter published in parts", () => {
         expect(vi.mocked(notifyNewChapters)).not.toHaveBeenCalled()
         expect(await numbers()).toEqual([5.1, 5.2])
         expect(await db.manga.get(id)).toMatchObject({ lastReadChapterNumber: 5.2, latestChapterNumber: 5.2 })
+    })
+
+    describe("on a site the reader added, listed by an older version", () => {
+        const ID = "reader.example:manga:lantern-keeper"
+        const rowId = (number: number) => `reader.example:chapter:lantern-keeper:${number}`
+        const row = (path: string, number: number) => ({
+            id: rowId(number),
+            mangaId: ID,
+            sourceId: "reader.example",
+            title: `Ch.${number}`,
+            url: ORIGIN + path,
+            sortKey: number
+        })
+        const older = async () => {
+            addSiteFrom("/manga/iron-harbor/chapter-4-the-gate")
+            const whole: [string, number][] = [
+                [at("4"), 4],
+                [at("5-part-2"), 5]
+            ]
+            const name = { name: "Lantern Keeper", series: "/manga/lantern-keeper" }
+            await stored("lantern-keeper", { ...name, chapters: whole, source: "reader.example" })
+            const read = (await db.progress.toArray()).at(-1)!
+            await Promise.all([db.chapters.clear(), db.progress.clear()])
+            await db.chapters.bulkPut(whole.map(([path, number]) => row(path, number)))
+            await db.progress.put({ ...read, chapterId: rowId(5) })
+            await db.manga.update(ID, { lastReadChapterId: rowId(5), latestChapterId: rowId(5) })
+        }
+        const check = (listed: [string, number][]) => {
+            const chapters = listed.map(([path, number]) => row(path, number))
+            const before = { previousLatestChapterId: rowId(5), previousLatestChapterNumber: 5 }
+            return applyUpdateCheckResult({
+                mangaId: ID,
+                chapters,
+                latest: chapters[0],
+                ...before,
+                profileListed: true
+            })
+        }
+        const parts: [string, number][] = [
+            [at("5-part-2"), 5.2],
+            [at("5-part-1"), 5.1],
+            [at("4"), 4]
+        ]
+        const readTo = async () => (await db.manga.get(ID))!.lastReadChapterNumber
+
+        it("an update check files the part once and reports nothing new", async () => {
+            await older()
+            expect(await check(parts)).toMatchObject({ advanced: false })
+            expect(await numbers()).toEqual([4, 5.1, 5.2])
+            expect(await db.manga.get(ID)).toMatchObject({
+                lastReadChapterNumber: 5.2,
+                lastReadChapterId: rowId(5.2),
+                latestChapterNumber: 5.2
+            })
+            expect((await db.progress.toArray()).map(progress => progress.chapterId)).toEqual([rowId(5.2)])
+        })
+
+        it("and still reports the part after it", async () => {
+            await older()
+            expect(await check([[at("5-part-3"), 5.3], ...parts])).toMatchObject({ advanced: true })
+            expect(await readTo()).toBe(5.2)
+        })
+
+        it.each([3, null])("nor moves a position set back to %s", async position => {
+            await older()
+            await setChapterNumbers(ID, { lastReadChapterNumber: position })
+            await check(parts)
+            expect(await readTo()).toBe(position ?? undefined)
+        })
+
+        it.each([true, false])("opening the part again files it once, marking read: %s", async markReadOnVisit => {
+            await older()
+            settings.markReadOnVisit = markReadOnVisit
+            await visit(at("5-part-2"))
+            expect(await numbers()).toEqual([4, 5.2])
+            expect(await readTo()).toBe(5.2)
+        })
+    })
+
+    it.each([3, null])("a position set back to %s stays when a list is read", async position => {
+        const { id } = await stored("lantern-keeper", {
+            name: "Lantern Keeper",
+            series: "/manga/lantern-keeper",
+            chapters: [[at("5-part-2"), 5]]
+        })
+        await setChapterNumbers(id, { lastReadChapterNumber: position })
+        await recordPageList(at("5-part-2"), [at("5-part-2"), at("5-part-1"), at("4"), at("3")])
+        expect(await numbers()).toEqual([3, 4, 5.1, 5.2])
+        expect((await db.manga.get(id))!.lastReadChapterNumber).toBe(position ?? undefined)
+    })
+
+    it("also where an earlier list gave the row", async () => {
+        const { id } = await stored("lantern-keeper", {
+            name: "Lantern Keeper",
+            series: "/manga/lantern-keeper",
+            chapters: [[at("5-part-2"), 5]]
+        })
+        const listed = "detected:reader.example:chapter:lantern-keeper:5"
+        const [chapter] = await db.chapters.toArray()
+        const [progress] = await db.progress.toArray()
+        await Promise.all([db.chapters.clear(), db.progress.clear()])
+        await db.chapters.put({ ...chapter!, id: listed, title: "Read" })
+        await db.progress.put({ ...progress!, chapterId: listed })
+        await setChapterNumbers(id, { lastReadChapterNumber: 3 })
+        await recordPageList(at("5-part-2"), [at("5-part-2"), at("5-part-1"), at("4"), at("3")])
+        expect((await db.manga.get(id))!.lastReadChapterNumber).toBe(3)
+    })
+
+    it("opening a part read before adds nothing to the history", async () => {
+        const { id } = await stored("lantern-keeper", {
+            name: "Lantern Keeper",
+            series: "/manga/lantern-keeper",
+            chapters: [[at("5-part-2"), 5]]
+        })
+        const event = { mangaId: id, chapterId: `${id}:ext:ch-5`, occurredAt: 1 }
+        await db.historyEvents.bulkAdd([
+            { ...event, type: "started" },
+            { ...event, type: "completed" }
+        ])
+        await visitUnadded(at("5-part-2"))
+        expect((await db.historyEvents.toArray()).map(({ type, chapterId }) => [type, chapterId])).toEqual([
+            ["started", `${id}:ext:ch-5.2`],
+            ["completed", `${id}:ext:ch-5.2`]
+        ])
     })
 
     it("opening the part again files it as that part, with its reading", async () => {
