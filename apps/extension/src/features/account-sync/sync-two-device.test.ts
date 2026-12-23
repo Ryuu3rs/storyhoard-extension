@@ -1766,6 +1766,54 @@ describe("a half chapter with a title in its address, on two devices", () => {
     )
 })
 
+describe("a series with numbers in its name, on two devices", () => {
+    const id = "demo:manga:2-5-dimensional-demo"
+    const series = "https://demo.example/manga/2-5-dimensional-demo"
+    const open = (number: number, url: string) => {
+        tick()
+        return trackExternalChapter({
+            url,
+            sourceId: "demo",
+            number,
+            createIfMissing: false,
+            mangaInfo: { sourceMangaId: "2-5-dimensional-demo", mangaUrl: series }
+        })
+    }
+
+    it.each(
+        ["/chapter-2", "?chapter=2", "#/chapter/2", "/5e8a1b2c9d0f4e7a"].flatMap(page =>
+            SEEDS.map(seed => ({ page, seed }))
+        )
+    )("keeps chapter 2.5 new on both when chapter 2 is read at $page (seed $seed)", async ({ page, seed }) => {
+        const [a, b] = await startWith(
+            title(id, {
+                sourceMangaId: "2-5-dimensional-demo",
+                sourceUrl: series,
+                mangaUrl: series,
+                latestChapterNumber: 2.5,
+                lastReadChapterNumber: 1,
+                lastReadAt: Date.now()
+            })
+        )
+        const steps = shuffle(
+            [
+                () => on(a, () => open(2, `${series}${page}`)),
+                () => on(b, () => open(1, `${series}/chapter-1`)),
+                () => on(b, () => rateHere(id, 5)),
+                () => sync(a),
+                () => sync(b)
+            ],
+            rng(seed)
+        )
+        for (const step of steps) await step()
+        await converge(a, b)
+        for (const row of [a.manga[0], b.manga[0], account.rows.get(id)]) {
+            expect(row).toMatchObject({ lastReadChapterNumber: 2, latestChapterNumber: 2.5, rating: 5 })
+        }
+        for (const device of [a, b]) await settled(device)
+    })
+})
+
 describe("a misread chapter opened on a device that was offline", () => {
     const id = "demo:manga:m"
     const series = "https://demo.example/manga/m"

@@ -887,6 +887,22 @@ describe("chapter:adjacent", () => {
         expect(result.next?.number).toBe(3)
         expect(changes.of("chapters")?.titleIds).toEqual([manga.id])
     })
+
+    it.each([
+        ["skips the chapter just read, once read up to the number it was misread as", "chapter-14-2-years-later", 13],
+        ["is the whole chapter before a half", "chapter-14", 14]
+    ])("prev %s", async (_what, page, prev) => {
+        const at = (n: number, path: string) => ({ ...chapter(n), url: `https://reader.example/manga/demo/${path}` })
+        await db.manga.put({ ...libraryManga, lastReadChapterNumber: 14.2 })
+        await db.chapters.bulkPut([at(13, "chapter-13"), at(14, page), at(15, "chapter-15")])
+
+        const result = (await libraryHandlers["chapter:adjacent"]!(
+            { type: "chapter:adjacent", mangaId: manga.id } as never,
+            ctx
+        )) as { next: { number: number } | null; prev: { number: number } | null }
+
+        expect([result.prev?.number, result.next?.number]).toEqual([prev, 15])
+    })
 })
 
 describe("library:covers:backfill", () => {

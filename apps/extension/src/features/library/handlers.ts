@@ -52,7 +52,7 @@ import { isPublicCoverUrl } from "../../core/cover-url"
 import { proxiedCoverUrl } from "./cover-crossorigin"
 import { resolveMetadata } from "../metadata"
 import { diag } from "../../core/log"
-import { matchReadChapterId } from "../../core/chapter-number"
+import { matchReadChapterId, misreadFrom } from "../../core/chapter-number"
 import { removeFromAniList } from "../anilist"
 import { contentScriptPage, fromContentScript, type HandlerMap } from "../../background/handler-types"
 import type { RuntimeRequest } from "../../runtime"
@@ -1722,7 +1722,11 @@ export const libraryHandlers: HandlerMap = {
                     if (!next || chapter.sortKey < next.sortKey) next = chapter
                 } else {
                     if (chapter.sortKey > current && (!next || chapter.sortKey < next.sortKey)) next = chapter
-                    if (chapter.sortKey < current && (!prev || chapter.sortKey > prev.sortKey)) prev = chapter
+                    // Below the read number, but the chapter just read all the same (see readThrough).
+                    const isReadOne = misreadFrom(chapter.url, current, chapter.sortKey) !== undefined
+                    if (chapter.sortKey < current && !isReadOne && (!prev || chapter.sortKey > prev.sortKey)) {
+                        prev = chapter
+                    }
                 }
             }
             return { next, prev, maxSortKey }

@@ -611,6 +611,20 @@ describe("a half chapter with a title in its address", () => {
         expect([title.lastReadChapterNumber, unreadChapterCount(title)]).toEqual([14.2, 0])
     })
 
+    // Accepted: after chapter 14 was filed as 14.9 and read, a real 14.5 that comes out later is not shown as new. It
+    // takes both the old mistake and a later half; without the raise every such title would show a new chapter forever.
+    it("is not shown as new when it comes out later under the number its whole chapter was misread as", async () => {
+        const tails = at("/chapter-14-9-tails")
+        await keptBefore("detected", [[14.9, tails]], { latestChapterNumber: 14.9, lastReadChapterNumber: 13 })
+        await visitDetected(tails)
+        const [read] = await db.chapters.toArray()
+        const later = { ...read!, id: rowId("detected", 14.5), url: at("/chapter-14-5"), sortKey: 14.5 }
+        await recordObservedChapters({ mangaId: DETECTED_TITLE, chapters: [later] })
+        const { title, numbers } = await stored()
+        expect(numbers).toEqual([14, 14.5])
+        expect([title.lastReadChapterNumber, unreadChapterCount(title)]).toEqual([14.9, 0])
+    })
+
     it("counts as the whole chapter when that one is only seen after it was opened", async () => {
         await keptBefore("detected", [[12.5, HALF]], { latestChapterNumber: 12.5, lastReadChapterNumber: 12.5 })
         await visitDetected(HALF)

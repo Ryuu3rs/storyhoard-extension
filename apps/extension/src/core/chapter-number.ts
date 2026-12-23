@@ -1,5 +1,5 @@
 import { ADDRESS_DECIMAL } from "@amr/source-sdk"
-import { chapterPage } from "./chapter-urls"
+import { chapterBehindPath, chapterPage, deriveSlug } from "./chapter-urls"
 
 // The chapter number an address names, read from a "chapter" keyword in its path. A series slug can
 // itself start with a number ("/chapter/29-sai-.../chapter-44.2", "/chapter/1-2-prince/chapter-30-finale"),
@@ -52,19 +52,37 @@ export function chapterNumberInPath(address: string): number | undefined {
 // decimals, the year of a date ("chapter-6-2024-01-05" as 6.2024), three digits and more ("chapter-12-105" as
 // 12.105) or a number that opens the chapter's title ("chapter-14-2-years-later" as 14.2). Only the last can also be
 // right, see realHalfOf. One or two digits that end the address ("chapter-12-5") are a real decimal.
-const NUMBER_AND_MORE =
-    /(?<![\p{L}\d])(?:chapter|chap|ch|c|episode|ep|issue)?(\d{1,6})(?=[-_](\d{1,6})(?![\p{L}\d])([^/]*))/giu
+//
+// Only the part of the address that names the chapter can have been misread: a series can have such numbers in its own
+// name ("/2-5-dimensional-demo/chapter-2").
+const NUMBER_IN_ADDRESS =
+    /(?<![\p{L}\d])(chapter|chap|ch|c|episode|ep|issue)?[-_]?(\d{1,6})(?![\p{L}\d]|\.\d)(?:(?=[-_](\d{1,6})(?![\p{L}\d])([^/]*))|)/giu
 const DATE_AFTER_NUMBER = /^(?:19|20)\d\d[-_]\d\d?[-_]\d\d?(?!\d)/
 
 export function misreadFrom(address: string, wrong: number, right: number): "date" | "digits" | "title" | undefined {
     if (Math.trunc(wrong) !== right || wrong === right || !URL.canParse(address)) return undefined
-    for (const [, number, after = "", rest = ""] of new URL(address).pathname.matchAll(NUMBER_AND_MORE)) {
-        if (Number(number) !== right || Number(`${number}.${after}`) !== wrong) continue
-        if (DATE_AFTER_NUMBER.test(after + rest)) return "date"
-        if (after.length > 2) return "digits"
-        if (/^[-_]./.test(rest)) return "title"
-    }
-    return undefined
+    const [, , number, after = "", rest = ""] = whereChapterIsNamed(new URL(address), right) ?? []
+    if (Number(`${number}.${after}`) !== wrong) return undefined
+    if (DATE_AFTER_NUMBER.test(after + rest)) return "date"
+    if (after.length > 2) return "digits"
+    return /^[-_]./.test(rest) ? "title" : undefined
+}
+
+// Where an address names this chapter: behind the path, or in the last part of the path that has the number. Unless
+// that part ends the address it can be the series' name: it needs a word for "chapter" in front of the number and a
+// place that is not the series'.
+function whereChapterIsNamed(url: URL, chapter: number): RegExpExecArray | undefined {
+    const namesIn = (text: string) =>
+        [...text.matchAll(NUMBER_IN_ADDRESS)].filter(([, , number]) => Number(number) === chapter)
+    const behindPath = chapterBehindPath(url)
+    const alone = namesIn(behindPath).find(([, , , after]) => after === undefined)
+    if (alone) return alone
+    const parts = url.pathname.split("/").filter(Boolean)
+    const index = parts.findLastIndex(part => namesIn(part).length > 0)
+    const names = namesIn(parts[index] ?? "")
+    const isEnd = index === parts.length - 1 && behindPath === "" && !/^#\d/.test(url.hash)
+    if (!isEnd && parts[index] === deriveSlug(url)) return undefined
+    return names.findLast(([, word]) => word !== undefined) ?? (isEnd ? names.at(-1) : undefined)
 }
 
 // The row that holds this address as a real half chapter, for an address read as the whole number `read`. Nothing in
