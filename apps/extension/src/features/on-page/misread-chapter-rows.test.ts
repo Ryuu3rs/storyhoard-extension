@@ -268,6 +268,18 @@ describe("a chapter an older release filed under a number it misread, opened aga
         expect((await stored()).title).toMatchObject({ latestChapterNumber: 15, lastReadChapterNumber: 15 })
     })
 
+    it.each(["sid=a", "token=9f", "t=176600000", "from=home", "_=176600000"])(
+        "shows nothing new when every visit has another %s",
+        async parameter => {
+            await misreadLatest([[13, "/chapter-13"]])
+            for (const shown of [`?${parameter}1`, "", `?${parameter}2`, ""]) {
+                await visitAs(14, `${TITLED}${shown}`)
+                expect(unreadChapterCount((await stored()).title)).toBe(0)
+            }
+            expect((await stored()).numbers).toEqual([13, 14])
+        }
+    )
+
     it("does not read past another chapter that is still unread", async () => {
         await misreadLatest([[14.1, "/chapter-14-1"]])
         await visitAs(14, TITLED)
@@ -411,7 +423,7 @@ describe("a half chapter with a title in its address", () => {
         expect([unreadChapterCount(title), titles]).toEqual([0, 1])
     })
 
-    const SAME_PAGE = ["#page-3", "?page=3", "?style=list", "/", "/?utm_source=x#top"]
+    const SAME_PAGE = ["#page-3", "?page=3", "?style=list", "/", "/?utm_source=x#top", "?sid=a17", "?quality=720"]
     const EVERY_ADDRESS = EVERY_WAY.flatMap(([site, how]) => SAME_PAGE.map(shown => [shown, site, how] as const))
 
     it.each(EVERY_ADDRESS)("stays when the whole one was opened as %s (%s, %s)", async (shown, site, how) => {

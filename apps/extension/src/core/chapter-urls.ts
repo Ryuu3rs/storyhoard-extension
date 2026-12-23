@@ -65,16 +65,17 @@ export function chapterAddressKey(url: string): string | undefined {
     }
 }
 
-const PAGE_PARAM = /^(?:page|pg|p|img|image)$/i
+const VIEW_PARAM = /^(?:img|image|quality|from|_|\w*sess(?:ion)?[-_]?id)$/i
 const ID_PARAM = /(?:id|chapter|episode|ch|ep)(?:[-_]?no)?$/i
 const PAGE_HASH = /^#[!/]*(?:page|pg|p|img|image)[-_/=]?\d*$/i
 const CHAPTER_HASH = /^#(?:[!/]+[^!/]|(?:chapter|chap|ch|episode|ep)[-_/=]?\d)/i
 
 // What an address says behind its path that can tell one chapter from another: parameters and a hash route. The page
-// number, how the page is shown and an anchor do not.
+// number, how the page is shown, what changes with every visit and an anchor do not. A parameter nobody knows counts:
+// taking two chapters for one page can mark the wrong one read.
 export function chapterBehindPath({ searchParams, hash }: URL): string {
     const params = [...searchParams]
-        .filter(([name]) => !TRACKING_PARAMS.test(name) && !PAGE_PARAM.test(name))
+        .filter(([name]) => !TRACKING_PARAMS.test(name) && !VOLATILE_PARAMS.test(name) && !VIEW_PARAM.test(name))
         .filter(([name, value]) => /\d/.test(value) || ID_PARAM.test(name))
         .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
         .map(([name, value]) => `&${name}=${value}`)

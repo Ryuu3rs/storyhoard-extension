@@ -79,10 +79,34 @@ function whereChapterIsNamed(url: URL, chapter: number): RegExpExecArray | undef
     if (alone) return alone
     const parts = url.pathname.split("/").filter(Boolean)
     const index = parts.findLastIndex(part => namesIn(part).length > 0)
-    const names = namesIn(parts[index] ?? "")
+    const [part = "", front = ""] = [parts[index], parts[index - 1]]
+    const names = namesIn(part)
     const isEnd = index === parts.length - 1 && behindPath === "" && !/^#\d/.test(url.hash)
-    if (!isEnd && parts[index] === deriveSlug(url)) return undefined
-    return names.findLast(([, word]) => word !== undefined) ?? (isEnd ? names.at(-1) : undefined)
+    if (!isEnd && part === deriveSlug(url)) return undefined
+    if (JOINED_ID.test(part)) return undefined
+    const isBehindSeries = namesSeries(parts, CHAPTER_FOLDER.test(front) ? index - 2 : index - 1)
+    // An id in front of it, or behind it, already names the chapter: "/read/98020/episode-2-5-demo".
+    const isNamedById = ID_PART.test(front) || behindPath !== "" || ID_PART.test(parts[index + 1] ?? "")
+    if (isNamedById && !isBehindSeries && !(SERIES_FOLDER.test(parts[index - 2] ?? "") && ID_PART.test(front)))
+        return undefined
+    const withWord = names.findLast(([, word]) => word !== undefined)
+    return withWord ?? (isEnd && (index === 0 || isBehindSeries) ? names.at(-1) : undefined)
+}
+
+const ID_PART = /^(?:\d{3,}|[\da-f-]{16,}|(?=[a-z]*\d)[\da-z]{5,})$/i
+// "/read/98020-2-5-dimensional-demo", "/read/2-5-dimensional-demo-98020"
+const JOINED_ID =
+    /^(?:\d{4,}|(?=[a-f]*\d)[\da-f]{8,})[-_]|[a-z][-_](?:\d{4,}|(?=[a-f]*\d)[\da-f]{8,}(?:-[\da-f]{4,})*)(?:\.\w+)?$/i
+const SERIES_FOLDER = /^(?:manga|manhwa|manhua|comics?|series|title)$/i
+const CHAPTER_FOLDER = /^(?:chapters?|episodes?)$/i
+
+// True for a part that can only be a series: a name in a folder of series, or words joined together.
+function namesSeries(parts: string[], index: number): boolean {
+    const part = parts[index] ?? ""
+    if (ID_PART.test(part)) return false
+    return SERIES_FOLDER.test(parts[index - 1] ?? "")
+        ? /[a-z]|%/i.test(part)
+        : /[-_]/.test(part) && /[a-z]{3}|%/i.test(part)
 }
 
 // The row that holds this address as a real half chapter, for an address read as the whole number `read`. Nothing in

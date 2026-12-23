@@ -66,12 +66,38 @@ const FORMS: Record<string, (slug: string, n: number) => string> = {
     "hash route with the series": (slug, n) => `/#/manga/${slug}/${dashed(n)}`,
     "hash keyword": (slug, n) => `/manga/${slug}#chapter-${n}`,
     "hash keyword and value": (slug, n) => `/manga/${slug}#chapter=${n}`,
-    "hash number": (slug, n) => `/manga/${slug}#${n}`
+    "hash number": (slug, n) => `/manga/${slug}#${n}`,
+    "id, series": (slug, n) => `/read/${98000 + n * 10}/${slug}`,
+    "id, series, slash": (slug, n) => `/read/${98000 + n * 10}/${slug}/`,
+    "id, series file": (slug, n) => `/read/${98000 + n * 10}/${slug}.html`,
+    "id, series, first page": (slug, n) => `/read/${98000 + n * 10}/${slug}/1`,
+    "short id, series": (slug, n) => `/view/${800 + n * 10}/${slug}`,
+    "id of letters and digits, series": (slug, n) => `/read/x${n * 10}kq/${slug}`,
+    "id of letters, series": (slug, n) => `/read/${"abcdefghijklmnop"[n * 2]}kqzw/${slug}`,
+    "chapter folder, id, series": (slug, n) => `/chapter/${98000 + n * 10}/${slug}`,
+    "uuid, series": (slug, n) => `/read/${uuid(n)}/${slug}`,
+    "hex id, series": (slug, n) => `/view/${hexId(n)}/${slug}`,
+    "series, id, series": (slug, n) => `/manga/${slug}/${98000 + n * 10}/${slug}`,
+    "id joined to the series": (slug, n) => `/read/${98000 + n * 10}-${slug}`,
+    "id joined to the series, file": (slug, n) => `/read/${98000 + n * 10}-${slug}.html`,
+    "hex id joined to the series": (slug, n) => `/read/${hexId(n)}-${slug}`,
+    "uuid joined to the series": (slug, n) => `/read/${uuid(n)}-${slug}`,
+    "series joined to the id": (slug, n) => `/read/${slug}-${98000 + n * 10}`,
+    "series joined to the id, own folder": (slug, n) => `/read-online/${slug}-${98000 + n * 10}`,
+    "series joined to a uuid": (slug, n) => `/view/${slug}-${uuid(n)}`,
+    "folder of its own, series, id": (slug, n) => `/library/${slug}/${98000 + n * 10}`,
+    "hash route, id, series": (slug, n) => `/#/read/${98000 + n * 10}/${slug}`,
+    "query, id and series": (slug, n) => `/reader?id=${98000 + n * 10}&title=${slug}`,
+    "query, id under a short name": (slug, n) => `/viewer/${slug}?c=${98000 + n * 10}`,
+    "query, hex id under a short name": (slug, n) => `/viewer/${slug}?c=${hexId(n)}`,
+    "query, hex id under a short name, series folder": (slug, n) => `/manga/${slug}?c=${hexId(n)}`
 }
 const SERIES = ["demo-title", "2-5-dimensional-demo", "demo-2-5-title", "episode-2-5-demo", "2-105-demo"]
 
-// "/episode-2-5-demo-2" is written like episode 2.5 of a series with no name in its address.
-const cannotBeTold = (form: string, slug: string) => form === "one part, no keyword" && slug === "episode-2-5-demo"
+// "/episode-2-5-demo-2" is written like episode 2.5 of a series with no name in its address, and
+// "/read/ekqzw/episode-2-5-demo" like episode 2.5 of a series "ekqzw".
+const cannotBeTold = (form: string, slug: string) =>
+    slug === "episode-2-5-demo" && (form === "one part, no keyword" || form === "id of letters, series")
 
 const everyForm = SERIES.flatMap(slug =>
     Object.entries(FORMS)
@@ -173,9 +199,13 @@ describe("an address misread by an older release", () => {
         ["bare number", slug => `/manga/${slug}/14-2-years-later`],
         ["first page", slug => `/manga/${slug}/chapter-14-2-years-later/1`],
         ["viewer", slug => `/manga/${slug}/ep-14-2-years-later/viewer`],
-        ["the number twice", slug => `/manga/${slug}/chapter-14-2-years-and-14-days`]
+        ["the number twice", slug => `/manga/${slug}/chapter-14-2-years-and-14-days`],
+        ["series by its id", () => `/manga/98020/chapter-14-2-years-later`],
+        ["volume folder", slug => `/manga/${slug}/2/chapter-14-2-years-later`],
+        ["bare number, series of one word", () => `/manga/lantern/14-2-years-later`],
+        ["bare number, series at the root", slug => `/${slug}/14-2-years-later`]
     ]
-    const SHOWN = ["", "#page-3", "?page=3", "?style=list", "?utm_source=x#top"]
+    const SHOWN = ["", "#page-3", "?page=3", "?style=list", "?utm_source=x#top", "?sid=a17", "?quality=720&from=home2"]
 
     it.each(
         [...SERIES, "14-2-demo"].flatMap(slug =>
@@ -200,6 +230,16 @@ describe("chapterPage", () => {
         "?p=2",
         "?style=list",
         "?utm_source=x1",
+        "?sid=a17",
+        "?session=1001",
+        "?PHPSESSID=9f2b4c",
+        "?token=9f1",
+        "?t=1766000001",
+        "?ts=1766000001",
+        "?ref=u1",
+        "?from=home2",
+        "?_=1766000001",
+        "?quality=720",
         "/"
     ])("is the same page with %s", shown => {
         expect(chapterPage(`${base}${shown}`)).toBe(chapterPage(base))
@@ -211,6 +251,8 @@ describe("chapterPage", () => {
         ["?episode_no=2", "?episode_no=3"],
         ["?id=abcdef", "?id=abcdeg"],
         [`?cid=${uuid(2)}`, `?cid=${uuid(3)}`],
+        [`?c=${hexId(2)}`, `?c=${hexId(3)}`],
+        ["?n=2&sid=a1", "?n=3&sid=a1"],
         ["#/chapter/2", "#/chapter/2.5"],
         ["#!/read/2", "#!/read/3"],
         [`#/read/${uuid(2)}`, `#/read/${uuid(3)}`],
