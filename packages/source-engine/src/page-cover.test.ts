@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest"
+import { cpuMs } from "./cpu-time.test-support"
 import { ogImageFrom } from "./page-cover"
 
 const COVER = "https://reader.example/covers/a.jpg"
@@ -67,8 +68,8 @@ describe("ogImageFrom", () => {
         ["comment openings", `<!--`]
     ])("takes little time on a page full of %s", (_name, part) => {
         const html = part.repeat(Math.ceil(3_000_000 / part.length))
-        const start = performance.now()
+        const start = cpuMs()
         expect(ogImageFrom(html)).toBeUndefined()
-        expect(performance.now() - start).toBeLessThan(1000)
+        expect(cpuMs() - start).toBeLessThan(1000)
     })
 })

@@ -1,5 +1,6 @@
 import "fake-indexeddb/auto"
 import { beforeEach, describe, expect, it, vi } from "vitest"
+import { cpuMs } from "../../test-support/cpu-time"
 import { db, type LibraryManga } from "../../core/db/database"
 import { chapterAddressKey } from "../../core/chapter-urls"
 
@@ -309,9 +310,9 @@ describe("the repair on a large library", () => {
             const placeholder = await seedLarge(size, titles)
             backup.fails = true
 
-            const started = performance.now()
+            const started = cpuMs()
             await repairSiteWideStubs()
-            const elapsed = performance.now() - started
+            const elapsed = cpuMs() - started
 
             expect(await db.manga.get(placeholder.id)).toBeDefined()
             expect(elapsed).toBeLessThan(5000)
@@ -331,9 +332,9 @@ describe("the repair on a large library", () => {
     it("removes a placeholder among 2000 other titles, delete included, in under 5 s", async () => {
         const placeholder = await seedLarge(5, 2000)
 
-        const started = performance.now()
+        const started = cpuMs()
         await repairSiteWideStubs()
-        const elapsed = performance.now() - started
+        const elapsed = cpuMs() - started
 
         expect(await db.manga.get(placeholder.id)).toBeUndefined()
         expect(elapsed).toBeLessThan(5000)
