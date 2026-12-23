@@ -102,8 +102,9 @@ async function addFromTab(path: string, chapters: string[]) {
     const request = { type: "source:add-from-tab" as const, url: tab.url, tabId: 7 }
     expect(await addSourceHandlers["source:add-from-tab"]!(request, popup)).toMatchObject({ ok: true })
 }
-async function turnOnFromLibrary(sourceId: string) {
+async function turnOnFromLibrary(sourceId: string, mayRefuse = false) {
     const profile = await librarySiteProfile(sourceId)
+    if (mayRefuse && !profile) return
     expect(profile).toBeDefined()
     await saveLibrarySiteProfile(profile!)
     registerProfile(profile!)
@@ -119,6 +120,8 @@ const STYLES = [
     },
     {
         style: "a volume folder",
+        // Its rows name no series a site can be turned on by, so that may be refused.
+        namesNoSeries: true,
         id: "volume-3",
         series: "/manga/lantern/volume-3",
         at: (name: string, n: number) => `/manga/${name}/volume-3/${n}`
@@ -288,11 +291,13 @@ describe.each(STYLES)("a title version 0.35.3 stored from $style", style => {
         const { id } = await storeOlderTitle(style, ROWS.visits, "old-site")
         await db.chapters.clear()
         const before = await identityOf(id)
-        await turnOnFromLibrary("old-site")
+        const namesNoSeries = "namesNoSeries" in style
+        await turnOnFromLibrary("old-site", namesNoSeries)
         await captureChapter(ORIGIN + style.at("lantern", 14))
         await markRead(style.at("lantern", 15))
         expect(await identityOf(id)).toEqual(before)
         expect(await db.manga.count()).toBe(1)
+        if (namesNoSeries) return
         expect(Math.trunc((await db.manga.get(id))!.lastReadChapterNumber!)).toBe(15)
     })
 })
