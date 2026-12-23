@@ -1,4 +1,5 @@
 import { describe, expect, it, vi } from "vitest"
+import { cpuMs } from "../../test-support/cpu-time"
 import {
     COLD_START_LIBRARY_SIZE,
     DISCOVER_CACHE_BUDGET,
@@ -560,9 +561,9 @@ describe("owned titles leave the rails", () => {
         }))
         const itemCount = rails.reduce((sum, rail) => sum + rail.items.length, 0)
 
-        const start = performance.now()
+        const start = cpuMs()
         const kept = withoutOwned(rails, indexLibrary(library))
-        const elapsed = performance.now() - start
+        const elapsed = cpuMs() - start
 
         expect(kept.flatMap(rail => rail.items)).toHaveLength(itemCount)
         expect(nameReads).toBeLessThanOrEqual(library.length * 2)

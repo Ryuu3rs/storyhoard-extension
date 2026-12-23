@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest"
+import { cpuMs } from "./cpu-time.test-support"
 import {
     ADDRESS_DECIMAL,
     UNNUMBERED_SORT_KEY,
@@ -157,9 +158,9 @@ describe("parseChapterLabel", () => {
     })
 
     it("stays fast on a hostile very long input", () => {
-        const started = Date.now()
+        const started = cpuMs()
         parseChapterLabel(`${"9".repeat(50_000)} ${"ch ".repeat(10_000)}`)
-        expect(Date.now() - started).toBeLessThan(200)
+        expect(cpuMs() - started).toBeLessThan(200)
     })
 })
 
