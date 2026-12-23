@@ -1,5 +1,6 @@
 import { createBoundedRequestClient, type FetchFunction, type SourceContext } from "@amr/source-sdk"
 import { describe, expect, it } from "vitest"
+import { cpuMs } from "./cpu-time.test-support"
 import { createAdapterFromProfile } from "./create-adapter-from-profile"
 import {
     BADGE_THRESHOLD,
@@ -480,13 +481,13 @@ describe("a drafted profile works end to end through the engine", () => {
 
 describe("draftProfileFromChapterPage hardening", () => {
     it("never runs the link-based list guess on a hostile 20KB href", () => {
-        const started = Date.now()
+        const started = cpuMs()
         const draft = draftProfileFromChapterPage({
             url: "https://reader.example/manga/demo-title/chapter-2",
             links: [{ href: `/manga/demo-title/chapter-${"7".repeat(20_000)}`, text: "x" }],
             images: []
         })
-        expect(Date.now() - started).toBeLessThan(500)
+        expect(cpuMs() - started).toBeLessThan(500)
         expect(draft).toBeDefined()
         expect((draft!.profile["list"] as { itemPattern: string }).itemPattern).toContain("{slug}")
     })

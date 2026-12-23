@@ -45,19 +45,6 @@ export default defineContentScript({
             }
         }
 
-        // Announce immediately (linked defaults to false until the status check returns).
-        announce()
-        try {
-            const res = (await browser.runtime.sendMessage({ type: "account:status" })) as
-                | { ok: true; data: { linked?: boolean } }
-                | { ok: false }
-                | undefined
-            linked = !!res && res.ok && res.data.linked === true
-        } catch {
-            linked = false
-        }
-        announce()
-
         // The site may mount its detector after our first announce; a ping re-announces.
         window.addEventListener("storyhoard:ping", () => announce())
 
@@ -135,5 +122,19 @@ export default defineContentScript({
                 }
             })()
         })
+
+        // Announced only once every listener above is in place: the site shows its button from then on, and a
+        // click may come before a busy background answers the status check (linked is false until it does).
+        announce()
+        try {
+            const res = (await browser.runtime.sendMessage({ type: "account:status" })) as
+                | { ok: true; data: { linked?: boolean } }
+                | { ok: false }
+                | undefined
+            linked = !!res && res.ok && res.data.linked === true
+        } catch {
+            linked = false
+        }
+        announce()
     }
 })

@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest"
+import { cpuMs } from "./cpu-time.test-support"
 import { samplePathOf } from "./sample-path"
 
 describe("a sample path built from an address pattern", () => {
@@ -25,9 +26,9 @@ describe("a sample path built from an address pattern", () => {
 
 describe("a sample path for a pattern with a huge counted repeat", () => {
     it("gives nothing, and quickly", () => {
-        const t = performance.now()
+        const t = cpuMs()
         expect(samplePathOf("^/manga/([^/]{40000000})/?$", "demo-title")).toBeUndefined()
-        expect(performance.now() - t).toBeLessThan(200)
+        expect(cpuMs() - t).toBeLessThan(200)
     })
 
     it.each([

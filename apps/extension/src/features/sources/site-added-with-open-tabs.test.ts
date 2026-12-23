@@ -438,6 +438,117 @@ describe("a chapter open in a tab when its site is turned on from the Sources pa
     })
 })
 
+describe("titles read while a site was off, when it is turned on from the Library or Sources page", () => {
+    const chapter = (n: number) => `https://${HOST}/manga/other-title/chapter-${n}`
+    const DETECTED_TITLE = `detected:${HOST}:manga:other-title`
+    const turnOn = (sourceId = HOST) =>
+        fixItHandlers["fixit:enable-site"]!({ type: "fixit:enable-site", sourceId } as never, fromPopup)
+    // The page and the panel it gets while the site is off and "Detect on all sites" is on.
+    async function readWhileOff(url: string): Promise<void> {
+        await open(url)
+        await loaded(url)
+        await readerHandlers["work:track-detected"]!({ type: "work:track-detected", url }, fromPage(SECOND_TAB, url))
+    }
+    async function visit(url: string): Promise<void> {
+        await open(url)
+        await loaded(url)
+        await settle()
+    }
+    async function library() {
+        await settle()
+        const numbers = new Map<string, number[]>()
+        for (const row of await db.chapters.orderBy("sortKey").toArray()) {
+            numbers.set(row.mangaId, [...(numbers.get(row.mangaId) ?? []), row.sortKey])
+        }
+        const finished = (await db.historyEvents.toArray()).filter(event => event.type === "completed").length
+        return {
+            titles: (await db.manga.toArray()).map(row => [row.id, row.lastReadChapterNumber, numbers.get(row.id)]),
+            finished
+        }
+    }
+
+    describe("with the site's row stored", () => {
+        beforeEach(async () => {
+            await siteSwitchedOff()
+            permissions.contains.mockResolvedValue(true)
+        })
+
+        it("carries the title over, and the next chapter goes on under it", async () => {
+            await readWhileOff(chapter(8))
+            await readWhileOff(chapter(9))
+            expect((await library()).titles).toEqual([[DETECTED_TITLE, 9, [8, 9]]])
+
+            expect(await turnOn()).toEqual({ enabled: true })
+            expect(await library()).toEqual({ titles: [[SECOND_TITLE, 9, [8, 9]]], finished: 2 })
+
+            await visit(chapter(10))
+            expect(await library()).toEqual({ titles: [[SECOND_TITLE, 10, [8, 9, 10]]], finished: 3 })
+        })
+
+        it("puts a visit nothing had recorded yet on the title it carries over", async () => {
+            await readWhileOff(chapter(8))
+            await open(chapter(9))
+            await loaded(chapter(9))
+            await turnOn()
+            expect(await library()).toEqual({ titles: [[SECOND_TITLE, 9, [8, 9]]], finished: 2 })
+        })
+
+        it("folds the carried title into one a visit already made under the site", async () => {
+            await readWhileOff(chapter(8))
+            await readWhileOff(chapter(9))
+            await resyncStoredArchProfiles()
+            await visit(chapter(10))
+            expect((await library()).titles).toHaveLength(2)
+
+            await turnOn()
+            expect(await library()).toEqual({ titles: [[SECOND_TITLE, 10, [8, 9, 10]]], finished: 3 })
+        })
+
+        it("keeps one row for a chapter read both before and under the site", async () => {
+            await readWhileOff(chapter(9))
+            await resyncStoredArchProfiles()
+            await visit(chapter(8))
+            await visit(chapter(9))
+            await turnOn()
+            expect((await library()).titles).toEqual([[SECOND_TITLE, 9, [8, 9]]])
+        })
+
+        it.each(["report first", "turn on first"])("leaves one title when both happen at once (%s)", async order => {
+            await readWhileOff(chapter(8))
+            await open(chapter(9))
+            await loaded(chapter(9))
+            const report = () => panelReport()
+            await Promise.all(order === "report first" ? [report(), turnOn()] : [turnOn(), report()])
+            expect(await library()).toEqual({ titles: [[SECOND_TITLE, 9, [8, 9]]], finished: 2 })
+        })
+
+        it("changes nothing when turned on a second time", async () => {
+            await readWhileOff(chapter(9))
+            await turnOn()
+            const [title] = await db.manga.toArray()
+            await turnOn()
+            expect(await db.manga.toArray()).toEqual([title])
+        })
+
+        it.each(["reader.example.org", "my-reader.example", "other.example"])(
+            "leaves a title of %s where it is",
+            async host => {
+                const url = `https://${host}/manga/other-title/chapter-3`
+                await readWhileOff(url)
+                await turnOn()
+                expect((await library()).titles).toEqual([[`detected:${host}:manga:other-title`, 3, [3]]])
+            }
+        )
+
+        it("moves nothing when access was not given", async () => {
+            await readWhileOff(chapter(9))
+            permissions.contains.mockResolvedValue(false)
+            expect(await turnOn()).toEqual({ enabled: false })
+            expect((await library()).titles).toEqual([[DETECTED_TITLE, 9, [9]]])
+        })
+    })
+})
+
 describe("the reader's choices on a chapter open in a second tab when its site is added", () => {
     it("adds no title with automatic adding off, by visit or by the panel's Mark read", async () => {
         settings.autoAdd = false

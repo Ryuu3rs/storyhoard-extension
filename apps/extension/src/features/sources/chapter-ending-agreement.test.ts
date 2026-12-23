@@ -1,5 +1,6 @@
 import { deriveChapterShape, isFirstPageMarker } from "@amr/source-engine"
 import { describe, expect, it } from "vitest"
+import { cpuMs } from "../../test-support/cpu-time"
 import { seriesKeyOfChapterAddress } from "./chapter-address"
 
 const keyOf = (pathname: string, use: "turn-on" | "learn"): string | undefined => {
@@ -249,7 +250,7 @@ describe("the cost of the chapter ending checks on 10k addresses", () => {
         }
         const plain = deriveChapterShape("/manga/demo-title/chapter-13")!.chapterMatch
         const first = deriveChapterShape("/manga/demo-title/chapter-13-page-1")!.chapterMatch
-        const t = performance.now()
+        const t = cpuMs()
         for (const path of inputs) {
             isFirstPageMarker(path.slice(path.lastIndexOf("chapter-") + 8))
             const own = deriveChapterShape(path)
@@ -257,7 +258,7 @@ describe("the cost of the chapter ending checks on 10k addresses", () => {
             seriesKeyOfChapterAddress(plain, path, "learn")
             seriesKeyOfChapterAddress(first, path, "turn-on")
         }
-        expect(performance.now() - t).toBeLessThan(5000)
+        expect(cpuMs() - t).toBeLessThan(5000)
     })
 })
 
