@@ -191,6 +191,21 @@ describe("a series whose name has a reading word in it", () => {
         expect((await db.manga.toArray()).map(row => row.title)).toEqual(["Sword World", "Sword World"])
     })
 
+    it("nor one that gets another name while the library is read", async () => {
+        await read("55519")
+        await seedTitle("777", "Sword World")
+        const readAll = db.manga.toArray.bind(db.manga)
+        const spy = vi.spyOn(db.manga, "toArray").mockImplementationOnce((async () => {
+            const rows = await readAll()
+            await db.manga.update(mangaIdOf("55519"), { title: "Sword World: Online" })
+            return rows
+        }) as never)
+        await joinCutNames()
+        expect(spy).toHaveBeenCalled()
+        spy.mockRestore()
+        expect((await db.manga.get(mangaIdOf("55519")))!.title).toBe("Sword World: Online")
+    })
+
     it("the note of which name the page gave stays on this device", async () => {
         await read("55518")
         const { exportDatabase } = await import("../../core/repositories/backups")

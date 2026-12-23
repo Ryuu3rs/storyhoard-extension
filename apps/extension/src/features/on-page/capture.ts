@@ -652,11 +652,14 @@ async function storedCutName(
 // second site whose page does not say. The titles named in full by their own page here then take the cut name, so the
 // series is one entry whichever came first. A name from anywhere else is never touched.
 export async function joinCutNames(): Promise<void> {
-    for (const title of (await db.manga.toArray()).filter(isNamedByPage)) {
+    for (const title of await db.manga.filter(isNamedByPage).toArray()) {
         const cut = await storedCutName(title.title, { mangaId: title.id, sourceMangaId: title.sourceMangaId ?? "" })
         if (cut === undefined) continue
-        await setSeriesDetails(title.id, {
-            name: { title: cut, normalizedTitle: cut.toLocaleLowerCase("en").replace(/\s+/g, " ") }
+        await db.transaction("rw", db.manga, async () => {
+            if ((await db.manga.get(title.id))?.title !== title.title) return
+            await setSeriesDetails(title.id, {
+                name: { title: cut, normalizedTitle: cut.toLocaleLowerCase("en").replace(/\s+/g, " ") }
+            })
         })
     }
 }

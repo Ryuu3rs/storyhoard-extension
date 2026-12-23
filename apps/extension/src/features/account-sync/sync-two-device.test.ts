@@ -4894,12 +4894,12 @@ describe("one series on two sites, on a device with this version and one that st
         const steps = [() => on(a, nameHere), () => on(b, cutThere), () => sync(a), () => sync(b)]
         for (const step of shuffle(steps, rng(seed))) await step()
         await converge(a, b)
-        for (const rows of [a.manga, b.manga, [...account.rows.values()]]) {
-            expect(rows.map(row => [row.clientId ?? row.id, row.title]).sort()).toEqual([
-                ["here", "Sword World"],
-                ["there", "Sword World"]
-            ])
-        }
+        const both = [
+            ["here", "Sword World"],
+            ["there", "Sword World"]
+        ]
+        for (const { manga } of [a, b]) expect(manga.map(row => [row.id, row.title]).sort()).toEqual(both)
+        expect([...account.rows.values()].map(row => [row.clientId, row.title]).sort()).toEqual(both)
         for (const device of [a, b]) await settled(device)
     })
 })
