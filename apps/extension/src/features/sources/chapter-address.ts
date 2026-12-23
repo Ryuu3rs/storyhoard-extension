@@ -58,13 +58,27 @@ function readsPageAsChapter(
     return !titles.has(`${folder}/${slug}`) && !holdsNoTitle(folder) && ![...titles].some(isSeriesNumber)
 }
 
+const LANGUAGE_FOLDER =
+    /^(?:en|id|es|pt|br|fr|de|it|ru|pl|tr|ar|th|vi|vn|ja|jp|ko|kr|zh|cn|tw|hk|us|gb|uk|ua|nl|sv|cs|ro|hu|el|he|fa|ms|bg|fi|mx)$/i
+
 // "/manga/chapter/881" names only the chapter: its series part is the site's own directory, the same for every title.
-// Unless a title in the library has that very address ("/manga/read").
-const isSiteDirectory = (
+// Unless a title in the library has that very address ("/manga/read"). Two letters are a directory only when they are
+// a language, and no title has them as its name in a folder of series ("/title/it" with "/read/it/chapter-5").
+function isSiteDirectory(
     slug: string,
     seriesAddress: string,
     titleAddresses: readonly (string | undefined)[]
-): boolean => holdsSeries(slug) && !titleAddresses.some(address => seriesPath(address) === seriesAddress)
+): boolean {
+    if (!holdsSeries(slug)) return false
+    const titles = titleAddresses.map(seriesPath)
+    if (titles.includes(seriesAddress)) return false
+    if (slug.length > 2) return true
+    const isTitle = (path: string | undefined) => {
+        const [folder = "", name] = path?.split("/").slice(-2) ?? []
+        return name === slug && folder.length > 2 && holdsSeries(folder)
+    }
+    return LANGUAGE_FOLDER.test(slug) && !titles.some(isTitle)
+}
 
 // The series a chapter address names, read by a chapter pattern (group 1 the series, group 2 the number), when
 // the address ends at the chapter: after its number, in its own segment, only what a drafted chapter shape reads as

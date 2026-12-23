@@ -581,7 +581,10 @@ describe("a site whose chapter addresses end in their first page", () => {
         ["/title/1234", "/read/online/1234"],
         ["/manga/detail/1234", "/manga/read-online/1234"],
         ["/series/1234", "/comics/action/1234"],
-        ["/comic/1234", "/comic/xyz/1234"]
+        ["/comic/1234", "/comic/xyz/1234"],
+        ["/title/xo", "/read/xo"],
+        ["/manga/xo", "/en/manga/xo"],
+        ["/title/it", "/read/it"]
     ] as const
 
     it.each(OTHER_FOLDER)("is turned on and tracks with series at %s and chapters under %s", async (series, folder) => {
@@ -638,7 +641,8 @@ describe("a site whose chapter addresses end in their first page", () => {
         "/comic/chapter/475/page-1",
         "/read/chapter/475/1.html",
         "/manga/episode/475/1",
-        "/en/chapter/475/1"
+        "/en/chapter/475/1",
+        "/manga/en/chapter/475/1"
     ])("never makes a title of the site's own directory, where %s names only a chapter", async path => {
         await db.manga.bulkPut([
             pulled("f1", B_ID, at("/manga/demo-title"), { lastReadChapterNumber: 5, lastReadChapterUrl: at(path) }),

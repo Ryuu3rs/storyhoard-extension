@@ -191,7 +191,7 @@ describe("a series whose name is only a number, in a folder that is not known to
 })
 
 describe("a chapter address with a site's own directory where the series would be", () => {
-    const directories = ["/manga", "/comic", "/read", "/title", "/en", "/en/manga", "/comics/manga"]
+    const directories = ["/manga", "/comic", "/read", "/title", "/en", "/en/manga", "/comics/manga", "/manga/en"]
     const chapters = [
         "/chapter/881",
         "/chapter/881/1",
@@ -232,7 +232,9 @@ describe("a chapter address with a site's own directory where the series would b
         ["/manga/read/chapter-5", "/manga/read", "read"],
         ["/manga/read/chapter-5/1", "/manga/read/", "read"],
         ["/manga/xo/chapter/5", "/manga/xo", "xo"],
-        ["/title/chapter-5", "/title", "title"]
+        ["/title/chapter-5", "/title", "title"],
+        ["/read/it/chapter-5", "/title/it", "it"],
+        ["/en/manga/id/chapter-5", "/manga/id", "id"]
     ])("%s names the series of a title at %s", (path, title, series) => {
         expect(keysOf(path, [title])).toEqual([series, series])
     })
@@ -241,7 +243,12 @@ describe("a chapter address with a site's own directory where the series would b
         ["/manga/reading-club/chapter/881/1", "reading-club"],
         ["/manga/the-title/chapter-5", "the-title"],
         ["/comic/86/chapter/5", "86"],
-        ["/demo-title/chapter/881/1", "demo-title"]
+        ["/demo-title/chapter/881/1", "demo-title"],
+        ["/manga/xo/chapter-5", "xo"],
+        ["/manga/XO/chapter-5/1", "xo"],
+        ["/read/xo/chapter-5", "xo"],
+        ["/chapter/xo/chapter-5", "xo"],
+        ["/en/manga/xo/chapter-5", "xo"]
     ])("%s still names its series", (path, series) => {
         expect(keysOf(path, [])).toEqual([series, series])
     })
