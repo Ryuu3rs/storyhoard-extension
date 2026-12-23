@@ -272,11 +272,11 @@ describe("a chapter published in parts", () => {
             url: ORIGIN + path,
             sortKey: number
         })
-        const older = async () => {
+        const older = async (address = at("5-part-2")) => {
             addSiteFrom("/manga/iron-harbor/chapter-4-the-gate")
             const whole: [string, number][] = [
                 [at("4"), 4],
-                [at("5-part-2"), 5]
+                [address, 5]
             ]
             const name = { name: "Lantern Keeper", series: "/manga/lantern-keeper" }
             await stored("lantern-keeper", { ...name, chapters: whole, source: "reader.example" })
@@ -328,6 +328,64 @@ describe("a chapter published in parts", () => {
             await check(parts)
             expect(await readTo()).toBe(position ?? undefined)
         })
+
+        const PART = at("5-part-2")
+        const written = [
+            [`${PART}/`, PART],
+            [PART, `${PART}/`],
+            [`${PART}?utm_source=x`, PART],
+            [PART, `${PART}?utm_source=x`]
+        ] as const
+
+        it.each(written)("stored as %s and listed as %s, it is one chapter", async (address, listed) => {
+            await older(address)
+            const { advanced } = await check([[at("6"), 6], [listed, 5.2], ...parts.slice(1)])
+            expect(advanced).toBe(true)
+            expect(await numbers()).toEqual([4, 5.1, 5.2, 6])
+            expect(await db.manga.get(ID)).toMatchObject({
+                lastReadChapterNumber: 5.2,
+                lastReadChapterId: rowId(5.2)
+            })
+            const siblings = await readerHandlers["chapter:siblings"]!(
+                { type: "chapter:siblings", url: ORIGIN + listed },
+                senderAt(listed)
+            )
+            expect(siblings).toMatchObject({ nextUrl: ORIGIN + at("6") })
+        })
+
+        it.each(written)("stored as %s and opened as %s, it is one chapter", async (address, opened) => {
+            await older(address)
+            await visit(opened)
+            expect(await numbers()).toEqual([4, 5.2])
+            expect(await readTo()).toBe(5.2)
+        })
+
+        const ids = ["9f8e7d6c5b4a39281706f5e4d3c2b1a0", "9f8e7d6c5b4a39281706f5e4d3c2b1a1"] as const
+        it.each([
+            ["an id in the query", `${PART}?id=${ids[0]}`, `${PART}?id=${ids[1]}`],
+            ["an id in the series", ...ids.map(id => PART.replace("keeper", `keeper-${id}`))],
+            ["an id after the part", ...ids.map(id => `${PART}-${id}`)],
+            ["a numeric id", `${PART}/1048576001`, `${PART}/1048576002`],
+            ["an id on one side", PART, `${PART}?id=${ids[0]}`],
+            ["another series", PART, "/manga/iron-harbor/chapter-5-part-2"],
+            ["another part", at("5-part-1"), PART]
+        ] as [string, string, string][])(
+            "two addresses that differ stay two chapters: %s",
+            async (_name, address, listed) => {
+                await older(address)
+                await check([
+                    [listed, 5.2],
+                    [at("4"), 4]
+                ])
+                expect(await rows()).toEqual([
+                    [4, at("4")],
+                    [5, new URL(ORIGIN + address).pathname],
+                    [5.2, new URL(ORIGIN + listed).pathname]
+                ])
+                expect(await readTo()).toBe(5)
+                expect((await db.progress.toArray()).map(progress => progress.chapterId)).toEqual([rowId(5)])
+            }
+        )
 
         it.each([true, false])("opening the part again files it once, marking read: %s", async markReadOnVisit => {
             await older()

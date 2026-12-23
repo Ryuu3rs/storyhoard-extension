@@ -624,8 +624,8 @@ async function moveChapterRows(
 //   number now (a "Vol.4 - Chapter 26.2" entry once stored as chapter 4). The page relabelled nothing.
 // - a row saved with no number (a visit to an address that holds only the site's chapter id), which the
 //   list's label now numbers. A read visit then moves the read chapter forward to it.
-// - a part of a chapter filed under the whole number (see isPartFiledWhole), which takes the read position along when it
-//   was that whole number.
+// - a part of a chapter filed under the whole number (see isPartFiledWhole), also where the address was written another
+//   way (a trailing slash, a tracking parameter), which takes the read position along when it was that whole number.
 // A relabelled numbered link keeps its first row (see recordObservedChapters). Must run inside a transaction
 // over chapters, manga, progress and historyEvents.
 export async function dropRenumberedRows(
@@ -639,11 +639,12 @@ export async function dropRenumberedRows(
     listed: readonly ChapterRecord[]
 ): Promise<void> {
     const listedByUrl = new Map(listed.map(chapter => [chapter.url, chapter]))
+    const listedParts = listed.filter(chapter => !Number.isInteger(chapter.sortKey))
     const moves = new Map<string, string>()
     let readTo: ChapterRecord | undefined
     for (const row of stored) {
         if (isVisitRow(row.id)) continue
-        const next = listedByUrl.get(row.url)
+        const next = listedByUrl.get(row.url) ?? listedParts.find(chapter => isPartFiledWhole(row, chapter))
         if (!next || next.id === row.id || next.sortKey === row.sortKey) continue
         const renumbered = next.title === row.title
         const numbered = !isNumberedChapter(row.sortKey) && isNumberedChapter(next.sortKey)
