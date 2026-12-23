@@ -164,6 +164,14 @@ describe("buildPatch", () => {
         }
     )
 
+    it("sends a name cut to match another title as found, unless the reader edited the title too", () => {
+        const named = { ...base, title: "Sword World", normalizedTitle: "sword world" }
+        const patch = (row: typeof named) => buildPatch(row, base, 9000, { joinedName: true })
+        expect(patch(named)?.clientUpdatedAt).toBe(5001)
+        expect(patch({ ...named, rating: 4 })?.clientUpdatedAt).toBe(9000)
+        expect(patch({ ...named, clientUpdatedAt: 6000 })?.clientUpdatedAt).toBe(9000)
+    })
+
     it("stamps a status change", () => {
         const patch = buildPatch({ ...base, readingStatus: "paused", readingStatusUpdatedAt: 7000 }, base, 9000)
         expect(patch).toMatchObject({ readingStatus: "paused", readingStatusUpdatedAt: 7000 })
