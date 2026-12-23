@@ -48,6 +48,8 @@ const { isProfileSource, isTabListSource, isTrackingOnlySource, registerProfile,
     await import("./arch-sources")
 const { putArchProfile } = await import("../../core/repositories/sources")
 const { parseProfile } = await import("@amr/source-engine")
+const { readCoverLookups, updateCoverLookups } = await import("../../core/repositories/covers")
+const { fakeBrowser } = await import("wxt/testing")
 
 const ctx: HandlerContext = { sender: {} as HandlerContext["sender"] }
 const CHAPTER_URL = "https://reader.example/manga/demo-title/chapter-2"
@@ -182,8 +184,6 @@ describe("source:add-from-tab", () => {
     })
 
     it("forgets what the site answered about covers before", async () => {
-        const { readCoverLookups, updateCoverLookups } = await import("../../core/repositories/covers")
-        const { fakeBrowser } = await import("wxt/testing")
         vi.stubGlobal("browser", { ...browser, storage: fakeBrowser.storage })
         await updateCoverLookups(({ answers, sources }) => {
             answers[`${PROFILE_ID}:a`] = { at: Date.now(), failed: true }

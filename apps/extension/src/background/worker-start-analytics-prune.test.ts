@@ -83,7 +83,8 @@ describe("pruning local analytics events at worker start", { timeout: 60_000 }, 
         clock += 20 * HOUR
         await startWorker()
         await vi.waitFor(async () => expect(await db.analyticsEvents.count()).toBe(1))
-        expect(await prunedAt()).toBe(clock)
+        // The stamp is written just after the rows are gone.
+        await vi.waitFor(async () => expect(await prunedAt()).toBe(clock))
     })
 
     it("prunes when the last prune is stamped in the future by a clock that ran ahead", async () => {

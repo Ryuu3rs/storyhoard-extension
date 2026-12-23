@@ -2,6 +2,7 @@ import "fake-indexeddb/auto"
 import { sourceRegistry } from "@amr/sources"
 import { parseProfile } from "@amr/source-engine"
 import { beforeEach, describe, expect, it, vi } from "vitest"
+import { cpuMs } from "../../test-support/cpu-time"
 import { fakeBrowser } from "wxt/testing"
 import { db, type LibraryManga, type StoredArchProfile } from "../../core/db/database"
 import { isSoundChapterShape, putArchProfile } from "../../core/repositories/sources"
@@ -179,9 +180,9 @@ describe("a chapter shape that claims series pages", () => {
             ...row,
             profile: { ...(row.profile as object), match: { manga: "^/manga/([^/]{30000000})/?$" } }
         }
-        const t = performance.now()
+        const t = cpuMs()
         isSoundChapterShape("^/manga/([^/]+)/chapter-([0-9]+)/?$", big)
-        expect(performance.now() - t).toBeLessThan(500)
+        expect(cpuMs() - t).toBeLessThan(500)
     })
 })
 
@@ -193,9 +194,9 @@ describe("the cost of the chapter shape check", () => {
             importedAt: 1,
             profile: recognition(ID, HOST, { manga: "^/manga/([^/]+)/?$" }, { urlTemplate: "/manga/{slug}" })
         }
-        const t = performance.now()
+        const t = cpuMs()
         for (let i = 0; i < 1000; i++) isSoundChapterShape("^/manga/([^/]+)/chapter-([0-9]+)/?$", row)
-        expect(performance.now() - t).toBeLessThan(2000)
+        expect(cpuMs() - t).toBeLessThan(2000)
     })
 })
 
