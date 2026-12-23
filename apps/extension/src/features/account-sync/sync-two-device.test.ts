@@ -1483,6 +1483,213 @@ describe("a site added on one device with its chapters open in other tabs", () =
         await converge(a, b)
         expect([a.manga.map(m => m.id), b.manga.map(m => m.id)]).toEqual([["y"], ["y"]])
     })
+
+    describe("many removals in one answer", () => {
+        const id = (slug: string) => `${SITE}:manga:${slug}`
+        const books = (count: number) => Array.from({ length: count }, (_, i) => `book-${i}`)
+        type Marks = [number, { page: string; titleRemoved?: true }][]
+        const marks = async (): Promise<Marks> =>
+            ((await fakeBrowser.storage.session.get("openChapterPages"))["openChapterPages"] ?? []) as Marks
+        const flagged = (held: Marks) => held.filter(([, mark]) => mark.titleRemoved).map(([, mark]) => mark.page)
+        const here = async () => (await db.manga.toCollection().primaryKeys()) as string[]
+
+        let begin: (typeof import("../../background/user-sources-ready"))["beginUserSourcesInit"]
+        beforeEach(async () => {
+            begin = (await import("../../background/user-sources-ready")).beginUserSourcesInit
+            account.pageSize = 300
+            await fakeBrowser.storage.session.clear()
+        })
+        afterEach(async () => {
+            const { session } = fakeBrowser.storage
+            if (vi.isMockFunction(session.set)) vi.mocked(session.set).mockRestore()
+            await begin(async () => undefined)
+        })
+
+        // Both devices hold the books; B removes them, and only then are chapters of them opened on A.
+        async function removedThere(slugs: string[], opened: string[]): Promise<Device> {
+            const [a, b] = await startWith(...slugs.map(slug => siteTitle(SITE, slug, 1)), title("y"))
+            for (const slug of slugs) await on(b, () => removeHere(id(slug)))
+            await sync(b)
+            tick()
+            for (const [i, slug] of opened.entries()) await on(a, () => openTab(100 + i, chapterOf(slug, 2)))
+            await marks()
+            vi.mocked(fakeBrowser.tabs.query).mockClear()
+            return a
+        }
+
+        // Runs `during` before each write of the marks, and leaves the write enough time for a deletion that does not
+        // wait for it.
+        function watchWrites(during: (next: Marks, nth: number) => Promise<void> = async () => undefined) {
+            const write = fakeBrowser.storage.session.set
+            let nth = 0
+            return vi.spyOn(fakeBrowser.storage.session, "set").mockImplementation(async items => {
+                await new Promise(resolve => setTimeout(resolve, 3))
+                await during(structuredClone(items["openChapterPages"]) as Marks, ++nth)
+                await write(items)
+            })
+        }
+
+        const staysGone = async (a: Device, left: string[]) => {
+            await on(a, () => siteIsOn(joinTabs))
+            expect(a.manga.map(m => m.id).sort()).toEqual(left)
+        }
+
+        it("lists the tabs once, and marks each page before its title goes", async () => {
+            const slugs = books(30)
+            const a = await removedThere(slugs, [...slugs.slice(5, 15), "unrelated"])
+            const set = watchWrites(async next => {
+                const known = await here()
+                const stored = flagged(await marks())
+                for (const page of flagged(next).filter(page => !stored.includes(page))) {
+                    expect(known).toContain(id(slugOf(new URL(page))!))
+                }
+            })
+            await sync(a)
+            expect(fakeBrowser.tabs.query).toHaveBeenCalledTimes(1)
+            expect(set).toHaveBeenCalledTimes(10)
+            set.mockRestore()
+            expect(flagged(await marks()).sort()).toEqual(
+                slugs
+                    .slice(5, 15)
+                    .map(slug => chapterOf(slug, 2))
+                    .sort()
+            )
+            await staysGone(a, [id("unrelated"), "y"])
+        })
+
+        it("lists the tabs once for titles this device cleared itself, and writes nothing more", async () => {
+            const slugs = books(30)
+            const [a] = await startWith(...slugs.map(slug => siteTitle(SITE, slug, 1)))
+            await on(a, () => openTab(100, chapterOf("book-3", 2)))
+            await on(a, () => clearHere())
+            await sync(a)
+            vi.mocked(fakeBrowser.tabs.query).mockClear()
+            const set = watchWrites()
+            await sync(a)
+            expect(fakeBrowser.tabs.query).toHaveBeenCalledTimes(1)
+            expect(set).not.toHaveBeenCalled()
+            set.mockRestore()
+            await staysGone(a, [])
+        })
+
+        it.each(["rates", "removes"])("lists the tabs once when the account turns down what A %s", async what => {
+            const slugs = books(6)
+            const [a] = await startWith(...slugs.map(slug => siteTitle(SITE, slug, 1)))
+            await on(a, () => openTab(100, chapterOf("book-3", 2)))
+            for (const slug of slugs) {
+                await on(a, () => (what === "rates" ? rateHere(id(slug), 4) : removeHere(id(slug))))
+            }
+            tick()
+            account.duringNextPush = async () => {
+                account.apply(
+                    slugs.map(slug => ({
+                        clientId: id(slug),
+                        title: "x",
+                        normalizedTitle: "x",
+                        deleted: true,
+                        clientUpdatedAt: Date.now()
+                    }))
+                )
+            }
+            vi.mocked(fakeBrowser.tabs.query).mockClear()
+            await sync(a)
+            expect(account.answers.at(-1)?.rejected).toHaveLength(6)
+            expect(fakeBrowser.tabs.query).toHaveBeenCalledTimes(1)
+            await staysGone(a, [])
+        })
+
+        it.each(["handled at once", "handled only after the sync"])(
+            "keeps out a title whose page is opened midway, the page %s",
+            async when => {
+                const a = await removedThere(books(6), ["book-0"])
+                let ready!: () => void
+                if (when !== "handled at once") {
+                    void begin(() => new Promise<void>(resolve => (ready = resolve)))
+                }
+                let opening: Promise<void> | undefined
+                const set = watchWrites(async (_next, nth) => {
+                    if (nth > 1) return
+                    expect(await here()).toHaveLength(7)
+                    opening = openTab(200, chapterOf("book-4", 2))
+                })
+                await sync(a)
+                set.mockRestore()
+                expect(fakeBrowser.tabs.query).toHaveBeenCalledTimes(1)
+                expect(flagged(await marks())).toContain(chapterOf("book-4", 2))
+                ready?.()
+                await opening
+                await staysGone(a, ["y"])
+            }
+        )
+
+        it("keeps nothing of a private tab opened midway", async () => {
+            const a = await removedThere(books(6), ["book-0"])
+            const { handleTabUpdated } = await import("../on-page/tab-updated")
+            const url = chapterOf("book-4", 2)
+            const set = watchWrites(async (_next, nth) => {
+                if (nth === 1) await handleTabUpdated(200, { url, status: "loading" }, { url, incognito: true })
+            })
+            await sync(a)
+            set.mockRestore()
+            expect((await marks()).map(([tabId]) => tabId)).toEqual([100])
+        })
+
+        it("keeps the titles out when no mark can be written, and holds no mark that would add one", async () => {
+            const slugs = books(4)
+            const a = await removedThere(slugs, slugs)
+            expect(await marks()).toHaveLength(4)
+            const set = vi.spyOn(fakeBrowser.storage.session, "set").mockRejectedValue(new Error("full"))
+            await sync(a)
+            expect(await marks()).toEqual([])
+            set.mockRestore()
+            await staysGone(a, ["y"])
+        })
+
+        it("applies removals and other changes in the order the account sent them", async () => {
+            const [a, b] = await startWith(...books(3).map(slug => siteTitle(SITE, slug, 1)), title("y"), title("z"))
+            for (const step of [
+                () => removeHere(id("book-0")),
+                () => rateHere("y", 4),
+                () => removeHere(id("book-1")),
+                () => rateHere("z", 5),
+                () => removeHere(id("book-2"))
+            ]) {
+                await on(b, step)
+                await sync(b)
+            }
+            tick()
+            for (const [i, slug] of books(3).entries()) await on(a, () => openTab(100 + i, chapterOf(slug, 2)))
+            await marks()
+            const seen: string[] = []
+            const set = watchWrites(async () => {
+                const rows = await db.manga.toArray()
+                seen.push(rows.map(row => `${row.id.split(":").at(-1)}${row.rating ?? ""}`).join(" "))
+            })
+            await sync(a)
+            set.mockRestore()
+            expect(seen).toEqual(["book-0 book-1 book-2 y z", "book-1 book-2 y4 z", "book-2 y4 z5"])
+            await staysGone(a, ["y", "z"])
+        })
+
+        it("leaves every title that went marked, and the others whole, when the sync stops halfway", async () => {
+            const slugs = books(6)
+            const a = await removedThere(slugs, slugs)
+            let stopped: Promise<unknown> | undefined
+            const set = watchWrites(async (_next, nth) => {
+                if (nth === 3) stopped = accountHandlers["account:unlink"]!({ type: "account:unlink" } as never, ctx)
+            })
+            await on(a, async () => {
+                await runAccountSync()
+                await stopped
+            })
+            set.mockRestore()
+            const left = a.manga.map(m => m.id)
+            expect(left).toEqual([...slugs.slice(3).map(id), "y"])
+            expect(flagged(await marks()).sort()).toEqual(slugs.slice(0, 3).map(slug => chapterOf(slug, 2)))
+            await staysGone(a, left)
+            expect(a.manga.find(m => m.id === id("book-5"))?.lastReadChapterNumber).toBe(2)
+        })
+    })
 })
 
 // Both devices read titles on a site while it was off. A then turns it on from the Library or Sources page; B never does.

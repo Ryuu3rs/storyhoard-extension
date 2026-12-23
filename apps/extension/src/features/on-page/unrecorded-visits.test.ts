@@ -106,7 +106,7 @@ describe("what outlasts the worker", () => {
 
     it("is the tab, page, time and two flags, without query or fragment, until the tab leaves or closes", async () => {
         const { forgetVisit, noteTitlesRemoved, noteVisit, tabChange } = await freshWorker()
-        const changedAt = (at: number) => ({ ...tabChange(), at })
+        const changedAt = (at: number) => ({ ...tabChange(1, PAGE), at })
         await noteVisit(1, `${PAGE}?token=abc&ch=9#/route?key=def`, false, changedAt(1000))
         await noteVisit(2, OTHER, true, changedAt(2000))
         await noteTitlesRemoved([TITLE], 3000)
@@ -222,10 +222,70 @@ describe("a tab that changes while a removal looks its title up", () => {
     })
 })
 
+describe("removals that share one listing of the open tabs", () => {
+    const others = Array.from({ length: 50 }, (_, i) => ({ id: `reader.example:manga:shelf-${i}` }))
+
+    it("list the tabs once, and write only when one matches a tab", async () => {
+        openTabs = [
+            { id: 1, url: PAGE },
+            { id: 2, url: OTHER }
+        ]
+        const { noteTitlesRemoved, tabListing } = await freshWorker()
+        vi.mocked(fakeBrowser.tabs.query).mockClear()
+        const set = vi.spyOn(fakeBrowser.storage.session, "set")
+        const listing = tabListing()
+        for (const title of [...others, TITLE]) await noteTitlesRemoved([title], undefined, listing)
+        expect(fakeBrowser.tabs.query).toHaveBeenCalledTimes(1)
+        expect(set).toHaveBeenCalledTimes(1)
+        set.mockRestore()
+        expect(await stored()).toMatchObject({ openChapterPages: [[1, { page: PAGE, titleRemoved: true }]] })
+    })
+
+    it.each([
+        ["a new tab", 2],
+        ["a tab that showed another page", 1]
+    ])("count a page opened in %s since, though it is only noted later", async (_where, tabId) => {
+        openTabs = [{ id: 1, url: OTHER }]
+        const first = await freshWorker()
+        const listing = first.tabListing()
+        await first.noteTitlesRemoved([others[0]!], undefined, listing)
+        const opened = first.tabChange(tabId, `${PAGE}#p2`)
+        await first.noteTitlesRemoved([TITLE], undefined, listing)
+        expect(await stored()).toMatchObject({ openChapterPages: [[tabId, { page: PAGE, titleRemoved: true }]] })
+        await first.noteVisit(tabId, `${PAGE}#p2`, false, opened)
+        const next = await freshWorker()
+        await next.noteVisit(tabId, `${PAGE}#p3`, false)
+        expect((await next.takeVisit(tabId, PAGE))?.()).not.toBe(true)
+    })
+
+    it.each([
+        ["closed", undefined],
+        ["went to another page", NEXT.replace("demo-title", "third-title")]
+    ])("keep nothing of a tab that %s since", async (_what, url) => {
+        openTabs = [{ id: 1, url: PAGE }]
+        const { noteTitlesRemoved, tabChange, tabListing } = await freshWorker()
+        const listing = tabListing()
+        await noteTitlesRemoved([others[0]!], undefined, listing)
+        tabChange(1, url)
+        await noteTitlesRemoved([TITLE], undefined, listing)
+        expect(await stored()).toEqual({})
+    })
+
+    it("ask again after the browser did not answer", async () => {
+        openTabs = [{ id: 1, url: PAGE }]
+        const { noteTitlesRemoved, tabListing } = await freshWorker()
+        vi.mocked(fakeBrowser.tabs.query).mockRejectedValueOnce(new Error("busy"))
+        const listing = tabListing()
+        await noteTitlesRemoved([others[0]!], undefined, listing)
+        await noteTitlesRemoved([TITLE], undefined, listing)
+        expect(await stored()).toMatchObject({ openChapterPages: [[1, { titleRemoved: true }]] })
+    })
+})
+
 describe("a worker that handles a page late", () => {
     it("keeps nothing of a tab that closed meanwhile", async () => {
         const { forgetVisit, noteVisit, tabChange } = await freshWorker()
-        const opened = tabChange()
+        const opened = tabChange(1, PAGE)
         await forgetVisit(1)
         await noteVisit(1, PAGE, false, opened)
         expect(await stored()).toEqual({})
@@ -233,7 +293,7 @@ describe("a worker that handles a page late", () => {
 
     it("keeps the page the tab went to last", async () => {
         const { noteVisit, tabChange, takeVisit } = await freshWorker()
-        const opened = tabChange()
+        const opened = tabChange(1, PAGE)
         await noteVisit(1, NEXT, false)
         await noteVisit(1, PAGE, false, opened)
         expect((await takeVisit(1, NEXT))?.()).toBe(true)
