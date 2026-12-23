@@ -48,7 +48,8 @@ vi.mock("../../settings", () => ({ getSettings: async () => ({ autoAdd: true, ma
 vi.mock("../updates/chapter-cache", () => ({ scheduleChapterListRefresh: vi.fn() }))
 vi.mock("../library/covers", () => ({ fetchCoverBlob: vi.fn() }))
 
-const { captureChapter, nameTitleFromPage, nameTitleFromTab, refreshExternalMangaMetadata } = await import("./capture")
+const { captureChapter, nameTitleFromPage, joinCutNames, nameTitleFromTab, refreshExternalMangaMetadata } =
+    await import("./capture")
 
 const TAB_ID = 7
 const chapterAt = (slug: string, n: number) => `${ORIGIN}/comics/${slug}/chapter/${n}`
@@ -124,6 +125,130 @@ describe("a title captured on a followed site whose series page cannot be fetche
         await captureChapter(chapterAt(slug, 2))
 
         expect((await db.manga.get(mangaIdOf(slug)))?.title).toBe("Lantern Keeper: Embers")
+    })
+})
+
+describe("a series whose name has a reading word in it", () => {
+    const show = (slug: string) =>
+        showPage({
+            url: chapterAt(slug, 1),
+            ogTitle: "Sword World Online Chapter 1 - Reader Demo",
+            heading: "Sword World Online",
+            siteName: "Reader Demo"
+        })
+    const read = async (slug: string) => {
+        show(slug)
+        await captureChapter(chapterAt(slug, 1))
+        await nameTitleFromTab(TAB_ID, chapterAt(slug, 1))
+        return (await db.manga.get(mangaIdOf(slug)))?.title
+    }
+
+    it("is stored under its whole name", async () => {
+        expect(await read("4821-sword-world-online")).toBe("Sword World Online")
+        expect(await db.manga.count()).toBe(1)
+    })
+
+    it("keeps the name an older release cut, with nothing written for the sync to send", async () => {
+        const slug = "4822-sword-world-online"
+        await seedTitle(slug, "Sword World")
+        show(slug)
+        await nameTitleFromTab(TAB_ID, chapterAt(slug, 1))
+        expect(await db.manga.toArray()).toEqual([expect.objectContaining({ title: "Sword World", updatedAt: 1 })])
+        await captureChapter(chapterAt(slug, 2))
+        await nameTitleFromTab(TAB_ID, chapterAt(slug, 2))
+        expect((await db.manga.toArray()).map(row => row.title)).toEqual(["Sword World"])
+    })
+
+    it("takes the cut name another site's title already has, so both stay one entry", async () => {
+        await seedTitle("777", "Sword World")
+        expect(await read("4823-sword-world-online")).toBe("Sword World")
+    })
+
+    it.each(["55511", "4825-sword-world-online"])(
+        "takes the cut name when a title under it arrives later: %s",
+        async slug => {
+            expect(await read(slug)).toBe("Sword World Online")
+            await seedTitle("777", "Sword World")
+            await captureChapter(chapterAt(slug, 2))
+            await nameTitleFromTab(TAB_ID, chapterAt(slug, 2))
+            expect((await db.manga.toArray()).map(row => row.title)).toEqual(["Sword World", "Sword World"])
+        }
+    )
+
+    it("two titles named in full by their pages both take a cut name that arrives", async () => {
+        await read("55512")
+        await read("55513")
+        await seedTitle("777", "Sword World")
+        await joinCutNames()
+        expect((await db.manga.toArray()).map(row => row.title)).toEqual(["Sword World", "Sword World", "Sword World"])
+    })
+
+    it("a second site whose page does not say brings both under one name", async () => {
+        await read("55514")
+        showPage({ url: chapterAt("55515", 1), ogTitle: "Read Sword World Online Chapter 1 - Reader Demo" })
+        await captureChapter(chapterAt("55515", 1))
+        await nameTitleFromTab(TAB_ID, chapterAt("55515", 1))
+        expect((await db.manga.toArray()).map(row => row.title)).toEqual(["Sword World", "Sword World"])
+    })
+
+    it("nor one that gets another name while the library is read", async () => {
+        await read("55519")
+        await seedTitle("777", "Sword World")
+        const readAll = db.manga.toArray.bind(db.manga)
+        const spy = vi.spyOn(db.manga, "toArray").mockImplementationOnce((async () => {
+            const rows = await readAll()
+            await db.manga.update(mangaIdOf("55519"), { title: "Sword World: Online" })
+            return rows
+        }) as never)
+        await joinCutNames()
+        expect(spy).toHaveBeenCalled()
+        spy.mockRestore()
+        expect((await db.manga.get(mangaIdOf("55519")))!.title).toBe("Sword World: Online")
+    })
+
+    it("stays one entry with a title no page can have named, after a sync too", async () => {
+        await read("55520")
+        await seedTitle("778", "Sword World Online")
+        await db.manga.update(mangaIdOf("778"), { sourceMangaId: undefined } as never)
+        await seedTitle("777", "Sword World")
+        await joinCutNames({ synced: true })
+        expect((await db.manga.get(mangaIdOf("55520")))!.title).toBe("Sword World Online")
+    })
+
+    it("the note of which name the page gave stays on this device", async () => {
+        await read("55518")
+        const { exportDatabase } = await import("../../core/repositories/backups")
+        expect((await db.manga.toArray())[0]).toMatchObject({ pageName: "Sword World Online" })
+        expect((await exportDatabase()).data.manga[0]).not.toHaveProperty("pageName")
+    })
+
+    it("never renames a title its page did not name", async () => {
+        await seedTitle("55516", "Sword World Online")
+        await seedTitle("777", "Sword World")
+        const before = await db.manga.toArray()
+        await joinCutNames()
+        show("55516")
+        await nameTitleFromTab(TAB_ID, chapterAt("55516", 1))
+        expect(await db.manga.toArray()).toEqual(before)
+    })
+
+    it("nor one that got another name since", async () => {
+        await read("55517")
+        await db.manga.update(mangaIdOf("55517"), { title: "Sword World: Online" })
+        await seedTitle("777", "Sword World")
+        await joinCutNames()
+        expect((await db.manga.get(mangaIdOf("55517")))!.title).toBe("Sword World: Online")
+    })
+
+    it("takes the whole name when the library already holds it", async () => {
+        await seedTitle("777", "Sword World")
+        await seedTitle("778", "Sword World Online")
+        expect(await read("4824-sword-world-online")).toBe("Sword World Online")
+    })
+
+    it("does not trade a name the address spells for a cut one", async () => {
+        await seedTitle("777", "Sword World")
+        expect(await read("sword-world-online-3f9c2b71")).toBe("Sword World Online")
     })
 })
 

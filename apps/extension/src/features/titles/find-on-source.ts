@@ -20,7 +20,7 @@ import { listAllVersions } from "../../core/repositories/versions"
 import { diag } from "../../core/log"
 import { hasNoSite } from "./find-source"
 import { isStillSample } from "../../core/sample-rows"
-import { seriesNameFromTitle } from "../on-page"
+import { nameAsOnceCut, seriesNameFromTitle } from "../on-page"
 import { titleKey, workKeyOf } from "../../core/work-identity"
 
 export type FoundTitle = {
@@ -88,11 +88,11 @@ export function slugGuesses(names: readonly string[], knownSlugs: readonly strin
 }
 
 // True when the series name a page shows is one of the title's names. The site's own name and any "Read ...
-// online" wording are taken off the page title first.
+// online" wording are taken off the page title first. A title can still carry the name an older release cut.
 export function pageNamesTitle(pageTitle: string, context: { slug: string; host: string }, names: readonly string[]) {
     const shown = seriesNameFromTitle(pageTitle, context) ?? pageTitle
-    const key = titleKey(shown)
-    return key !== "" && names.some(name => titleKey(name) === key)
+    const keys = [shown, nameAsOnceCut(shown, context.slug)].map(titleKey).filter(Boolean)
+    return names.some(name => keys.includes(titleKey(name)))
 }
 
 export async function findAvailability(sourceId: string): Promise<FindAvailability> {

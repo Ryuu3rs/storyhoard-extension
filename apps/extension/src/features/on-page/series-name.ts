@@ -130,8 +130,15 @@ const wordsOf = (value: string): string[] =>
 const keyOf = (value: string): string => wordsOf(value).join("")
 
 // "Read <name> Online" is a site's wording around the name unless the heading or slug spells the name with it.
-const READING_LEAD = /^read\s+/i
+// "Read or Dream" is never such wording.
+const READING_LEAD = /^read\s+(?!(?:or|and)\s)/i
 const READING_TAIL = /\s+(?:online(?:\s+free)?|for\s+free)$/i
+const hasReadingWords = (name: string): boolean => /^read\s/i.test(name) || READING_TAIL.test(name)
+const cutReadingWords = (name: string): string => name.replace(READING_LEAD, "").replace(READING_TAIL, "").trim()
+// A site's own page heading: "<name> Manga Online", "<name> Read Online".
+const SITE_ONLINE = /(?:^|\s)(?:manga|manhwa|manhua|webtoons?|comics?|novels?|read|free)\s+online$/i
+// The number some sites put in front of a slug ("4821-sword-world-online").
+const NUMBER_ID = /^\d+[-_](?=.*\p{L})/u
 
 // The part up to its first chapter label. A later label ("Part 2" in "<name> Part 2 Chapter 3") is only kept
 // in the name when the heading or slug spells the name with it.
@@ -143,10 +150,30 @@ function withoutChapter(part: string, hints: SeriesTitleHints): string {
     return names.find(name => hintedSeriesTitle(name, hints) !== undefined) ?? names[0]!
 }
 
-function withoutReadingWords(name: string, hints: SeriesTitleHints): string {
-    const hinted = hintedSeriesTitle(name, hints)
-    if (hinted && (READING_LEAD.test(hinted) || READING_TAIL.test(hinted))) return hinted
-    return name.replace(READING_LEAD, "").replace(READING_TAIL, "").trim()
+// A heading that ends in "Online" shows the name as it is written, unless other wording of the site's is around it.
+// One that starts with "Read" shows nothing: sites head a series that way.
+const headingSpells = (name: string): boolean =>
+    /\sonline$/i.test(name) && !SITE_ONLINE.test(name) && !READING_LEAD.test(name)
+
+// The address decides, and the page's heading only where the address is just a number.
+function withoutReadingWords(name: string, hints: SeriesTitleHints, isHeading: boolean): string {
+    const slug = hints.slug?.replace(NUMBER_ID, "")
+    const hinted = hintedSeriesTitle(name, hints) ?? hintedSeriesTitle(name, { slug })
+    if (hinted && hasReadingWords(hinted)) return hinted
+    const isNumber = slug !== undefined && /^\d+$/.test(slug)
+    return isHeading && isNumber && headingSpells(name) ? name : cutReadingWords(name)
+}
+
+// The name version 0.35.3 gave a series it now names in full ("Sword World" for "Sword World Online"), or undefined
+// when it gave the same one. A library can still hold a title under it.
+export function nameAsOnceCut(name: string, slug: string): string | undefined {
+    const spelled = hintedSeriesTitle(name, { slug })
+    if (spelled && hasReadingWords(spelled)) return undefined
+    const cut = name
+        .replace(/^read\s+/i, "")
+        .replace(READING_TAIL, "")
+        .trim()
+    return cut && cut !== name ? cut : undefined
 }
 
 // The keys a part naming the site itself has: og:site_name, and the host with and without its suffix.
@@ -197,7 +224,8 @@ function nameFromTitle(
     raw: string | undefined,
     context: NameContext,
     cjk: boolean,
-    hints: SeriesTitleHints
+    hints: SeriesTitleHints,
+    isHeading = false
 ): string | undefined {
     const text = sanitizePageText(raw ?? "", 400)
     if (!text) return undefined
@@ -206,9 +234,9 @@ function nameFromTitle(
     const parts = text.split(SEPARATOR)
     const known = { ...hints, slug: context.slug }
     for (const [index, part] of parts.entries()) {
-        let name = withoutReadingWords(withoutChapter(part, known), known)
+        let name = withoutReadingWords(withoutChapter(part, known), known, isHeading)
         const key = keyOf(name)
-        if (!key || site.has(key)) continue
+        if (!key || site.has(key) || site.has(keyOf(cutReadingWords(name)))) continue
         if (cjk) {
             const bare = cjkNameBeforeLabel(name, part, parts[index + 1], wanted)
             if (!bare || site.has(keyOf(bare))) continue
@@ -244,17 +272,17 @@ export function seriesNameFromPage(
     context: { slug: string; host: string }
 ): string | undefined {
     const named = { ...context, siteName: signals.siteName }
-    const heading = nameFromTitle(signals.heading, named, false, {})
+    const heading = nameFromTitle(signals.heading, named, false, {}, true)
     const hints = { heading, slug: context.slug }
-    const titles: Array<[string | undefined, SeriesTitleHints]> = [
-        [signals.ogTitle, hints],
-        [signals.docTitle, hints],
-        [signals.heading, {}]
+    const titles: Array<[string | undefined, SeriesTitleHints, boolean]> = [
+        [signals.ogTitle, hints, false],
+        [signals.docTitle, hints, false],
+        [signals.heading, {}, true]
     ]
     for (const cjk of [false, true]) {
         if (cjk && !romanizedSlug(context.slug)) break
-        for (const [raw, titleHints] of titles) {
-            const name = nameFromTitle(raw, named, cjk, titleHints)
+        for (const [raw, titleHints, isHeading] of titles) {
+            const name = nameFromTitle(raw, named, cjk, titleHints, isHeading)
             if (name) return name
         }
     }

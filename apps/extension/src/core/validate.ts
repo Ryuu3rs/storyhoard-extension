@@ -48,6 +48,7 @@ export const libraryMangaSchema = mangaRecordSchema
         autoAddedAt: z.number().int().nonnegative().optional(),
         placedAt: z.number().int().nonnegative().optional(),
         restoredAt: z.number().int().nonnegative().optional(),
+        pageName: z.string().optional(),
         altTitles: z.array(z.string()).optional(),
         mediaType: z.enum(["manga", "manhwa", "manhua", "webtoon", "novel", "book"]).optional()
     })

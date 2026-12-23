@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest"
-import { seriesNameFromPage, seriesNameFromTitle } from "./series-name"
+import { nameAsOnceCut, seriesNameFromPage, seriesNameFromTitle } from "./series-name"
 
 const HOST = "reader-demo.net"
 const SLUG = "lantern-keeper-3f9c2b71"
@@ -303,6 +303,95 @@ describe("seriesNameFromPage", () => {
             expect(seriesNameFromPage({ heading: "Read Lantern Online" }, { slug: "lantern-online", host })).toBe(
                 "Lantern Online"
             )
+        })
+
+        const at = (slug: string) => ({ slug, host: "demo.example" })
+
+        it.each([
+            ["12345", "Sword World Online"],
+            ["4821-sword-world-online", "Sword World Online"],
+            ["12345", "Read or Dream"],
+            ["4821-read-or-dream", "Read or Dream"],
+            ["12345", "Read and Weep"],
+            ["4821-read-me-a-story", "Read Me a Story"]
+        ])("keeps the name the heading shows when the address %s does not spell it: %s", (slug, name) => {
+            const share = `${name} Chapter 5 - Demo`
+            expect(seriesNameFromPage({ ogTitle: share, heading: name }, at(slug))).toBe(name)
+            expect(seriesNameFromPage({ docTitle: share, heading: name }, at(slug))).toBe(name)
+            expect(seriesNameFromPage({ heading: name }, at(slug))).toBe(name)
+        })
+
+        it("keeps it from a heading that names the chapter too, and from the name inside a padded title", () => {
+            const heading = "Sword World Online Chapter 5"
+            expect(seriesNameFromPage({ ogTitle: heading, heading }, at("12345"))).toBe("Sword World Online")
+            expect(seriesNameFromPage({ ogTitle: "Read or Dream Chapter 5" }, at("12345"))).toBe("Read or Dream")
+            expect(
+                seriesNameFromPage(
+                    { ogTitle: "Read Sword World Online Chapter 5 for Free", heading: "Sword World Online" },
+                    at("12345")
+                )
+            ).toBe("Sword World Online")
+        })
+
+        it("keeps it without a heading when the address spells it behind a number", () => {
+            expect(seriesNameFromTitle("Sword World Online Chapter 5", at("4821-sword-world-online"))).toBe(
+                "Sword World Online"
+            )
+        })
+
+        it.each([
+            ["12345", "Read Lantern Keeper"],
+            ["12345", "Read Lantern Keeper Online"],
+            ["12345", "Read Lantern Keeper Chapter 5"],
+            ["12345", "Read Lantern Keeper Chapter 5 Online"],
+            ["12345", "Lantern Keeper Online Free"],
+            ["12345", "Lantern Keeper for Free"],
+            ["lantern-keeper", "Lantern Keeper Online"],
+            ["lantern-keeper", "Read Lantern Keeper"],
+            ["4821-lantern-keeper", "Lantern Keeper Online"],
+            ["4821-lantern-keeper", "Read Lantern Keeper"],
+            ["the-lantern-keeper", "Lantern Keeper Online"]
+        ])("still takes a site's wording off for the address %s and heading %s", (slug, heading) => {
+            expect(seriesNameFromPage({ ogTitle: heading, heading }, at(slug))).toBe("Lantern Keeper")
+        })
+
+        it.each(["lantern-keeper", "4821-lantern-keeper", "lantern-keeper-3f9c2b71"])(
+            "an address that spells the name decides before the heading: %s",
+            slug => {
+                for (const word of ["English", "Raw", "HD"]) {
+                    const heading = `Lantern Keeper ${word} Online`
+                    expect(seriesNameFromPage({ ogTitle: heading, heading }, at(slug))).toBe(`Lantern Keeper ${word}`)
+                }
+            }
+        )
+
+        it("still takes the word Online off behind the kind of work", () => {
+            const heading = "Lantern Keeper Manga Online"
+            expect(seriesNameFromPage({ heading }, at("12345"))).toBe("Lantern Keeper Manga")
+        })
+
+        it("takes the name the address spells out of a padded title", () => {
+            const signals = {
+                ogTitle: "Read or Dream Manga Online",
+                heading: "Read Read or Dream Manga Online for Free"
+            }
+            expect(seriesNameFromPage(signals, at("read-or-dream"))).toBe("Read or Dream")
+        })
+
+        it("does not take a site called by a reading word for a series", () => {
+            const signals = { ogTitle: "Paper Lamp Online", heading: "Paper Lamp Online" }
+            expect(seriesNameFromPage(signals, { slug: "12345", host: "paperlamp.example" })).toBeUndefined()
+        })
+
+        it.each([
+            ["Sword World Online", "12345", "Sword World"],
+            ["Sword World Online", "4821-sword-world-online", "Sword World"],
+            ["Read or Dream", "12345", "or Dream"],
+            ["Sword World Online", "sword-world-online", undefined],
+            ["Read or Dream", "read-or-dream", undefined],
+            ["Sword World", "12345", undefined]
+        ])("knows the name an older release gave %s at %s", (name, slug, cut) => {
+            expect(nameAsOnceCut(name, slug)).toBe(cut)
         })
 
         it("takes reading words off when neither the heading nor the slug spells them", () => {
