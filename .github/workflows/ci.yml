@@ -61,6 +61,10 @@ jobs:
             - name: Install
               run: npm install
 
+            # The manifest and size tests read both builds.
+            - name: Build
+              run: npm run build && npm run build:firefox
+
             - name: Test
               run: npm run test
 
