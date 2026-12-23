@@ -18,6 +18,7 @@ import { removeReturnedSamples } from "../library"
 import type { HandlerMap } from "../../background/handler-types"
 import { beginUserSourcesInit, userSourcesReady } from "../../background/user-sources-ready"
 import { resetSyncBaseline } from "../account-sync"
+import { noteTitlesRemoved } from "../on-page"
 import { LAB_BUILD } from "../../build-flavor"
 import { sampleEntries } from "../../lab/sample-library"
 
@@ -71,7 +72,15 @@ export const dataSyncSettingsHandlers: HandlerMap = {
         return await listBackups()
     },
     "data:backup:restore": async request => {
-        return rewriteLibrary(account => restoreBackup(request.id, account))
+        return rewriteLibrary(async account => {
+            const before = await db.manga.toArray()
+            // Before anything is deleted, in case the worker stops midway. Pages of titles that stay lose nothing.
+            await noteTitlesRemoved(before).catch(() => undefined)
+            const result = await restoreBackup(request.id, account)
+            const kept = new Set(await db.manga.toCollection().primaryKeys())
+            await noteTitlesRemoved(before.filter(title => !kept.has(title.id))).catch(() => undefined)
+            return result
+        })
     },
     "sync:status": async () => {
         return await getSyncStatus()
