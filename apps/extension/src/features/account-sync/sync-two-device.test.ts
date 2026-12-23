@@ -1394,6 +1394,119 @@ describe("a site added on one device with its chapters open in other tabs", () =
     })
 })
 
+// Both devices read titles on a site while it was off. A then turns it on from the Library or Sources page; B never does.
+describe("a site turned on from the Library on one device, with titles read before", () => {
+    const SITE = "reader.example"
+    const FROM = `detected:${SITE}`
+    const seriesUrl = (slug: string) => `https://${SITE}/manga/${slug}`
+    const profile = {
+        profileFormat: 2,
+        id: SITE,
+        name: "Reader",
+        engine: "generic",
+        origin: `https://${SITE}`,
+        domains: [SITE],
+        languages: ["en"],
+        capabilities: ["manga"],
+        requestRateLimit: { requests: 3, intervalMs: 1000 },
+        origins: [`https://${SITE}/*`],
+        match: { manga: "^/manga/([^/]+)/?$", chapter: "^/manga/([^/]+)/chapter-([0-9.]+)/?$" },
+        series: { urlTemplate: "/manga/{slug}", titlePattern: "<h1>(?<title>[^<]+)</h1>" }
+    }
+    const held = (sourceId: string, slug: string, n: number) =>
+        title(`${sourceId}:manga:${slug}`, {
+            sourceId,
+            sourceMangaId: slug,
+            mangaUrl: seriesUrl(slug),
+            sourceUrl: `${seriesUrl(slug)}/chapter-${n}`,
+            lastReadChapterNumber: n,
+            lastReadAt: Date.now()
+        })
+    const read = (sourceId: string, slug: string, n: number) => {
+        tick()
+        return trackExternalChapter({
+            url: `${seriesUrl(slug)}/chapter-${n}`,
+            sourceId,
+            number: n,
+            mangaInfo: { sourceMangaId: slug, mangaUrl: seriesUrl(slug) }
+        })
+    }
+
+    afterEach(async () => {
+        sourceRegistry.unregister(SITE)
+        await db.archProfiles.clear()
+        vi.restoreAllMocks()
+    })
+
+    it.each(SEEDS)("leaves each title once on both, with the furthest read (seed %i)", async seed => {
+        const { fixItHandlers } = await import("../sources/fix-it-handlers")
+        const { resyncStoredArchProfiles } = await import("../sources/arch-sources")
+        const { putArchProfile } = await import("../../core/repositories/sources")
+        vi.spyOn(fakeBrowser.permissions, "contains").mockImplementation((async () => true) as never)
+        vi.spyOn(fakeBrowser.permissions, "getAll").mockImplementation((async () => ({ origins: [] })) as never)
+        vi.spyOn(fakeBrowser.tabs, "query").mockImplementation((async () => []) as never)
+        const random = rng(seed)
+        const [a, b] = await startWith(
+            held(FROM, "quiet", 2),
+            held(FROM, "harbor", 5),
+            held(SITE, "harbor", 3),
+            title("y")
+        )
+        await converge(a, b)
+        // Only A has the site, and only once it is turned on.
+        let turnedOn = false
+        const onA = <T>(act: () => Promise<T>) =>
+            on(a, async () => {
+                await putArchProfile(SITE, profile as never, "user")
+                if (turnedOn) await resyncStoredArchProfiles()
+                return act().finally(async () => {
+                    sourceRegistry.unregister(SITE)
+                    await db.archProfiles.clear()
+                })
+            })
+        const syncA = async () => {
+            tick()
+            expect((await onA(() => runAccountSync())).syncProblem).toBeUndefined()
+        }
+        const turnOn = async () => {
+            tick()
+            turnedOn = true
+            const answer = await onA(() =>
+                fixItHandlers["fixit:enable-site"]!({ type: "fixit:enable-site", sourceId: SITE } as never, ctx)
+            )
+            expect(answer).toEqual({ enabled: true })
+            expect(a.manga.map(row => row.id).sort()).toEqual([`${SITE}:manga:harbor`, `${SITE}:manga:quiet`, "y"])
+        }
+        const steps = shuffle(
+            [
+                turnOn,
+                () => onA(() => read(turnedOn ? SITE : FROM, "quiet", 6)),
+                () => onA(() => rateHere("y", 4)),
+                () => on(b, () => rateHere("y", 5)),
+                syncA,
+                () => sync(b)
+            ],
+            random
+        )
+        for (const step of steps) await step()
+        for (let i = 0; i < 4; i++) {
+            await syncA()
+            await sync(b)
+        }
+
+        const want = { [`${SITE}:manga:harbor`]: 5, [`${SITE}:manga:quiet`]: 6, y: undefined }
+        const numbers = (rows: Partial<LibraryManga>[]) =>
+            Object.fromEntries(rows.map(row => [row.id, row.lastReadChapterNumber]).sort())
+        expect([numbers(a.manga), numbers(b.manga)]).toEqual([want, want])
+        expect([...account.live().keys()].sort()).toEqual(Object.keys(want).sort())
+        const sent = account.answers.length
+        await syncA()
+        await sync(b)
+        expect(account.answers.length, "pushes after both devices settled").toBe(sent)
+        for (const device of [a, b]) await settled(device)
+    })
+})
+
 describe("two series of one site opened on two devices", () => {
     const seriesUrl = (slug: string) => `https://demo.example/novel/${slug}`
     const seriesIdOf = (url: string) => /\/novel\/([^/]+)/.exec(url)?.[1]
