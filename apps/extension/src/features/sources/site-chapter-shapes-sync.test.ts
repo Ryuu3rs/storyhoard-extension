@@ -2,6 +2,7 @@ import "fake-indexeddb/auto"
 import { sourceRegistry } from "@amr/sources"
 import { createAdapterFromProfile, deriveChapterShape, parseProfile, type SiteProfile } from "@amr/source-engine"
 import { beforeEach, describe, expect, it, vi } from "vitest"
+import { cpuMs } from "../../test-support/cpu-time"
 import { fakeBrowser } from "wxt/testing"
 import type { HandlerContext } from "../../background/handler-types"
 import { db, type LibraryManga, type StoredArchProfile } from "../../core/db/database"
@@ -209,9 +210,9 @@ describe("learned chapter shapes on read and at once", () => {
         const current = (await db.archProfiles.get(ID))!
         const many = Array.from({ length: 3000 }, (_, i) => `^/manga/([^/]+)/c${i}x-([0-9]+)/?$`)
         await db.archProfiles.put({ ...current, learnedChapters: [...many, ...(current.learnedChapters as string[])] })
-        const started = performance.now()
+        const started = cpuMs()
         await resyncStoredArchProfiles()
-        const took = performance.now() - started
+        const took = cpuMs() - started
         expect(isChapter(DEMO_5)).toBe(true)
         expect(took).toBeLessThan(500)
     }, 60000)

@@ -196,14 +196,15 @@ describe("fetchCoverBlob", () => {
 })
 
 describe("fetchCoverBlob callers", () => {
+    // Read before the test starts, so it does not spend its own time limit reading the source tree.
+    const src = fileURLToPath(new URL("../..", import.meta.url))
+    const sources = readdirSync(src, { recursive: true, encoding: "utf8" })
+        .filter(file => file.endsWith(".ts") && !file.endsWith(".test.ts"))
+        .map(file => ({ file, text: readFileSync(join(src, file), "utf8") }))
+
     it("fetch every cover through the cover route helper, so an official-source cover never hits its bot check", () => {
-        const src = fileURLToPath(new URL("../..", import.meta.url))
-        const files = readdirSync(src, { recursive: true, encoding: "utf8" }).filter(
-            f => f.endsWith(".ts") && !f.endsWith(".test.ts")
-        )
         const calls: string[] = []
-        for (const file of files) {
-            const text = readFileSync(join(src, file), "utf8")
+        for (const { file, text } of sources) {
             for (const m of text.matchAll(/fetchCoverBlob\(([^)\n]*)/g)) {
                 if (!text.slice(0, m.index).endsWith("function ")) calls.push(`${file}: ${m[0]}`)
             }
