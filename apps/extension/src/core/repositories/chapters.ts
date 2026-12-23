@@ -193,15 +193,19 @@ export async function saveResolvedChapter(input: {
     chapter: ChapterRecord
     sourceLink: SourceLinkRecord
     chapters?: ChapterRecord[]
-}): Promise<void> {
-    await trackTitles(
+    // Asked in the write itself when the title is not in the library: false leaves it out.
+    mayCreate?: () => boolean
+}): Promise<boolean> {
+    return await trackTitles(
         [input.manga.id],
         () =>
             db.transaction("rw", db.manga, db.sourceLinks, db.chapters, async () => {
-                const manga = captureTitle(await db.manga.get(input.manga.id), input)
-                await db.manga.put(manga)
+                const stored = await db.manga.get(input.manga.id)
+                if (!stored && input.mayCreate?.() === false) return false
+                await db.manga.put(captureTitle(stored, input))
                 await db.sourceLinks.put(input.sourceLink)
                 await db.chapters.bulkPut(input.chapters ?? [await withPlainAddress(input.chapter)])
+                return true
             }),
         ["sourceLinks", "chapters"]
     )
@@ -775,6 +779,8 @@ export async function trackExternalChapter(input: {
     // new entry. Used by the mark-read-on-visit path when auto-add is off, so browsing a source
     // still advances progress on titles you already track without adding everything you glance at.
     createIfMissing?: boolean
+    // The same, asked in the write itself.
+    mayCreate?: () => boolean
     // Stamps autoAddedAt on a title this call creates.
     autoAdded?: boolean
     // The chapter number the caller read from the page itself (link text, title), for sites whose URL
@@ -903,7 +909,7 @@ export async function trackExternalChapter(input: {
                     reason: "unnamed" as const
                 }
             }
-            if (!manga && input.createIfMissing === false) {
+            if (!manga && (input.createIfMissing === false || input.mayCreate?.() === false)) {
                 // Mark-read-on-visit with auto-add off: the title isn't tracked, so record nothing.
                 return {
                     tracked: false,

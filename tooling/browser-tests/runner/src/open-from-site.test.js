@@ -100,6 +100,22 @@ test("a new title's page opens while its source search is still waiting", async 
     }
 })
 
+test("a click while the background is still busy opens the title once it is free", async () => {
+    const { context, release } = await launch()
+    try {
+        const [worker] = context.serviceWorkers()
+        const busy = worker.evaluate(() => {
+            for (const end = Date.now() + 1500; Date.now() < end; );
+        })
+        const page = await openFromSite(context, "Early Click Title")
+        await busy
+        await expect(page.getByRole("dialog", { name: "Early Click Title" })).toBeVisible()
+    } finally {
+        release()
+        await context.close()
+    }
+})
+
 test("a title already in the library opens under its own id and stays as it was", async () => {
     const mine = row("older-site:manga:one", "Already Here Title", {
         lastReadChapterNumber: 12,
