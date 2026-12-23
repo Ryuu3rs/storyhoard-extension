@@ -17,7 +17,7 @@ import {
     type SeenTitle
 } from "../../core/repositories/library"
 import { hasReaderValues } from "../../core/repositories/title-fields"
-import { isOnAnotherSite, setSeriesDetails, type SeriesDetails } from "../../core/repositories/titles"
+import { isOnAnotherSite, setSeriesDetails, takeSeriesName, type SeriesDetails } from "../../core/repositories/titles"
 import {
     findSameSourceTitle,
     foldVisitRows,
@@ -678,8 +678,9 @@ export async function joinCutNames({ synced = false } = {}): Promise<void> {
         if (cut === undefined) continue
         await db.transaction("rw", db.manga, async () => {
             if ((await db.manga.get(title.id))?.title !== title.title) return
-            await setSeriesDetails(title.id, {
-                name: { title: cut, normalizedTitle: cut.toLocaleLowerCase("en").replace(/\s+/g, " ") }
+            await takeSeriesName(title.id, {
+                title: cut,
+                normalizedTitle: cut.toLocaleLowerCase("en").replace(/\s+/g, " ")
             })
         })
     }

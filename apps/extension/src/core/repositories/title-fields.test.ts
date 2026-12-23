@@ -401,6 +401,11 @@ const INTENT_CASES: IntentCase[] = [
         changes: ["title", "normalizedTitle", "coverUrl"]
     },
     {
+        name: "takeSeriesName",
+        write: id => intents.takeSeriesName(id, { title: "Night Walk", normalizedTitle: "night walk" }),
+        changes: ["title", "normalizedTitle", "pageName"]
+    },
+    {
         name: "recordMetadataLookup",
         write: id =>
             intents.recordMetadataLookup(
