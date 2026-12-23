@@ -1,0 +1,46 @@
+import "fake-indexeddb/auto"
+import { describe, expect, it } from "vitest"
+import { db } from "../core/db/database"
+import { databaseQuiet, skipPauses } from "./skip-pauses"
+
+const HOUR_MS = 3_600_000
+skipPauses(HOUR_MS)
+const pause = (ms: number) => new Promise<void>(resolve => setTimeout(resolve, ms))
+
+describe("skipped pauses", () => {
+    it("end in the order they fall due, with the clock moved on by the longest", async () => {
+        const ended: number[] = []
+        const from = Date.now()
+        await Promise.all([3, 1, 2].map(n => pause((n * HOUR_MS) / 4).then(() => ended.push(n))))
+        expect(ended).toEqual([1, 2, 3])
+        expect(Date.now() - from).toBeGreaterThanOrEqual((3 * HOUR_MS) / 4)
+        expect(Date.now() - from).toBeLessThan(HOUR_MS)
+    })
+
+    it("wait for the database work under way", async () => {
+        await db.logs.clear()
+        const writes = (async () => {
+            for (let i = 0; i < 50; i++) await db.logs.add({ ts: i, level: "info", scope: "test", message: "x" })
+        })()
+        await pause(HOUR_MS)
+        expect(await db.logs.count()).toBe(50)
+        await writes
+    })
+
+    it("never end once cleared", async () => {
+        let ended = false
+        clearTimeout(setTimeout(() => (ended = true), HOUR_MS / 2))
+        await pause(HOUR_MS)
+        await databaseQuiet()
+        expect(ended).toBe(false)
+    })
+
+    it("leave a longer timer alone", async () => {
+        let ended = false
+        const limit = setTimeout(() => (ended = true), HOUR_MS + 1)
+        await pause(HOUR_MS)
+        await pause(HOUR_MS)
+        expect(ended).toBe(false)
+        clearTimeout(limit)
+    })
+})

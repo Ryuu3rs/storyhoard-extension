@@ -1,6 +1,10 @@
 import "fake-indexeddb/auto"
 import { fakeBrowser } from "wxt/testing"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
+import { skipPauses } from "../test-support/skip-pauses"
+
+// The six seconds a test gives the worker, which outlast the 5 s it waits for the added sources to register.
+skipPauses(6000)
 
 vi.stubEnv("VITE_ANALYTICS_API_URL", "")
 vi.stubGlobal("defineBackground", (main: () => void) => main)

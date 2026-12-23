@@ -3,6 +3,10 @@ import { sourceRegistry } from "@amr/sources"
 import { parseProfile, type CaptureSignals, type SiteProfile } from "@amr/source-engine"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { db, type StoredArchProfile } from "../../core/db/database"
+import { skipPauses } from "../../test-support/skip-pauses"
+
+// The pause an update check takes after each title.
+skipPauses(1000)
 
 // D2: an added site whose list stopped working repairs itself from the user's next chapter page, behind the
 // same evidence gates the add-site flow uses plus one more: the repaired list must reach the latest chapter

@@ -129,6 +129,19 @@ beforeEach(async () => {
     expect(sourceRegistry.get(HOST)).toBeUndefined()
 })
 
+// The next read of a stored site waits until `fail` ends it; `reached` settles once it has been asked for.
+function holdNextSiteRead(): { reached: Promise<void>; fail: () => void } {
+    let fail!: () => void
+    let arrived!: () => void
+    const reached = new Promise<void>(resolve => (arrived = resolve))
+    const read = new Promise<never>((_, reject) => (fail = () => reject(new Error("storage is busy"))))
+    vi.spyOn(db.archProfiles, "get").mockImplementationOnce(() => {
+        arrived()
+        return read as never
+    })
+    return { reached, fail }
+}
+
 describe("turning on a site that is still registered after its access was removed in the browser settings", () => {
     it.each([
         ["its own address", CHAPTER],
@@ -297,11 +310,9 @@ describe("a turn-on that fails after access was given", () => {
         await storeSwitchedOffSite([BARE])
         const { granted } = await clickTurnOn(CHAPTER)
         if (!startsFirst) expect(await turnOn(CHAPTER, granted)).toMatchObject({ ok: true })
-        let fail!: () => void
-        const late = new Promise<never>((_, reject) => (fail = () => reject(new Error("storage is busy"))))
-        vi.spyOn(db.archProfiles, "get").mockImplementationOnce(() => late as never)
+        const { reached, fail } = holdNextSiteRead()
         const failing = turnOn(CHAPTER, granted).catch(() => ({ ok: false }))
-        await new Promise(resolve => setTimeout(resolve, 30))
+        await reached
         if (startsFirst) expect(await turnOn(CHAPTER, [])).toMatchObject({ ok: true })
         fail()
 
@@ -313,11 +324,9 @@ describe("a turn-on that fails after access was given", () => {
     it("leaves the site its access when it was turned on from the library meanwhile", async () => {
         await storeSwitchedOffSite([BARE])
         const { granted } = await clickTurnOn(CHAPTER)
-        let fail!: () => void
-        const late = new Promise<never>((_, reject) => (fail = () => reject(new Error("storage is busy"))))
-        vi.spyOn(db.archProfiles, "get").mockImplementationOnce(() => late as never)
+        const { reached, fail } = holdNextSiteRead()
         const failing = turnOn(CHAPTER, granted).catch(() => ({ ok: false }))
-        await new Promise(resolve => setTimeout(resolve, 30))
+        await reached
         const fromLibrary = await fixItHandlers["fixit:enable-site"]!(
             { type: "fixit:enable-site", sourceId: HOST },
             fromPopup

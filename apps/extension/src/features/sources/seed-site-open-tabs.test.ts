@@ -5,6 +5,10 @@ import { beforeEach, describe, expect, it, vi } from "vitest"
 import { fakeBrowser } from "wxt/testing"
 import { db } from "../../core/db/database"
 import { putArchProfile } from "../../core/repositories/sources"
+import { skipPauses } from "../../test-support/skip-pauses"
+
+// An address change nothing recognises waits 1.2 s for the page to settle before anything is offered.
+skipPauses(2000)
 
 // A site whose row an older build wrote is turned on from one tab, while a second tab shows a chapter of it under an
 // address shape the site has not learned.
