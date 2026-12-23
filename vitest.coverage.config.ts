@@ -1,8 +1,8 @@
 import { defineConfig } from "vitest/config"
-import { svelteModules } from "./apps/extension/vitest.config"
+import { fastIndexedDb, svelteModules } from "./apps/extension/vitest.config"
 
 export default defineConfig({
-    plugins: [svelteModules()],
+    plugins: [svelteModules(), fastIndexedDb()],
     test: {
         include: ["packages/*/src/**/*.test.ts", "apps/extension/src/**/*.test.ts"],
         exclude: ["**/node_modules/**", "**/archive/**", "**/tooling/**"],
