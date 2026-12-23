@@ -1157,7 +1157,10 @@ export async function deleteImportedProfile(id: string): Promise<boolean> {
     clearExtraSourceOrigins(id)
     await forgetProfileHealth(id).catch(() => undefined)
     const released = await revokeOriginsNotUsedByOthers(granted, id)
-    await forgetSiteOrigins(released).catch(() => undefined)
+    // Tried twice: what is left of a removed site would count for a copy of it that a backup brings back.
+    await forgetSiteOrigins(released)
+        .catch(() => forgetSiteOrigins(released))
+        .catch(() => undefined)
     await revokeSiteSessions(granted.map(pattern => bareOrigin(pattern.replace(/\/\*$/, ""))))
     return true
 }

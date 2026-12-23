@@ -47,6 +47,8 @@ export function approveSiteOrigins(origins: readonly string[]): Promise<void> {
         const before = approved.size
         for (const origin of origins) approved.add(origin)
         if (approved.size !== before) await storeApproved(approved)
+        // Followed again: a site an earlier switch-off lost is not lost any more.
+        await unlist(origins).catch(() => undefined)
         await lookAtAccess(origins).catch(() => undefined)
     })
 }
@@ -61,6 +63,10 @@ async function forget(origins: readonly string[]): Promise<void> {
     let changed = false
     for (const origin of origins) changed = approved.delete(origin) || changed
     if (changed) await storeApproved(approved)
+    await unlist(origins)
+}
+
+async function unlist(origins: readonly string[]): Promise<void> {
     const notice = await readNotice()
     const listed = notice?.followed ?? []
     const followed = listed.filter(origin => !origins.includes(origin))
