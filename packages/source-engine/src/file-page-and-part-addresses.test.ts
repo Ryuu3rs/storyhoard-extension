@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest"
+import { cpuMs } from "./cpu-time.test-support"
 import { addressNumberText } from "./address-number"
 import { createAdapterFromProfile } from "./create-adapter-from-profile"
 import { deriveChapterShape, draftProfileFromChapterPage, isNonReaderSeries } from "./draft"
@@ -134,12 +135,12 @@ describe("cost on a hostile address", () => {
         const pattern = new RegExp(deriveChapterShape(from)!.chapterMatch)
         let best = Infinity
         for (let run = 0; run < 5; run++) {
-            const started = performance.now()
+            const started = cpuMs()
             for (let i = 0; i < 5; i++) {
                 pattern.test(hostile)
                 deriveChapterShape(hostile)
             }
-            best = Math.min(best, performance.now() - started)
+            best = Math.min(best, cpuMs() - started)
         }
         expect(best).toBeLessThan(100)
     })
