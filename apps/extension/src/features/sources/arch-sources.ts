@@ -34,7 +34,13 @@ import {
 import { forgetCoverLookups } from "../../core/repositories/covers"
 import { canonical, isCommittedSeedProfile, seedIsBundled } from "./seed-profiles"
 import { getSettings } from "../../settings"
-import { forgetSiteOrigins, holdsChosenAccess } from "./site-approvals"
+import {
+    forgetSiteOrigins,
+    holdsChosenAccess,
+    noteSiteAccess,
+    readChosenAccess,
+    sitesAllowedByReader
+} from "./site-approvals"
 import { revokeSiteSessions } from "./site-session"
 import { onSourceDomain, validateProfileScope, withoutWww } from "./source-scope"
 import type { UpdateMode } from "./update-mode"
@@ -125,10 +131,10 @@ export function siteAccessPatternsOf(id: string): readonly string[] | undefined 
 
 // True for a registered profile source the user has not given access to. Bundled adapters, which hold
 // their access from the manifest, are never reported.
-export async function lacksSiteAccess(id: string): Promise<boolean> {
+export async function lacksSiteAccess(id: string, isChosen = holdsChosenAccess): Promise<boolean> {
     const patterns = siteAccessPatterns.get(id)
     if (!patterns || patterns.length === 0) return false
-    return !(await holdsChosenAccess(patterns))
+    return !(await isChosen(patterns))
 }
 
 // otherChapterShapes: chapter patterns the site learned besides the profile's own; its pages of every shape are
@@ -265,8 +271,8 @@ export function storedRowAccessPatterns(row: StoredArchProfile): string[] {
 
 // True only when the browser already holds host access for every origin the profile will read, and that
 // access was the user's choice for this site (not just the "Detect on all sites" grant).
-async function holdsHostAccess(profile: SiteProfile): Promise<boolean> {
-    return holdsChosenAccess([...profile.origins, ...(profile.imageOrigins ?? [])])
+async function holdsHostAccess(profile: SiteProfile, isChosen = holdsChosenAccess): Promise<boolean> {
+    return isChosen([...profile.origins, ...(profile.imageOrigins ?? [])])
 }
 
 // What the add-site probe contributes to a recognition-only seed. Everything else about the source (id,
@@ -409,8 +415,14 @@ async function registerSeedRow(profile: SiteProfile, row: StoredArchProfile): Pr
 // A row that fails is skipped (and left in place), never registered.
 // onlyUnresolved: skip a profile whose id already resolves to a bundled adapter, so the migration
 // seed and a restore can never displace a shipped adapter - they only fill in ids with none.
-async function registerStoredRows(options: { onlyUnresolved?: boolean }): Promise<Set<string>> {
+// isChosen: how a row's access is checked, for a caller that has to know when it could not be read.
+async function registerStoredRows(options: {
+    onlyUnresolved?: boolean
+    isChosen?: typeof holdsChosenAccess
+}): Promise<Set<string>> {
     const registered = new Set<string>()
+    // First, so a site whose access was taken back since the last start does not count as chosen.
+    await noteSiteAccess().catch(() => undefined)
     for (const row of await listArchProfileRows()) {
         const parsed = parseProfile(row.profile)
         if (!parsed.ok) continue
@@ -432,7 +444,7 @@ async function registerStoredRows(options: { onlyUnresolved?: boolean }): Promis
             if (registerProfile(await seedRowProfile(profile, row))) registered.add(profile.id)
             continue
         }
-        if (!(await holdsHostAccess(profile))) {
+        if (!(await holdsHostAccess(profile, options.isChosen))) {
             console.warn(`[AMR] Skipping stored profile "${row.id}": host access for its origins was never granted`)
             continue
         }
@@ -1057,12 +1069,10 @@ export async function listImportedProfiles(): Promise<AddedSource[]> {
     return out
 }
 
-// Host-access patterns held by every OTHER registered profile, so a revoke never pulls access a
-// still-registered source depends on.
-async function originsUsedByOtherProfiles(exceptId: string): Promise<Set<string>> {
+async function originsUsedByProfiles(counts: (id: string) => boolean | Promise<boolean>): Promise<Set<string>> {
     const used = new Set<string>()
     for (const row of await listArchProfileRows()) {
-        if (row.id === exceptId || !isProfileSource(row.id)) continue
+        if (!(await counts(row.id))) continue
         const scoped = storedRowAccessPatterns(row)
         if (scoped.length > 0) {
             for (const pattern of scoped) used.add(pattern)
@@ -1077,11 +1087,32 @@ async function originsUsedByOtherProfiles(exceptId: string): Promise<Set<string>
     return used
 }
 
-// The https site patterns every registered profile depends on. Turning "Detect on all sites" off
-// pins these first, so the sites the user follows keep their access once the broad grant goes.
+// Registers the stored sites that are not registered though they may be: their access came back since this worker
+// started, or that start failed or is not done. Rejects when the stored sites or their access cannot be read.
+export async function registerReturnedSites(): Promise<void> {
+    const before = new Set(profileAdapters.keys())
+    for (const id of await registerStoredRows({ onlyUnresolved: true, isChosen: readChosenAccess })) {
+        if (!before.has(id)) await forgetCoverLookups(id)
+    }
+}
+
+// "followed": the sites the user chose, which is what turning "Detect on all sites" off has to keep.
+// "stored": every site still kept, registered or not.
+// "allowed": the sites whose access needs no new click to be kept or given back.
+export type HostOriginsOf = "registered" | "followed" | "stored" | "allowed"
+
+// The https site patterns those profiles depend on.
 // Only https patterns: anything else is outside the optional pattern and would fail the request.
-export async function profileHostOrigins(): Promise<string[]> {
-    return [...(await originsUsedByOtherProfiles(""))].filter(pattern => pattern.startsWith("https://"))
+export async function profileHostOrigins(of: HostOriginsOf = "registered"): Promise<string[]> {
+    if (of === "allowed") return sitesAllowedByReader()
+    // Rejects when the reader's choices or the access held cannot be read, so no site is left out without a word.
+    if (of === "followed") await noteSiteAccess()
+    const used = await originsUsedByProfiles(
+        async id =>
+            of === "stored" ||
+            (isProfileSource(id) && (of === "registered" || !(await lacksSiteAccess(id, readChosenAccess))))
+    )
+    return [...used].filter(pattern => pattern.startsWith("https://"))
 }
 
 // Give back the host access a user-added source held, except for any origin another registered
@@ -1092,7 +1123,8 @@ export async function revokeOriginsNotUsedByOthers(
     exceptId: string,
     keep?: () => boolean
 ): Promise<string[]> {
-    const shared = await originsUsedByOtherProfiles(exceptId)
+    // Access a still-registered source depends on is never pulled.
+    const shared = await originsUsedByProfiles(id => id !== exceptId && isProfileSource(id))
     const revocable = [...new Set(origins)].filter(pattern => !shared.has(pattern))
     if (revocable.length === 0 || keep?.()) return []
     try {
@@ -1131,7 +1163,10 @@ export async function deleteImportedProfile(id: string): Promise<boolean> {
     clearExtraSourceOrigins(id)
     await forgetProfileHealth(id).catch(() => undefined)
     const released = await revokeOriginsNotUsedByOthers(granted, id)
-    await forgetSiteOrigins(released).catch(() => undefined)
+    // Tried twice: what is left of a removed site would count for a copy of it that a backup brings back.
+    await forgetSiteOrigins(released)
+        .catch(() => forgetSiteOrigins(released))
+        .catch(() => undefined)
     await revokeSiteSessions(granted.map(pattern => bareOrigin(pattern.replace(/\/\*$/, ""))))
     return true
 }
