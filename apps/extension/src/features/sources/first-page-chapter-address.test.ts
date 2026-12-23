@@ -161,6 +161,8 @@ describe("a series whose name is only a number, in a folder that is not known to
         ],
         ["it is a volume", "/manga/demo-title/volume-2/1", ["/manga/demo-title/volume-2"]],
         ["it is a short volume", "/manga/demo-title/v2/1", ["/manga/demo-title/v2"]],
+        // Read as the series, "volume-3" would be one title for the third volume of every series on the site.
+        ["a chapter is in a volume", "/manga/demo-title/volume-3/13", ["/manga/demo-title"]],
         ["it is a date inside a title", "/manga/demo-title/2024/1", ["/manga/demo-title"]],
         ["the number is high, but inside a title", "/comic/xyz/1234/5", ["/comic/xyz", "/comic/1234"]],
         ["the number is too low to be sure", "/comic/xyz/999/5", ["/comic/999"]],
