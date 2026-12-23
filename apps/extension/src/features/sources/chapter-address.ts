@@ -38,8 +38,8 @@ const holdsNoTitle = (folder: string): boolean => {
 // "/manga/demo-title/12/1" reads as chapter 1 of a series called "12", when it is page 1 of chapter 12. A bare
 // number straight after a number names a series only when a directory that holds series is right in front of it, when
 // it is the series address of a title in the library ("/comic/111/86"), or when no folder in front can be a title. A
-// title that is only that number ("/manga/12") proves nothing: the page would be filed under it. A volume never is a
-// series, nor is a number inside the address of another title.
+// title that is only that number ("/manga/12") proves nothing: the page would be filed under it. From 1000 up it does,
+// as hardly a chapter runs that high. A volume never is a series, nor is a number inside the address of another title.
 function readsPageAsChapter(
     pathname: string,
     slug: string,
@@ -53,8 +53,18 @@ function readsPageAsChapter(
     if (VOLUME_NUMBER.test(slug)) return true
     const titles = new Set(titleAddresses.map(seriesPath))
     if (titles.has(folder)) return true
-    return !titles.has(`${folder}/${slug}`) && !holdsNoTitle(folder)
+    const isSeriesNumber = (path: string | undefined) =>
+        Number(slug) >= 1000 && path?.endsWith(`/${slug}`) && holdsSeries(path.split("/").at(-2) ?? "")
+    return !titles.has(`${folder}/${slug}`) && !holdsNoTitle(folder) && ![...titles].some(isSeriesNumber)
 }
+
+// "/manga/chapter/881" names only the chapter: its series part is the site's own directory, the same for every title.
+// Unless a title in the library has that very address ("/manga/read").
+const isSiteDirectory = (
+    slug: string,
+    seriesAddress: string,
+    titleAddresses: readonly (string | undefined)[]
+): boolean => holdsSeries(slug) && !titleAddresses.some(address => seriesPath(address) === seriesAddress)
 
 // The series a chapter address names, read by a chapter pattern (group 1 the series, group 2 the number), when
 // the address ends at the chapter: after its number, in its own segment, only what a drafted chapter shape reads as
@@ -75,6 +85,7 @@ export function seriesKeyOfChapterAddress(
     const slugStart = read?.indices?.[1]?.[0]
     const [numberStart, numberEnd] = read?.indices?.[2] ?? []
     if (!slug || slugStart === undefined || numberStart === undefined) return undefined
+    if (isSiteDirectory(slug, pathname.slice(0, slugStart + slug.length), titleAddresses)) return undefined
     if (readsPageAsChapter(pathname, slug, slugStart, numberStart, titleAddresses)) return undefined
     const [rest = "", ...after] = pathname.slice(numberEnd).split("/")
     if (rest && !isChapterPost(rest)) return undefined

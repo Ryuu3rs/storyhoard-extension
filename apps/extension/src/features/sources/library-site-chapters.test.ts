@@ -580,7 +580,8 @@ describe("a site whose chapter addresses end in their first page", () => {
         ["/comic/1234", "/comic/view/1234"],
         ["/title/1234", "/read/online/1234"],
         ["/manga/detail/1234", "/manga/read-online/1234"],
-        ["/series/1234", "/comics/action/1234"]
+        ["/series/1234", "/comics/action/1234"],
+        ["/comic/1234", "/comic/xyz/1234"]
     ] as const
 
     it.each(OTHER_FOLDER)("is turned on and tracks with series at %s and chapters under %s", async (series, folder) => {
@@ -629,6 +630,30 @@ describe("a site whose chapter addresses end in their first page", () => {
         expect(kindOf("/manga/demo-title/12/1")).not.toBe("chapter")
         expect((await db.manga.get("f1"))?.lastReadChapterNumber).toBe(3)
         expect(await db.chapters.where("mangaId").equals("f1").count()).toBe(0)
+    })
+
+    it.each([
+        "/manga/chapter/475",
+        "/manga/chapter/475/1",
+        "/comic/chapter/475/page-1",
+        "/read/chapter/475/1.html",
+        "/manga/episode/475/1",
+        "/en/chapter/475/1"
+    ])("never makes a title of the site's own directory, where %s names only a chapter", async path => {
+        await db.manga.bulkPut([
+            pulled("f1", B_ID, at("/manga/demo-title"), { lastReadChapterNumber: 5, lastReadChapterUrl: at(path) }),
+            pulled("f2", B_ID, at("/manga/other-title"), { lastReadChapterNumber: 9 })
+        ])
+        await saveLibrarySiteProfile((await librarySiteProfile(B_ID))!)
+        await resyncStoredArchProfiles()
+        const next = path.replace("475", "881")
+        await handleTabUpdated(7, { url: at(next) }, { url: at(next) })
+        await read(next)
+        expect((await db.manga.toArray()).map(row => [row.id, row.lastReadChapterNumber])).toEqual([
+            ["f1", 5],
+            ["f2", 9]
+        ])
+        expect(await db.chapters.count()).toBe(0)
     })
 
     it("does not take a stored chapter address for a series", async () => {

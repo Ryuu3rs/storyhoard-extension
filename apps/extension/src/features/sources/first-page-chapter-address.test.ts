@@ -161,11 +161,22 @@ describe("a series whose name is only a number, in a folder that is not known to
         ],
         ["it is a volume", "/manga/demo-title/volume-2/1", ["/manga/demo-title/volume-2"]],
         ["it is a short volume", "/manga/demo-title/v2/1", ["/manga/demo-title/v2"]],
-        ["it is a date inside a title", "/manga/demo-title/2024/1", ["/manga/demo-title"]]
+        ["it is a date inside a title", "/manga/demo-title/2024/1", ["/manga/demo-title"]],
+        ["the number is high, but inside a title", "/comic/xyz/1234/5", ["/comic/xyz", "/comic/1234"]],
+        ["the number is too low to be sure", "/comic/xyz/999/5", ["/comic/999"]],
+        ["the title only ends alike", "/comic/xyz/1234/5", ["/comic/51234", "/comic/demo-1234"]],
+        ["the number is a chapter of another title", "/comic/xyz/1234/5", ["/comic/demo-title/1234"]]
     ])("names none when %s", (_why, path, series) => {
         const shape = deriveChapterShape(path)
         expect(shape ? keysOf(path, series) : [undefined, undefined]).toEqual([undefined, undefined])
     })
+
+    it.each(["/comic/1234", "/en/comic/1234/", "/novel/1234"])(
+        "/comic/xyz/1234/5 names 1234 when a title has the address %s, as no chapter runs that high",
+        series => {
+            expect(keysOf("/comic/xyz/1234/5", [series])).toEqual(["1234", "1234"])
+        }
+    )
 
     // A title can be called "View" or "Action", and a site can keep its titles right under a language or itself.
     it.each(["/action/12/1", "/en/action/12/1"])("%s names none without a series directory in front", path => {
@@ -174,5 +185,62 @@ describe("a series whose name is only a number, in a folder that is not known to
         expect(seriesKeyOfChapterAddress(pattern, path, "turn-on", ["https://reader.example/12"])).toBeUndefined()
         const known = seriesKeyOfChapterAddress(`^/comic${pattern.slice(1)}`, `/comic${path}`, "turn-on")
         expect(known).toBe("12")
+    })
+})
+
+describe("a chapter address with a site's own directory where the series would be", () => {
+    const directories = ["/manga", "/comic", "/read", "/title", "/en", "/en/manga", "/comics/manga"]
+    const chapters = [
+        "/chapter/881",
+        "/chapter/881/1",
+        "/chapter/881/page-1",
+        "/chapter/881/1.html",
+        "/episode/881/1",
+        "/chapter-881",
+        "/chapter-881/1",
+        "/chapter/9f2b4c6d8e0a1b3c",
+        "/chapter/0b6a8d55-0002-4005-8333-444444440020/1"
+    ]
+    const keysOf = (path: string, titles: string[]) => {
+        const shape = deriveChapterShape(path)
+        return (["turn-on", "learn"] as const).map(
+            use =>
+                shape &&
+                seriesKeyOfChapterAddress(
+                    shape.chapterMatch,
+                    path,
+                    use,
+                    titles.map(title => `https://reader.example${title}`)
+                )
+        )
+    }
+
+    it.each(directories.flatMap(directory => chapters.map(chapter => `${directory}${chapter}`)))(
+        "%s names no series",
+        path => {
+            expect(keysOf(path, [])).toEqual([undefined, undefined])
+            expect(keysOf(path, ["/manga/demo-title", "/manga/manga", "/manga/881", "/x/en"])).toEqual([
+                undefined,
+                undefined
+            ])
+        }
+    )
+
+    it.each([
+        ["/manga/read/chapter-5", "/manga/read", "read"],
+        ["/manga/read/chapter-5/1", "/manga/read/", "read"],
+        ["/manga/xo/chapter/5", "/manga/xo", "xo"],
+        ["/title/chapter-5", "/title", "title"]
+    ])("%s names the series of a title at %s", (path, title, series) => {
+        expect(keysOf(path, [title])).toEqual([series, series])
+    })
+
+    it.each([
+        ["/manga/reading-club/chapter/881/1", "reading-club"],
+        ["/manga/the-title/chapter-5", "the-title"],
+        ["/comic/86/chapter/5", "86"],
+        ["/demo-title/chapter/881/1", "demo-title"]
+    ])("%s still names its series", (path, series) => {
+        expect(keysOf(path, [])).toEqual([series, series])
     })
 })
