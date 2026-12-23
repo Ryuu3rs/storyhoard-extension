@@ -10,10 +10,11 @@
     import { account } from "../../src/ui/stores/account.svelte"
     import { onDestroy, onMount, tick, untrack } from "svelte"
     import { readableError, sendRuntimeMessage } from "../../src/runtime"
-    import { allSitesPermission, sourceOrigins } from "../../src/features/sources/permissions"
+    import { sourceOrigins } from "../../src/features/sources/permissions"
     import {
         libraryAccessGap,
         libraryAccessMessage,
+        SITE_ACCESS_NOTICE_KEY,
         type LibraryAccessGap,
         type SiteAccessState
     } from "../../src/features/sources/library-site-access"
@@ -61,6 +62,7 @@
     import { loadDiscoverSection, loadedDiscoverSection } from "./discover-section"
     import { loadLibrarySection, loadedLibrarySection } from "./library-section"
     import type SettingsSectionComponent from "./sections/SettingsSection.svelte"
+    import type SiteAccessNoticeComponent from "./SiteAccessNotice.svelte"
     import type SourcesSectionComponent from "./sections/SourcesSection.svelte"
     import type { SettingsSectionId } from "./sections/SettingsSection.svelte"
     import type StatsSectionComponent from "./sections/StatsSection.svelte"
@@ -228,6 +230,7 @@
             void loadDiscoverSection().then(loaded => (DiscoverSection = loaded))
         }
     })
+    let SiteAccessNotice = $state.raw<typeof SiteAccessNoticeComponent | null>(null)
     // The title drawer opens from many pages, so its chunk is fetched once the browser is idle after the page
     // mounts, and opening a title never waits on it.
     let TitleDrawer = $state.raw<typeof TitleDrawerComponent | null>(null)
@@ -235,6 +238,7 @@
         if (!TitleDrawer) void import("./sections/TitleDrawer.svelte").then(loaded => (TitleDrawer ??= loaded.default))
     }
     onMount(() => {
+        void import("./SiteAccessNotice.svelte").then(loaded => (SiteAccessNotice = loaded.default))
         if (typeof requestIdleCallback === "function") {
             const handle = requestIdleCallback(loadTitleDrawer, { timeout: 2000 })
             return () => cancelIdleCallback(handle)
@@ -737,6 +741,8 @@
         // live progress to storage as it goes - reflect it here instead of awaiting
         // the `updates:check` message, which is now fire-and-forget (see checkForUpdates).
         browser.storage.onChanged.addListener((changes, area) => {
+            // The Library's own notice reads whether each site is registered, which the lost-access notice settles first.
+            if (SITE_ACCESS_NOTICE_KEY in changes) void refreshLibraryAccess()
             if (area !== "local") return
             if (changes["updateProgress"]) {
                 const next = (changes["updateProgress"].newValue as typeof updateProgress) ?? null
@@ -1212,8 +1218,6 @@
         await finishUsageNotice().catch(() => {})
     }
 
-    let allSitesGranted = $state(false)
-    let followedSitesLost = $state(false)
     let followedSiteOrigins: string[] = []
 
     // Host patterns the extension holds, read from the manifest first so covers need not wait for the grants.
@@ -1221,7 +1225,6 @@
     const coverMode = (src: string) => coverCrossOrigin(proxiedCoverUrl(src), permittedOrigins)
 
     async function refreshAllSites() {
-        allSitesGranted = await browser.permissions.contains(allSitesPermission()).catch(() => false)
         permittedOrigins = (await browser.permissions.getAll().catch(() => undefined))?.origins ?? permittedOrigins
         followedSiteOrigins = await sendRuntimeMessage<string[]>({ type: "source:host-origins" }).catch(() => [])
     }
@@ -1297,35 +1300,6 @@
             browser.permissions.onRemoved.removeListener(onPermissionsChanged)
         }
     })
-
-    // Each permissions.request is the first await of its click so Firefox still sees the gesture.
-    // Turning off asks for the followed sites' own patterns before the broad grant goes; both
-    // browsers grant an already-covered pattern without a prompt, and the check after the removal
-    // shows whether the browser kept them.
-    async function setDetectAllSites(input: HTMLInputElement) {
-        followedSitesLost = false
-        if (input.checked) {
-            allSitesGranted = await browser.permissions.request(allSitesPermission()).catch(() => false)
-            input.checked = allSitesGranted
-            return
-        }
-        const keep = followedSiteOrigins
-        if (keep.length > 0) await browser.permissions.request({ origins: keep }).catch(() => false)
-        await browser.permissions.remove(allSitesPermission()).catch(() => false)
-        allSitesGranted = await browser.permissions.contains(allSitesPermission()).catch(() => false)
-        input.checked = allSitesGranted
-        // The list pinned above can be stale (a site followed since this page opened, or a list that had
-        // not loaded yet), so check against a fresh one now that no prompt is needed.
-        const followed = await sendRuntimeMessage<string[]>({ type: "source:host-origins" }).catch(() => keep)
-        followedSiteOrigins = followed
-        followedSitesLost =
-            followed.length > 0 && !(await browser.permissions.contains({ origins: followed }).catch(() => false))
-    }
-
-    async function regrantFollowedSites() {
-        const granted = await browser.permissions.request({ origins: followedSiteOrigins }).catch(() => false)
-        if (granted) followedSitesLost = false
-    }
 
     async function checkForUpdates(sourceId?: string) {
         checkingUpdates = true
@@ -1918,6 +1892,7 @@
                     </div>
                 </div>
             {/if}
+            {#if SiteAccessNotice && nav.section !== "Settings"}<SiteAccessNotice />{/if}
             {#if account.showSyncDataPrompt}
                 <div class="announce announce-warning" role="status">
                     <div class="announce-body">
@@ -2227,10 +2202,6 @@
                     onjumped={() => (settingsJump = null)}
                     onlibrarycleared={() => (libraryStore.rows = [])}
                     {startSignIn}
-                    {allSitesGranted}
-                    {followedSitesLost}
-                    {setDetectAllSites}
-                    {regrantFollowedSites}
                     {updateIntervalSelection}
                     {updateIntervalSaved}
                     {changeUpdateInterval}
