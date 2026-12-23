@@ -6,7 +6,13 @@
 // list/pages patterns. The result is a starting point the user reviews and the import-time
 // health-check validates - it is not expected to be perfect, just close.
 
-import { ADDRESS_DECIMAL, OPAQUE_ID_MIN, parseChapterLabel, type ChapterLabelKind } from "@amr/source-sdk"
+import {
+    ADDRESS_DECIMAL,
+    LANGUAGE_WORD,
+    OPAQUE_ID_MIN,
+    parseChapterLabel,
+    type ChapterLabelKind
+} from "@amr/source-sdk"
 import { OG_IMAGE_COVER_PATTERN } from "./page-cover"
 import { MAX_REGEX_LENGTH } from "./profile-schema"
 import { slugPattern } from "./slug"
@@ -274,10 +280,17 @@ function baseDraft(signals: CaptureSignals, listPattern: string | undefined): Re
 // ("chapter-12-2024-01-05") is not a decimal part.
 const NOT_A_DATE = "(?![12]\\d{3}[-_]\\d\\d?[-_]\\d\\d?(?!\\d))"
 const NUMBER = `\\d{1,6}(?:[._-]${NOT_A_DATE}\\d{1,6})?`
+const NUMBER_AND_PART = `${NUMBER}(?:[-_][pP][aA][rR][tT][-_][1-9](?!\\d))?`
 const WHOLE_NUMBER = new RegExp(`^\\d+${ADDRESS_DECIMAL}`, "i")
 const CHAPTER_WORD = "(?:chapter|chap|ch|episode|ep|issue)"
 const CHAPTER_SEGMENT = new RegExp(
     `^(?<lead>(?:[^/]*[-_])?)(?<kw>${CHAPTER_WORD}[-_.]*)(?<num>${NUMBER})(?<post>(?:[-_][^/]*)?)$`,
+    "i"
+)
+// The same with only a page file extension after the number ("chapter-12.html").
+const PAGE_FILE_WORD = "(?:s?html?|php|aspx?|jsp)"
+const CHAPTER_FILE_SEGMENT = new RegExp(
+    `^(?<lead>(?:[^/]*[-_])?)(?<kw>${CHAPTER_WORD}[-_.]*)(?<num>${NUMBER})(?<post>\\.${PAGE_FILE_WORD})$`,
     "i"
 )
 // The words after the number in a chapter segment under a series directory ("chapter-12-the-big-fight",
@@ -312,7 +325,7 @@ const ITEM_CHAPTER_POST = `(?:${notAnotherPage(ITEM_PART)}[-_]${ITEM_PART}*)?`
 const OPEN_POST = new RegExp(`^${CHAPTER_POST}$`)
 // A site whose every chapter address ends in a first-page marker ("chapter-12-page-1", "chapter-12-p1"). Every spelling
 // of it is one shape, so a site that writes several learns it once. Only a page file extension may follow it.
-const PAGE_FILE_TYPE = anyCase("(?:s?html?|php|aspx?|jsp)")
+const PAGE_FILE_TYPE = anyCase(PAGE_FILE_WORD)
 const FIRST_PAGE_MARKER = `[-_]${anyCase("(?:pages?|pg|p)")}[-_.]?0*1(?:\\.${PAGE_FILE_TYPE})?`
 const FIRST_PAGE_POST = new RegExp(`^${FIRST_PAGE_MARKER}$`)
 const BARE_FILE_EXTENSION = new RegExp(`^\\.${PAGE_FILE_TYPE}$`)
@@ -344,12 +357,14 @@ const ULID_SEGMENT = /^[0-9A-HJKMNP-TV-Z]{26}$/
 const HEX_TOKEN_ID = "[0-9a-fA-F-]{12,40}"
 const ULID_ID = "[0-9A-Z]{26}"
 const VOLUME_SEGMENT = /^(?:v|vol|volume)[-_.]?\d{1,4}$/i
+const SEASON_SEGMENT = /^s(?:eason)?[-_.]?\d{1,3}$/i
 // A title's chapters can sit under a volume directory or not, even on one site.
 const OPTIONAL_VOLUME = "(?:[vV](?:[oO][lL](?:[uU][mM][eE])?)?[-_.]?\\d{1,4}/)?"
 // "c12": too short to trust alone, so it needs a reader directory in front.
 const C_NUMBER_SEGMENT = /^c\d{1,6}(?:\.\d{1,6})?$/i
 const PAGE_FILE_SEGMENT = /^\d{1,4}\.html$/i
 const OPTIONAL_PAGE_FILE = "(?:/[0-9]{1,4}\\.html)?"
+const LIST_PAGE_SEGMENT = /^pages?$/i
 // "Read1_One_Piece_12": one segment carrying a read verb, the title and the number.
 const READ_FORM_SEGMENT = /^read\d*[-_](?<title>.+?)[-_](?<num>\d{1,6})$/i
 const READ_FORM_VERB = "[rR]ead[0-9]*[-_]"
@@ -359,11 +374,13 @@ const LANGUAGE_SEGMENT = /^[a-z]{2}$/i
 const NON_READER_SEGMENT =
     /^(?:wiki|wikis|news|blog|blogs|article|articles|podcast|podcasts|tv|television|video|videos|watch|movie|movies|film|films|radio|music|album|albums|forum|forums|topic|topics|thread|threads|docs|doc|help|support|course|courses|lesson|lessons|tutorial|tutorials|learn)$/i
 
-const LANGUAGE_FOLDER = /^[a-z]{2}(?:[-_][a-z]{2,4})?$/i
+const LANGUAGE_FOLDER = new RegExp(`^(?:[a-z]{2}(?:[-_][a-z]{2,4})?|${LANGUAGE_WORD})$`, "i")
 
 // True for an address whose series would be a non-reader area of the site ("/news/chapter-1100-release-date"). A series
-// can carry such a word as its whole name, so only one at the root of the site, or right under a language, counts.
+// can carry such a word as its whole name, so only one at the root of the site, or right under a language, counts. A
+// page of a list ("/manga/page/2") is in no series at all.
 export function isNonReaderSeries(slug: string, pathname: string): boolean {
+    if (LIST_PAGE_SEGMENT.test(slug)) return new RegExp(`/${slug}/\\d+/?$`).test(pathname)
     if (!NON_READER_SEGMENT.test(slug)) return false
     const folders = pathname.split("/").slice(1, -1)
     const at = folders.indexOf(slug)
@@ -393,6 +410,14 @@ function tokenIdPattern(segment: string): string | undefined {
     return ULID_SEGMENT.test(segment) ? ULID_ID : undefined
 }
 
+// Whether the number at the end counts pages of a list or of a chapter ("/manga/page/2", "/12/p/2", "/chapter-12.html/2").
+function endsInPageNumber(segs: string[]): boolean {
+    const [chapter = "", folder = "", number = ""] = segs.slice(-3)
+    if (!/^\d+$/.test(number)) return false
+    if (LIST_PAGE_SEGMENT.test(folder) || CHAPTER_FILE_SEGMENT.test(folder)) return true
+    return /^p$/i.test(folder) && NUMERIC_SEGMENT.test(chapter)
+}
+
 // Derive the chapter/series URL shape from a chapter URL path, or undefined when the path does
 // not look like "<prefix>/<series>/<chapter-N>[/<tail>]".
 export function deriveChapterShape(pathname: string): ChapterShape | undefined {
@@ -406,8 +431,10 @@ export function deriveChapterShape(pathname: string): ChapterShape | undefined {
     // series is then named by that segment's title portion, not by a directory in front of it.
     let embeddedTitle: string | undefined
 
+    // The whole address is the file of one chapter. An address with another chapter in it is read by that one.
+    const file = segs.some(seg => CHAPTER_SEGMENT.test(seg)) ? null : CHAPTER_FILE_SEGMENT.exec(segs.at(-1) ?? "")
     for (let ci = segs.length - 1; ci >= 0 && slugIdx < 0; ci--) {
-        const m = CHAPTER_SEGMENT.exec(segs[ci]!)
+        const m = CHAPTER_SEGMENT.exec(segs[ci]!) ?? (ci === segs.length - 1 ? file : null)
         if (!m?.groups) continue
         // A chapter segment directly under another chapter segment is not a series/chapter split.
         // When the chapter is the only segment there is no directory in front to test.
@@ -443,8 +470,8 @@ export function deriveChapterShape(pathname: string): ChapterShape | undefined {
             const numberAndPost = rawNum + post
             const ruled = WHOLE_NUMBER.exec(numberAndPost)![0].length
             const ending = escapeRegex(numberAndPost.slice(Math.max(ruled, rawNum.length)))
-            chapterPieces = [`([^/"'<>]+?)[-_]${escapeRegex(kw)}(${NUMBER})${ending}`]
-            itemChapterPieces = [`{slug}[-_]${escapeRegex(kw)}(?<chapterNumber>${NUMBER})${ending}`]
+            chapterPieces = [`([^/"'<>]+?)[-_]${escapeRegex(kw)}(${NUMBER_AND_PART})${ending}`]
+            itemChapterPieces = [`{slug}[-_]${escapeRegex(kw)}(?<chapterNumber>${NUMBER_AND_PART})${ending}`]
             tail = segs.slice(ci + 1)
             continue
         }
@@ -452,14 +479,21 @@ export function deriveChapterShape(pathname: string): ChapterShape | undefined {
         // root ("/chapter-12") with no title cannot, so it is not a recognisable shape.
         if (ci < 1) continue
         // A series-name lead ("one-piece-chapter-12") stays generic so it matches every series. A first-page
-        // marker after the number stays a first-page marker in any spelling.
+        // marker after the number stays a first-page marker in any spelling, and a page file extension stays optional
+        // beside a title.
         const openPost = !isFirstPageMarker(post)
         // After a series-name lead only the last chapter word of the segment is the chapter, which also keeps a
         // segment that repeats it from being read again from every one of them.
         const last = (part: string): string =>
             lead ? `(?![^\\W_]|\\.|${part}*?[-_]${escapeRegex(kw)}\\d+(?![^\\W_]|\\.))` : ""
+        const ending = (part: string, open: string): string =>
+            BARE_FILE_EXTENSION.test(post)
+                ? `(?:${escapeRegex(post)}|${last(part)}${open})`
+                : openPost
+                  ? last(part) + open
+                  : FIRST_PAGE_MARKER
         const piece = (group: string, part: string, open: string): string =>
-            `${lead ? "[^/\"'<>]*[-_]" : ""}${escapeRegex(kw)}(${group}${NUMBER})${post ? (openPost ? last(part) + open : FIRST_PAGE_MARKER) : ""}`
+            `${lead ? "[^/\"'<>]*[-_]" : ""}${escapeRegex(kw)}(${group}${NUMBER})${post ? ending(part, open) : ""}`
         // A volume directory is not the series, unless a reader directory sits right in front of it, which
         // makes it the only thing that can name the series ("/manga/volume-3/chapter-1").
         const overVolume = ci >= 2 && VOLUME_SEGMENT.test(segs[ci - 1]!) && !READER_DIR_SEGMENT.test(segs[ci - 2]!)
@@ -511,7 +545,7 @@ export function deriveChapterShape(pathname: string): ChapterShape | undefined {
     // Bare trailing numeric chapter with no keyword ("/manga/<slug>/42", "/comic/<slug>/105"):
     // recognise it only when a known reader directory sits in front, so the series slug is the
     // segment before the number and an unrelated "/x/y/2024" is left alone.
-    if (slugIdx < 0 && segs.length >= 2) {
+    if (slugIdx < 0 && segs.length >= 2 && !endsInPageNumber(segs)) {
         const last = segs.length - 1
         const idSegment = segs[last]!
         // Only a short chapter-number-sized run qualifies. A long digit run (7-12) is an internal id,
@@ -540,6 +574,8 @@ export function deriveChapterShape(pathname: string): ChapterShape | undefined {
     if (slugIdx < 0 || tail.length > 2) return undefined
 
     const slug = embeddedTitle ?? segs[slugIdx]!
+    // A file under a volume or season folder names no series, and every series of the site would share that one title.
+    if (file && (VOLUME_SEGMENT.test(slug) || SEASON_SEGMENT.test(slug))) return undefined
     const prefix = segs.slice(0, slugIdx)
     if (NON_READER_SEGMENT.test(slug) || prefix.some(seg => NON_READER_SEGMENT.test(seg))) return undefined
     const prefixRegex = prefix.map(escapeRegex)

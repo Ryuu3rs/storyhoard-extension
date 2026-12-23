@@ -9,6 +9,7 @@
 import type { ChapterRecord } from "@amr/contracts"
 import {
     ADDRESS_DECIMAL,
+    addressDecimalText,
     OPAQUE_ID_MIN,
     createOriginAllowlist,
     isPlainerAddress,
@@ -19,7 +20,7 @@ import {
     type SourcePageMatch
 } from "@amr/source-sdk"
 import { db, trackTitles } from "../../core/db/database"
-import { dropRenumberedRows, foldVisitRows, underTheirHalves } from "../../core/repositories/chapters"
+import { dropRenumberedRows, foldVisitRows, partsFiledWhole, underTheirHalves } from "../../core/repositories/chapters"
 import { MAX_GAP, isVisitRow } from "../../core/chapter-urls"
 import { notifyNewChapters } from "../updates"
 import { sanitizePageText } from "../../core/page-text"
@@ -52,7 +53,7 @@ function numberInUrl(url: URL): number | undefined {
         last = matched[1]
         if (matched.index === URL_NUMBER.lastIndex) URL_NUMBER.lastIndex += 1
     }
-    return last === undefined ? undefined : Number(last.replace(/[_-]/, "."))
+    return last === undefined ? undefined : Number(addressDecimalText(last))
 }
 
 function usableNumber(value: number | undefined): value is number {
@@ -208,7 +209,9 @@ export async function recordObservedChapters(input: {
                 )
                 if (chapters.length === 0) return
                 await db.chapters.bulkPut(chapters)
-                await foldVisitRows(manga, stored, chapters)
+                // Judged by the number it was read to before the rows above moved: two parts read as 5 both count.
+                const { lastReadChapterNumber } = before
+                await foldVisitRows({ ...manga, lastReadChapterNumber }, stored, chapters)
                 const latest = latestNumberedChapter(chapters)
                 const advanced = latest !== undefined && latest.sortKey > (manga.latestChapterNumber ?? -1)
                 if (advanced) {
@@ -219,7 +222,10 @@ export async function recordObservedChapters(input: {
                         sourceUrl: latest.url,
                         updatedAt: Date.now()
                     })
-                    if (manga.latestChapterNumber !== undefined) announce = manga.title
+                    // A part already held under the whole number, and the parts before it, are no new chapters.
+                    const parts = partsFiledWhole(held, chapters)
+                    const knownTo = Math.max(manga.latestChapterNumber ?? -1, ...parts.map(part => part.sortKey))
+                    if (manga.latestChapterNumber !== undefined && latest.sortKey > knownTo) announce = manga.title
                 }
                 result = { recorded: chapters.filter(chapter => !existing.has(chapter.id)).length, advanced }
             }),

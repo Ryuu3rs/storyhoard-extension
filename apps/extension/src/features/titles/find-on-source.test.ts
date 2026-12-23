@@ -124,6 +124,15 @@ describe("address guesses", () => {
         expect(pageNamesTitle("Lantern Keeper Returns", context, ["Lantern Keeper"])).toBe(false)
         expect(pageNamesTitle("New Reader - Home", context, ["Lantern Keeper"])).toBe(false)
     })
+
+    it("matches a name with a reading word in it, whole or as an older release cut it", () => {
+        const context = { slug: "4821-sword-world-online", host: HOST }
+        const page = "Sword World Online - New Reader"
+        expect(pageNamesTitle(page, context, ["Sword World Online"])).toBe(true)
+        expect(pageNamesTitle(page, context, ["Sword World"])).toBe(true)
+        expect(pageNamesTitle(page, context, ["World Online"])).toBe(false)
+        expect(pageNamesTitle(page, { ...context, slug: "sword-world-online" }, ["Sword World"])).toBe(false)
+    })
 })
 
 describe("findTitlesOnSource", () => {

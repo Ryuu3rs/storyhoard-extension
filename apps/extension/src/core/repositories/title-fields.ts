@@ -118,6 +118,7 @@ export const TITLE_FIELD_KIND = {
     autoAddedAt: "row-state",
     placedAt: "row-state",
     restoredAt: "row-state",
+    pageName: "row-state",
     chapterNumberingUnreliable: "row-state"
 } as const satisfies Record<TitleField, FieldKind>
 

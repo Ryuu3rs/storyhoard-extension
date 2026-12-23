@@ -1,0 +1,38 @@
+// The full check: format, lint, types, both builds with their size budget, and every test. Everything but the tests
+// runs side by side. The tests run after that on their own, because some have time limits. All steps finish even when
+// one fails, so one run shows every problem. On a CI runner, which has few processors, they run one by one and
+// without caches.
+import { spawn } from "node:child_process"
+
+const onCi = Boolean(process.env.CI)
+const cache = name => (onCi ? "" : `--cache --cache-strategy content --cache-location node_modules/.cache/${name}`)
+const steps = {
+    format: `npx prettier --check . ${cache("prettier-check")}`,
+    lint: `npx eslint . ${cache("eslint-check")}`,
+    "types and builds": "npm run typecheck && npm run build && npm run build:firefox && npm run check:bundle-budget"
+}
+
+function run(command) {
+    return new Promise(resolve => {
+        const started = performance.now()
+        const child = spawn(command, { shell: true })
+        let output = ""
+        child.stdout.on("data", data => (output += data))
+        child.stderr.on("data", data => (output += data))
+        child.on("close", code => resolve({ code, output, seconds: Math.round((performance.now() - started) / 1000) }))
+    })
+}
+
+const failed = []
+async function step([name, command]) {
+    const { code, output, seconds } = await run(command)
+    const totals = output.split("\n").filter(line => /^\W*(\[\d+m)*\s*Tests .*(passed|failed)/.test(line))
+    console.log([`${code === 0 ? "ok    " : "FAILED"} ${name} (${seconds}s)`, ...totals].join("\n"))
+    if (code !== 0) failed.push({ name, output })
+}
+if (onCi) for (const entry of Object.entries(steps)) await step(entry)
+else await Promise.all(Object.entries(steps).map(step))
+await step(["tests", "npm run test"])
+for (const { name, output } of failed) console.log(`\n===== ${name} =====\n${output.trimEnd()}`)
+if (failed.length > 0) console.log(`\ncheck failed: ${failed.map(step => step.name).join(", ")}`)
+process.exit(failed.length > 0 ? 1 : 0)

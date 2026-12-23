@@ -17,7 +17,9 @@ import {
     findCanonicalChapter,
     fixupDanglingChapterIds,
     foldVisitRows,
-    underTheirHalves
+    underTheirHalves,
+    dropRenumberedRows,
+    partsFiledWhole
 } from "./chapters"
 import { chapterAddressKey, sameHostSlug } from "../chapter-urls"
 import { isNumberedChapter } from "@amr/source-sdk"
@@ -1283,6 +1285,8 @@ export async function applyUpdateCheckResult(input: {
                     ? await db.chapters.where("mangaId").equals(input.mangaId).toArray()
                     : []
                 const chapters = underTheirHalves(input.chapters, stored)
+                const parts = partsFiledWhole(stored, chapters)
+                if (parts.length > 0) await dropRenumberedRows(current, stored, parts)
                 await db.chapters.bulkPut(chapters)
                 if (input.purgeStaleMangahub) {
                     await input.purgeStaleMangahub(new Set(chapters.map(c => c.id)))
@@ -1303,8 +1307,8 @@ export async function applyUpdateCheckResult(input: {
                         input.profileListed === true &&
                         (current.listBaselinePending === true ||
                             (previousNumber === undefined && previousId === undefined))
-                    advanced =
-                        !baseline && (!Number.isFinite(latest.sortKey) || latest.sortKey > (previousNumber ?? -1))
+                    const knownTo = Math.max(previousNumber ?? -1, ...parts.map(part => part.sortKey))
+                    advanced = !baseline && (!Number.isFinite(latest.sortKey) || latest.sortKey > knownTo)
                     // The source itself may now list a lower latest (a re-slug or a removed chapter), which sync may
                     // then lower too. The new-chapter time is stamped only on a genuine advance, not on a re-slug, so
                     // "recently updated" reflects real releases.

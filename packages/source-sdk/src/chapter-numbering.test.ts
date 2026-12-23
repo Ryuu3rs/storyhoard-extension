@@ -1,9 +1,12 @@
 import { describe, expect, it } from "vitest"
 import { cpuMs } from "./cpu-time.test-support"
 import {
+    ADDRESS_DECIMAL,
     UNNUMBERED_SORT_KEY,
+    addressDecimalText,
     assignListSortKeys,
     isNumberedChapter,
+    isPlainerAddress,
     latestNumberedChapter,
     parseChapterLabel,
     parseChapterNumber
@@ -347,4 +350,30 @@ describe("latestNumberedChapter", () => {
         const chapters = [{ sortKey: UNNUMBERED_SORT_KEY }, { sortKey: 0 }]
         expect(latestNumberedChapter(chapters)).toEqual({ sortKey: 0 })
     })
+})
+
+describe("isPlainerAddress with a number in the series name", () => {
+    const at = (chapter: string) => `https://reader.example/manga/2-5-dimension-demo/chapter-${chapter}`
+    it("compares only what follows the series", () => {
+        expect(isPlainerAddress(at("2"), at("2-5-the-title"), 2)).toBe(true)
+        expect(isPlainerAddress(at("2-5-the-title"), at("2"), 2)).toBe(false)
+        expect(isPlainerAddress(at("12-5"), at("12-5-3-the-title"), 12.5)).toBe(true)
+    })
+})
+
+describe("the decimal part of a chapter address", () => {
+    const read = (text: string) => addressDecimalText(new RegExp(`^\\d+${ADDRESS_DECIMAL}`, "i").exec(text)![0])
+    it.each([
+        ["45-1-v-1", "45"],
+        ["45-1-v1", "45.1"],
+        ["12-5-v-2", "12.5"],
+        ["12-5-v2", "12.5"],
+        ["12-5-ver-2", "12.5"],
+        ["5-part-1", "5.1"],
+        ["5_Part_2", "5.2"],
+        ["5-part-1-of-2", "5.1"],
+        ["5-part-2-of-the-plan", "5"],
+        ["5-part-12", "5"],
+        ["5-parting-1", "5"]
+    ])("%s is %s", (text, number) => expect(read(text)).toBe(number))
 })

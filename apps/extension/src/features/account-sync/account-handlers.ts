@@ -1,4 +1,5 @@
 import { normalizeTitle } from "@amr/normalize"
+import { titleKey } from "../../core/work-identity"
 import { clampTimestamp, db, healFutureUpdatedAt, isHttpUrl, type LibraryManga } from "../../core/db/database"
 import { promoteDetectedManga, removeSyncedMangaUnlessNewer } from "../../core/repositories/library"
 import { type AccountSide, createBackup, sanitizeMangaRow } from "../../core/repositories/backups"
@@ -58,7 +59,7 @@ import {
 import { accountAlarmName, configureAccountAlarm } from "../../background/alarms"
 import { userSourcesReady } from "../../background/user-sources-ready"
 import { followedSourceForDetected, identifyUnder, isDetectedSourceId } from "../sources"
-import { noteTitlesRemoved } from "../on-page"
+import { joinCutNames, nameAsOnceCut, noteTitlesRemoved, tabListing } from "../on-page"
 import { diag } from "../../core/log"
 import { fromExtensionPage, type HandlerMap } from "../../background/handler-types"
 import { communityAllowed, getCommunityProfile } from "../community"
@@ -243,8 +244,8 @@ async function backupBeforePulledDelete(): Promise<void> {
     backedUpThisSync = true
 }
 
-async function removePulled(local: LibraryManga, deletedAt: number): Promise<boolean> {
-    await noteTitlesRemoved([local]).catch(() => undefined)
+async function removePulled(local: LibraryManga, deletedAt: number, tabs = tabListing()): Promise<boolean> {
+    await noteTitlesRemoved([local], Date.now(), tabs).catch(() => undefined)
     return await removeSyncedMangaUnlessNewer(local.id, deletedAt)
 }
 
@@ -338,8 +339,8 @@ async function createFromRemote(item: SyncItem, values: SyncValues): Promise<boo
 
 // Applies one server row by the three-way rules in sync-merge. Local edits survive, a clear can travel,
 // and a server-only change arrives even when its row clock did not move. Returns whether the library
-// changed.
-export async function applyRemoteItem(raw: SyncItem): Promise<boolean> {
+// changed. Rows applied one after another share `tabs`, so the open tabs are listed once for all their removals.
+export async function applyRemoteItem(raw: SyncItem, tabs = tabListing()): Promise<boolean> {
     const item = parseSyncItem(raw)
     if (!item) {
         diag.warn("account-sync", "skipped a malformed pulled row", {
@@ -351,7 +352,7 @@ export async function applyRemoteItem(raw: SyncItem): Promise<boolean> {
         const local = await db.manga.get(item.clientId)
         await forgetSyncShadow(item.clientId)
         if (!local) {
-            await noteTitlesRemoved([{ ...item, id: item.clientId }], item.clientUpdatedAt).catch(() => undefined)
+            await noteTitlesRemoved([{ ...item, id: item.clientId }], item.clientUpdatedAt, tabs).catch(() => undefined)
             return false
         }
         if (local.updatedAt > item.clientUpdatedAt) return false
@@ -362,7 +363,7 @@ export async function applyRemoteItem(raw: SyncItem): Promise<boolean> {
             return false
         }
         await backupBeforePulledDelete()
-        return removePulled(local, item.clientUpdatedAt)
+        return removePulled(local, item.clientUpdatedAt, tabs)
     }
     const values = normalizeRemote(item)
     let present = await db.manga.get(item.clientId)
@@ -689,8 +690,9 @@ async function syncOnce(run: AccountRun, token: string): Promise<AccountProfile>
                 ensureCurrent()
                 const page = await apiPull(token, cursor, signal)
                 const items: unknown[] = Array.isArray(page?.items) ? page.items : []
+                const tabs = tabListing()
                 for (const item of items) {
-                    await commit(() => applyRemoteItem(item as SyncItem))
+                    await commit(() => applyRemoteItem(item as SyncItem, tabs))
                 }
                 const next = typeof page?.nextCursor === "string" && page.nextCursor ? page.nextCursor : undefined
                 const advanced = next !== undefined && next !== cursor
@@ -712,6 +714,7 @@ async function syncOnce(run: AccountRun, token: string): Promise<AccountProfile>
         }
         pendingPromotions = undefined
         await commit(() => promoteQueued(queued))
+        await commit(() => joinCutNames({ synced: true }))
         // The pulled rows are already merged and their shadows saved, so a push failing below doesn't send
         // this run back over them.
         const pulledTo = cursor
@@ -753,6 +756,7 @@ async function syncOnce(run: AccountRun, token: string): Promise<AccountProfile>
                     const row = sent.get(held.clientId)!
                     await applyServerFields(held.server, held.fields, sentFrom(row))
                 }
+                const tabs = tabListing()
                 for (const r of result.rejected) {
                     const row = sent.get(r.clientId)
                     if (!row || r.server?.clientId !== r.clientId) continue
@@ -770,13 +774,13 @@ async function syncOnce(run: AccountRun, token: string): Promise<AccountProfile>
                             // The delete wins here on addedAt, so an older edit still goes; only an edit made
                             // after this decision, during the backup, keeps the title.
                             const decidedAt = Math.max(r.server.clientUpdatedAt ?? Date.now(), local.updatedAt)
-                            await removePulled(local, decidedAt)
+                            await removePulled(local, decidedAt, tabs)
                         }
                     } else if (r.reason === "held") {
                         const fields = MERGED_FIELDS.filter(field => field in row)
                         await applyServerFields(r.server, fields, sentFrom(row))
                     } else {
-                        await applyRemoteItem(r.server)
+                        await applyRemoteItem(r.server, tabs)
                     }
                 }
             })
@@ -830,7 +834,9 @@ async function syncOnce(run: AccountRun, token: string): Promise<AccountProfile>
                 clientUpdatedAt: Math.max(current.clientUpdatedAt, manga.sourceRestoredAt ?? 0),
                 ...(freshReAdds.has(manga.id) ? { deleted: false } : {})
             }
-            let row = shadow ? buildPatch(current, shadow, now) : whole
+            const cut = shadow?.title ? nameAsOnceCut(shadow.title, manga.sourceMangaId ?? "") : undefined
+            const joinedName = cut !== undefined && titleKey(cut) === titleKey(manga.title)
+            let row = shadow ? buildPatch(current, shadow, now, { joinedName }) : whole
             // The account names another source and this row is not moving it, so this device's chapter count is
             // not sent to it.
             if (
@@ -891,10 +897,11 @@ async function syncOnce(run: AccountRun, token: string): Promise<AccountProfile>
                 await forgetSyncShadow(clientId)
             }
             for (const clientId of result.accepted) await settle(clientId)
+            const tabs = tabListing()
             for (const r of result.rejected) {
                 await settle(r.clientId)
                 if (r.server?.clientId === r.clientId) {
-                    await applyRemoteItem(r.server)
+                    await applyRemoteItem(r.server, tabs)
                 }
             }
             if (Object.keys(settled).length > 0) await clearTombstones(settled)

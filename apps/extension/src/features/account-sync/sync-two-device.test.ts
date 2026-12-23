@@ -83,13 +83,14 @@ const { resolveChapterUrl, findSource, listChaptersForSource, resolveCoverFor, r
 const { fetchCoverBlob } = await import("../library/covers")
 const { resolveMetadata } = await import("../metadata")
 const { refreshExternalMangaMetadata } = await import("../on-page")
-const { repairSiteWideStubs } = await import("../on-page/capture")
-const { recordObservedChapters } = await import("../on-page/observed-chapter-list")
+const { nameTitleFromPage, repairSiteWideStubs } = await import("../on-page/capture")
 const { resolveSource } = await import("../titles/source-resolver")
 const { importHandlers } = await import("../imports/handlers")
 const { applyUpdateCheckResult } = await import("../../core/repositories/library")
 const titles = await import("../../core/repositories/titles")
 const { runAniListImport, runAniListSync } = await import("../anilist/handlers")
+const { detectedPageFor } = await import("../sources")
+const { chaptersFromObservedList, recordObservedChapters } = await import("../on-page/observed-chapter-list")
 const { trackExternalChapter } = await import("../../core/repositories/chapters")
 const { setMangaNote } = await import("../../core/repositories/library")
 const { createBackup, exportDatabase, importDatabase } = await import("../../core/repositories/backups")
@@ -394,10 +395,15 @@ function serve() {
 
 // --- devices ------------------------------------------------------------------------------------------------
 
+// What a device holds of the chapters it has seen and read. Never synced, so each device keeps its own.
+const READING_TABLES = ["chapters", "progress", "historyEvents"] as const
+type ReadingTable = (typeof READING_TABLES)[number]
+
 type Device = {
     name: string
     manga: LibraryManga[]
     covers: CoverCacheRecord[]
+    reading: Record<ReadingTable, unknown[]>
     shadows: SyncShadow[]
     profile: unknown
     storage: Record<string, unknown>
@@ -413,6 +419,7 @@ function newDevice(name: string): Device {
         test: currentTest,
         manga: [],
         covers: [],
+        reading: { chapters: [], progress: [], historyEvents: [] },
         shadows: [],
         profile: { token: TOKEN, userId: "u1", invalid: false, lastPushAt: 0, lastSyncAt: 0, autoSync: true },
         storage: {}
@@ -434,6 +441,7 @@ async function load(device: Device) {
     )
     await db.manga.bulkPut(device.manga)
     await db.covers.bulkPut(device.covers)
+    for (const table of READING_TABLES) await db.table(table).bulkPut(device.reading[table])
     await db.syncShadow.bulkPut(device.shadows)
     await setProtected("account", device.profile)
     await fakeBrowser.storage.local.clear()
@@ -443,6 +451,7 @@ async function load(device: Device) {
 async function save(device: Device) {
     device.manga = await db.manga.toArray()
     device.covers = await db.covers.toArray()
+    for (const table of READING_TABLES) device.reading[table] = await db.table(table).toArray()
     device.shadows = await db.syncShadow.toArray()
     device.profile = await getProtected("account")
     device.storage = await fakeBrowser.storage.local.get()
@@ -1184,6 +1193,89 @@ describe("a site read without adding it, on two devices", () => {
     })
 })
 
+describe("a chapter in parts, on a device with this version and one with version 0.35.3", () => {
+    const site = "https://demo.example"
+    const src = "detected:demo.example"
+    const part = "/manga/quiet/chapter-5-part-2"
+    const visit = (path: string, number: number) => {
+        tick()
+        return trackExternalChapter({
+            url: site + path,
+            sourceId: src,
+            number,
+            mangaInfo: { sourceMangaId: "quiet", mangaUrl: `${site}/manga/quiet` }
+        })
+    }
+    const here = (path: string) => visit(path, detectedPageFor(site + path)!.numberOf(new URL(site + path))!)
+    const mangaId = `${src}:manga:quiet`
+    const stored = title(mangaId, {
+        sourceId: src,
+        sourceMangaId: "quiet",
+        mangaUrl: `${site}/manga/quiet`,
+        sourceUrl: site + part,
+        lastReadChapterNumber: 5,
+        latestChapterNumber: 5
+    })
+    const listHere = () => {
+        tick()
+        const { allowedOrigins, match, ownerOf, numberOf } = detectedPageFor(site + part)!
+        const paths = [part, "/manga/quiet/chapter-5-part-1", "/manga/quiet/chapter-4", "/manga/quiet/chapter-3"]
+        const items = paths.map(path => ({ url: site + path, text: "Read" }))
+        const page = { sourceId: src, allowedOrigins, match, ownerOf, numberOf, numberFromUrl: true }
+        const chapters = chaptersFromObservedList({ ...page, sourceMangaId: "quiet", mangaId, items })
+        return recordObservedChapters({ mangaId, chapters })
+    }
+    const positions = (a: Device, b: Device) =>
+        [a.manga[0], b.manga[0], account.rows.get(mangaId)].map(row => row?.["lastReadChapterNumber"])
+
+    it.each(["on this device", "on the other one"])("a position set back %s stays when a list is read", async where => {
+        const [a, b] = await startWith(stored)
+        await on(a, () => visit(part, 5))
+        await converge(a, b)
+        tick()
+        const setBack = () => titles.setChapterNumbers(mangaId, { lastReadChapterNumber: 3 })
+        await on(where === "on this device" ? a : b, setBack)
+        await converge(a, b)
+        await on(a, listHere)
+        await converge(a, b)
+        expect(positions(a, b)).toEqual([3, 3, 3])
+        await on(a, () => here(part))
+        await converge(a, b)
+        expect(positions(a, b)).toEqual([5.2, 5.2, 5.2])
+    })
+
+    it.each(SEEDS)("a part read as 5 and then as 5.2 only goes forward (seed %i)", async seed => {
+        const [a, b] = await startWith(stored)
+        await on(a, () => visit(part, 5))
+        const steps = shuffle(
+            [
+                () => on(a, () => here(part)),
+                () => on(a, listHere),
+                () => on(b, () => visit(part, 5)),
+                () => on(b, () => here("/manga/quiet/chapter-4")),
+                () => sync(a),
+                () => sync(b)
+            ],
+            rng(seed)
+        )
+        for (const step of steps) await step()
+        await converge(a, b)
+        const held = a.reading.chapters as { id: string; url: string; sortKey: number }[]
+        expect(held.filter(row => row.url === site + part).map(row => row.sortKey)).toEqual([5.2])
+        expect(a.manga[0]!.lastReadChapterId).toBe(held.find(row => row.sortKey === 5.2)!.id)
+        for (const row of [a.manga[0], b.manga[0], account.rows.get(mangaId)]) {
+            expect(row).toMatchObject({
+                title: stored.title,
+                sourceMangaId: "quiet",
+                mangaUrl: stored.mangaUrl,
+                lastReadChapterNumber: 5.2
+            })
+            expect(row?.progressResetAt ?? undefined).toBeUndefined()
+        }
+        for (const device of [a, b]) await settled(device)
+    })
+})
+
 // A turns a site on, or adds it, while chapters of it are open in other tabs there.
 describe("a site added on one device with its chapters open in other tabs", () => {
     const SITE = "reader.example"
@@ -1391,6 +1483,213 @@ describe("a site added on one device with its chapters open in other tabs", () =
         await on(a, () => siteIsOn(joinTabs))
         await converge(a, b)
         expect([a.manga.map(m => m.id), b.manga.map(m => m.id)]).toEqual([["y"], ["y"]])
+    })
+
+    describe("many removals in one answer", () => {
+        const id = (slug: string) => `${SITE}:manga:${slug}`
+        const books = (count: number) => Array.from({ length: count }, (_, i) => `book-${i}`)
+        type Marks = [number, { page: string; titleRemoved?: true }][]
+        const marks = async (): Promise<Marks> =>
+            ((await fakeBrowser.storage.session.get("openChapterPages"))["openChapterPages"] ?? []) as Marks
+        const flagged = (held: Marks) => held.filter(([, mark]) => mark.titleRemoved).map(([, mark]) => mark.page)
+        const here = async () => (await db.manga.toCollection().primaryKeys()) as string[]
+
+        let begin: (typeof import("../../background/user-sources-ready"))["beginUserSourcesInit"]
+        beforeEach(async () => {
+            begin = (await import("../../background/user-sources-ready")).beginUserSourcesInit
+            account.pageSize = 300
+            await fakeBrowser.storage.session.clear()
+        })
+        afterEach(async () => {
+            const { session } = fakeBrowser.storage
+            if (vi.isMockFunction(session.set)) vi.mocked(session.set).mockRestore()
+            await begin(async () => undefined)
+        })
+
+        // Both devices hold the books; B removes them, and only then are chapters of them opened on A.
+        async function removedThere(slugs: string[], opened: string[]): Promise<Device> {
+            const [a, b] = await startWith(...slugs.map(slug => siteTitle(SITE, slug, 1)), title("y"))
+            for (const slug of slugs) await on(b, () => removeHere(id(slug)))
+            await sync(b)
+            tick()
+            for (const [i, slug] of opened.entries()) await on(a, () => openTab(100 + i, chapterOf(slug, 2)))
+            await marks()
+            vi.mocked(fakeBrowser.tabs.query).mockClear()
+            return a
+        }
+
+        // Runs `during` before each write of the marks, and leaves the write enough time for a deletion that does not
+        // wait for it.
+        function watchWrites(during: (next: Marks, nth: number) => Promise<void> = async () => undefined) {
+            const write = fakeBrowser.storage.session.set
+            let nth = 0
+            return vi.spyOn(fakeBrowser.storage.session, "set").mockImplementation(async items => {
+                await new Promise(resolve => setTimeout(resolve, 3))
+                await during(structuredClone(items["openChapterPages"]) as Marks, ++nth)
+                await write(items)
+            })
+        }
+
+        const staysGone = async (a: Device, left: string[]) => {
+            await on(a, () => siteIsOn(joinTabs))
+            expect(a.manga.map(m => m.id).sort()).toEqual(left)
+        }
+
+        it("lists the tabs once, and marks each page before its title goes", async () => {
+            const slugs = books(30)
+            const a = await removedThere(slugs, [...slugs.slice(5, 15), "unrelated"])
+            const set = watchWrites(async next => {
+                const known = await here()
+                const stored = flagged(await marks())
+                for (const page of flagged(next).filter(page => !stored.includes(page))) {
+                    expect(known).toContain(id(slugOf(new URL(page))!))
+                }
+            })
+            await sync(a)
+            expect(fakeBrowser.tabs.query).toHaveBeenCalledTimes(1)
+            expect(set).toHaveBeenCalledTimes(10)
+            set.mockRestore()
+            expect(flagged(await marks()).sort()).toEqual(
+                slugs
+                    .slice(5, 15)
+                    .map(slug => chapterOf(slug, 2))
+                    .sort()
+            )
+            await staysGone(a, [id("unrelated"), "y"])
+        })
+
+        it("lists the tabs once for titles this device cleared itself, and writes nothing more", async () => {
+            const slugs = books(30)
+            const [a] = await startWith(...slugs.map(slug => siteTitle(SITE, slug, 1)))
+            await on(a, () => openTab(100, chapterOf("book-3", 2)))
+            await on(a, () => clearHere())
+            await sync(a)
+            vi.mocked(fakeBrowser.tabs.query).mockClear()
+            const set = watchWrites()
+            await sync(a)
+            expect(fakeBrowser.tabs.query).toHaveBeenCalledTimes(1)
+            expect(set).not.toHaveBeenCalled()
+            set.mockRestore()
+            await staysGone(a, [])
+        })
+
+        it.each(["rates", "removes"])("lists the tabs once when the account turns down what A %s", async what => {
+            const slugs = books(6)
+            const [a] = await startWith(...slugs.map(slug => siteTitle(SITE, slug, 1)))
+            await on(a, () => openTab(100, chapterOf("book-3", 2)))
+            for (const slug of slugs) {
+                await on(a, () => (what === "rates" ? rateHere(id(slug), 4) : removeHere(id(slug))))
+            }
+            tick()
+            account.duringNextPush = async () => {
+                account.apply(
+                    slugs.map(slug => ({
+                        clientId: id(slug),
+                        title: "x",
+                        normalizedTitle: "x",
+                        deleted: true,
+                        clientUpdatedAt: Date.now()
+                    }))
+                )
+            }
+            vi.mocked(fakeBrowser.tabs.query).mockClear()
+            await sync(a)
+            expect(account.answers.at(-1)?.rejected).toHaveLength(6)
+            expect(fakeBrowser.tabs.query).toHaveBeenCalledTimes(1)
+            await staysGone(a, [])
+        })
+
+        it.each(["handled at once", "handled only after the sync"])(
+            "keeps out a title whose page is opened midway, the page %s",
+            async when => {
+                const a = await removedThere(books(6), ["book-0"])
+                let ready!: () => void
+                if (when !== "handled at once") {
+                    void begin(() => new Promise<void>(resolve => (ready = resolve)))
+                }
+                let opening: Promise<void> | undefined
+                const set = watchWrites(async (_next, nth) => {
+                    if (nth > 1) return
+                    expect(await here()).toHaveLength(7)
+                    opening = openTab(200, chapterOf("book-4", 2))
+                })
+                await sync(a)
+                set.mockRestore()
+                expect(fakeBrowser.tabs.query).toHaveBeenCalledTimes(1)
+                expect(flagged(await marks())).toContain(chapterOf("book-4", 2))
+                ready?.()
+                await opening
+                await staysGone(a, ["y"])
+            }
+        )
+
+        it("keeps nothing of a private tab opened midway", async () => {
+            const a = await removedThere(books(6), ["book-0"])
+            const { handleTabUpdated } = await import("../on-page/tab-updated")
+            const url = chapterOf("book-4", 2)
+            const set = watchWrites(async (_next, nth) => {
+                if (nth === 1) await handleTabUpdated(200, { url, status: "loading" }, { url, incognito: true })
+            })
+            await sync(a)
+            set.mockRestore()
+            expect((await marks()).map(([tabId]) => tabId)).toEqual([100])
+        })
+
+        it("keeps the titles out when no mark can be written, and holds no mark that would add one", async () => {
+            const slugs = books(4)
+            const a = await removedThere(slugs, slugs)
+            expect(await marks()).toHaveLength(4)
+            const set = vi.spyOn(fakeBrowser.storage.session, "set").mockRejectedValue(new Error("full"))
+            await sync(a)
+            expect(await marks()).toEqual([])
+            set.mockRestore()
+            await staysGone(a, ["y"])
+        })
+
+        it("applies removals and other changes in the order the account sent them", async () => {
+            const [a, b] = await startWith(...books(3).map(slug => siteTitle(SITE, slug, 1)), title("y"), title("z"))
+            for (const step of [
+                () => removeHere(id("book-0")),
+                () => rateHere("y", 4),
+                () => removeHere(id("book-1")),
+                () => rateHere("z", 5),
+                () => removeHere(id("book-2"))
+            ]) {
+                await on(b, step)
+                await sync(b)
+            }
+            tick()
+            for (const [i, slug] of books(3).entries()) await on(a, () => openTab(100 + i, chapterOf(slug, 2)))
+            await marks()
+            const seen: string[] = []
+            const set = watchWrites(async () => {
+                const rows = await db.manga.toArray()
+                seen.push(rows.map(row => `${row.id.split(":").at(-1)}${row.rating ?? ""}`).join(" "))
+            })
+            await sync(a)
+            set.mockRestore()
+            expect(seen).toEqual(["book-0 book-1 book-2 y z", "book-1 book-2 y4 z", "book-2 y4 z5"])
+            await staysGone(a, ["y", "z"])
+        })
+
+        it("leaves every title that went marked, and the others whole, when the sync stops halfway", async () => {
+            const slugs = books(6)
+            const a = await removedThere(slugs, slugs)
+            let stopped: Promise<unknown> | undefined
+            const set = watchWrites(async (_next, nth) => {
+                if (nth === 3) stopped = accountHandlers["account:unlink"]!({ type: "account:unlink" } as never, ctx)
+            })
+            await on(a, async () => {
+                await runAccountSync()
+                await stopped
+            })
+            set.mockRestore()
+            const left = a.manga.map(m => m.id)
+            expect(left).toEqual([...slugs.slice(3).map(id), "y"])
+            expect(flagged(await marks()).sort()).toEqual(slugs.slice(0, 3).map(slug => chapterOf(slug, 2)))
+            await staysGone(a, left)
+            expect(a.manga.find(m => m.id === id("book-5"))?.lastReadChapterNumber).toBe(2)
+        })
     })
 })
 
@@ -5530,6 +5829,152 @@ describe("a placeholder named after a site, repaired on one device while the oth
             placeholder: a.manga.some(m => m.id === STUB)
         }).toEqual({ real: { a: false, account: false }, placeholder: true })
         for (const device of [a, b]) await settled(device)
+    })
+})
+
+// Version 0.35.3 cut "Online" off a name when the address did not spell it. The whole name is for new titles only.
+describe("a name an older version cut, on two devices", () => {
+    const pageUrl = "https://demo.example/novel/4821-sword-world-online/chapter-5"
+    const nameIt = (mangaId: string) => {
+        tick()
+        const signals = { url: pageUrl, ogTitle: "Sword World Online Chapter 5", heading: "Sword World Online" }
+        const executeScript = async () => [{ result: signals }]
+        vi.stubGlobal("browser", { ...fakeBrowser, scripting: { executeScript } })
+        return nameTitleFromPage({ tabId: 1, pageUrl, mangaId, sourceMangaId: "4821-sword-world-online" }).finally(() =>
+            vi.stubGlobal("browser", fakeBrowser)
+        )
+    }
+    const row = (named: string) =>
+        title("sword", {
+            title: named,
+            normalizedTitle: named.toLowerCase(),
+            sourceMangaId: "4821-sword-world-online",
+            mangaUrl: "https://demo.example/novel/4821-sword-world-online"
+        })
+
+    it.each(SEEDS)("keeps the cut name everywhere, and sends nothing (seed %i)", async seed => {
+        const [a, b] = await startWith(row("Sword World"))
+        const sent = account.answers.length
+        const steps = [
+            () => on(a, () => nameIt("sword")),
+            () => on(b, () => nameIt("sword")),
+            () => sync(a),
+            () => sync(b)
+        ]
+        for (const step of shuffle(steps, rng(seed))) await step()
+        await converge(a, b)
+        for (const rows of [a.manga, b.manga, [...account.rows.values()]]) {
+            expect(rows.map(r => r.title)).toEqual(["Sword World"])
+        }
+        expect(account.answers.length).toBe(sent)
+    })
+
+    it.each(SEEDS)("one device still cutting it, the other not: one title, one name (seed %i)", async seed => {
+        const [a, b] = await startWith(row("4821 Sword World Online"))
+        const cutIt = () => {
+            tick()
+            return titles.setSeriesDetails("sword", { name: { title: "Sword World", normalizedTitle: "sword world" } })
+        }
+        const steps = [() => on(a, cutIt), () => on(b, () => nameIt("sword")), () => sync(a), () => sync(b)]
+        for (const step of shuffle(steps, rng(seed))) await step()
+        await converge(a, b)
+        const names = [a.manga, b.manga, [...account.rows.values()]].map(rows => rows.map(r => r.title))
+        expect(names[0]).toHaveLength(1)
+        expect(["Sword World", "Sword World Online"]).toContain(names[0]![0])
+        expect(names).toEqual([names[0], names[0], names[0]])
+        for (const device of [a, b]) await settled(device)
+    })
+})
+
+describe("one series on two sites, on a device with this version and one that still cuts the name", () => {
+    const nameHere = (id = "here", slug = "55511") => {
+        tick()
+        const pageUrl = `https://demo.example/novel/${slug}/chapter-5`
+        const signals = { url: pageUrl, ogTitle: "Sword World Online Chapter 5", heading: "Sword World Online" }
+        vi.stubGlobal("browser", { ...fakeBrowser, scripting: { executeScript: async () => [{ result: signals }] } })
+        return nameTitleFromPage({ tabId: 1, pageUrl, mangaId: id, sourceMangaId: slug }).finally(() =>
+            vi.stubGlobal("browser", fakeBrowser)
+        )
+    }
+    const unnamed = (id = "here", slug = "55511") =>
+        title(id, { title: slug, normalizedTitle: slug, sourceMangaId: slug })
+    const names = (device: Device) => device.manga.map(row => row.title).sort()
+    const cutThere = async () => {
+        tick()
+        await db.manga.put(title("there", { title: "Sword World", normalizedTitle: "sword world", sourceId: "other" }))
+    }
+
+    it.each(SEEDS)("is one entry whichever name came first (seed %i)", async seed => {
+        const [a, b] = await startWith(title("here", { title: "55511", normalizedTitle: "55511" }))
+        const steps = [() => on(a, () => nameHere()), () => on(b, cutThere), () => sync(a), () => sync(b)]
+        for (const step of shuffle(steps, rng(seed))) await step()
+        await converge(a, b)
+        const both = [
+            ["here", "Sword World"],
+            ["there", "Sword World"]
+        ]
+        for (const { manga } of [a, b]) expect(manga.map(row => [row.id, row.title]).sort()).toEqual(both)
+        expect([...account.rows.values()].map(row => [row.clientId, row.title]).sort()).toEqual(both)
+        for (const device of [a, b]) await settled(device)
+    })
+
+    it.each(["A", "a third device"])(
+        "a title removed on B stays removed when the cut name comes from %s",
+        async from => {
+            const [a, b] = await startWith(unnamed())
+            await on(a, () => nameHere())
+            await converge(a, b)
+            await on(b, () => removeHere("here"))
+            const c = from === "A" ? a : newDevice("C")
+            if (c !== a) await sync(c)
+            await on(c, cutThere)
+            if (c !== a) await sync(c)
+            await sync(a)
+            await converge(a, b)
+            for (const { manga } of [a, b]) expect(manga.map(row => row.id)).toEqual(["there"])
+            const live = [...account.rows.values()].filter(row => !row.deleted)
+            expect(live.map(row => row.clientId)).toEqual(["there"])
+        }
+    )
+
+    it.each(SEEDS)("two sites each named on another device both take the cut name (seed %i)", async seed => {
+        const [a, b] = await startWith(unnamed(), unnamed("second", "66611"))
+        const steps = [
+            () => on(a, () => nameHere()),
+            () => on(b, () => nameHere("second", "66611")),
+            () => on(a, () => readHere("here", 7)),
+            () => sync(a),
+            () => sync(b)
+        ]
+        for (const step of shuffle(steps, rng(seed))) await step()
+        await converge(a, b)
+        for (const device of [a, b]) expect(names(device)).toEqual(["Sword World Online", "Sword World Online"])
+        await on(a, cutThere)
+        await converge(a, b)
+        await converge(a, b)
+        for (const device of [a, b]) {
+            expect(names(device)).toEqual(["Sword World", "Sword World", "Sword World"])
+            expect(device.manga.find(row => row.id === "here")!.lastReadChapterNumber).toBe(7)
+            await settled(device)
+        }
+        expect([...account.rows.values()].map(row => row.title)).toEqual(names(a))
+    })
+
+    it("the whole name given back on another device is not cut again", async () => {
+        const [a, b] = await startWith(unnamed())
+        await on(a, () => nameHere())
+        await on(a, cutThere)
+        await converge(a, b)
+        expect(names(a)).toEqual(["Sword World", "Sword World"])
+        await on(b, () => {
+            tick()
+            const name = { title: "Sword World Online", normalizedTitle: "sword world online" }
+            return titles.setSeriesDetails("here", { name })
+        })
+        await converge(a, b)
+        for (const { manga } of [a, b]) {
+            expect(manga.find(row => row.id === "here")!.title).toBe("Sword World Online")
+        }
     })
 })
 

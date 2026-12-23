@@ -63,11 +63,19 @@ const FOUND_FIELDS: ReadonlySet<MergedField> = new Set<MergedField>(["coverUrl",
 // A single-row patch for those changes: absent keeps, null clears. Lowering a number needs its reset
 // stamp, and a status change carries its own clock. The row clock must beat the server's or the whole
 // row is refused, so it is never older than the shadow's.
-export function buildPatch(current: SyncItem, shadow: SyncValues, now: number): SyncItem | null {
+// `joinedName`: the name was cut here to match another title of the series (see joinCutNames), which counts as found.
+export function buildPatch(
+    current: SyncItem,
+    shadow: SyncValues,
+    now: number,
+    { joinedName = false } = {}
+): SyncItem | null {
     const fields = dirtyFields(current, shadow)
     if (fields.length === 0) return null
     const shown = shadow.clientUpdatedAt ?? 0
-    const found = current.clientUpdatedAt <= shown && fields.every(field => FOUND_FIELDS.has(field))
+    const isFound = (field: MergedField): boolean =>
+        FOUND_FIELDS.has(field) || (joinedName && (field === "title" || field === "normalizedTitle"))
+    const found = current.clientUpdatedAt <= shown && fields.every(isFound)
     const patch: Record<string, unknown> = {
         clientId: current.clientId,
         patch: true,
