@@ -1,5 +1,9 @@
 import { describe, it, expect, vi, afterEach } from "vitest"
 import { aniListQuery, anilistProvider, mapAniListMedia, namedMatch } from "./anilist"
+import { skipPauses } from "../../test-support/skip-pauses"
+
+// The pause between two AniList requests.
+skipPauses(1000)
 
 describe("mapAniListMedia", () => {
     it("maps a full media object", () => {
