@@ -168,6 +168,19 @@ describe("the sites turning Detect on all sites off has to keep", () => {
         expect(await list("followed")).toEqual([ONE])
     })
 
+    it("keeps nothing of a removed site, so one a backup brings back is not chosen", async () => {
+        permissions.allow(ALL)
+        await approveSiteOrigins([ONE, TWO])
+        await putArchProfile("one.example", profile("one.example"), "user")
+        await beginUserSourcesInit(resyncStoredArchProfiles)
+        expect(await list("allowed")).toEqual([ONE, TWO])
+        await addSourceHandlers["source:remove"]!({ type: "source:remove", id: "one.example" }, {} as HandlerContext)
+        await putArchProfile("one.example", profile("one.example"), "user")
+        await resyncStoredArchProfiles()
+        expect(await list("followed")).toEqual([])
+        expect(await list("allowed")).toEqual([TWO])
+    })
+
     it("counts a site followed again after its access was taken back unnoticed", async () => {
         permissions.allow(ONE)
         await approveSiteOrigins([ONE])

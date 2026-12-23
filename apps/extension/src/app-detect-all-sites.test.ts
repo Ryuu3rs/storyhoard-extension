@@ -545,6 +545,25 @@ describe.each<[PermissionBrowser]>([["chromium"], ["firefox"]])(
             })
         })
 
+        it("stays away from a lost site that was removed and came back from a backup while the switch is on", async () => {
+            stored["siteAccessNotice"] = { followed: [TWO], requiredHidden: true }
+            permissions.change(now => now.delete(ALL))
+            await settled()
+            const page = await openPage()
+            expect(page.text()).toContain("1 site you follow lost access: two.example.")
+            await page.turn(true)
+            await page.removeSite("two.example")
+            await background.follow("two.example", { chosen: false })
+            for (let round = 0; round < 2; round++) {
+                await page.turn(false)
+                expect(page.isOn()).toBe(false)
+                expect(held()).toEqual([REQUIRED])
+                expect(page.text()).not.toContain("lost access")
+                await page.turn(true)
+            }
+            expect(permissions.prompts.flat()).not.toContain(TWO)
+        })
+
         // What an older version leaves behind for a site it lost, and for one the reader took back.
         it("is only listed, never given back unasked, when it went before this version kept a record", async () => {
             const { setProtected } = background.worker.protectedStore

@@ -51,14 +51,31 @@ export function approveSiteOrigins(origins: readonly string[]): Promise<void> {
     })
 }
 
+type Notice = { followed?: string[] } | undefined
+const readNotice = async () =>
+    (await browser.storage.local.get(SITE_ACCESS_NOTICE_KEY))[SITE_ACCESS_NOTICE_KEY] as Notice
+
+// Forgets the choice of these sites, and that they lost their access.
 async function forget(origins: readonly string[]): Promise<void> {
     const approved = await approvedOrigins()
     let changed = false
     for (const origin of origins) changed = approved.delete(origin) || changed
     if (changed) await storeApproved(approved)
+    const notice = await readNotice()
+    const listed = notice?.followed ?? []
+    const followed = listed.filter(origin => !origins.includes(origin))
+    if (followed.length < listed.length)
+        await browser.storage.local.set({ [SITE_ACCESS_NOTICE_KEY]: { ...notice, followed } })
 }
 
-export const forgetSiteOrigins = (origins: readonly string[]): Promise<void> => inTurn(() => forget(origins))
+// For a site the reader removed: nothing of it is left, so when a backup brings it back it is as good as new.
+export const forgetSiteOrigins = (origins: readonly string[]): Promise<void> =>
+    inTurn(async () => {
+        await forget(origins)
+        const seen = await getProtected<SeenAccess>("seenSiteAccess")
+        const sites = Object.entries(seen?.sites ?? {}).filter(([origin]) => !origins.includes(origin))
+        if (seen) await setProtected("seenSiteAccess", { ...seen, sites: Object.fromEntries(sites) })
+    })
 
 const coversAllSites = (pattern: string) => [ALL_SITES_ORIGIN, "*://*/*", "<all_urls>"].includes(pattern)
 
@@ -78,7 +95,7 @@ type SeenAccess = { allSites: boolean; sites: Record<string, "own" | "all" | "lo
 async function lookAtAccess(chosenNow: readonly string[] = []): Promise<void> {
     // One after another: a read started beside one that throws at once would fail with nobody listening.
     const permissions = await browser.permissions.getAll()
-    const local = await browser.storage.local.get(SITE_ACCESS_NOTICE_KEY)
+    const listed = (await readNotice())?.followed ?? []
     const stored = await getProtected<Partial<SeenAccess>>("seenSiteAccess")
     const approved = await approvedOrigins()
     // A damaged record counts as none, or no look would ever succeed again.
@@ -88,8 +105,6 @@ async function lookAtAccess(chosenNow: readonly string[] = []): Promise<void> {
     const allSites = granted.some(coversAllSites)
     const own = granted.filter(pattern => !coversAllSites(pattern))
     const named = own.filter(pattern => !isWildcardHostGrant(pattern))
-    const notice = local[SITE_ACCESS_NOTICE_KEY] as { followed?: string[] } | undefined
-    const listed = notice?.followed ?? []
     const sites: SeenAccess["sites"] = {}
     const takenBack: string[] = []
     for (const origin of new Set([...Object.keys(before.sites), ...approved, ...own])) {
@@ -103,12 +118,7 @@ async function lookAtAccess(chosenNow: readonly string[] = []): Promise<void> {
         else if (was === "own" && !(before.allSites && !allSites && listed.includes(origin))) takenBack.push(origin)
         else if (was && listed.includes(origin)) sites[origin] = "lost"
     }
-    if (takenBack.length > 0) {
-        await forget(takenBack)
-        const followed = listed.filter(origin => !takenBack.includes(origin))
-        if (followed.length < listed.length)
-            await browser.storage.local.set({ [SITE_ACCESS_NOTICE_KEY]: { ...notice, followed } })
-    }
+    if (takenBack.length > 0) await forget(takenBack)
     const seen = { allSites, sites }
     if (JSON.stringify(seen) !== JSON.stringify(before)) await setProtected("seenSiteAccess", seen)
 }
