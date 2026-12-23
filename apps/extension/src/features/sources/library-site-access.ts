@@ -2,6 +2,9 @@
 // missed the browser's prompt (hidden behind the toolbar popup, or never shown on a phone), or whose sites
 // arrived through account sync, has titles on sites the extension cannot read.
 
+// Where the notice of lost site access is stored. Written after a site on it is registered again.
+export const SITE_ACCESS_NOTICE_KEY = "siteAccessNotice"
+
 export type SiteAccessState = { sourceId: string; canTurnOn: boolean; origins: readonly string[] }
 
 export type LibraryAccessGap = { sourceIds: string[]; origins: string[] }

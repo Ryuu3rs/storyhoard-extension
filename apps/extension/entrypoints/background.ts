@@ -16,6 +16,7 @@ import { success, failure, type HandlerContext } from "../src/background/handler
 import { clearAddedBadge, ADD_BADGE_ALARM_NAME, repairSiteWideStubs } from "../src/features/on-page/capture"
 import { closeTab, handleTabUpdated, listenForTabUpdates } from "../src/features/on-page/tab-updated"
 import { onPermissionsAdded } from "../src/features/on-page/follow-all"
+import { noteSiteAccess } from "../src/features/sources/site-approvals"
 import { onSiteGrantAdded } from "../src/features/sources/site-grant"
 import { applyClientIdentityRule } from "../src/background/client-identity"
 import { applyImageRefererRule } from "../src/background/image-referer"
@@ -319,6 +320,10 @@ export default defineBackground(() => {
     )
     void startStep("follow-all permission listener", () => browser.permissions.onAdded.addListener(onPermissionsAdded))
     void startStep("site grant listener", () => browser.permissions.onAdded.addListener(onSiteGrantAdded))
+    // Access taken back in the browser's settings is noted when it happens, not only at the next start.
+    const noteAccess = () => void startStep("site access record", noteSiteAccess)
+    void startStep("access record added listener", () => browser.permissions.onAdded.addListener(noteAccess))
+    void startStep("access record removed listener", () => browser.permissions.onRemoved.addListener(noteAccess))
     // The site-off titles are kept until the library or site access changes.
     void startStep("site access added listener", () => browser.permissions.onAdded.addListener(siteAccessChanged))
     void startStep("site access removed listener", () => browser.permissions.onRemoved.addListener(siteAccessChanged))

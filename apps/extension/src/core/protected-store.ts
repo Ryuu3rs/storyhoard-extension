@@ -20,7 +20,8 @@ export const PROTECTED_KEYS = [
     "siteSessions"
 ] as const
 
-export type ProtectedKey = (typeof PROTECTED_KEYS)[number]
+// The keys added here never were in storage.local, so a value found there under their name is not moved.
+export type ProtectedKey = (typeof PROTECTED_KEYS)[number] | "seenSiteAccess"
 
 const MOVED_FLAG = "movedFromStorageLocal"
 

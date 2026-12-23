@@ -388,7 +388,11 @@ const requestSchemas = {
         }),
     "source:list": () => z.object({ type: z.literal("source:list") }),
     "source:tracking-only": () => z.object({ type: z.literal("source:tracking-only") }),
-    "source:host-origins": () => z.object({ type: z.literal("source:host-origins") }),
+    "source:host-origins": () =>
+        z.object({
+            type: z.literal("source:host-origins"),
+            of: z.enum(["registered", "followed", "stored", "allowed"]).optional()
+        }),
     "source:remove": () => z.object({ type: z.literal("source:remove"), id: z.string().min(1).max(100) }),
     "source:labels": () => z.object({ type: z.literal("source:labels") }),
     "source:rename": () =>
