@@ -235,7 +235,7 @@ export async function handleTabUpdated(
     changeInfo: { url?: string | undefined; status?: string | undefined },
     tab: { url?: string | undefined; incognito?: boolean }
 ): Promise<void> {
-    const change = tabChange()
+    const change = changeInfo.url ? tabChange(tabId, tab.incognito ? undefined : changeInfo.url) : undefined
     // Leaving a page drops its "Add available" badge. Awaited so a hint set for the new page below
     // can never be wiped by this clear landing late.
     // A reload keeps the address, so a loading event also forgets the offer; otherwise the same url
