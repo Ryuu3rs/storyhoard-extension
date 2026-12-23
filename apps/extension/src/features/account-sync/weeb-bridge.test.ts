@@ -3,12 +3,14 @@ import { beforeEach, expect, it, vi } from "vitest"
 // The weeb.ltd content script with a page, a user who just clicked, and a background that answers as told.
 const START = 1_000_000
 let sendMessage: ReturnType<typeof vi.fn>
+let page: EventTarget
 let open: (detail: unknown) => void
+let main: () => Promise<void>
 const opens = () => sendMessage.mock.calls.filter(([message]) => message.type === "site:open").length
 
 beforeEach(async () => {
     vi.useFakeTimers({ toFake: ["Date"], now: START })
-    const page = new EventTarget()
+    page = new EventTarget()
     sendMessage = vi.fn(async () => ({ ok: true, data: {} }))
     vi.stubGlobal("window", page)
     vi.stubGlobal("document", { documentElement: { dataset: {} } })
@@ -17,7 +19,8 @@ beforeEach(async () => {
     vi.stubGlobal("defineContentScript", (script: unknown) => script)
     vi.resetModules()
     const { default: bridge } = await import("../../../entrypoints/weeb-bridge.content")
-    await (bridge as unknown as { main(): Promise<void> }).main()
+    main = (bridge as unknown as { main(): Promise<void> }).main
+    await main()
     open = detail => page.dispatchEvent(new CustomEvent("storyhoard:open", { detail }))
     return () => {
         vi.useRealTimers()
@@ -69,4 +72,27 @@ it("leaves no unhandled rejection when the background stops before it answers", 
         for (const listener of others) process.on("unhandledRejection", listener)
     }
     expect(seen).toEqual([])
+})
+
+it("hears every event from the moment it announces itself, while the background has not answered yet", async () => {
+    const heard: string[] = []
+    page = new EventTarget()
+    vi.stubGlobal("window", page)
+    vi.stubGlobal("document", { documentElement: { dataset: {} } })
+    sendMessage.mockReset()
+    sendMessage.mockImplementation((message: { type: string }) => {
+        heard.push(message.type)
+        return new Promise(() => {})
+    })
+    let clicked = false
+    page.addEventListener("storyhoard:ready", () => {
+        if (clicked) return
+        clicked = true
+        page.dispatchEvent(new CustomEvent("storyhoard:open", { detail: { anilistId: 5, title: "One" } }))
+        page.dispatchEvent(new CustomEvent("storyhoard:link-hello"))
+        page.dispatchEvent(new CustomEvent("storyhoard:link-code", { detail: { nonce: "n", code: "c" } }))
+    })
+    void main()
+    await new Promise(resolve => setTimeout(resolve))
+    expect(heard).toEqual(expect.arrayContaining(["site:open", "handoff:hello", "handoff:code"]))
 })

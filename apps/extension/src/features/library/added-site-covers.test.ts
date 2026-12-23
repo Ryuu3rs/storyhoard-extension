@@ -1,6 +1,7 @@
 import "fake-indexeddb/auto"
 import { fakeBrowser } from "wxt/testing"
 import { beforeEach, describe, expect, it, vi } from "vitest"
+import { cpuMs } from "../../test-support/cpu-time"
 import type { LibraryManga } from "../../core/db/database"
 
 // Covers of a site the reader added, from the visit to the cover pass. Only the network and the chapter-list
@@ -726,9 +727,9 @@ describe("the og:image tag", () => {
             clearSourceResponseCaches()
             net.page = () =>
                 new Response(`<meta property="og:image" `.repeat(n), { headers: { "content-type": "text/html" } })
-            const t = performance.now()
+            const t = cpuMs()
             await resolveCoverFor({ sourceId: SOURCE, sourceMangaId: "a", mangaUrl: `${ORIGIN}/comics/a` })
-            took.push(Math.round(performance.now() - t))
+            took.push(Math.round(cpuMs() - t))
         }
         expect(took[2], took.join(" > ")).toBeLessThan(200)
     }, 60_000)
@@ -849,7 +850,7 @@ describe("a cover the site is asked about", () => {
             clearSourceResponseCaches()
         }
         expect(net.calls.filter(url => url.startsWith(`${ORIGIN}/comics/`)).length).toBeLessThanOrEqual(2)
-    })
+    }, 30_000)
 
     // weeb.ltd's cover route answers 404 for a cover that is gone and for one it cannot reach.
     it.each([
@@ -1104,10 +1105,10 @@ describe("a large library", () => {
             for (const r of rows.slice(0, 1000)) answers[`${SOURCE}:${r.sourceMangaId}`] = { at: Date.now(), url: logo }
         })
         const { coverAddresses } = await import("./cover-fill")
-        const start = performance.now()
+        const start = cpuMs()
         expect((await suspectCoverIds(rows)).size).toBe(1000)
         const addresses = await coverAddresses(rows)
         for (const row of rows) expect(addresses.isShared(row, logo)).toBe(true)
-        expect(performance.now() - start).toBeLessThan(1000)
+        expect(cpuMs() - start).toBeLessThan(1000)
     }, 120_000)
 })

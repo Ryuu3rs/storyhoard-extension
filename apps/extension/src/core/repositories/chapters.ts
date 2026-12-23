@@ -202,21 +202,24 @@ export function underTheirHalves<T extends ChapterRecord>(
     })
 }
 
-// Returns the visited chapter as it was stored.
+// Returns the visited chapter as it was stored, or false when nothing was.
 export async function saveResolvedChapter<T extends ChapterRecord>(input: {
     manga: MangaRecord
     chapter: T
     sourceLink: SourceLinkRecord
     chapters?: ChapterRecord[]
-}): Promise<T> {
-    return trackTitles(
+    // Asked in the write itself when the title is not in the library: false leaves it out.
+    mayCreate?: () => boolean
+}): Promise<T | false> {
+    return await trackTitles(
         [input.manga.id],
         () =>
             db.transaction("rw", db.manga, db.sourceLinks, db.chapters, async () => {
                 const stored = await db.chapters.where("mangaId").equals(input.manga.id).toArray()
+                const held = await db.manga.get(input.manga.id)
+                if (!held && input.mayCreate?.() === false) return false
                 const chapter = underTheirHalves([input.chapter], stored)[0]!
-                const manga = captureTitle(await db.manga.get(input.manga.id), { ...input, chapter })
-                await db.manga.put(manga)
+                await db.manga.put(captureTitle(held, { ...input, chapter }))
                 await db.sourceLinks.put(input.sourceLink)
                 await db.chapters.bulkPut(
                     input.chapters ? underTheirHalves(input.chapters, stored) : [await withPlainAddress(chapter)]
@@ -829,6 +832,8 @@ export async function trackExternalChapter(input: {
     // new entry. Used by the mark-read-on-visit path when auto-add is off, so browsing a source
     // still advances progress on titles you already track without adding everything you glance at.
     createIfMissing?: boolean
+    // The same, asked in the write itself.
+    mayCreate?: () => boolean
     // Stamps autoAddedAt on a title this call creates.
     autoAdded?: boolean
     // The chapter number the caller read from the page itself (link text, title), for sites whose URL
@@ -957,7 +962,7 @@ export async function trackExternalChapter(input: {
                     reason: "unnamed" as const
                 }
             }
-            if (!manga && input.createIfMissing === false) {
+            if (!manga && (input.createIfMissing === false || input.mayCreate?.() === false)) {
                 // Mark-read-on-visit with auto-add off: the title isn't tracked, so record nothing.
                 return {
                     tracked: false,
