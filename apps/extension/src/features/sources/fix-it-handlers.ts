@@ -9,6 +9,8 @@ import {
     registerStoredArchProfiles,
     storedRowAccessPatterns
 } from "./arch-sources"
+import { carryDetectedTitlesOver } from "./add-source-handlers"
+import { DETECTED_SOURCE_PREFIX } from "./detected-site"
 import { forgetCoverLookups } from "../../core/repositories/covers"
 import { db, type LibraryManga } from "../../core/db/database"
 import { isSiteWideUrl } from "../../core/chapter-urls"
@@ -18,7 +20,7 @@ import { turnedOnSites } from "./add-source-handlers"
 import { accessPatternsOf, librarySiteProfile, saveLibrarySiteProfile } from "./library-site"
 import { isStillSample } from "../../core/sample-rows"
 import { approveSiteOrigins, holdsChosenAccess } from "./site-approvals"
-import { getSourceById } from "./sources"
+import { followedSourceForDetected, getSourceById } from "./sources"
 import type { SiteAccessState } from "./library-site-access"
 import { switchSource } from "../library"
 
@@ -103,6 +105,15 @@ async function siteAccessStates(sourceIds: Iterable<string>): Promise<SiteAccess
     return sites
 }
 
+// Titles the observe-only panel tracked on this site while it was off move under it, as they do when it is added or
+// turned on from the popup. No page names the site here, so its detected ids come from the library.
+async function carryLibraryTitlesOver(sourceId: string): Promise<void> {
+    const ids = (await db.manga.orderBy("sourceId").uniqueKeys()).map(String)
+    for (const id of ids.filter(id => followedSourceForDetected(id) === sourceId)) {
+        await carryDetectedTitlesOver(new URL(`https://${id.slice(DETECTED_SOURCE_PREFIX.length)}`), sourceId)
+    }
+}
+
 export const fixItHandlers: HandlerMap = {
     // The access state of each site the page lists as not connected, plus the titles still named after their
     // address.
@@ -143,8 +154,10 @@ export const fixItHandlers: HandlerMap = {
         turnedOnSites.add(request.sourceId)
         await registerStoredArchProfiles({ onlyUnresolved: true })
         await forgetCoverLookups(request.sourceId)
+        const enabled = getSourceById(request.sourceId) !== undefined && !(await lacksSiteAccess(request.sourceId))
+        if (enabled) await carryLibraryTitlesOver(request.sourceId)
         void joinOpenTabs(request.sourceId).catch(() => undefined)
-        return { enabled: getSourceById(request.sourceId) !== undefined && !(await lacksSiteAccess(request.sourceId)) }
+        return { enabled }
     },
 
     // Finds each title on the user's other sites and relinks it only on a sure match, the same rule the
