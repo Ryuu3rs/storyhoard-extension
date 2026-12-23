@@ -16,6 +16,7 @@ import { db, type LibraryManga } from "../../core/db/database"
 import { isSiteWideUrl } from "../../core/chapter-urls"
 import { buildAdoptRequest, resolveSource } from "../titles"
 import { isHostnameTitle } from "./fix-it-groups"
+import { turnedOnSites } from "./add-source-handlers"
 import { accessPatternsOf, librarySiteProfile, saveLibrarySiteProfile } from "./library-site"
 import { isStillSample } from "../../core/sample-rows"
 import { approveSiteOrigins, holdsChosenAccess } from "./site-approvals"
@@ -150,6 +151,7 @@ export const fixItHandlers: HandlerMap = {
         }
         // The user turned this site on from the fix-it page, which counts as choosing it.
         await approveSiteOrigins(patterns)
+        turnedOnSites.add(request.sourceId)
         await registerStoredArchProfiles({ onlyUnresolved: true })
         await forgetCoverLookups(request.sourceId)
         const enabled = getSourceById(request.sourceId) !== undefined && !(await lacksSiteAccess(request.sourceId))

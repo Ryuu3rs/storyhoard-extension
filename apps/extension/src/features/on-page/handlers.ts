@@ -13,6 +13,7 @@ import { diag } from "../../core/log"
 import { OPAQUE_ID_MIN, parseChapterLabel } from "@amr/source-sdk"
 import { workKeyOf } from "../../core/work-identity"
 import {
+    isPostOutsideSeries,
     adoptFormerSeriesEntries,
     captureTabSignals,
     chapterListForUrl,
@@ -29,6 +30,7 @@ import {
     isTextNumberedSource,
     isVerifiedOfficialHost,
     labelForSource,
+    lacksSiteAccess,
     learnSiteChapterAddress,
     listChaptersBySource,
     registrableDomain,
@@ -68,7 +70,7 @@ import {
     nameTitleFromPage,
     refreshExternalMangaMetadata
 } from "./capture"
-import { keepVisit } from "./unrecorded-visits"
+import { takeVisit } from "./unrecorded-visits"
 import {
     contentScriptPage,
     fromContentScript,
@@ -153,7 +155,7 @@ async function findChapterByNumberInUrl(rawUrl: string) {
     const source = findSource(parsed)
     const mangaInfo = source?.parseMangaUrl?.(parsed)
     if (!source || !mangaInfo) return undefined
-    const num = chapterNumberInPath(parsed.pathname)
+    const num = source.chapterNumberOf?.(parsed) ?? chapterNumberInPath(parsed.pathname)
     if (num === undefined || !Number.isFinite(num)) return undefined
     const mangaId = `${source.manifest.id}:manga:${mangaInfo.sourceMangaId}`
     return await db.chapters
@@ -291,7 +293,7 @@ async function trackChapterOnSite(
     const parsedUrl = new URL(url)
     const source = findSource(parsedUrl)
     const pageType = source?.match(parsedUrl)
-    if (!source || pageType !== "chapter") {
+    if (!source || pageType !== "chapter" || (await isPostOutsideSeries(source, parsedUrl))) {
         // The caller tells the user which address to paste instead, so a series page is named as one.
         return pageType === "manga"
             ? { supported: false as const, seriesPage: true as const }
@@ -430,12 +432,19 @@ export const readerHandlers: HandlerMap = {
             return { supported: false }
         }
         await learnSiteChapterAddress(parsedUrl)
-        const source = findSource(parsedUrl)
-        const pageType = source?.match(parsedUrl) ?? "none"
+        // A chapter on the www twin of an added site is named by its address there, so adding it needs only the
+        // access that site already has. A site whose access was taken back is not read through its twin.
+        const siteUrl = siteAddressOf(url)
+        const twin = siteUrl === url ? undefined : findSource(new URL(siteUrl))
+        const address = twin && !(await lacksSiteAccess(twin.manifest.id)) ? siteUrl : url
+        const pageUrl = new URL(address)
+        const source = findSource(pageUrl)
+        const isPost = source !== undefined && (await isPostOutsideSeries(source, pageUrl))
+        const pageType = isPost ? "none" : (source?.match(pageUrl) ?? "none")
         return {
             supported: Boolean(source) && pageType !== "none",
             pageType,
-            url,
+            url: address,
             ...(source ? { sourceName: await labelForSource(source.manifest.id) } : {})
         }
     },
@@ -757,7 +766,7 @@ export const readerHandlers: HandlerMap = {
                 result.title = title
             }
             const tabId = ctx.sender?.tab?.id
-            if (result.tracked && tabId !== undefined) await keepVisit(tabId, request.url)
+            if (result.tracked && tabId !== undefined) await takeVisit(tabId, request.url)
             return result
         })
         if (!tracked) return markOnSite()

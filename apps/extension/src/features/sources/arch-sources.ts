@@ -297,18 +297,52 @@ export function withDerivedList(seed: SiteProfile, derived: unknown): SiteProfil
     return parsed.ok ? parsed.profile : undefined
 }
 
-// Store and register a derived list for a seed. False when the row is no longer that seed: a profile the
-// user imported or restored in the meantime always wins.
-export async function saveDerivedSeedList(seed: SiteProfile, derived: DerivedSeedList): Promise<boolean> {
-    const merged = withDerivedList(seed, derived)
-    if (!merged) return false
-    const stored = await storeDerivedSeedList(seed.id, derived, row => {
-        const current = rowOrigin(row) === "seed" ? storedRowProfile(row) : undefined
-        return current !== undefined && canonical(current) === canonical(seed)
-    })
-    if (!stored) return false
+// A seed row without what a visit teaches it: its chapter address and the shapes it learned.
+function apartFromLearning(row: StoredArchProfile): string {
+    const { profile, learnedChapter: _mark, learnedChapters: _shapes, ...rest } = row
+    return canonical([{ ...rest, origin: rowOrigin(row) }, profileApartFromChapter(profile as SiteProfile)])
+}
+
+function profileApartFromChapter({ match, ...profile }: SiteProfile): unknown {
+    const { chapter: _chapter, ...series } = match
+    return { ...profile, match: series }
+}
+
+// The row a list is about to be worked out for, to hand back to saveDerivedSeedList. Undefined when it is no
+// longer the seed the caller found.
+export async function seedRowOf(seed: SiteProfile): Promise<StoredArchProfile | undefined> {
     const row = await db.archProfiles.get(seed.id)
-    return registerProfile(merged, row ? otherLearnedShapes(row, merged) : [])
+    const current = row && rowOrigin(row) === "seed" ? storedRowProfile(row) : undefined
+    if (!current || canonical(profileApartFromChapter(current)) !== canonical(profileApartFromChapter(seed))) {
+        return undefined
+    }
+    return row
+}
+
+// Store and register a list derived for a seed row. A chapter address the row learned since is kept beside it.
+// "changed" when anything else about the row did: a profile the user imported or restored in the meantime always
+// wins. So does a list put there, which is "saved" too when it works: another check of the site got there first.
+// "refused" when the row is the same but cannot take this list.
+export async function saveDerivedSeedList(
+    before: StoredArchProfile,
+    derived: DerivedSeedList
+): Promise<"saved" | "changed" | "refused"> {
+    const withList = (row: StoredArchProfile, list: unknown = derived) => {
+        const current = storedRowProfile(row)
+        return current && withDerivedList(withSoundChapter(current, row), list)
+    }
+    let changed = true
+    const stored = await storeDerivedSeedList(before.id, derived, row => {
+        changed = !storedRowProfile(row) || apartFromLearning(row) !== apartFromLearning(before)
+        return !changed && withList(row) !== undefined
+    })
+    if (!stored && !changed) return "refused"
+    const row = await db.archProfiles.get(before.id)
+    if (!row) return "changed"
+    const merged = withList(row, row.derivedList ?? null)
+    const onlyListed = apartFromLearning({ ...row, derivedList: before.derivedList }) === apartFromLearning(before)
+    if (!merged || !onlyListed) return "changed"
+    return registerProfile(merged, otherLearnedShapes(row, merged)) ? "saved" : "refused"
 }
 
 // The profile a seed row registers as: the seed itself, plus its derived list when that is valid and the
@@ -455,13 +489,23 @@ export async function resyncStoredArchProfiles(): Promise<void> {
 // the site would be added beside the titles already filed under it. One grant of these patterns turns it back
 // on under its own id.
 export async function switchedOffSiteFor(url: URL): Promise<{ id: string; patterns: string[] } | undefined> {
+    return storedSiteFor(url, "off")
+}
+
+// The stored site that claims this page's host or its www twin: one being read ("on"), one that is not ("off"), or
+// without a state, either.
+export async function storedSiteFor(
+    url: URL,
+    state?: "on" | "off"
+): Promise<{ id: string; patterns: string[] } | undefined> {
     for (const row of await listArchProfileRows()) {
         if (resolvesToBundledAdapter(row.id)) continue
         const profile = storedRowProfile(row)
         if (!profile || !onSourceDomain(url.hostname, profile.domains)) continue
         const patterns = storedRowAccessPatterns(row)
         if (patterns.length === 0) continue
-        if (isProfileSource(row.id) && !(await lacksSiteAccess(row.id))) continue
+        const on = isProfileSource(row.id) && !(await lacksSiteAccess(row.id))
+        if (state && on !== (state === "on")) continue
         return { id: row.id, patterns }
     }
     return undefined

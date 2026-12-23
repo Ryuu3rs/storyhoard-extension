@@ -1,5 +1,5 @@
 import type { ChapterRecord, MangaRecord, SourceLinkRecord, ReadingProgress } from "@amr/contracts"
-import { isNumberedChapter, sanitizePageText } from "@amr/source-sdk"
+import { isNumberedChapter, isPlainerAddress, sanitizePageText } from "@amr/source-sdk"
 import { trackTitles, db, type LibraryManga, trackKeys, TITLE_STORES } from "../db/database"
 import { rekeyManga } from "./library"
 import { captureTitle, applyLatest, isOnAnotherSite } from "./titles"
@@ -179,20 +179,33 @@ export async function fixupDanglingChapterIds(
     }
 }
 
+// A visit to "chapter-12-5-the-title" is recorded as chapter 12. The row of the plain "chapter-12" keeps its address, so
+// opening chapter 12 never opens the other page.
+async function withPlainAddress(visited: ChapterRecord): Promise<ChapterRecord> {
+    const stored = await db.chapters.get(visited.id)
+    return stored && isPlainerAddress(stored.url, visited.url, visited.sortKey)
+        ? { ...visited, url: stored.url }
+        : visited
+}
+
 export async function saveResolvedChapter(input: {
     manga: MangaRecord
     chapter: ChapterRecord
     sourceLink: SourceLinkRecord
     chapters?: ChapterRecord[]
-}): Promise<void> {
-    await trackTitles(
+    // Asked in the write itself when the title is not in the library: false leaves it out.
+    mayCreate?: () => boolean
+}): Promise<boolean> {
+    return await trackTitles(
         [input.manga.id],
         () =>
             db.transaction("rw", db.manga, db.sourceLinks, db.chapters, async () => {
-                const manga = captureTitle(await db.manga.get(input.manga.id), input)
-                await db.manga.put(manga)
+                const stored = await db.manga.get(input.manga.id)
+                if (!stored && input.mayCreate?.() === false) return false
+                await db.manga.put(captureTitle(stored, input))
                 await db.sourceLinks.put(input.sourceLink)
-                await db.chapters.bulkPut(input.chapters ?? [input.chapter])
+                await db.chapters.bulkPut(input.chapters ?? [await withPlainAddress(input.chapter)])
+                return true
             }),
         ["sourceLinks", "chapters"]
     )
@@ -766,6 +779,8 @@ export async function trackExternalChapter(input: {
     // new entry. Used by the mark-read-on-visit path when auto-add is off, so browsing a source
     // still advances progress on titles you already track without adding everything you glance at.
     createIfMissing?: boolean
+    // The same, asked in the write itself.
+    mayCreate?: () => boolean
     // Stamps autoAddedAt on a title this call creates.
     autoAdded?: boolean
     // The chapter number the caller read from the page itself (link text, title), for sites whose URL
@@ -894,7 +909,7 @@ export async function trackExternalChapter(input: {
                     reason: "unnamed" as const
                 }
             }
-            if (!manga && input.createIfMissing === false) {
+            if (!manga && (input.createIfMissing === false || input.mayCreate?.() === false)) {
                 // Mark-read-on-visit with auto-add off: the title isn't tracked, so record nothing.
                 return {
                     tracked: false,
@@ -1062,7 +1077,8 @@ export async function trackExternalChapter(input: {
                     url,
                     sortKey: number ?? Number.POSITIVE_INFINITY
                 }
-                await trackKeys("chapters", [chapterId], () => db.chapters.put(row))
+                const kept = await withPlainAddress(row)
+                await trackKeys("chapters", [chapterId], () => db.chapters.put(kept))
             }
             // A visit recorded against a row the list gave, which may already hold a reading position, keeps the
             // furthest page rather than resetting it.

@@ -5,6 +5,7 @@
 import { matchesSourceDomain, type SourceAdapter, type SourceChapter } from "@amr/source-sdk"
 import { sourceRegistry } from "@amr/sources"
 import {
+    addressNumberText,
     deriveChapterShape,
     draftProfileFromChapterPage,
     looksLikeChapterUrl,
@@ -38,6 +39,8 @@ import {
     saveDerivedSeedList,
     saveHealedRecipe,
     saveReprobedSite,
+    seedRowOf,
+    storedSiteFor,
     switchedOffSiteFor,
     trackingOnlySourceIds,
     twinAddressFor,
@@ -96,6 +99,7 @@ export type SourceAddFailure =
     | "unverified"
     | "blocked"
     | "tab"
+    | "changed"
 
 // tier: where the chapter list is read from ("fetch" a background request, "tab" a rendered background
 // tab, "on-visit" only the user's own tab). updateMode is the same fact in the words the popup uses.
@@ -146,9 +150,20 @@ function holdSiteAdd<T>(siteId: string, work: () => Promise<T>): Promise<T> {
     return run
 }
 
-// The access each add still running obtained, by site id. A failing add takes back none of it while another add
-// of the same site runs: its grants pass to that add, which gives them back if it fails too.
+// The access each add or turn-on still running obtained, by site id. A failing one takes back none of it while
+// another of the same site runs: its grants pass to that one, which gives them back if it fails too.
 const grantsInFlight = new Map<string, Set<string[]>>()
+
+// Counts these grants as in use until the returned function is called.
+function trackGrants(siteId: string, granted: string[]): () => void {
+    const inFlight = grantsInFlight.get(siteId) ?? new Set<string[]>()
+    grantsInFlight.set(siteId, inFlight)
+    inFlight.add(granted)
+    return () => {
+        inFlight.delete(granted)
+        if (inFlight.size === 0 && grantsInFlight.get(siteId) === inFlight) grantsInFlight.delete(siteId)
+    }
+}
 
 const OTHER_ADDRESS_MESSAGE =
     "This site is already added under its other address (with or without www). Open it from there."
@@ -200,6 +215,8 @@ function siblingPattern(url: URL): string {
     const twin = host.startsWith("www.") ? host.slice(4) : `www.${host}`
     return `${url.protocol}//${twin}${url.port ? `:${url.port}` : ""}/*`
 }
+
+const changedMeanwhile = () => fail("changed", "This site changed meanwhile.")
 
 function fail(reason: SourceAddFailure, message: string): SourceAddResult {
     return { ok: false, reason, message }
@@ -324,8 +341,7 @@ function seedListHoldsUp(
     }
     const here = chapters.find(chapter => pathOf(chapter.url) === pathOf(url.href))
     if (!here) return false
-    const rawNumber = seed.match.chapter ? new RegExp(seed.match.chapter).exec(url.pathname)?.[2] : undefined
-    const seedNumber = rawNumber === undefined ? Number.NaN : Number(rawNumber.replace(/[_-]/, "."))
+    const seedNumber = Number(seed.match.chapter && addressNumberText(seed.match.chapter, url.pathname))
     return !Number.isFinite(seedNumber) || here.sortKey === seedNumber
 }
 
@@ -343,6 +359,8 @@ function draftedList(drafted: unknown): DerivedSeedList {
 // and live check a new site gets. Only the list comes from the draft: the seed keeps its id, domains and
 // address patterns, so the titles already filed under it keep resolving under the same ids.
 export async function deriveSeedList(seed: SiteProfile, url: URL, signals: CaptureSignals): Promise<SourceAddResult> {
+    const row = await seedRowOf(seed)
+    if (!row) return changedMeanwhile()
     const source = sourceRegistry.get(seed.id)
     const identity = source?.parseMangaUrl?.(url) ?? undefined
     if (!source || !identity) {
@@ -364,8 +382,9 @@ export async function deriveSeedList(seed: SiteProfile, url: URL, signals: Captu
             "Found this title's page but no chapter list in it, so new chapters are still picked up when you open the site."
         )
     }
-    const saved = await saveDerivedSeedList(seed, tiered.tier === "tab" ? { ...derived, listSource: "tab" } : derived)
-    if (!saved) return fail("unsupported", "This site is already added.")
+    const saved = await saveDerivedSeedList(row, tiered.tier === "tab" ? { ...derived, listSource: "tab" } : derived)
+    if (saved === "changed") return changedMeanwhile()
+    if (saved === "refused") return fail("unsupported", "Couldn't work out this site's chapter list from this page.")
     return {
         ok: true,
         id: seed.id,
@@ -394,7 +413,7 @@ async function reprobeOnVisitSite(site: SiteProfile, url: URL): Promise<SourceAd
             "Found this title's page but no chapter list in it, so new chapters are still picked up when you open the site."
         )
     }
-    if (!(await saveReprobedSite(site, tiered.tier))) return fail("unsupported", "This site changed meanwhile.")
+    if (!(await saveReprobedSite(site, tiered.tier))) return changedMeanwhile()
     return {
         ok: true,
         id: site.id,
@@ -412,7 +431,8 @@ const derivingSeeds = new Set<string>()
 // The user's visit to a site they already track as recognition-only, or added as on-visit, is what gives it a
 // list back. This runs without a click, so it asks for nothing: no host access means nothing happens, and a
 // site whose list could not be worked out is left alone for a day rather than checked again on every chapter
-// page. Why it could not is kept for the fix-it page.
+// page. Why it could not is kept for the fix-it page. A site that changed while it was checked was not judged at
+// all, so nothing is kept and the next visit checks it again.
 export async function deriveSeedListOnVisit(tabId: number, rawUrl: string): Promise<void> {
     const url = parseUrl(rawUrl)
     if (!url) return
@@ -430,11 +450,18 @@ export async function deriveSeedListOnVisit(tabId: number, rawUrl: string): Prom
         if (!signals) return
         await browser.storage.local.set({ [SEED_DERIVE_STAMPS_KEY]: { ...stamps, [target.id]: Date.now() } })
         const result = seed ? await deriveSeedList(seed, url, signals) : await reprobeOnVisitSite(target, url)
+        if (!result.ok && result.reason === "changed") return await forgetDeriveStamp(target.id)
         await noteListReadResult(target.id, result.ok ? undefined : result.message).catch(() => undefined)
         if (!result.ok) diag.info("add-site", `no chapter list derived for ${target.id}`, { reason: result.reason })
     } finally {
         derivingSeeds.delete(target.id)
     }
+}
+
+async function forgetDeriveStamp(sourceId: string): Promise<void> {
+    const stored = await browser.storage.local.get(SEED_DERIVE_STAMPS_KEY)
+    const { [sourceId]: _stamp, ...rest } = (stored[SEED_DERIVE_STAMPS_KEY] ?? {}) as Record<string, number>
+    await browser.storage.local.set({ [SEED_DERIVE_STAMPS_KEY]: rest })
 }
 
 // The tab's page, only while it is still the chapter page being asked about and looks like a reader.
@@ -549,7 +576,10 @@ export async function detectSource(request: { url: string; tabId?: number | unde
     const known = knownSourceFor(url)
     const upgrade = known ? await findUpgradeableSeed(url) : undefined
     const off = upgrade ? undefined : await offSiteFor(url, known)
-    if (off) return { status: "off", name: await labelForSource(off.id), permissionOrigins: off.patterns }
+    if (off) {
+        turnedOnSites.delete(off.id)
+        return { status: "off", name: await labelForSource(off.id), permissionOrigins: off.patterns }
+    }
     const mode = known ? updateModeOf(known.manifest.id) : undefined
     const knownResult: SourceDetectResult = known
         ? {
@@ -604,13 +634,7 @@ export async function addSourceFromTab(request: {
     const ownAddresses = [pattern, siblingPattern(url)]
     const grantedNow: string[] = ownAddresses.filter(origin => request.grantedOrigins?.includes(origin))
     const siteId = siteIdForHost(url.hostname)
-    const inFlight = grantsInFlight.get(siteId) ?? new Set<string[]>()
-    grantsInFlight.set(siteId, inFlight)
-    inFlight.add(grantedNow)
-    const settle = () => {
-        inFlight.delete(grantedNow)
-        if (inFlight.size === 0 && grantsInFlight.get(siteId) === inFlight) grantsInFlight.delete(siteId)
-    }
+    const settle = trackGrants(siteId, grantedNow)
     const giveBack = async (patterns: string[], exceptId: string): Promise<void> => {
         settle()
         await giveBackSiteAccess(siteId, patterns, exceptId)
@@ -625,9 +649,9 @@ export async function addSourceFromTab(request: {
     }
 }
 
-// Access an add of the site obtained and no longer needs goes back, unless another add of the same site is still
-// running: it passes to that add, which gives it back when it ends. An add that starts while the stored sites are
-// read still gets it, because the check is made again right before anything is revoked.
+// Access an add or turn-on of the site obtained and no longer needs goes back, unless another one of the same site
+// is still running: it passes to that one, which gives it back when it ends. One that starts while the stored
+// sites are read still gets it, because the check is made again right before anything is revoked.
 async function giveBackSiteAccess(siteId: string, patterns: string[], exceptId: string): Promise<void> {
     if (patterns.length === 0) return
     const passedToRunningAdd = (): boolean => {
@@ -832,18 +856,53 @@ async function addFromPage({
     }
 }
 
+// Sites a turn-on worked for since they were last seen off. Another turn-on of one that fails afterwards, from a
+// second popup, leaves the site its access.
+export const turnedOnSites = new Set<string>()
+
+const NOT_OFF: SourceTurnOnResult = { ok: false, reason: "not-off", message: "This site is not turned off." }
+
 // Turn a switched-off library site back on from one of its pages. The popup has already asked for the access
 // from the user's click; this only checks it is held, records it as the user's choice (as the fix-it page's
 // Turn on does), registers the stored row under its own id so the titles filed under it carry on, and puts the
 // panel on the page, which finished loading before the site was on.
+// grantedOrigins: the origins among them whose access the click was given, not held before it. Those the site does
+// not end up reading from go back here, so a popup closed meanwhile leaves none behind; access held before the
+// click, or that another site uses, stays.
 export async function turnOnSiteFromTab(request: {
     url: string
     tabId?: number | undefined
+    grantedOrigins?: readonly string[] | undefined
 }): Promise<SourceTurnOnResult> {
-    await userSourcesReady()
     const url = parseUrl(request.url)
-    const off = url ? await offSiteFor(url, knownSourceFor(url)) : undefined
-    if (!url || !off) return { ok: false, reason: "not-off", message: "This site is not turned off." }
+    if (!url) return NOT_OFF
+    const siteId = siteIdForHost(url.hostname)
+    const grantedNow = [...(request.grantedOrigins ?? [])]
+    const settle = trackGrants(siteId, grantedNow)
+    let turnedOn = false
+    try {
+        const result = await turnOnFromPage(request, url)
+        turnedOn = result.ok
+        if (result.ok) turnedOnSites.add(result.id)
+        return result
+    } finally {
+        const site = turnedOn ? undefined : await storedSiteFor(url).catch(() => undefined)
+        settle()
+        const failed = site && !turnedOnSites.has(site.id) ? site.id : ""
+        await giveBackSiteAccess(siteId, grantedNow, failed).catch(() => undefined)
+    }
+}
+
+async function turnOnFromPage(
+    request: { url: string; tabId?: number | undefined },
+    url: URL
+): Promise<SourceTurnOnResult> {
+    await userSourcesReady()
+    let off = await offSiteFor(url, knownSourceFor(url))
+    // A site that stayed registered while its access was missing is on as soon as the click is given that access,
+    // even while a second source on its host is still off.
+    if (!off || !(await hasAccess(off.patterns))) off = (await storedSiteFor(url, "on")) ?? off
+    if (!off) return NOT_OFF
     if (!(await hasAccess(off.patterns))) {
         return { ok: false, reason: "permission", message: "Permission is needed to read this site." }
     }
