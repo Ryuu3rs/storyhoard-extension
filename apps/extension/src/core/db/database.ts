@@ -123,6 +123,10 @@ export type LibraryManga = MangaRecord & {
     // The same time when it was a restore or import that put the title back: it goes on from what it held, while one
     // the user placed here starts over. Local to this device too.
     restoredAt?: number
+    // The name this title's own page gave it where version 0.35.3 would have cut "Read" or "Online" from it. While it is
+    // still the title, a title of the same series that arrives under the cut name takes this one along (see
+    // joinCutNames). Local to this device too.
+    pageName?: string
 }
 
 export type HistoryEvent = {

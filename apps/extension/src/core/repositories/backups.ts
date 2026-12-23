@@ -192,7 +192,7 @@ export async function exportDatabase(): Promise<LibraryExportEnvelope> {
     } as const
 }
 
-const LOCAL_ONLY_FIELDS = ["autoAddedAt", "placedAt", "restoredAt"] as const
+const LOCAL_ONLY_FIELDS = ["autoAddedAt", "placedAt", "restoredAt", "pageName"] as const
 
 function withoutLocalOnlyFields<T>(row: T): T {
     if (!row || typeof row !== "object" || !LOCAL_ONLY_FIELDS.some(field => field in row)) return row
@@ -309,7 +309,8 @@ const STRIPPABLE_MANGA_FIELDS = new Set([
     "sourceRestoredAt",
     "autoAddedAt",
     "placedAt",
-    "restoredAt"
+    "restoredAt",
+    "pageName"
 ])
 
 // sourceUrl is opened and fetched, so anything other than a web URL or the app's own amr:
