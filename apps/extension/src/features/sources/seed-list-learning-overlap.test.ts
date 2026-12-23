@@ -45,13 +45,17 @@ vi.mock("./seed-profiles", async importOriginal => ({
     isCommittedSeedProfile: () => true,
     seedIsBundled: () => false
 }))
-vi.mock("../../settings", () => ({ getSettings: async () => ({ language: "en" }) }))
+vi.mock("../../settings", () => ({
+    getSettings: async () => ({ language: "en", autoAdd: true, markReadOnVisit: true })
+}))
 const notifyNewChaptersMock = vi.fn()
 vi.mock("../updates/notifications", () => ({
     notifyNewChapters: (...args: unknown[]) => notifyNewChaptersMock(...args)
 }))
 const fetchChapterHtmlViaTabMock = vi.fn()
 vi.mock("./tab-fetch", () => ({
+    isInternalTab: () => false,
+    isInternalUrl: () => false,
     fetchChapterHtmlViaTab: (...args: unknown[]) => fetchChapterHtmlViaTabMock(...args)
 }))
 vi.mock("../on-page/panel-injection", () => ({ injectPanelForTab: vi.fn(async () => true) }))
@@ -83,7 +87,9 @@ vi.stubGlobal("browser", {
 })
 
 const { findSource } = await import("./sources")
-const { addSourceFromTab, deriveSeedListOnVisit } = await import("./add-source-handlers")
+const { addSourceFromTab, deriveSeedListOnVisit, turnOnSiteFromTab } = await import("./add-source-handlers")
+const { handleTabUpdated } = await import("../on-page/tab-updated")
+const { backgroundWorkSettled } = await import("../on-page/capture")
 const { beginUserSourcesInit } = await import("../../background/user-sources-ready")
 const {
     isTrackingOnlySource,
@@ -284,6 +290,28 @@ describe("a site learns a second chapter address around its chapter list being w
         expect(isTrackingOnlySource(SEED_ID)).toBe(false)
         expectBothChaptersRead()
     })
+})
+
+it("keeps the list and records the chapter when a second open tab teaches the site while it is worked out", async () => {
+    permissions.contains.mockResolvedValue(false)
+    await resyncStoredArchProfiles()
+    await handleTabUpdated(8, { url: OTHER_CHAPTER, status: "loading" }, { url: OTHER_CHAPTER })
+    tabs.query.mockResolvedValue([
+        { id: 7, url: CHAPTER_URL, status: "complete" },
+        { id: 8, url: OTHER_CHAPTER, status: "loading" }
+    ])
+    permissions.contains.mockResolvedValue(true)
+    expect(await turnOnSiteFromTab({ url: CHAPTER_URL, tabId: 7 })).toMatchObject({ ok: true })
+
+    await whileTheListIsWorkedOut(() => handleTabUpdated(8, { status: "complete" }, { url: OTHER_CHAPTER }))
+    for (let i = 0; i < 10; i++) {
+        await new Promise(resolve => setTimeout(resolve, 0))
+        await backgroundWorkSettled()
+    }
+    const recorded = await db.chapters.where("url").equals(OTHER_CHAPTER).toArray()
+    expect(recorded.map(chapter => chapter.mangaId)).toEqual([`${SEED_ID}:manga:other-title`])
+    expect(isTrackingOnlySource(SEED_ID)).toBe(false)
+    expectBothChaptersRead()
 })
 
 describe("a site changed in another way while its chapter list is being worked out", () => {

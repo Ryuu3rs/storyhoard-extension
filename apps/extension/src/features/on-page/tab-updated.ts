@@ -3,19 +3,23 @@ import {
     addSourceFromTab,
     captureTabSignals,
     deriveSeedListOnVisit,
+    detectedPageFor,
     findSource,
     findUpgradeableSeed,
+    getSourceById,
     isAddableUrl,
     isInternalTab,
     isInternalUrl,
     knownSourceFor,
     learnSiteChapterAddress,
+    onSourceDomain,
     readingSourceFor
 } from "../sources"
 import { chapterUrlWithoutPage } from "../../core/chapter-urls"
 import { getSettings } from "../../settings"
 import { captureChapter, clearAddAvailableBadge, nameTitleFromTab, setAddAvailableBadge } from "./capture"
 import { injectPanelForTab } from "./panel-injection"
+import { forgetVisit, noteVisit, tabChange, takeVisit } from "./unrecorded-visits"
 import { userSourcesReady } from "../../background/user-sources-ready"
 
 // A single-page reader changes its address without a page load: tabs.onUpdated reports the new url
@@ -106,9 +110,19 @@ async function offerAddIfReader(tabId: number, rawUrl: string): Promise<void> {
         if (!hasAccess && !chapterAddress) return
         if (hasAccess && !(await pageIsReader(tabId, url, run))) return
         if (offering.get(tabId) !== run) return
+        // Added or turned on from another tab while this page was being checked.
+        if (!known && knownSourceFor(url)) {
+            if (chapterSourceOf(rawUrl)) await showFollowedPage(tabId, rawUrl)
+            return
+        }
         offeredUrl.set(tabId, page)
         // The hint is cosmetic: a failed badge must not cost the page its panel.
         await setAddAvailableBadge(tabId).catch(() => undefined)
+        if (!known && chapterSourceOf(rawUrl)) {
+            await clearAddAvailableBadge(tabId).catch(() => {})
+            await showFollowedPage(tabId, rawUrl)
+            return
+        }
         if (hasAccess && !known) {
             const injected = await injectPanelForTab(tabId, rawUrl, "detected").catch(() => false)
             // Following adds the site with no click, so it needs the address to say "chapter" as well as
@@ -151,6 +165,54 @@ async function offerAfterSettle(tabId: number, rawUrl: string): Promise<void> {
     await offerAddIfReader(tabId, rawUrl)
 }
 
+// The source that records this page as a chapter, on its own address or its www twin.
+function chapterSourceOf(rawUrl: string): ReturnType<typeof readingSourceFor> {
+    try {
+        const url = new URL(rawUrl)
+        const source = findSource(url)
+        if (!source) return readingSourceFor(new URL(chapterUrlWithoutPage(rawUrl)))
+        return source.match(url) === "chapter" ? source : undefined
+    } catch {
+        return undefined
+    }
+}
+
+function captureVisit(...visit: Parameters<typeof captureChapter>): void {
+    void captureChapter(...visit).catch(error => {
+        console.warn("[AMR] Automatic chapter capture failed", error)
+    })
+}
+
+// A visit is recorded when the tab's address changes. One that came before its site was added or turned on is
+// recorded here instead, once.
+async function showFollowedPage(tabId: number, rawUrl: string): Promise<void> {
+    const mayAdd = await takeVisit(tabId, rawUrl)
+    // On the chapter's own address: the wait between page turns began when nothing read the site.
+    if (mayAdd) captureVisit(chapterUrlWithoutPage(rawUrl), mayAdd)
+    await injectPanelForTab(tabId, rawUrl)
+}
+
+// A site was added or turned on from one tab: its chapters already open in other tabs get no event of their own, so
+// they get the site's panel here. The page the add was asked from is handled by the add itself, and a page still
+// loading by its "complete" event.
+export async function joinOpenTabs(sourceId: string, asked?: { tabId: number; url: string }): Promise<void> {
+    if (asked) await takeVisit(asked.tabId, asked.url)
+    const domains = getSourceById(sourceId)?.manifest.domains ?? []
+    const open = await browser.tabs.query({})
+    await Promise.all(
+        open.map(async ({ id, url, status }) => {
+            if (id === undefined || !url || status === "loading" || isInternalTab(id)) return
+            if (id === asked?.tabId && url === asked.url) return
+            if (!onSourceDomain(new URL(url).hostname, domains)) return
+            await learnChapterAddressOf(url)
+            if (chapterSourceOf(url)?.manifest.id !== sourceId) return
+            forgetTab(id)
+            await clearAddAvailableBadge(id).catch(() => {})
+            await showFollowedPage(id, url).catch(() => {})
+        })
+    )
+}
+
 function isChapterOfKnownSource(rawUrl: string): boolean {
     try {
         const url = new URL(rawUrl)
@@ -171,8 +233,9 @@ async function learnChapterAddressOf(rawUrl: string): Promise<void> {
 export async function handleTabUpdated(
     tabId: number,
     changeInfo: { url?: string | undefined; status?: string | undefined },
-    tab: { url?: string | undefined }
+    tab: { url?: string | undefined; incognito?: boolean }
 ): Promise<void> {
+    const change = tabChange()
     // Leaving a page drops its "Add available" badge. Awaited so a hint set for the new page below
     // can never be wiped by this clear landing late.
     // A reload keeps the address, so a loading event also forgets the offer; otherwise the same url
@@ -202,9 +265,9 @@ export async function handleTabUpdated(
     }
 
     if (changeInfo.url && !internal && !isInternalUrl(changeInfo.url)) {
-        void captureChapter(changeInfo.url).catch(error => {
-            console.warn("[AMR] Automatic chapter capture failed", error)
-        })
+        captureVisit(changeInfo.url)
+        if (tab.incognito || !detectedPageFor(changeInfo.url)) await forgetVisit(tabId, change)
+        else await noteVisit(tabId, changeInfo.url, chapterSourceOf(changeInfo.url) !== undefined, change)
     }
 
     if (changeInfo.status === "complete" && tab.url && !internal && !isInternalUrl(tab.url)) {
@@ -217,9 +280,9 @@ export async function handleTabUpdated(
         const source = findSource(parsedUrl)
         if (!source && readingSourceFor(new URL(chapterUrlWithoutPage(tab.url)))) {
             // A chapter on the www twin of a registered site: that site's panel, nothing learned from the twin.
-            await injectPanelForTab(tabId, tab.url)
+            await showFollowedPage(tabId, tab.url)
         } else if (source?.match(parsedUrl) === "chapter") {
-            await injectPanelForTab(tabId, tab.url)
+            await showFollowedPage(tabId, tab.url)
             void nameTitleFromTab(tabId, tab.url).catch(() => {})
             void deriveSeedListOnVisit(tabId, tab.url).catch(error => {
                 console.warn("[AMR] Working out a site's chapter list failed", error)
@@ -265,6 +328,11 @@ export function listenForTabUpdates(listener: TabUpdatedListener): void {
 export function forgetTab(tabId: number): void {
     offeredUrl.delete(tabId)
     offering.delete(tabId)
+}
+
+export function closeTab(tabId: number): void {
+    forgetTab(tabId)
+    void forgetVisit(tabId)
 }
 
 // A grant or setting changed what an already loaded page is offered (the popup's one-click setup), so the

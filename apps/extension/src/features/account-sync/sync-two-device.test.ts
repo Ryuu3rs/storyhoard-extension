@@ -1182,6 +1182,216 @@ describe("a site read without adding it, on two devices", () => {
     })
 })
 
+// A turns a site on, or adds it, while chapters of it are open in other tabs there.
+describe("a site added on one device with its chapters open in other tabs", () => {
+    const SITE = "reader.example"
+    const DETECTED = `detected:${SITE}`
+    const seriesUrl = (slug: string) => `https://${SITE}/manga/${slug}`
+    const chapterOf = (slug: string, n: number) => `${seriesUrl(slug)}/chapter-${n}`
+    const slugOf = (url: URL) => /^\/manga\/([^/]+)\/chapter-/.exec(url.pathname)?.[1]
+    const adapter = {
+        manifest: { id: SITE, name: "Reader", domains: [SITE] },
+        match: (url: URL) => (slugOf(url) ? "chapter" : "none"),
+        parseMangaUrl: (url: URL) => {
+            const slug = slugOf(url)
+            return slug ? { sourceMangaId: slug, mangaUrl: seriesUrl(slug) } : undefined
+        }
+    } as unknown as NonNullable<ReturnType<typeof findSource>>
+    const siteTitle = (sourceId: string, slug: string, n: number) =>
+        title(`${sourceId}:manga:${slug}`, {
+            sourceId,
+            sourceMangaId: slug,
+            mangaUrl: seriesUrl(slug),
+            sourceUrl: chapterOf(slug, n),
+            lastReadChapterNumber: n
+        })
+    const openTabs = new Map<number, string>()
+
+    beforeEach(async () => {
+        const { closeTab } = await import("../on-page/tab-updated")
+        for (const id of openTabs.keys()) closeTab(id)
+        openTabs.clear()
+        vi.mocked(resolveChapterUrl).mockRejectedValue(new Error("offline"))
+        vi.spyOn(fakeBrowser.tabs, "query").mockImplementation(
+            async () => [...openTabs].map(([id, url]) => ({ id, url, status: "complete" })) as never
+        )
+    })
+
+    afterEach(() => vi.mocked(fakeBrowser.tabs.query).mockRestore())
+
+    async function openTab(id: number, url: string): Promise<void> {
+        const { handleTabUpdated } = await import("../on-page/tab-updated")
+        openTabs.set(id, url)
+        await handleTabUpdated(id, { url, status: "loading" }, { url })
+    }
+
+    async function siteIsOn<T>(act: () => Promise<T>): Promise<T> {
+        const { backgroundWorkSettled } = await import("../on-page/capture")
+        vi.mocked(findSource).mockImplementation(url => (url.hostname === SITE ? adapter : undefined))
+        sourceRegistry.upsert(adapter)
+        try {
+            const result = await act()
+            await backgroundWorkSettled()
+            return result
+        } finally {
+            sourceRegistry.unregister(SITE)
+            vi.mocked(findSource).mockReset()
+        }
+    }
+
+    const joinTabs = async () => {
+        const { joinOpenTabs } = await import("../on-page")
+        tick()
+        await joinOpenTabs(SITE)
+    }
+
+    it.each(SEEDS)("leaves each title once on both, under the site (seed %i)", async seed => {
+        const { promoteDetectedManga } = await import("../../core/repositories/library")
+        const { recordTombstone } = await import("./account")
+        const { readerHandlers } = await import("../on-page/handlers")
+        const [a, b] = await startWith(siteTitle(DETECTED, "quiet", 2), siteTitle(DETECTED, "harbor", 5), title("y"))
+        await on(a, () => openTab(8, chapterOf("harbor", 6)))
+        await on(a, () => openTab(9, chapterOf("meadow", 3)))
+        const add = () =>
+            on(a, () =>
+                siteIsOn(async () => {
+                    tick()
+                    const moves: [string, string][] = []
+                    await promoteDetectedManga(DETECTED, SITE, undefined, (f, t) => moves.push([f, t]))
+                    for (const [f, t] of moves) await recordTombstone(f, t)
+                })
+            )
+        const marked = () =>
+            on(a, () =>
+                siteIsOn(async () => {
+                    tick()
+                    const url = chapterOf("lantern", 9)
+                    const answer = await readerHandlers["work:track-detected"]!(
+                        { type: "work:track-detected", url, markRead: true },
+                        { sender: { tab: { id: 10, url } } } as never
+                    )
+                    expect(answer).toMatchObject({ tracked: true })
+                })
+            )
+        const random = rng(seed)
+        const joined = () => on(a, () => siteIsOn(joinTabs))
+        const steps = shuffle(
+            [joined, marked, () => sync(a), () => sync(b), () => on(b, () => rateHere("y", 4))],
+            random
+        )
+        steps.splice(Math.floor(random() * 2), 0, add)
+        for (const step of steps) await step()
+        await converge(a, b)
+        await converge(a, b)
+
+        const read = (rows: Partial<LibraryManga>[]) =>
+            Object.fromEntries(rows.map(row => [row.id, row.lastReadChapterNumber]).sort())
+        const want = {
+            [`${SITE}:manga:harbor`]: 6,
+            [`${SITE}:manga:lantern`]: 9,
+            [`${SITE}:manga:meadow`]: 3,
+            [`${SITE}:manga:quiet`]: 2,
+            y: undefined
+        }
+        expect([read(a.manga), read(b.manga)]).toEqual([want, want])
+        expect([...account.live().keys()].sort()).toEqual(Object.keys(want).sort())
+        for (const device of [a, b]) await settled(device)
+    })
+
+    const HARBOR = `${SITE}:manga:harbor`
+    const removals = ["removed there", "added and removed there", "removed here", "not removed"] as const
+    it.each(cases(removals))(
+        "opened before its title was $timing: turning the site on keeps that (seed $seed)",
+        async ({ timing, seed }) => {
+            const [a, b] = await startWith(
+                ...(timing === "added and removed there" ? [] : [siteTitle(SITE, "harbor", 5)]),
+                title("y")
+            )
+            const openedAt = Date.now() + 1000
+            const open = () => {
+                vi.setSystemTime(openedAt)
+                return openTab(8, chapterOf("harbor", 6))
+            }
+            await on(a, open)
+            // Both devices share this worker, so what B's removal does to A's open tab is undone.
+            const removeThere = async () => {
+                const { closeTab } = await import("../on-page/tab-updated")
+                await on(b, () => removeHere(HARBOR))
+                const now = Date.now()
+                closeTab(8)
+                await on(a, open)
+                vi.setSystemTime(now)
+            }
+            const addThere = () =>
+                on(b, async () => {
+                    tick()
+                    await db.manga.put(siteTitle(SITE, "harbor", 5))
+                })
+            const inOrder: Record<(typeof removals)[number], (() => Promise<unknown>)[]> = {
+                "removed there": [removeThere, () => sync(b), () => sync(a)],
+                "added and removed there": [addThere, () => sync(b), removeThere, () => sync(b), () => sync(a)],
+                "removed here": [() => on(a, () => removeHere(HARBOR))],
+                "not removed": []
+            }
+            const random = rng(seed)
+            const steps: (() => Promise<unknown>)[] = shuffle(
+                [() => on(b, () => rateHere("y", 4)), () => sync(a), () => sync(b)],
+                random
+            )
+            let at = 0
+            for (const step of inOrder[timing]) {
+                at += Math.floor(random() * (steps.length - at + 1))
+                steps.splice(at++, 0, step)
+            }
+            for (const step of steps) await step()
+            await on(a, () => siteIsOn(joinTabs))
+            await converge(a, b)
+            await converge(a, b)
+
+            const want = timing === "not removed" ? [HARBOR, "y"] : ["y"]
+            expect([a.manga.map(m => m.id).sort(), b.manga.map(m => m.id).sort()]).toEqual([want, want])
+            expect([...account.live().keys()].sort()).toEqual(want)
+            if (timing === "not removed") {
+                expect(b.manga.find(m => m.id === HARBOR)?.lastReadChapterNumber).toBe(6)
+            }
+        }
+    )
+
+    it.each(["elsewhere.example", "detected:elsewhere.example"])(
+        "removing the title of the same name on %s does not count against the one open here, after a sync either",
+        async sourceId => {
+            const id = `${sourceId}:manga:harbor`
+            const mangaUrl = "https://elsewhere.example/manga/harbor"
+            const elsewhere = { sourceId, sourceMangaId: "harbor", mangaUrl, sourceUrl: `${mangaUrl}/chapter-5` }
+            const [a] = await startWith(title(id, elsewhere), title("y"))
+            await on(a, () => openTab(8, chapterOf("harbor", 6)))
+            await on(a, () => removeHere(id))
+            await sync(a)
+            await sync(a)
+            await on(a, () => siteIsOn(joinTabs))
+            expect(a.manga.map(m => m.id).sort()).toEqual([HARBOR, "y"])
+        }
+    )
+
+    it("a removal the account answers a push with keeps the open tab from adding the title", async () => {
+        const [a, b] = await startWith(siteTitle(SITE, "harbor", 5), title("y"))
+        await on(a, () => openTab(8, chapterOf("harbor", 6)))
+        await on(a, () => rateHere(HARBOR, 4))
+        tick()
+        account.duringNextPush = async () => {
+            account.apply([
+                { clientId: HARBOR, title: "x", normalizedTitle: "x", deleted: true, clientUpdatedAt: Date.now() }
+            ])
+        }
+        await sync(a)
+        expect(account.answers.flatMap(answer => answer.rejected.map(r => r.reason))).toContain("deleted")
+        expect(a.manga.map(m => m.id)).toEqual(["y"])
+        await on(a, () => siteIsOn(joinTabs))
+        await converge(a, b)
+        expect([a.manga.map(m => m.id), b.manga.map(m => m.id)]).toEqual([["y"], ["y"]])
+    })
+})
+
 describe("two series of one site opened on two devices", () => {
     const seriesUrl = (slug: string) => `https://demo.example/novel/${slug}`
     const seriesIdOf = (url: string) => /\/novel\/([^/]+)/.exec(url)?.[1]

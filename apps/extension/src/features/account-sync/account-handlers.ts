@@ -58,6 +58,7 @@ import {
 import { accountAlarmName, configureAccountAlarm } from "../../background/alarms"
 import { userSourcesReady } from "../../background/user-sources-ready"
 import { followedSourceForDetected, identifyUnder, isDetectedSourceId } from "../sources"
+import { noteTitlesRemoved } from "../on-page"
 import { diag } from "../../core/log"
 import { fromExtensionPage, type HandlerMap } from "../../background/handler-types"
 import { communityAllowed, getCommunityProfile } from "../community"
@@ -242,6 +243,11 @@ async function backupBeforePulledDelete(): Promise<void> {
     backedUpThisSync = true
 }
 
+async function removePulled(local: LibraryManga, deletedAt: number): Promise<boolean> {
+    await noteTitlesRemoved([local]).catch(() => undefined)
+    return await removeSyncedMangaUnlessNewer(local.id, deletedAt)
+}
+
 async function followedSiteOf(sourceId: string | null | undefined): Promise<string | undefined> {
     if (!sourceId || !isDetectedSourceId(sourceId)) return undefined
     await userSourcesReady()
@@ -344,7 +350,11 @@ export async function applyRemoteItem(raw: SyncItem): Promise<boolean> {
     if (item.deleted) {
         const local = await db.manga.get(item.clientId)
         await forgetSyncShadow(item.clientId)
-        if (!local || local.updatedAt > item.clientUpdatedAt) return false
+        if (!local) {
+            await noteTitlesRemoved([{ ...item, id: item.clientId }], item.clientUpdatedAt).catch(() => undefined)
+            return false
+        }
+        if (local.updatedAt > item.clientUpdatedAt) return false
         // Put back here after the account took the removal, by a restore or import: the push adds it again, and the
         // account only looks at that when its clock is newer than the removal's.
         if (placedHereAt(local) > item.clientUpdatedAt) {
@@ -352,7 +362,7 @@ export async function applyRemoteItem(raw: SyncItem): Promise<boolean> {
             return false
         }
         await backupBeforePulledDelete()
-        return removeSyncedMangaUnlessNewer(item.clientId, item.clientUpdatedAt)
+        return removePulled(local, item.clientUpdatedAt)
     }
     const values = normalizeRemote(item)
     let present = await db.manga.get(item.clientId)
@@ -760,7 +770,7 @@ async function syncOnce(run: AccountRun, token: string): Promise<AccountProfile>
                             // The delete wins here on addedAt, so an older edit still goes; only an edit made
                             // after this decision, during the backup, keeps the title.
                             const decidedAt = Math.max(r.server.clientUpdatedAt ?? Date.now(), local.updatedAt)
-                            await removeSyncedMangaUnlessNewer(r.clientId, decidedAt)
+                            await removePulled(local, decidedAt)
                         }
                     } else if (r.reason === "held") {
                         const fields = MERGED_FIELDS.filter(field => field in row)
