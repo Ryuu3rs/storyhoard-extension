@@ -19,15 +19,16 @@ let saving: Promise<unknown> = Promise.resolve()
 
 // A tab changing page or closing, taken as it happens: a worker that starts slowly handles a page late, when the tab
 // may have moved on. The order is counted, as the clock can be set back.
+// Without `url` the tab closed or is private.
 type TabChange = { at: number; order: number }
 let changes = 0
-export const tabChange = (): TabChange => ({ at: Date.now(), order: ++changes })
-const lastChange = new Map<number, number>()
-function isOutdated(tabId: number, { order }: TabChange): boolean {
-    if (order < (lastChange.get(tabId) ?? 0)) return true
-    lastChange.set(tabId, order)
-    return false
+const lastChange = new Map<number, { order: number; page: string | undefined }>()
+export function tabChange(tabId: number, url?: string): TabChange {
+    const change = { at: Date.now(), order: ++changes }
+    lastChange.set(tabId, { order: change.order, page: url && detectedPageFor(url) ? pageOf(url) : undefined })
+    return change
 }
+const isOutdated = (tabId: number, { order }: TabChange): boolean => order < (lastChange.get(tabId)?.order ?? 0)
 
 // Only the path says which chapter a page is (detectedPageFor reads nothing else), so the query and the fragment,
 // which can carry a token, are never kept.
@@ -59,7 +60,12 @@ function save(held: Map<number, Visit>): Promise<unknown> {
     return saving
 }
 
-export async function noteVisit(tabId: number, url: string, recorded: boolean, change = tabChange()): Promise<void> {
+export async function noteVisit(
+    tabId: number,
+    url: string,
+    recorded: boolean,
+    change = tabChange(tabId, url)
+): Promise<void> {
     if (isOutdated(tabId, change)) return
     const held = await visits()
     const page = pageOf(url)
@@ -71,7 +77,7 @@ export async function noteVisit(tabId: number, url: string, recorded: boolean, c
     void save(held)
 }
 
-export async function forgetVisit(tabId: number, change = tabChange()): Promise<void> {
+export async function forgetVisit(tabId: number, change = tabChange(tabId)): Promise<void> {
     if (isOutdated(tabId, change)) return
     const held = await visits()
     if (held.delete(tabId)) void save(held)
@@ -98,22 +104,26 @@ export type RemovedTitle = { id: string } & {
 
 // Titles leave the library, at `at`: pages of them opened before then no longer add them. An open page without a mark
 // of its own counts as opened before. Settles once that is stored, so a worker stopped after the removal still knows.
-export async function noteTitlesRemoved(titles: readonly RemovedTitle[], at = Date.now()): Promise<void> {
+// Removals that follow each other share one `listing`.
+export async function noteTitlesRemoved(
+    titles: readonly RemovedTitle[],
+    at = Date.now(),
+    listing = tabListing()
+): Promise<void> {
     if (titles.length === 0) return
     const held = await visits()
+    const pages = await openPages(listing)
     const before = new Map(held)
     const open = new Map(held)
-    for (const { id, url, incognito } of await openTabs()) {
-        if (id === undefined || !url || incognito || !detectedPageFor(url)) continue
-        if (held.get(id)?.page !== pageOf(url)) open.set(id, { page: pageOf(url), at: 0, recorded: true })
+    for (const [id, page] of pages) {
+        if (held.get(id)?.page !== page) open.set(id, { page, at: 0, recorded: true })
     }
     let bySlug: Map<string, RemovedTitle[]> | undefined
     let changed = false
     for (const [tabId, visit] of open) {
-        const page = visit.titleRemoved || visit.at > at ? undefined : detectedPageFor(visit.page)
-        if (!page) continue
+        if (visit.titleRemoved || visit.at > at) continue
         bySlug ??= titlesBySlug(titles)
-        for (const title of bySlug.get(seriesSlugKey(page.sourceMangaId)) ?? []) {
+        for (const title of bySlug.get(seriesOn(visit.page, listing)) ?? []) {
             if (!(await isOnSite(title, new URL(visit.page).hostname))) continue
             visit.titleRemoved = true
             // The tab may have been noted, moved on or closed since.
@@ -127,12 +137,47 @@ export async function noteTitlesRemoved(titles: readonly RemovedTitle[], at = Da
     if (changed) await save(held)
 }
 
-async function openTabs() {
-    try {
-        return await browser.tabs.query({})
-    } catch {
-        return []
+// The chapter pages open in tabs, asked of the browser once. What tabs do after that is taken from `lastChange`, which
+// has it as soon as the browser tells, also while a worker that starts slowly has not handled it yet.
+type TabListing = {
+    tabs?: Promise<{ order: number; pages: Map<number, string> } | undefined> | undefined
+    series: Map<string, string>
+}
+export const tabListing = (): TabListing => ({ series: new Map() })
+
+async function openPages(listing: TabListing): Promise<Map<number, string>> {
+    const listed = await (listing.tabs ??= listTabs())
+    if (!listed) listing.tabs = undefined
+    const pages = new Map(listed?.pages)
+    for (const [tabId, { order, page }] of lastChange) {
+        if (order <= (listed?.order ?? 0)) continue
+        if (page) pages.set(tabId, page)
+        else pages.delete(tabId)
     }
+    return pages
+}
+
+async function listTabs() {
+    try {
+        const tabs = await browser.tabs.query({})
+        const order = changes
+        const pages = new Map<number, string>()
+        for (const { id, url, incognito } of tabs) {
+            if (id !== undefined && url && !incognito && detectedPageFor(url)) pages.set(id, pageOf(url))
+        }
+        return { order, pages }
+    } catch {
+        return undefined
+    }
+}
+
+function seriesOn(page: string, { series }: TabListing): string {
+    let slug = series.get(page)
+    if (slug === undefined) {
+        slug = seriesSlugKey(detectedPageFor(page)?.sourceMangaId ?? "")
+        series.set(page, slug)
+    }
+    return slug
 }
 
 const addressesOf = (title: RemovedTitle): URL[] =>
