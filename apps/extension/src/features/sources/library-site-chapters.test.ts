@@ -8,6 +8,10 @@ import { db, type LibraryManga } from "../../core/db/database"
 import { putArchProfile } from "../../core/repositories/sources"
 import { _resetProtectedStoreForTests } from "../../core/protected-store"
 import { storageReturnsCopies } from "../../test-support/fake-storage"
+import { skipPauses } from "../../test-support/skip-pauses"
+
+// An address change nothing recognises waits 1.2 s for the page to settle before anything is offered.
+skipPauses(2000)
 
 // An install whose titles arrived by account sync holds only their series addresses. Turning such a site on from
 // the fix-it page wrote a recognition-only row with no chapter address in it, so no chapter page of the site was

@@ -3,6 +3,10 @@ import { fakeBrowser } from "wxt/testing"
 import { beforeEach, describe, expect, it, vi } from "vitest"
 import { cpuMs } from "../../test-support/cpu-time"
 import type { LibraryManga } from "../../core/db/database"
+import { skipPauses } from "../../test-support/skip-pauses"
+
+// The pauses between two requests to one site and between two catalog lookups, and before a retry.
+skipPauses(2000)
 
 // Covers of a site the reader added, from the visit to the cover pass. Only the network and the chapter-list
 // refresh are faked; the profile is the one the "add this site" flow drafts.
