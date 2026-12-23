@@ -70,6 +70,7 @@ import {
     nameTitleFromPage,
     refreshExternalMangaMetadata
 } from "./capture"
+import { takeVisit } from "./unrecorded-visits"
 import {
     contentScriptPage,
     fromContentScript,
@@ -342,6 +343,8 @@ async function trackChapterOnSite(
     // A page can draw over its panel, so a Mark read from the page adds a new title only when auto-add
     // would have added it on the visit anyway.
     const createIfMissing = !fromContentScript(ctx) || (await getSettings()).autoAdd
+    // The site may have been removed or switched off while the chapter page or the settings were read.
+    if (findSource(parsedUrl)?.manifest.id !== source.manifest.id) return { supported: false as const }
     const tracked = await trackExternalChapter({
         ...visitTo(source, url),
         ...(completed === false ? { completed, readingPosition: false as const } : {}),
@@ -697,18 +700,24 @@ export const readerHandlers: HandlerMap = {
     // A reader page the user has not followed, seen from their own tab. Keeps a local tracking-only record
     // (the visit as progress, the title as a row) so the list the page shows has a title to attach to.
     // No source is registered for it, so it is never fetched for in the background, and the identity is
-    // only a namespaced id. Declines without error when the site is registered (chapter:track owns it),
-    // is not one the extension may observe, or the request came from a different site's page. On the www twin of
-    // a registered site whose source reads the chapter, only a detected title that already exists is updated: the
-    // visit itself is recorded under the site's own source.
+    // only a namespaced id. Declines without error when the site is registered (its own capture owns the visit),
+    // is not one the extension may observe, or the request came from a different site's page. A Mark read pressed
+    // on a panel put up before the site was added is recorded under the site, as its own panel's would be. On the
+    // www twin of a registered site whose source reads the chapter, only a detected title that already exists is
+    // updated: the visit itself is recorded under the site's own source.
     "work:track-detected": async (request, ctx) => {
         const none = { supported: false as const }
         const parsedUrl = new URL(request.url)
-        if (findSource(parsedUrl)) return none
-        const page = detectedPageFor(request.url)
-        if (!page) return none
         // The request names a page, but only the sending document can vouch for it.
         if (contentScriptPage(ctx)?.origin !== parsedUrl.origin) return none
+        const markOnSite = async () => {
+            if (request.markRead !== true) return none
+            const marked = await trackChapterOnSite({ url: request.url, label: request.label }, ctx)
+            return marked.supported ? { ...marked, retry: false } : none
+        }
+        if (findSource(parsedUrl)) return markOnSite()
+        const page = detectedPageFor(request.url)
+        if (!page) return none
         // A chapter whose URL holds only an internal id is numbered from the label the page shows. With
         // no readable number yet the visit is not recorded: an unnumbered row would shadow the real one
         // the page's list later provides. The panel asks again once the page has rendered.
@@ -723,8 +732,8 @@ export const readerHandlers: HandlerMap = {
         const number = labelNumber ?? page.numberOf(parsedUrl)
         const settings = await getSettings()
         // The site may have been followed while settings were read. The write runs while holding this site's
-        // promotion lock, so a move of its titles either finished first (the source is then registered and the
-        // visit is dropped) or starts after the write and carries the new row with it. Either way a visit never
+        // promotion lock, so a move of its titles either finished first (the source is then registered and owns
+        // the visit) or starts after the write and carries the new row with it. Either way a visit never
         // recreates the detected title a move has emptied, and this no longer rests on transaction ordering.
         const tracked = await holdPromotion(page.sourceId, async () => {
             if (findSource(parsedUrl)) return undefined
@@ -756,9 +765,11 @@ export const readerHandlers: HandlerMap = {
                 })
                 result.title = title
             }
+            const tabId = ctx.sender?.tab?.id
+            if (result.tracked && tabId !== undefined) await takeVisit(tabId, request.url)
             return result
         })
-        if (!tracked) return none
+        if (!tracked) return markOnSite()
         // A detected panel still up on a twin page the site reads (put up before the site was added) reports the
         // chapter here: it is recorded under the site's own source, as read only when the panel or the settings say
         // so, and the panel is told it was kept there, so the reading is never lost between the two.
