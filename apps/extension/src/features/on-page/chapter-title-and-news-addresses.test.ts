@@ -170,7 +170,8 @@ describe.each(["/manga/demo-title/chapter-", "/demo-title-chapter-"])("a site th
 
 describe("a titled half chapter on a site that is not added, which the page calls Chapter 6.5", () => {
     const LABELS = ["Chapter 5 - End of Days", "Chapter 6 - Homecoming", "Chapter 6.5 - Last Light"]
-    const PATHS = ["5-end-of-days", "6-homecoming", "6-5-last-light"].map(end => `/manga/demo-title/chapter-${end}`)
+    const ENDINGS = ["5-end-of-days", "6-homecoming", "6-5-last-light"]
+    const PATHS = ENDINGS.map(ending => `/manga/demo-title/chapter-${ending}`)
     const right = PATHS.map((path, i) => [[5, 6, 6.5][i], path, true])
     const read = async () => {
         const marks = new Set((await db.progress.toArray()).flatMap(row => (row.completed ? [row.chapterId] : [])))
@@ -197,6 +198,12 @@ describe("a titled half chapter on a site that is not added, which the page call
         for (const i of order) await visitUnaddedSite(PATHS[i]!, `Demo Title ${LABELS[i]!}`)
         expect(await read()).toEqual(right)
         expect((await db.manga.toArray())[0]!.lastReadChapterNumber).toBe(6.5)
+    })
+
+    it.each(ORDERS)("is read as itself without a series folder, in the order %i %i %i", async (...order) => {
+        const flat = ENDINGS.map(ending => `/demo-title-chapter-${ending}`)
+        for (const i of order) await visitUnaddedSite(flat[i]!, `Demo Title ${LABELS[i]!}`)
+        expect(await read()).toEqual(flat.map((path, i) => [[5, 6, 6.5][i], path, true]))
     })
 
     it.each([

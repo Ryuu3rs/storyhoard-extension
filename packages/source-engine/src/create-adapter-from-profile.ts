@@ -50,9 +50,11 @@ const MAX_ITEMS_PER_PAGE = 50_000
 // (newest) chapters are kept and the cut is logged.
 const MAX_CHAPTERS_PER_LIST = 5000
 
-// The words of a link, from behind its address.
+// The words of a link, from behind its address up to the next chapter. They are read for every link of a list, so each
+// part of a page is looked at once and the expressions take no longer the stranger it is written.
 const MAX_LINK_TEXT = 2000
 const LINK_TEXT = /^[^<>]*>([\s\S]*?)<\/a>/i
+const TAGS_AND_SPACES = /(?:<[^<>]*>|\s)+/g
 
 // A chapter's own title follows "Ch.N - ", so the whole label still fits the page-text cap.
 const MAX_CHAPTER_TITLE_LENGTH = 120
@@ -370,7 +372,7 @@ export function createAdapterFromProfile(
             if (items.push(m) === MAX_ITEMS_PER_PAGE) break
         }
         const halfOf = halvesByEnding(items.map(m => m.groups?.chapterUrl ?? ""))
-        for (const m of items) {
+        for (const [i, m] of items.entries()) {
             const chapterUrl = m.groups?.chapterUrl
             const ownUrl = chapterUrl ? ownChapterUrl(chapterUrl) : undefined
             if (!ownUrl) continue
@@ -378,14 +380,15 @@ export function createAdapterFromProfile(
                 ? chapterNumberFromText(m.groups?.chapterText)
                 : chapterNumberFromLink(m.groups?.chapterNumber, ownUrl, profile)
             if (!read) continue
-            const label = () => LINK_TEXT.exec(html.slice(m.index + m[0].length).slice(0, MAX_LINK_TEXT))?.[1] ?? ""
+            const label = () => {
+                const start = m.index + m[0].length
+                const end = Math.min(items[i + 1]?.index ?? html.length, start + MAX_LINK_TEXT)
+                const words = LINK_TEXT.exec(html.slice(start, end))?.[1] ?? ""
+                return decodeHtmlEntities(words.replace(TAGS_AND_SPACES, " "))
+            }
             const numStr = textNumbered
                 ? read
-                : String(
-                      halfOf(ownUrl, Number(read)) ??
-                          halfNamedBy?.(sanitizeScrapedText(label()), ownUrl, Number(read)) ??
-                          read
-                  )
+                : String(halfOf(ownUrl, Number(read)) ?? halfNamedBy?.(label(), ownUrl, Number(read)) ?? read)
             const listed = seen.get(numStr)
             const isOwnForm =
                 listed && isInAnotherFile(itemPattern, listed.url) && !isInAnotherFile(itemPattern, ownUrl)
