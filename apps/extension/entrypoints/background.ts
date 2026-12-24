@@ -62,15 +62,12 @@ import {
     checkExtensionUpdate,
     backfillMangaGenres,
     clearStaleUpdateProgress,
-    abortLongRunningTasks,
-    markUpdatePending,
-    clearUpdatePending,
     siteAccessChanged,
     watchSettledTitles
 } from "../src/features/updates/handlers"
 import { runCommunitySync } from "../src/features/community/handlers"
 import { runAccountSync } from "../src/features/account-sync/account-handlers"
-import { runAniListSync, abortAniListSync } from "../src/features/anilist/handlers"
+import { runAniListSync } from "../src/features/anilist/handlers"
 import { autoPush, runAutoBackup } from "../src/features/data-sync/data-sync-settings-handlers"
 import { getSettings } from "../src/settings"
 import { handlers } from "../src/background/dispatch"
@@ -242,33 +239,12 @@ export default defineBackground(() => {
         if (await userSourcesRegistered()) await repairSiteWideStubs()
     })
 
-    // When an extension update is downloaded and waiting, the browser holds it back
-    // until the worker goes idle. A long rate-limited update check keeps the worker
-    // busy for minutes, deferring the update - and force-updating mid-check could wedge
-    // the install until a full restart. Aborting the check lets the worker idle so the
-    // browser applies the pending update on its own, at a safe point. We deliberately do
-    // NOT call runtime.reload() here: a forced reload would abort an in-flight import,
-    // restore, or sync-pull (silently rolling the whole transaction back) and tear down
-    // any open reader/dashboard tabs mid-use. Letting the browser's own hold-until-idle
-    // apply the update avoids yanking active work; clearStaleUpdateProgress then resets
-    // any progress record the killed check left behind.
-    void startStep("update-available listener", () =>
-        browser.runtime.onUpdateAvailable.addListener(() => {
-            // Latch first (persistent), then abort. abortLongRunningTasks only stops a task
-            // that is running RIGHT NOW; the latch also blocks the NEXT alarm-driven check or
-            // backfill from starting, so an update that arrives while idle isn't re-deferred
-            // by a fresh long loop. Cleared on the next onStartup/onInstalled.
-            void startStep("pending-update latch", markUpdatePending)
-            void startStep("abort long tasks", abortLongRunningTasks)
-            void startStep("abort AniList sync", abortAniListSync)
-        })
-    )
+    // Without a listener Firefox installs an update the moment it is there: it closes the open StoryHoard pages
+    // and cuts off an import, restore or sync. Nothing is stopped for the update meanwhile, so chapter checks go on.
+    void startStep("update-available listener", () => browser.runtime.onUpdateAvailable.addListener(() => {}))
 
     void startStep("install listener", () =>
         browser.runtime.onInstalled.addListener(details => {
-            // The new version is now running, so any pending-update latch has served its
-            // purpose - clear it before the backfill reads it, or a leftover flag would skip
-            // the backfill forever.
             armAlarms()
             void startStep("official-sites refresh", refreshOfficialSites)
             // force=true: bypass 24h throttle and clear stale banner on every install/update
@@ -301,12 +277,11 @@ export default defineBackground(() => {
                         .then(backedUp => removeUntouchedSamples({ backedUp }))
                         .catch(error => diag.error("startup", "Sample library cleanup failed", error))
                         .then(() => migrationSeed())
-                        .then(() => clearUpdatePending())
                         .then(() => backfillMangaGenres())
                 )
             } else {
                 void migrationSeed()
-                void startStep("genre backfill", () => clearUpdatePending().then(() => backfillMangaGenres()))
+                void startStep("genre backfill", backfillMangaGenres)
             }
         })
     )
@@ -339,10 +314,7 @@ export default defineBackground(() => {
             armAlarms()
             void startStep("official-sites refresh", refreshOfficialSites)
             void startStep("extension-update check", () => checkExtensionUpdate())
-            // Clear any stale pending-update latch before the backfill reads it (the update
-            // applied, or was abandoned when the browser restarted), so a leftover flag can't
-            // skip the backfill forever.
-            void startStep("genre backfill", () => clearUpdatePending().then(() => backfillMangaGenres()))
+            void startStep("genre backfill", backfillMangaGenres)
             void migrationSeed()
             // Clear any "ADD" badge left stuck by a capture whose clear-timeout never ran
             // because the worker was suspended.

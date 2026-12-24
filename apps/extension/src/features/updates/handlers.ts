@@ -114,40 +114,13 @@ let updateCheckAborted = false
 let genreBackfillRunning = false
 let genreBackfillAborted = false
 
-// Persistent "an extension update is waiting to be applied" latch. Set from
-// background.ts's onUpdateAvailable and read by the long background loops below.
-// abortLongRunningTasks() only stops a task that is CURRENTLY running; if the update
-// arrives while the worker is idle, the next alarm-driven checkUpdates/backfill would
-// otherwise start a fresh multi-minute loop and keep the worker busy, re-deferring the
-// update indefinitely. This latch makes both loops early-return so the worker idles and
-// the browser applies the pending update. Persisted (storage.local, not a module
-// boolean) so it survives a service-worker restart between onUpdateAvailable and the
-// update landing; cleared on the next onStartup/onInstalled once the new version runs.
-const UPDATE_PENDING_KEY = "extensionUpdatePending"
-
-export async function markUpdatePending(): Promise<void> {
-    await browser.storage.local.set({ [UPDATE_PENDING_KEY]: true })
-}
-
-export async function clearUpdatePending(): Promise<void> {
-    await browser.storage.local.remove(UPDATE_PENDING_KEY)
-}
-
-async function isUpdatePending(): Promise<boolean> {
-    return Boolean((await browser.storage.local.get(UPDATE_PENDING_KEY))[UPDATE_PENDING_KEY])
-}
-
 // How long to wait before the metadata pass re-tries a title it already checked, so a
 // permanent no-match (or a source with no genres) isn't re-queried every startup.
 const META_RETRY_MS = 7 * 24 * 60 * 60 * 1000
 
 // Signal any running long, rate-limited background loop to stop at its next
-// between-items boundary. Used when an extension update is waiting to be applied: a
-// multi-minute loop keeps the service worker busy, which defers the update (the case
-// that wedged installs). Both the update check AND the genre backfill are per-item
-// loops with a ~350ms delay each, so both must yield. Aborting lets the worker go idle
-// so the browser applies the pending update on its own - we intentionally do NOT force
-// runtime.reload() (see the onUpdateAvailable listener in background.ts for why).
+// between-items boundary. Both the update check AND the genre backfill are per-item
+// loops with a ~350ms delay each, so both must yield.
 export function abortLongRunningTasks(): void {
     if (updateCheckRunning) updateCheckAborted = true
     if (genreBackfillRunning) genreBackfillAborted = true
@@ -618,9 +591,6 @@ async function runUpdateCheck(sourceIds: string[] | undefined, scheduled: boolea
     try {
         // An alarm can cold-start the worker; bucket library rows only once added sources are registered.
         await userSourcesReady()
-        // An extension update is waiting to be applied - idle so the browser can apply it
-        // instead of starting a multi-minute loop that keeps the worker busy (Bug 22).
-        if (await isUpdatePending()) return
         let manga: LibraryManga[]
         let language: string
         try {
@@ -1585,9 +1555,6 @@ function downloadFileName(name: string | undefined, url: string): string {
 
 export async function backfillMangaGenres(): Promise<void> {
     if (genreBackfillRunning) return
-    // Same pending-update latch as checkUpdates: idle so the browser can apply a waiting
-    // extension update rather than starting a long rate-limited loop (Bug 22).
-    if (await isUpdatePending()) return
     genreBackfillRunning = true
     genreBackfillAborted = false
     try {
@@ -1882,8 +1849,6 @@ export const updatesSourcesHandlers: HandlerMap = {
                 updateProgress: { ...storedProgress, running: false } satisfies UpdateProgress
             })
         }
-        // The run would end at once and leave nothing behind for the page to see.
-        if (await isUpdatePending()) return { started: false, updatePending: true }
         // Another run may have claimed the guard while the stored state was read.
         if (updateCheckRunning) return { started: false, alreadyRunning: true }
         const sourceIds = request.sourceIds ?? (request.sourceId ? [request.sourceId] : undefined)

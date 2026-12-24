@@ -125,7 +125,13 @@ export async function quiet(): Promise<void> {
     await databaseQuiet()
 }
 
-export async function startWorker(load: () => Promise<unknown>, web: Web, device?: SavedDevice) {
+// `browserApis` are answers of the browser a test wants to give or watch itself, by path ("runtime.reload").
+export async function startWorker(
+    load: () => Promise<unknown>,
+    web: Web,
+    device?: SavedDevice,
+    browserApis: Record<string, unknown> = {}
+) {
     skipPauses(LONGEST_PAUSE_MS)
     moveClockTo(device ? device.at + 60 * MINUTE : FIRST_DAY)
     storageReturnsCopies()
@@ -164,7 +170,8 @@ export async function startWorker(load: () => Promise<unknown>, web: Web, device
             if (args || !open) return [{ result: undefined }]
             const page = web.page(open.url)
             return page ? [{ result: signalsOf(open.url, page) }] : []
-        }
+        },
+        ...browserApis
     })
     vi.stubGlobal("fetch", async (input: unknown, init?: RequestInit) => {
         const url = new URL(input instanceof Request ? input.url : String(input))
@@ -209,6 +216,11 @@ export async function startWorker(load: () => Promise<unknown>, web: Web, device
 
     return {
         ask,
+        // Something the browser tells the worker, and all the work that starts.
+        async tell(event: string, ...args: unknown[]): Promise<void> {
+            emit(event, ...args)
+            await quiet()
+        },
         // The browser tells a new version that it replaced an older one.
         async updated(): Promise<void> {
             emit("runtime.onInstalled", { reason: "update", previousVersion: "0.35.3" })

@@ -173,8 +173,7 @@ describe("the re-check on a list that stops short", { timeout: 30_000 }, () => {
 
     it.each([
         ["an answer never comes", undefined, "StoryHoard did not answer. Try again."],
-        ["another check is running", { started: false, alreadyRunning: true }, "Another update check is running."],
-        ["an update waits to be installed", { started: false, updatePending: true }, "Restart the browser"]
+        ["another check is running", { started: false, alreadyRunning: true }, "Another update check is running."]
     ])("comes back when %s", async (_case, answer, note) => {
         ack = answer
         const page = await openFixIt()

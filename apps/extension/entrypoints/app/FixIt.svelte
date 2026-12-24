@@ -320,14 +320,12 @@
             notes = { ...notes, [key]: "" }
         }
         const before = (await storedRun().catch(() => undefined))?.startedAt
-        const ack = await sendRuntimeMessage<{ started: boolean; alreadyRunning?: boolean; updatePending?: boolean }>({
+        const ack = await sendRuntimeMessage<{ started: boolean; alreadyRunning?: boolean }>({
             type: "updates:check",
             ...what
         }).catch(() => undefined)
         if (ack?.started) rechecks = [...rechecks, { keys, before, noteOf }]
         else if (ack?.alreadyRunning) release(keys, "Another update check is running. Try again when it finishes.")
-        else if (ack?.updatePending)
-            release(keys, "A new version of StoryHoard waits to be installed. Restart the browser, then try again.")
         else release(keys, "StoryHoard did not answer. Try again.")
     }
 
