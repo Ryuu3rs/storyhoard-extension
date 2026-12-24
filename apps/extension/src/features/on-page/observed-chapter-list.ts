@@ -20,7 +20,7 @@ import {
     type SourcePageMatch
 } from "@amr/source-sdk"
 import { db, trackTitles } from "../../core/db/database"
-import { dropRenumberedRows, foldVisitRows, partsFiledWhole } from "../../core/repositories/chapters"
+import { dropRenumberedRows, foldVisitRows, partsFiledWhole, underTheirHalves } from "../../core/repositories/chapters"
 import { MAX_GAP, isVisitRow } from "../../core/chapter-urls"
 import { notifyNewChapters } from "../updates"
 import { sanitizePageText } from "../../core/page-text"
@@ -185,11 +185,13 @@ export async function recordObservedChapters(input: {
         [input.mangaId],
         () =>
             db.transaction("rw", [db.chapters, db.manga, db.progress, db.historyEvents], async () => {
-                const manga = await db.manga.get(input.mangaId)
+                const before = await db.manga.get(input.mangaId)
                 // The title may have been removed while the page was being read; never orphan chapter rows.
-                if (!manga) return
+                if (!before) return
                 const held = await db.chapters.where("mangaId").equals(input.mangaId).toArray()
-                await dropRenumberedRows(manga, held, input.chapters)
+                const shown = underTheirHalves(input.chapters, held)
+                await dropRenumberedRows(before, held, shown)
+                const manga = (await db.manga.get(input.mangaId)) ?? before
                 const stored = await db.chapters.where("mangaId").equals(input.mangaId).toArray()
                 const existing = new Set(stored.map(chapter => chapter.id))
                 // One address is one chapter across reports too: a page that relabels the same link cannot add a
@@ -202,12 +204,14 @@ export async function recordObservedChapters(input: {
                     known.push(manga.latestChapterNumber)
                 }
                 const chapters = plausibleChapters(
-                    input.chapters.filter(chapter => (listedAt.get(chapter.url) ?? chapter.id) === chapter.id),
+                    shown.filter(chapter => (listedAt.get(chapter.url) ?? chapter.id) === chapter.id),
                     known
                 )
                 if (chapters.length === 0) return
                 await db.chapters.bulkPut(chapters)
-                await foldVisitRows(manga, stored, chapters)
+                // Judged by the number it was read to before the rows above moved: two parts read as 5 both count.
+                const { lastReadChapterNumber } = before
+                await foldVisitRows({ ...manga, lastReadChapterNumber }, stored, chapters)
                 const latest = latestNumberedChapter(chapters)
                 const advanced = latest !== undefined && latest.sortKey > (manga.latestChapterNumber ?? -1)
                 if (advanced) {

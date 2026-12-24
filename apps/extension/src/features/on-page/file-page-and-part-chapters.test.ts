@@ -476,6 +476,37 @@ describe("a chapter published in parts", () => {
             expect(await readTo()).toBe(number)
         })
 
+        it.each(["?from=chapter-5-part-2", "#chapter-5-part-2", "?utm_source=5-part-2"])(
+            "the whole chapter opened with the part behind its path (%s) stays too",
+            async behind => {
+                const { open, readTo } = await older(PARTS[1])
+                for (const path of [`${GATE}${behind}`, PARTS[1]]) await open(path)
+                expect(await numbers()).toEqual([4, 5, 5.2])
+                expect(await read()).toEqual({ [GATE]: 2, [PARTS[1]]: 2 })
+                expect(await readTo()).toBe(5.2)
+            }
+        )
+
+        it("stays too where the chapter is named behind the path", async () => {
+            const at = (chapter: string) => `/read/lantern-keeper?chapter=${chapter}`
+            const { id } = await stored("lantern-keeper", {
+                name: "Lantern Keeper",
+                series: "/manga/lantern-keeper",
+                chapters: [[at("4"), 4]]
+            })
+            const part = { id: `${SITE}:chapter:lantern-keeper:5`, mangaId: id, sourceId: SITE, sortKey: 5 }
+            await db.chapters.put({ ...part, title: "Ch.5", url: ORIGIN + at("5-part-2") })
+            await trackExternalChapter({
+                url: ORIGIN + at("5"),
+                sourceId: SITE,
+                number: 5,
+                mangaInfo: { sourceMangaId: "lantern-keeper", mangaUrl: `${ORIGIN}/manga/lantern-keeper` }
+            })
+            expect((await db.chapters.toArray()).map(row => row.url).sort()).toEqual(
+                ["4", "5", "5-part-2"].map(chapter => ORIGIN + at(chapter))
+            )
+        })
+
         it("a series with a part in its name keeps the whole chapter and the part", async () => {
             const series = "/manga/area-5-part-2"
             const chapters: [string, number][] = [[`${series}/episode-5-part-2`, 5]]
@@ -666,6 +697,21 @@ describe("a chapter published in parts", () => {
         await setChapterNumbers(id, { lastReadChapterNumber: 3 })
         await recordPageList(at("5-part-2"), [at("5-part-2"), at("5-part-1"), at("4"), at("3")])
         expect((await db.manga.get(id))!.lastReadChapterNumber).toBe(3)
+    })
+
+    it("two parts read as the whole one, one from a list and one from a visit, are both read", async () => {
+        const { id } = await stored("lantern-keeper", {
+            name: "Lantern Keeper",
+            series: "/manga/lantern-keeper",
+            chapters: [[at("5-part-3"), 5]]
+        })
+        const listed = "detected:reader.example:chapter:lantern-keeper:5"
+        const [[chapter], [progress]] = await Promise.all([db.chapters.toArray(), db.progress.toArray()])
+        await db.chapters.put({ ...chapter!, id: listed, title: "Read", url: ORIGIN + at("5-part-2") })
+        await db.progress.put({ ...progress!, chapterId: listed })
+        await recordPageList(at("5-part-3"), [at("5-part-3"), at("5-part-2"), at("5-part-1")])
+        expect(await numbers()).toEqual([5.1, 5.2, 5.3])
+        expect((await db.manga.get(id))!.lastReadChapterNumber).toBe(5.3)
     })
 
     it("opening a part read before adds nothing to the history", async () => {

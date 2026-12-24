@@ -1,4 +1,5 @@
-import { ADDRESS_DECIMAL, addressDecimalText } from "@amr/source-sdk"
+import { ADDRESS_DECIMAL, addressDecimalText, partNumbersIn } from "@amr/source-sdk"
+import { chapterBehindPath, chapterPage, deriveSlug } from "./chapter-urls"
 
 // The chapter number an address names, read from a "chapter" keyword in its path. A series slug can
 // itself start with a number ("/chapter/29-sai-.../chapter-44.2", "/chapter/1-2-prince/chapter-30-finale"),
@@ -45,6 +46,110 @@ export function chapterNumberInPath(address: string): number | undefined {
         if (picked !== undefined) return Number(addressDecimalText(picked))
     }
     return undefined
+}
+
+// How an older release misread a chapter's number out of its address: it took what follows the number for its
+// decimals, the year of a date ("chapter-6-2024-01-05" as 6.2024), three digits and more ("chapter-12-105" as
+// 12.105) or a number that opens the chapter's title ("chapter-14-2-years-later" as 14.2). Only the last can also be
+// right, see realHalfOf. One or two digits that end the address ("chapter-12-5") are a real decimal.
+//
+// Only the part of the address that names the chapter can have been misread: a series can have such numbers in its own
+// name ("/2-5-dimensional-demo/chapter-2").
+const NUMBER_IN_ADDRESS =
+    /(?<![\p{L}\d])(chapter|chap|ch|c|episode|ep|issue)?[-_]?(\d{1,6})(?![\p{L}\d]|\.\d)(?:(?=[-_](\d{1,6})(?![\p{L}\d])([^/]*))|)/giu
+const DATE_AFTER_NUMBER = /^(?:19|20)\d\d[-_]\d\d?[-_]\d\d?(?!\d)/
+
+export function misreadFrom(address: string, wrong: number, right: number): "date" | "digits" | "title" | undefined {
+    if (Math.trunc(wrong) !== right || wrong === right || !URL.canParse(address)) return undefined
+    const [, , number, after = "", rest = ""] = whereChapterIsNamed(new URL(address), right) ?? []
+    if (Number(`${number}.${after}`) !== wrong) return undefined
+    if (DATE_AFTER_NUMBER.test(after + rest)) return "date"
+    if (after.length > 2) return "digits"
+    return /^[-_]./.test(rest) ? "title" : undefined
+}
+
+// Where the path of an address names this chapter: the last part that has the number. Undefined when the chapter is
+// named behind the path or in an earlier part, as that part can then be the series' name. Unless it ends the address
+// it can be that anyway: it needs a word for "chapter" in front of the number and a place that is not the series'.
+function whereChapterIsNamed(url: URL, chapter: number): RegExpExecArray | undefined {
+    const namesIn = (text: string) =>
+        [...text.matchAll(NUMBER_IN_ADDRESS)].filter(([, , number]) => Number(number) === chapter)
+    const behindPath = chapterBehindPath(url)
+    if (namesIn(behindPath).some(([, , , after]) => after === undefined)) return undefined
+    // Any parameter counts here, "?page=2" too: a wrong read mark is worse than a misread number not recognised.
+    const values = [...url.searchParams.values(), url.hash.slice(1)]
+    if (values.some(value => Number(CHAPTER_VALUE.exec(value)?.[1]) === chapter)) return undefined
+    const parts = url.pathname.split("/").filter(Boolean)
+    const index = parts.findLastIndex(part => namesIn(part).length > 0)
+    const [part = "", front = ""] = [parts[index], parts[index - 1]]
+    const names = namesIn(part)
+    const isEnd = index === parts.length - 1 && behindPath === "" && !/^#\d/.test(url.hash)
+    if (!isEnd && part === deriveSlug(url)) return undefined
+    if (JOINED_ID.test(part)) return undefined
+    // "/read/chapter-2/2-5-dimensional-demo"
+    const namesChapter = (text: string) =>
+        CHAPTER_PART.test(text) || namesIn(text).some(([, word]) => word !== undefined)
+    if (parts.slice(0, index).some(namesChapter)) return undefined
+    const isBehindSeries = namesSeries(parts, CHAPTER_FOLDER.test(front) ? index - 2 : index - 1)
+    // An id in front of it, or behind it, already names the chapter: "/read/98020/episode-2-5-demo".
+    const isNamedById = ID_PART.test(front) || behindPath !== "" || ID_PART.test(parts[index + 1] ?? "")
+    if (isNamedById && !isBehindSeries && !(SERIES_FOLDER.test(parts[index - 2] ?? "") && ID_PART.test(front)))
+        return undefined
+    const withWord = names.findLast(([, word]) => word !== undefined)
+    return withWord ?? (isEnd && isBehindSeries ? names.at(-1) : undefined)
+}
+
+const ID_PART = /^(?:\d{3,}|[\da-f-]{16,}|(?=[a-z]*\d)[\da-z]{5,})$/i
+// "/read/98020-2-5-dimensional-demo", "/read/2-5-dimensional-demo-98020"
+const JOINED_ID =
+    /^(?:\d{4,}|(?=[a-f]*\d)[\da-f]{8,})[-_]|[a-z][-_](?:\d{4,}|(?=[a-f]*\d)[\da-f]{8,}(?:-[\da-f]{4,})*)(?:\.\w+)?$/i
+const SERIES_FOLDER = /^(?:manga|manhwa|manhua|comics?|series|title)$/i
+const CHAPTER_FOLDER = /^(?:chapters?|episodes?)$/i
+// "chapter-2", "vol-1-chapter-2-5", "chapter-98020"
+const CHAPTER_PART = /(?:^|[-_])(?:chapter|chap|ch|c|episode|ep|issue)[-_]?\d+(?:[-_.]\d+)?$/i
+const CHAPTER_VALUE = /^(?:v(?:ol)?[-_]?\d+[-_]?)?(?:chapter|chap|ch|c|episode|ep)?[-_]?(\d{1,4})(?:[-_.]\d{1,2})?$/i
+
+// True for a part that can only be a series: a name in a folder of series, or words joined together.
+function namesSeries(parts: string[], index: number): boolean {
+    const part = parts[index] ?? ""
+    if (ID_PART.test(part)) return false
+    return SERIES_FOLDER.test(parts[index - 1] ?? "")
+        ? /[a-z]|%/i.test(part)
+        : /[-_]/.test(part) && /[a-z]{3}|%/i.test(part)
+}
+
+// The row that holds this address as a real half chapter, for an address read as the whole number `read`. Nothing in
+// "chapter-12-5-the-extra" tells it from "chapter-14-2-years-later", so the title's own rows do: it is chapter 12.5
+// when a row has that number at this very page and another page is known to be chapter 12, or a part of it.
+export function realHalfOf<T extends { url: string; sortKey: number }>(
+    address: string,
+    read: number,
+    rows: readonly T[]
+): T | undefined {
+    const page = chapterPage(address)
+    const half = rows.find(row => misreadFrom(row.url, row.sortKey, read) === "title" && chapterPage(row.url) === page)
+    const isChapter = ({ url, sortKey }: T) =>
+        sortKey === read ||
+        partNumbersIn(url, read).includes(sortKey) ||
+        (misreadFrom(url, sortKey, read) ?? "title") !== "title"
+    return half && rows.some(row => isChapter(row) && chapterPage(row.url) !== page) ? half : undefined
+}
+
+// The number a title is read up to once this chapter is. When its latest chapter is the number this very address was
+// misread as, or the half this address turns out to be, the reader has just read the latest: up to that number, or
+// the title would go on showing a new chapter. Not when another page has a chapter in between that is still unread.
+export async function readThrough(
+    chapter: { url: string; sortKey: number },
+    title: { latestChapterNumber?: number | undefined; lastReadChapterNumber?: number | undefined },
+    rowsOfTitle: () => Promise<readonly { url: string; sortKey: number }[]>
+): Promise<number> {
+    const { latestChapterNumber: latest, lastReadChapterNumber: read = 0 } = title
+    if (latest === undefined || misreadFrom(chapter.url, latest, chapter.sortKey) === undefined) return chapter.sortKey
+    const from = Math.max(chapter.sortKey, read)
+    const page = chapterPage(chapter.url)
+    const isUnread = (row: { url: string; sortKey: number }) =>
+        row.sortKey > from && row.sortKey <= latest && chapterPage(row.url) !== page
+    return (await rowsOfTitle()).some(isUnread) ? chapter.sortKey : latest
 }
 
 // After a source switch the old lastReadChapterId points at a now-deleted chapter

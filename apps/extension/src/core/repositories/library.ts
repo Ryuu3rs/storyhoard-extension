@@ -17,6 +17,7 @@ import {
     findCanonicalChapter,
     fixupDanglingChapterIds,
     foldVisitRows,
+    underTheirHalves,
     dropRenumberedRows,
     partsFiledWhole
 } from "./chapters"
@@ -1283,14 +1284,15 @@ export async function applyUpdateCheckResult(input: {
                 const stored = input.profileListed
                     ? await db.chapters.where("mangaId").equals(input.mangaId).toArray()
                     : []
-                const parts = partsFiledWhole(stored, input.chapters)
+                const chapters = underTheirHalves(input.chapters, stored)
+                const parts = partsFiledWhole(stored, chapters)
                 if (parts.length > 0) await dropRenumberedRows(current, stored, parts)
-                await db.chapters.bulkPut(input.chapters)
+                await db.chapters.bulkPut(chapters)
                 if (input.purgeStaleMangahub) {
-                    await input.purgeStaleMangahub(new Set(input.chapters.map(c => c.id)))
+                    await input.purgeStaleMangahub(new Set(chapters.map(c => c.id)))
                 }
-                if (input.profileListed) await foldVisitRows(current, stored, input.chapters)
-                const latest = input.latest
+                if (input.profileListed) await foldVisitRows(current, stored, chapters)
+                const latest = input.latest && underTheirHalves([input.latest], stored, input.chapters)[0]
                 const previousNumber = input.profileListed
                     ? current.latestChapterNumber
                     : input.previousLatestChapterNumber

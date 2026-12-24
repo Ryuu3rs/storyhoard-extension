@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest"
-import { chapterNumberInPath, matchReadChapterId } from "./chapter-number"
+import { chapterNumberInPath, matchReadChapterId, misreadFrom, readThrough, realHalfOf } from "./chapter-number"
 
 describe("chapterNumberInPath", () => {
     it("reads the chapter keyword after a series name that starts with a number", () => {
@@ -72,6 +72,46 @@ describe("chapterNumberInPath", () => {
     })
 })
 
+describe("misreadFrom", () => {
+    const at = (path: string) => `https://reader.example${path}`
+
+    it.each([
+        ["/manga/x/chapter-6-2024-01-05", 6.2024, 6, "date"],
+        ["/manga/x/chapter-06_2024_1_5/", 6.2024, 6, "date"],
+        ["/x-chapter-14-2-years-later", 14.2, 14, "title"],
+        ["/manga/x/ep-3-10-little-words/viewer", 3.1, 3, "title"],
+        ["/manga/x/chapter-6-2024-the-return", 6.2024, 6, "digits"],
+        ["/manga/x/chapter-12-5-the-title", 12.5, 12, "title"],
+        ["/manga/x/chapter-12-105", 12.105, 12, "digits"],
+        ["/manga/x/c12-105/", 12.105, 12, "digits"],
+        ["/manga/x/12-105", 12.105, 12, "digits"],
+        ["/manga/7-12-things/chapter-7-12-more", 7.12, 7, "title"]
+    ])("%s read as %d is a misreading of %d (%s)", (path, wrong, right, kind) => {
+        expect(misreadFrom(at(path), wrong, right)).toBe(kind)
+    })
+
+    it.each([
+        ["/manga/x/chapter-12-5", 12.5, 12],
+        ["/manga/x/chapter-12-5/", 12.5, 12],
+        ["/manga/x/chapter-12-5.html", 12.5, 12],
+        ["/manga/x/chapter-12.5-the-end", 12.5, 12],
+        ["/manga/x/chapter-14-2-years-later", 14.3, 14],
+        ["/manga/x/chapter-14-2-years-later", 14.2, 13],
+        ["/manga/x/chapter-14-2-years-later", 14, 14],
+        ["/manga/x/chapter-12-5/2", 12.5, 12],
+        ["/manga/x/chapter-112-105", 12.105, 12],
+        ["/manga/x/chapter-12-1055", 12.105, 12],
+        ["/manga/x/5e8a14-2-years-later", 14.2, 14],
+        ["/manga/x/0b6a8d55-1111-2222-3333-444444444444", 55.1111, 55]
+    ])("%s read as %d is not a misreading of %d", (path, wrong, right) => {
+        expect(misreadFrom(at(path), wrong, right)).toBeUndefined()
+    })
+
+    it("does not read an address that is not one", () => {
+        expect(misreadFrom("chapter-6-2024-01-05", 6.2024, 6)).toBeUndefined()
+    })
+})
+
 describe("matchReadChapterId", () => {
     const chapters = [
         { id: "c1", sortKey: 1 },
@@ -118,5 +158,73 @@ describe("a number that follows the chapter number", () => {
         ["/chapter/12-5-the-return", 12]
     ])("%s is chapter %d", (path, number) => {
         expect(chapterNumberInPath(path)).toBe(number)
+    })
+})
+
+describe("realHalfOf", () => {
+    const at = (path: string) => `https://reader.example/manga/x/${path}`
+    const row = (sortKey: number, path: string) => ({ sortKey, url: at(path) })
+    const half = row(12.5, "chapter-12-5-the-extra")
+
+    it("is the row that has the half number at this address when another address is the whole chapter", () => {
+        expect(realHalfOf(half.url, 12, [row(12, "chapter-12-the-middle"), half])).toBe(half)
+        expect(realHalfOf(`${half.url}/`, 12, [half, row(12, "chapter-12")])).toBe(half)
+    })
+
+    it.each([
+        ["no row is the whole chapter", [row(11, "chapter-11"), half]],
+        ["the whole one is at the same address", [row(12, "chapter-12-5-the-extra"), half]],
+        [
+            "the whole one is the same page shown another way",
+            [row(12, "chapter-12-5-the-extra/?style=list#page-2"), half]
+        ],
+        ["no row has the half number", [row(12, "chapter-12")]],
+        ["another address has the half number", [row(12, "chapter-12"), row(12.5, "chapter-12-5-another")]],
+        ["the row has another part", [row(12, "chapter-12"), row(12.6, "chapter-12-5-the-extra")]]
+    ])("is nothing when %s", (_why, rows) => {
+        expect(realHalfOf(half.url, 12, rows)).toBeUndefined()
+    })
+
+    it.each([
+        ["a date", 12.2024, "chapter-12-2024-01-05"],
+        ["three digits", 12.105, "chapter-12-105"]
+    ])("is never %s", (_what, wrong, path) => {
+        expect(realHalfOf(at(path), 12, [row(12, "chapter-12"), row(wrong, path)])).toBeUndefined()
+    })
+})
+
+describe("readThrough", () => {
+    const at = (path: string) => `https://reader.example/manga/x/${path}`
+    const row = (sortKey: number, path: string) => ({ sortKey, url: at(path) })
+    const titled = row(14, "chapter-14-2-years-later")
+    const dated = row(6, "chapter-6-2024-01-05")
+    const upTo = (chapter: typeof titled, latest: number | undefined, read?: number, rows: (typeof titled)[] = []) =>
+        readThrough(chapter, { latestChapterNumber: latest, lastReadChapterNumber: read }, async () => rows)
+
+    it("is the latest number when this address was misread as it", async () => {
+        expect(await upTo(titled, 14.2, 13)).toBe(14.2)
+        expect(await upTo(dated, 6.2024)).toBe(6.2024)
+        expect(await upTo(titled, 14.2, 13, [titled, row(14.2, "chapter-14-2-years-later/")])).toBe(14.2)
+    })
+
+    it.each([
+        ["the latest is a later chapter", 15],
+        ["it is another part", 14.5],
+        ["it is this chapter", 14],
+        ["it is not known", undefined]
+    ])("is the chapter's own number when %s", async (_why, latest) => {
+        expect(await upTo(titled, latest, 13)).toBe(14)
+    })
+
+    it("is its own number while another chapter up to the latest is unread", async () => {
+        const part = row(14.1, "chapter-14-1")
+        expect(await upTo(titled, 14.2, 13, [part])).toBe(14)
+        expect(await upTo(titled, 14.2, 14.1, [part])).toBe(14.2)
+        expect(await upTo(titled, 14.2, 14, [row(14.2, "chapter-14-2")])).toBe(14)
+    })
+
+    it("is its own number for the whole chapter beside a half", async () => {
+        expect(await upTo(row(12, "chapter-12-the-middle"), 12.5, 11)).toBe(12)
+        expect(await upTo(row(12, "chapter-12"), 12.5, 11)).toBe(12)
     })
 })
