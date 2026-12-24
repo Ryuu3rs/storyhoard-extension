@@ -1,10 +1,11 @@
 import { expect, test } from "@playwright/test"
 import { chromium } from "playwright"
-import { cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import path from "node:path"
 import { fileURLToPath } from "node:url"
-import { artifactsDirectory, chromiumExtension } from "../../src/paths.js"
+import { copyChromiumBuild } from "./copy-build.js"
+import { artifactsDirectory } from "../../src/paths.js"
 import { clickPanel, panelElements, panelText } from "./panel-dom.js"
 
 // On a local fixture reader page the user adds the site from the toolbar popup, the panel turns to followed
@@ -28,7 +29,7 @@ const CHAPTER_HTML = readFileSync(path.join(FIXTURES, "detected-chapter.html"), 
 
 function buildWithGrant() {
     const directory = mkdtempSync(path.join(tmpdir(), "amr-popup-follow-"))
-    cpSync(chromiumExtension, directory, { recursive: true })
+    copyChromiumBuild(directory)
     const manifestPath = path.join(directory, "manifest.json")
     const manifest = JSON.parse(readFileSync(manifestPath, "utf8"))
     manifest.host_permissions = [...(manifest.host_permissions ?? []), `https://${HOST}/*`, `https://www.${HOST}/*`]
