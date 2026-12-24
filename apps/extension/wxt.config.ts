@@ -257,9 +257,10 @@ export default defineConfig({
     manifestVersion: 3,
     modules: ["@wxt-dev/module-svelte"],
     // ARCH TRACK A: the in-app reader is retired from the shipped build. Reading happens on the
-    // source's own page (see work:open-best and the on-site opens), so the store/release build
-    // emits no reader.html. The reader entrypoint is kept in the tree and still built under the
-    // arch flag (a sideload "Classic reader" for development), but dropped from a normal build.
+    // source's own page, so the store/release build emits no reader.html and its background has no
+    // answer for that page's requests (readerPage in src/background/dispatch.ts). The reader entrypoint is
+    // kept in the tree and still built under the arch flag (a sideload "Classic reader" for development),
+    // but dropped from a normal build.
     hooks: {
         "entrypoints:found": (wxt, infos) => {
             // The perf harness page ships in `wxt build --mode perf` only (tooling/browser-tests/perf).

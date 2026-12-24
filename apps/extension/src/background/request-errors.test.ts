@@ -142,7 +142,7 @@ describe("a request the schema refuses, through the background's message listene
             refused++
             expectReadable(await send(message), type)
         }
-        expect(refused).toBeGreaterThan(90)
+        expect(refused).toBeGreaterThan(80)
     })
 })
 

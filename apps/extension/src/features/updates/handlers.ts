@@ -1965,20 +1965,10 @@ export const updatesSourcesHandlers: HandlerMap = {
             const origin = target.origin ?? (target.domains[0] ? `https://${target.domains[0]}` : undefined)
             targets.set(target.id, { origin, domains: target.domains })
         }
-        const checks = await mapLimited([...targets], PING_CONCURRENCY, async ([id, target]) => ({
+        return await mapLimited([...targets], PING_CONCURRENCY, async ([id, target]) => ({
             id,
             ...(await checkSourceReachable(target))
         }))
-        await browser.storage.local.set({
-            sourceHealth: Object.fromEntries(
-                checks.filter(c => c.status !== "unknown").map(c => [c.id, { alive: c.alive, at: Date.now() }])
-            )
-        })
-        return checks
-    },
-    "sources:health": async () => {
-        const stored = await browser.storage.local.get("sourceHealth")
-        return stored["sourceHealth"] ?? {}
     },
     "source:permission:check": async () => {
         return await checkSourcePermission()

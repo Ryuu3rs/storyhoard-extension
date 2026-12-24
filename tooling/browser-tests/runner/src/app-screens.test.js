@@ -2,6 +2,7 @@ import { expect, test } from "@playwright/test"
 import { chromium } from "playwright"
 import { chromiumExtension } from "../../src/paths.js"
 import { extensionDb } from "./extension-db.js"
+import { makeInstall, send } from "./message-pages.js"
 
 // What the app's screens and the popup show for an ordinary library: titles on a phone, covers, light theme
 // colours, empty pages, and lists that stay right while they are open. The hosts are made up.
@@ -34,12 +35,20 @@ const chapter = (id, number) => ({
 })
 const SVG = '<svg xmlns="http://www.w3.org/2000/svg" width="20" height="30"><rect width="20" height="30"/></svg>'
 
-async function openApp({ manga = [], chapters = [], width = 1280, height = 900, theme, answer } = {}) {
+async function openApp({
+    manga = [],
+    chapters = [],
+    width = 1280,
+    height = 900,
+    theme,
+    answer,
+    extension = chromiumExtension
+} = {}) {
     const context = await chromium.launchPersistentContext("", {
         channel: "chromium",
         headless: true,
         viewport: { width, height },
-        args: [`--disable-extensions-except=${chromiumExtension}`, `--load-extension=${chromiumExtension}`]
+        args: [`--disable-extensions-except=${extension}`, `--load-extension=${extension}`]
     })
     await context.route(/^https?:\/\//, route => {
         const url = new URL(route.request().url())
@@ -315,42 +324,64 @@ test("Plan to read takes a title off hold, and is not offered for a title alread
     }
 })
 
+// That site as one the reader added: a chapter read there is recorded only when StoryHoard has the site.
+const SITE = {
+    profileFormat: 2,
+    id: HOST,
+    name: "Screens Demo",
+    engine: "generic",
+    origin: `https://${HOST}`,
+    domains: [HOST],
+    languages: ["en"],
+    capabilities: ["chapters", "manga"],
+    numberingKind: "chapter",
+    requestRateLimit: { requests: 50, intervalMs: 1000 },
+    origins: [`https://${HOST}/*`],
+    match: { manga: "^/series/([a-z0-9-]+)/?$", chapter: "^/series/([a-z0-9-]+)/chapter-([0-9.]+)/?$" },
+    series: { urlTemplate: "/series/{slug}", titlePattern: "<h1>(?<title>[^<]+)</h1>" }
+}
+
 test("history, an open New chapters group and the heatmap follow a chapter read elsewhere", async () => {
+    const install = makeInstall()
+    install.editManifest(manifest => manifest.host_permissions.push(...SITE.origins))
+    const title = { id: `${HOST}:manga:a`, sourceId: HOST }
     const { context, page, go } = await openApp({
-        manga: [row("a", "Stored Name", { ...behind, latestChapterNumber: 5, displayTitle: "Shown Name" })],
-        chapters: [3, 4, 5].map(number => chapter("a", number))
+        extension: install.extension,
+        manga: [row("a", "Stored Name", { ...behind, latestChapterNumber: 5, displayTitle: "Shown Name", ...title })],
+        chapters: [3, 4, 5].map(number => ({
+            ...chapter("a", number),
+            id: `${HOST}:chapter:a:${number}`,
+            mangaId: title.id,
+            sourceId: HOST
+        }))
     })
-    const read = number =>
-        page.evaluate(
-            chapterId =>
-                chrome.runtime.sendMessage({
-                    type: "reader:progress",
-                    mangaId: "screensdemo:manga:a",
-                    chapterId,
-                    pageIndex: 9,
-                    pageCount: 10,
-                    completed: true
-                }),
-            `screensdemo:chapter:a-${number}`
-        )
+    const read = number => send(page, { type: "chapter:track", url: chapter("a", number).url })
+    const recorded = { ok: true, data: { supported: true } }
     try {
+        const envelope = {
+            format: "all-mangas-reader",
+            version: 1,
+            data: { archProfiles: [{ id: HOST, profile: SITE, importedAt: now, origin: "user" }] }
+        }
+        expect(await send(page, { type: "data:import", envelope })).toMatchObject({ ok: true })
         await go("Activity")
         const group = page.locator(".update-group")
         await group.locator(".update-group-head").click()
         await expect(group.locator(".update-chapter-row")).toHaveCount(2)
-        expect((await read(4)).ok).toBe(true)
+        expect(await read(4)).toMatchObject(recorded)
         await expect(group.locator(".update-chapter-row")).toHaveCount(1)
 
         await page.getByRole("button", { name: "History", exact: true }).click()
         await expect(page.locator("main")).toContainText("Shown Name")
         await expect(page.locator("main")).not.toContainText("ch 5")
-        expect((await read(5)).ok).toBe(true)
+        expect(await read(5)).toMatchObject(recorded)
         await expect(page.locator("main")).toContainText("ch 5")
 
         await go("Stats")
         await expect(page.locator(".hm-cell[title^='2 chapters']")).toHaveCount(1)
     } finally {
         await context.close()
+        install.remove()
     }
 })
 

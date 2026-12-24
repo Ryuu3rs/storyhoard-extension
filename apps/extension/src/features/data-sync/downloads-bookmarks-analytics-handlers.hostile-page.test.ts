@@ -9,10 +9,7 @@ import { assertSenderMayRequest } from "../../background/sender-gate"
 vi.mock("../sources/sources", () => ({ resolveChapterUrl: vi.fn() }))
 vi.stubGlobal("browser", { runtime: { getURL: (p: string) => `chrome-extension://amr-id/${p}` } })
 
-import {
-    downloadsBookmarksAnalyticsHandlers,
-    PAGE_EVENTS_PER_TAB_PER_MINUTE
-} from "./downloads-bookmarks-analytics-handlers"
+import { analyticsHandlers, PAGE_EVENTS_PER_TAB_PER_MINUTE } from "./downloads-bookmarks-analytics-handlers"
 
 // analytics:record is reachable from any page's content script (the gate allows the one panel_action event).
 // Each row the page writes is read back whole by the flush and the Stats page, and counts toward the
@@ -24,10 +21,7 @@ const pageCtx = () => {
     return { sender: { url: PAGE, tab: { id: tabId, url: PAGE } } } as unknown as HandlerContext
 }
 const record = (request: { detail?: string; sourceId?: string }, ctx: HandlerContext) =>
-    downloadsBookmarksAnalyticsHandlers["analytics:record"]!(
-        { type: "analytics:record", event: "panel_action", ...request },
-        ctx
-    )
+    analyticsHandlers["analytics:record"]!({ type: "analytics:record", event: "panel_action", ...request }, ctx)
 
 async function settledRows(): Promise<number> {
     let last = -1
@@ -55,7 +49,7 @@ describe("analytics:record from a page", () => {
         const sender = { url: PAGE, tab: { id: 3, url: PAGE } }
         expect(() => assertSenderMayRequest(request, sender, "chrome-extension://amr-id/")).not.toThrow()
         const ctx = { sender } as unknown as HandlerContext
-        for (let i = 0; i < 3000; i++) await downloadsBookmarksAnalyticsHandlers["analytics:record"]!(request, ctx)
+        for (let i = 0; i < 3000; i++) await analyticsHandlers["analytics:record"]!(request, ctx)
         expect(await settledRows()).toBeLessThanOrEqual(100)
     })
 
