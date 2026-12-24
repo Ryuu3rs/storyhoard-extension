@@ -1,0 +1,132 @@
+import { describe, expect, it } from "vitest"
+import { siteOf, webOf, type Chapter, type ReaderSite } from "../test-support/chapter-sites"
+import { keptOf } from "../test-support/released-library"
+import { startWorker, type SavedDevice, type WholeWorker } from "../test-support/whole-worker"
+
+// Every opened chapter is read once and under its own number, whichever page the site was added from and in whatever
+// order the chapters are opened. The table is every way to write the number (zeros in front, the sign before a half) with
+// everything that can follow it, each on a made-up site of its own.
+
+const ENTRY = () => import("../../entrypoints/background")
+const ZEROS = ["", "00"]
+const DECIMALS = ["-", "_", "."]
+const TITLES = ["the-calm", "homecoming", "end-of-days", "last-light", "the-gate", "2-years-later"]
+const ENDINGS: Record<string, (at: number) => string> = {
+    nothing: () => "",
+    vf: () => "-vf",
+    "read-online": () => "-read-online",
+    title: at => `-${TITLES[at]}`
+}
+const NUMBERS = [1, 2, 3, 3.5, 4, 5]
+
+const shapes = ZEROS.flatMap(zeros =>
+    DECIMALS.flatMap((decimal, sign) =>
+        Object.entries(ENDINGS).map(([name, ending]) => ({
+            name: `${zeros && "zeros-"}${["dash", "underscore", "dot"][sign]}-${name}`,
+            chapters: NUMBERS.map(
+                (number, at): Chapter => [zeros + String(number).replace(".", decimal) + ending(at), number]
+            ),
+            // Only a label tells such a half from a title that starts with a number.
+            needsLabel: decimal !== "." && name === "title"
+        }))
+    )
+)
+type Shape = (typeof shapes)[number]
+const siteFor = ({ name, chapters }: Shape, use: string): ReaderSite => ({
+    ...siteOf("plain", `${name}-${use}`),
+    before: chapters,
+    after: []
+})
+
+function shuffled<T>(items: readonly T[], seed: number): T[] {
+    let state = seed
+    const next = () => (state = (state * 48271) % 2147483647) / 2147483647
+    return items
+        .map(item => [next(), item] as const)
+        .toSorted(([a], [b]) => a - b)
+        .map(([, item]) => item)
+}
+
+// The chapters a device holds as read, by site, beside those that were opened.
+const readOn = (device: SavedDevice, sites: ReaderSite[]) =>
+    Object.fromEntries(
+        sites.map(site => {
+            const { chapters, position, titles } = keptOf(device, site)
+            const read = chapters.flatMap(([ending, number, done]) => (done ? [`${number} at ${ending}`] : []))
+            const twice = chapters.length - new Set(chapters.map(([, number]) => number)).size
+            return [site.name, { titles, position, read, twice }]
+        })
+    )
+const opened = (sites: ReaderSite[], orders: Map<ReaderSite, Chapter[]>, count: number) =>
+    Object.fromEntries(
+        sites.map(site => {
+            const read = orders
+                .get(site)!
+                .slice(0, count)
+                .toSorted((a, b) => a[1] - b[1])
+            return [
+                site.name,
+                { titles: 1, position: read.at(-1)![1], read: read.map(([e, n]) => `${n} at ${e}`), twice: 0 }
+            ]
+        })
+    )
+
+const WAYS: Record<string, { sites: (use: string) => ReaderSite[]; add: boolean }> = {
+    "a site that is added": {
+        sites: use => shapes.filter(shape => !shape.needsLabel).map(shape => siteFor(shape, use)),
+        add: true
+    },
+    "a site that is only read, with its list on each page": {
+        sites: use => shapes.map(shape => siteFor(shape, use)),
+        add: false
+    }
+}
+
+describe.each(Object.entries(WAYS))("%s", (_, { sites: make, add }) => {
+    it.each(["in reading order", "shuffled"])(
+        "has every opened chapter read once under its own number, %s",
+        async order => {
+            const sites = make("order")
+            const page = webOf(
+                sites,
+                site => site.before,
+                () => !add
+            )
+            // A series page that lists only its first chapter tells nothing of the halves before they are opened.
+            let isListed = !add || order === "shuffled"
+            const web = {
+                page: (address: string) => {
+                    const found = page(address)
+                    const links = found?.links.map(link => ({ ...link, href: new URL(link.href, address).href })) ?? []
+                    return found && { ...found, links: isListed ? links : links.slice(-1) }
+                }
+            }
+            const orders = new Map(
+                sites.map((site, at) => [site, order === "shuffled" ? shuffled(site.before, 1000 + at) : site.before])
+            )
+            const open = async (worker: WholeWorker, from: number, to: number) => {
+                for (const site of sites)
+                    for (const [ending] of orders.get(site)!.slice(from, to)) await worker.visit(site.at(ending))
+            }
+
+            const first = await startWorker(ENTRY, web)
+            await open(first, 0, 1)
+            if (add)
+                for (const site of sites) {
+                    const url = site.at(orders.get(site)![0]![0])
+                    await first.visit(url)
+                    expect(await first.add(url), url).toMatchObject({ ok: true })
+                }
+            await open(first, 1, 3)
+            if (order === "shuffled") await first.check()
+            const halfway = await first.save()
+            expect(readOn(halfway, sites)).toEqual(opened(sites, orders, 3))
+
+            const second = await startWorker(ENTRY, web, halfway)
+            await open(second, 3, 6)
+            isListed = true
+            await second.check()
+            expect(readOn(await second.save(), sites)).toEqual(opened(sites, orders, 6))
+        }
+    )
+})
