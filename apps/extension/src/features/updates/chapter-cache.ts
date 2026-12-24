@@ -7,12 +7,11 @@ import {
     type SourceChapter
 } from "@amr/source-sdk"
 import { db, trackKeys, trackTitles, type LibraryManga } from "../../core/db/database"
-import { chaptersForUpdateCheck, foldVisitRows } from "../../core/repositories/chapters"
+import { chaptersForUpdateCheck } from "../../core/repositories/chapters"
 import { getSettings } from "../../settings"
 import {
     fetchChapterHtmlViaTab,
     findSource,
-    isProfileSource,
     listChaptersBySource,
     listChaptersFromSourceHtml,
     tabOriginsForSource
@@ -417,11 +416,8 @@ export async function listChaptersWithTabFallback(
     await trackTitles(
         [mangaId],
         () =>
-            db.transaction("rw", [db.chapters, db.manga, db.progress, db.historyEvents], async () => {
-                const title = await db.manga.get(mangaId)
-                const stored = await db.chapters.where("mangaId").equals(mangaId).toArray()
+            db.transaction("rw", db.chapters, db.manga, async () => {
                 await db.chapters.bulkPut(chapters)
-                if (title && isProfileSource(source!.manifest.id)) await foldVisitRows(title, stored, chapters)
                 if (source!.manifest.id === "mangahub") {
                     await purgeStaleMangahubChapterRows(mangaId, new Set(chapters.map(c => c.id)))
                 }
