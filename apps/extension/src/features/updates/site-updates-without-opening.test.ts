@@ -4,6 +4,7 @@ import { sourceRegistry } from "@amr/sources"
 import { beforeEach, describe, expect, it, vi } from "vitest"
 import type { HandlerContext } from "../../background/handler-types"
 import { db } from "../../core/db/database"
+import { invalidateAllViews } from "../../core/views/keyed-view"
 import { skipPauses } from "../../test-support/skip-pauses"
 
 skipPauses(1000)
@@ -65,10 +66,11 @@ vi.stubGlobal("browser", {
 const { addSourceHandlers, deriveSeedListOnVisit } = await import("../sources/add-source-handlers")
 const { readerHandlers } = await import("../on-page/handlers")
 const { captureChapter } = await import("../on-page/capture")
-const { backfillMangaGenres, checkScheduledUpdates } = await import("./handlers")
+const { backfillMangaGenres, checkScheduledUpdates, checkUpdates } = await import("./handlers")
 const { beginUserSourcesInit } = await import("../../background/user-sources-ready")
 const { titleCheckLine } = await import("../sources/title-check-line")
 const { updateModeOf } = await import("../sources/arch-sources")
+const { setSiteSession } = await import("../sources/site-session")
 const { listChaptersBySource, resolveCoverFor, resolveGenresFor } = await import("../sources/sources")
 
 const ORIGIN = "https://reader.example"
@@ -365,5 +367,68 @@ describe("a title whose site brings nothing new says so on its page", () => {
 
         expect(await latest()).toBe(10)
         expect(line()).toMatch(/^Last check failed/)
+    })
+})
+
+describe("a site that asks every visitor without its cookie for a browser check", () => {
+    const asked: { path: string; credentials: RequestCredentials | undefined }[] = []
+    const row = () =>
+        (store.get("updateStatus") as { needsVerify: { sampleTitle: string; count: number }[] }).needsVerify
+    const recheck = async () => {
+        now += HOUR
+        asked.length = 0
+        await checkUpdates([SITE])
+    }
+
+    beforeEach(async () => {
+        plainPage = listPage(1, 10)
+        await addSiteFrom(chapterPath(10))
+        await openChapter(chapterPath(10))
+        // Every look at the clock is past the gap between two requests to one site.
+        vi.spyOn(Date, "now").mockImplementation(() => (now += 2_000))
+        const manga = (await db.manga.get(TITLE))!
+        const link = (await db.sourceLinks.get(TITLE))!
+        const other = { id: `${SITE}:manga:harbor`, sourceMangaId: "harbor", title: "Harbor" }
+        const url = `${ORIGIN}/manga/harbor`
+        await db.manga.put({ ...manga, ...other, normalizedTitle: "harbor", mangaUrl: url, sourceUrl: url })
+        await db.sourceLinks.put({ ...link, mangaId: other.id, sourceMangaId: "harbor", url })
+        invalidateAllViews()
+        vi.stubGlobal(
+            "fetch",
+            vi.fn(async (input: string | URL, init?: RequestInit) => {
+                const url = String(input)
+                asked.push({ path: new URL(url).pathname, credentials: init?.credentials })
+                const response =
+                    init?.credentials === "include"
+                        ? new Response(listPage(1, 11))
+                        : new Response("<title>Just a moment...</title>", {
+                              status: 403,
+                              headers: { "cf-mitigated": "challenge" }
+                          })
+                return Object.defineProperty(response, "url", { value: url })
+            })
+        )
+        now += HOUR
+        await checkUpdates()
+    })
+
+    it("refuses the check after a visit too, asked once, and names another title each time", async () => {
+        const [before] = row()
+        await recheck()
+
+        expect(asked).toHaveLength(1)
+        expect(asked[0]!.credentials).toBe("omit")
+        expect(row()).toMatchObject([{ count: 2 }])
+        expect(row()[0]!.sampleTitle).not.toBe(before!.sampleTitle)
+        expect(await latest()).toBe(10)
+    })
+
+    it("is read again once the reader ticked the browser session box", async () => {
+        expect(await setSiteSession(ORIGIN, true)).toBe(true)
+        await recheck()
+
+        expect(asked.every(request => request.credentials === "include")).toBe(true)
+        expect(row()).toEqual([])
+        expect(await latest()).toBe(11)
     })
 })

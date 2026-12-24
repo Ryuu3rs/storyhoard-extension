@@ -1851,9 +1851,10 @@
                 <div class="slim-notice" role="status" data-site-gate-notice>
                     <span class="slim-notice-dot" aria-hidden="true"></span>
                     <span class="slim-notice-text"
-                        >{waiting} title{waiting === 1 ? "" : "s"} update once you open {siteGateNotice.length === 1
-                            ? "their site"
-                            : "their sites"}.</span>
+                        >{waiting === 1 ? "1 title waits" : `${waiting} titles wait`} for a browser check on {siteGateNotice.length ===
+                        1
+                            ? "1 site"
+                            : `${siteGateNotice.length} sites`}.</span>
                     {#if siteGateNotice.length === 1}
                         <button type="button" class="btn-sm" onclick={() => openExternal(siteGateNotice[0]!.openUrl)}
                             >Open site</button>
