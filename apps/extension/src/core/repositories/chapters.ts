@@ -590,7 +590,8 @@ export function partsFiledWhole(stored: readonly ChapterRecord[], listed: readon
 }
 
 // Whether a visit was filed under the whole number of a chapter published in parts ("chapter-5-part-2" once read as 5),
-// and this is that part.
+// or of a half chapter whose site was not known yet to end every address in the same words ("chapter-12-5-vf"), and
+// this is that part or half.
 export function isPartFiledWhole(
     visit: { url: string; sortKey: number },
     chapter: { url: string; sortKey: number }
@@ -600,7 +601,8 @@ export function isPartFiledWhole(
     return (
         address !== undefined &&
         address === chapterAddressKey(chapter.url) &&
-        partNumbersIn(chapter.url, visit.sortKey).includes(chapter.sortKey)
+        (partNumbersIn(chapter.url, visit.sortKey).includes(chapter.sortKey) ||
+            misreadFrom(chapter.url, chapter.sortKey, visit.sortKey) === "title")
     )
 }
 

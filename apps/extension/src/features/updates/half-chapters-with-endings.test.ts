@@ -46,6 +46,9 @@ const { addSourceHandlers } = await import("../sources/add-source-handlers")
 const { clearSourceResponseCaches } = await import("../sources/sources")
 const { beginUserSourcesInit } = await import("../../background/user-sources-ready")
 const { captureChapter } = await import("../on-page/capture")
+const { recordObservedChapters } = await import("../on-page/observed-chapter-list")
+const { trackExternalChapter } = await import("../../core/repositories/chapters")
+const { applyUpdateCheckResult } = await import("../../core/repositories/library")
 const { checkUpdates } = await import("./handlers")
 
 const HOST = "reader.example"
@@ -114,7 +117,16 @@ async function check() {
     return updateStatus as { checked: number; updated: number }
 }
 
-async function chapters() {
+async function fresh() {
+    fakeBrowser.reset()
+    shown = undefined
+    await _resetProtectedStoreForTests()
+    beginUserSourcesInit(async () => undefined)
+    sourceRegistry.unregister(HOST)
+    for (const table of db.tables) await table.clear()
+}
+
+async function chapterRows() {
     const done = new Set((await db.progress.toArray()).filter(row => row.completed).map(row => row.chapterId))
     return (await db.chapters.toArray())
         .sort((a, b) => a.sortKey - b.sortKey)
@@ -140,12 +152,7 @@ describe.each(CASES)("a site %s, whose chapters all end in %s", (name, ending) =
     const list = (...numbers: string[]) => (listed = numbers.map(number => at(`${number}${ending}`)))
 
     beforeEach(async () => {
-        fakeBrowser.reset()
-        shown = undefined
-        await _resetProtectedStoreForTests()
-        beginUserSourcesInit(async () => undefined)
-        sourceRegistry.unregister(HOST)
-        for (const table of db.tables) await table.clear()
+        await fresh()
         list("12", "11-5", "11", "10")
         await add(ending)
         await captureChapter(at(`11${ending}`))
@@ -153,7 +160,7 @@ describe.each(CASES)("a site %s, whose chapters all end in %s", (name, ending) =
     })
 
     it("lists whole and half chapters under their own numbers", async () => {
-        expect(await chapters()).toEqual([
+        expect(await chapterRows()).toEqual([
             `10${ending} = 10`,
             `11${ending} = 11 read`,
             `11-5${ending} = 11.5`,
@@ -164,7 +171,7 @@ describe.each(CASES)("a site %s, whose chapters all end in %s", (name, ending) =
     it("announces a new half chapter", async () => {
         list("12-5", "12", "11-5", "11", "10")
         expect(await check()).toMatchObject({ checked: 1, updated: 1 })
-        expect(await chapters()).toContain(`12-5${ending} = 12.5`)
+        expect(await chapterRows()).toContain(`12-5${ending} = 12.5`)
     })
 
     it.each(["before", "after"])("marks only the half chapter read when it is opened %s the check", async when => {
@@ -172,20 +179,44 @@ describe.each(CASES)("a site %s, whose chapters all end in %s", (name, ending) =
         if (when === "after") await check()
         await captureChapter(at(`13-5${ending}`))
         await check()
-        expect((await chapters()).slice(-2)).toEqual([`13${ending} = 13`, `13-5${ending} = 13.5 read`])
+        expect((await chapterRows()).slice(-2)).toEqual([`13${ending} = 13`, `13-5${ending} = 13.5 read`])
         expect(await db.manga.toArray()).toMatchObject([{ lastReadChapterNumber: 13.5, latestChapterNumber: 13.5 }])
     })
 })
 
-describe("a site whose chapters end in their own titles", () => {
-    beforeEach(async () => {
-        fakeBrowser.reset()
-        shown = undefined
-        await _resetProtectedStoreForTests()
-        beginUserSourcesInit(async () => undefined)
-        sourceRegistry.unregister(HOST)
-        for (const table of db.tables) await table.clear()
+describe("a half chapter opened before anything shows how its site ends an address", () => {
+    const row = (number: number, tail: string) => ({
+        id: `${HOST}:chapter:demo:${number}`,
+        mangaId: `${HOST}:manga:demo`,
+        sourceId: HOST,
+        title: `Ch.${number}`,
+        url: folder(tail),
+        sortKey: number
     })
+
+    it.each(["an update check", "a list shown on the page"])("takes its reading along once %s names it", async how => {
+        await fresh()
+        const series = { sourceMangaId: "demo", mangaUrl: `https://${HOST}/manga/demo` }
+        const visit = { url: folder("12-5-vf"), sourceId: HOST, number: 12, mangaInfo: series }
+        const { mangaId } = await trackExternalChapter(visit)
+        const chapters = [row(13, "13-vf"), row(12.5, "12-5-vf"), row(12, "12-vf")]
+        if (how === "an update check") {
+            await applyUpdateCheckResult({
+                mangaId,
+                chapters,
+                latest: chapters[0],
+                previousLatestChapterId: undefined,
+                previousLatestChapterNumber: undefined,
+                profileListed: true
+            })
+        } else await recordObservedChapters({ mangaId, chapters })
+        expect(await chapterRows()).toEqual(["12-vf = 12", "12-5-vf = 12.5 read", "13-vf = 13"])
+        expect(await db.manga.get(mangaId)).toMatchObject({ lastReadChapterNumber: 12.5, latestChapterNumber: 13 })
+    })
+})
+
+describe("a site whose chapters end in their own titles", () => {
+    beforeEach(fresh)
 
     it("keeps a number that opens a title out of the chapter's number", async () => {
         listed = ["15-100-days-left", "14-2-years-later", "13-2-enemies", "12-the-big-fight", "11-home"].map(folder)
@@ -193,7 +224,7 @@ describe("a site whose chapters end in their own titles", () => {
         await captureChapter(folder("12-the-big-fight"))
         await captureChapter(folder("14-2-years-later"))
         await check()
-        expect(await chapters()).toEqual([
+        expect(await chapterRows()).toEqual([
             "11-home = 11",
             "12-the-big-fight = 12 read",
             "13-2-enemies = 13",

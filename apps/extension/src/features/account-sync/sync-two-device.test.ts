@@ -1316,6 +1316,43 @@ describe("a chapter in parts, on a device with this version and one with version
         }
         for (const device of [a, b]) await settled(device)
     })
+
+    it.each(SEEDS)("a half chapter before the site's own words, read as 5 and then as 5.5 (seed %i)", async seed => {
+        const at = (number: string) => `/manga/quiet/chapter-${number}-vf`
+        const [a, b] = await startWith({ ...stored, lastReadChapterNumber: 4, latestChapterNumber: 5.5 })
+        const listVf = () => {
+            tick()
+            const { allowedOrigins, match, ownerOf, numberOf } = detectedPageFor(site + at("5"))!
+            const items = ["5-5", "5", "4", "3"].map(number => ({ url: site + at(number), text: "Read" }))
+            const page = { sourceId: src, allowedOrigins, match, ownerOf, numberOf, numberFromUrl: true }
+            const chapters = chaptersFromObservedList({ ...page, sourceMangaId: "quiet", mangaId, items })
+            return recordObservedChapters({ mangaId, chapters })
+        }
+        await on(a, () => here(at("5-5")))
+        const steps = shuffle(
+            [
+                () => on(a, listVf),
+                () => on(a, listVf),
+                () => on(b, () => visit(at("5-5"), 5.5)),
+                () => on(b, () => visit(at("4"), 4)),
+                () => sync(a),
+                () => sync(b)
+            ],
+            rng(seed)
+        )
+        for (const step of steps) await step()
+        await converge(a, b)
+        const held = a.reading.chapters as { id: string; url: string; sortKey: number }[]
+        expect(held.sort((x, y) => x.sortKey - y.sortKey).map(row => [row.url, row.sortKey])).toEqual(
+            ["3", "4", "5", "5-5"].map(number => [site + at(number), Number(number.replace("-", "."))])
+        )
+        const read = (a.reading.progress as { chapterId: string }[]).map(row => row.chapterId)
+        expect(read).toEqual([held.find(row => row.sortKey === 5.5)!.id])
+        for (const row of [a.manga[0], b.manga[0], account.rows.get(mangaId)]) {
+            expect(row).toMatchObject({ lastReadChapterNumber: 5.5, latestChapterNumber: 5.5 })
+        }
+        for (const device of [a, b]) await settled(device)
+    })
 })
 
 // A turns a site on, or adds it, while chapters of it are open in other tabs there.
