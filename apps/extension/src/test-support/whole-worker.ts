@@ -1,0 +1,284 @@
+import "fake-indexeddb/auto"
+import Dexie from "dexie"
+import { IDBFactory } from "fake-indexeddb"
+import { vi } from "vitest"
+import { fakeBrowser } from "wxt/testing"
+import { storageReturnsCopies } from "./fake-storage"
+import { databaseQuiet, moveClockTo, skipPauses } from "./skip-pauses"
+
+// The real background entry point in a fake browser, driven only by what a browser and its pages send it: tab events,
+// messages, the install event. Only the network, the browser and the pauses are faked. `load` names the entry point, so
+// the same steps run on this version and on the exported code of a released one (fixtures/released-0.35.3). What a
+// device holds can be saved as plain data and put into the next worker, whichever version that one is.
+
+const LONGEST_PAUSE_MS = 4000
+const PAGE = { url: "chrome-extension://storyhoard/app.html" }
+const TAB = 7
+const MINUTE = 60_000
+// When a device that holds nothing yet is first used.
+const FIRST_DAY = Date.UTC(2026, 11, 1, 8)
+
+type Listener = (...args: unknown[]) => unknown
+type SavedStore = {
+    name: string
+    keyPath: string | string[] | null
+    autoIncrement: boolean
+    indexes: { name: string; keyPath: string | string[]; unique: boolean; multiEntry: boolean }[]
+    rows: unknown[]
+}
+type Message = { type: string } & Record<string, unknown>
+type SavedDatabase = { name: string; version: number; stores: SavedStore[] }
+export type SavedDevice = { at: number; databases: SavedDatabase[]; storage: Record<string, unknown> }
+
+// A page of the fake web. A `reader` page looks like a chapter to the extension's page check.
+export type WebPage = { title: string; links: { href: string; text: string }[]; reader?: boolean }
+export type Web = {
+    page: (url: string) => WebPage | undefined
+    // The account server, asked for every address under /api/.
+    api?: (url: URL, init: RequestInit | undefined) => unknown
+}
+
+const settled = <T>(request: IDBRequest<T>) =>
+    new Promise<T>((resolve, reject) => {
+        request.onsuccess = () => resolve(request.result)
+        request.onerror = () => reject(request.error)
+    })
+const finished = (transaction: IDBTransaction) =>
+    new Promise<void>((resolve, reject) => {
+        transaction.oncomplete = () => resolve()
+        transaction.onabort = () => reject(transaction.error)
+    })
+
+async function saveDatabases(factory: IDBFactory): Promise<SavedDatabase[]> {
+    const saved: SavedDatabase[] = []
+    for (const { name } of await factory.databases()) {
+        const db = await settled(factory.open(name!))
+        const stores: SavedStore[] = []
+        for (const storeName of db.objectStoreNames) {
+            const store = db.transaction(storeName).objectStore(storeName)
+            const rows = await settled(store.getAll())
+            const indexes = [...store.indexNames].map(indexName => {
+                const { name, keyPath, unique, multiEntry } = store.index(indexName)
+                return { name, keyPath, unique, multiEntry }
+            })
+            stores.push({
+                name: storeName,
+                keyPath: store.keyPath,
+                autoIncrement: store.autoIncrement,
+                indexes,
+                rows: structuredClone(rows)
+            })
+        }
+        saved.push({ name: name!, version: db.version, stores })
+        db.close()
+    }
+    return saved
+}
+
+async function loadDatabases(factory: IDBFactory, databases: SavedDatabase[]): Promise<void> {
+    for (const { name, version, stores } of databases) {
+        const request = factory.open(name, version)
+        request.onupgradeneeded = () => {
+            for (const { name: storeName, keyPath, autoIncrement, indexes } of stores) {
+                const store = request.result.createObjectStore(storeName, { keyPath, autoIncrement })
+                for (const { name: indexName, keyPath: on, ...options } of indexes)
+                    store.createIndex(indexName, on, options)
+            }
+        }
+        const db = await settled(request)
+        for (const store of stores.filter(({ rows }) => rows.length > 0)) {
+            const transaction = db.transaction(store.name, "readwrite")
+            for (const row of store.rows) transaction.objectStore(store.name).put(structuredClone(row))
+            await finished(transaction)
+        }
+        db.close()
+    }
+}
+
+export const rowsOf = <T>(device: SavedDevice, store: string): T[] =>
+    (device.databases.flatMap(({ stores }) => stores).find(({ name }) => name === store)?.rows ?? []) as T[]
+
+// Every browser API answers with nothing unless named here, and every listener is kept by event name.
+function installBrowser(answers: Record<string, unknown>): Map<string, Listener[]> {
+    const listeners = new Map<string, Listener[]>()
+    const node = (path: string): unknown => {
+        if (path in answers) return answers[path]
+        return new Proxy(function () {}, {
+            get: (_target, key) =>
+                key === "then" || typeof key === "symbol" ? undefined : node(path ? `${path}.${key}` : key),
+            apply: (_target, _this, args: unknown[]) => {
+                if (!path.endsWith(".addListener")) return Promise.resolve(undefined)
+                const event = path.slice(0, -".addListener".length)
+                listeners.set(event, [...(listeners.get(event) ?? []), args[0] as Listener])
+                return undefined
+            }
+        })
+    }
+    vi.stubGlobal("browser", node(""))
+    return listeners
+}
+
+// Until nothing is under way: the longest pause ends after every shorter one begun before it.
+export async function quiet(): Promise<void> {
+    await databaseQuiet()
+    await new Promise<void>(resolve => setTimeout(resolve, LONGEST_PAUSE_MS))
+    await databaseQuiet()
+}
+
+export async function startWorker(load: () => Promise<unknown>, web: Web, device?: SavedDevice) {
+    skipPauses(LONGEST_PAUSE_MS)
+    moveClockTo(device ? device.at + 60 * MINUTE : FIRST_DAY)
+    storageReturnsCopies()
+    vi.stubEnv("VITE_ANALYTICS_API_URL", "")
+    vi.stubGlobal("defineBackground", (main: () => void) => main)
+    for (const level of ["info", "warn"] as const) vi.spyOn(console, level).mockImplementation(() => {})
+    // The notice names five titles at most; the log of the check that sends it names them all.
+    let announced: string[] = []
+    vi.spyOn(console, "debug").mockImplementation((line: string, detail: unknown) => {
+        if (line.startsWith("[AMR:update-check] run "))
+            announced = (detail as { updatedTitles: string[] }).updatedTitles
+    })
+
+    // A worker the browser stopped can write nothing more: the next one gets a copy of what was stored.
+    const factory = new IDBFactory()
+    Dexie.dependencies.indexedDB = factory
+    await loadDatabases(factory, device?.databases ?? [])
+    fakeBrowser.reset()
+    await fakeBrowser.storage.local.set(structuredClone(device?.storage ?? {}))
+
+    let open: { id: number; url: string; status: string } | undefined
+    let panel: { url: string; detected: boolean } | undefined
+    const listeners = installBrowser({
+        "storage.local": fakeBrowser.storage.local,
+        "storage.session": fakeBrowser.storage.session,
+        "permissions.contains": async () => true,
+        "permissions.request": async () => true,
+        "permissions.getAll": async () => ({ origins: ["https://*/*"] }),
+        "runtime.getURL": (path = "") => `chrome-extension://storyhoard/${path.replace(/^\//, "")}`,
+        "runtime.getManifest": () => ({ version: "0.0.0", host_permissions: [] }),
+        "tabs.get": async () => open,
+        "tabs.query": async () => (open ? [open] : []),
+        "tabs.create": async () => Promise.reject(new Error("this browser opens no tabs")),
+        "scripting.executeScript": async ({ args }: { args?: unknown[] }) => {
+            if (args && open && args[0] === open.url) panel = { url: open.url, detected: args[4] === "detected" }
+            if (args || !open) return [{ result: undefined }]
+            const page = web.page(open.url)
+            return page ? [{ result: signalsOf(open.url, page) }] : []
+        }
+    })
+    vi.stubGlobal("fetch", async (input: unknown, init?: RequestInit) => {
+        const url = new URL(input instanceof Request ? input.url : String(input))
+        if (url.pathname.startsWith("/api/")) {
+            const answer = web.api?.(url, init)
+            return new Response(JSON.stringify(answer ?? {}), {
+                status: answer === undefined ? 503 : 200,
+                headers: { "content-type": "application/json" }
+            })
+        }
+        const page = web.page(url.href)
+        const response = page
+            ? new Response(htmlOf(page), { status: 200, headers: { "content-type": "text/html" } })
+            : new Response("gone", { status: 404 })
+        return Object.defineProperty(response, "url", { value: url.href })
+    })
+
+    vi.resetModules()
+    const { default: main } = (await load()) as { default: () => void }
+    main()
+    await quiet()
+
+    async function ask<T = Record<string, unknown>>(message: Message, sender: unknown = PAGE): Promise<T> {
+        const answer = listeners.get("runtime.onMessage")![0]!(message, sender)
+        const { ok, data, error } = (await answer) as { ok: boolean; data?: unknown; error?: unknown }
+        if (!ok) throw new Error(`${message.type}: ${JSON.stringify(error)}`)
+        return data as T
+    }
+    const emit = (event: string, ...args: unknown[]) => {
+        for (const listener of listeners.get(event) ?? []) listener(...args)
+    }
+    // What the panel put on a page sends by itself once it is there.
+    async function panelLoads(url: string): Promise<void> {
+        const sender = { tab: { id: TAB, url }, url }
+        const { detected } = panel!
+        if (detected) await ask({ type: "work:track-detected", url }, sender)
+        const items = web.page(url)?.links.map(({ href, text }) => ({ url: href, text })) ?? []
+        if (items.length > 0) await ask({ type: "work:record-chapter-list", url, items }, sender)
+        await ask({ type: "work:chapter-list", url }, sender)
+        await ask({ type: "chapter:siblings", url }, sender)
+    }
+
+    return {
+        ask,
+        // The browser tells a new version that it replaced an older one.
+        async updated(): Promise<void> {
+            emit("runtime.onInstalled", { reason: "update", previousVersion: "0.35.3" })
+            await quiet()
+        },
+        // The page is opened in the tab and its panel, if it got one, does what it does by itself.
+        async visit(url: string, { withPanel = true } = {}): Promise<{ detected: boolean } | undefined> {
+            // Reading a chapter takes a while.
+            moveClockTo(Date.now() + 5 * MINUTE)
+            panel = undefined
+            open = { id: TAB, url, status: "loading" }
+            emit("tabs.onUpdated", TAB, { status: "loading", url }, open)
+            await databaseQuiet()
+            open = { id: TAB, url, status: "complete" }
+            emit("tabs.onUpdated", TAB, { status: "complete" }, open)
+            await quiet()
+            if (panel && withPanel) await panelLoads(url)
+            await quiet()
+            return panel
+        },
+        // The popup's Add on the page now open.
+        async add(url: string): Promise<Record<string, unknown>> {
+            const answer = await ask({ type: "source:add-from-tab", url, tabId: TAB })
+            await quiet()
+            return answer
+        },
+        // The popup's Turn on, on a page of a stored site that is off.
+        async turnOn(url: string): Promise<Record<string, unknown>> {
+            const answer = await ask({ type: "source:turn-on", url, tabId: TAB })
+            await quiet()
+            return answer
+        },
+        // A full check for new chapters, what it says of itself and the titles it announces.
+        async check(): Promise<{ status: Record<string, unknown>; announced: string[] }> {
+            announced = []
+            moveClockTo(Date.now() + 360 * MINUTE)
+            await ask({ type: "updates:check" })
+            for (;;) {
+                await quiet()
+                const stored = (await fakeBrowser.storage.local.get()) as {
+                    updateProgress?: { running: boolean }
+                    updateStatus?: Record<string, unknown>
+                }
+                if (!stored.updateProgress?.running) return { status: stored.updateStatus ?? {}, announced }
+            }
+        },
+        async save(): Promise<SavedDevice> {
+            await quiet()
+            return {
+                at: Date.now(),
+                databases: await saveDatabases(factory),
+                storage: structuredClone(await fakeBrowser.storage.local.get())
+            }
+        }
+    }
+}
+export type WholeWorker = Awaited<ReturnType<typeof startWorker>>
+
+const escaped = (text: string) => text.replaceAll("&", "&amp;").replaceAll('"', "&quot;").replaceAll("<", "&lt;")
+const htmlOf = ({ title, links }: WebPage) =>
+    `<html><head><title>${escaped(title)}</title><meta property="og:title" content="${escaped(title)}"></head><body>${links
+        .map(({ href, text }) => `<a href="${escaped(href)}">${escaped(text)}</a>`)
+        .join("")}</body></html>`
+
+const signalsOf = (url: string, { title, links, reader }: WebPage) => ({
+    url,
+    ogTitle: title,
+    docTitle: title,
+    links,
+    images: [],
+    largeImages: reader ? 5 : 0,
+    readerContainer: !!reader
+})

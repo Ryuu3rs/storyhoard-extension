@@ -74,3 +74,8 @@ export function skipPauses(longestMs: number): void {
     }) as typeof setImmediate
     Date.now = clock
 }
+
+// After skipPauses, sets the clock those tests read. It goes on from there.
+export function moveClockTo(time: number): void {
+    skippedMs = time - real.now()
+}
