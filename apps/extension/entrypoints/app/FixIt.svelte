@@ -13,6 +13,7 @@
         groupUpdateProblems,
         hasFixItWork,
         recheckNote,
+        visitNote,
         retryTitleIds,
         listedWaiting,
         openGroups,
@@ -266,7 +267,8 @@
     })
     // Buttons waiting for the check they started, each with the start time of the last check stored before the click:
     // theirs is any other one.
-    type Recheck = { keys: string[]; before: number | undefined }
+    type NoteOf = (run: CheckRun | undefined) => string
+    type Recheck = { keys: string[]; before: number | undefined; noteOf: NoteOf }
     let rechecks = $state<Recheck[]>([])
     const PROBE_MS = 30_000
 
@@ -283,7 +285,7 @@
         const over = rechecks.filter(isOver)
         if (over.length === 0) return
         rechecks = rechecks.filter(recheck => !over.includes(recheck))
-        for (const { keys, before } of over) release(keys, recheckNote(run?.startedAt === before ? undefined : run))
+        for (const { keys, before, noteOf } of over) release(keys, noteOf(run?.startedAt === before ? undefined : run))
     }
     $effect(() => {
         const run = progress
@@ -308,7 +310,11 @@
     })
 
     // One message for every site, because the background runs one check at a time and refuses a second.
-    async function recheck(what: { sourceIds: string[] } | { mangaIds: string[] }, keys: string[]) {
+    async function recheck(
+        what: { sourceIds: string[] } | { mangaIds: string[] },
+        keys: string[],
+        noteOf: NoteOf = recheckNote
+    ) {
         for (const key of keys) {
             setBusy(key, "Re-checking…")
             notes = { ...notes, [key]: "" }
@@ -318,7 +324,7 @@
             type: "updates:check",
             ...what
         }).catch(() => undefined)
-        if (ack?.started) rechecks = [...rechecks, { keys, before }]
+        if (ack?.started) rechecks = [...rechecks, { keys, before, noteOf }]
         else if (ack?.alreadyRunning) release(keys, "Another update check is running. Try again when it finishes.")
         else if (ack?.updatePending)
             release(keys, "A new version of StoryHoard waits to be installed. Restart the browser, then try again.")
@@ -399,12 +405,14 @@
                 clearTimeout(giveUp)
                 browser.tabs.onUpdated.removeListener(onUpdated)
                 browser.tabs.onRemoved.removeListener(onRemoved)
-                void recheck({ sourceIds: [row.sourceId] }, [row.origin])
+                const ticked = () => siteSessions.find(site => site.origin === row.origin)?.enabled
+                const sent = ticked()
+                void recheck({ sourceIds: [row.sourceId] }, [row.origin], run => visitNote(run, sent, ticked()))
             }
             const onUpdated = (id: number, info: { status?: string }) => {
-                if (id !== tabId || info.status !== "complete") return
+                if (id !== tabId || !info.status) return
                 clearTimeout(settle)
-                settle = setTimeout(finish, 6000)
+                if (info.status === "complete") settle = setTimeout(finish, 6000)
             }
             const onRemoved = (id: number) => {
                 if (id === tabId) finish()
