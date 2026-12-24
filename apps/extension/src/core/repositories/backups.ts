@@ -24,6 +24,8 @@ import {
     sourceLinkRecordSchema,
     readingProgressSchema
 } from "@amr/contracts"
+import { isNumberedChapter } from "@amr/source-sdk"
+import { chapterPage } from "../chapter-urls"
 import { type SourcePref, sanitizeSourceName } from "../source-labels"
 import { isPublicCoverUrl } from "../cover-url"
 import { normalizeTitle } from "@amr/normalize"
@@ -825,6 +827,9 @@ export async function importDatabase(
                         )
                     }
                     if (sourceLinksToWrite.length > 0) await db.sourceLinks.bulkPut(sourceLinksToWrite)
+                    // Read before the file's rows take the place of the library's.
+                    const stored = historyToWrite.length > 0 ? await db.historyEvents.toArray() : []
+                    const heldRows = await db.chapters.bulkGet(stored.map(h => h.chapterId))
                     if (chaptersToWrite.length > 0) await db.chapters.bulkPut(chaptersToWrite)
                     if (candidateProgress.length > 0) {
                         // Progress isn't covered by mergeManga's position rules. Take the fresher
@@ -849,15 +854,29 @@ export async function importDatabase(
                     if (historyToWrite.length > 0) {
                         // History carries no stable natural key, so re-importing the same backup or a
                         // routine sync:pull (both merge without clearing) would multiply events and
-                        // inflate stats. Dedup against existing rows by their natural identity.
-                        const key = (h: Omit<HistoryEvent, "id">) =>
-                            `${h.mangaId}|${h.chapterId}|${h.type}|${h.occurredAt}`
-                        const seenHistory = new Set((await db.historyEvents.toArray()).map(key))
+                        // inflate stats. An event of the file is a stored one of the same title, type and moment
+                        // when it names the same chapter: by its id, or by its page or number, as the library can
+                        // hold that chapter under another id by now. Without a chapter row only the id can tell.
+                        // Two events of the file are the same by id only, so a stored event stands for one of
+                        // them, and for the one with its own id when the file has that.
+                        const namesOf = (h: Omit<HistoryEvent, "id">, row?: ChapterRecord) =>
+                            [h.chapterId]
+                                .concat((row && chapterPage(row.url)) ?? [])
+                                .concat(isNumberedChapter(row?.sortKey) ? String(row!.sortKey) : [])
+                                .map(name => `${h.mangaId}|${h.type}|${h.occurredAt}|${name}`)
+                        const inFile = new Set(historyToWrite.flatMap(h => namesOf(h)))
+                        const known = new Map<string, string[]>()
+                        stored.forEach((h, at) => {
+                            const names = namesOf(h, inFile.has(namesOf(h)[0]!) ? undefined : heldRows[at])
+                            for (const name of names) known.set(name, names)
+                        })
+                        const fileRows = new Map(data.chapters.map(row => [row.id, row]))
                         const historyDeduped = historyToWrite.filter(h => {
-                            const k = key(h)
-                            if (seenHistory.has(k)) return false
-                            seenHistory.add(k)
-                            return true
+                            const names = namesOf(h, fileRows.get(h.chapterId))
+                            if (!inFile.delete(names[0]!)) return false
+                            const same = names.map(name => known.get(name)).find(Boolean)
+                            for (const name of same ?? []) known.delete(name)
+                            return !same
                         })
                         if (historyDeduped.length > 0) await db.historyEvents.bulkAdd(historyDeduped)
                     }
