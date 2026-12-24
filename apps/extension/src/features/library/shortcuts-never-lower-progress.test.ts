@@ -34,7 +34,6 @@ const { captureChapter } = await import("../on-page/capture")
 const { registerProfile } = await import("../sources/arch-sources")
 const { libraryHandlers } = await import("./handlers")
 const { catchUp } = await import("./catch-up")
-const { effectiveReadingStatus } = await import("./reading-status")
 const { updateSettings } = await import("../../settings")
 
 const SITE = "reader.example"
@@ -172,7 +171,6 @@ describe("a shortcut that marks a title read", () => {
         expect(mentions(/\bsetChapterNumbers\b/g)).toEqual([
             "src/core/repositories/titles.ts",
             "src/features/library/handlers.ts",
-            "src/features/library/handlers.ts",
             "src/features/library/handlers.ts"
         ])
     })
@@ -195,27 +193,22 @@ describe("Caught up on a title read past the latest", () => {
         const row = { ...title(SITE, 45), ...PLACE, lastReadAt: Date.now(), ...extra }
         await db.manga.put(row)
         const answer = await catchUp({ ...row, lastReadChapterNumber: 12 })
-        const stored = (await db.manga.get(row.id))!
-        return { row, answer, stored, status: effectiveReadingStatus(stored, { autoPauseDays: 30, now: Date.now() }) }
+        return { row, answer, stored: (await db.manga.get(row.id))! }
     }
 
-    it.each([
-        ["paused", { readingStatus: "paused" }],
-        ["paused long ago", { readingStatus: "paused", lastReadAt: LONG_AGO }],
-        ["dropped", { readingStatus: "dropped" }],
-        ["auto-paused", { lastReadAt: LONG_AGO }]
-    ] as const)("brings a %s title back to reading, at its own chapter", async (_, extra) => {
-        const { stored, answer, status } = await caughtUp(extra)
-        expect(status).toBe("reading")
+    it.each(["paused", "dropped"] as const)("clears a %s status, at its own chapter and read time", async status => {
+        const { row, stored, answer } = await caughtUp({ readingStatus: status })
+        const { readingStatus: _, ...rest } = row
         expect(answer).toEqual({})
-        expect(stored).toMatchObject({ lastReadChapterNumber: 45, ...PLACE })
-        expect(stored.progressResetAt).toBeUndefined()
+        const stamps = { readingStatusUpdatedAt: expect.any(Number), updatedAt: expect.any(Number) }
+        expect(stored).toEqual({ ...rest, ...stamps })
     })
 
     it.each([
         ["being read", {}],
         ["planned", { readingStatus: "planning" }],
-        ["put On Hold by the reader", { onHold: true, lastReadAt: LONG_AGO }]
+        ["auto-paused", { lastReadAt: LONG_AGO }],
+        ["put On Hold by the reader", { onHold: true }]
     ] as const)("does not write a title that is %s", async (_, extra) => {
         const { row, stored, answer } = await caughtUp(extra)
         expect(stored).toEqual(row)

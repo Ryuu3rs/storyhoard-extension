@@ -513,14 +513,14 @@ export type TypedNumbers = {
 }
 
 // Chapter numbers typed by hand: undefined leaves one as it is, null blanks it. Lowering one on purpose is a
-// reset, and sync would refuse it without the stamp. With `forward` (the Caught up buttons) a title already read past
-// that chapter keeps its number: the page may hold an old one, so it is checked against the stored row. Such a title
-// that is paused, dropped or auto-paused goes back to reading, any other is not written. Tells whether the numbers
-// were taken, or only the status changed.
+// reset, and sync would refuse it without the stamp. With `forwardOnly` (the Caught up buttons) a title already read
+// past that chapter keeps its number: the page may hold an old one, so it is checked against the stored row. Only a
+// paused or dropped status is cleared there. The read time stays, or sync would take the kept number for reading done
+// after a lower one typed on another device. Tells whether the numbers were taken, or only the status changed.
 export async function setChapterNumbers(
     mangaId: string,
     typed: TypedNumbers,
-    forward?: { autoPaused: (row: LibraryManga) => boolean }
+    forwardOnly = false
 ): Promise<boolean | "status"> {
     return await trackTitles([mangaId], () =>
         db.transaction("rw", db.manga, db.chapters, async () => {
@@ -530,10 +530,9 @@ export async function setChapterNumbers(
             const lowers = (next: number | null, current: number | undefined) =>
                 current !== undefined && (next === null || next < current)
             const putAside = before?.readingStatus === "paused" || before?.readingStatus === "dropped"
-            const resumed = { lastReadAt: now, ...(putAside ? setStatus(undefined, now) : {}) }
-            if (forward && !before) return false
-            if (forward && lowers(typed.lastReadChapterNumber ?? null, before?.lastReadChapterNumber)) {
-                if (!putAside && !forward.autoPaused(before!)) return false
+            const resumed = putAside ? setStatus(undefined, now) : {}
+            if (forwardOnly && (!before || lowers(typed.lastReadChapterNumber ?? null, before.lastReadChapterNumber))) {
+                if (!putAside) return false
                 await db.manga.update(mangaId, edited(resumed, now) as Partial<LibraryManga>)
                 return "status"
             }
@@ -565,7 +564,7 @@ export async function setChapterNumbers(
                 (typeof typed.lastReadChapterId === "string" && typed.lastReadChapterId.length > 0) ||
                 typeof typed.lastReadChapterNumber === "number"
             if (advancingRead) {
-                Object.assign(patch, resumed)
+                Object.assign(patch, resumed, { lastReadAt: now })
             } else if (typed.lastReadChapterNumber === null) {
                 // Blanking means not started, so the read position's time goes too.
                 patch["lastReadAt"] = undefined

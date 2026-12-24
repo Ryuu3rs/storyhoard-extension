@@ -855,35 +855,26 @@ describe("setChapterNumbers", () => {
         expect(after).toMatchObject({ progressResetAt: AT, updatedAt: AT })
     })
 
-    const FORWARD = { autoPaused: (): boolean => false }
-
     it("forward: a title already read further is left whole, and says so", async () => {
         const ahead = title(ID, { lastReadChapterNumber: 9, lastReadAt: 900 })
         await db.manga.put(ahead)
-        expect(await intents.setChapterNumbers(ID, { lastReadChapterNumber: 4 }, FORWARD)).toBe(false)
+        expect(await intents.setChapterNumbers(ID, { lastReadChapterNumber: 4 }, true)).toBe(false)
         expect(await row()).toEqual(ahead)
-        expect(await intents.setChapterNumbers(ID, { lastReadChapterNumber: 12 }, FORWARD)).toBe(true)
+        expect(await intents.setChapterNumbers(ID, { lastReadChapterNumber: 12 }, true)).toBe(true)
         expect(await row()).toMatchObject({ lastReadChapterNumber: 12, lastReadAt: AT })
-        expect(await intents.setChapterNumbers("demo:manga:gone", { lastReadChapterNumber: 2 }, FORWARD)).toBe(false)
+        expect(await intents.setChapterNumbers("demo:manga:gone", { lastReadChapterNumber: 2 }, true)).toBe(false)
     })
 
-    it.each([
-        ["paused", { readingStatus: "paused", readingStatusUpdatedAt: 200 }, FORWARD, { readingStatusUpdatedAt: AT }],
-        ["dropped", { readingStatus: "dropped", readingStatusUpdatedAt: 200 }, FORWARD, { readingStatusUpdatedAt: AT }],
-        ["auto-paused", {}, { autoPaused: (): boolean => true }, {}]
-    ] as const)(
-        "forward: a %s title read further goes back to reading and keeps its place",
-        async (_, status, forward, cleared) => {
+    it.each(["paused", "dropped"] as const)(
+        "forward: a %s title read further loses only that status, at its own chapter and read time",
+        async readingStatus => {
             const place = { lastReadChapterNumber: 9.5, lastReadChapterId: `${ID}:chapter:9.5`, progressResetAt: 50 }
-            const ahead = title(ID, {
-                ...place,
-                lastReadChapterUrl: `${HOST}/night-walker/9-5`,
-                latestChapterNumber: 4
-            })
-            await db.manga.put({ ...ahead, ...status, lastReadAt: 900 })
+            const link = `${HOST}/night-walker/9-5`
+            const ahead = title(ID, { ...place, lastReadChapterUrl: link, latestChapterNumber: 4, lastReadAt: 900 })
+            await db.manga.put({ ...ahead, readingStatus, readingStatusUpdatedAt: 200 })
             const typed = { lastReadChapterNumber: 4, lastReadChapterId: `${ID}:chapter:4` }
-            expect(await intents.setChapterNumbers(ID, typed, forward)).toBe("status")
-            expect(await row()).toEqual({ ...ahead, ...cleared, lastReadAt: AT, updatedAt: AT })
+            expect(await intents.setChapterNumbers(ID, typed, true)).toBe("status")
+            expect(await row()).toEqual({ ...ahead, readingStatusUpdatedAt: AT, updatedAt: AT })
         }
     )
 
@@ -897,7 +888,7 @@ describe("setChapterNumbers", () => {
                 return stored
             })) as never)
         const typed = { lastReadChapterNumber: 7, lastReadChapterId: `${ID}:chapter:7` }
-        expect(await intents.setChapterNumbers(ID, typed, FORWARD)).toBe(true)
+        expect(await intents.setChapterNumbers(ID, typed, true)).toBe(true)
         expect(furtherRead).toBeDefined()
         await furtherRead
         expect((await row()).lastReadChapterNumber).toBe(9)

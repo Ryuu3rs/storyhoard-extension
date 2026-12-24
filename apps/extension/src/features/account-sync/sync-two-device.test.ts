@@ -6027,7 +6027,7 @@ describe("Caught up on a title one device read past the newest listed chapter", 
             const request = { type: "library:numbers", mangaId: "t", lastReadChapterNumber: 40, forwardOnly: true }
             return libraryHandlers["library:numbers"]!(request as never, ctx)
         })
-    const typed = (device: Device, lastReadChapterNumber: number) =>
+    const typed = (device: Device, lastReadChapterNumber: number | null) =>
         on(device, () => {
             tick()
             return titles.setChapterNumbers("t", { lastReadChapterNumber })
@@ -6070,6 +6070,39 @@ describe("Caught up on a title one device read past the newest listed chapter", 
         await converge(a, b)
         expect(both(a, b)).toEqual([12, 12, 12])
     })
+
+    // B presses Caught up before it has pulled what A did. Clearing the status there is no reading, so the number A
+    // set stays: a misread chapter corrected, progress moved back, and Reset progress.
+    it.each(
+        (["paused", "dropped"] as const).flatMap(status =>
+            (
+                [
+                    [450, 40],
+                    [45, 12],
+                    [45, null]
+                ] as const
+            ).flatMap(([from, to]) => SEEDS.map(seed => ({ status, from, to, seed })))
+        )
+    )(
+        "$from lowered to $to on A wins over Caught up on B, $status (seed $seed)",
+        async ({ status, from, to, seed }) => {
+            const random = rng(seed)
+            const putAside = { readingStatus: status, readingStatusUpdatedAt: 1 }
+            const [a, b] = await startWith({ ...stored, ...putAside, lastReadChapterNumber: from })
+            const lowered = async () => {
+                await typed(a, to)
+                if (random() < 0.5) await sync(a)
+            }
+            for (const step of shuffle([lowered, () => caughtUp(b)], random)) await step()
+            for (const step of shuffle([() => sync(a), () => sync(b)], random)) await step()
+            await converge(a, b)
+            expect(both(a, b).map(number => number ?? null)).toEqual([to, to, to])
+            for (const device of [a, b]) {
+                expect(device.manga[0]!.readingStatus ?? null).toBeNull()
+                await settled(device)
+            }
+        }
+    )
 })
 
 describe("the two-device harness", () => {
