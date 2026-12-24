@@ -1565,6 +1565,7 @@
     // The card waits for the profile, which can still be loading when the switch is flipped. By the time it comes the
     // reader may be somewhere else, and a key pressed there must not land on Turn on.
     $effect(() => {
+        if (nav.section !== "Settings") consentAskedFrom = null
         if (!consentAskedFrom || !consentCard) return
         const stillThere = document.activeElement === consentAskedFrom
         consentAskedFrom = null
