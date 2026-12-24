@@ -1,0 +1,235 @@
+import "fake-indexeddb/auto"
+import { sourceRegistry } from "@amr/sources"
+import type { CaptureSignals } from "@amr/source-engine"
+import { beforeEach, describe, expect, it, vi } from "vitest"
+import { fakeBrowser } from "wxt/testing"
+import type { HandlerContext } from "../../background/handler-types"
+import { db } from "../../core/db/database"
+import { _resetProtectedStoreForTests } from "../../core/protected-store"
+import { skipPauses } from "../../test-support/skip-pauses"
+import { storageReturnsCopies } from "../../test-support/fake-storage"
+
+// Sites that put the same words after every chapter number ("chapter-12-vf"), whichever words those are. Half chapters
+// ("chapter-12-5-vf") go through adding the site, the update check and a visit; only the network and the browser are faked.
+
+skipPauses(4000)
+storageReturnsCopies()
+vi.mock("./notifications", () => ({ notifyNewChapters: vi.fn() }))
+const yes = async () => true
+let shown: CaptureSignals | undefined
+vi.stubGlobal("browser", {
+    ...fakeBrowser,
+    permissions: { contains: yes, request: yes, remove: yes, getAll: async () => ({ origins: [] }) },
+    tabs: {
+        get: async () => ({ id: 7, url: shown?.url }),
+        query: async () => [],
+        create: async () => Promise.reject(new Error("no tab"))
+    },
+    scripting: { executeScript: async () => (shown ? [{ result: shown }] : []) },
+    runtime: { getURL: (p: string) => `chrome-extension://id/${p}`, getManifest: () => ({ host_permissions: [] }) },
+    action: { setBadgeBackgroundColor: yes, setBadgeText: yes },
+    alarms: { create: vi.fn(), clear: vi.fn() }
+})
+let listed: string[] = []
+vi.stubGlobal("fetch", async (input: unknown) => {
+    const url = String(input instanceof Request ? input.url : input)
+    const links = listed.map(address => `<a href="${address}">Chapter</a>`).join("")
+    const page = `<html><head><title>Demo Title</title></head><body>${links}</body></html>`
+    const found = /\/demo\/?$/.test(new URL(url).pathname)
+    return Object.defineProperty(new Response(found ? page : "gone", { status: found ? 200 : 404 }), "url", {
+        value: url
+    })
+})
+
+const { resyncStoredArchProfiles } = await import("../sources/arch-sources")
+const { addSourceHandlers } = await import("../sources/add-source-handlers")
+const { clearSourceResponseCaches } = await import("../sources/sources")
+const { beginUserSourcesInit } = await import("../../background/user-sources-ready")
+const { captureChapter } = await import("../on-page/capture")
+const { recordObservedChapters } = await import("../on-page/observed-chapter-list")
+const { trackExternalChapter } = await import("../../core/repositories/chapters")
+const { applyUpdateCheckResult } = await import("../../core/repositories/library")
+const { checkUpdates } = await import("./handlers")
+
+const HOST = "reader.example"
+const NUMBER = "[0-9]{1,6}(?:[._-][0-9]{1,6})?"
+type Site = { at: (tail: string) => string; add: (ending: string) => Promise<void> }
+
+// The site as 0.35.3 stored it, with the words after the number fixed in both patterns.
+async function keptBy0353(start: string, slug: string, ending: string, seriesPath: string) {
+    await db.archProfiles.put({
+        id: HOST,
+        importedAt: 1,
+        origin: "user",
+        profile: {
+            profileFormat: 2,
+            id: HOST,
+            name: "Reader",
+            engine: "generic",
+            numberingKind: "chapter",
+            origin: `https://${HOST}`,
+            domains: [HOST],
+            languages: ["en"],
+            capabilities: ["chapters", "manga"],
+            requestRateLimit: { requests: 3, intervalMs: 1000 },
+            origins: [`https://${HOST}/*`],
+            match: { manga: `^${seriesPath}([^/]+)/?$`, chapter: `^${start}${slug}chapter-(${NUMBER})${ending}/?$` },
+            series: { titlePattern: "<title>(?<title>[^<]+)</title>", urlTemplate: `${seriesPath}{slug}` },
+            list: {
+                itemPattern: `href=["'](?<chapterUrl>(?:(?:https?:)?//[^"'/]+)?${start}${slug.replace(/^\(.*\)/, "{slug}")}chapter-(?<chapterNumber>${NUMBER})${ending}/?)["']`
+            }
+        }
+    })
+    await resyncStoredArchProfiles()
+}
+
+async function addFromTab(url: string) {
+    shown = {
+        url,
+        ogTitle: "Demo Title Chapter 11",
+        links: listed.map(href => ({ href, text: "Chapter" })),
+        images: []
+    }
+    const popup = { sender: { url: "chrome-extension://id/popup.html" } } as unknown as HandlerContext
+    const added = await addSourceHandlers["source:add-from-tab"]!({ type: "source:add-from-tab", url, tabId: 7 }, popup)
+    expect(added).toMatchObject({ ok: true })
+}
+
+const folder = (tail: string) => `https://${HOST}/manga/demo/chapter-${tail}`
+const flat = (tail: string) => `https://${HOST}/demo-chapter-${tail}`
+const SITES: Record<string, Site> = {
+    "in a series folder, added in 0.35.3": {
+        at: folder,
+        add: ending => keptBy0353("/manga/", "([^/]+)/", ending.replace(".", "\\."), "/manga/")
+    },
+    "with the series in the chapter's name, added in 0.35.3": {
+        at: flat,
+        add: ending => keptBy0353("/", `([^/"'<>]+?)[-_]`, ending.replace(".", "\\."), "/")
+    },
+    "in a series folder, added now": { at: folder, add: ending => addFromTab(folder(`11${ending}`)) },
+    "with the series in the chapter's name, added now": { at: flat, add: ending => addFromTab(flat(`11${ending}`)) }
+}
+
+async function check() {
+    clearSourceResponseCaches()
+    await checkUpdates()
+    const { updateStatus } = await fakeBrowser.storage.local.get("updateStatus")
+    return updateStatus as { checked: number; updated: number }
+}
+
+async function fresh() {
+    fakeBrowser.reset()
+    shown = undefined
+    await _resetProtectedStoreForTests()
+    beginUserSourcesInit(async () => undefined)
+    sourceRegistry.unregister(HOST)
+    for (const table of db.tables) await table.clear()
+}
+
+async function chapterRows() {
+    const done = new Set((await db.progress.toArray()).filter(row => row.completed).map(row => row.chapterId))
+    return (await db.chapters.toArray())
+        .sort((a, b) => a.sortKey - b.sortKey)
+        .map(row => `${row.url.split("chapter-")[1]} = ${row.sortKey}${done.has(row.id) ? " read" : ""}`)
+}
+
+const ENDINGS = [
+    "-vf",
+    "-online",
+    "-read-online",
+    "-manga",
+    "-free",
+    "-eng-li",
+    "-raw",
+    "-scan-vf-hd",
+    "_vf",
+    "-vf.html"
+]
+const CASES = Object.keys(SITES).flatMap(site => ENDINGS.map(ending => [site, ending] as const))
+
+describe.each(CASES)("a site %s, whose chapters all end in %s", (name, ending) => {
+    const { at, add } = SITES[name]!
+    const list = (...numbers: string[]) => (listed = numbers.map(number => at(`${number}${ending}`)))
+
+    beforeEach(async () => {
+        await fresh()
+        list("12", "11-5", "11", "10")
+        await add(ending)
+        await captureChapter(at(`11${ending}`))
+        await check()
+    })
+
+    it("lists whole and half chapters under their own numbers", async () => {
+        expect(await chapterRows()).toEqual([
+            `10${ending} = 10`,
+            `11${ending} = 11 read`,
+            `11-5${ending} = 11.5`,
+            `12${ending} = 12`
+        ])
+    })
+
+    it("announces a new half chapter", async () => {
+        list("12-5", "12", "11-5", "11", "10")
+        expect(await check()).toMatchObject({ checked: 1, updated: 1 })
+        expect(await chapterRows()).toContain(`12-5${ending} = 12.5`)
+    })
+
+    it.each(["before", "after"])("marks only the half chapter read when it is opened %s the check", async when => {
+        list("13-5", "13", "12", "11-5", "11", "10")
+        if (when === "after") await check()
+        await captureChapter(at(`13-5${ending}`))
+        await check()
+        expect((await chapterRows()).slice(-2)).toEqual([`13${ending} = 13`, `13-5${ending} = 13.5 read`])
+        expect(await db.manga.toArray()).toMatchObject([{ lastReadChapterNumber: 13.5, latestChapterNumber: 13.5 }])
+    })
+})
+
+describe("a half chapter opened before anything shows how its site ends an address", () => {
+    const row = (number: number, tail: string) => ({
+        id: `${HOST}:chapter:demo:${number}`,
+        mangaId: `${HOST}:manga:demo`,
+        sourceId: HOST,
+        title: `Ch.${number}`,
+        url: folder(tail),
+        sortKey: number
+    })
+
+    it.each(["an update check", "a list shown on the page"])("takes its reading along once %s names it", async how => {
+        await fresh()
+        const series = { sourceMangaId: "demo", mangaUrl: `https://${HOST}/manga/demo` }
+        const visit = { url: folder("12-5-vf"), sourceId: HOST, number: 12, mangaInfo: series }
+        const { mangaId } = await trackExternalChapter(visit)
+        const chapters = [row(13, "13-vf"), row(12.5, "12-5-vf"), row(12, "12-vf")]
+        if (how === "an update check") {
+            await applyUpdateCheckResult({
+                mangaId,
+                chapters,
+                latest: chapters[0],
+                previousLatestChapterId: undefined,
+                previousLatestChapterNumber: undefined,
+                profileListed: true
+            })
+        } else await recordObservedChapters({ mangaId, chapters })
+        expect(await chapterRows()).toEqual(["12-vf = 12", "12-5-vf = 12.5 read", "13-vf = 13"])
+        expect(await db.manga.get(mangaId)).toMatchObject({ lastReadChapterNumber: 12.5, latestChapterNumber: 13 })
+    })
+})
+
+describe("a site whose chapters end in their own titles", () => {
+    beforeEach(fresh)
+
+    it("keeps a number that opens a title out of the chapter's number", async () => {
+        listed = ["15-100-days-left", "14-2-years-later", "13-2-enemies", "12-the-big-fight", "11-home"].map(folder)
+        await addFromTab(folder("12-the-big-fight"))
+        await captureChapter(folder("12-the-big-fight"))
+        await captureChapter(folder("14-2-years-later"))
+        await check()
+        expect(await chapterRows()).toEqual([
+            "11-home = 11",
+            "12-the-big-fight = 12 read",
+            "13-2-enemies = 13",
+            "14-2-years-later = 14 read",
+            "15-100-days-left = 15"
+        ])
+    })
+})

@@ -12,6 +12,7 @@ import {
     addressDecimalText,
     OPAQUE_ID_MIN,
     createOriginAllowlist,
+    halvesByEnding,
     isPlainerAddress,
     latestNumberedChapter,
     parseChapterLabel,
@@ -104,7 +105,9 @@ export function chaptersFromObservedList(
     const isOwnOrigin = createOriginAllowlist(input.allowedOrigins)
     const byNumber = new Map<number, ChapterRecord>()
     const seenUrls = new Set<string>()
-    for (const item of input.items.slice(0, MAX_OBSERVED_ITEMS)) {
+    const items = input.items.slice(0, MAX_OBSERVED_ITEMS)
+    const halfOf = halvesByEnding(items.map(item => item.url))
+    for (const item of items) {
         let url: URL
         try {
             url = new URL(item.url)
@@ -119,7 +122,8 @@ export function chaptersFromObservedList(
         if (seenUrls.has(address)) continue
         seenUrls.add(address)
         const label = sanitizePageText(sanitizeScrapedText(item.text), MAX_TITLE_LENGTH)
-        const fromUrl = input.numberFromUrl ? (input.numberOf ? input.numberOf(url) : numberInUrl(url)) : undefined
+        const read = input.numberFromUrl ? (input.numberOf ? input.numberOf(url) : numberInUrl(url)) : undefined
+        const fromUrl = usableNumber(read) ? (halfOf(address, read) ?? read) : undefined
         const number = usableNumber(fromUrl) ? fromUrl : parseChapterLabel(label).number
         if (!usableNumber(number)) continue
         const listed = byNumber.get(number)

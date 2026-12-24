@@ -84,6 +84,36 @@ export function isPlainerAddress(address: string, other: string, chapterNumber: 
     return secondNumber.test(others.slice(shared)) && !secondNumber.test(own.slice(shared))
 }
 
+const MAX_ADDRESS_LENGTH = 2000
+
+// Reads the half chapters of a site that puts the same words after every number ("chapter-12-vf", "chapter-12-5-vf"),
+// given the addresses known of one title. Two whole chapters with the same words around the number show that those words
+// are the site's, so the number in front of them is a decimal and not the start of a title. Returns the half an address
+// read as the whole number `read` names, if any.
+export function halvesByEnding(addresses: Iterable<string>): (address: string, read: number) => number | undefined {
+    const pathOf = (address: string) => (address.length > MAX_ADDRESS_LENGTH ? "" : address.split(/[?#]/)[0]!)
+    const around = (path: string, from: number, to: number) =>
+        `${path.slice(path.lastIndexOf("/", from) + 1, from)}/${path.slice(to)}`
+    const wholes = new Map<string, Set<number>>()
+    for (const address of addresses) {
+        const path = pathOf(address)
+        for (const { 0: number, index } of path.matchAll(/(?<![\d.])\d{1,6}(?=[-_][^\d/])/g)) {
+            const key = around(path, index, index + number.length)
+            wholes.set(key, (wholes.get(key) ?? new Set()).add(Number(number)))
+        }
+    }
+    return (address, read) => {
+        if (!Number.isInteger(read)) return undefined
+        const path = pathOf(address)
+        for (const { 0: number, index } of path.matchAll(/(?<![\d.])\d{1,6}[-_]\d\d?(?=[-_][^\d/])/g)) {
+            const half = Number(addressDecimalText(number))
+            const known = wholes.get(around(path, index, index + number.length))
+            if (Math.trunc(half) === read && known !== undefined && known.size > 1) return half
+        }
+        return undefined
+    }
+}
+
 export type ChapterLabelKind = "chapter" | "volume" | "season" | "unreliable"
 
 export type ChapterLabel = { number?: number; kind: ChapterLabelKind; raw: string }
