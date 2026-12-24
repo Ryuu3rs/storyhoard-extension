@@ -829,21 +829,36 @@ function reached(answered: boolean, answer?: BackgroundAnswer): void {
     for (const listener of reachListeners) listener(answered, answer)
 }
 
+// A page's wait for a background that has not been there yet, or undefined once it has answered.
+let firstAnswer: (() => Promise<void> | undefined) | undefined
+
+// A request that found no background was never delivered. One sent before a page had its first answer waits for
+// that answer and is sent again, so a page opened a moment before the background is registered loads as if
+// the background had only been slow. The probes that look for the background are never held.
+export function holdUntilFirstAnswer(wait: typeof firstAnswer): void {
+    firstAnswer = wait
+}
+
+async function deliver<T>(request: RuntimeRequest): Promise<RuntimeResponse<T>> {
+    for (;;) {
+        const answer = request.type === "health:ping" ? undefined : firstAnswer?.()
+        // Firefox answers undefined when only another open page, never the background, heard the message.
+        let message = "The background did not answer"
+        try {
+            const response = (await browser.runtime.sendMessage(request)) as RuntimeResponse<T> | undefined
+            if (typeof response === "object" && response !== null && typeof response.ok === "boolean") return response
+        } catch (error) {
+            message = errorMessage(error)
+            if (!UNREACHABLE.test(message)) throw error
+        }
+        reached(false)
+        if (!answer) throw new BackgroundUnreachableError(message)
+        await answer
+    }
+}
+
 export async function sendRuntimeMessage<T>(request: RuntimeRequest): Promise<T> {
-    let response: RuntimeResponse<T> | undefined
-    try {
-        response = (await browser.runtime.sendMessage(request)) as RuntimeResponse<T> | undefined
-    } catch (error) {
-        const message = errorMessage(error)
-        if (!UNREACHABLE.test(message)) throw error
-        reached(false)
-        throw new BackgroundUnreachableError(message)
-    }
-    // Firefox answers undefined when only another open page, never the background, heard the message.
-    if (typeof response !== "object" || response === null || typeof response.ok !== "boolean") {
-        reached(false)
-        throw new BackgroundUnreachableError("The background did not answer")
-    }
+    const response = await deliver<T>(request)
     reached(true, { type: request.type, ok: response.ok })
 
     if (!response.ok) {

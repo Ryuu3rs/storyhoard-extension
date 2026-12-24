@@ -196,6 +196,96 @@ describe("the full page when its first library read fails", { timeout: 30_000 },
     })
 })
 
+describe("the full page opened before the background is registered", { timeout: 30_000 }, () => {
+    let there: boolean
+    const reload = vi.fn()
+    const replaceState = vi.fn()
+    const openAt = async (search: string) => {
+        const location = {
+            search,
+            pathname: "/app.html",
+            href: `chrome-extension://storyhoard/app.html${search}`,
+            reload
+        }
+        Object.assign(dom.window, { location, history: { replaceState } })
+        vi.stubGlobal("location", location)
+        const { target } = await openApp()
+        return target
+    }
+    const notice = (target: Element) => target.querySelector("[data-background-down]")
+
+    beforeEach(() => {
+        there = false
+        reload.mockReset()
+        replaceState.mockReset()
+        sendMessage.mockImplementation(async (request: Request) => {
+            if (!there) throw new Error("Could not establish connection. Receiving end does not exist.")
+            if (request.type === "handoff:pending") return { ok: true, data: { handle: "demo-reader" } }
+            return answer(request)
+        })
+    })
+    afterEach(() => {
+        expect(reload).not.toHaveBeenCalled()
+        vi.stubGlobal("location", undefined)
+        Object.assign(dom.window, { location: { search: "", pathname: "/app.html", href: "" } })
+    })
+
+    it("shows the titles without ever a notice when the background is there half a second later", async () => {
+        const target = await openAt("")
+        for (let i = 0; i < 5; i++) {
+            expect(notice(target)).toBeNull()
+            expect(target.textContent).not.toContain("Your library is empty")
+            expect(target.textContent).not.toContain("could not read your library")
+            await wait(100)
+        }
+        there = true
+        await wait(500)
+        expect(target.textContent).toContain("Title c")
+        expect(notice(target)).toBeNull()
+    })
+
+    it("replaces the notice by the titles, the settings and the rest when the background comes late", async () => {
+        const target = await openAt("")
+        await wait(20_000)
+        expect(notice(target)).not.toBeNull()
+        there = true
+        await wait(MINUTE)
+        expect(notice(target)).toBeNull()
+        expect(target.textContent).toContain("Title c")
+        const { settingsStore } = await import("./ui/stores/settings.svelte")
+        expect(settingsStore.value?.searchDisabledSourceIds).toEqual(["two.example"])
+        for (const type of ["source:tracking-only", "title:unresolved", "sources:list", "source:permission:check"])
+            expect(asked(type).length).toBeGreaterThan(0)
+    })
+
+    it("still opens the title its address names, and clears the address only then", async () => {
+        const opened = new Set<string>()
+        vi.doMock("../entrypoints/app/sections/TitleDrawer.svelte", () => ({
+            default: (_anchor: unknown, props: { detailManga: { title: string } }) =>
+                opened.add(props.detailManga.title)
+        }))
+        await openAt(`?open=${encodeURIComponent(titles[1]!.id)}`)
+        await wait(20_000)
+        expect(replaceState).not.toHaveBeenCalled()
+        there = true
+        await wait(MINUTE)
+        await vi.dynamicImportSettled()
+        await wait(0)
+        expect([...opened]).toEqual(["Title b"])
+        expect(replaceState).toHaveBeenCalledOnce()
+        vi.doUnmock("../entrypoints/app/sections/TitleDrawer.svelte")
+    })
+
+    it("still asks the reader to confirm a link the welcome page handed over", async () => {
+        const target = await openAt("?confirmLink=1")
+        await wait(20_000)
+        expect(target.textContent).not.toContain("demo-reader")
+        there = true
+        await wait(MINUTE)
+        expect(target.textContent).toContain("demo-reader")
+    })
+})
+
 describe("a title changed while the first library read is slow", { timeout: 30_000 }, () => {
     it("is not put back to how it was when that read answers last", async () => {
         const lists: Array<(rows: unknown) => void> = []

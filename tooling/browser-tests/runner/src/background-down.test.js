@@ -119,6 +119,45 @@ test("a background that fails to start is named on every page, and a working one
     await expectWholeLibrary(app, popup)
 })
 
+test("pages opened before the background is there show the titles by themselves once it is", async () => {
+    // A worker whose listeners the test takes away stands for one that is not registered yet: the browser says
+    // the same to the page, that nobody is listening.
+    await context.close()
+    const background = path.join(install.extension, "background.js")
+    const working = readFileSync(background)
+    const swapBackground = script => {
+        writeFileSync(background, script)
+        rmSync(path.join(install.profile, "Default", "Service Worker"), { recursive: true, force: true })
+    }
+    swapBackground(`const on = chrome.runtime.onMessage
+const add = on.addListener.bind(on)
+const late = []
+on.addListener = listener => late.push(listener)
+globalThis.__arrive = () => late.splice(0).forEach(listener => add(listener))
+${working}`)
+    await open()
+    const worker = context.serviceWorkers()[0] ?? (await context.waitForEvent("serviceworker"))
+    await expect.poll(() => worker.evaluate(() => typeof globalThis.__arrive)).toBe("function")
+
+    const app = await openPage(context, "app")
+    const popup = await openPage(context, "popup", POPUP_SIZE)
+    for (const page of [app, popup]) {
+        await expect(page.locator(`${NOTICE} p`)).toHaveText(BACKGROUND_DOWN)
+        await expectNoFalseEmptyLibrary(page)
+        await page.evaluate(() => (globalThis.__sameDocument = true))
+    }
+
+    await worker.evaluate(() => globalThis.__arrive())
+    for (const page of [app, popup]) await expect(page.locator(NOTICE)).toHaveCount(0, { timeout: 20_000 })
+    await expectWholeLibrary(app, popup)
+    for (const page of [app, popup]) expect(await page.evaluate(() => globalThis.__sameDocument)).toBe(true)
+
+    await context.close()
+    swapBackground(working)
+    await open()
+    await expect.poll(() => context.serviceWorkers().length).toBeGreaterThan(0)
+})
+
 test("a startup step that throws costs only itself: the pages still answer", async () => {
     await context.close()
     // Without the permission there is no notifications API, so the step that listens to it throws.

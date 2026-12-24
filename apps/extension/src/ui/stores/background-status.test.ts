@@ -12,6 +12,16 @@ async function fresh() {
 
 const NO_LISTENER = "Could not establish connection. Receiving end does not exist."
 
+const MINUTE = 60_000
+
+async function expectHeldAndDown(request: Promise<unknown>, status: { down: boolean }) {
+    let settled = false
+    void request.finally(() => (settled = true))
+    await vi.advanceTimersByTimeAsync(1_000)
+    expect(status.down).toBe(true)
+    expect(settled).toBe(false)
+}
+
 beforeEach(() => {
     sendMessage.mockReset()
 })
@@ -26,30 +36,128 @@ describe("a page that cannot reach the background", () => {
             new Error("The message port closed before a response was received.")
         ]
     ])("is down after %s", async (_name, error) => {
+        vi.useFakeTimers()
         const { sendRuntimeMessage, BackgroundUnreachableError, backgroundStatus } = await fresh()
         sendMessage.mockImplementation(async () => {
             throw error
         })
+        await expectHeldAndDown(sendRuntimeMessage({ type: "library:list" }), backgroundStatus)
 
+        sendMessage.mockResolvedValue({ ok: true, data: [] })
+        await vi.advanceTimersByTimeAsync(MINUTE)
+        sendMessage.mockImplementation(async () => {
+            throw error
+        })
         await expect(sendRuntimeMessage({ type: "library:list" })).rejects.toBeInstanceOf(BackgroundUnreachableError)
         expect(backgroundStatus.down).toBe(true)
     })
 
     it("is down when nothing but another page answered (Firefox resolves undefined)", async () => {
+        vi.useFakeTimers()
         const { sendRuntimeMessage, BackgroundUnreachableError, backgroundStatus } = await fresh()
         sendMessage.mockResolvedValue(undefined)
+        await expectHeldAndDown(sendRuntimeMessage({ type: "library:list" }), backgroundStatus)
 
+        sendMessage.mockResolvedValue({ ok: true, data: [] })
+        await vi.advanceTimersByTimeAsync(MINUTE)
+        sendMessage.mockResolvedValue(undefined)
         await expect(sendRuntimeMessage({ type: "library:list" })).rejects.toBeInstanceOf(BackgroundUnreachableError)
         expect(backgroundStatus.down).toBe(true)
     })
 
-    it("stays down after a later answer, so empty defaults loaded meanwhile are never shown", async () => {
+    it("holds a read that found nobody until an answer comes, so empty defaults are never shown", async () => {
         const { sendRuntimeMessage, backgroundStatus } = await fresh()
-        sendMessage.mockRejectedValueOnce(new Error(NO_LISTENER)).mockResolvedValue({ ok: true, data: [] })
+        sendMessage.mockRejectedValueOnce(new Error(NO_LISTENER)).mockResolvedValue({ ok: true, data: ["a"] })
 
-        await sendRuntimeMessage({ type: "library:list" }).catch(() => undefined)
-        await sendRuntimeMessage({ type: "library:list" })
-        expect(backgroundStatus.down).toBe(true)
+        const missed = sendRuntimeMessage({ type: "library:list" })
+        await sendRuntimeMessage({ type: "settings:get" })
+        await expect(missed).resolves.toEqual(["a"])
+        expect(backgroundStatus.down).toBe(false)
+    })
+
+    it("asks again within half a second and shows no notice when the background is there by then", async () => {
+        vi.useFakeTimers()
+        const { sendRuntimeMessage, backgroundStatus } = await fresh()
+        sendMessage.mockRejectedValue(new Error(NO_LISTENER))
+        const list = sendRuntimeMessage({ type: "library:list" })
+        await vi.advanceTimersByTimeAsync(200)
+        expect(backgroundStatus.down).toBe(false)
+
+        sendMessage.mockResolvedValue({ ok: true, data: ["a"] })
+        await vi.advanceTimersByTimeAsync(300)
+        await expect(list).resolves.toEqual(["a"])
+        expect(backgroundStatus.down).toBe(false)
+    })
+
+    it("takes the notice away by itself when the background comes late", async () => {
+        vi.useFakeTimers()
+        const { sendRuntimeMessage, backgroundStatus } = await fresh()
+        sendMessage.mockRejectedValue(new Error(NO_LISTENER))
+        const list = sendRuntimeMessage({ type: "library:list" })
+        await vi.advanceTimersByTimeAsync(20_000)
+        expect(backgroundStatus.blocking).toBe(true)
+
+        sendMessage.mockResolvedValue({ ok: true, data: ["a"] })
+        await vi.advanceTimersByTimeAsync(MINUTE)
+        await expect(list).resolves.toEqual(["a"])
+        expect(backgroundStatus.down).toBe(false)
+    })
+
+    it("keeps the notice and asks ever more seldom while the background is broken", async () => {
+        vi.useFakeTimers()
+        const { sendRuntimeMessage, backgroundStatus } = await fresh()
+        sendMessage.mockRejectedValue(new Error(NO_LISTENER))
+        void sendRuntimeMessage({ type: "library:list" })
+        await vi.advanceTimersByTimeAsync(60 * MINUTE)
+        expect(backgroundStatus.blocking).toBe(true)
+        const requests = sendMessage.mock.calls.map(([request]) => request)
+        expect(requests.filter(({ type }) => type === "library:list")).toHaveLength(1)
+        expect(requests.some(({ reopen }) => reopen)).toBe(false)
+
+        sendMessage.mockClear()
+        await vi.advanceTimersByTimeAsync(60 * MINUTE)
+        expect(sendMessage.mock.calls.length).toBeGreaterThan(50)
+        expect(sendMessage.mock.calls.length).toBeLessThanOrEqual(60)
+    })
+
+    it("asks again after a probe that was never answered, when a read is waiting", async () => {
+        vi.useFakeTimers()
+        const { sendRuntimeMessage, backgroundStatus } = await fresh()
+        sendMessage.mockRejectedValueOnce(new Error(NO_LISTENER)).mockReturnValueOnce(new Promise(() => undefined))
+        const list = sendRuntimeMessage({ type: "library:list" })
+        await vi.advanceTimersByTimeAsync(15_300)
+        expect(backgroundStatus.blocking).toBe(true)
+
+        sendMessage.mockResolvedValue({ ok: true, data: ["a"] })
+        await vi.advanceTimersByTimeAsync(MINUTE)
+        await expect(list).resolves.toEqual(["a"])
+        expect(backgroundStatus.down).toBe(false)
+    })
+
+    it("sends a read again whose miss is heard only after another message was answered", async () => {
+        const { sendRuntimeMessage, backgroundStatus } = await fresh()
+        let miss: (error: Error) => void = () => {}
+        sendMessage
+            .mockReturnValueOnce(new Promise((_resolve, reject) => (miss = reject)))
+            .mockResolvedValue({ ok: true, data: ["a"] })
+        const list = sendRuntimeMessage({ type: "library:list" })
+        await sendRuntimeMessage({ type: "settings:get" })
+        miss(new Error(NO_LISTENER))
+        await expect(list).resolves.toEqual(["a"])
+        expect(backgroundStatus.down).toBe(false)
+    })
+
+    it("sends a held read once more, not for ever, when the background answers only probes", async () => {
+        vi.useFakeTimers()
+        const { sendRuntimeMessage, BackgroundUnreachableError } = await fresh()
+        sendMessage.mockImplementation(async ({ type }: { type: string }) => {
+            if (type === "health:ping") return { ok: true, data: true }
+            throw new Error(NO_LISTENER)
+        })
+        const outcome = sendRuntimeMessage({ type: "library:list" }).catch((error: unknown) => error)
+        await vi.advanceTimersByTimeAsync(MINUTE)
+        expect(await outcome).toBeInstanceOf(BackgroundUnreachableError)
+        expect(sendMessage.mock.calls.filter(([{ type }]) => type === "library:list")).toHaveLength(2)
     })
 
     it("is down when the startup probe has no answer in time, and up again once it answers", async () => {
