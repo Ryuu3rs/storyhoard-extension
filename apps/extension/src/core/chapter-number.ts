@@ -1,4 +1,4 @@
-import { ADDRESS_DECIMAL } from "@amr/source-sdk"
+import { ADDRESS_DECIMAL, addressDecimalText } from "@amr/source-sdk"
 
 // The chapter number an address names, read from a "chapter" keyword in its path. A series slug can
 // itself start with a number ("/chapter/29-sai-.../chapter-44.2", "/chapter/1-2-prince/chapter-30-finale"),
@@ -38,11 +38,11 @@ export function chapterNumberInPath(address: string): number | undefined {
             const next = segments[i + 1] ?? ""
             if (HEX_ID_SEGMENT.test(next)) return undefined
             const digits = NUMBER_SEGMENT.exec(next)?.[1]
-            if (digits !== undefined) return Number(digits.replace(/[-_]/u, "."))
+            if (digits !== undefined) return Number(addressDecimalText(digits))
             continue
         }
         const picked = numberInSegment(segment)
-        if (picked !== undefined) return Number(picked.replace(/[-_]/u, "."))
+        if (picked !== undefined) return Number(addressDecimalText(picked))
     }
     return undefined
 }

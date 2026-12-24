@@ -1,12 +1,16 @@
 import { describe, expect, it } from "vitest"
 import { cpuMs } from "./cpu-time.test-support"
 import {
+    ADDRESS_DECIMAL,
     UNNUMBERED_SORT_KEY,
+    addressDecimalText,
     assignListSortKeys,
     isNumberedChapter,
+    isPlainerAddress,
     latestNumberedChapter,
     parseChapterLabel,
-    parseChapterNumber
+    parseChapterNumber,
+    partNumbersIn
 } from "./chapter-numbering"
 
 describe("parseChapterLabel", () => {
@@ -346,5 +350,61 @@ describe("latestNumberedChapter", () => {
     it("returns a genuine Chapter 0 rather than treating it as falsy/absent", () => {
         const chapters = [{ sortKey: UNNUMBERED_SORT_KEY }, { sortKey: 0 }]
         expect(latestNumberedChapter(chapters)).toEqual({ sortKey: 0 })
+    })
+})
+
+describe("isPlainerAddress with a number in the series name", () => {
+    const at = (chapter: string) => `https://reader.example/manga/2-5-dimension-demo/chapter-${chapter}`
+    it("compares only what follows the series", () => {
+        expect(isPlainerAddress(at("2"), at("2-5-the-title"), 2)).toBe(true)
+        expect(isPlainerAddress(at("2-5-the-title"), at("2"), 2)).toBe(false)
+        expect(isPlainerAddress(at("12-5"), at("12-5-3-the-title"), 12.5)).toBe(true)
+    })
+})
+
+describe("the decimal part of a chapter address", () => {
+    const read = (text: string) => addressDecimalText(new RegExp(`^\\d+${ADDRESS_DECIMAL}`, "i").exec(text)![0])
+    it.each([
+        ["45-1-v-1", "45"],
+        ["45-1-v1", "45.1"],
+        ["12-5-v-2", "12.5"],
+        ["12-5-v2", "12.5"],
+        ["12-5-ver-2", "12.5"],
+        ["5-part-1", "5.1"],
+        ["5_Part_2", "5.2"],
+        ["5-part-1-of-2", "5.1"],
+        ["5-part-2-of-the-plan", "5"],
+        ["5-part-12", "5"],
+        ["5-parting-1", "5"]
+    ])("%s is %s", (text, number) => expect(read(text)).toBe(number))
+})
+
+describe("partNumbersIn", () => {
+    const origin = "https://reader.example"
+    it.each(["chapter-", "ch-", "chap-", "episode-", "ep-", "issue-", "", "chapter/", "/lantern-keeper-episode-"])(
+        "reads the part after %s5",
+        word => {
+            expect(partNumbersIn(`${origin}/manga/lantern-keeper/${word}5-part-2`, 5)).toEqual([5.2])
+            expect(partNumbersIn(`${origin}/manga/lantern-keeper/${word}05_Part_2.html`, 5)).toEqual([5.2])
+            expect(partNumbersIn(`${origin}/manga/lantern-keeper/${word}5`, 5)).toEqual([])
+        }
+    )
+    it("counts a part in the name of the series too", () => {
+        expect(partNumbersIn(`${origin}/manga/area-5-part-2/chapter-5-part-1`, 5)).toEqual([5.2, 5.1])
+        expect(partNumbersIn(`${origin}/manga/area-5-part-2/chapter-5`, 5)).toEqual([5.2])
+    })
+    it.each([
+        ["chapter-15-part-2", 5],
+        ["chapter-1.5-part-2", 5],
+        ["chapter-5-part-12", 5],
+        ["chapter-5-part-2-of-the-plan", 5],
+        ["chapter-5-the-gate-part-2", 5],
+        ["chapter-12-5-part-2", 12.5],
+        ["chapter-12.5-part-2", 12.5],
+        ["12f5e8a1b2-5-parted-2", 5],
+        ["3f5-part-2a9c-7d5b", 7],
+        ["chapter-5-part-2", Number.POSITIVE_INFINITY]
+    ])("finds none in %s of chapter %d", (address, chapter) => {
+        expect(partNumbersIn(`${origin}/manga/lantern-keeper/${address}`, chapter)).toEqual([])
     })
 })

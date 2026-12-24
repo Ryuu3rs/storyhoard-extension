@@ -861,7 +861,7 @@ export const readerHandlers: HandlerMap = {
         const own = new URL(onSiteAddress(request.url).url)
         const source = findSource(own)
         if (source) {
-            if (source.match(own) !== "chapter") return null
+            if (source.match(own) !== "chapter" || (await isPostOutsideSeries(source, own))) return null
             if (isOfficialHost(parsed.hostname, sites)) return { mode: "official" as const, renderedSelectors: null }
             return {
                 mode: "followed" as const,

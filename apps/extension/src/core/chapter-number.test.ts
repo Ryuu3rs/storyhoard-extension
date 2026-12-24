@@ -23,6 +23,12 @@ describe("chapterNumberInPath", () => {
         expect(chapterNumberInPath("/chapter/1-2-prince/chapter-30-finale")).toBe(30)
     })
 
+    it("reads a part of a chapter as its decimal", () => {
+        expect(chapterNumberInPath("/manga/x/chapter-5-part-2")).toBe(5.2)
+        expect(chapterNumberInPath("/manga/x/chapter/5-part-1")).toBe(5.1)
+        expect(chapterNumberInPath("/manga/x/chapter-5-part-2-of-the-plan")).toBe(5)
+    })
+
     it("ignores a chapter keyword in the query string", () => {
         expect(chapterNumberInPath("/manga/x/chapter-12?from=chapter-11")).toBe(12)
         expect(chapterNumberInPath("/manga/x?ref=chapter-11")).toBeUndefined()

@@ -42,7 +42,7 @@ export const OPAQUE_ID_MIN = 100_000
 // The words that can end a chapter address without being its title, as regex source for a pattern that ignores case.
 // A half chapter can carry a number of its own ("omake-2").
 const HALF_CHAPTER_WORD = String.raw`(?:(?:extra|special|bonus|side)[-_](?:chapter|episode|story|stories|edition)|extras?|specials?|bonus|omakes?|sidestor(?:y|ies)|gaiden|spin-?off|interludes?|intermission|epilogue|prologue|afterword|foreword|one-?shot|author-?s?-notes?|teaser|preview)(?:[-_]\d\d?)?`
-const LANGUAGE_WORD =
+export const LANGUAGE_WORD =
     "english|bahasa|indo(?:nesian?)?|spanish|espa(?:n|%c3%b1)ol|castellano|latino|portugu(?:e|%c3%aa)se?|brazilian|french|fran(?:c|%c3%a7)ais|german|deutsch|italiano?|russian|polish|polski|turkish|turkce|arabic|thai|vietnamese|viet|japanese|korean|chinese|malay|melayu|filipino|tagalog|hindi|ukrainian|persian|es-la|pt-br|en|eng|id|es|esp|pt|por|fr|de|it|ru|pl|tr|ar|th|vi|vn|ja|jp|jpn|ko|kr|kor|zh|cn"
 const RELEASE_WORD = String.raw`raws?|hq|lq|hd|uhd|v(?:er|ersion)?[-_]?\d\d?|version|uncensored|decensored|censored|(?:full-)?colou?r(?:ed)?|sub|subs|subbed|subtitles?|scans?|scanlation|translated|translation|official|unofficial|fix|fixed|revised|remaster(?:ed)?|updated|re-?upload(?:ed)?|digital|nsfw|sfw|end|final|fin`
 const FIRST_PAGE = "(?:pages?|pg|p)[-_.]?0*1"
@@ -52,14 +52,36 @@ const SEGMENT_END = `(?=$|[/.?#"'&]|[-_][12]\\d{3}[-_]\\d)`
 // is always the decimal point. A dash or underscore is one only for a part of one or two digits with nothing but the
 // words above, a date or a file extension after it ("chapter-12-5", "chapter-12-5-sub-indo", "chapter-12-5.html"); a
 // language code can carry the name of one group ("chapter-12-5-eng-li"). Before any other word the second number
-// starts the chapter's title ("chapter-14-2-years-later" is 14).
-export const ADDRESS_DECIMAL = `(?:\\.\\d+|[-_]\\d\\d?(?=(?:[-_](?:${HALF_CHAPTER_WORD}|${LANGUAGE_WORD}|${RELEASE_WORD}|${FIRST_PAGE}))*${SEGMENT_END}|[-_]eng?[-_][a-z\\d]+${SEGMENT_END}))?`
+// starts the chapter's title ("chapter-14-2-years-later" is 14). A chapter published in parts counts them as decimals
+// ("chapter-5-part-2" is 5.2); "part 2 of the plan" is a title, and so is a fight of one against one
+// ("chapter-45-1-v-1").
+const DUEL = "[-_]1[-_]v[-_]1(?!\\d)"
+const PART = `[-_]part[-_][1-9](?!\\d)(?![-_]of[-_]\\D)`
+export const ADDRESS_DECIMAL = `(?:\\.\\d+|${PART}|(?!${DUEL})[-_]\\d\\d?(?=(?:[-_](?:${HALF_CHAPTER_WORD}|${LANGUAGE_WORD}|${RELEASE_WORD}|${FIRST_PAGE}))*${SEGMENT_END}|[-_]eng?[-_][a-z\\d]+${SEGMENT_END}))?`
+
+// The decimal text of a chapter number as an address writes it ("12-5", "12_5", "5-part-2").
+export function addressDecimalText(written: string): string {
+    return written.replace(/[-_](?:part[-_])?/i, ".")
+}
+
+// Each part of a whole chapter an address names, as a decimal, whatever word stands before the number
+// ("episode-5-part-2" is 5.2 of chapter 5).
+export function partNumbersIn(address: string, chapterNumber: number): number[] {
+    if (!Number.isInteger(chapterNumber)) return []
+    const parts = address.matchAll(new RegExp(`(?<![\\d.])0*(${chapterNumber}${PART})`, "gi"))
+    return [...parts].map(part => Number(addressDecimalText(part[1]!)))
+}
 
 // Of two addresses read as one chapter number, whether the first is that chapter more plainly: nothing says so of
-// "chapter-12-5-the-title" when "chapter-12" is there too.
+// "chapter-12-5-the-title" when "chapter-12" is there too. Only what comes after the shared part of the two is compared,
+// so a number in the series name says nothing.
 export function isPlainerAddress(address: string, other: string, chapterNumber: number): boolean {
     const secondNumber = new RegExp(`(?<![\\d.])0*${String(chapterNumber).replace(".", "[-_.]")}[-_]\\d`)
-    return secondNumber.test(other) && !secondNumber.test(address)
+    const [own, others] = [address, other].map(url => url.replace(/^[a-z]+:\/\/[^/]*/i, "")) as [string, string]
+    let shared = 0
+    while (shared < own.length && own[shared] === others[shared]) shared++
+    while (shared > 0 && /[\d._-]/.test(own[shared - 1]!)) shared--
+    return secondNumber.test(others.slice(shared)) && !secondNumber.test(own.slice(shared))
 }
 
 export type ChapterLabelKind = "chapter" | "volume" | "season" | "unreliable"

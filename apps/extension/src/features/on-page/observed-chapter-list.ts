@@ -9,6 +9,7 @@
 import type { ChapterRecord } from "@amr/contracts"
 import {
     ADDRESS_DECIMAL,
+    addressDecimalText,
     OPAQUE_ID_MIN,
     createOriginAllowlist,
     isPlainerAddress,
@@ -19,7 +20,7 @@ import {
     type SourcePageMatch
 } from "@amr/source-sdk"
 import { db, trackTitles } from "../../core/db/database"
-import { dropRenumberedRows, foldVisitRows } from "../../core/repositories/chapters"
+import { dropRenumberedRows, foldVisitRows, partsFiledWhole } from "../../core/repositories/chapters"
 import { MAX_GAP, isVisitRow } from "../../core/chapter-urls"
 import { notifyNewChapters } from "../updates"
 import { sanitizePageText } from "../../core/page-text"
@@ -52,7 +53,7 @@ function numberInUrl(url: URL): number | undefined {
         last = matched[1]
         if (matched.index === URL_NUMBER.lastIndex) URL_NUMBER.lastIndex += 1
     }
-    return last === undefined ? undefined : Number(last.replace(/[_-]/, "."))
+    return last === undefined ? undefined : Number(addressDecimalText(last))
 }
 
 function usableNumber(value: number | undefined): value is number {
@@ -187,11 +188,8 @@ export async function recordObservedChapters(input: {
                 const manga = await db.manga.get(input.mangaId)
                 // The title may have been removed while the page was being read; never orphan chapter rows.
                 if (!manga) return
-                await dropRenumberedRows(
-                    manga,
-                    await db.chapters.where("mangaId").equals(input.mangaId).toArray(),
-                    input.chapters
-                )
+                const held = await db.chapters.where("mangaId").equals(input.mangaId).toArray()
+                await dropRenumberedRows(manga, held, input.chapters)
                 const stored = await db.chapters.where("mangaId").equals(input.mangaId).toArray()
                 const existing = new Set(stored.map(chapter => chapter.id))
                 // One address is one chapter across reports too: a page that relabels the same link cannot add a
@@ -220,7 +218,10 @@ export async function recordObservedChapters(input: {
                         sourceUrl: latest.url,
                         updatedAt: Date.now()
                     })
-                    if (manga.latestChapterNumber !== undefined) announce = manga.title
+                    // A part already held under the whole number, and the parts before it, are no new chapters.
+                    const parts = partsFiledWhole(held, chapters)
+                    const knownTo = Math.max(manga.latestChapterNumber ?? -1, ...parts.map(part => part.sortKey))
+                    if (manga.latestChapterNumber !== undefined && latest.sortKey > knownTo) announce = manga.title
                 }
                 result = { recorded: chapters.filter(chapter => !existing.has(chapter.id)).length, advanced }
             }),

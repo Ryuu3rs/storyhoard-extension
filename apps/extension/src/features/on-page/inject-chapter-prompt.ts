@@ -1181,7 +1181,7 @@ export function injectChapterPrompt(
                 new RegExp(`^${number}(?:[-_]\\d{3,})?$`, "i").exec(last) ??
                 new RegExp(`(?:^|[-_.])(?:chapter|chap|ch|episode|ep|c)[-_.]*${number}(?![0-9a-z])`, "i").exec(last)
             if (!match) return null
-            const value = Number(match[1]!.replace(/[_-]/, "."))
+            const value = Number(match[1]!.replace(/[_-](?:part[_-])?/i, "."))
             return Number.isFinite(value) ? value : null
         } catch {
             return null
