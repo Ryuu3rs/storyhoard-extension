@@ -210,10 +210,10 @@ export function underTheirHalves<T extends ChapterRecord>(
         return row && misreadFrom(row.url, row.sortKey, sortKey) === "title" ? row : undefined
     }
     const asHalf = (chapter: T) => {
-        const sortKey = halfOf(chapter.url, chapter.sortKey)
-        if (sortKey === undefined || !chapter.id.endsWith(`:${chapter.sortKey}`)) return undefined
-        const title = chapter.title.replace(new RegExp(`^Ch\\.${chapter.sortKey}(?!\\d)`), `Ch.${sortKey}`)
-        return { id: chapter.id.replace(/\d+$/, String(sortKey)), sortKey, title }
+        const half = halfOf(chapter.url, chapter.sortKey)
+        if (half === undefined || !chapter.id.endsWith(`:${chapter.sortKey}`)) return undefined
+        const title = chapter.title.replace(new RegExp(`^Ch\\.${chapter.sortKey}(?!\\d)`), `Ch.${half}`)
+        return { id: chapter.id.replace(/\d+$/, half), sortKey: Number(half), title }
     }
     return chapters.map(chapter => {
         const half = heldAs(chapter) ?? asHalf(chapter)
@@ -561,14 +561,14 @@ export async function foldVisitRows(
         chapter => (isVisitRow(chapter.id) || chapter.id.startsWith("detected:")) && isNumberedChapter(chapter.sortKey)
     )
     if (visits.length === 0) return
-    const listedByNumber = new Map(
-        listed.filter(chapter => isNumberedChapter(chapter.sortKey)).map(c => [c.sortKey, c])
-    )
+    const numbers = new Set(listed.map(chapter => chapter.sortKey))
     const moves = new Map<string, string>()
     let readTo: ChapterRecord | undefined
     for (const visit of visits) {
         const part = listed.find(chapter => isPartFiledWhole(visit, chapter))
-        const target = part ?? listedByNumber.get(visit.sortKey)
+        const isSame = (c: ChapterRecord) => c.sortKey === visit.sortKey && !isOtherPart(c, visit.url)
+        const same = !part && numbers.has(visit.sortKey) ? listed.filter(isSame) : []
+        const target = part ?? same.find(chapter => chapter.url === visit.url) ?? same.at(-1)
         if (!target || target.id === visit.id) continue
         moves.set(visit.id, target.id)
         if (
@@ -690,6 +690,14 @@ function isPartOnlyOf(row: ChapterRecord, url: string): boolean {
     const names = (address: string) => partNumbersIn(address, row.sortKey).length
     const path = (address: string) => address.split(/[?#]/)[0]!
     return names(row.url) > names(url) || names(path(row.url)) > names(path(url))
+}
+
+// Whether the two addresses side by side show that the row is one part of a chapter and the address another part of it
+// or the whole ("chapter-13-10-the-gate" and "chapter-13-1-the-gate", both 13.1 as numbers).
+function isOtherPart(row: ChapterRecord, url: string): boolean {
+    const [halfOf, whole] = [halvesByEnding([row.url, url]), Math.trunc(row.sortKey)]
+    const part = halfOf(row.url, whole)
+    return part !== undefined && part !== halfOf(url, whole)
 }
 
 // Move each chapter row's progress, history and the title's read/latest pointers onto another row id, then
@@ -1209,7 +1217,7 @@ export async function trackExternalChapter(input: {
             if (number !== undefined) {
                 const half =
                     realHalfOf(url, number, stored)?.sortKey ?? halvesByEnding(stored.map(c => c.url))(url, number)
-                number = half ?? number
+                number = Number(half ?? number)
             }
 
             const answer = {
@@ -1244,7 +1252,9 @@ export async function trackExternalChapter(input: {
             }
             // A chapter the title's list already holds under its own id is that same chapter: record the visit
             // against it rather than minting a second row for the number. Only when exactly one row has the number.
-            const listed = stored.filter(c => c.sortKey === number && !isVisitRow(c.id) && !isPartOnlyOf(c, url))
+            const listed = stored.filter(
+                c => c.sortKey === number && !isVisitRow(c.id) && !isPartOnlyOf(c, url) && !isOtherPart(c, url)
+            )
             const chapterId = listed.length === 1 ? listed[0]!.id : `${manga.id}:ext:${chapterKey}`
             if (listed.length !== 1) {
                 const row: ChapterRecord = {

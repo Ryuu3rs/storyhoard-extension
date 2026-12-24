@@ -253,13 +253,23 @@ const PARTS: Record<string, { before: string[]; parts: string[]; words: string }
         parts: ["13-1-the-gate", "13-2-the-gate", "13-3-the-gate"],
         words: `(?:[-_][^/"']*)?`
     },
+    "titles of their own": {
+        before: ["12-the-calm", "11-home"],
+        parts: ["13-1-the-gate", "13-2-the-key", "13-3-kings"],
+        words: `(?:[-_][^/"']*)?`
+    },
     "the site's own words": { before: [], parts: ["1-1-vf", "1-2-vf", "1-3-vf"], words: "-vf" }
 }
 // 0.35.3 fixed the title of the chapter a site was added from in the pattern when the series is in the chapter's name.
 const FIXED_TITLE = "with the series in the chapter's name, added in 0.35.3"
+// Adding a site from a titled chapter fixes that title too when the series is in the chapter's name.
 const PART_CASES = Object.keys(SITES).flatMap(site =>
     Object.keys(PARTS)
-        .filter(words => site !== FIXED_TITLE || words !== "a title")
+        .filter(
+            words =>
+                !(site === FIXED_TITLE && words === "a title") &&
+                !(SITES[site]!.at === flat && words === "titles of their own")
+        )
         .flatMap(words => ["newest", "oldest"].map(first => [site, words, first] as const))
 )
 
@@ -328,3 +338,73 @@ describe.each(PART_CASES)("a site %s, with a chapter in parts before %s, %s firs
         expect(await last(2)).toEqual([earlier, `${two} = ${whole}.2`])
     })
 })
+
+const LATER: Record<string, { before: string[]; first: [string, number]; later: [string, number]; words?: string }> = {
+    "part ten beside part one": {
+        before: ["13-9-the-gate", "12-the-calm"],
+        first: ["13-1-the-gate", 13.1],
+        later: ["13-10-the-gate", 13.1]
+    },
+    "chapter ten of a volume beside chapter one": {
+        before: ["1-9-vf", "1-8-vf"],
+        first: ["1-1-vf", 1.1],
+        later: ["1-10-vf", 1.1],
+        words: "-vf"
+    },
+    "a part with the title of the whole chapter": {
+        before: ["12-the-calm"],
+        first: ["13-the-gate", 13],
+        later: ["13-2-the-gate", 13.2]
+    }
+}
+const LATER_CASES = Object.keys(SITES)
+    .filter(site => site !== FIXED_TITLE)
+    .flatMap(site => Object.keys(LATER).map(form => [site, form] as const))
+
+it.each(LATER_CASES)("a site %s keeps %s in a row of its own", async (name, form) => {
+    const { at, add } = SITES[name]!
+    const { before, first, later, words = `(?:[-_][^/"']*)?` } = LATER[form]!
+    const both = async () => {
+        const rows = (await chapterRows()).map(row => row.split(" = ") as [string, string])
+        return [first, later].map(([tail]) => rows.filter(row => row[0] === tail).map(row => row[1]))
+    }
+    await fresh()
+    listed = [...before, first[0]].map(at)
+    if (name.endsWith("now")) await addFromTab(at(first[0]))
+    else await add(words)
+    await captureChapter(at(first[0]))
+    await check()
+
+    listed = [later[0], ...before, first[0]].map(at)
+    const { updated } = await check()
+    expect(updated).toBe(later[1] > first[1] ? 1 : 0)
+    expect(await both()).toEqual([[`${first[1]} read`], [`${later[1]}`]])
+    expect(await check()).toMatchObject({ updated: 0 })
+
+    await captureChapter(at(first[0]))
+    expect(await both()).toEqual([[`${first[1]} read`], [`${later[1]}`]])
+    const [row] = await db.chapters.where("url").equals(at(first[0])).toArray()
+    expect((await db.manga.toArray())[0]).toMatchObject({ lastReadChapterId: row!.id, lastReadChapterNumber: first[1] })
+    expect(new Set((await db.historyEvents.toArray()).map(event => event.chapterId))).toEqual(new Set([row!.id]))
+
+    await captureChapter(at(later[0]))
+    await check()
+    expect(await both()).toEqual([[`${first[1]} read`], [`${later[1]} read`]])
+})
+
+it.each(["newest", "oldest"])(
+    "a visit to part one goes to its own row in a list with part ten, %s first",
+    async first => {
+        const { at, add } = SITES["in a series folder, added now"]!
+        await fresh()
+        listed = ["13-9", "12"].map(at)
+        await add("")
+        await captureChapter(at("13-1"))
+        listed = first === "newest" ? ["13-10", "13-9", "13-1", "12"].map(at) : ["12", "13-1", "13-9", "13-10"].map(at)
+        await check()
+        expect((await chapterRows()).filter(row => row.includes("13.1")).sort()).toEqual([
+            "13-1 = 13.1 read",
+            "13-10 = 13.1"
+        ])
+    }
+)

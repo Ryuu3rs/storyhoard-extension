@@ -1348,10 +1348,22 @@ describe("a chapter in parts, on a device with this version and one with version
         for (const device of [a, b]) await settled(device)
     })
 
-    it.each(SEEDS.flatMap(seed => (["this version", "version 0.35.3"] as const).map(other => [other, seed] as const)))(
-        "a first part read before the second came out, with %s on the other device (seed %i)",
-        async (other, seed) => {
-            const [one, two] = ["/manga/quiet/chapter-5-1-the-gate", "/manga/quiet/chapter-5-2-the-gate"] as const
+    const NEXT_PARTS = [
+        ["5-1-the-gate", 5.1, "5-2-the-gate", 5.2],
+        ["5-1-the-gate", 5.1, "5-2-the-key", 5.2],
+        ["5-1-the-gate", 5.1, "5-10-the-gate", 5.1],
+        ["5-the-gate", 5, "5-2-the-gate", 5.2]
+    ] as const
+    it.each(
+        NEXT_PARTS.flatMap(parts =>
+            SEEDS.flatMap(seed =>
+                (["this version", "version 0.35.3"] as const).map(other => [...parts, other, seed] as const)
+            )
+        )
+    )(
+        "%s read (%d) before %s came out (%d), with %s on the other device (seed %i)",
+        async (first, firstNumber, second, secondNumber, other, seed) => {
+            const [one, two] = [`/manga/quiet/chapter-${first}`, `/manga/quiet/chapter-${second}`] as const
             const rest = ["/manga/quiet/chapter-4-the-calm", "/manga/quiet/chapter-3-home"]
             const isSame = other === "this version"
             const [a, b] = await startWith({ ...stored, lastReadChapterNumber: 4, latestChapterNumber: 4 })
@@ -1366,7 +1378,7 @@ describe("a chapter in parts, on a device with this version and one with version
                 [
                     ...lists.map(list => () => on(a, list)),
                     () => on(a, () => here(one)),
-                    () => on(b, () => (isSame ? here(one) : visit(one, 5.1))),
+                    () => on(b, () => (isSame ? here(one) : visit(one, firstNumber))),
                     ...(isSame ? lists.map(list => () => on(b, list)) : []),
                     () => sync(a),
                     () => sync(b),
@@ -1379,7 +1391,7 @@ describe("a chapter in parts, on a device with this version and one with version
             for (const device of isSame ? [a, b] : [a]) await on(device, lists[1]!)
             await converge(a, b)
             for (const row of [a.manga[0], b.manga[0], account.rows.get(mangaId)]) {
-                expect(row).toMatchObject({ lastReadChapterNumber: 5.1, latestChapterNumber: 5.2 })
+                expect(row).toMatchObject({ lastReadChapterNumber: firstNumber, latestChapterNumber: secondNumber })
                 expect(row?.progressResetAt ?? row?.latestResetAt ?? undefined).toBeUndefined()
             }
             for (const device of isSame ? [a, b] : [a]) {
@@ -1387,14 +1399,16 @@ describe("a chapter in parts, on a device with this version and one with version
                 expect(rows.map(row => [row.url, row.sortKey]).sort()).toEqual([
                     [site + rest[1]!, 3],
                     [site + rest[0]!, 4],
-                    [site + one, 5.1],
-                    [site + two, 5.2]
+                    ...[
+                        [site + one, firstNumber],
+                        [site + two, secondNumber]
+                    ].sort()
                 ])
-                const first = rows.find(row => row.sortKey === 5.1)!.id
-                expect((device.reading.progress as { chapterId: string }[]).map(row => row.chapterId)).toEqual([first])
+                const read = rows.find(row => row.url === site + one)!.id
+                expect((device.reading.progress as { chapterId: string }[]).map(row => row.chapterId)).toEqual([read])
                 const history = device.reading.historyEvents as { chapterId: string }[]
-                expect(new Set(history.map(event => event.chapterId))).toEqual(new Set([first]))
-                expect(device.manga[0]!.lastReadChapterId).toBe(first)
+                expect(new Set(history.map(event => event.chapterId))).toEqual(new Set([read]))
+                expect(device.manga[0]!.lastReadChapterId).toBe(read)
             }
             for (const device of [a, b]) await settled(device)
         }
