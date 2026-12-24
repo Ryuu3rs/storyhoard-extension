@@ -83,6 +83,10 @@ type Request = {
     settings?: { searchDisabledSourceIds?: string[] }
 }
 
+const realImmediate = setImmediate
+// One real turn of the event loop. The page's own imports are loaded before it opens, so a turn is all they need.
+const turn = () => new Promise<void>(resolve => realImmediate(resolve))
+
 const NAMES = ["a", "b", "c", "d"]
 const SITES = ["one.example", "two.example", "three.example"]
 const id = (name: string) => `reader.example:manga:${name}`
@@ -270,7 +274,7 @@ async function shuffledRun(seed: number, { linked = false, failRate = 0 } = {}):
     for (let i = 0; i < 2_400 && !target.querySelector("textarea"); i++) {
         if (!linked && libraryStore.loaded) nav.openTitle(id("a"))
         await wait(50)
-        await vi.dynamicImportSettled()
+        await turn()
     }
 
     const problems: string[] = []

@@ -5,7 +5,8 @@ export default defineConfig({
     testMatch: "*.test.js",
     timeout: 30_000,
     retries: process.env.CI ? 1 : 0,
-    workers: 1,
+    // Every test has its own profile, extension copy and port. CI splits the files over machines instead.
+    workers: process.env.CI ? 1 : 4,
     reporter: process.env.CI
         ? [["line"], ["html", { outputFolder: "../artifacts/playwright-report", open: "never" }]]
         : "line",

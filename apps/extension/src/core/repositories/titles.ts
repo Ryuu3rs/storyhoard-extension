@@ -664,3 +664,9 @@ export type SeriesDetails = { name?: TitleName; coverUrl?: string }
 export async function setSeriesDetails(mangaId: string, { name, coverUrl }: SeriesDetails): Promise<void> {
     await writeTitle(mangaId, { ...name, ...(coverUrl !== undefined ? { coverUrl } : {}) })
 }
+
+// The name another title of the series has, in place of the whole one this title's page gave. Should the whole one be
+// given back later, it is no longer the page's and stays.
+export async function takeSeriesName(mangaId: string, name: TitleName): Promise<void> {
+    await writeTitle(mangaId, { ...name, pageName: undefined })
+}

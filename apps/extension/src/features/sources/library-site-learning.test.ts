@@ -7,6 +7,10 @@ import { db, type LibraryManga } from "../../core/db/database"
 import { putArchProfile } from "../../core/repositories/sources"
 import { _resetProtectedStoreForTests } from "../../core/protected-store"
 import { storageReturnsCopies } from "../../test-support/fake-storage"
+import { skipPauses } from "../../test-support/skip-pauses"
+
+// An address change nothing recognises waits 1.2 s for the page to settle before anything is offered.
+skipPauses(2000)
 
 // Sites turned on from titles that arrived by account sync, which name only their series pages: a chapter page of
 // any of them has to teach the site its chapter address, and a chapter address that arrives on a row from another

@@ -94,6 +94,7 @@ const A_VALUES: Values = {
     autoAddedAt: 200,
     placedAt: 220,
     restoredAt: 220,
+    pageName: "Page Name A",
     chapterNumberingUnreliable: true,
     addedAt: 100,
     updatedAt: 1000
@@ -139,6 +140,7 @@ const B_VALUES: Values = {
     autoAddedAt: 210,
     placedAt: 230,
     restoredAt: 230,
+    pageName: "Page Name B",
     chapterNumberingUnreliable: false,
     addedAt: 150,
     updatedAt: 1100
@@ -397,6 +399,11 @@ const INTENT_CASES: IntentCase[] = [
                 coverUrl: "https://covers.example.invalid/s.jpg"
             }),
         changes: ["title", "normalizedTitle", "coverUrl"]
+    },
+    {
+        name: "takeSeriesName",
+        write: id => intents.takeSeriesName(id, { title: "Night Walk", normalizedTitle: "night walk" }),
+        changes: ["title", "normalizedTitle", "pageName"]
     },
     {
         name: "recordMetadataLookup",

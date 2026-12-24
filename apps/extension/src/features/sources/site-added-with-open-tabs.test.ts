@@ -6,6 +6,10 @@ import type { HandlerContext } from "../../background/handler-types"
 import { db } from "../../core/db/database"
 import { _resetProtectedStoreForTests } from "../../core/protected-store"
 import { storageReturnsCopies } from "../../test-support/fake-storage"
+import { databaseQuiet, skipPauses } from "../../test-support/skip-pauses"
+
+// An address change nothing recognises waits 1.2 s for the page to settle before anything is offered.
+skipPauses(2000)
 
 // Two tabs are open on one site nothing reads yet. The site is added, or turned back on, from the first; these follow
 // the chapter being read in the second.
@@ -220,7 +224,7 @@ const panelReport = (extra: { markRead?: boolean } = {}, sender = SECOND_URL) =>
 // Lets work that was started without being waited for finish.
 async function settle(): Promise<void> {
     for (let i = 0; i < 10; i++) {
-        await new Promise(resolve => setTimeout(resolve, 0))
+        await databaseQuiet()
         await backgroundWorkSettled()
     }
 }

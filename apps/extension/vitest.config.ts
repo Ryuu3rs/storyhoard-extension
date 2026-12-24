@@ -36,6 +36,11 @@ export function fastIndexedDb(): Plugin {
     }
 }
 
+// Only there to end a test that hangs. Many tests load the module they check, which on a busy machine takes longer
+// than vitest's 5 s; tests that limit speed measure processor time themselves.
+export const HANG_LIMIT_MS = 30_000
+
 export default defineConfig({
-    plugins: [svelteModules(), fastIndexedDb()]
+    plugins: [svelteModules(), fastIndexedDb()],
+    test: { testTimeout: HANG_LIMIT_MS, hookTimeout: HANG_LIMIT_MS }
 })
