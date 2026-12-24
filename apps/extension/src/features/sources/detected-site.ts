@@ -5,7 +5,8 @@
 
 import { addressNumberText, deriveChapterShape, isNonReaderHost, readChapterAddress } from "@amr/source-engine"
 import type { SourcePageMatch } from "@amr/source-sdk"
-import { DETECTED_SOURCE_PREFIX, detectedSourceIdFor, siteIdForHost } from "../../core/chapter-urls"
+import { detectedSourceIdFor, siteIdForHost } from "../../core/chapter-urls"
+import { DETECTED_SOURCE_PREFIX } from "../../core/config"
 import { isAddableUrl, isPublicSuffixHost } from "./source-scope"
 
 // Rows tracked on a detected site are filed under this namespace. The namespace is what keeps them

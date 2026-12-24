@@ -206,7 +206,7 @@ export async function recordTombstones(
             [TOMBSTONE_MOVES_KEY]: moves,
             [MOVED_TITLES_KEY]: movedTitlesWith(
                 moved,
-                mangaIds.map(mangaId => [mangaId, replacedBy])
+                mangaIds.map(mangaId => [mangaId, replacedBy ?? ""])
             )
         })
     })
@@ -272,13 +272,14 @@ export async function getTombstoneMoves(): Promise<Record<string, string>> {
 }
 
 // Where each title went that moved to another id here, kept after its removal was sent: a restore point from before
-// the move still names the old id.
+// the move still names the old id. A title the reader removed is kept as "" until it is back: the account does not say
+// whether a detected title was removed or moved under its site, and only a removed one starts over when it is read again.
 export async function getMovedTitles(): Promise<Record<string, string>> {
     const raw = (await browser.storage.local.get(MOVED_TITLES_KEY))[MOVED_TITLES_KEY]
     return raw && typeof raw === "object" ? (raw as Record<string, string>) : {}
 }
 
-// A title removed without a move counts as moved no longer.
+// A title removed without a move counts as moved no longer. When the list is full the removed ones go first.
 function movedTitlesWith(
     titles: Record<string, string>,
     moves: readonly (readonly [mangaId: string, to: string | undefined])[]
@@ -288,7 +289,8 @@ function movedTitlesWith(
         moved.delete(mangaId)
         if (to !== undefined) moved.set(mangaId, to)
     }
-    return Object.fromEntries([...moved].slice(-MOVED_TITLES_MAX))
+    const kept = [...moved].sort(([, a], [, b]) => Number(a !== "") - Number(b !== ""))
+    return Object.fromEntries(kept.slice(-MOVED_TITLES_MAX))
 }
 
 export async function forgetMovedTitles(mangaIds: readonly string[]): Promise<void> {

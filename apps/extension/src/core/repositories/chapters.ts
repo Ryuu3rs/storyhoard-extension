@@ -14,7 +14,6 @@ import {
     isVisitRow,
     chapterAddressKey,
     chapterUrlWithoutPage,
-    DETECTED_SOURCE_PREFIX,
     detectedSourceIdFor,
     sameHostSlug,
     normalizedSlugOf,
@@ -31,6 +30,7 @@ import {
     chapterPage,
     type SeriesMatchers
 } from "../chapter-urls"
+import { DETECTED_SOURCE_PREFIX } from "../config"
 import { chapterNumberInPath, misreadFrom, realHalfOf } from "../chapter-number"
 import { saveProgress } from "./progress"
 import { recordFirstTitleAdded } from "./analytics"
@@ -454,11 +454,13 @@ export async function saveLinkedChapters(
 // off the site, the source lists every language instead, and those must not show up as new chapters for someone
 // who follows it in their own language: the stored chapters in that language stand in, which also brings back down
 // a count other languages already raised. A title never seen in the language keeps the fallback, so one followed
-// only in another language still updates.
+// only in another language still updates. A site the reader set up lists one language, so chapters left from another
+// source say nothing about its list.
 export async function chaptersForUpdateCheck(
     mangaId: string,
     chapters: ChapterRecord[],
-    language: string | undefined
+    language: string | undefined,
+    oneLanguageSite: boolean
 ): Promise<ChapterRecord[]> {
     if (!language) return chapters
     const matched = chapters.filter(c => !c.language || c.language === language)
@@ -466,7 +468,7 @@ export async function chaptersForUpdateCheck(
     const stored = await db.chapters
         .where("mangaId")
         .equals(mangaId)
-        .filter(c => c.language === language)
+        .filter(c => c.language === language && (!oneLanguageSite || c.sourceId === chapters[0]?.sourceId))
         .toArray()
     return stored.length > 0 ? stored : chapters
 }
@@ -1178,13 +1180,19 @@ export async function trackExternalChapter(input: {
                     return series !== undefined && own !== undefined && own !== series
                 }
                 const all = await db.manga.toArray()
-                manga = all.find(
-                    m =>
-                        m.mangaUrl &&
-                        !isSiteWideUrl(m.mangaUrl) &&
-                        startsWithUrlPrefix(url, m.mangaUrl) &&
-                        !isOtherSeries(m)
-                )
+                const under = (address: string) =>
+                    all.find(
+                        m =>
+                            m.mangaUrl &&
+                            !isSiteWideUrl(m.mangaUrl) &&
+                            startsWithUrlPrefix(address, m.mangaUrl) &&
+                            !isOtherSeries(m)
+                    )
+                // Then at the site's other address: a title synced from a device that added the site keeps the one it
+                // was added from.
+                manga =
+                    under(url) ??
+                    under(url.replace(/^(https?:\/\/)(www\.)?/, (_, scheme, www) => scheme + (www ? "" : "www.")))
             }
             const slug = manga ? null : deriveSlug(u)
             // The title that has the id this address would be added under is this one, wherever it is read now, unless

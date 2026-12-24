@@ -12,7 +12,7 @@ import { invalidateAllViews } from "../../core/views/keyed-view"
 import { skipPauses } from "../../test-support/skip-pauses"
 
 // The pause between two titles of one site in a check.
-skipPauses(1000)
+skipPauses(2000)
 // Legacy libraries hold id-sized counts written before the guard existed; repair tests seed them with it off.
 function pauseIdGuard(): void {
     db.manga.hook("creating").unsubscribe(guardMangaOnCreate)
@@ -887,18 +887,18 @@ describe("checkUpdates check-time saves", () => {
         expect(Object.keys(stored() ?? {}).sort()).toEqual(ids)
     })
 
-    it("saves a site's first refusal at once, and not again for every title it refuses after that", async () => {
+    it("saves a site's first refusal, and asks it for no other title", async () => {
         const { checkUpdates } = await import("./handlers")
         await seed(15)
-        const backoffAtRequest: unknown[] = []
-        listMangaChaptersMock.mockImplementation(async () => {
-            backoffAtRequest.push(storageLocal.store.get("updateHostBackoff"))
-            throw new SourceRequestError("Request failed with status 429", 429)
-        })
+        listMangaChaptersMock.mockRejectedValue(new SourceRequestError("Request failed with status 429", 429))
 
         await checkUpdates()
 
-        expect(Object.keys((backoffAtRequest[1] as object | undefined) ?? {})).toHaveLength(1)
+        expect(listMangaChaptersMock).toHaveBeenCalledTimes(1)
+        expect(Object.keys((storageLocal.store.get("updateHostBackoff") as object | undefined) ?? {})).toEqual([
+            "mangadex.org",
+            "source:mangadex"
+        ])
         expect(writes).toHaveLength(2)
     })
 
@@ -2170,6 +2170,26 @@ describe("abortLongRunningTasks covers backfillMangaGenres", () => {
     })
 })
 
+describe("backfillMangaGenres on a site that answers 429", () => {
+    it("asks that site for no other title, and goes on with the other sites", async () => {
+        const { backfillMangaGenres } = await import("./handlers")
+        const genreless = (id: string, sourceId: string) =>
+            makeManga({ id, sourceId, mangaUrl: `https://${sourceId}.test/${id}`, genres: [] })
+        await db.manga.bulkPut([genreless("a1", "busy"), genreless("a2", "busy"), genreless("b1", "calm")])
+        const asked: string[] = []
+        resolveGenresForMock.mockImplementation(async (source, check) => {
+            asked.push(source.sourceId)
+            if (source.sourceId === "busy")
+                check?.onRateLimit?.(new SourceRequestError("Request failed with status 429", 429))
+            return []
+        })
+
+        await backfillMangaGenres()
+
+        expect(asked).toEqual(["busy", "calm"])
+    })
+})
+
 describe("checkUpdates concurrency guard", () => {
     it("a second concurrent call returns immediately instead of running the loop twice", async () => {
         const { checkUpdates } = await import("./handlers")
@@ -2604,6 +2624,16 @@ describe("pending-update latch (Bug 22)", () => {
         await backfillMangaGenres()
 
         expect(resolveGenresForMock).not.toHaveBeenCalled()
+    })
+
+    it("tells the page that no check started, because none would leave a result", async () => {
+        const { markUpdatePending, updatesSourcesHandlers } = await import("./handlers")
+        await markUpdatePending()
+
+        expect(await updatesSourcesHandlers["updates:check"]!({ type: "updates:check" }, { sender: {} })).toEqual({
+            started: false,
+            updatePending: true
+        })
     })
 
     it("clearUpdatePending re-enables the checks", async () => {
@@ -3395,7 +3425,7 @@ describe("scheduled update check", () => {
         expect(lastCheckedMap()?.["fresh"]).toBe(now - 60_000)
     })
 
-    it("adds no fixed pause between titles of different sources in a scheduled run", async () => {
+    it("adds no fixed pause between titles of different sources", async () => {
         const { checkScheduledUpdates, checkUpdates } = await import("./handlers")
         const unregister = registerFakeSites("pace-one", "pace-two")
         try {
@@ -3411,7 +3441,8 @@ describe("scheduled update check", () => {
             fakeClock.waits = []
             fakeClock.now += 1_000
             await run(checkUpdates)
-            expect(fakeClock.waits.filter(ms => ms === 400)).toHaveLength(2)
+            expect(listMangaChaptersMock).toHaveBeenCalledTimes(4)
+            expect(fakeClock.waits).toEqual([])
         } finally {
             unregister()
         }
@@ -3442,8 +3473,9 @@ describe("scheduled update check", () => {
     it("has a refused host's backoff stored before the next title is asked", async () => {
         const { checkScheduledUpdates } = await import("./handlers")
         setInterval(60)
+        const unregister = registerFakeSites("next-site")
         await seed("a-refused", "a.test")
-        await seed("b-next", "b.test")
+        await seed("b-next", "b.test", {}, "next-site")
         let backoffAtNext: unknown
         listMangaChaptersMock.mockImplementation(async (item: LibraryManga) => {
             if (item.id === "a-refused") throw new SourceRequestError("Request failed with status 429", 429)
@@ -3452,6 +3484,7 @@ describe("scheduled update check", () => {
         })
 
         await run(checkScheduledUpdates)
+        unregister()
 
         expect(listMangaChaptersMock).toHaveBeenCalledTimes(2)
         expect(backoffAtNext).toHaveProperty(["a.test"])
@@ -4094,7 +4127,7 @@ describe("scheduled run status counts and link-less titles", () => {
         await checkScheduledUpdates()
 
         const backoff = storageLocal.store.get("updateHostBackoff") as Record<string, unknown>
-        expect(Object.keys(backoff)).toEqual(["mangadex.org"])
+        expect(Object.keys(backoff)).toEqual(["mangadex.org", "source:mangadex"])
     })
 })
 

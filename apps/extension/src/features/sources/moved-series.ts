@@ -4,7 +4,7 @@ import { removeEverywhere } from "../account-sync"
 import { db, type LibraryManga } from "../../core/db/database"
 import { moveMangaToNewAddress } from "../../core/repositories/library"
 import { diag } from "../../core/log"
-import { findMovedSeriesFor, listMangaChapters } from "./sources"
+import { findMovedSeriesFor, listMangaChapters, type UpdateCheckRequest } from "./sources"
 
 const CHAPTERS_TO_ASK = 3
 
@@ -57,7 +57,12 @@ async function moveTitle(
 
 // A title whose series address answers 404. Ask its own chapter pages where the series is now, and move the
 // title only once the new address has given a real list, so a wrong answer costs nothing.
-export async function followMovedSeries(item: LibraryManga, link: SourceLinkRecord, language: string) {
+export async function followMovedSeries(
+    item: LibraryManga,
+    link: SourceLinkRecord,
+    language: string,
+    check?: UpdateCheckRequest
+) {
     const rows = await db.chapters.where("mangaId").equals(item.id).toArray()
     const chapterUrls = rows
         .filter(row => Number.isFinite(row.sortKey))
@@ -70,11 +75,11 @@ export async function followMovedSeries(item: LibraryManga, link: SourceLinkReco
                 return []
             }
         })
-    const series = await findMovedSeriesFor(item, link, chapterUrls)
+    const series = await findMovedSeriesFor(item, link, chapterUrls, check)
     const current = link.sourceMangaId ?? item.sourceMangaId
     if (!series || series.sourceMangaId === current) return undefined
     const candidate = { ...link, sourceMangaId: series.sourceMangaId, url: series.mangaUrl }
-    const chapters = await listMangaChapters(item, candidate, language)
+    const chapters = await listMangaChapters(item, candidate, language, check)
     if (chapters.length === 0) return undefined
     return { ...(await moveTitle(item, link, series)), chapters }
 }

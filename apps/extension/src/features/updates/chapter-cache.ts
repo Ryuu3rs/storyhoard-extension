@@ -402,10 +402,11 @@ export async function listChaptersWithTabFallback(
     if (chapters.length === 0) return 0
     // Like mineAndCacheEpisodesFromHtml, a no-op re-fetch reports nothing, so the reader's sibling reload cannot
     // re-drive this crawl.
+    const profileListed = isProfileSource(source!.manifest.id)
     const stored = await putChapters(chapters, {
         reading: await reading,
-        counted: await chaptersForUpdateCheck(mangaId, chapters, (await getSettings()).language),
-        foldVisits: isProfileSource(source!.manifest.id),
+        counted: await chaptersForUpdateCheck(mangaId, chapters, (await getSettings()).language, profileListed),
+        foldVisits: profileListed,
         ...(source!.manifest.id === "mangahub"
             ? { prune: (ids: Set<string>) => purgeStaleMangahubChapterRows(mangaId, ids) }
             : {})

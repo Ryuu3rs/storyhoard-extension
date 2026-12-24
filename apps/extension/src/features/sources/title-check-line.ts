@@ -3,7 +3,6 @@ import { errorDetail, relinkDetail, type UpdateStatusLike } from "./fix-it-group
 import { UPDATE_MODE_LABEL } from "./update-mode"
 
 export type TitleCheckStatus = UpdateStatusLike & {
-    failedTitleIds?: Record<string, string[]>
     skippedSources?: Record<string, number>
 }
 
@@ -38,6 +37,8 @@ export function titleCheckLine(
         (isDetectedSourceId(title.sourceId) && title.lastCheckedAt === null)
     )
         return UPDATE_MODE_LABEL["on-visit"]
+    if (Object.values(status?.notReachedIds ?? {}).some(ids => ids.includes(mangaId)))
+        return "Not checked yet: the site asked for a pause"
     const error = status?.errors?.find(row => row.mangaId === mangaId)
     if (error) return `Last check failed: ${errorDetail(error)}`
     if (Object.values(status?.failedTitleIds ?? {}).some(ids => ids.includes(mangaId))) return "Last check failed"

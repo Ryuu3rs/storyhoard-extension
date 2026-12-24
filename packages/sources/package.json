@@ -6,6 +6,7 @@
     "type": "module",
     "exports": {
         ".": "./src/index.ts",
+        "./hosts": "./src/hosts.ts",
         "./migration-seed.json": "./migration-seed.json"
     },
     "dependencies": {

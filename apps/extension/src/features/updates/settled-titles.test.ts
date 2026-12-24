@@ -31,7 +31,7 @@ vi.mock("../sources/sources", () => ({
 }))
 vi.mock("../../background/handler-types", async importOriginal => ({
     ...(await importOriginal<typeof import("../../background/handler-types")>()),
-    delay: () => Promise.resolve()
+    delay: async (ms: number) => void (clock += ms)
 }))
 
 let clock = 0
