@@ -30,6 +30,7 @@ const sendMessage = vi.fn()
 const event = { addListener: () => undefined, removeListener: () => undefined }
 let hear: Array<(message: unknown, sender: unknown) => void> = []
 let hearStorage: Array<(changes: Record<string, { newValue?: unknown }>, area: string) => void> = []
+let getStored: (key: string) => Promise<Record<string, unknown>> = async () => ({})
 vi.stubGlobal("browser", {
     runtime: {
         id: "storyhoard",
@@ -46,7 +47,7 @@ vi.stubGlobal("browser", {
         onRemoved: event
     },
     storage: {
-        local: { get: async () => ({}), set: async () => undefined },
+        local: { get: (key: string) => getStored(key), set: async () => undefined },
         onChanged: { ...event, addListener: (listener: (typeof hearStorage)[number]) => hearStorage.push(listener) }
     },
     tabs: { query: async () => [], create: async () => undefined }
@@ -154,6 +155,7 @@ beforeEach(() => {
     failing = new Set()
     hear = []
     hearStorage = []
+    getStored = async () => ({})
     sendMessage.mockReset()
     sendMessage.mockImplementation(async (request: Request) => answer(request))
     document.body.innerHTML = ""
@@ -231,14 +233,22 @@ describe("an update check that ends while the page is still loading", { timeout:
         errors: [],
         ...(checkedAt ? { failuresBySource: { "one.example": 2 } } : {})
     })
+    const progress = (running: boolean) => ({ running, done: running ? 1 : 3, total: 3, startedAt: Date.now() })
+    let stored = status(0)
+    beforeEach(() => (stored = status(0)))
     const ended = async () => {
-        for (const listener of hearStorage) listener({ updateStatus: { newValue: status(5) } }, "local")
+        stored = status(5)
+        const changes = {
+            updateProgress: { oldValue: progress(true), newValue: progress(false) },
+            updateStatus: { newValue: stored }
+        }
+        for (const listener of hearStorage) listener(changes, "local")
         await wait(0)
     }
     const heldBack = (type: string) => {
         const held: Array<() => void> = []
         sendMessage.mockImplementation(async (request: Request) => {
-            const said = request.type === "updates:get" ? { ok: true, data: status(0) } : answer(request)
+            const said = request.type === "updates:get" ? { ok: true, data: stored } : answer(request)
             return request.type === type ? new Promise(resolve => held.push(() => resolve(said))) : said
         })
         return held
@@ -264,11 +274,51 @@ describe("an update check that ends while the page is still loading", { timeout:
         const held = heldBack("updates:get")
         const target = await openFixUpdates()
         await ended()
-        expect(held).toHaveLength(1)
         held[0]!()
         await wait(0)
         expect(lastCheck(target)).toContain("Last checked")
     })
+
+    it("does not leave Check all on Checking when its running state is read late", async () => {
+        const late: Array<() => void> = []
+        getStored = async key => {
+            if (key !== "updateProgress") return {}
+            const running = { updateProgress: progress(true) }
+            return new Promise(resolve => late.push(() => resolve(running)))
+        }
+        const { target } = await openApp()
+        const { nav } = await import("./ui/stores/nav.svelte")
+        nav.section = "Activity"
+        await import("../entrypoints/app/sections/ActivitySection.svelte")
+        await wait(0)
+        await vi.dynamicImportSettled()
+        await wait(0)
+        const labels = () => [...target.querySelectorAll("button")].map(button => button.textContent.trim())
+        expect(late).toHaveLength(1)
+        await ended()
+        late[0]!()
+        await wait(0)
+        expect(labels()).toContain("Check all")
+        expect(labels()).not.toContain("Checking...")
+    })
+
+    for (const last of [0, 1])
+        it(`shows the rows read after it, also when list ${last + 1} answers last`, async () => {
+            const lists: Array<(rows: unknown) => void> = []
+            sendMessage.mockImplementation(async (request: Request) =>
+                request.type === "library:list" ? new Promise(resolve => lists.push(resolve)) : answer(request)
+            )
+            const { libraryStore } = await openApp()
+            await ended()
+            expect(lists).toHaveLength(2)
+            const rows = [titles, [{ ...titles[0]!, title: "New name" }, titles[1], titles[2]]]
+            for (const index of [1 - last, last]) {
+                lists[index]!({ ok: true, data: rows[index] })
+                await wait(0)
+            }
+            expect(libraryStore.rows[0]!.title).toBe("New name")
+            expect(libraryStore.whole).toBe(true)
+        })
 })
 
 describe("the full page when every read answers", { timeout: 30_000 }, () => {

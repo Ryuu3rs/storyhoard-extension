@@ -657,7 +657,15 @@
         else suggestionsStore.showToast(landing.message)
     }
 
-    let updateStatusChanges = 0
+    const changesHeard: Record<string, number> = {}
+    // An answer, unless a change to that stored value was heard since the question: what was heard is newer.
+    async function latest<T>(key: string, ask: () => Promise<T>, heard: () => T): Promise<T> {
+        const before = changesHeard[key]
+        const answer = await ask()
+        return changesHeard[key] === before ? answer : heard()
+    }
+    const readStored = <T,>(key: string) => browser.storage.local.get(key).then(stored => stored[key] as T | undefined)
+
     let unsubscribeLibraryChanges: (() => void) | undefined
 
     onMount(async () => {
@@ -677,6 +685,7 @@
             // The Library's own notice reads whether each site is registered, which the lost-access notice settles first.
             if (SITE_ACCESS_NOTICE_KEY in changes) void refreshLibraryAccess()
             if (area !== "local") return
+            for (const key of Object.keys(changes)) changesHeard[key] = (changesHeard[key] ?? 0) + 1
             if (changes["updateProgress"]) {
                 const next = (changes["updateProgress"].newValue as typeof updateProgress) ?? null
                 const wasRunning = (changes["updateProgress"].oldValue as typeof updateProgress | undefined)?.running
@@ -689,7 +698,6 @@
                 }
             }
             if (changes["updateStatus"]) {
-                updateStatusChanges += 1
                 updateStatus = (changes["updateStatus"].newValue as typeof updateStatus) ?? null
             }
             if (changes[FIXIT_HIDDEN_KEY]) {
@@ -755,9 +763,11 @@
         await account.loadAccount()
         await sources.loadList()
         try {
-            const stored = (await browser.storage.local.get("updateProgress"))["updateProgress"] as
-                | typeof updateProgress
-                | undefined
+            const stored = await latest(
+                "updateProgress",
+                () => readStored<typeof updateProgress>("updateProgress"),
+                () => updateProgress
+            )
             if (stored) {
                 updateProgress = stored
                 // A running=true left over from a check that never finished (e.g. the
@@ -771,13 +781,19 @@
         } catch {
             // optional
         }
-        void browser.storage.local
-            .get(FIXIT_HIDDEN_KEY)
-            .then(stored => (fixHidden = (stored[FIXIT_HIDDEN_KEY] as Record<string, true> | undefined) ?? {}))
+        void latest(
+            FIXIT_HIDDEN_KEY,
+            async () => (await readStored<Record<string, true>>(FIXIT_HIDDEN_KEY)) ?? {},
+            () => fixHidden
+        )
+            .then(hidden => (fixHidden = hidden))
             .catch(() => undefined)
-        void browser.storage.local
-            .get(PROFILE_HEALTH_KEY)
-            .then(stored => (profileHealth = sanitizeProfileHealth(stored[PROFILE_HEALTH_KEY])))
+        void latest(
+            PROFILE_HEALTH_KEY,
+            async () => sanitizeProfileHealth(await readStored(PROFILE_HEALTH_KEY)),
+            () => profileHealth
+        )
+            .then(health => (profileHealth = health))
             .catch(() => undefined)
     })
 
@@ -976,11 +992,11 @@
     }
 
     async function loadBesideLibrary() {
-        const changesBefore = updateStatusChanges
-        void sendRuntimeMessage<typeof updateStatus>({ type: "updates:get" }).then(result => {
-            // A change heard since the question is newer than its answer.
-            if (updateStatusChanges === changesBefore) updateStatus = result
-        })
+        void latest(
+            "updateStatus",
+            () => sendRuntimeMessage<typeof updateStatus>({ type: "updates:get" }),
+            () => updateStatus
+        ).then(result => (updateStatus = result))
         const stored = (await browser.storage.local.get("extensionUpdate"))["extensionUpdate"] as
             | typeof extensionUpdate
             | undefined
