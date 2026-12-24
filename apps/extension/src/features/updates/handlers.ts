@@ -505,11 +505,13 @@ export async function statusWithSiteOffTitles(): Promise<MergeableStatus | null>
     const rows = await siteOffRows()
     const moved = new Set(movedTitles)
     const library = await checkedLibrary(moved)
+    const libraryNow = await checkedLibrary()
+    // Nothing is awaited between this read and the write, or a status written meanwhile would be lost.
     const previous = await read()
     if (updateCheckRunning || (!previous && rows.length === 0)) return previous ?? null
     const merged = dropSettledTitles(
         mergeSiteOffTitles(previous && dropSettledTitles(previous, library), rows),
-        await checkedLibrary()
+        libraryNow
     )
     const next = { ...merged, relinkTitles: (merged.relinkTitles ?? []).slice(0, RELINK_TITLES_CAP) }
     if (JSON.stringify(next) !== JSON.stringify(previous)) await browser.storage.local.set({ updateStatus: next })

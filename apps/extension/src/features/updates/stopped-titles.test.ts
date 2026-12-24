@@ -5,6 +5,7 @@ import { registerFakeSites } from "../../fake-sites"
 import { db, type LibraryManga } from "../../core/db/database"
 import { _resetProtectedStoreForTests } from "../../core/protected-store"
 import { invalidateAllViews } from "../../core/views/keyed-view"
+import { titleRows } from "../../core/views/title-rows"
 import { groupUpdateProblems, retryTitleIds, waitingCount, type UpdateStatusLike } from "../sources/fix-it-groups"
 import { titleCheckLine, type TitleCheckStatus } from "../sources/title-check-line"
 import { dropSettledTitles, mergeSiteOffTitles, mergeSourceStatus } from "./update-status-merge"
@@ -339,6 +340,22 @@ describe("titles stopped by their site", () => {
         await checkScheduledUpdates()
         expect(asked).toHaveLength(1)
         expect(status().skippedSources).toEqual({ "s-one": 2, "s-two": 2 })
+    })
+
+    it("a status written while the library is being read is not lost", async () => {
+        const { statusWithSiteOffTitles } = await load()
+        for (const id of SEVEN) await seed(id)
+        const written = (checkedAt: number) => ({ checked: 7, updated: 0, failed: 0, checkedAt })
+        store.set("updateStatus", written(1))
+        let checkedAt = 1
+        const read = titleRows.read.bind(titleRows)
+        vi.spyOn(titleRows, "read").mockImplementation(() => {
+            store.set("updateStatus", written(++checkedAt))
+            return read()
+        })
+        const shown = await statusWithSiteOffTitles()
+        expect(checkedAt).toBeGreaterThan(1)
+        expect([status().checkedAt, shown?.checkedAt]).toEqual([checkedAt, checkedAt])
     })
 
     // What Fix updates names and opens.
