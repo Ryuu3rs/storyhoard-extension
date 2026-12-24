@@ -102,6 +102,11 @@ const ERROR_ROWS_CAP = 200
 const RELINK_TITLES_CAP = 200
 // Titles with an empty or short list kept in the stored status, so each title's page can say so.
 const LIST_TITLES_CAP = 200
+// The rows of titles that update on a visit are not capped: that row is all that says a title was not checked.
+const capListRows = <T extends Record<string, unknown>>(rows: T[]): T[] => {
+    let listed = 0
+    return rows.filter(row => row["kind"] === "visit" || ++listed <= LIST_TITLES_CAP)
+}
 
 let updateCheckRunning = false
 let updateCheckAborted = false
@@ -1204,7 +1209,7 @@ async function runUpdateCheck(sourceIds: string[] | undefined, scheduled: boolea
             // The specific titles behind the needs-relink counts, so the UI can list them and link
             // each into its relink flow, and the exported log can name them (title only, no host).
             relinkTitles,
-            listTitles: listTitles.slice(0, LIST_TITLES_CAP),
+            listTitles: capListRows(listTitles),
             failedTitleIds: Object.fromEntries(failedTitleIds),
             relinkTitleIds: Object.fromEntries(relinkTitleIds),
             // Titles left out because their site asked for a pause: not checked, and first in the next run.
@@ -1261,7 +1266,7 @@ async function runUpdateCheck(sourceIds: string[] | undefined, scheduled: boolea
                     ...merged,
                     errors: merged.errors?.slice(0, ERROR_ROWS_CAP),
                     relinkTitles: merged.relinkTitles?.slice(0, RELINK_TITLES_CAP),
-                    listTitles: merged.listTitles?.slice(0, LIST_TITLES_CAP),
+                    listTitles: merged.listTitles && capListRows(merged.listTitles),
                     pausedUntil: await pauseEnds(merged, schedule.backoff, detected)
                 }
             }

@@ -3529,7 +3529,8 @@ describe("scheduled update check", () => {
             await run(checkScheduledUpdates)
 
             expect(listChaptersViaRenderedTabMock).not.toHaveBeenCalled()
-            expect(status()).toMatchObject({ checked: 0, failed: 0, trackingOnly: { mangadex: 1 }, emptyLists: {} })
+            expect(status()).toMatchObject({ checked: 0, failed: 0, trackingOnly: { mangadex: 1 } })
+            expect(status().emptyLists).toEqual({})
             expect(status().listTitles).toEqual([{ mangaId: "one", sourceId: "mangadex", kind: "visit" }])
         })
 
@@ -3545,6 +3546,57 @@ describe("scheduled update check", () => {
             expect(status().trackingOnly).toEqual({ mangadex: 1 })
         })
 
+        it("replaces what an earlier check found about the list", async () => {
+            const { checkUpdates, checkScheduledUpdates } = await import("./handlers")
+            runOn("android")
+            await seed("one", "a.test")
+            listChaptersViaRenderedTabMock.mockResolvedValue([])
+            await run(checkUpdates)
+            expect(status().emptyLists).toEqual({ mangadex: 1 })
+
+            fakeClock.now += 60 * 60_000
+            await run(checkScheduledUpdates)
+
+            expect(status().listTitles.map(row => row.kind)).toEqual(["visit"])
+            expect(status().emptyLists).toEqual({})
+        })
+
+        it("keeps every title that updates on a visit, and the lists that stop short beside them", async () => {
+            const { checkScheduledUpdates } = await import("./handlers")
+            runOn("android")
+            await seed("last", "b.test")
+            const visits = Array.from({ length: 250 }, (_, i) => ({
+                mangaId: `v-${i}`,
+                sourceId: "mangadex",
+                kind: "visit"
+            }))
+            const short = Array.from({ length: 201 }, (_, i) => ({
+                mangaId: `s-${i}`,
+                sourceId: "mangadex",
+                kind: "short"
+            }))
+            for (const { mangaId } of [...visits, ...short]) await seed(mangaId, "a.test")
+            const now = Date.now()
+            storageLocal.store.set(
+                "updateLastChecked",
+                Object.fromEntries([...visits, ...short].map(({ mangaId }) => [mangaId, now]))
+            )
+            storageLocal.store.set("updateStatus", {
+                checked: 0,
+                updated: 0,
+                failed: 0,
+                checkedAt: 1,
+                listTitles: [...visits, ...short]
+            })
+
+            await run(checkScheduledUpdates)
+
+            const kinds = status().listTitles.map(row => row.kind)
+            expect(kinds.filter(kind => kind === "visit")).toHaveLength(251)
+            expect(kinds.filter(kind => kind === "short")).toHaveLength(200)
+            expect(status().trackingOnly).toEqual({ mangadex: 251 })
+        })
+
         it("still checks a title of such a site whose plain list works", async () => {
             const { checkScheduledUpdates } = await import("./handlers")
             runOn("android")
@@ -3553,7 +3605,8 @@ describe("scheduled update check", () => {
 
             await run(checkScheduledUpdates)
 
-            expect(status()).toMatchObject({ checked: 1, trackingOnly: {}, listTitles: [] })
+            expect(status()).toMatchObject({ checked: 1, listTitles: [] })
+            expect(status().trackingOnly).toEqual({})
             expect((await db.manga.get("plain"))?.latestChapterNumber).toBe(1)
         })
 
@@ -3579,7 +3632,8 @@ describe("scheduled update check", () => {
             await run(checkUpdates)
 
             expect(listChaptersViaRenderedTabMock).toHaveBeenCalledOnce()
-            expect(status()).toMatchObject({ checked: 1, trackingOnly: {}, listTitles: [] })
+            expect(status()).toMatchObject({ checked: 1, listTitles: [] })
+            expect(status().trackingOnly).toEqual({})
         })
 
         it.each(["win", "mac", "linux", "cros"])("reads the list in a tab on schedule on desktop (%s)", async os => {
@@ -3590,7 +3644,8 @@ describe("scheduled update check", () => {
             await run(checkScheduledUpdates)
 
             expect(listChaptersViaRenderedTabMock).toHaveBeenCalledOnce()
-            expect(status()).toMatchObject({ checked: 1, trackingOnly: {}, listTitles: [] })
+            expect(status()).toMatchObject({ checked: 1, listTitles: [] })
+            expect(status().trackingOnly).toEqual({})
         })
     })
 

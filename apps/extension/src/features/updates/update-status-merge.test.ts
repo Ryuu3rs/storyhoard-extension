@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest"
 import {
     dropSettledTitles,
+    keepUnreadLists,
     mergeRetryStatus,
     mergeSiteOffTitles,
     mergeSourceStatus,
@@ -286,6 +287,62 @@ describe("mergeRetryStatus", () => {
     })
 })
 
+describe("titles that update when the reader visits", () => {
+    const visit = (mangaId: string) => ({ mangaId, sourceId: "s", kind: "visit" })
+    const short = (mangaId: string) => ({ mangaId, sourceId: "s", kind: "short" })
+    const status = (over: Partial<MergeableStatus>): MergeableStatus => ({
+        checked: 0,
+        updated: 0,
+        failed: 0,
+        checkedAt: 1,
+        ...over
+    })
+    // A scheduled run that set out to read these titles of the site and got no list for any.
+    const scheduled = (stored: MergeableStatus, run: MergeableStatus, ids: string[]) =>
+        keepUnreadLists(
+            mergeTitleStatus(stored, run, new Set(ids), new Set(["s"])),
+            stored,
+            new Set(ids),
+            new Set(["s"])
+        )
+
+    it("leave no short count behind, named by a row or not", () => {
+        const run = status({ trackingOnly: { s: 1 }, listTitles: [visit("a")] })
+        for (const listTitles of [[short("a")], []]) {
+            const merged = scheduled(status({ shortLists: { s: 1 }, listTitles }), run, ["a"])
+            expect(merged.shortLists).toEqual({})
+            expect(merged).toMatchObject({ listTitles: [visit("a")], trackingOnly: { s: 1 } })
+        }
+    })
+
+    it("leave the short lists of the site's other titles standing", () => {
+        const stored = status({ shortLists: { s: 2 }, listTitles: [short("a"), short("b")] })
+        const merged = scheduled(stored, status({ trackingOnly: { s: 1 }, listTitles: [visit("a")] }), ["a"])
+        expect(merged).toMatchObject({ shortLists: { s: 1 }, listTitles: [visit("a"), short("b")] })
+    })
+
+    it("are all counted when a run reaches only some of them", () => {
+        const stored = status({ trackingOnly: { s: 2 }, listTitles: [visit("a"), visit("b")] })
+        const merged = scheduled(stored, status({ trackingOnly: { s: 1 }, listTitles: [visit("a")] }), ["a"])
+        expect(merged.trackingOnly).toEqual({ s: 2 })
+    })
+
+    it("say what went wrong instead when the next check met an error", () => {
+        const stored = status({ trackingOnly: { s: 1 }, listTitles: [visit("a")] })
+        const merged = scheduled(stored, status({ errors: [{ mangaId: "a", sourceId: "s" }] }), ["a"])
+        expect(merged.listTitles).toEqual([])
+        expect(merged.trackingOnly).toEqual({})
+    })
+
+    it("leave the visit count when Retry now read them, and no key of their own", () => {
+        const stored = status({ trackingOnly: { s: 1, t: 4 }, listTitles: [visit("a")], notReachedIds: { s: ["a"] } })
+        const merged = mergeRetryStatus(stored, status({ checked: 1 }), new Set(["a"]))
+        expect(merged.trackingOnly).toEqual({ t: 4 })
+        expect(merged.listTitles).toEqual([])
+        expect(Object.keys(merged)).not.toContain("visitLists")
+    })
+})
+
 describe("mergeSourceStatus title id lists", () => {
     it("swaps the re-checked site's ids and keeps the rest, so a later scheduled merge counts right", () => {
         const stored: MergeableStatus = {
@@ -410,6 +467,15 @@ describe("dropSettledTitles", () => {
 
         expect(next.needsVerify).toEqual([{ origin: "https://s2.example", sourceId: "s2", count: 2 }])
         expect(next.shortLists).toEqual({ s1: 2 })
+    })
+
+    it("counts a title that updates on a visit no longer once it has left the library", () => {
+        const visits = {
+            ...previous,
+            listTitles: ["b", "gone"].map(mangaId => ({ mangaId, sourceId: "s2", kind: "visit" })),
+            trackingOnly: { s2: 2 }
+        }
+        expect(dropSettledTitles(visits, library(everyTitle)).trackingOnly).toEqual({ s2: 1 })
     })
 
     it("keeps the row of a check that could not start", () => {
