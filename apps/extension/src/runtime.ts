@@ -522,7 +522,7 @@ const requestSchemas = {
     "suggestions:hide": () => z.object({ type: z.literal("suggestions:hide"), anilistId: z.number().int().positive() }),
     "suggestions:unhide": () =>
         z.object({ type: z.literal("suggestions:unhide"), anilistId: z.number().int().positive() }),
-    "health:ping": () => z.object({ type: z.literal("health:ping") }),
+    "health:ping": () => z.object({ type: z.literal("health:ping"), reopen: z.boolean().optional() }),
     "settings:get": () => z.object({ type: z.literal("settings:get") }),
     "settings:update": () =>
         z.object({

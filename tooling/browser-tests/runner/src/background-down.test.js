@@ -137,32 +137,40 @@ test.describe("a library that will not open", () => {
     let app
     let popup
 
-    test("is not called empty on any page", async () => {
+    async function openWithBrokenLibrary() {
         await context.close()
         const database = databaseOf(install)
         renameSync(database, `${database}.aside`)
         writeFileSync(database, "in the way")
-
         await open()
         app = await openPage(context, "app")
         popup = await openPage(context, "popup", POPUP_SIZE)
-        for (const [page, name] of [
-            [app, "app"],
-            [popup, "popup"]
-        ]) {
-            await expect(page.locator(`${NOTICE} p`)).toHaveText(LIBRARY_UNREADABLE, { timeout: 15_000 })
-            await expectNoFalseEmptyLibrary(page)
-            await shoot(page, `library-will-not-open-${name}`)
-        }
+        for (const page of [app, popup]) await expectUnreadable(page)
+    }
+    function mendLibrary() {
+        const database = databaseOf(install)
         rmSync(database)
         renameSync(`${database}.aside`, database)
-    })
+    }
+    async function expectUnreadable(page) {
+        await expect(page.locator(`${NOTICE} p`)).toHaveText(LIBRARY_UNREADABLE, { timeout: 15_000 })
+        await expectNoFalseEmptyLibrary(page)
+    }
+    const tryAgain = page =>
+        Promise.all([
+            page.waitForEvent("domcontentloaded"),
+            page.locator(NOTICE).getByRole("button", { name: "Try again" }).click()
+        ])
 
-    test("known bug: Try again does not open it although it can be opened again", async () => {
-        await app.locator(NOTICE).getByRole("button", { name: "Try again" }).click()
-        await app.waitForLoadState("domcontentloaded")
-        test.fail(true, "the worker keeps its first failed open and never tries again while it runs")
-        await expect.poll(async () => (await send(app, { type: "health:ping" })).ok, { timeout: 1000 }).toBe(true)
+    test("is not called empty on any page, nor after Try again while it still will not open", async () => {
+        await openWithBrokenLibrary()
+        await shoot(app, "library-will-not-open-app")
+        await shoot(popup, "library-will-not-open-popup")
+        for (const page of [app, popup]) {
+            await tryAgain(page)
+            await expectUnreadable(page)
+        }
+        mendLibrary()
     })
 
     test("shows whole by itself once the browser has started the background again", async () => {
@@ -171,6 +179,19 @@ test.describe("a library that will not open", () => {
         for (const page of [app, popup]) await expect(page.locator(NOTICE)).toHaveCount(0, { timeout: 20_000 })
         await expectWholeLibrary(app, popup)
     })
+
+    for (const from of ["app", "popup"])
+        test(`shows whole after Try again in the ${from} once it can be opened, on the same background`, async () => {
+            await openWithBrokenLibrary()
+            const [worker] = context.serviceWorkers()
+            await worker.evaluate(() => (globalThis.__sameBackground = true))
+            mendLibrary()
+
+            await tryAgain(from === "app" ? app : popup)
+            for (const page of [app, popup]) await expect(page.locator(NOTICE)).toHaveCount(0, { timeout: 20_000 })
+            await expectWholeLibrary(app, popup)
+            expect(await worker.evaluate(() => globalThis.__sameBackground)).toBe(true)
+        })
 })
 
 test.describe("a background killed while it waits for the account site", () => {

@@ -13,7 +13,7 @@
 {#snippet notice(banner: boolean)}
     <div class="background-down" class:banner role="alert" data-background-down>
         <p>{backgroundStatus.notice}</p>
-        <button type="button" onclick={() => location.reload()}>Try again</button>
+        <button type="button" onclick={() => void backgroundStatus.tryAgain()}>Try again</button>
     </div>
 {/snippet}
 
