@@ -188,6 +188,7 @@
     let allSitesGranted = $state(false)
     let allSitesBusy = $state(false)
     let allSitesLeftOn = $state<Exclude<AllSitesOff, "off"> | null>(null)
+    let allSitesDenied = $state(false)
     let losesAccess = $state<string[]>([])
     const LEFT_ON = {
         unread: "This was left on because the sites you follow could not be checked, so try again in a moment.",
@@ -198,7 +199,8 @@
 
     async function readAllSites() {
         allSitesGranted = await allSitesHeld()
-        if (!allSitesGranted) allSitesLeftOn = null
+        if (allSitesGranted) allSitesDenied = false
+        else allSitesLeftOn = null
         // Not waited for: the switch is usable again before the sites have been counted.
         void followedThroughAllSites()
             .catch(() => [])
@@ -221,9 +223,11 @@
 
     // The request is the first await so the click still counts as the user's gesture in Firefox.
     async function setDetectAllSites(input: HTMLInputElement) {
+        const turningOn = input.checked
         allSitesLeftOn = null
+        allSitesDenied = false
         allSitesBusy = true
-        if (input.checked) {
+        if (turningOn) {
             await requestAccess([ALL_SITES_ORIGIN])
         } else {
             const result = await turnOffAllSites()
@@ -231,6 +235,7 @@
         }
         await readAllSites()
         input.checked = allSitesGranted
+        allSitesDenied = turningOn && !allSitesGranted
         allSitesBusy = false
     }
 
@@ -362,6 +367,8 @@
                         {/if}
                         {#if allSitesLeftOn}
                             <p class="notice">{LEFT_ON[allSitesLeftOn]}</p>
+                        {:else if allSitesDenied}
+                            <p class="notice">Access wasn't given, so nothing changed.</p>
                         {/if}
                         <SiteAccessNotice />
                     </div>

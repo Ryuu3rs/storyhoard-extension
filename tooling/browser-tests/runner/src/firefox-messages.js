@@ -223,7 +223,8 @@ async function addingASite(driver) {
     }
     await ask()
     await pressInPrompt(driver, "Deny")
-    await openToolbarPopup(driver, "Add this site")
+    await openToolbarPopup(driver, "Permission is needed to read this site.")
+    assert.ok((await popupText(driver)).includes("Add this site"))
     await shootPopup(driver, "add-site-after-deny")
     await inBrowser(driver, "popupBrowser().closest('panel').hidePopup()")
     await popupClosed(driver)
@@ -232,7 +233,7 @@ async function addingASite(driver) {
         assert.equal(await holds(driver, `${ORIGIN}/*`), false)
         assert.deepEqual(await send(driver, { type: "library:list" }), [])
     })
-    console.log("PASS Deny in Firefox's own window adds nothing, and the toolbar popup offers the site again")
+    console.log("PASS Deny in Firefox's own window adds nothing; the toolbar popup says so and offers the site again")
 
     await ask()
     await pressInPrompt(driver, "Allow")
@@ -304,6 +305,7 @@ async function detectOnAllSites(driver) {
     await flip()
     await pressInPrompt(driver, "Deny")
     await settled(false)
+    await visible(driver, By.xpath(`//p[normalize-space()="Access wasn't given, so nothing changed."]`))
     await shoot(driver, "all-sites-denied", toggle)
     await flip()
     await pressInPrompt(driver, "Allow")
@@ -312,7 +314,9 @@ async function detectOnAllSites(driver) {
     await settled(false)
     assert.equal(await holds(driver, "https://*/*"), false)
     assert.equal(await holds(driver, `${ORIGIN}/*`), true)
-    console.log("PASS Detect on all sites stays off after Deny, and turning it off keeps a site allowed by itself")
+    console.log(
+        "PASS Detect on all sites says so and stays off after Deny, and turning it off keeps a site allowed by itself"
+    )
 }
 
 const row = {
