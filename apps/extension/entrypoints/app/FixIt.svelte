@@ -405,8 +405,9 @@
                 clearTimeout(giveUp)
                 browser.tabs.onUpdated.removeListener(onUpdated)
                 browser.tabs.onRemoved.removeListener(onRemoved)
-                const session = siteSessions.find(site => site.origin === row.origin)?.enabled
-                void recheck({ sourceIds: [row.sourceId] }, [row.origin], run => visitNote(run, session))
+                const ticked = () => siteSessions.find(site => site.origin === row.origin)?.enabled
+                const sent = ticked()
+                void recheck({ sourceIds: [row.sourceId] }, [row.origin], run => visitNote(run, sent, ticked()))
             }
             const onUpdated = (id: number, info: { status?: string }) => {
                 if (id !== tabId || !info.status) return

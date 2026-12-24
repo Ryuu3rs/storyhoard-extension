@@ -112,6 +112,10 @@ async function openFixIt(
             props.status = status
             await settle()
         },
+        sessions: async (next: SiteSession[]) => {
+            props.siteSessions = next
+            await settle()
+        },
         close: () => unmount(page)
     }
 }
@@ -311,8 +315,21 @@ describe("a site that asks every visitor for a browser check", { timeout: 30_000
     ])("says where updates come from instead when %s", async (_case, sessions) => {
         const page = await openThenRefused(sessions)
         expect(page.text()).toContain("The site asked for a browser check again")
-        expect(page.text()).toContain("New chapters arrive when you open a chapter on the site.")
+        expect(page.text()).toContain(
+            "A chapter you open there is still recorded, and newer ones too if its page lists them."
+        )
         expect(page.text()).not.toContain("Tick 'Use my browser session'")
+        await page.close()
+    })
+
+    it("does not ask for a tick in a box that was ticked while the check ran", async () => {
+        const page = await openFixIt(gated(1), [{ origin: ORIGIN, enabled: false }])
+        await page.openSite()
+        tab("complete")
+        await pass(page, 6_000)
+        await page.sessions([{ origin: ORIGIN, enabled: true }])
+        await page.store(refusedRun, gated(2, "Second"))
+        expect(page.text()).toContain("The site asked for a browser check again. Open it once more")
         await page.close()
     })
 

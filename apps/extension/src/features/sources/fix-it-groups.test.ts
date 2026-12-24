@@ -450,10 +450,16 @@ describe("visitNote", () => {
     it("names the browser session box only while it is there and off", () => {
         expect(visitNote(refused, false)).toContain("Tick 'Use my browser session'")
         expect(visitNote(refused, true)).toBe(
-            "The site asked for a browser check again, even with your browser session. New chapters arrive when you open a chapter on the site."
+            "The site asked for a browser check again, even with your browser session. A chapter you open there is still recorded, and newer ones too if its page lists them."
         )
         expect(visitNote(refused, undefined)).toBe(
-            "The site asked for a browser check again. New chapters arrive when you open a chapter on the site."
+            "The site asked for a browser check again. A chapter you open there is still recorded, and newer ones too if its page lists them."
+        )
+    })
+
+    it("asks only to open the site again when the box was ticked during the check", () => {
+        expect(visitNote(refused, false, true)).toBe(
+            "The site asked for a browser check again. Open it once more to let update checks use the one you passed."
         )
     })
 
