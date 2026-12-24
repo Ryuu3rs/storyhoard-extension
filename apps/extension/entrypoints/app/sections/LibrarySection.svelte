@@ -15,6 +15,7 @@
     import { hasNoSite } from "../../../src/features/titles/find-source"
     import { readableError, sendRuntimeMessage } from "../../../src/runtime"
     import { runSettled } from "../../../src/features/library/bulk"
+    import { catchUp } from "../../../src/features/library/catch-up"
     import { patternCoversUrl, sourceOrigins } from "../../../src/features/sources/permissions"
     import { pruneSelectionToVisible } from "../../../src/features/library/library-selection"
     import {
@@ -387,40 +388,27 @@
     // Bulk "Caught up": set every selected title's last-read to its own latest chapter, so
     // a batch of titles clears their New-ch badge at once. Same per-id success/failure
     // tracking as bulkManual - only ids whose write landed get their local numbers moved.
-    // Titles with no known latest chapter can't be caught up and are skipped, not failed.
+    // Titles with no known latest chapter, or already read past it, are skipped, not failed.
     async function bulkCaughtUp() {
-        const ids = selectedVisibleIds()
         const byId = new Map(libraryStore.rows.map(m => [m.id, m]))
-        const actionable = ids.filter(id => byId.get(id)?.latestChapterNumber !== undefined)
+        const marked = new Map<string, Partial<LibraryManga>>()
         libraryPage.bulkMessage = ""
         bulkWorking = true
         let succeeded: string[] = []
         let failed: string[] = []
         try {
-            ;({ succeeded, failed } = await runSettled(actionable, async id => {
-                const m = byId.get(id)!
-                await sendRuntimeMessage({
-                    type: "library:numbers",
-                    mangaId: id,
-                    lastReadChapterNumber: m.latestChapterNumber,
-                    ...(m.latestChapterId ? { lastReadChapterId: m.latestChapterId } : {})
-                })
+            ;({ succeeded, failed } = await runSettled(selectedVisibleIds(), async id => {
+                const read = await catchUp(byId.get(id)!)
+                if (read) marked.set(id, read)
             }))
         } finally {
             bulkWorking = false
         }
-        const done = new Set(succeeded)
-        libraryStore.rows = libraryStore.rows.map(m => {
-            if (!done.has(m.id) || m.latestChapterNumber === undefined) return m
-            return {
-                ...m,
-                lastReadChapterNumber: m.latestChapterNumber,
-                ...(m.latestChapterId ? { lastReadChapterId: m.latestChapterId } : {})
-            }
-        })
+        libraryStore.rows = libraryStore.rows.map(m => (marked.has(m.id) ? { ...m, ...marked.get(m.id) } : m))
         if (failed.length > 0) {
+            const done = new Set(succeeded)
             libraryPage.selectedIds = new Set([...libraryPage.selectedIds].filter(id => !done.has(id)))
-            libraryPage.bulkMessage = `Marked ${done.size} caught up. ${failed.length} failed - still selected, try again.`
+            libraryPage.bulkMessage = `Marked ${marked.size} caught up. ${failed.length} failed - still selected, try again.`
         } else {
             libraryPage.clearSelection()
         }

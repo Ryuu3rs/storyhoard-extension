@@ -854,6 +854,25 @@ describe("setChapterNumbers", () => {
         expect(after).toMatchObject({ progressResetAt: AT, updatedAt: AT })
     })
 
+    it("forward only: a title already read further is left whole, and says so", async () => {
+        const ahead = title(ID, { lastReadChapterNumber: 9, lastReadAt: 900, readingStatus: "paused" })
+        await db.manga.put(ahead)
+        expect(await intents.setChapterNumbers(ID, { lastReadChapterNumber: 4 }, true)).toBe(false)
+        expect(await row()).toEqual(ahead)
+        expect(await intents.setChapterNumbers(ID, { lastReadChapterNumber: 12 }, true)).toBe(true)
+        expect(await row()).toMatchObject({ lastReadChapterNumber: 12, lastReadAt: AT })
+        expect(await intents.setChapterNumbers("demo:manga:gone", { lastReadChapterNumber: 2 }, true)).toBe(false)
+    })
+
+    it("forward only: a chapter read while it is being written is not undone", async () => {
+        await db.manga.put(title(ID, { lastReadChapterNumber: 3 }))
+        await Promise.all([
+            intents.setChapterNumbers(ID, { lastReadChapterNumber: 7 }, true),
+            db.manga.update(ID, { lastReadChapterNumber: 9 })
+        ])
+        expect((await row()).lastReadChapterNumber).toBe(9)
+    })
+
     it("nothing typed writes nothing, and a title that is gone is not created", async () => {
         await db.manga.put(title(ID, { updatedAt: 100 }))
         await intents.setChapterNumbers(ID, {})

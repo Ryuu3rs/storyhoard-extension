@@ -6020,6 +6020,44 @@ describe("one series on two sites, on a device with this version and one that st
     })
 })
 
+describe("Caught up on a title one device read past the newest listed chapter", () => {
+    const caughtUp = (device: Device) =>
+        on(device, () => {
+            tick()
+            const request = { type: "library:numbers", mangaId: "t", lastReadChapterNumber: 40, forwardOnly: true }
+            return libraryHandlers["library:numbers"]!(request as never, ctx)
+        })
+    const typed = (device: Device, lastReadChapterNumber: number) =>
+        on(device, () => {
+            tick()
+            return titles.setChapterNumbers("t", { lastReadChapterNumber })
+        })
+    const both = (a: Device, b: Device) =>
+        [a.manga[0], b.manga[0], account.rows.get("t")].map(row => row?.["lastReadChapterNumber"])
+    const stored = title("t", { lastReadChapterNumber: 38, latestChapterNumber: 40, lastReadAt: 1 })
+
+    it.each(SEEDS)("keeps the furthest chapter on both (seed %i)", async seed => {
+        const [a, b] = await startWith(stored)
+        await typed(a, 45)
+        const steps = [() => caughtUp(a), () => caughtUp(b), () => caughtUp(b), () => sync(a), () => sync(b)]
+        for (const step of shuffle(steps, rng(seed))) await step()
+        await converge(a, b)
+        expect(both(a, b)).toEqual([45, 45, 45])
+        for (const device of [a, b]) {
+            expect(device.manga[0]!.progressResetAt).toBeUndefined()
+            await settled(device)
+        }
+    })
+
+    it.each(SEEDS)("a chapter typed lower by hand still reaches the other device (seed %i)", async seed => {
+        const [a, b] = await startWith({ ...stored, lastReadChapterNumber: 45 })
+        for (const step of shuffle([() => caughtUp(a), () => caughtUp(b), () => sync(b)], rng(seed))) await step()
+        await typed(a, 12)
+        await converge(a, b)
+        expect(both(a, b)).toEqual([12, 12, 12])
+    })
+})
+
 describe("the two-device harness", () => {
     // A test that times out leaves its sync running. Under CI load one did, and every test after it found the
     // account sync still busy and pulled nothing.
