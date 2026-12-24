@@ -15,7 +15,10 @@ import {
     siteProblemCount,
     siteTitleNames,
     waitingCount,
-    waitingLine
+    waitingLine,
+    recheckNote,
+    visitNote,
+    type CheckRun
 } from "./fix-it-groups"
 
 describe("titles left out because their site asked for a pause", () => {
@@ -438,5 +441,24 @@ describe("countFixProblems", () => {
 
     it("lists titles on a site that is off and titles that lost their link for relinking", () => {
         expect(relinkCandidates(groups).map(title => title.mangaId)).toEqual(["a", "b"])
+    })
+})
+
+describe("visitNote", () => {
+    const refused: CheckRun = { running: false, startedAt: 1, checked: 0 }
+
+    it("names the browser session box only while it is there and off", () => {
+        expect(visitNote(refused, false)).toContain("Tick 'Use my browser session'")
+        expect(visitNote(refused, true)).toBe(
+            "The site asked for a browser check again, even with your browser session. New chapters arrive when you open a chapter on the site."
+        )
+        expect(visitNote(refused, undefined)).toBe(
+            "The site asked for a browser check again. New chapters arrive when you open a chapter on the site."
+        )
+    })
+
+    it("says nothing of the site when the check did not finish", () => {
+        expect(visitNote(undefined, false)).toBe(recheckNote(undefined))
+        expect(visitNote({ running: false, startedAt: 1 }, true)).toBe(recheckNote(undefined))
     })
 })

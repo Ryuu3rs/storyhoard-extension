@@ -329,6 +329,16 @@ export function recheckNote(run: CheckRun | undefined): string {
     return `Checked again at ${clockText(run.startedAt)}, but this is not fixed yet.`
 }
 
+// The same for a site whose browser check was opened first. session is whether the check could send the reader's browser
+// session, undefined for a site that has no such choice.
+export function visitNote(run: CheckRun | undefined, session: boolean | undefined): string {
+    if (run?.checked === undefined) return recheckNote(run)
+    const again = "The site asked for a browser check again"
+    if (session === false)
+        return `${again}. Tick 'Use my browser session' and open it once more to let update checks use the one you passed.`
+    return `${again}${session ? ", even with your browser session" : ""}. New chapters arrive when you open a chapter on the site.`
+}
+
 // The Fix updates page keeps the rows a user closed under this storage key, by these row keys.
 export const FIXIT_HIDDEN_KEY = "fixitHidden"
 export const fixRowKey = (title: FixTitle) => `${title.mangaId}|${title.detail}`

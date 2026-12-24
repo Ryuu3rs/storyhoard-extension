@@ -10,6 +10,14 @@ type Request = { type: string; sourceIds?: string[]; mangaIds?: string[] }
 let stored: Record<string, unknown>
 let ack: unknown
 let onPing: () => void
+type Listener = (tabId: number, info: { status?: string }) => void
+const updated = new Set<Listener>()
+const removed = new Set<Listener>()
+const event = (listeners: Set<Listener>) => ({
+    addListener: (listener: Listener) => listeners.add(listener),
+    removeListener: (listener: Listener) => listeners.delete(listener)
+})
+const openedTabs: string[] = []
 const sent: Request[] = []
 vi.stubGlobal("browser", {
     runtime: {
@@ -23,6 +31,11 @@ vi.stubGlobal("browser", {
             if (request.type === "health:ping") onPing()
             return { ok: true, data: { sites: [], names: [] } }
         }
+    },
+    tabs: {
+        create: async ({ url }: { url: string }) => ({ id: openedTabs.push(url) }),
+        onUpdated: event(updated),
+        onRemoved: event(removed)
     },
     storage: {
         local: {
@@ -43,7 +56,11 @@ const stopsShort = (checkedAt: number) => ({
 })
 const ended: Run = { running: false, done: 5, total: 5, startedAt: 1_000, checked: 5 }
 
-async function openFixIt(status: ReturnType<typeof stopsShort> & UpdateStatusLike = stopsShort(1)) {
+type SiteSession = { origin: string; enabled: boolean }
+async function openFixIt(
+    status: ReturnType<typeof stopsShort> & UpdateStatusLike = stopsShort(1),
+    siteSessions: SiteSession[] = []
+) {
     const { flushSync, mount, unmount } = await import("svelte")
     const { default: FixIt } = await import("../entrypoints/app/FixIt.svelte")
     const target = document.createElement("div")
@@ -52,7 +69,7 @@ async function openFixIt(status: ReturnType<typeof stopsShort> & UpdateStatusLik
         status,
         progress: ended as Run | null,
         sourceName: () => "Source 1",
-        siteSessions: [],
+        siteSessions,
         onSetSiteSession: () => undefined,
         onOpenTitle: () => undefined,
         onCopyLog: () => undefined,
@@ -75,6 +92,11 @@ async function openFixIt(status: ReturnType<typeof stopsShort> & UpdateStatusLik
         button,
         settle,
         text: () => target.textContent ?? "",
+        openSite: async () => {
+            press(target.querySelector<HTMLElement>("[data-site-gate-open]")!)
+            await settle()
+        },
+        waiting: () => target.querySelector("[data-site-gate-open]") === null,
         clickRetry: async () => {
             press([...target.querySelectorAll("button")].find(b => b.textContent?.trim() === "Retry now")!)
             await settle()
@@ -101,6 +123,9 @@ beforeEach(() => {
     ack = { started: true }
     onPing = () => undefined
     sent.length = 0
+    openedTabs.length = 0
+    updated.clear()
+    removed.clear()
 })
 afterEach(() => vi.useRealTimers())
 
@@ -244,3 +269,90 @@ it("says that a short list was not read again while its site is paused", async (
     expect(page.text()).not.toContain("Retry now")
     await page.close()
 }, 30_000)
+
+describe("a site that asks every visitor for a browser check", { timeout: 30_000 }, () => {
+    const ORIGIN = `https://${SITE}`
+    const gated = (checkedAt: number, sampleTitle = "First") => ({
+        ...stopsShort(checkedAt),
+        shortLists: { [SITE]: 0 },
+        listTitles: [],
+        needsVerify: [{ origin: ORIGIN, sourceId: SITE, count: 3, openUrl: `${ORIGIN}/manga/first`, sampleTitle }]
+    })
+    const refusedRun: Run = { running: false, done: 3, total: 3, startedAt: 2_000, checked: 0 }
+    const checks = () => sent.filter(request => request.type === "updates:check")
+    const tab = (status: string) => [...updated].forEach(listener => listener(1, { status }))
+    const pass = async (page: { settle: () => Promise<void> }, ms: number) => {
+        await vi.advanceTimersByTimeAsync(ms)
+        await page.settle()
+    }
+    async function openThenRefused(sessions: SiteSession[]) {
+        const page = await openFixIt(gated(1), sessions)
+        await page.openSite()
+        tab("complete")
+        await pass(page, 6_000)
+        expect(checks()).toEqual([{ type: "updates:check", sourceIds: [SITE] }])
+        await page.store(refusedRun, gated(2, "Second"))
+        expect(page.waiting()).toBe(false)
+        return page
+    }
+
+    it("points at the browser session box when the check after the visit is refused again", async () => {
+        const page = await openThenRefused([{ origin: ORIGIN, enabled: false }])
+        expect(page.text()).toContain("The site asked for a browser check again. Tick 'Use my browser session'")
+        expect(page.text()).not.toContain("Nothing could be read this time")
+        expect(sent.map(request => request.type)).not.toContain("site-session:set")
+        expect(openedTabs).toEqual([`${ORIGIN}/manga/first`])
+        await page.close()
+    })
+
+    it.each([
+        ["the box is already ticked", [{ origin: ORIGIN, enabled: true }]],
+        ["the site has no box", []]
+    ])("says where updates come from instead when %s", async (_case, sessions) => {
+        const page = await openThenRefused(sessions)
+        expect(page.text()).toContain("The site asked for a browser check again")
+        expect(page.text()).toContain("New chapters arrive when you open a chapter on the site.")
+        expect(page.text()).not.toContain("Tick 'Use my browser session'")
+        await page.close()
+    })
+
+    it("still says that a check was stopped half way", async () => {
+        const page = await openFixIt(gated(1), [{ origin: ORIGIN, enabled: false }])
+        await page.openSite()
+        ;[...removed].forEach(listener => listener(1, {}))
+        await page.settle()
+        await page.store({ running: false, done: 0, total: 3, startedAt: 2_000 })
+        expect(page.waiting()).toBe(false)
+        expect(page.text()).toContain("The check stopped before it finished. Try again.")
+        await page.close()
+    })
+
+    it("waits for a slow page, and checks once when it has loaded", async () => {
+        const page = await openFixIt(gated(1))
+        await page.openSite()
+        tab("complete")
+        await pass(page, 1_000)
+        tab("loading")
+        await pass(page, 20_000)
+        expect(page.waiting()).toBe(true)
+        expect(checks()).toHaveLength(0)
+        tab("complete")
+        await pass(page, 6_000)
+        expect(checks()).toHaveLength(1)
+        await pass(page, 180_000)
+        expect(checks()).toHaveLength(1)
+        await page.close()
+    })
+
+    it("checks once after three minutes when the page never finishes loading", async () => {
+        const page = await openFixIt(gated(1))
+        await page.openSite()
+        tab("loading")
+        await pass(page, 179_000)
+        expect(checks()).toHaveLength(0)
+        await pass(page, 1_000)
+        expect(checks()).toHaveLength(1)
+        expect([updated.size, removed.size]).toEqual([0, 0])
+        await page.close()
+    })
+})
