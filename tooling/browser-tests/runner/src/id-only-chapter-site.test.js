@@ -1,9 +1,9 @@
 import { expect, test } from "@playwright/test"
 import { chromium } from "playwright"
-import { cpSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import path from "node:path"
-import { chromiumExtension } from "../../src/paths.js"
+import { copyChromiumBuild } from "./copy-build.js"
 import { extensionDb } from "./extension-db.js"
 import { clickPanel, panelElements } from "./panel-dom.js"
 
@@ -77,7 +77,7 @@ const chapterHtml = number => `<!doctype html><html><head>
 
 function buildWithGrant() {
     const directory = mkdtempSync(path.join(tmpdir(), "amr-id-chapter-"))
-    cpSync(chromiumExtension, directory, { recursive: true })
+    copyChromiumBuild(directory)
     const manifestPath = path.join(directory, "manifest.json")
     const manifest = JSON.parse(readFileSync(manifestPath, "utf8"))
     manifest.host_permissions = [...(manifest.host_permissions ?? []), `https://${HOST}/*`, `https://www.${HOST}/*`]
