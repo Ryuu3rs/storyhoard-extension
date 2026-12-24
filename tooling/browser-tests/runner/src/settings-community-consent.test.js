@@ -70,17 +70,21 @@ test("the Settings community switch opens the consent card, and only Turn on tur
     }
 })
 
+async function holdProfile(context) {
+    await context.addInitScript(() => {
+        const send = chrome.runtime.sendMessage.bind(chrome.runtime)
+        const released = new Promise(resolve => (globalThis.releaseProfile = resolve))
+        chrome.runtime.sendMessage = async (message, ...rest) => {
+            if (message?.type === "community:status") await released
+            return send(message, ...rest)
+        }
+    })
+}
+
 test("the consent card takes the focus when the profile is still loading as the switch is flipped", async () => {
     const browser = await launch()
     try {
-        await browser.context.addInitScript(() => {
-            const send = chrome.runtime.sendMessage.bind(chrome.runtime)
-            const released = new Promise(resolve => (globalThis.releaseProfile = resolve))
-            chrome.runtime.sendMessage = async (message, ...rest) => {
-                if (message?.type === "community:status") await released
-                return send(message, ...rest)
-            }
-        })
+        await holdProfile(browser.context)
         const { page, row, card } = await openSettings(browser)
         await row.locator("label.toggle").click()
         await expect(card).toHaveCount(0)
@@ -89,6 +93,28 @@ test("the consent card takes the focus when the profile is still loading as the 
 
         await row.locator("label.toggle").click()
         await expect(card.getByRole("button", { name: "Turn on" })).toBeFocused()
+    } finally {
+        await browser.context.close()
+    }
+})
+
+test("a consent card that comes late leaves the focus with a reader who has moved on", async () => {
+    const browser = await launch()
+    try {
+        await holdProfile(browser.context)
+        const { page, row, card } = await openSettings(browser)
+        await row.locator("label.toggle").click()
+        const elsewhere = page
+            .getByRole("navigation", { name: "Main navigation" })
+            .getByRole("button", { name: "Stats" })
+        await elsewhere.focus()
+        await page.evaluate(() => globalThis.releaseProfile())
+        await expect(card).toBeVisible()
+        await expect(elsewhere).toBeFocused()
+
+        await elsewhere.click()
+        await expect(card).toBeVisible()
+        await expect(card.getByRole("button", { name: "Turn on" })).not.toBeFocused()
     } finally {
         await browser.context.close()
     }
