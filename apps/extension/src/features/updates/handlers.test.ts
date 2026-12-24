@@ -76,6 +76,7 @@ vi.mock("../metadata", () => ({
 }))
 
 vi.mock("../sources/sources", () => ({
+    followedSourceForDetected: () => undefined,
     listMangaChapters: listMangaChaptersMock,
     findMovedSeriesFor: findMovedSeriesForMock,
     listChaptersForSource: listChaptersForSourceMock,

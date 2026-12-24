@@ -1451,6 +1451,30 @@ describe("a site added on one device with its chapters open in other tabs", () =
         }
         expect(await on(device, () => (hasSite ? siteIsOn(read) : read()))).toMatchObject({ tracked: true })
     }
+    // What an update check of the added site finds on the title, wherever the title is by then.
+    const checkedOn = (device: Device) => async (last: number) => {
+        const { applyUpdateCheckResult } = await import("../../core/repositories/library")
+        await on(device, async () => {
+            tick()
+            const [held] = await db.manga.toArray()
+            const chapters = Array.from({ length: last }, (_, i) => ({
+                id: `${SITE}:chapter:harbor:${i + 1}`,
+                mangaId: held!.id,
+                sourceId: SITE,
+                title: `Chapter ${i + 1}`,
+                url: chapterOf("harbor", i + 1),
+                sortKey: i + 1
+            }))
+            await applyUpdateCheckResult({
+                mangaId: held!.id,
+                chapters,
+                latest: chapters.at(-1),
+                previousLatestChapterId: held!.latestChapterId,
+                previousLatestChapterNumber: held!.latestChapterNumber,
+                profileListed: true
+            })
+        })
+    }
     const steppedOn = (bHasSite: boolean, a: Device, b: Device) => {
         const syncOn = (device: Device, hasSite: boolean) => () =>
             hasSite ? siteIsOn(() => sync(device)) : sync(device)
@@ -1483,6 +1507,31 @@ describe("a site added on one device with its chapters open in other tabs", () =
             for (const device of [a, b]) await settled(device)
         }
     )
+
+    it.each(SEEDS)("checks of a detected title change only its latest chapter (seed %i)", async seed => {
+        const after = async (checks: boolean) => {
+            account = new FakeAccount()
+            const [a, b] = await startWith(heldOnTwin())
+            const { readA, readB, syncA, syncB } = steppedOn(true, a, b)
+            const checkA = async (last: number) => (checks ? checkedOn(a)(last) : undefined)
+            const steps = [() => checkA(8), () => checkA(9), () => readA(3), () => readB(4), syncA, syncA, syncB, syncB]
+            for (const step of [...shuffle(steps, rng(seed)), () => checkA(9), syncA, syncB, syncA, syncB]) {
+                await step()
+                expect([a.manga.length, b.manga.length]).toEqual([1, 1])
+            }
+            for (const device of [a, b]) await settled(device)
+            return [a, b].map(({ manga: [only] }) => ({
+                id: only!.id,
+                rating: only!.rating,
+                read: only!.lastReadChapterNumber,
+                latest: only!.latestChapterNumber
+            }))
+        }
+        const [a, b] = await after(true)
+        expect(b).toEqual(a)
+        expect(await after(false)).toEqual([a, b].map(row => ({ ...row, latest: undefined })))
+        expect(a).toMatchObject({ rating: 4, latest: 9 })
+    })
 
     it.each(SEEDS)("a detected title removed on B leaves one title at most, the same on both (seed %i)", async seed => {
         const [a, b] = await startWith(heldOnTwin())

@@ -132,6 +132,24 @@ export type SeriesMatchers = {
     normalizeSlug?: (slug: string) => string
 }
 
+export const DETECTED_SOURCE_PREFIX = "detected:"
+
+// The registered source id a followed site gets, which is also what a detected site's id is built
+// from, so promoting a detected site files its titles under the id the follow will create.
+export function siteIdForHost(host: string): string {
+    return (
+        host
+            .toLowerCase()
+            .replace(/\.$/, "")
+            .replace(/^www\./, "")
+            .replace(/[^a-z0-9.-]/g, "-") || "site"
+    )
+}
+
+export function detectedSourceIdFor(host: string): string {
+    return `${DETECTED_SOURCE_PREFIX}${siteIdForHost(host)}`
+}
+
 export function seriesMatchers(source: SourceAdapter): SeriesMatchers {
     return {
         ...(source.parseMangaUrl

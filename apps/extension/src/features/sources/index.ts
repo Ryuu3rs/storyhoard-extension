@@ -32,7 +32,7 @@ export { runSourceMigrationSeed } from "./seed-register"
 export { onSiteApprovalsChanged } from "./site-approvals"
 export { recordChallengedSites } from "./site-session"
 export { isPostOutsideSeries, isReadSource, visitTo } from "./site-visit"
-export { titleOnSite } from "./title-on-site"
+export { detectedTitleLinks, titleAt } from "./title-on-site"
 export { getRankedSourceOrder, labelForSource, listSourceLabels, listSourcePingTargets } from "./source-prefs"
 export { isAddableUrl, onSourceDomain, registrableDomain } from "./source-scope"
 export {

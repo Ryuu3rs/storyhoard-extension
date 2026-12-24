@@ -14,6 +14,7 @@ import { restoreSourceLink } from "../../core/repositories/shadows"
 import {
     chaptersForLanguage,
     checkSourcePermission,
+    detectedTitleLinks,
     followMovedSeries,
     getMangaChapters,
     inSlowLane,
@@ -290,9 +291,14 @@ function queueHost(item: LibraryManga, link: SourceLinkRecord | undefined): stri
     return hostOf(link.url) ?? `source:${link.sourceId}`
 }
 
-// A detected title is a local record of a page the user's own tab showed: there is no source behind it to
-// ask, so it is never checked in the background.
+// A detected title is a local record of a page the user's own tab showed. It is checked only when an added site reads
+// its series (see detectedTitleLinks), and then as a title of that site.
 const isCheckable = (item: LibraryManga) => !item.manualTracking && !item.onHold && !isDetectedSourceId(item.sourceId)
+type CheckLinks = ReadonlyMap<string, SourceLinkRecord>
+const asChecked = (item: LibraryManga, detected: CheckLinks): LibraryManga => {
+    const link = detected.get(item.id)
+    return link ? { ...item, sourceId: link.sourceId } : item
+}
 
 // A site with no adapter behind it, or a seeded one the user has not turned back on, is not read. Its
 // titles wait for the site to be reconnected. Asked once per site per caller.
@@ -321,24 +327,26 @@ const linkRows = new KeyedView<SourceLinkRecord>({
     }
 })
 
+const detectedLinks = new ViewSummary([titleRows], async () => detectedTitleLinks((await titleRows.read()).values()))
+
 // The checkable titles whose site is off, in title id order. Worked out again only when a title or a link
 // changed (reading just those again), when site access is added or removed, or when the registry's adapters
 // change.
 const siteOffTitles = new ViewSummary([titleRows, linkRows], async (): Promise<SiteOffRow[]> => {
-    const [titles, links] = await Promise.all([titleRows.read(), linkRows.read()])
+    const [titles, links, detected] = await Promise.all([titleRows.read(), linkRows.read(), detectedLinks.read()])
     const siteIsOff = siteOffCheck()
     const rows: SiteOffRow[] = []
     for (const id of [...titles.keys()].sort()) {
-        const item = titles.get(id)!
+        const item = asChecked(titles.get(id)!, detected)
         if (!isCheckable(item)) continue
-        const link = links.get(id) ?? (await restoreSourceLink(id))
+        const link = detected.get(id) ?? links.get(id) ?? (await restoreSourceLink(id))
         if (link && (await siteIsOff(link.sourceId))) {
             rows.push({ mangaId: id, title: item.title, sourceId: link.sourceId, reason: "site-off" })
         }
     }
     return rows
 })
-let siteOffRegistry: readonly unknown[] = []
+let seenRegistry: readonly unknown[] = []
 let watchingApprovals = false
 
 // Site access was added or removed, so any site's off answer may have changed.
@@ -354,12 +362,22 @@ async function siteOffRows(): Promise<SiteOffRow[]> {
         watchingApprovals = true
         onSiteApprovalsChanged(siteAccessChanged)
     }
-    const registry = sourceRegistry.list()
-    if (registry.length !== siteOffRegistry.length || registry.some((adapter, i) => adapter !== siteOffRegistry[i])) {
-        siteOffTitles.invalidate()
-        siteOffRegistry = registry
-    }
+    noteRegistry()
     return siteOffTitles.read()
+}
+
+function noteRegistry(): void {
+    const registry = sourceRegistry.list()
+    if (registry.length !== seenRegistry.length || registry.some((adapter, i) => adapter !== seenRegistry[i])) {
+        detectedLinks.invalidate()
+        siteOffTitles.invalidate()
+        seenRegistry = registry
+    }
+}
+
+function readDetectedLinks(): Promise<CheckLinks> {
+    noteRegistry()
+    return detectedLinks.read()
 }
 
 // Titles moved to another page on the same site since the last look at the status. Their stored problem is about
@@ -367,11 +385,12 @@ async function siteOffRows(): Promise<SiteOffRow[]> {
 const movedTitles = new Set<string>()
 
 async function checkedLibrary(moved: ReadonlySet<string> = new Set()): Promise<CheckedLibrary> {
-    const [titles, links] = await Promise.all([titleRows.read(), linkRows.read()])
+    const [titles, links, detected] = await Promise.all([titleRows.read(), linkRows.read(), readDetectedLinks()])
     const sitesOf = (id: string) => {
-        const item = titles.get(id)
+        const row = titles.get(id)
+        const item = row && asChecked(row, detected)
         if (!item || !isCheckable(item)) return undefined
-        const linked = links.get(id)?.sourceId
+        const linked = (detected.get(id) ?? links.get(id))?.sourceId
         return linked && linked !== item.sourceId ? [item.sourceId, linked] : [item.sourceId]
     }
     let perSite: Map<string, number> | undefined
@@ -468,6 +487,7 @@ async function runUpdateCheck(sourceIds: string[] | undefined, scheduled: boolea
     let capped = false
     let budgetStopped = false
     const scheduledLinks = new Map<string, SourceLinkRecord>()
+    let detected: CheckLinks = new Map()
     const localIds = new Set<string>()
     const siteIsOff = siteOffCheck()
     // What this run actually looked at, so a scheduled run only replaces those titles' part of the status.
@@ -496,6 +516,8 @@ async function runUpdateCheck(sourceIds: string[] | undefined, scheduled: boolea
                 for (const item of poisoned) await clampIdSizedChapterNumbers(item.id).catch(() => false)
                 all = await db.manga.toArray()
             }
+            detected = await detectedTitleLinks(all)
+            all = all.map(item => asChecked(item, detected))
             const scope = sourceIds ? new Set(sourceIds) : undefined
             const scoped = scope ? all.filter(item => scope.has(item.sourceId)) : all
             manga = scoped.filter(isCheckable)
@@ -519,6 +541,7 @@ async function runUpdateCheck(sourceIds: string[] | undefined, scheduled: boolea
                 )
                 const links = await db.sourceLinks.bulkGet(due.map(item => item.id))
                 for (const link of links) if (link) scheduledLinks.set(link.mangaId, link)
+                for (const [id, link] of detected) scheduledLinks.set(id, link)
                 // A title synced before its link was written gets the link back here, before it is sorted,
                 // so the request it will make counts against the budget and waits its turn on its real host.
                 for (const item of due) {
@@ -734,7 +757,10 @@ async function runUpdateCheck(sourceIds: string[] | undefined, scheduled: boolea
             checkedIds.add(item.id)
             reachedSources.add(item.sourceId)
             let link =
-                scheduledLinks.get(item.id) ?? (await db.sourceLinks.get(item.id)) ?? (await restoreSourceLink(item.id))
+                detected.get(item.id) ??
+                scheduledLinks.get(item.id) ??
+                (await db.sourceLinks.get(item.id)) ??
+                (await restoreSourceLink(item.id))
             if (link) reachedSources.add(link.sourceId)
             if (!link) {
                 // No source link at all - the title can't be checked. Surface it as a relink
@@ -797,6 +823,8 @@ async function runUpdateCheck(sourceIds: string[] | undefined, scheduled: boolea
                 let seenChallenge: SourceChallengeError | undefined
                 try {
                     const listedLink = link
+                    const isDetected = detected.has(item.id)
+                    const storedLink = isDetected ? await db.sourceLinks.get(item.id) : undefined
                     let chapters = await listMangaChapters(item, listedLink, language, {
                         onChallenge: error => {
                             seenChallenge = error
@@ -804,7 +832,8 @@ async function runUpdateCheck(sourceIds: string[] | undefined, scheduled: boolea
                     }).catch(async error => {
                         // A tab may clear a challenge the plain fetch cannot, so the tab tier below gets its turn.
                         if (error instanceof SourceChallengeError && isTabListSource(listedLink.sourceId)) return []
-                        if (isSeriesGone(error)) {
+                        // Moving a detected title is left to the add and the sync.
+                        if (isSeriesGone(error) && !isDetected) {
                             const moved = await followMovedSeries(listed, listedLink, language).catch(() => undefined)
                             if (moved) {
                                 item = moved.item
@@ -872,9 +901,10 @@ async function runUpdateCheck(sourceIds: string[] | undefined, scheduled: boolea
                     // the Updates page. Chapters without a finite sortKey can't be
                     // compared, so they keep the old id-change-means-updated behavior.
                     const mark = profileListed ? undefined : highWater.marks[item.id]
+                    const listedFrom = isDetected ? storedLink : link
                     const { advanced, stoppedShort, superseded } = await applyUpdateCheckResult({
                         mangaId: item.id,
-                        listedFrom: link,
+                        ...(listedFrom ? { listedFrom } : {}),
                         chapters,
                         latest,
                         previousLatestChapterId: item.latestChapterId,
@@ -1633,8 +1663,10 @@ export const updatesSourcesHandlers: HandlerMap = {
     "updates:new-chapters": async request => {
         return await newChaptersFor(request.mangaId)
     },
-    // When a title was last checked, or null for never.
+    // When a title was last checked, or null for one that never was or that no site reads any more.
     "updates:last-checked": async request => {
+        const title = await db.manga.get(request.mangaId)
+        if (isDetectedSourceId(title?.sourceId ?? "") && !(await readDetectedLinks()).has(request.mangaId)) return null
         const at = (await readSchedule()).lastChecked[request.mangaId]
         return at !== undefined && at <= Date.now() ? at : null
     },

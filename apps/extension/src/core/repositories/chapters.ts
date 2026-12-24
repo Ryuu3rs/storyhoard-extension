@@ -7,6 +7,8 @@ import {
     isVisitRow,
     chapterAddressKey,
     chapterUrlWithoutPage,
+    DETECTED_SOURCE_PREFIX,
+    detectedSourceIdFor,
     sameHostSlug,
     normalizedSlugOf,
     OPAQUE_ID,
@@ -542,7 +544,9 @@ export async function foldVisitRows(
     listed: readonly ChapterRecord[]
 ): Promise<void> {
     const visits = stored.filter(
-        chapter => (isVisitRow(chapter.id) || chapter.id.startsWith("detected:")) && isNumberedChapter(chapter.sortKey)
+        chapter =>
+            (isVisitRow(chapter.id) || chapter.id.startsWith(DETECTED_SOURCE_PREFIX)) &&
+            isNumberedChapter(chapter.sortKey)
     )
     if (visits.length === 0) return
     const listedByNumber = new Map(
@@ -816,6 +820,8 @@ export async function findSameSourceTitle(
         url: string
         // The series the caller already resolved the address to.
         seriesId?: string
+        // The titles of the source, when the caller has read them for several lookups.
+        titles?: LibraryManga[] | undefined
     } & SeriesMatchers
 ): Promise<LibraryManga | undefined> {
     const url = chapterUrlWithoutPage(input.url)
@@ -832,7 +838,7 @@ export async function findSameSourceTitle(
         })
     )
     if (listed.size === 1) return [...listed.values()][0]
-    const sameSource = await db.manga.where("sourceId").equals(input.sourceId).toArray()
+    const sameSource = input.titles ?? (await db.manga.where("sourceId").equals(input.sourceId).toArray())
     const on = (address: string | undefined) => (address ? input.seriesIdOf?.(address) : undefined)
     const knowsSeries = known !== undefined || input.seriesIdOf !== undefined
     const guessed = knowsSeries
@@ -857,6 +863,50 @@ export async function findSameSourceTitle(
     })
     // Two tracked titles that share a base slug are two series; the address alone cannot say which one moved.
     return alike.length === 1 ? alike[0] : undefined
+}
+
+export type SeriesAddress = { sourceMangaId: string; mangaUrl: string }
+
+// The title a page of a source is read under. Every path asks here: the visit, the lists a page or the site gives, the
+// panel and the background check, or they would write to two titles of one series. In order: the source's own title of
+// the series, one of its titles under another id, then the one its site was detected with.
+export async function titleOnSite(input: {
+    sourceId: string
+    url: string
+    mangaInfo?: SeriesAddress | undefined
+    matchers?: SeriesMatchers | undefined
+    titles?: LibraryManga[] | undefined
+}): Promise<LibraryManga | undefined> {
+    const { sourceId, url, mangaInfo, matchers = {}, titles } = input
+    const own = mangaInfo && (await db.manga.get(`${sourceId}:manga:${mangaInfo.sourceMangaId}`))
+    if (own) return own
+    const seriesId = mangaInfo && { seriesId: mangaInfo.sourceMangaId }
+    return (
+        (await findSameSourceTitle({ sourceId, url, titles, ...seriesId, ...matchers })) ??
+        (mangaInfo && (await detectedTitleOf(mangaInfo, matchers)))
+    )
+}
+
+// The title a series was detected with before the source read this address (the www twin of an added site, or a chapter
+// written another way). Reading goes on there, as a second title would start again without its rating, tags and history.
+// Moving it under the source is left to the add and the sync (see promoteDetectedManga).
+async function detectedTitleOf(series: SeriesAddress, { seriesIdOf }: SeriesMatchers) {
+    if (!URL.canParse(series.mangaUrl)) return undefined
+    const { hostname } = new URL(series.mangaUrl)
+    const sourceId = detectedSourceIdFor(hostname)
+    const held = await db.manga.get(`${sourceId}:manga:${series.sourceMangaId}`)
+    // Moved to another site by the reader, which leaves only the id to know it by.
+    if (!held || held.sourceId !== sourceId) return held
+    // A detected title is named by the last part of its address only, which another folder of the site can share.
+    if (held.mangaUrl && chapterAddressKey(held.mangaUrl) === chapterAddressKey(series.mangaUrl)) return held
+    const rows = await db.chapters.where("mangaId").equals(held.id).toArray()
+    const isRead = rows.some(({ url }) => {
+        if (!URL.canParse(url)) return false
+        const address = new URL(url)
+        address.hostname = hostname
+        return seriesIdOf?.(address.toString()) === series.sourceMangaId
+    })
+    return isRead ? held : undefined
 }
 
 // Whether an earlier visit filed this address under the title, which is on another series by now. The address is from
@@ -898,9 +948,7 @@ export async function trackExternalChapter(input: {
     // When the source adapter can parse series-level info from the chapter URL, pass it
     // here so we use a stable, correct ID and series prefix URL instead of deriveSlug/deriveMangaUrl.
     // Important for sites like Webtoons where the path alone carries no per-title slug.
-    mangaInfo?: { sourceMangaId: string; mangaUrl: string }
-    // The title the caller found this series under, when that is not the source's own (see titleOnSite).
-    heldAs?: { id: string; sourceId: string }
+    mangaInfo?: SeriesAddress
     // How the source reads a series out of an address, so a chapter attaches to the title already following that
     // series instead of forking a duplicate, and never to another series of the site.
     matchers?: SeriesMatchers
@@ -967,48 +1015,26 @@ export async function trackExternalChapter(input: {
                     ? given
                     : urlNumber
 
-            // When caller supplies series-level info, try direct ID lookup first - finds the manga
-            // even if it was previously added via resolveChapter (which uses a different code path).
-            let manga: LibraryManga | undefined
-            if (input.mangaInfo) {
-                manga = await db.manga.get(`${input.sourceId}:manga:${input.mangaInfo.sourceMangaId}`)
-            }
-
+            let manga = await titleOnSite({ ...input, url })
             if (!manga) {
-                // Run an indexed same-source query first and check it against the source-scoped
-                // matchers before falling back to a full table scan for the cross-source prefix
-                // matcher, since this fallback runs on every navigation on tracked/anti-scrape sites
-                // and scales with library size. This means precedence flips only in the rare case
-                // where a same-source match and a cross-source prefix match would both apply to
-                // the same navigation - the indexed same-source match now wins instead of the
-                // cross-source prefix match. Hostname-as-sourceId legacy rows are unaffected, since a
-                // source-scoped query on a fake hostname sourceId never matches and they always fall
-                // through to the full-scan cross-source pass below.
-                manga = await findSameSourceTitle({
-                    sourceId: input.sourceId,
-                    url,
-                    ...(input.mangaInfo ? { seriesId: input.mangaInfo.sourceMangaId } : {}),
-                    ...input.matchers
-                })
-                if (!manga && input.heldAs) manga = await db.manga.get(input.heldAs.id)
-
-                if (!manga) {
-                    const matchers = input.matchers ?? {}
-                    const series = input.mangaInfo?.sourceMangaId ?? matchers.seriesIdOf?.(url)
-                    // An older title can be stored under a folder of the site, which every series there starts with.
-                    const isOtherSeries = (m: LibraryManga) => {
-                        const own = m.sourceId === input.sourceId ? seriesOf(m, matchers) : undefined
-                        return series !== undefined && own !== undefined && own !== series
-                    }
-                    const all = await db.manga.toArray()
-                    manga = all.find(
-                        m =>
-                            m.mangaUrl &&
-                            !isSiteWideUrl(m.mangaUrl) &&
-                            startsWithUrlPrefix(url, m.mangaUrl) &&
-                            !isOtherSeries(m)
-                    )
+                // Last, a full table scan for a title of any source whose series address this one starts with (a row
+                // with a hostname as its source id is found only here). It scales with library size and this runs on
+                // every navigation on tracked sites, so the indexed lookups above come first.
+                const matchers = input.matchers ?? {}
+                const series = input.mangaInfo?.sourceMangaId ?? matchers.seriesIdOf?.(url)
+                // An older title can be stored under a folder of the site, which every series there starts with.
+                const isOtherSeries = (m: LibraryManga) => {
+                    const own = m.sourceId === input.sourceId ? seriesOf(m, matchers) : undefined
+                    return series !== undefined && own !== undefined && own !== series
                 }
+                const all = await db.manga.toArray()
+                manga = all.find(
+                    m =>
+                        m.mangaUrl &&
+                        !isSiteWideUrl(m.mangaUrl) &&
+                        startsWithUrlPrefix(url, m.mangaUrl) &&
+                        !isOtherSeries(m)
+                )
             }
             const slug = manga ? null : deriveSlug(u)
             // The title that has the id this address would be added under is this one, wherever it is read now, unless
@@ -1201,7 +1227,7 @@ export async function trackExternalChapter(input: {
                 const row: ChapterRecord = {
                     id: chapterId,
                     mangaId: manga.id,
-                    sourceId: manga.id === input.heldAs?.id ? input.heldAs.sourceId : input.sourceId,
+                    sourceId: input.sourceId,
                     title: number !== undefined ? `Chapter ${number}` : EXTERNAL_CHAPTER_TITLE,
                     url,
                     sortKey: number ?? Number.POSITIVE_INFINITY

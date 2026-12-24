@@ -189,8 +189,6 @@ describe("a series kept under the detected site of a site that is added", () => 
 
         expect(await library()).toEqual([upTo(Math.max(...visits.map(url => Number(url.split("-").at(-1)))))])
         expect((await db.manga.get(HELD))?.sourceId).toBe("detected:reader.example")
-        const sources = (await db.chapters.where("mangaId").equals(HELD).toArray()).map(row => row.sourceId)
-        expect(new Set(sources)).toEqual(new Set(["detected:reader.example"]))
     })
 
     it("goes on with auto-add off", async () => {
@@ -262,6 +260,8 @@ describe("a series kept under the detected site of a site that is added", () => 
 
     it("leaves a pair that is already there as two, each with its own", async () => {
         await heldBefore()
+        const held = (await db.manga.get(HELD))!
+        await db.manga.put({ ...held, id: OWN, sourceId: PROFILE_ID, mangaUrl: `${WWW}/manga/other-title` })
         await trackExternalChapter({
             url: chapter(3, WWW),
             sourceId: PROFILE_ID,

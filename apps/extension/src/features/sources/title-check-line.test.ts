@@ -54,7 +54,16 @@ describe("titleCheckLine", () => {
         expect(line(null, { manual: true })).toBe("Manual tracking")
         expect(line(null, { onHold: true })).toBe("On hold, not checked for new chapters")
         expect(line(null, { visitsOnly: true, lastCheckedAt: 5 })).toBe("Updates when you visit")
-        expect(line(null, { sourceId: "detected:site-a.example" })).toBe("Updates when you visit")
+        expect(line(null, { sourceId: "detected:site-a.example", lastCheckedAt: null })).toBe("Updates when you visit")
+    })
+
+    it("says what went wrong with a detected title that its added site checks", () => {
+        const detected = { sourceId: "detected:site-a" }
+        expect(line(null, detected)).toBeUndefined()
+        expect(line({ failedTitleIds: { "site-a": ["a"] } }, detected)).toBe("Last check failed")
+        expect(line({ skippedSources: { "site-a": 3 } }, detected)).toBe(
+            "Not checked: the site blocks automated checks"
+        )
     })
 
     it("says what is wrong with the title's link", () => {

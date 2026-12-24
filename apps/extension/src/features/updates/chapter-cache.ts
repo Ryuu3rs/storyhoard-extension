@@ -7,11 +7,12 @@ import {
     type SourceChapter
 } from "@amr/source-sdk"
 import { db, trackKeys, trackTitles, type LibraryManga } from "../../core/db/database"
-import { chaptersForUpdateCheck } from "../../core/repositories/chapters"
+import { chaptersForUpdateCheck, foldVisitRows } from "../../core/repositories/chapters"
 import { getSettings } from "../../settings"
 import {
     fetchChapterHtmlViaTab,
     findSource,
+    isProfileSource,
     listChaptersBySource,
     listChaptersFromSourceHtml,
     tabOriginsForSource
@@ -406,6 +407,8 @@ export async function listChaptersWithTabFallback(
         }
     }
     if (chapters.length === 0) return 0
+    // A title can have another id than the one the source gives its series.
+    chapters = chapters.map(chapter => ({ ...chapter, mangaId }))
     const counted = await chaptersForUpdateCheck(mangaId, chapters, (await getSettings()).language)
     // Same bulkPut + stale-purge + latest-count write sequence as checkUpdates in
     // features/updates/handlers.ts - wrapped in one transaction there for the same SW-restart
@@ -414,8 +417,11 @@ export async function listChaptersWithTabFallback(
     await trackTitles(
         [mangaId],
         () =>
-            db.transaction("rw", db.chapters, db.manga, async () => {
+            db.transaction("rw", [db.chapters, db.manga, db.progress, db.historyEvents], async () => {
+                const title = await db.manga.get(mangaId)
+                const stored = await db.chapters.where("mangaId").equals(mangaId).toArray()
                 await db.chapters.bulkPut(chapters)
+                if (title && isProfileSource(source!.manifest.id)) await foldVisitRows(title, stored, chapters)
                 if (source!.manifest.id === "mangahub") {
                     await purgeStaleMangahubChapterRows(mangaId, new Set(chapters.map(c => c.id)))
                 }
