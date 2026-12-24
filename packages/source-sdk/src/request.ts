@@ -98,7 +98,8 @@ function isRedirect(response: FetchResponse): boolean {
 // Retry-After is a number of seconds or a date.
 function retryAfterMs(value: string | undefined, now: number): number | undefined {
     if (!value) return undefined
-    const wait = /^\s*\d+\s*$/.test(value) ? Number(value) * 1000 : Date.parse(value) - now
+    if (/^\s*\d+\s*$/.test(value)) return Number(value) * 1000
+    const wait = Date.parse(value) - now
     return wait > 0 ? wait : undefined
 }
 
@@ -289,7 +290,11 @@ export function createBoundedRequestClient(options: BoundedRequestClientOptions)
             if (detectChallengeBeforeBody({ requestUrl: url, finalUrl, headers: response.headers })) {
                 throw challengeFrom(url, response.status)
             }
-            const body = await readBoundedBody(response, options.maxResponseBytes, url.toString())
+            const body = await readBoundedBody(response, options.maxResponseBytes, url.toString()).catch(error => {
+                // A rate limit is one whatever became of its page.
+                if (response.status === 429) return ""
+                throw error
+            })
             if (
                 detectChallengeInBody({
                     status: response.status,

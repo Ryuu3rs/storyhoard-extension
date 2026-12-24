@@ -257,7 +257,7 @@ describe("a site that answers 429", () => {
         const until = status().pausedUntil!["s-one"]!
         expect(until - m.now).toBeLessThanOrEqual(10 * 60_000)
         expect(until - m.now).toBeGreaterThan(9 * 60_000)
-        expect(store.get("updateProgress")).toMatchObject({ running: false, done: 71, total: 96, checked: 71 })
+        expect(store.get("updateProgress")).toMatchObject({ running: false, done: 71, total: 96, checked: 70 })
     })
 
     it("gets nothing from a retry until its pause ends, then only the titles that are left", async () => {
@@ -272,7 +272,7 @@ describe("a site that answers 429", () => {
         asked.length = 0
         await checkUpdates(undefined, left)
         expect(asked).toEqual([])
-        expect(status()).toMatchObject({ failed: 0, notReachedIds: { "s-one": left } })
+        expect(status()).toMatchObject({ failed: 0, notReachedIds: { "s-one": expect.arrayContaining(left) } })
         expect(status().pausedUntil!["s-one"]).toBe(until)
 
         limitAfter = Infinity

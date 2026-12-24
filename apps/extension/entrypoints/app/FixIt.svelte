@@ -396,7 +396,10 @@
         })
     }
 
-    const retryNow = () => recheck({ mangaIds: retryTitleIds(status, allGroups) }, ["retry"])
+    function retryNow() {
+        const mangaIds = retryTitleIds(status, allGroups)
+        if (mangaIds.length > 0) void recheck({ mangaIds }, ["retry"])
+    }
 
     async function fixNames() {
         setBusy("names", "Fixing names…")
@@ -858,6 +861,9 @@
                             onclick={() => hide([key])}>×</button>
                     </div>
                     {@render siteTitleLine(row, key)}
+                    {#if row.until !== undefined}<p class="muted fixit-note" data-fixit-unread>
+                            {waitingLine(row.until, Date.now(), true)}
+                        </p>{/if}
                     {#if notes[key]}<p class="muted fixit-note">{notes[key]}</p>{/if}
                 {/each}
             </section>
@@ -897,6 +903,9 @@
                             onclick={() => hide([key])}>×</button>
                     </div>
                     {@render siteTitleLine(row, key)}
+                    {#if row.until !== undefined}<p class="muted fixit-note" data-fixit-unread>
+                            {waitingLine(row.until, Date.now(), true)}
+                        </p>{/if}
                     {#if tried}<p class="muted fixit-note" data-fixit-heal>{tried}</p>{/if}
                     {#if notes[key]}<p class="muted fixit-note">{notes[key]}</p>{/if}
                 {/each}

@@ -157,6 +157,7 @@ export type UpdateCheckRequest = {
     onChallenge?: (error: SourceChallengeError) => void
     // The site's rate limit: nothing more is sent to it for this operation.
     onRateLimit?: (error: SourceRequestError) => void
+    onSend?: () => void
 }
 
 function createSourceContext(
@@ -166,7 +167,10 @@ function createSourceContext(
     check?: UpdateCheckRequest
 ): SourceContext {
     const request = createBoundedRequestClient({
-        fetch: wrapFetch,
+        fetch: (url, init) => {
+            check?.onSend?.()
+            return wrapFetch(url, init)
+        },
         // Pass every origin entry through as-is - exact origins like
         // "https://mangadex.org/*" and wildcard host patterns like
         // "*://*.mangafreak.me/*" are both understood natively by the bounded

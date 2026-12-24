@@ -158,6 +158,25 @@ describe("HostQueue", () => {
         expect(pull(queue, 0).item.id).toBe("b-old")
     })
 
+    it("leaves a refused title for after its source's earlier titles on another host", () => {
+        const queue = new HostQueue(
+            [
+                { id: "a1", host: "a.test" },
+                { id: "a2", host: "a.test" },
+                { id: "refused", host: "www.a.test" }
+            ],
+            item => item.host,
+            undefined,
+            () => "s-a",
+            item => item.id === "refused"
+        )
+        expect(pull(queue, 0).item.id).toBe("a1")
+        queue.markRequested("a.test", 0)
+        expect(queue.next(0)).toEqual({ waitMs: 2000 })
+        expect(pull(queue, 2000).item.id).toBe("a2")
+        expect(pull(queue, 2000).item.id).toBe("refused")
+    })
+
     it("drops a skipped host's remaining titles and reports how many", () => {
         const queue = new HostQueue(items, item => item.host)
         expect(queue.skipHost("a.test")).toBe(3)
@@ -184,7 +203,7 @@ describe("host backoff", () => {
             expect(isRateLimited(backoff, "a.test", NOW)).toBe(true)
             return backoff["a.test"]!.until - NOW
         }
-        expect([wait(10 * MIN), wait(1), wait(90 * 24 * 60 * MIN), wait()]).toEqual([
+        expect([wait(10 * MIN), wait(0), wait(90 * 24 * 60 * MIN), wait()]).toEqual([
             10 * MIN,
             MIN,
             6 * 60 * MIN,
@@ -194,6 +213,14 @@ describe("host backoff", () => {
         const refused: HostBackoff = {}
         recordHostBlock(refused, "a.test", NOW)
         expect(isRateLimited(refused, "a.test", NOW)).toBe(false)
+    })
+
+    it("ends a running rate limit no sooner for another refusal", () => {
+        const backoff: HostBackoff = {}
+        recordHostBlock(backoff, "a.test", NOW, { retryAfterMs: 300 * MIN })
+        recordHostBlock(backoff, "a.test", NOW + MIN)
+        recordHostBlock(backoff, "a.test", NOW + MIN, { retryAfterMs: 0 })
+        expect(backoff["a.test"]).toMatchObject({ until: NOW + 300 * MIN, limited: true })
     })
 
     it("caps the wait at 6 hours", () => {

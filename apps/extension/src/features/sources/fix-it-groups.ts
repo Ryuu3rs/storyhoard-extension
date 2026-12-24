@@ -43,6 +43,8 @@ export type SiteTitles = {
     count: number
     // The titles the last checks named for the site, in the order they were checked.
     mangaIds: string[]
+    // Set when the site's rate limit kept some of them from being read again: the end of its pause, or 0.
+    until?: number
 }
 
 type ErrorRow = { mangaId: string; title: string; message: string; sourceId?: string; cause?: string }
@@ -109,16 +111,17 @@ export function groupUpdateProblems(
         visit: status?.needsVerify ?? [],
         lost: [],
         retry: [],
-        waiting: Object.entries(status?.notReachedIds ?? {})
-            .filter(([, mangaIds]) => mangaIds.length > 0)
-            .map(([sourceId, mangaIds]) => ({ sourceId, mangaIds, until: status?.pausedUntil?.[sourceId] ?? 0 })),
+        waiting: [],
         tooLong: [],
         short: [],
         broken: [],
         other: []
     }
     const bySite = new Map<string, FixTitle[]>()
-    const seen = new Set<string>()
+    const endOf = (sourceId: string) => status?.pausedUntil?.[sourceId] ?? 0
+    // Titles their site's rate limit kept from being read.
+    const paused = new Set(Object.values(status?.notReachedIds ?? {}).flat())
+    const seen = new Set(paused)
     for (const row of status?.relinkTitles ?? []) {
         if (seen.has(row.mangaId)) continue
         seen.add(row.mangaId)
@@ -144,6 +147,7 @@ export function groupUpdateProblems(
         if (seen.has(row.mangaId)) continue
         seen.add(row.mangaId)
         const cause = causeOf(row)
+        if (cause === "http-429") paused.add(row.mangaId)
         const title: FixTitle = {
             mangaId: row.mangaId,
             title: row.title,
@@ -155,46 +159,66 @@ export function groupUpdateProblems(
         else if (RETRY_CAUSES.has(cause) || /^http-5\d\d$/.test(cause)) groups.retry.push(title)
         else groups.other.push(title)
     }
-    const listedIds = (sourceId: string, kinds: ReadonlyArray<ListRow["kind"]>): string[] => [
-        ...new Set(
-            (status?.listTitles ?? [])
-                .filter(row => row.sourceId === sourceId && kinds.includes(row.kind))
-                .map(row => row.mangaId)
-        )
-    ]
+    // A list that was read before is still short while its title waits to be read again. Any other trouble with a
+    // title is newer than that, and the title is listed there only.
+    const elsewhere = new Set(
+        [
+            ...groups.sites.flatMap(site => site.titles),
+            ...groups.lost,
+            ...groups.retry,
+            ...groups.tooLong,
+            ...groups.other
+        ]
+            .map(title => title.mangaId)
+            .filter(mangaId => !paused.has(mangaId))
+    )
+    const siteTitles = (sourceId: string, kinds: ReadonlyArray<ListRow["kind"]>): SiteTitles => {
+        const listed = [
+            ...new Set(
+                (status?.listTitles ?? [])
+                    .filter(row => row.sourceId === sourceId && kinds.includes(row.kind))
+                    .map(row => row.mangaId)
+            )
+        ]
+        const mangaIds = listed.filter(mangaId => !elsewhere.has(mangaId))
+        const counted = kinds.reduce((n, kind) => n + titleCount(status?.[`${kind}Lists`], sourceId), 0)
+        return {
+            sourceId,
+            count: Math.max(counted, listed.length) - (listed.length - mangaIds.length),
+            mangaIds,
+            ...(mangaIds.some(mangaId => paused.has(mangaId)) ? { until: endOf(sourceId) } : {})
+        }
+    }
     groups.broken = Object.entries(health)
         .filter(([, record]) => record.state === "degraded" || record.state === "broken")
-        .map(([sourceId, record]) => {
-            const mangaIds = listedIds(sourceId, ["empty", "short"])
-            const counted = titleCount(status?.emptyLists, sourceId) + titleCount(status?.shortLists, sourceId)
-            return {
-                sourceId,
-                count: Math.max(counted, mangaIds.length),
-                mangaIds,
-                state: record.state as "degraded" | "broken",
-                ...(record.heal ? { heal: record.heal } : {}),
-                ...(record.healedAt !== undefined ? { healedAt: record.healedAt } : {})
-            }
-        })
+        .map(([sourceId, record]) => ({
+            ...siteTitles(sourceId, ["empty", "short"]),
+            state: record.state as "degraded" | "broken",
+            ...(record.heal ? { heal: record.heal } : {}),
+            ...(record.healedAt !== undefined ? { healedAt: record.healedAt } : {})
+        }))
         .sort((a, b) => b.count - a.count || (a.sourceId < b.sourceId ? -1 : 1))
-    const brokenIds = new Set(groups.broken.map(row => row.sourceId))
+    // A site that wants a browser check says nothing about its lists until it has had one.
+    const listedOnce = new Set([...groups.broken, ...groups.visit].map(row => row.sourceId))
     groups.short = Object.keys(status?.shortLists ?? {})
-        .filter(sourceId => titleCount(status?.shortLists, sourceId) > 0 && !brokenIds.has(sourceId))
-        .map(sourceId => {
-            const mangaIds = listedIds(sourceId, ["short"])
-            return { sourceId, count: Math.max(titleCount(status?.shortLists, sourceId), mangaIds.length), mangaIds }
-        })
+        .filter(sourceId => !listedOnce.has(sourceId))
+        .map(sourceId => siteTitles(sourceId, ["short"]))
+        .filter(row => row.count > 0)
         .sort((a, b) => b.count - a.count)
+    const shown = new Set([...groups.broken, ...groups.short].flatMap(row => row.mangaIds))
+    groups.retry = groups.retry.filter(title => !shown.has(title.mangaId))
+    groups.waiting = Object.entries(status?.notReachedIds ?? {})
+        .map(([sourceId, ids]) => ({ sourceId, mangaIds: ids.filter(id => !shown.has(id)), until: endOf(sourceId) }))
+        .filter(row => row.mangaIds.length > 0)
     return groups
 }
-
 // What "Retry now" checks: the titles that were not reached, and every failed one except those a check cannot help.
 // The rows are only the first failures of a check, so the ids it kept are what counts.
 export function retryTitleIds(status: UpdateStatusLike, groups: FixGroups): string[] {
     const elsewhere = new Set([...groups.lost, ...groups.tooLong, ...groups.other].map(title => title.mangaId))
     return [
         ...new Set([
-            ...groups.waiting.flatMap(row => row.mangaIds),
+            ...Object.values(status.notReachedIds ?? {}).flat(),
             ...groups.retry.map(title => title.mangaId),
             ...Object.values(status.failedTitleIds ?? {}).flat()
         ])
@@ -205,11 +229,10 @@ export const waitingCount = (groups: FixGroups): number => groups.waiting.reduce
 
 const clockText = (at: number) => new Date(at).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })
 
-export function waitingLine(until: number, now: number): string {
-    const pause = "Not checked yet: the site asked for a pause."
-    return until > now
-        ? `${pause} Nothing is sent to it before ${clockText(until)}.`
-        : `${pause} The next check starts with these titles.`
+export function waitingLine(until: number, now: number, readBefore = false): string {
+    const pause = `Not checked ${readBefore ? "again" : "yet"}: the site asked for a pause.`
+    if (until > now) return `${pause} Nothing is sent to it before ${clockText(until)}.`
+    return `${pause} The next check ${readBefore ? "tries again" : "starts with these titles"}.`
 }
 
 // A site row counts in the page's totals by its titles, and as one problem when how many is unknown.

@@ -332,9 +332,32 @@ describe("createBoundedRequestClient retry + rate limit", () => {
         }
 
         expect(await limitedBy("120")).toEqual([120_000])
+        expect(await limitedBy("0")).toEqual([0])
         expect(await limitedBy("Thu, 01 Jan 2026 12:05:00 GMT")).toEqual([300_000])
         expect(await limitedBy("Thu, 01 Jan 2026 11:00:00 GMT")).toEqual([undefined])
         expect(await limitedBy("soon")).toEqual([undefined])
+    })
+
+    it("takes a 429 for one when its page fails to load", async () => {
+        const seen: unknown[] = []
+        const client = createBoundedRequestClient({
+            fetch: async () => ({
+                ok: false,
+                status: 429,
+                headers: { "retry-after": "60" },
+                text: async () => {
+                    throw new TypeError("network lost")
+                }
+            }),
+            allowedOrigins: ["https://api.example.test"],
+            maxRequests: 10,
+            maxResponseBytes: 100,
+            timeoutMs: 100,
+            sleep: async () => undefined,
+            onRateLimit: error => seen.push(error.details?.["retryAfterMs"])
+        })
+        await expect(client.getText(new URL("https://api.example.test/a"))).rejects.toMatchObject({ status: 429 })
+        expect(seen).toEqual([60_000])
     })
 
     it("spaces requests according to the rate limit", async () => {

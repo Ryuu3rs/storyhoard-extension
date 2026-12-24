@@ -46,6 +46,7 @@ import { getSettings } from "../../settings"
 import { updateCheckCause, type RelinkReason } from "./update-check-cause"
 import {
     dropSettledTitles,
+    keepUnreadLists,
     mergeRetryStatus,
     mergeSiteOffTitles,
     mergeSourceStatus,
@@ -66,13 +67,14 @@ import {
     HostQueue,
     hostOf,
     isBackedOff,
-    isRateLimited,
     oldestCheckFirst,
+    pauseEnd,
     pruneBackoff,
     recordHostBlock,
     recordHostSuccess,
     runBudget,
     selectDueTitles,
+    sourceKey,
     type HostBackoff,
     type LastChecked,
     type RunBudget
@@ -163,7 +165,7 @@ type UpdateProgress = {
     currentTitle?: string
     sourceId?: string
     startedAt: number
-    // How many titles the check looked at, once it has finished. Missing for one that was stopped.
+    // How many titles the check got a chapter list for, once it has finished. Missing for one that was stopped.
     checked?: number
 }
 
@@ -266,29 +268,64 @@ async function noteChapterHighWater(
 
 const LAST_CHECKED_KEY = "updateLastChecked"
 const HOST_BACKOFF_KEY = "updateHostBackoff"
+const REFUSED_AT_KEY = "updateRefusedAt"
 // Mid-run saves of the per-title check times, after this many titles or this long, whichever comes first, so
 // a worker killed mid-run loses little. The run also saves them when it ends, aborts or throws.
 const SCHEDULE_FLUSH_EVERY = 20
 const SCHEDULE_FLUSH_EVERY_MS = 60_000
 const TITLE_PAUSE_MS = 400
-// When each source was last asked, kept between runs so one started right after another still leaves the pause.
-const sourceAskedAt = new Map<string, number>()
+// When each source and host was last asked, kept between runs so one started right after another still leaves the
+// pause.
+const askedAt = new Map<string, number>()
+// The back-offs of the running check, which writes them over the stored ones as it goes.
+let runBackoff: HostBackoff | undefined
 
-async function readSchedule(): Promise<{ lastChecked: LastChecked; backoff: HostBackoff }> {
-    const stored = await browser.storage.local.get([LAST_CHECKED_KEY, HOST_BACKOFF_KEY])
-    const lastChecked = stored[LAST_CHECKED_KEY]
-    const backoff = stored[HOST_BACKOFF_KEY]
-    return {
-        lastChecked: lastChecked !== null && typeof lastChecked === "object" ? { ...(lastChecked as LastChecked) } : {},
-        backoff: backoff !== null && typeof backoff === "object" ? { ...(backoff as HostBackoff) } : {}
-    }
+type Schedule = {
+    lastChecked: LastChecked
+    backoff: HostBackoff
+    // When a site last refused a title. The title is still due, but goes behind the ones not asked for since.
+    refusedAt: LastChecked
 }
 
-async function writeSchedule(lastChecked: LastChecked, backoff: HostBackoff): Promise<void> {
+async function readSchedule(): Promise<Schedule> {
+    const stored = await browser.storage.local.get([LAST_CHECKED_KEY, HOST_BACKOFF_KEY, REFUSED_AT_KEY])
+    const read = <T extends object>(key: string) => {
+        const value = stored[key]
+        return (value !== null && typeof value === "object" ? { ...value } : {}) as T
+    }
+    return { lastChecked: read(LAST_CHECKED_KEY), backoff: read(HOST_BACKOFF_KEY), refusedAt: read(REFUSED_AT_KEY) }
+}
+
+async function writeSchedule({ lastChecked, backoff, refusedAt }: Schedule): Promise<void> {
     await browser.storage.local.set({
         [LAST_CHECKED_KEY]: lastChecked,
-        [HOST_BACKOFF_KEY]: pruneBackoff(backoff, Date.now())
+        [HOST_BACKOFF_KEY]: pruneBackoff(backoff, Date.now()),
+        [REFUSED_AT_KEY]: refusedAt
     })
+}
+
+// The back-off keys of a request: its host, its source, and every other source with titles on that host.
+async function siteKeys(host: string, sourceId: string): Promise<string[]> {
+    const sources = new Set([sourceId])
+    for (const link of (await linkRows.read().catch(() => new Map<string, SourceLinkRecord>())).values()) {
+        if (hostOf(link.url) === host) sources.add(link.sourceId)
+    }
+    return [host, ...[...sources].map(sourceKey)]
+}
+
+// A site's rate limit holds for each source that uses the host, on every host that source has. Returns its keys.
+async function pauseSite(
+    backoff: HostBackoff,
+    host: string,
+    sourceId: string,
+    limit: SourceRequestError
+): Promise<string[]> {
+    const keys = await siteKeys(host, sourceId)
+    const now = Date.now()
+    recordHostBlock(backoff, host, now, { retryAfterMs: limit.details?.["retryAfterMs"] as number | undefined })
+    const retryAfterMs = backoff[host]!.until - now
+    for (const key of keys.slice(1)) recordHostBlock(backoff, key, now, { retryAfterMs })
+    return keys
 }
 
 // The host a title's request goes to, or a private key for a title that never touches the network
@@ -464,6 +501,27 @@ export async function statusWithSiteOffTitles(): Promise<MergeableStatus | null>
     return next
 }
 
+// When the rate limits end that still hold back titles named in the status, by their site.
+async function pauseEnds(
+    status: MergeableStatus,
+    backoff: HostBackoff,
+    detected: CheckLinks
+): Promise<Record<string, number>> {
+    const links = await linkRows.read()
+    const now = Date.now()
+    const ends: Record<string, number> = {}
+    for (const ids of [status.notReachedIds, status.failedTitleIds]) {
+        for (const [sourceId, list] of Object.entries(ids ?? {})) {
+            for (const id of list) {
+                const link = detected.get(id) ?? links.get(id)
+                const keys = [hostOf(link?.url ?? "") ?? "", sourceKey(link?.sourceId ?? sourceId)]
+                ends[sourceId] = Math.max(ends[sourceId] ?? 0, pauseEnd(backoff, keys, now) ?? 0)
+            }
+        }
+    }
+    return Object.fromEntries(Object.entries(ends).filter(([, end]) => end > 0))
+}
+
 // Manual "Check now" and the per-site re-checks: every eligible title, on the given sites or all of them. "Retry now"
 // names the titles instead.
 export function checkUpdates(sourceIds?: readonly string[], mangaIds?: readonly string[]) {
@@ -491,8 +549,7 @@ async function runUpdateCheck(sourceIds: string[] | undefined, scheduled: boolea
     // progress record after an unexpected mid-loop throw (Bug 8).
     let done = 0
     let total = 0
-    let lastChecked: LastChecked = {}
-    let hostBackoff: HostBackoff = {}
+    let schedule: Schedule = { lastChecked: {}, backoff: {}, refusedAt: {} }
     let scheduleLoaded = false
     let eligibleCount = 0
     let budget: RunBudget | undefined
@@ -505,10 +562,18 @@ async function runUpdateCheck(sourceIds: string[] | undefined, scheduled: boolea
     // What this run actually looked at, so a scheduled run only replaces those titles' part of the status.
     const checkedIds = new Set<string>()
     const reachedSources = new Set<string>()
-    // Every title this run set out to check, and the hosts and sources that asked it to slow down, with the end of
-    // their pause.
+    // The titles whose chapter list it got, whatever was in it.
+    const readIds = new Set<string>()
+    // Every title this run set out to check, those left out because their site was already paused, and the back-off
+    // keys of the sites that asked for a pause during the run.
     let wanted: LibraryManga[] = []
-    const paused = new Map<string, number>()
+    const leftOut = new Set<string>()
+    const paused = new Set<string>()
+    const sourceOf = (item: LibraryManga) => links.get(item.id)?.sourceId ?? item.sourceId
+    // One title the reader asks for by itself goes through. More of them wait for the pause to end.
+    const isPaused = (host: string, sourceId: string) =>
+        (scheduled || wanted.length > 1) &&
+        pauseEnd(schedule.backoff, [host, sourceKey(sourceId)], Date.now()) !== undefined
     const hostFor = (item: LibraryManga) =>
         localIds.has(item.id) ? `local:${item.id}` : queueHost(item, links.get(item.id))
     try {
@@ -545,12 +610,13 @@ async function runUpdateCheck(sourceIds: string[] | undefined, scheduled: boolea
             manga = scoped.filter(isCheckable)
             language = settings.language
             eligibleCount = manga.length
-            const schedule = await readSchedule()
-            lastChecked = schedule.lastChecked
-            hostBackoff = schedule.backoff
+            schedule = await readSchedule()
+            const { lastChecked, refusedAt } = schedule
+            runBackoff = schedule.backoff
             scheduleLoaded = true
             const libraryIds = new Set(all.map(item => item.id))
-            for (const id of Object.keys(lastChecked)) if (!libraryIds.has(id)) delete lastChecked[id]
+            for (const stamps of [lastChecked, refusedAt])
+                for (const id of Object.keys(stamps)) if (!libraryIds.has(id)) delete stamps[id]
             const now = Date.now()
             // Titles an earlier run left out because their site asked for a pause count as never checked: they
             // are due, and they go first.
@@ -560,8 +626,8 @@ async function runUpdateCheck(sourceIds: string[] | undefined, scheduled: boolea
                 | undefined
             for (const id of Object.values(lastStatus?.notReachedIds ?? {}).flat()) delete before[id]
             wanted = scheduled
-                ? selectDueTitles(manga, before, settings.updateIntervalMinutes, settings.autoPauseDays, now)
-                : oldestCheckFirst(manga, before, now)
+                ? selectDueTitles(manga, before, settings.updateIntervalMinutes, settings.autoPauseDays, now, refusedAt)
+                : oldestCheckFirst(manga, before, now, refusedAt)
             for (const link of await db.sourceLinks.bulkGet(wanted.map(item => item.id))) {
                 if (link) links.set(link.mangaId, link)
             }
@@ -587,14 +653,13 @@ async function runUpdateCheck(sourceIds: string[] | undefined, scheduled: boolea
                     localIds.add(item.id)
                     continue
                 }
-                // One title the reader asks for by itself goes through. More of them wait for the pause to end.
-                if (isRateLimited(hostBackoff, host, now) && (scheduled || wanted.length > 1)) {
-                    paused.set(host, hostBackoff[host]!.until)
+                if (isPaused(host, sourceOf(item))) {
+                    leftOut.add(item.id)
                     continue
                 }
                 if (
                     scheduled &&
-                    (isBackedOff(hostBackoff, host, now) || inSlowLane(health[link?.sourceId ?? item.sourceId], now))
+                    (isBackedOff(schedule.backoff, host, now) || inSlowLane(health[sourceOf(item)], now))
                 ) {
                     continue
                 }
@@ -606,7 +671,7 @@ async function runUpdateCheck(sourceIds: string[] | undefined, scheduled: boolea
             }
             manga = [...settledLocally, ...reachable.slice(0, budget?.maxTitles)]
             if (scheduled && manga.length === 0) {
-                await writeSchedule(lastChecked, hostBackoff).catch(() => {})
+                await writeSchedule(schedule).catch(() => {})
                 return
             }
         } catch (error) {
@@ -750,7 +815,7 @@ async function runUpdateCheck(sourceIds: string[] | undefined, scheduled: boolea
 
         await writeProgress()
 
-        const queue = new HostQueue(manga, hostFor)
+        const queue = new HostQueue(manga, hostFor, HOST_MIN_GAP_MS, sourceOf, item => item.id in schedule.refusedAt)
         let sinceFlush = 0
         let scheduleFlushedAt = Date.now()
         for (;;) {
@@ -788,7 +853,7 @@ async function runUpdateCheck(sourceIds: string[] | undefined, scheduled: boolea
                 // these titles updating nowhere and appearing in no count).
                 bumpRelink(item.sourceId, item, "no-link")
                 diag.warn("update-check", `no source link for ${item.sourceId}`, { mangaId: item.id })
-                lastChecked[item.id] = Date.now()
+                schedule.lastChecked[item.id] = Date.now()
                 done += 1
                 continue
             }
@@ -797,13 +862,13 @@ async function runUpdateCheck(sourceIds: string[] | undefined, scheduled: boolea
             // like the other titles settled without a request, so they wait their turn instead of staying due.
             if (await siteIsOff(link.sourceId)) {
                 bumpRelink(link.sourceId, item, "site-off")
-                lastChecked[item.id] = Date.now()
+                schedule.lastChecked[item.id] = Date.now()
                 done += 1
                 continue
             }
             if (isTrackingOnlySource(link.sourceId)) {
                 trackingOnlyCounts.set(link.sourceId, (trackingOnlyCounts.get(link.sourceId) ?? 0) + 1)
-                lastChecked[item.id] = Date.now()
+                schedule.lastChecked[item.id] = Date.now()
                 done += 1
                 continue
             }
@@ -820,14 +885,19 @@ async function runUpdateCheck(sourceIds: string[] | undefined, scheduled: boolea
                 done += 1
                 continue
             }
-            if (paused.has(link.sourceId)) {
+            if (
+                paused.has(sourceKey(link.sourceId)) ||
+                paused.has(pulled.host) ||
+                isPaused(pulled.host, link.sourceId)
+            ) {
+                leftOut.add(item.id)
                 checkedIds.delete(item.id)
                 if (scheduled) total -= 1
                 continue
             }
             // The queue spaces requests per host, and one source's titles can be saved under several hosts. A
             // stamp ahead of the clock means the clock moved back, and costs one full pause at most.
-            const sinceSourceMs = Date.now() - (sourceAskedAt.get(link.sourceId) ?? -Infinity)
+            const sinceSourceMs = Date.now() - (askedAt.get(link.sourceId) ?? -Infinity)
             if (sinceSourceMs < TITLE_PAUSE_MS) {
                 await delay(TITLE_PAUSE_MS - Math.max(0, sinceSourceMs))
                 if (updateCheckAborted) break
@@ -837,13 +907,11 @@ async function runUpdateCheck(sourceIds: string[] | undefined, scheduled: boolea
                 const host = hostOf(link.url) ?? pulled.host
                 let stampChecked = true
                 let newlyBlocked = false
-                const noteBlocked = (limit?: SourceRequestError) => {
-                    newlyBlocked ||= !isBackedOff(hostBackoff, host, Date.now())
-                    const retryAfterMs = limit?.details?.["retryAfterMs"] as number | undefined
-                    recordHostBlock(hostBackoff, host, Date.now(), limit && { retryAfterMs })
-                    if (limit) {
-                        for (const key of [host, link!.sourceId]) paused.set(key, hostBackoff[host]!.until)
-                    }
+                const noteBlocked = async (limit?: SourceRequestError) => {
+                    const { backoff } = schedule
+                    newlyBlocked ||= !!limit || !isBackedOff(backoff, host, Date.now())
+                    if (limit) for (const key of await pauseSite(backoff, host, link!.sourceId, limit)) paused.add(key)
+                    else recordHostBlock(backoff, host, Date.now())
                     if (scheduled) total -= queue.skipHost(host)
                     else if (limit) queue.skipHost(host)
                 }
@@ -880,7 +948,7 @@ async function runUpdateCheck(sourceIds: string[] | undefined, scheduled: boolea
                         throw seenLimit ?? error
                     })
                     if (chapters.length === 0 && seenLimit) throw seenLimit
-                    if (seenLimit) noteBlocked(seenLimit)
+                    if (seenLimit) await noteBlocked(seenLimit)
                     // A list the site builds in the browser comes back empty from a plain fetch. Such a
                     // source is read by rendering its page in a background tab, which is expensive, so
                     // it runs at most once per cooldown window per title (undefined: skipped this run).
@@ -896,6 +964,7 @@ async function runUpdateCheck(sourceIds: string[] | undefined, scheduled: boolea
                     if (chapters.length === 0 && seenChallenge) throw seenChallenge
                     const profileListed = isProfileSource(link.sourceId)
                     if (chapters.length === 0 && profileListed) {
+                        readIds.add(item.id)
                         emptyListCounts.set(item.sourceId, (emptyListCounts.get(item.sourceId) ?? 0) + 1)
                         bumpCause(item.sourceId, "empty")
                         listTitles.push({ mangaId: item.id, sourceId: item.sourceId, kind: "empty" })
@@ -979,13 +1048,18 @@ async function runUpdateCheck(sourceIds: string[] | undefined, scheduled: boolea
                         })
                     }
                     checked += 1
-                    if (!seenLimit) recordHostSuccess(hostBackoff, host)
+                    readIds.add(item.id)
+                    if (!seenLimit && pauseEnd(schedule.backoff, [host, sourceKey(link.sourceId)], Date.now())) {
+                        for (const key of await siteKeys(host, link.sourceId)) recordHostSuccess(schedule.backoff, key)
+                    }
+                    if (!seenLimit) recordHostSuccess(schedule.backoff, host)
                 } catch (error) {
                     const challenge = error instanceof SourceChallengeError ? error : seenChallenge
                     const limit = error instanceof SourceRequestError && error.status === 429 ? error : undefined
                     if (challenge || limit || isBotBlocked(error)) {
                         stampChecked = false
-                        noteBlocked(challenge ? undefined : limit)
+                        schedule.refusedAt[item.id] = Date.now()
+                        await noteBlocked(challenge ? undefined : limit)
                     }
                     if (challenge) {
                         // Not a failure either, and unlike the plain block below the user can act on it.
@@ -1028,9 +1102,12 @@ async function runUpdateCheck(sourceIds: string[] | undefined, scheduled: boolea
                         diag.warn("update-check", `failed for ${item.sourceId}`, { mangaId: item.id, message })
                     }
                 } finally {
-                    if (stampChecked && !updateCheckAborted) lastChecked[item.id] = Date.now()
+                    if (stampChecked && !updateCheckAborted) {
+                        schedule.lastChecked[item.id] = Date.now()
+                        delete schedule.refusedAt[item.id]
+                    }
                     queue.markRequested(host, Date.now())
-                    sourceAskedAt.set(link.sourceId, Date.now())
+                    for (const key of [host, link.sourceId]) askedAt.set(key, Date.now())
                     sinceFlush += 1
                     const sinceFlushMs = Date.now() - scheduleFlushedAt
                     if (
@@ -1041,14 +1118,14 @@ async function runUpdateCheck(sourceIds: string[] | undefined, scheduled: boolea
                     ) {
                         sinceFlush = 0
                         scheduleFlushedAt = Date.now()
-                        await writeSchedule(lastChecked, hostBackoff).catch(() => {})
+                        await writeSchedule(schedule).catch(() => {})
                     }
                 }
             }
             done += 1
         }
 
-        await writeSchedule(lastChecked, hostBackoff).catch(() => {})
+        await writeSchedule(schedule).catch(() => {})
         if (scheduled && !updateCheckAborted && (capped || (budgetStopped && queue.size > 0))) {
             await scheduleUpdateContinuation().catch(() => {})
         }
@@ -1058,14 +1135,10 @@ async function runUpdateCheck(sourceIds: string[] | undefined, scheduled: boolea
         await recordChallengedSites(verifyRows)
 
         const notReached = new Map<string, string[]>()
-        const pausedUntil: Record<string, number> = {}
         for (const item of wanted) {
-            const until = checkedIds.has(item.id)
-                ? undefined
-                : (paused.get(hostFor(item)) ?? paused.get(links.get(item.id)?.sourceId ?? item.sourceId))
-            if (until === undefined) continue
-            noteTitle(notReached, item.sourceId, item.id)
-            pausedUntil[item.sourceId] = Math.max(until, pausedUntil[item.sourceId] ?? 0)
+            if (checkedIds.has(item.id)) continue
+            if (leftOut.has(item.id) || paused.has(hostFor(item)) || paused.has(sourceKey(sourceOf(item))))
+                noteTitle(notReached, item.sourceId, item.id)
         }
 
         // Keep only the most recent handful of errors so the status stays small.
@@ -1103,7 +1176,6 @@ async function runUpdateCheck(sourceIds: string[] | undefined, scheduled: boolea
             relinkTitleIds: Object.fromEntries(relinkTitleIds),
             // Titles left out because their site asked for a pause: not checked, and first in the next run.
             notReachedIds: Object.fromEntries(notReached),
-            pausedUntil,
             // Profile sources that cannot list chapters at all: tracked, but new chapters are never
             // auto-detected. Shown as a notice, never counted as "checked".
             trackingOnly: Object.fromEntries([...trackingOnlyCounts].sort((a, b) => b[1] - a[1])),
@@ -1119,7 +1191,7 @@ async function runUpdateCheck(sourceIds: string[] | undefined, scheduled: boolea
                 done,
                 total,
                 startedAt,
-                ...(updateCheckAborted ? {} : { checked: checkedIds.size })
+                ...(updateCheckAborted ? {} : { checked: readIds.size })
             } satisfies UpdateProgress
         }
         // Only a full, all-sources check represents the library-wide status the Updates
@@ -1131,28 +1203,33 @@ async function runUpdateCheck(sourceIds: string[] | undefined, scheduled: boolea
         if (!updateCheckAborted) {
             const moved = new Set(movedTitles)
             const library = await checkedLibrary()
-            if (!sourceIds && !retryIds && !scheduled) finalWrite["updateStatus"] = dropSettledTitles(status, library)
-            else {
-                const stored = await browser.storage.local.get("updateStatus")
-                const storedStatus = stored["updateStatus"] as typeof status | undefined
-                const previous = storedStatus && dropSettledTitles(storedStatus, await checkedLibrary(moved))
-                if (sourceIds) {
-                    // A check of some sites only refreshes their part of the last full check, never stands in for it.
-                    if (previous) {
-                        finalWrite["updateStatus"] = dropSettledTitles(
-                            mergeSourceStatus(previous, status, sourceIds),
-                            library
-                        )
-                    }
-                } else {
-                    const merge = retryIds ? mergeRetryStatus : mergeTitleStatus
-                    const merged = dropSettledTitles(merge(previous, status, checkedIds, reachedSources), library)
-                    finalWrite["updateStatus"] = {
-                        ...merged,
-                        errors: merged.errors.slice(0, ERROR_ROWS_CAP),
-                        relinkTitles: merged.relinkTitles.slice(0, RELINK_TITLES_CAP),
-                        listTitles: merged.listTitles.slice(0, LIST_TITLES_CAP)
-                    }
+            const stored = (await browser.storage.local.get("updateStatus"))["updateStatus"] as
+                | MergeableStatus
+                | undefined
+            const previous = stored && dropSettledTitles(stored, await checkedLibrary(moved))
+            // A check of some sites only refreshes their part of the last full check, never stands in for it.
+            let next: MergeableStatus | undefined = status
+            if (sourceIds) next = previous && mergeSourceStatus(previous, status, sourceIds)
+            else if (retryIds) next = mergeRetryStatus(previous, status, checkedIds)
+            else if (scheduled) next = mergeTitleStatus(previous, status, checkedIds, reachedSources)
+            if (next && previous) {
+                const unread = wanted.filter(item => !readIds.has(item.id) && !localIds.has(item.id))
+                const readSites = new Set(wanted.filter(item => readIds.has(item.id)).map(item => item.sourceId))
+                next = keepUnreadLists(
+                    next,
+                    previous,
+                    new Set(unread.map(item => item.id)),
+                    new Set(unread.map(item => item.sourceId).filter(id => !readSites.has(id)))
+                )
+            }
+            if (next) {
+                const merged = dropSettledTitles(next, library)
+                finalWrite["updateStatus"] = {
+                    ...merged,
+                    errors: merged.errors?.slice(0, ERROR_ROWS_CAP),
+                    relinkTitles: merged.relinkTitles?.slice(0, RELINK_TITLES_CAP),
+                    listTitles: merged.listTitles?.slice(0, LIST_TITLES_CAP),
+                    pausedUntil: await pauseEnds(merged, schedule.backoff, detected)
                 }
             }
             for (const id of moved) movedTitles.delete(id)
@@ -1182,9 +1259,9 @@ async function runUpdateCheck(sourceIds: string[] | undefined, scheduled: boolea
             }
         )
         // Notify only on a full, non-aborted check (same gate as the library-wide status)
-        // so a single-source refresh doesn't fire, and only when something actually
-        // advanced. Best-effort - never blocks or throws into the caller.
-        if (!sourceIds && !retryIds && !updateCheckAborted) void notifyNewChapters(updatedTitles)
+        // or a retry of what one left out, so a single-source refresh doesn't fire, and only when
+        // something actually advanced. Best-effort - never blocks or throws into the caller.
+        if (!sourceIds && !updateCheckAborted) void notifyNewChapters(updatedTitles)
         return status
     } catch (error) {
         // A throw escaped the per-title try/catch - e.g. db.sourceLinks.get(item.id) or
@@ -1196,7 +1273,7 @@ async function runUpdateCheck(sourceIds: string[] | undefined, scheduled: boolea
         // swallow the error so an alarm-driven `void checkUpdates()` is not an unhandled
         // rejection (Bug 8).
         console.error("[AMR] Update check aborted by an unexpected error", error)
-        if (scheduleLoaded) await writeSchedule(lastChecked, hostBackoff).catch(() => {})
+        if (scheduleLoaded) await writeSchedule(schedule).catch(() => {})
         await browser.storage.local
             .set({ updateProgress: { running: false, done, total, startedAt } satisfies UpdateProgress })
             .catch(() => {})
@@ -1204,6 +1281,7 @@ async function runUpdateCheck(sourceIds: string[] | undefined, scheduled: boolea
     } finally {
         updateCheckRunning = false
         updateCheckAborted = false
+        runBackoff = undefined
     }
 }
 
@@ -1455,8 +1533,7 @@ export async function backfillMangaGenres(): Promise<void> {
             })
             .toArray()
         if (toFetch.length === 0) return
-        const { backoff } = await readSchedule()
-        const siteOf = (manga: LibraryManga) => hostOf(manga.mangaUrl ?? "") ?? manga.sourceId
+        const backoffNow = async () => runBackoff ?? (await readSchedule()).backoff
         for (const manga of toFetch) {
             // Yield to a pending extension update - same between-items abort as checkUpdates.
             if (genreBackfillAborted) break
@@ -1465,12 +1542,25 @@ export async function backfillMangaGenres(): Promise<void> {
                 ...(manga.sourceMangaId ? { sourceMangaId: manga.sourceMangaId } : {}),
                 ...(manga.mangaUrl ? { mangaUrl: manga.mangaUrl } : {})
             }
-            const asksForGenres = !manga.genres?.length && !isBackedOff(backoff, siteOf(manga), Date.now())
-            if (asksForGenres) {
+            const site = [hostOf(manga.mangaUrl ?? "") ?? manga.sourceId, manga.sourceId] as const
+            const paused = async (backoff: HostBackoff) =>
+                isBackedOff(backoff, site[0], Date.now()) || isBackedOff(backoff, sourceKey(site[1]), Date.now())
+            if (!manga.genres?.length && !(await paused(await backoffNow()))) {
+                // A site is asked no faster than by an update check.
+                const sinceMs = Date.now() - Math.max(...site.map(key => askedAt.get(key) ?? -Infinity))
+                if (sinceMs < HOST_MIN_GAP_MS) await delay(HOST_MIN_GAP_MS - Math.max(0, sinceMs))
+                if (genreBackfillAborted) break
+                let limit: SourceRequestError | undefined
                 try {
                     const genres = await resolveGenresFor(source, {
-                        onRateLimit: () => recordHostBlock(backoff, siteOf(manga), Date.now())
+                        onRateLimit: error => (limit = error),
+                        onSend: () => site.forEach(key => askedAt.set(key, Date.now()))
                     })
+                    if (limit) {
+                        const backoff = await backoffNow()
+                        await pauseSite(backoff, ...site, limit)
+                        await browser.storage.local.set({ [HOST_BACKOFF_KEY]: pruneBackoff(backoff, Date.now()) })
+                    }
                     if (genres.length > 0) {
                         await setGenres(manga.id, genres)
                     }
@@ -1562,8 +1652,7 @@ export async function backfillMangaGenres(): Promise<void> {
                     }
                 }
             }
-            // A site is asked no faster than by an update check.
-            await delay(asksForGenres ? HOST_MIN_GAP_MS : 350)
+            await delay(350)
         }
     } finally {
         genreBackfillRunning = false

@@ -183,3 +183,29 @@ it("says which titles wait for their site, and retries only those and the failed
     })
     await page.close()
 }, 30_000)
+
+it("retries a waiting title that is also in the stored list of titles to relink", async () => {
+    const page = await openFixIt({
+        ...stopsShort(1),
+        relinkTitles: [{ mangaId: "n1", title: "N1", sourceId: SITE, reason: "bad-link" }],
+        notReachedIds: { [SITE]: ["n1"] }
+    })
+    await page.clickRetry()
+    expect(sent.filter(request => request.type === "updates:check")).toEqual([
+        { type: "updates:check", mangaIds: ["n1"] }
+    ])
+    expect(page.text()).not.toContain("StoryHoard did not answer")
+    await page.close()
+}, 30_000)
+
+it("says that a short list was not read again while its site is paused", async () => {
+    const page = await openFixIt({
+        ...stopsShort(1),
+        notReachedIds: { [SITE]: ["t1"] },
+        pausedUntil: { [SITE]: Date.now() + 600_000 }
+    })
+    expect(page.button()).not.toBeNull()
+    expect(page.text()).toMatch(/Not checked again: the site asked for a pause\. Nothing is sent to it before/)
+    expect(page.text()).not.toContain("Retry now")
+    await page.close()
+}, 30_000)

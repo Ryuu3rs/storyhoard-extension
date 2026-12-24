@@ -213,6 +213,15 @@ describe("mergeTitleStatus", () => {
         }
     })
 
+    it("counts a short list no longer once its title has left the library", () => {
+        const stored = scheduledRun({
+            shortLists: { s1: 2 },
+            listTitles: ["a", "b"].map(mangaId => ({ mangaId, sourceId: "s1", kind: "short" }))
+        })
+        const left = { sitesOf: (id: string) => (id === "b" ? undefined : ["s1"]), titlesOn: () => 5 }
+        expect(dropSettledTitles(stored, left)).toMatchObject({ shortLists: { s1: 1 }, listTitles: [{ mangaId: "a" }] })
+    })
+
     it("takes a title out of its old site's count when a run finds it on another", () => {
         const stored = scheduledRun({ failed: 1, failedTitleIds: { s1: ["a"] }, failuresBySource: { s1: 1 } })
         const run = scheduledRun({ failed: 1, failedTitleIds: { s2: ["a"] }, failuresBySource: { s2: 1 } })

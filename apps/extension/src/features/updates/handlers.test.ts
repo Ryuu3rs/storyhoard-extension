@@ -895,7 +895,10 @@ describe("checkUpdates check-time saves", () => {
         await checkUpdates()
 
         expect(listMangaChaptersMock).toHaveBeenCalledTimes(1)
-        expect(Object.keys((storageLocal.store.get("updateHostBackoff") as object | undefined) ?? {})).toHaveLength(1)
+        expect(Object.keys((storageLocal.store.get("updateHostBackoff") as object | undefined) ?? {})).toEqual([
+            "mangadex.org",
+            "source:mangadex"
+        ])
         expect(writes).toHaveLength(2)
     })
 
@@ -4020,7 +4023,7 @@ describe("scheduled run status counts and link-less titles", () => {
         await checkScheduledUpdates()
 
         const backoff = storageLocal.store.get("updateHostBackoff") as Record<string, unknown>
-        expect(Object.keys(backoff)).toEqual(["mangadex.org"])
+        expect(Object.keys(backoff)).toEqual(["mangadex.org", "source:mangadex"])
     })
 })
 

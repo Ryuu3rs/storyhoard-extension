@@ -43,11 +43,16 @@ function checkedAt(lastChecked: LastChecked, id: string, now: number): number | 
     return last === undefined || last > now ? undefined : last
 }
 
-// Never-checked titles come first, then the longest-unchecked.
-export function oldestCheckFirst(titles: LibraryManga[], lastChecked: LastChecked, now: number): LibraryManga[] {
-    return [...titles].sort(
-        (a, b) => (checkedAt(lastChecked, a.id, now) ?? 0) - (checkedAt(lastChecked, b.id, now) ?? 0)
-    )
+// Never-checked titles come first, then the longest-unchecked. A title its site refused counts from that moment, so
+// one that is refused every time does not keep the others of its site from their turn.
+export function oldestCheckFirst(
+    titles: LibraryManga[],
+    lastChecked: LastChecked,
+    now: number,
+    refusedAt: LastChecked = {}
+): LibraryManga[] {
+    const turn = (id: string) => Math.max(checkedAt(lastChecked, id, now) ?? 0, checkedAt(refusedAt, id, now) ?? 0)
+    return [...titles].sort((a, b) => turn(a.id) - turn(b.id))
 }
 
 export function selectDueTitles(
@@ -55,13 +60,14 @@ export function selectDueTitles(
     lastChecked: LastChecked,
     intervalMinutes: number,
     autoPauseDays: number,
-    now: number
+    now: number,
+    refusedAt?: LastChecked
 ): LibraryManga[] {
     const due = titles.filter(item => {
         const last = checkedAt(lastChecked, item.id, now)
         return last === undefined || now - last >= effectiveIntervalMs(item, intervalMinutes, autoPauseDays, now)
     })
-    return oldestCheckFirst(due, lastChecked, now)
+    return oldestCheckFirst(due, lastChecked, now, refusedAt)
 }
 
 export type RunBudget = { wallMs: number; maxTitles: number }
@@ -81,6 +87,7 @@ export function hostOf(url: string): string | undefined {
     }
 }
 
+// By host, and by sourceKey for a source whose site answered 429 on any of its hosts.
 // limited: the site answered 429. A manual check waits for these too, but not for other refusals.
 export type HostBackoff = Record<string, { until: number; step: number; limited?: true }>
 
@@ -103,17 +110,29 @@ export function isRateLimited(backoff: HostBackoff, host: string, now: number): 
     return backoff[host]?.limited === true && isBackedOff(backoff, host, now)
 }
 
-// A site's own Retry-After replaces the usual wait, but is never less than a minute or more than the maximum.
+export const sourceKey = (sourceId: string) => `source:${sourceId}`
+
+// When the rate limit on any of these keys ends, or undefined when none is running.
+export function pauseEnd(backoff: HostBackoff, keys: readonly string[], now: number): number | undefined {
+    const ends = keys.filter(key => isRateLimited(backoff, key, now)).map(key => backoff[key]!.until)
+    return ends.length > 0 ? Math.max(...ends) : undefined
+}
+
+// A site's own Retry-After replaces the usual wait, but is never less than a minute or more than the maximum. No
+// other refusal ends a running rate limit early.
 export function recordHostBlock(
     backoff: HostBackoff,
     host: string,
     now: number,
     limit?: { retryAfterMs?: number | undefined }
 ): void {
+    const held = pauseEnd(backoff, [host], now)
+    if (held && !limit) return
     const step = (backoff[host]?.step ?? -1) + 1
     const wait =
         limit?.retryAfterMs === undefined ? BACKOFF_BASE_MS * 2 ** step : Math.max(limit.retryAfterMs, MINUTE_MS)
-    backoff[host] = { until: now + Math.min(wait, BACKOFF_MAX_MS), step, ...(limit ? { limited: true } : {}) }
+    const until = Math.max(held ?? 0, now + Math.min(wait, BACKOFF_MAX_MS))
+    backoff[host] = { until, step, ...(limit ? { limited: true } : {}) }
 }
 
 export function recordHostSuccess(backoff: HostBackoff, host: string): void {
@@ -129,11 +148,12 @@ export function pruneBackoff(backoff: HostBackoff, now: number): HostBackoff {
     return kept
 }
 
-type Slot<T> = { item: T; order: number }
+type Slot<T> = { item: T; order: number; source: string }
 
 // Hands titles out in their given order, but never one whose host was asked less than minGapMs ago:
 // a ready host with the oldest-checked title goes first, and when every host is cooling down the
-// caller is told how long to wait.
+// caller is told how long to wait. A refused title ends its source's turn on every host, so it also waits for the
+// source's earlier titles on the others.
 export class HostQueue<T> {
     private readonly queues = new Map<string, Slot<T>[]>()
     private readonly lastAt = new Map<string, number>()
@@ -141,12 +161,14 @@ export class HostQueue<T> {
     constructor(
         items: T[],
         hostFor: (item: T) => string,
-        private readonly minGapMs = HOST_MIN_GAP_MS
+        private readonly minGapMs = HOST_MIN_GAP_MS,
+        sourceFor: (item: T) => string = hostFor,
+        private readonly wasRefused: (item: T) => boolean = () => false
     ) {
         items.forEach((item, order) => {
             const host = hostFor(item)
             const queue = this.queues.get(host) ?? []
-            queue.push({ item, order })
+            queue.push({ item, order, source: sourceFor(item) })
             this.queues.set(host, queue)
         })
     }
@@ -162,7 +184,7 @@ export class HostQueue<T> {
         let soonest = Infinity
         for (const [host, queue] of this.queues) {
             const head = queue[0]
-            if (!head) continue
+            if (!head || (this.wasRefused(head.item) && this.hasEarlier(head))) continue
             // A stamp ahead of the clock means the clock moved back, and costs one full gap at most.
             const last = Math.min(this.lastAt.get(host) ?? -Infinity, now)
             this.lastAt.set(host, last)
@@ -180,6 +202,10 @@ export class HostQueue<T> {
             return { item: slot.item, host: best.host }
         }
         return soonest === Infinity ? undefined : { waitMs: soonest - now }
+    }
+
+    private hasEarlier({ order, source }: Slot<T>): boolean {
+        return [...this.queues.values()].some(queue => queue.some(slot => slot.source === source && slot.order < order))
     }
 
     markRequested(host: string, at: number): void {

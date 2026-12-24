@@ -174,7 +174,6 @@ export function mergeSourceStatus<T extends MergeableStatus>(
         failuresBySource: replaceKeys(previous.failuresBySource, ids, run.failuresBySource),
         needsRelink: replaceKeys(previous.needsRelink, ids, run.needsRelink),
         notReachedIds: replaceKeys(previous.notReachedIds, ids, run.notReachedIds),
-        pausedUntil: { ...previous.pausedUntil, ...run.pausedUntil },
         ...replaceNotices(previous, run, ids)
     }
 }
@@ -219,6 +218,7 @@ export function mergeSiteOffTitles(previous: MergeableStatus | undefined, run: R
     )
     return {
         ...base,
+        ...(base.notReachedIds ? { notReachedIds: mergeTitleIds(base.notReachedIds, touched, {}) } : {}),
         relinkTitles: [...run, ...dropChecked(base.relinkTitles, touched)],
         relinkTitleIds,
         relinkUnlisted,
@@ -239,10 +239,10 @@ export function mergeTitleStatus<T extends MergeableStatus>(
     if (!previous) return run
     const previousFailed = titleIds(previous.failedTitleIds, previous.errors)
     const previousRelink = titleIds(previous.relinkTitleIds, previous.relinkTitles)
-    // A title that failed before and is now waiting for its site is only waiting.
+    // A title that had a problem before and is now waiting for its site is only waiting.
     const answered = new Set([...checkedIds, ...Object.values(run.notReachedIds ?? {}).flat()])
     const failedTitleIds = mergeTitleIds(previousFailed, answered, titleIds(run.failedTitleIds, run.errors))
-    const relinkTitleIds = mergeTitleIds(previousRelink, checkedIds, titleIds(run.relinkTitleIds, run.relinkTitles))
+    const relinkTitleIds = mergeTitleIds(previousRelink, answered, titleIds(run.relinkTitleIds, run.relinkTitles))
     const failedUnlisted = remainingUnlisted(
         unlistedCounts(previous.failedTitleIds, previous.errors, previous.failuresBySource, previous.failedUnlisted),
         previousFailed,
@@ -259,7 +259,7 @@ export function mergeTitleStatus<T extends MergeableStatus>(
         ...run,
         failed: totalCounts(failuresBySource),
         errors: [...(run.errors ?? []), ...dropChecked(previous.errors, answered)],
-        relinkTitles: [...(run.relinkTitles ?? []), ...dropChecked(previous.relinkTitles, checkedIds)],
+        relinkTitles: [...(run.relinkTitles ?? []), ...dropChecked(previous.relinkTitles, answered)],
         listTitles: [...(run.listTitles ?? []), ...dropChecked(previous.listTitles, checkedIds)],
         failedTitleIds,
         relinkTitleIds,
@@ -268,7 +268,6 @@ export function mergeTitleStatus<T extends MergeableStatus>(
         failuresBySource,
         needsRelink: countIds(relinkTitleIds, relinkUnlisted),
         notReachedIds: mergeTitleIds(previous.notReachedIds ?? {}, checkedIds, run.notReachedIds ?? {}),
-        pausedUntil: { ...previous.pausedUntil, ...run.pausedUntil },
         ...replaceNotices(previous, run, reachedSources)
     }
 }
@@ -305,6 +304,34 @@ export function mergeRetryStatus<T extends MergeableStatus>(
         ...counts
     }
 }
+
+// What an earlier check found about a chapter list stays until the list is read again. `unread` are the titles a run
+// set out to read and got no list for, `unreadSites` the sites it read no title of, whose count names no titles.
+export function keepUnreadLists<T extends MergeableStatus>(
+    merged: T,
+    previous: MergeableStatus,
+    unread: ReadonlySet<string>,
+    unreadSites: ReadonlySet<string>
+): T {
+    const listed = new Set((merged.listTitles ?? []).map(row => row.mangaId))
+    const listTitles = [
+        ...(merged.listTitles ?? []),
+        ...(previous.listTitles ?? []).filter(row => unread.has(row.mangaId ?? "") && !listed.has(row.mangaId))
+    ]
+    const counts = (kind: "empty" | "short") => {
+        const key = `${kind}Lists` as const
+        const named: Counts = {}
+        for (const row of listTitles) {
+            if (row["kind"] === kind && row.sourceId) named[row.sourceId] = (named[row.sourceId] ?? 0) + 1
+        }
+        for (const id of unreadSites) named[id] = Math.max(named[id] ?? 0, previous[key]?.[id] ?? 0)
+        const out = { ...merged[key] }
+        for (const [id, n] of Object.entries(named)) if (n > (out[id] ?? 0)) out[id] = n
+        return out
+    }
+    return { ...merged, listTitles, emptyLists: counts("empty"), shortLists: counts("short") }
+}
+
 const without = (counts: Counts | undefined, gone: Counts): Counts =>
     Object.fromEntries(
         Object.entries(counts ?? {})
@@ -365,7 +392,15 @@ export function dropSettledTitles<T extends MergeableStatus>(status: T, library:
         changed = true
     }
 
-    // These name no titles, only how many a site had, which is never more than it has now.
+    const goneRows = (kind: "empty" | "short"): Counts => {
+        const gone: Counts = {}
+        for (const row of status.listTitles ?? []) {
+            if (row["kind"] === kind && row.sourceId && settled(row.mangaId ?? "", row.sourceId))
+                gone[row.sourceId] = (gone[row.sourceId] ?? 0) + 1
+        }
+        return gone
+    }
+    // A site's count is never more than the titles it has now.
     const atMost = (counts: Counts | undefined): Counts | undefined => {
         if (!counts) return undefined
         const out: Counts = {}
@@ -379,8 +414,8 @@ export function dropSettledTitles<T extends MergeableStatus>(status: T, library:
     const notices = {
         skippedSources: atMost(status.skippedSources),
         trackingOnly: atMost(status.trackingOnly),
-        emptyLists: atMost(status.emptyLists),
-        shortLists: atMost(status.shortLists)
+        emptyLists: atMost(status.emptyLists && without(status.emptyLists, goneRows("empty"))),
+        shortLists: atMost(status.shortLists && without(status.shortLists, goneRows("short")))
     }
     const needsVerify = status.needsVerify?.flatMap(row => {
         const count = typeof row["count"] === "number" ? row["count"] : 1
