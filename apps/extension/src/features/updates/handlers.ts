@@ -79,7 +79,7 @@ import {
     type HostBackoff,
     type RunBudget
 } from "./update-schedule"
-import { answersInARow, askOrder, noteRefusal, type LastChecked, type Refused } from "./ask-order"
+import { answersInARow, askOrder, checkedAt, noteRefusal, type LastChecked, type Refused } from "./ask-order"
 import {
     EXTENSION_UPDATE_INTERVAL_HOURS,
     GITHUB_RELEASES_URL,
@@ -583,7 +583,7 @@ async function runUpdateCheck(sourceIds: string[] | undefined, scheduled: boolea
         })
         const site = (item: LibraryManga) => {
             const ids = library.filter(title => siteOf(title) === siteOf(item)).map(title => title.id)
-            const stamps = (from: LastChecked) => ids.flatMap(id => from[id] ?? [])
+            const stamps = (from: LastChecked) => ids.flatMap(id => checkedAt(from, id, Date.now()) ?? [])
             return {
                 steady: answersInARow(stamps(schedule.lastChecked)),
                 lastAnswer: Math.max(-Infinity, ...stamps(checkedBefore)),
@@ -1004,7 +1004,7 @@ async function runUpdateCheck(sourceIds: string[] | undefined, scheduled: boolea
                     // the reader's prev/next uses in library.ts), so a single-language source is
                     // unaffected. The full `chapters` list is still persisted below, so switching
                     // the preferred language later re-exposes the other languages.
-                    const localized = await chaptersForUpdateCheck(item.id, chapters, language)
+                    const localized = await chaptersForUpdateCheck(item.id, chapters, language, profileListed)
                     // Prefer the highest NUMBERED chapter - an unguarded reduce over every
                     // sortKey lets a single unnumbered chapter (Infinity) win the "latest"
                     // contest and become latestChapterId/sourceUrl, pointing the manga at a
