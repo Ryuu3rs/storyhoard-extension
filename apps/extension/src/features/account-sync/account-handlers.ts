@@ -24,6 +24,7 @@ import { recordAnalyticsEvent } from "../../core/repositories/analytics"
 import { libraryMangaSchema } from "../../core/validate"
 import { isPublicCoverUrl } from "../../core/cover-url"
 import { isChapterLink } from "../../core/chapter-link"
+import { detectedSourceIdFor } from "../../core/chapter-urls"
 import {
     AccountAuthError,
     AccountSuspendedError,
@@ -576,6 +577,7 @@ async function stampFreshStart(manga: LibraryManga): Promise<LibraryManga> {
             : { readingStatusUpdatedAt: Math.max(manga.readingStatusUpdatedAt ?? 0, placed) })
     }
     await patchSyncedManga(manga.id, stamps)
+    await forgetMovedTitles([manga.id])
     return { ...manga, ...stamps }
 }
 
@@ -767,7 +769,8 @@ async function syncOnce(run: AccountRun, token: string): Promise<AccountProfile>
                         // id by the user. A row that a background write merely touched goes with the removal.
                         if (placedHereAt(local) > r.server.clientUpdatedAt) {
                             refused.add(r.clientId)
-                            reAdds.push({ ...toSyncItem(await stampFreshStart(local)), deleted: false })
+                            const placed = onlyMoved(local) ? local : await stampFreshStart(local)
+                            reAdds.push({ ...toSyncItem(placed), deleted: false })
                         } else {
                             await forgetSyncShadow(r.clientId)
                             await backupBeforePulledDelete()
@@ -788,6 +791,18 @@ async function syncOnce(run: AccountRun, token: string): Promise<AccountProfile>
         }
 
         const library = await db.manga.toArray()
+        // A detected title also leaves the account by moving under its site. Read again here while the library holds
+        // the site's title of the series, it was not removed by the reader, so it does not start over.
+        const onlyMoved = ({ id, sourceId, sourceMangaId }: LibraryManga) =>
+            (parked[id] === undefined ? moved[id] !== "" : moves[id] !== undefined) &&
+            library.some(
+                own =>
+                    own.sourceMangaId === sourceMangaId &&
+                    own.sourceId !== sourceId &&
+                    !!own.mangaUrl &&
+                    URL.canParse(own.mangaUrl) &&
+                    detectedSourceIdFor(new URL(own.mangaUrl).hostname) === sourceId
+            )
         const localIds = new Set(library.map(m => m.id))
         const shadows = new Map(
             (await readSyncShadows()).filter(shadow => !shadow.gone).map(shadow => [shadow.clientId, shadow])
@@ -797,6 +812,8 @@ async function syncOnce(run: AccountRun, token: string): Promise<AccountProfile>
         // old one, so the removal goes first and the title then goes as an explicit re-add, which starts fresh
         // instead of taking back the old progress.
         const parked = await getTombstones()
+        const moves = await getTombstoneMoves()
+        const moved = await getMovedTitles()
         const reAddedHere = library.filter(m => parked[m.id] !== undefined && placedHereAt(m) > parked[m.id]!)
         const freshReAdds = new Set<string>()
         beingReAdded.clear()
@@ -814,7 +831,7 @@ async function syncOnce(run: AccountRun, token: string): Promise<AccountProfile>
             }
         )
         for (const [i, manga] of library.entries()) {
-            if (freshReAdds.has(manga.id)) library[i] = await commit(() => stampFreshStart(manga))
+            if (freshReAdds.has(manga.id) && !onlyMoved(manga)) library[i] = await commit(() => stampFreshStart(manga))
         }
 
         const now = Date.now()

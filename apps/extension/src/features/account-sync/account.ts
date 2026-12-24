@@ -2,6 +2,7 @@ import { restartUsageWindow } from "../../core/usage-window"
 import { isPublicCoverUrl } from "../../core/cover-url"
 import { SITE_BASE } from "../../core/config"
 import { isChapterLink } from "../../core/chapter-link"
+import { DETECTED_SOURCE_PREFIX } from "../../core/chapter-urls"
 import type { LibraryManga } from "../../core/db/database"
 import { getProtected, removeProtected, setProtected } from "../../core/protected-store"
 
@@ -206,7 +207,7 @@ export async function recordTombstones(
             [TOMBSTONE_MOVES_KEY]: moves,
             [MOVED_TITLES_KEY]: movedTitlesWith(
                 moved,
-                mangaIds.map(mangaId => [mangaId, replacedBy])
+                mangaIds.map(mangaId => [mangaId, replacedBy ?? removalMark(mangaId)])
             )
         })
     })
@@ -272,11 +273,14 @@ export async function getTombstoneMoves(): Promise<Record<string, string>> {
 }
 
 // Where each title went that moved to another id here, kept after its removal was sent: a restore point from before
-// the move still names the old id.
+// the move still names the old id. A detected title the reader removed is kept as "": the account does not say whether
+// it was removed or moved under its site, and only a removed one starts over when it is read again.
 export async function getMovedTitles(): Promise<Record<string, string>> {
     const raw = (await browser.storage.local.get(MOVED_TITLES_KEY))[MOVED_TITLES_KEY]
     return raw && typeof raw === "object" ? (raw as Record<string, string>) : {}
 }
+
+const removalMark = (mangaId: string) => (mangaId.startsWith(DETECTED_SOURCE_PREFIX) ? "" : undefined)
 
 // A title removed without a move counts as moved no longer.
 function movedTitlesWith(
