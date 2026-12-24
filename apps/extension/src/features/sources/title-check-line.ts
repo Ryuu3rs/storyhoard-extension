@@ -3,7 +3,9 @@ import { errorDetail, relinkDetail, type UpdateStatusLike } from "./fix-it-group
 import { UPDATE_MODE_LABEL } from "./update-mode"
 
 export type TitleCheckStatus = UpdateStatusLike & {
+    checkedAt?: number
     skippedSources?: Record<string, number>
+    skippedTitleIds?: Record<string, string[]>
 }
 
 export type TitleCheckFacts = {
@@ -25,6 +27,8 @@ export function titleCheckLine(
     const { mangaId } = title
     // The site a detected title is checked by has its host as its id.
     const sourceId = title.sourceId.replace(DETECTED_SOURCE_PREFIX, "")
+    const names = (ids: Record<string, string[]> | undefined) =>
+        Object.values(ids ?? {}).some(list => list.includes(mangaId))
     const relink = status?.relinkTitles?.find(row => row.mangaId === mangaId)
     if (relink) return `${relinkDetail(relink)}. Your progress is kept.`
     if (title.manual) return "Manual tracking"
@@ -33,15 +37,27 @@ export function titleCheckLine(
     const list = status?.listTitles?.find(row => row.mangaId === mangaId)
     if (title.visitsOnly || (isDetectedSourceId(title.sourceId) && title.lastCheckedAt === null))
         return UPDATE_MODE_LABEL["on-visit"]
-    if (Object.values(status?.notReachedIds ?? {}).some(ids => ids.includes(mangaId)))
-        return "Not checked yet: the site asked for a pause"
+    // A title read later than the status, by a check that was cut off before it wrote one, waits no longer.
+    const waits = (title.lastCheckedAt ?? 0) > (status?.checkedAt ?? Infinity) ? undefined : status
+    if (names(waits?.notReachedIds)) return "Not checked yet: the site asked for a pause"
     const error = status?.errors?.find(row => row.mangaId === mangaId)
     if (error) return `Last check failed: ${errorDetail(error)}`
-    if (Object.values(status?.failedTitleIds ?? {}).some(ids => ids.includes(mangaId))) return "Last check failed"
-    if (status?.needsVerify?.some(row => row.sourceId === sourceId)) {
+    if (names(status?.failedTitleIds)) return "Last check failed"
+    // A count stored before its titles were named may hold any title of the site.
+    if (
+        waits?.needsVerify?.some(
+            row =>
+                names(row.titleIds) ||
+                (row.sourceId === sourceId && row.count > Object.values(row.titleIds ?? {}).flat().length)
+        )
+    ) {
         return "Not checked: the site wants a quick browser check"
     }
-    if ((status?.skippedSources?.[sourceId] ?? 0) > 0) return "Not checked: the site blocks automated checks"
+    if (
+        names(waits?.skippedTitleIds) ||
+        (waits?.skippedSources?.[sourceId] ?? 0) > (waits?.skippedTitleIds?.[sourceId]?.length ?? 0)
+    )
+        return "Not checked: the site blocks automated checks"
     if (list?.kind === "visit") return UPDATE_MODE_LABEL["on-visit"]
     if (list) return list.kind === "empty" ? "Last check found no chapter list" : "Chapter list stops short"
     if (title.lastCheckedAt === null) return "Not checked for new chapters yet"

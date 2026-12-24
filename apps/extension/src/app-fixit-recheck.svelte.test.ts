@@ -289,6 +289,16 @@ describe("a site that asks every visitor for a browser check", { timeout: 30_000
         await vi.advanceTimersByTimeAsync(ms)
         await page.settle()
     }
+    it("opens on a status of an older version that has two rows for one address", async () => {
+        const status = gated(1)
+        const [row] = status.needsVerify
+        const page = await openFixIt({ ...status, needsVerify: [row!, { ...row!, sourceId: "other.example" }] })
+        expect(page.text().match(/First, \+2/g)).toHaveLength(2)
+        await page.store(refusedRun, status)
+        expect(page.text().match(/First, \+2/g)).toHaveLength(1)
+        await page.close()
+    })
+
     async function openThenRefused(sessions: SiteSession[]) {
         const page = await openFixIt(gated(1), sessions)
         await page.openSite()

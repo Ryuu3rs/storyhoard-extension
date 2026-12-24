@@ -68,7 +68,14 @@ try {
             assert.ok(fromChecks(site.requests).length > 0, "the check never reached the made-up site")
             assert.equal(status.failed, 0)
             assert.deepEqual(status.needsVerify, [
-                { origin: ORIGIN, sourceId: HOST, count: 1, openUrl: SERIES_URL, sampleTitle: TITLE }
+                {
+                    origin: ORIGIN,
+                    sourceId: HOST,
+                    count: 1,
+                    openUrl: SERIES_URL,
+                    sampleTitle: TITLE,
+                    titleIds: { [HOST]: [`${HOST}:manga:gated-demo`] }
+                }
             ])
             assert.deepEqual(status.causesBySource, { [HOST]: { challenge: 1 } })
             console.log("PASS a challenge lands in the needs-verify bucket with its cause")
