@@ -221,6 +221,10 @@ export async function startWorker(
             emit(event, ...args)
             await quiet()
         },
+        // Firefox is about to stop the idle worker. It waits for what the listeners return; later work is lost.
+        async sleeps(): Promise<void> {
+            await Promise.all((listeners.get("runtime.onSuspend") ?? []).map(listener => listener()))
+        },
         // The browser tells a new version that it replaced an older one.
         async updated(): Promise<void> {
             emit("runtime.onInstalled", { reason: "update", previousVersion: "0.35.3" })

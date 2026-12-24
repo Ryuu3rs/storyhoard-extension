@@ -70,6 +70,7 @@ import { runAccountSync } from "../src/features/account-sync/account-handlers"
 import { runAniListSync } from "../src/features/anilist/handlers"
 import { autoPush, runAutoBackup } from "../src/features/data-sync/data-sync-settings-handlers"
 import { getSettings } from "../src/settings"
+import { installBeforeSleep, noteWaitingUpdate } from "../src/features/self-update"
 import { handlers } from "../src/background/dispatch"
 import { changeBus, forwardChangesToPages } from "../src/core/events"
 import { assertSenderMayRequest, fromExtensionOrigin } from "../src/background/sender-gate"
@@ -241,7 +242,17 @@ export default defineBackground(() => {
 
     // Without a listener Firefox installs an update the moment it is there: it closes the open StoryHoard pages
     // and cuts off an import, restore or sync. Nothing is stopped for the update meanwhile, so chapter checks go on.
-    void startStep("update-available listener", () => browser.runtime.onUpdateAvailable.addListener(() => {}))
+    void startStep("update-available listener", () =>
+        browser.runtime.onUpdateAvailable.addListener(
+            details => void startStep("waiting update", () => noteWaitingUpdate(details))
+        )
+    )
+    // Chromium installs it by itself once no StoryHoard page is open and the worker has stopped. Firefox waits for the
+    // promise this listener returns before it stops the background.
+    if (import.meta.env.BROWSER === "firefox")
+        void startStep("suspend listener", () =>
+            browser.runtime.onSuspend.addListener(() => startStep("install before sleep", installBeforeSleep))
+        )
 
     void startStep("install listener", () =>
         browser.runtime.onInstalled.addListener(details => {
