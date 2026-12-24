@@ -129,8 +129,8 @@ export function halfNamedBy(label = "", address: string, read = NaN): number | u
 
 // The row that holds this address as a real half chapter, for an address read as the whole number `read`. Nothing in
 // "chapter-12-5-the-extra" tells it from "chapter-14-2-years-later", so the title's own rows do: it is chapter 12.5
-// when a row has that number at this very page and another page is known to be chapter 12, or a part of it. A row that says
-// 12.5 is enough by itself: halves are nearly always that, and titles hardly ever start with a 5.
+// when a row has that number at this very page and another page is known to be chapter 12, or a part of it. A row that
+// says 12.5 is enough by itself: halves are nearly always that, and titles hardly ever start with a 5.
 export function realHalfOf<T extends { url: string; sortKey: number }>(
     address: string,
     read: number,
