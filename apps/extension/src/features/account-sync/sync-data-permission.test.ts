@@ -6,7 +6,8 @@ import { _resetProtectedStoreForTests, setProtected } from "../../core/protected
 
 const contains = vi.fn<(permissions: unknown) => Promise<boolean>>()
 const request = vi.fn<(permissions: unknown) => Promise<boolean>>()
-vi.stubGlobal("browser", { ...fakeBrowser, permissions: { contains, request } })
+const getAll = vi.fn<() => Promise<Record<string, string[]>>>()
+vi.stubGlobal("browser", { ...fakeBrowser, permissions: { contains, request, getAll } })
 const fetchMock = vi.fn<typeof fetch>()
 vi.stubGlobal("fetch", fetchMock)
 
@@ -14,7 +15,7 @@ const { db } = await import("../../core/db/database")
 const { runAccountSync } = await import("./account-handlers")
 const { runAniListSync, removeFromAniList } = await import("../anilist/handlers")
 const { pushToGist } = await import("../data-sync/sync")
-const { requestSyncData, syncDataAllowed } = await import("./sync-data-permission")
+const { requestSyncData, syncDataAllowed, syncDataSupported } = await import("./sync-data-permission")
 
 const json = (body: unknown) =>
     new Response(JSON.stringify(body), { status: 200, headers: { "Content-Type": "application/json" } })
@@ -23,6 +24,7 @@ beforeEach(async () => {
     fakeBrowser.reset()
     contains.mockReset()
     request.mockReset()
+    getAll.mockReset()
     fetchMock.mockReset()
     fetchMock.mockImplementation(async (input, init) => {
         const url = new URL(typeof input === "string" ? input : input instanceof URL ? input.href : input.url)
@@ -114,6 +116,44 @@ describe("sync on Firefox waits for the browsingActivity data permission", () =>
     })
 })
 
+describe("a permission request that fails on Firefox is not the reader saying no", () => {
+    beforeEach(() => vi.stubEnv("BROWSER", "firefox"))
+
+    it("goes by what Firefox holds when the request throws", async () => {
+        request.mockRejectedValue(new Error("May only request permissions from a user input handler"))
+        contains.mockResolvedValue(true)
+        expect(await requestSyncData()).toBe(true)
+
+        contains.mockResolvedValue(false)
+        expect(await requestSyncData()).toBe(false)
+    })
+
+    it("takes the reader's no as it is", async () => {
+        request.mockResolvedValue(false)
+        expect(await requestSyncData()).toBe(false)
+        expect(contains).not.toHaveBeenCalled()
+    })
+
+    it("tells a Firefox without data permissions by the key its getAll leaves out", async () => {
+        getAll.mockResolvedValue({ permissions: [], origins: [] })
+        expect(await syncDataSupported()).toBe(false)
+        getAll.mockResolvedValue({ permissions: [], origins: [], data_collection: [] })
+        expect(await syncDataSupported()).toBe(true)
+        getAll.mockRejectedValue(new Error("no answer"))
+        expect(await syncDataSupported()).toBe(true)
+    })
+
+    it("still sends nothing where Firefox cannot be asked", async () => {
+        request.mockRejectedValue(new Error("data_collection is not supported"))
+        contains.mockRejectedValue(new Error("data_collection is not supported"))
+        getAll.mockResolvedValue({ permissions: [], origins: [] })
+        expect(await requestSyncData()).toBe(false)
+        expect((await runAccountSync()).syncProblem).toBe("permission")
+        await expect(pushToGist({ manga: [] })).rejects.toThrow(/Firefox/)
+        expect(fetchMock.mock.calls.map(([url]) => new URL(String(url)).pathname)).toEqual(["/api/sync/status"])
+    })
+})
+
 describe("sync on Chrome", () => {
     beforeEach(() => vi.stubEnv("BROWSER", "chrome"))
 
@@ -122,5 +162,7 @@ describe("sync on Chrome", () => {
         expect(contains).not.toHaveBeenCalled()
         expect(await requestSyncData()).toBe(true)
         expect(request).not.toHaveBeenCalled()
+        expect(await syncDataSupported()).toBe(true)
+        expect(getAll).not.toHaveBeenCalled()
     })
 })

@@ -8,6 +8,7 @@ import {
     startListReading,
     type ListReading
 } from "../../core/repositories/chapters"
+import { onAndroid } from "../../core/platform"
 import { getSettings } from "../../settings"
 import {
     fetchChapterHtmlViaTab,
@@ -338,6 +339,7 @@ export async function listChaptersWithTabFallback(
     const listUrl = source?.getChapterListUrl?.(sourceMangaId, mangaUrl) ?? null
 
     if (listUrl) {
+        if (import.meta.env.BROWSER === "firefox" && (await onAndroid())) return 0
         let totalCached = 0
         // Tab injection: gets the fully-rendered DOM so we can mine all episode links.
         // The standalone list page paginates (Webtoons: &page=N, newest page first) -
@@ -386,7 +388,7 @@ export async function listChaptersWithTabFallback(
     // Bot-walled manga page (e.g. Comix behind Cloudflare): the SW fetch 403s so the list
     // comes back empty. Tab-render the manga page with the user's real session and re-run
     // the adapter's own listChapters against that HTML, which the source parses normally.
-    if (chapters.length === 0 && source!.chapterListViaMangaPageTab) {
+    if (chapters.length === 0 && source!.chapterListViaMangaPageTab && !(await onAndroid())) {
         try {
             const manga = await db.manga.get(mangaId)
             if (manga) {

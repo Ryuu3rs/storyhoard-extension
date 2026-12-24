@@ -51,7 +51,8 @@ export type SiteTitles = {
 
 type ErrorRow = { mangaId: string; title: string; message: string; sourceId?: string; cause?: string }
 type RelinkRow = { mangaId: string; title: string; sourceId: string; reason?: RelinkReason }
-type ListRow = { mangaId: string; sourceId: string; kind: "empty" | "short" }
+// "visit": this device opens no tab on schedule to read the list, so the title updates when the reader visits.
+type ListRow = { mangaId: string; sourceId: string; kind: "empty" | "short" | "visit" }
 
 export type UpdateStatusLike = {
     errors?: ErrorRow[]
@@ -174,11 +175,11 @@ export function groupUpdateProblems(
             .map(title => title.mangaId)
             .filter(mangaId => !paused.has(mangaId))
     )
-    const siteTitles = (sourceId: string, kinds: ReadonlyArray<ListRow["kind"]>): SiteTitles => {
+    const siteTitles = (sourceId: string, kinds: ReadonlyArray<"empty" | "short">): SiteTitles => {
         const listed = [
             ...new Set(
                 (status?.listTitles ?? [])
-                    .filter(row => row.sourceId === sourceId && kinds.includes(row.kind))
+                    .filter(row => row.sourceId === sourceId && kinds.some(kind => kind === row.kind))
                     .map(row => row.mangaId)
             )
         ]

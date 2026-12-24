@@ -402,7 +402,7 @@
         failedTitleIds?: Record<string, string[]>
         notReachedIds?: Record<string, string[]>
         pausedUntil?: Record<string, number>
-        listTitles?: Array<{ mangaId: string; sourceId: string; kind: "empty" | "short" }>
+        listTitles?: Array<{ mangaId: string; sourceId: string; kind: "empty" | "short" | "visit" }>
     } | null>(null)
     // Added sites that keep a title tracked but cannot list chapters. Their titles are flagged
     // "tracking only" in the title detail, because new chapters are never auto-detected for them.
@@ -1522,6 +1522,7 @@
     let usageNoticeShown = $state<boolean | undefined>(undefined)
     // Switching community on in Settings asks with the same card rather than turning it on: only Turn on does.
     let consentRequested = $state(false)
+    let consentAskedFrom = $state.raw<Element | null>(null)
     let consentCard = $state<HTMLElement>()
     const showConsentCard = $derived(
         (nav.section === "Stats" || nav.section === "Settings") &&
@@ -1579,13 +1580,22 @@
         }
         communityProfile = await sendRuntimeMessage<CommunityProfile>({ type: "community:toggle", enabled })
     }
-    async function requestCommunityConsent(input: HTMLInputElement) {
+    function requestCommunityConsent(input: HTMLInputElement) {
         input.checked = false
         consentRequested = true
-        await tick()
-        consentCard?.scrollIntoView({ block: "nearest" })
-        consentCard?.querySelector<HTMLButtonElement>(".consent-accept")?.focus()
+        consentAskedFrom = document.activeElement
     }
+    // The card waits for the profile, which can still be loading when the switch is flipped. By the time it comes the
+    // reader may be somewhere else, and a key pressed there must not land on Turn on.
+    $effect(() => {
+        if (nav.section !== "Settings") consentAskedFrom = null
+        if (!consentAskedFrom || !consentCard) return
+        const stillThere = document.activeElement === consentAskedFrom
+        consentAskedFrom = null
+        if (!stillThere) return
+        consentCard.scrollIntoView({ block: "nearest" })
+        consentCard.querySelector<HTMLButtonElement>(".consent-accept")?.focus()
+    })
     // Consent card: Accept turns community on (the handler stamps the consent version and
     // auto-registers a random username), and a toast names the username it was given.
     async function acceptConsent() {
@@ -1912,12 +1922,21 @@
             {#if account.showSyncDataPrompt}
                 <div class="announce announce-warning" role="status">
                     <div class="announce-body">
-                        <strong>Firefox needs your permission to sync</strong>
-                        <span
-                            >Your weeb.ltd account sync, GitHub backup and AniList list sync send your reading history
-                            (titles, chapter links and progress). Nothing is sent until you allow it.</span>
+                        {#if account.syncDataUnsupported}
+                            <strong>Update Firefox to sync</strong>
+                            <span
+                                >This version of Firefox can't ask for the permission to send your reading history, so
+                                nothing is sent.</span>
+                        {:else}
+                            <strong>Firefox needs your permission to sync</strong>
+                            <span
+                                >Your weeb.ltd account sync, GitHub backup and AniList list sync send your reading
+                                history (titles, chapter links and progress). Nothing is sent until you allow it.</span>
+                        {/if}
                     </div>
-                    <button type="button" class="btn-sm" onclick={() => void account.allowSyncData()}>Allow</button>
+                    {#if !account.syncDataUnsupported}
+                        <button type="button" class="btn-sm" onclick={() => void account.allowSyncData()}>Allow</button>
+                    {/if}
                 </div>
             {/if}
             <UsageNotice onsettings={next => settingsStore.set(next)} onsettled={shown => (usageNoticeShown = shown)} />
