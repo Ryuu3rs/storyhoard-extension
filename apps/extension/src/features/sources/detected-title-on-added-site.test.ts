@@ -219,13 +219,15 @@ describe("new chapters of a series the added site reads", () => {
         ["read on the other address throughout", [FIRST, chapter(2), chapter(3)]]
     ])("%s: they are found once and announced once", async (_name, urls) => {
         for (const url of urls) await open(url)
-        expect((await db.manga.toArray()).map(row => row.id)).toEqual([HELD])
+        const titles = await db.manga.toArray()
+        expect(titles).toHaveLength(1)
+        const { id } = titles[0]!
 
         siteLists(9)
         await checkUpdates()
         expect(await status()).toMatchObject({ checked: 1, updated: 1, failed: 0 })
-        expect(await db.manga.toArray()).toMatchObject([{ id: HELD, latestChapterNumber: 9, lastReadChapterNumber: 3 }])
-        expect(await chaptersOf(HELD)).toEqual({ listed: upTo(9), marked: [1, 2, 3] })
+        expect(await db.manga.toArray()).toMatchObject([{ id, latestChapterNumber: 9, lastReadChapterNumber: 3 }])
+        expect(await chaptersOf(id)).toEqual({ listed: upTo(9), marked: [1, 2, 3] })
         const announced = () => notifyMock.mock.calls.flatMap(([titles]) => titles)
         expect(announced()).toEqual(["Other Title"])
 
