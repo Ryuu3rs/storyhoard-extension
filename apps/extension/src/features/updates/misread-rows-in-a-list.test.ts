@@ -325,11 +325,11 @@ describe("a stored number that is not misread", () => {
         expect([history, readTo]).toEqual([["12-5-the-extra"], "12-5-the-extra"])
     })
 
-    const ALONE: [string, Row, Row][] = [
-        ["a read first part", [13.1, "13-1-the-gate", "read"], [13, "13-2-the-gate"]],
-        ["an unread first part", [13.1, "13-1-the-gate"], [13, "13-2-the-gate"]],
-        ["a read half chapter", [12.5, "12-5-the-extra", "read"], [12, "12-the-middle"]],
-        ["an unread half chapter", [12.5, "12-5-the-extra"], [12, "12-the-middle"]]
+    const ALONE: [string, Row, string, string[]][] = [
+        ["a read first part", [13.1, "13-1-the-gate", "read"], "13-2-the-gate", ["*", "13-2-the-gate = 13.2"]],
+        ["an unread first part", [13.1, "13-1-the-gate"], "13-2-the-gate", ["*", "13-2-the-gate = 13.2"]],
+        ["a read half chapter", [12.5, "12-5-the-extra", "read"], "12-the-middle", ["12-the-middle = 12", "*"]],
+        ["an unread half chapter", [12.5, "12-5-the-extra"], "12-the-middle", ["12-the-middle = 12", "*"]]
     ]
     const WAYS = [
         ["an update check finds", "a list", listId],
@@ -340,10 +340,12 @@ describe("a stored number that is not misread", () => {
     ] as const
 
     it.each(
-        ALONE.flatMap(([name, row, later]) => WAYS.map(([by, from, idOf]) => ({ name, row, later, by, from, idOf })))
-    )("$name from $from, known alone, stays when $by the next one", async ({ row, later, by, idOf }) => {
+        ALONE.flatMap(([name, row, later, both]) =>
+            WAYS.map(([by, from, idOf]) => ({ name, row, later, both, by, from, idOf }))
+        )
+    )("$name from $from, known alone, stays when $by the next one", async ({ row, later, both, by, idOf }) => {
         const [number, tail, state] = row
-        const [whole, laterTail] = later
+        const whole = Math.trunc(number)
         const home: Row = [11, "11-home"]
         const take = (...rows: Row[]) => {
             list(...rows.map(listed => listed[1]))
@@ -354,9 +356,9 @@ describe("a stored number that is not misread", () => {
         const kept = `${tail} = ${number}${state ? " read" : ""}`
         expect((await library()).chapters).toEqual(["11-home = 11 read", kept])
 
-        await take([whole, laterTail], home)
+        await take([whole, later], home)
         const { chapters, history, readTo } = await library()
-        expect(chapters).toEqual(["11-home = 11 read", `${laterTail} = ${whole}`, kept])
+        expect(chapters).toEqual(["11-home = 11 read", ...both.map(chapter => (chapter === "*" ? kept : chapter))])
         const read = state ? ["11-home", tail] : ["11-home"]
         expect([history, readTo]).toEqual([read, read.at(-1)])
     })
