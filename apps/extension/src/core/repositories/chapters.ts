@@ -255,7 +255,7 @@ export async function saveResolvedChapter<T extends ChapterRecord>(input: {
                 const mangaId = input.manga.id
                 if (!input.chapters) await setHalvesApart({ ...input.chapter, mangaId }, await chaptersOf(mangaId))
                 const stored = await chaptersOf(mangaId)
-                const held = await db.manga.get(input.manga.id)
+                const held = await db.manga.get(mangaId)
                 if (!held && input.mayCreate?.() === false) return false
                 const chapter = underTheirHalves([input.chapter], stored, input.chapters ?? [])[0]!
                 await db.manga.put(captureTitle(held, { ...input, chapter }))
@@ -353,8 +353,7 @@ export async function putChapters(
                 }
                 if (reading?.held && !(await isStillListedFrom(mangaId, reading.from))) return []
                 if (isOnAnotherSite(title, rows[0]!)) return []
-                const ownRows = () => chaptersOf(mangaId)
-                const stored = await ownRows()
+                const stored = await chaptersOf(mangaId)
                 const listed = underTheirHalves(rows, stored)
                 await dropRenumberedRows(title, stored, listed)
                 await db.chapters.bulkPut(listed)
@@ -364,7 +363,7 @@ export async function putChapters(
                     // Judged by the number it was read to before the rows above moved (see recordObservedChapters).
                     const { lastReadChapterNumber } = title
                     const moved = (await db.manga.get(mangaId))!
-                    await foldVisitRows({ ...moved, lastReadChapterNumber }, await ownRows(), listed)
+                    await foldVisitRows({ ...moved, lastReadChapterNumber }, await chaptersOf(mangaId), listed)
                 }
                 const latest = counted && latestNumberedChapter(underTheirHalves(counted, stored, rows))
                 const known = title.latestChapterNumber
@@ -710,11 +709,12 @@ export function partsFiledWhole(stored: readonly ChapterRecord[], listed: readon
 
 // The parts of a chapter an address names (see partNumbersIn) and the half chapter a page file is named after, which
 // an older release read as the whole number too ("chapter-12-5.html" as 12). The day of a date is no half chapter.
-const HALF_IN_FILE = /(?<![\d.]|\d[-_])0*(\d+)[-_](\d\d?)\.[a-z]{3,5}(?=$|[?#])/gi
+const HALF_IN_FILE = /(?<![\d.]|\d[-_])(\d+)[-_](\d\d?)\.[a-z]{3,5}(?=$|[?#])/gi
 
 function halvesInFiles(address: string, whole: number): string[] {
-    const files = [...address.matchAll(HALF_IN_FILE)].filter(([, number]) => Number(number) === whole)
-    return files.map(([, , half]) => `${whole}.${half}`)
+    return [...address.matchAll(HALF_IN_FILE)].flatMap(([, number, half]) =>
+        Number(number) === whole ? `${whole}.${half}` : []
+    )
 }
 
 function partsNamedIn(address: string, whole: number): number[] {
@@ -820,19 +820,20 @@ function isPartOnlyOf(row: ChapterRecord, url: string): boolean {
 // from the whole one when that is opened), or a visit did before the addresses of two others showed that it is a half
 // ("chapter-12-5-vf", see halvesByEnding). Must run inside a transaction over chapters, manga, progress and
 // historyEvents.
-async function setHalvesApart(
-    { mangaId, sortKey: visited, url }: Pick<ChapterRecord, "mangaId" | "sortKey" | "url">,
-    held: readonly ChapterRecord[]
-): Promise<void> {
-    const halfOf = halvesByEnding([...held.map(row => row.url), url])
+async function setHalvesApart(visited: ChapterRecord, held: readonly ChapterRecord[]): Promise<void> {
+    const halfOf = halvesByEnding([...held.map(row => row.url), visited.url])
+    const halfIn = ({ id, url, sortKey: number }: ChapterRecord) => {
+        // A site can list a second upload in a file ("chapter-12-2.html") as 12, so only a visit's own row is a half.
+        const isOwnRow = id === visited.id && number === visited.sortKey
+        const isWholeOpened = isOwnRow && halvesInFiles(visited.url, number).length === 0
+        const [file, another] = isWholeOpened ? halvesInFiles(url, number) : []
+        return file && !another && chapterNumberInPath(url) === Number(file) ? file : halfOf(url, number)
+    }
     let left = held
     for (const row of held) {
         const { id, sortKey: number } = row
         const whole = String(number)
-        if (!id.endsWith(whole) || !URL.canParse(row.url)) continue
-        const isInFile = number === visited && halvesInFiles(url, number).length === 0
-        const [file, another] = isInFile ? halvesInFiles(row.url, number) : []
-        const half = file && !another && chapterNumberInPath(row.url) === Number(file) ? file : halfOf(row.url, number)
+        const half = id.endsWith(whole) && URL.canParse(row.url) ? halfIn(row) : undefined
         if (!half || !left.includes(row)) continue
         const sortKey = Number(half)
         const own = left.find(chapter => chapter.sortKey === sortKey) ?? {
@@ -841,12 +842,12 @@ async function setHalvesApart(
             title: row.title.replace(new RegExp(`^(Ch\\.|Chapter )${whole}(?![\\d.])`), `$1${half}`),
             sortKey
         }
-        const rows = left.filter(row => isPartFiledWhole(row, own))
-        const title = rows.length > 0 && (await db.manga.get(mangaId))
+        const rows = left.filter(row => isPartFiledWhole(row, own) && halfIn(row))
+        const title = rows.length > 0 && (await db.manga.get(visited.mangaId))
         if (!title) continue
         left = [...left.filter(row => !rows.includes(row)), own]
         await trackTitles(
-            [mangaId],
+            [title.id],
             async () => {
                 await db.chapters.put(own)
                 await dropRenumberedRows(title, rows, [own])
@@ -855,7 +856,7 @@ async function setHalvesApart(
                 const raised = applyLatest(number, { chapterId: own.id, number: sortKey }, Date.now(), {
                     isNew: false
                 })
-                await db.manga.update(mangaId, raised)
+                await db.manga.update(title.id, raised)
             },
             ["chapters", "progress", "historyEvents"]
         )

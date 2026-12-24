@@ -142,18 +142,21 @@ describe("a half chapter and its whole one at addresses that end differently", (
 })
 
 // Not to be guessed: "/2-5-demo/3" can be a series and its chapter, so a part that also names the series says nothing
-// while a page follows it (see misreadFrom).
-it.fails("known to be wrong: a half on page 3 of an address without a series folder keeps its row", async () => {
-    const site = siteOf("flat-ending", "late")
-    const worker = await startWorker(ENTRY, { page: pageOf([site]) })
-    listShown = false
-    await worker.visit(site.at("11-5-vf", { page: 3 }))
-    await worker.visit(site.at("11-vf", { page: 1 }))
-    expect(keptOf(await worker.save(), site).chapters).toHaveLength(2)
-})
+// while any page number follows it (see misreadFrom).
+it.fails.each([1, 3])(
+    "known to be wrong: a half without a series folder keeps its row with page %i in its address",
+    async page => {
+        const site = siteOf("flat-ending", "late")
+        const worker = await startWorker(ENTRY, { page: pageOf([site]) })
+        listShown = false
+        await worker.visit(site.at("11-5-vf", { page }))
+        await worker.visit(site.at("11-vf", { page: 1 }))
+        expect(keptOf(await worker.save(), site).chapters).toHaveLength(2)
+    }
+)
 
-// A site can call a second upload by the number of the first and list only that one. A list, a visit and the split all
-// read the number from the address, so they agree and no round adds anything.
+// A site can call a second upload by the number of the first and list only that one. When the address gives the number,
+// a list, a visit and the split all read it there, so they agree and no round adds anything.
 it("a second upload listed as the same chapter settles, with the first one opened between checks", async () => {
     const sites = Object.keys(FORMS).flatMap((form): ReaderSite[] => {
         const site = siteOf(form, "second")
@@ -177,6 +180,37 @@ it("a second upload listed as the same chapter settles, with the first one opene
     expect(rounds[1]).toEqual(rounds[0])
     expect(rounds[2]).toEqual(rounds[0])
     expect(sites.length).toBeGreaterThan(5)
+})
+
+// Added from an address with an id, so the text of the links gives the numbers and the list calls both uploads 11.
+it("a second upload in a page file is no half on a site numbered by the text of its links", async () => {
+    const site: ReaderSite = {
+        ...siteOf("plain", "by-text"),
+        before: [
+            ["664275", 10],
+            ["11.html", 11],
+            ["11-2.html", 11],
+            ["12.html", 12]
+        ]
+    }
+    const whole = site.at("11.html")
+    const worker = await startWorker(ENTRY, {
+        page: absolute(
+            webOf([site], site => site.before),
+            [new URL(whole).pathname]
+        )
+    })
+    await addFrom(worker, site.at("664275"))
+    for (let round = 0; round < 3; round++) {
+        await worker.visit(whole)
+        await worker.ask({ type: "chapter:track", url: whole, label: "Chapter 11" })
+        await worker.check()
+        const { position, chapters } = keptOf(await worker.save(), site)
+        expect({ position, numbers: chapters.map(([, number]) => number) }).toEqual({
+            position: 11,
+            numbers: [10, 11, 12]
+        })
+    }
 })
 
 // The number behind these is a title, a date, an id or the only half known, so nothing shows a second chapter.
