@@ -63,13 +63,16 @@ function replaceRows<T extends Row>(rows: T[] | undefined, sourceIds: ReadonlySe
 }
 
 // Per-site notices that carry no title, so a run can only refresh them for the sites it reached.
-function replaceNotices<T extends MergeableStatus>(previous: T, run: T, sourceIds: ReadonlySet<string>) {
-    return {
-        causesBySource: replaceKeys(previous.causesBySource, sourceIds, run.causesBySource),
-        trackingOnly: replaceKeys(previous.trackingOnly, sourceIds, run.trackingOnly),
-        emptyLists: replaceKeys(previous.emptyLists, sourceIds, run.emptyLists),
-        shortLists: replaceKeys(previous.shortLists, sourceIds, run.shortLists)
-    }
+const NOTICES = ["causesBySource", "trackingOnly", "emptyLists", "shortLists"]
+
+function replaceFields<T extends MergeableStatus>(
+    previous: T,
+    run: T,
+    sourceIds: ReadonlySet<string>,
+    fields: readonly string[] = NOTICES
+) {
+    const of = (status: T, field: string) => status[field] as Record<string, unknown> | undefined
+    return Object.fromEntries(fields.map(field => [field, replaceKeys(of(previous, field), sourceIds, of(run, field))]))
 }
 
 const sum = (counts: Counts | undefined, sourceIds: ReadonlySet<string>) =>
@@ -104,7 +107,7 @@ function unnamed(counts: Counts | undefined, ids: TitleIds = {}): Counts {
 // A title a run names for the first time in a site that still has unnamed titles is most likely one of them,
 // so it moves from the unnamed part to the named part instead of being counted twice.
 function remainingUnlisted(unlisted: Counts, previous: TitleIds, merged: TitleIds): Counts {
-    const known = new Set(Object.values(previous).flat())
+    const known = new Set(idsIn(previous))
     const out: Counts = {}
     for (const [sourceId, count] of Object.entries(unlisted)) {
         const named = (merged[sourceId] ?? []).filter(id => !known.has(id)).length
@@ -128,7 +131,8 @@ const totalCounts = (counts: Counts) => Object.values(counts).reduce((total, n) 
 export function mergeSourceStatus<T extends MergeableStatus>(
     previous: T | undefined,
     run: T,
-    sourceIds: readonly string[]
+    sourceIds: readonly string[],
+    checkedIds: ReadonlySet<string> = new Set()
 ): T {
     if (!previous) return run
     const ids = new Set(sourceIds)
@@ -170,19 +174,14 @@ export function mergeSourceStatus<T extends MergeableStatus>(
             ids,
             run.relinkUnlisted
         ),
-        failuresBySource: replaceKeys(previous.failuresBySource, ids, run.failuresBySource),
-        needsRelink: replaceKeys(previous.needsRelink, ids, run.needsRelink),
-        notReachedIds: replaceKeys(previous.notReachedIds, ids, run.notReachedIds),
-        needsVerify: replaceRows(previous.needsVerify, ids, run.needsVerify),
-        skippedSources: replaceKeys(previous.skippedSources, ids, run.skippedSources),
-        skippedTitleIds: replaceKeys(previous.skippedTitleIds, ids, run.skippedTitleIds),
-        ...replaceNotices(previous, run, ids)
+        ...mergeStopped(previous, run, checkedIds, ids),
+        ...replaceFields(previous, run, ids, ["failuresBySource", "needsRelink", "notReachedIds", ...NOTICES])
     }
 }
 
 // The previous titles minus the ones the run checked, plus what the run found. A title is in at most one
 // site's list, so a count never holds it twice however many runs re-check it.
-function mergeTitleIds(previous: TitleIds, checked: ReadonlySet<string>, run: TitleIds): TitleIds {
+function mergeTitleIds(previous: TitleIds = {}, checked: ReadonlySet<string>, run: TitleIds = {}): TitleIds {
     const out: Record<string, Set<string>> = {}
     const placed = new Set<string>()
     const add = (sourceId: string, id: string) => {
@@ -199,35 +198,47 @@ function mergeTitleIds(previous: TitleIds, checked: ReadonlySet<string>, run: Ti
 
 const verifyIds = (row: Row | undefined) => (row?.["titleIds"] ?? {}) as TitleIds
 const verifyCount = (row: Row) => (typeof row["count"] === "number" ? row["count"] : 1)
-const sizeOf = (ids: TitleIds) => Object.values(ids).flat().length
+const idsIn = (...lists: Array<TitleIds | undefined>) => lists.flatMap(ids => Object.values(ids ?? {}).flat())
+const unnamedIn = (row: Row) => verifyCount(row) - idsIn(verifyIds(row)).length
 
-// The titles whose site stopped the check, with a browser check or a block: the run's, and the earlier ones that are
-// not `gone` (checked again, or waiting for something else now). A status stored before their ids were kept only has a
-// count, which stays until a run reaches the site.
+// The titles whose site stopped the check, with a browser check or a block: the run's, but for those `standing` with a
+// problem of their own that it did not ask about, and the earlier ones it did not `check` and that do not wait for
+// something else now. One row per origin. A status stored before their ids were kept only has a count, which stays
+// until a run reaches the site.
 function mergeStopped(
     previous: MergeableStatus,
     run: Partial<MergeableStatus>,
-    gone: ReadonlySet<string>,
-    reachedSources: ReadonlySet<string> = new Set()
+    checked: Iterable<string>,
+    reachedSources: ReadonlySet<string> = new Set(),
+    standing: ReadonlySet<string> = new Set()
 ) {
-    const needsVerify = [...(run.needsVerify ?? [])]
-    for (const old of previous.needsVerify ?? []) {
-        const at = needsVerify.findIndex(row => row["origin"] === old["origin"])
-        const row = needsVerify[at]
-        const ids = mergeTitleIds(verifyIds(old), gone, verifyIds(row))
-        const count =
-            sizeOf(ids) +
-            (row ? verifyCount(row) - sizeOf(verifyIds(row)) : 0) +
-            (reachedSources.has(old.sourceId ?? "") ? 0 : verifyCount(old) - sizeOf(verifyIds(old)))
-        if (row) needsVerify[at] = { ...row, count, titleIds: ids }
-        else if (count === verifyCount(old)) needsVerify.push(old)
-        else if (count > 0) needsVerify.push({ ...old, count, titleIds: ids })
+    const gone = new Set([
+        ...checked,
+        ...idsIn(run.notReachedIds, run.skippedTitleIds, ...(run.needsVerify ?? []).map(verifyIds))
+    ])
+    const rows = new Map<unknown, Row>()
+    const add = (row: Row, drop: ReadonlySet<string>, uncounted: number) => {
+        const into = rows.get(row["origin"])
+        const titleIds = mergeTitleIds(verifyIds(row), drop, verifyIds(into))
+        const count = idsIn(titleIds).length + uncounted + (into ? unnamedIn(into) : 0)
+        rows.set(row["origin"], !into && count === verifyCount(row) ? row : { ...(into ?? row), count, titleIds })
     }
-    const skippedTitleIds = mergeTitleIds(previous.skippedTitleIds ?? {}, gone, run.skippedTitleIds ?? {})
-    const counted = unnamed(run.skippedSources, run.skippedTitleIds)
-    for (const [sourceId, n] of Object.entries(unnamed(previous.skippedSources, previous.skippedTitleIds)))
-        if (!reachedSources.has(sourceId)) counted[sourceId] = (counted[sourceId] ?? 0) + n
-    return { needsVerify, skippedTitleIds, skippedSources: countIds(skippedTitleIds, counted) }
+    for (const row of run.needsVerify ?? []) add(row, standing, unnamedIn(row))
+    for (const row of previous.needsVerify ?? [])
+        add(row, gone, reachedSources.has(row.sourceId ?? "") ? 0 : unnamedIn(row))
+    const skippedTitleIds = mergeTitleIds(previous.skippedTitleIds, gone, mergeTitleIds(run.skippedTitleIds, standing))
+    return {
+        needsVerify: [...rows.values()].filter(verifyCount),
+        skippedTitleIds,
+        skippedSources: countIds(
+            skippedTitleIds,
+            replaceKeys(
+                unnamed(previous.skippedSources, previous.skippedTitleIds),
+                reachedSources,
+                unnamed(run.skippedSources, run.skippedTitleIds)
+            )
+        )
+    }
 }
 
 const dropChecked = <T extends Row>(rows: T[] | undefined, checked: ReadonlySet<string>) =>
@@ -253,8 +264,8 @@ export function mergeSiteOffTitles(previous: MergeableStatus | undefined, run: R
     )
     return {
         ...base,
-        ...(base.notReachedIds ? { notReachedIds: mergeTitleIds(base.notReachedIds, touched, {}) } : {}),
-        ...(base.needsVerify || base.skippedSources ? mergeStopped(base, {}, touched) : {}),
+        ...(base.notReachedIds ? { notReachedIds: mergeTitleIds(base.notReachedIds, touched) } : {}),
+        ...mergeStopped(base, {}, touched),
         relinkTitles: [...run, ...dropChecked(base.relinkTitles, touched)],
         relinkTitleIds,
         relinkUnlisted,
@@ -276,7 +287,7 @@ export function mergeTitleStatus<T extends MergeableStatus>(
     const previousFailed = titleIds(previous.failedTitleIds, previous.errors)
     const previousRelink = titleIds(previous.relinkTitleIds, previous.relinkTitles)
     // A title that had a problem before and is now waiting for its site is only waiting.
-    const answered = new Set([...checkedIds, ...Object.values(run.notReachedIds ?? {}).flat()])
+    const answered = new Set([...checkedIds, ...idsIn(run.notReachedIds)])
     const failedTitleIds = mergeTitleIds(previousFailed, answered, titleIds(run.failedTitleIds, run.errors))
     const relinkTitleIds = mergeTitleIds(previousRelink, answered, titleIds(run.relinkTitleIds, run.relinkTitles))
     const failedUnlisted = remainingUnlisted(
@@ -290,22 +301,28 @@ export function mergeTitleStatus<T extends MergeableStatus>(
         relinkTitleIds
     )
     const failuresBySource = countIds(failedTitleIds, failedUnlisted)
+    const notReachedIds = mergeTitleIds(previous.notReachedIds, checkedIds, run.notReachedIds)
+    const listTitles = [...(run.listTitles ?? []), ...dropChecked(previous.listTitles, checkedIds)]
+    const standing = new Set([
+        ...idsIn(failedTitleIds, relinkTitleIds, notReachedIds),
+        ...listTitles.map(row => (row["kind"] === "visit" && row.mangaId) || "")
+    ])
     return {
         ...previous,
         ...run,
         failed: totalCounts(failuresBySource),
         errors: [...(run.errors ?? []), ...dropChecked(previous.errors, answered)],
         relinkTitles: [...(run.relinkTitles ?? []), ...dropChecked(previous.relinkTitles, answered)],
-        listTitles: [...(run.listTitles ?? []), ...dropChecked(previous.listTitles, checkedIds)],
+        listTitles,
         failedTitleIds,
         relinkTitleIds,
         failedUnlisted,
         relinkUnlisted,
         failuresBySource,
         needsRelink: countIds(relinkTitleIds, relinkUnlisted),
-        notReachedIds: mergeTitleIds(previous.notReachedIds ?? {}, checkedIds, run.notReachedIds ?? {}),
-        ...mergeStopped(previous, run, answered, reachedSources),
-        ...replaceNotices(previous, run, reachedSources)
+        notReachedIds,
+        ...mergeStopped(previous, run, checkedIds, reachedSources, standing),
+        ...replaceFields(previous, run, reachedSources)
     }
 }
 
@@ -400,6 +417,8 @@ export type CheckedLibrary = {
     sitesOf(mangaId: string): readonly string[] | undefined
     // How many titles are checked on a site.
     titlesOn(sourceId: string): number
+    // What a row about a browser check shows for a title: its name and the page to open.
+    sampleOf?(mangaId: string, origin: unknown): Record<string, string> | undefined
 }
 
 // Problems are written by a check and stay until the next one that reaches the title. A title the reader removed,
@@ -414,29 +433,21 @@ export function dropSettledTitles<T extends MergeableStatus>(status: T, library:
     }
     const keepRows = (rows: Row[] | undefined) =>
         rows?.filter(row => row.mangaId === undefined || !settled(row.mangaId, row.sourceId))
-    const prune = (stored: TitleIds | undefined, rows: Row[] | undefined, unlisted: Counts) => {
+    const prune = (stored: TitleIds = {}) => {
         const ids: TitleIds = {}
         const gone: Counts = {}
-        for (const [sourceId, list] of Object.entries(titleIds(stored, rows))) {
+        for (const [sourceId, list] of Object.entries(stored)) {
             const kept = list.filter(id => !settled(id, sourceId))
             if (kept.length > 0) ids[sourceId] = kept
             if (kept.length < list.length) gone[sourceId] = list.length - kept.length
         }
         if (Object.keys(gone).length > 0) changed = true
-        return { ids, gone, unlisted }
+        return { ids, gone }
     }
-    const failed = prune(
-        status.failedTitleIds,
-        status.errors,
-        unlistedCounts(status.failedTitleIds, status.errors, status.failuresBySource, status.failedUnlisted)
-    )
-    const relink = prune(
-        status.relinkTitleIds,
-        status.relinkTitles,
-        unlistedCounts(status.relinkTitleIds, status.relinkTitles, status.needsRelink, status.relinkUnlisted)
-    )
-    const waiting = prune(status.notReachedIds ?? {}, undefined, {})
-    const skipped = prune(status.skippedTitleIds ?? {}, undefined, {})
+    const failed = prune(titleIds(status.failedTitleIds, status.errors))
+    const relink = prune(titleIds(status.relinkTitleIds, status.relinkTitles))
+    const waiting = prune(status.notReachedIds)
+    const skipped = prune(status.skippedTitleIds)
     const errors = keepRows(status.errors)
     const relinkTitles = keepRows(status.relinkTitles)
     const listTitles = keepRows(status.listTitles)
@@ -474,13 +485,22 @@ export function dropSettledTitles<T extends MergeableStatus>(status: T, library:
         shortLists: atMost(status.shortLists && without(status.shortLists, goneRows("short")))
     }
     const needsVerify = status.needsVerify?.flatMap(row => {
-        const count = verifyCount(row)
-        const { ids, gone } = prune(verifyIds(row), undefined, {})
-        const most = row.sourceId === undefined ? count : Math.max(sizeOf(ids), library.titlesOn(row.sourceId))
-        const left = Math.min(count - totalCounts(gone), most)
-        if (left === count) return [row]
-        changed = true
-        return left > 0 ? [{ ...row, count: left, ...(row["titleIds"] ? { titleIds: ids } : {}) }] : []
+        const { ids } = prune(verifyIds(row))
+        const named = idsIn(ids).length
+        const site = row.sourceId ?? ""
+        const count = Math.max(named, Math.min(named + unnamedIn(row), library.titlesOn(site)))
+        // The row names a title that still waits, on a site that still has one.
+        const sourceId = ids[site] || count > named ? site : Object.keys(ids)[0]!
+        const sample = ids[sourceId]?.[0]
+        const next = {
+            ...row,
+            sourceId,
+            count,
+            ...(row["titleIds"] ? { titleIds: ids } : {}),
+            ...(sample && library.sampleOf?.(sample, row["origin"]))
+        }
+        if (JSON.stringify(next) !== JSON.stringify({ ...row, count: verifyCount(row) })) changed = true
+        return count > 0 ? [next] : []
     })
     if (!changed) return status
     return {
@@ -491,9 +511,19 @@ export function dropSettledTitles<T extends MergeableStatus>(status: T, library:
         failedTitleIds: failed.ids,
         relinkTitleIds: relink.ids,
         notReachedIds: waiting.ids,
-        ...(status.skippedTitleIds ? { skippedTitleIds: skipped.ids } : {}),
-        failedUnlisted: failed.unlisted,
-        relinkUnlisted: relink.unlisted,
+        skippedTitleIds: skipped.ids,
+        failedUnlisted: unlistedCounts(
+            status.failedTitleIds,
+            status.errors,
+            status.failuresBySource,
+            status.failedUnlisted
+        ),
+        relinkUnlisted: unlistedCounts(
+            status.relinkTitleIds,
+            status.relinkTitles,
+            status.needsRelink,
+            status.relinkUnlisted
+        ),
         failuresBySource: without(status.failuresBySource, failed.gone),
         needsRelink: without(status.needsRelink, relink.gone),
         failed: Math.max(0, status.failed - totalCounts(failed.gone)),

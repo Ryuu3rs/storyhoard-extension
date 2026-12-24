@@ -3,6 +3,7 @@ import { errorDetail, relinkDetail, type UpdateStatusLike } from "./fix-it-group
 import { UPDATE_MODE_LABEL } from "./update-mode"
 
 export type TitleCheckStatus = UpdateStatusLike & {
+    checkedAt?: number
     skippedSources?: Record<string, number>
     skippedTitleIds?: Record<string, string[]>
 }
@@ -36,13 +37,15 @@ export function titleCheckLine(
     const list = status?.listTitles?.find(row => row.mangaId === mangaId)
     if (title.visitsOnly || (isDetectedSourceId(title.sourceId) && title.lastCheckedAt === null))
         return UPDATE_MODE_LABEL["on-visit"]
-    if (names(status?.notReachedIds)) return "Not checked yet: the site asked for a pause"
+    // A title read later than the status, by a check that was cut off before it wrote one, waits no longer.
+    const waits = (title.lastCheckedAt ?? 0) > (status?.checkedAt ?? Infinity) ? undefined : status
+    if (names(waits?.notReachedIds)) return "Not checked yet: the site asked for a pause"
     const error = status?.errors?.find(row => row.mangaId === mangaId)
     if (error) return `Last check failed: ${errorDetail(error)}`
     if (names(status?.failedTitleIds)) return "Last check failed"
     // A count stored before its titles were named may hold any title of the site.
     if (
-        status?.needsVerify?.some(
+        waits?.needsVerify?.some(
             row =>
                 names(row.titleIds) ||
                 (row.sourceId === sourceId && row.count > Object.values(row.titleIds ?? {}).flat().length)
@@ -51,8 +54,8 @@ export function titleCheckLine(
         return "Not checked: the site wants a quick browser check"
     }
     if (
-        names(status?.skippedTitleIds) ||
-        (status?.skippedSources?.[sourceId] ?? 0) > (status?.skippedTitleIds?.[sourceId]?.length ?? 0)
+        names(waits?.skippedTitleIds) ||
+        (waits?.skippedSources?.[sourceId] ?? 0) > (waits?.skippedTitleIds?.[sourceId]?.length ?? 0)
     )
         return "Not checked: the site blocks automated checks"
     if (list?.kind === "visit") return UPDATE_MODE_LABEL["on-visit"]

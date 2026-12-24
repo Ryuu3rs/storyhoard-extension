@@ -53,6 +53,14 @@ describe("titleCheckLine", () => {
         expect(line({ needsVerify: [{ ...visit, count: 7, titleIds }] })).toMatch(/^Not checked: /)
     })
 
+    it("does not say so of a title that was read after the status was written", () => {
+        const ids = { "site-a": ["a"] }
+        for (const status of [{ notReachedIds: ids }, { skippedSources: { "site-a": 1 }, skippedTitleIds: ids }]) {
+            expect(line({ ...status, checkedAt: 5 })).toMatch(/^Not checked/)
+            expect(line({ ...status, checkedAt: 4 })).toBeUndefined()
+        }
+    })
+
     it("tells a list that came back empty or short apart, for that title only", () => {
         const listTitles = [
             { mangaId: "a", sourceId: "site-a", kind: "short" as const },

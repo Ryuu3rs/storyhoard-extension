@@ -450,8 +450,19 @@ async function checkedLibrary(moved: ReadonlySet<string> = new Set()): Promise<C
                 }
             }
             return perSite.get(sourceId) ?? 0
+        },
+        sampleOf: (id, origin) => {
+            const title = titles.get(id)
+            const link = detected.get(id) ?? links.get(id)
+            return title && link && verifySample(title, link, String(origin))
         }
     }
+}
+
+const verifySample = (title: LibraryManga, link: SourceLinkRecord, origin: string) => {
+    const slug = link.sourceMangaId ?? title.sourceMangaId
+    const url = listPageOf(sourceRegistry.get(link.sourceId), slug, link.url)
+    return { openUrl: /^https?:\/\//i.test(url) ? url : origin, sampleTitle: title.title }
 }
 
 const SETTLING_FIELDS = ["sourceId", "sourceMangaId", "manualTracking", "onHold"]
@@ -496,7 +507,10 @@ export async function statusWithSiteOffTitles(): Promise<MergeableStatus | null>
     const library = await checkedLibrary(moved)
     const previous = await read()
     if (updateCheckRunning || (!previous && rows.length === 0)) return previous ?? null
-    const merged = mergeSiteOffTitles(previous && dropSettledTitles(previous, library), rows)
+    const merged = dropSettledTitles(
+        mergeSiteOffTitles(previous && dropSettledTitles(previous, library), rows),
+        await checkedLibrary()
+    )
     const next = { ...merged, relinkTitles: (merged.relinkTitles ?? []).slice(0, RELINK_TITLES_CAP) }
     if (JSON.stringify(next) !== JSON.stringify(previous)) await browser.storage.local.set({ updateStatus: next })
     for (const id of moved) movedTitles.delete(id)
@@ -811,14 +825,11 @@ async function runUpdateCheck(sourceIds: string[] | undefined, scheduled: boolea
                 ;(row.titleIds[candidate.sourceId] ??= []).push(candidate.id)
                 return
             }
-            const slug = link.sourceMangaId ?? candidate.sourceMangaId
-            const url = listPageOf(sourceRegistry.get(link.sourceId), slug, link.url)
             needsVerify.set(error.origin, {
                 origin: error.origin,
                 sourceId: candidate.sourceId,
                 count: 1,
-                openUrl: /^https?:\/\//i.test(url) ? url : error.origin,
-                sampleTitle: candidate.title,
+                ...verifySample(candidate, link, error.origin),
                 titleIds: { [candidate.sourceId]: [candidate.id] }
             })
         }
@@ -911,6 +922,8 @@ async function runUpdateCheck(sourceIds: string[] | undefined, scheduled: boolea
                 continue
             }
             const challenged = challengedSources.get(link.sourceId)
+            // Not asked for, so a problem of its own stays until it is.
+            if (scheduled && (challenged || botBlockedSources.has(link.sourceId))) checkedIds.delete(item.id)
             if (challenged) {
                 bumpVerify(challenged, item, link)
                 bumpCause(item.sourceId, updateCheckCause(challenged))
@@ -1114,10 +1127,7 @@ async function runUpdateCheck(sourceIds: string[] | undefined, scheduled: boolea
                     const stopped = [item]
                     if (challenge || limit || isBotBlocked(error)) {
                         if (scheduled && (challenge || !limit)) stopped.push(...queue.waitingOn(host))
-                        for (const title of stopped) {
-                            checkedIds.add(title.id)
-                            reachedSources.add(title.sourceId)
-                        }
+                        for (const title of stopped) reachedSources.add(title.sourceId)
                         stampChecked = false
                         noteRefusal(schedule.refused, item.id, Date.now(), (await readSites()).site(listed))
                         await noteBlocked(challenge ? undefined : limit)
@@ -1278,7 +1288,7 @@ async function runUpdateCheck(sourceIds: string[] | undefined, scheduled: boolea
             const previous = stored && dropSettledTitles(stored, await checkedLibrary(moved))
             // A check of some sites only refreshes their part of the last full check, never stands in for it.
             let next: MergeableStatus | undefined = status
-            if (sourceIds) next = previous && mergeSourceStatus(previous, status, sourceIds)
+            if (sourceIds) next = previous && mergeSourceStatus(previous, status, sourceIds, checkedIds)
             else if (retryIds) next = mergeRetryStatus(previous, status, checkedIds)
             else if (scheduled) next = mergeTitleStatus(previous, status, checkedIds, reachedSources)
             if (next && previous) {
