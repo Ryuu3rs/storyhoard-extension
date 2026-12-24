@@ -60,7 +60,7 @@ function readsPageAsChapter(
 
 // Every language of ISO 639-1 by its first letter, then the countries sites write instead.
 const LANGUAGE_FOLDER =
-    /^(?:a[abefkmnrsvyz]|b[aeghimnors]|c[aehorsuvy]|d[aevz]|e[elnostu]|f[afijory]|g[adlnuv]|h[aehiortuyz]|i[adegikostu]|j[av]|k[agijklmnorsuvwy]|l[abgilnotuv]|m[ghiklnrsty]|n[abdeglnorvy]|o[cjmrs]|p[ailst]|qu|r[mnouw]|s[acdegiklmnoqrstuvw]|t[aeghiklnorstwy]|u[gkrz]|v[eio]|w[ao]|xh|y[io]|z[ahu]|br|cn|gb|hk|jp|mx|u[as]|vn)$/i
+    /^(?:a[abefkmnrsvyz]|b[aeghimnors]|c[aehorsuvy]|d[aevz]|e[elnostu]|f[afijory]|g[adlnuv]|h[aeiortuyz]|i[adegikostu]|j[av]|k[agijklmnorsuvwy]|l[abginotuv]|m[ghiklnrsty]|n[abdeglnorvy]|o[cjmrs]|p[ailst]|qu|r[mnouw]|s[acdegiklmnoqrstuvw]|t[aeghiklnorstwy]|u[gkrz]|v[eio]|w[ao]|xh|y[io]|z[ahu]|br|cn|gb|hk|jp|mx|u[as]|vn)$/i
 
 // The address of each title's series. A title without one whose name could be taken for a language ("It") gets the one
 // its name would have, so its chapters are not taken for a folder of that language.
