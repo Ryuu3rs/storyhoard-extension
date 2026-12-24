@@ -16,6 +16,7 @@ import { success, failure, type HandlerContext } from "../src/background/handler
 import { clearAddedBadge, ADD_BADGE_ALARM_NAME, repairSiteWideStubs } from "../src/features/on-page/capture"
 import { closeTab, handleTabUpdated, listenForTabUpdates } from "../src/features/on-page/tab-updated"
 import { onPermissionsAdded } from "../src/features/on-page/follow-all"
+import { renewOpenPanels } from "../src/features/on-page/panel-injection"
 import { noteSiteAccess } from "../src/features/sources/site-approvals"
 import { onSiteGrantAdded } from "../src/features/sources/site-grant"
 import { applyClientIdentityRule } from "../src/background/client-identity"
@@ -275,6 +276,7 @@ export default defineBackground(() => {
             if (details.reason === "update") {
                 void startStep("stale analytics install id", dropStaleAnalyticsInstallId)
                 void startStep("usage window restart", restartUsageWindowOnUpdate)
+                void startStep("open chapter panels", renewOpenPanels)
                 // Snapshot the library the first time a new version runs, so a bad update (or
                 // a migration/sync that goes wrong afterwards) is always recoverable from
                 // Data -> Restore. The browser can't run our code BEFORE it swaps in the new

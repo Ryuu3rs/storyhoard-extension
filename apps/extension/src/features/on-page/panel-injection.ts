@@ -10,6 +10,7 @@ import {
     renderedSelectorsOf,
     sourceAddressFor
 } from "../sources"
+import { userSourcesReady } from "../../background/user-sources-ready"
 import { LAB_BUILD } from "../../build-flavor"
 import { chapterUrlWithoutPage } from "../../core/chapter-urls"
 import { getSettings } from "../../settings"
@@ -19,6 +20,9 @@ import type { PanelMode } from "./panel-state"
 import { popupGuardMain } from "./popup-guard"
 import { dm5ContinuousScrollMain } from "./paginated-reader"
 import { labSiteNavHint } from "../../lab/site-nav"
+
+// HOST_ID in inject-chapter-prompt.ts, which is serialised into the page and cannot share it.
+const PANEL_HOST_ID = "__amr-chapter-prompt__"
 
 // Put the on-site panel (and its main-world helpers) on a chapter page of a recognised source.
 // Resolves false when the URL is not a chapter page of any registered source, on its own address or its www
@@ -87,15 +91,14 @@ export async function injectPanelForTab(tabId: number, url: string, panelMode?: 
     await Promise.all([
         // Pop-up/pop-under guard in the MAIN world (NOT CSP-gated, unlike an inline
         // <script> the content script would append). Inert until the isolated panel
-        // flips data-amr-block-popups=1 (followed sites, default on). "__amr-chapter-
-        // prompt__" must match HOST_ID in inject-chapter-prompt.ts (the panel host id
-        // the guard whitelists so it never cancels our own clicks).
+        // flips data-amr-block-popups=1 (followed sites, default on). It leaves clicks in the
+        // panel host alone, so it never cancels our own.
         browser.scripting
             .executeScript({
                 target: { tabId },
                 world: "MAIN",
                 func: popupGuardMain,
-                args: ["__amr-chapter-prompt__"]
+                args: [PANEL_HOST_ID]
             })
             .catch(() => {}),
         // Continuous-scroll for paginated DM5-engine readers (also MAIN world, for the
@@ -133,4 +136,33 @@ async function injectDetectedPanel(tabId: number, url: string, parsedUrl: URL): 
         })
         .catch(() => {})
     return true
+}
+
+// Runs in the page. Resolves whether a panel of an older version stood there. The world of that version is out of reach,
+// so its panel is known by not being the one this version put up. Without its element an old script still running stops.
+function removeOldPanel(hostId: string): boolean {
+    const own = (globalThis as { __amrPanelState__?: { host: Element } }).__amrPanelState__?.host
+    const old = [...document.querySelectorAll(`[id='${hostId}']`)].filter(element => element !== own)
+    if (old.length === 0) return false
+    for (const element of [...old, ...document.querySelectorAll("style[id^='__amr-layer-']")]) element.remove()
+    return true
+}
+
+// After an update the open pages still show the panel of the version before, whose buttons reach nothing any more.
+// A chapter of an added or official site gets a working one in its place, and nothing is recorded. A panel for a site
+// that was only recognised records the page by itself, which would bring back a title that was removed meanwhile: such a
+// page gets its panel with the next chapter that is opened.
+export async function renewOpenPanels(): Promise<void> {
+    await userSourcesReady()
+    const open = await browser.tabs.query({})
+    await Promise.all(
+        open.map(async ({ id, url, status, discarded }) => {
+            // A page still loading, or loaded again when it is shown, gets its panel from its "complete" event.
+            if (id === undefined || !url || status === "loading" || discarded) return
+            const [page] = await browser.scripting
+                .executeScript({ target: { tabId: id }, func: removeOldPanel, args: [PANEL_HOST_ID] })
+                .catch(() => [])
+            if (page?.result) await injectPanelForTab(id, url)
+        })
+    )
 }

@@ -165,7 +165,13 @@ export async function startWorker(
         "tabs.get": async () => open,
         "tabs.query": async () => (open ? [open] : []),
         "tabs.create": async () => Promise.reject(new Error("this browser opens no tabs")),
-        "scripting.executeScript": async ({ args }: { args?: unknown[] }) => {
+        "scripting.executeScript": async ({ args, world }: { args?: unknown[]; world?: string }) => {
+            // A new version takes the panel of the one before off an open page, and asks whether one stood there.
+            if (args?.[0] === "__amr-chapter-prompt__" && world !== "MAIN") {
+                const stood = panel !== undefined
+                panel = undefined
+                return [{ result: stood }]
+            }
             if (args && open && args[0] === open.url) panel = { url: open.url, detected: args[4] === "detected" }
             if (args || !open) return [{ result: undefined }]
             const page = web.page(open.url)
@@ -225,10 +231,17 @@ export async function startWorker(
         async sleeps(): Promise<void> {
             await Promise.all((listeners.get("runtime.onSuspend") ?? []).map(listener => listener()))
         },
-        // The browser tells a new version that it replaced an older one.
-        async updated(): Promise<void> {
+        // The browser tells a new version that it replaced an older one. `left` is the page still open in the tab with
+        // the dead panel of the old version. Answers with the panel this version put in its place.
+        async updated(left?: { url: string; detected: boolean }): Promise<{ detected: boolean } | undefined> {
+            if (left) open = { id: TAB, url: left.url, status: "complete" }
+            panel = left
             emit("runtime.onInstalled", { reason: "update", previousVersion: "0.35.3" })
             await quiet()
+            if (!panel || panel === left) return undefined
+            await panelLoads(panel.url)
+            await quiet()
+            return panel
         },
         // The page is opened in the tab and its panel, if it got one, does what it does by itself.
         async visit(url: string, { withPanel = true } = {}): Promise<{ detected: boolean } | undefined> {
