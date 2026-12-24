@@ -75,6 +75,8 @@ const SHIPPED_SOURCE_MODULES = [
     "src/index.ts",
     "src/build-scope.ts",
     "src/mangadex.ts",
+    "src/official-manifests.ts",
+    "src/hosts.ts",
     "src/webtoons.ts",
     "src/sites.ts"
 ]
