@@ -1343,7 +1343,7 @@
                 return
             }
         } catch (cause) {
-            console.error("[AMR] Update check failed", cause)
+            console.error("[StoryHoard] Update check failed", cause)
             checkingUpdates = false
         }
     }
@@ -1366,7 +1366,7 @@
             extensionUpdate = result
             updateBannerDismissed = false
         } catch (cause) {
-            console.error("[AMR] Extension update check failed", cause)
+            console.error("[StoryHoard] Extension update check failed", cause)
         } finally {
             checkingExtUpdate = false
         }

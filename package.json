@@ -1,9 +1,9 @@
 {
-    "name": "all-mangas-reader",
+    "name": "storyhoard-extension",
     "version": "0.35.3",
     "license": "Apache-2.0",
     "private": true,
-    "description": "A lightweight cross-browser manga reader extension",
+    "description": "StoryHoard, a browser extension that tracks what you read",
     "type": "module",
     "workspaces": [
         "apps/*",

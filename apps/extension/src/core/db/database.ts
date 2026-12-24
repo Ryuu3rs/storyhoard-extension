@@ -563,7 +563,7 @@ function assertFiniteLatestChapterNumber(candidate: Partial<LibraryManga>): void
         const value = candidate[field]
         if (value !== undefined && !Number.isFinite(value)) {
             throw new Error(
-                `[AMR] Refusing to persist a non-finite ${field} (${value}) on db.manga - filter to a finite chapter (isNumberedChapter/latestNumberedChapter) before writing.`
+                `[StoryHoard] Refusing to persist a non-finite ${field} (${value}) on db.manga - filter to a finite chapter (isNumberedChapter/latestNumberedChapter) before writing.`
             )
         }
     }

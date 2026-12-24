@@ -179,7 +179,7 @@ function chapterSourceOf(rawUrl: string): ReturnType<typeof readingSourceFor> {
 
 function captureVisit(...visit: Parameters<typeof captureChapter>): void {
     void captureChapter(...visit).catch(error => {
-        console.warn("[AMR] Automatic chapter capture failed", error)
+        console.warn("[StoryHoard] Automatic chapter capture failed", error)
     })
 }
 
@@ -226,7 +226,7 @@ async function learnChapterAddressOf(rawUrl: string): Promise<void> {
     try {
         await learnSiteChapterAddress(new URL(rawUrl))
     } catch (error) {
-        console.warn("[AMR] Learning a site's chapter address failed", error)
+        console.warn("[StoryHoard] Learning a site's chapter address failed", error)
     }
 }
 
@@ -285,7 +285,7 @@ export async function handleTabUpdated(
             await showFollowedPage(tabId, tab.url)
             void nameTitleFromTab(tabId, tab.url).catch(() => {})
             void deriveSeedListOnVisit(tabId, tab.url).catch(error => {
-                console.warn("[AMR] Working out a site's chapter list failed", error)
+                console.warn("[StoryHoard] Working out a site's chapter list failed", error)
             })
         } else {
             await offerAddIfReader(tabId, tab.url)

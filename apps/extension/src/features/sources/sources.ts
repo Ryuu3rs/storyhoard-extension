@@ -194,8 +194,8 @@ function createSourceContext(
         request,
         now: () => Date.now(),
         logger: {
-            debug: (message, details) => console.debug(`[AMR source] ${message}`, details),
-            warn: (message, details) => console.warn(`[AMR source] ${message}`, details)
+            debug: (message, details) => console.debug(`[StoryHoard source] ${message}`, details),
+            warn: (message, details) => console.warn(`[StoryHoard source] ${message}`, details)
         }
     }
 }
@@ -348,8 +348,8 @@ export async function resolveChapterFromHtml(urlStr: string, html: string) {
         },
         now: () => Date.now(),
         logger: {
-            debug: (message, details) => console.debug(`[AMR source tab] ${message}`, details),
-            warn: (message, details) => console.warn(`[AMR source tab] ${message}`, details)
+            debug: (message, details) => console.debug(`[StoryHoard source tab] ${message}`, details),
+            warn: (message, details) => console.warn(`[StoryHoard source tab] ${message}`, details)
         }
     }
 
@@ -403,8 +403,8 @@ export async function listChaptersFromSourceHtml(
         },
         now: () => Date.now(),
         logger: {
-            debug: (message, details) => console.debug(`[AMR source tab] ${message}`, details),
-            warn: (message, details) => console.warn(`[AMR source tab] ${message}`, details)
+            debug: (message, details) => console.debug(`[StoryHoard source tab] ${message}`, details),
+            warn: (message, details) => console.warn(`[StoryHoard source tab] ${message}`, details)
         }
     }
 
