@@ -15,6 +15,7 @@ import {
     profilesIn,
     unshippableProfileIds
 } from "./src/build/ship-guard"
+import { isZodJsonSchemaModule, withoutJsonSchema } from "./src/build/zod-json-schema"
 import {
     ALL_OPTIONAL_ORIGINS,
     ALL_SITES_ORIGIN,
@@ -185,6 +186,13 @@ function stripSiteProfiles(): Plugin {
     }
 }
 
+function leaveOutZodJsonSchema(): Plugin {
+    return {
+        name: "amr-leave-out-zod-json-schema",
+        enforce: "pre",
+        transform: (code, id) => (isZodJsonSchemaModule(id) ? withoutJsonSchema(code) : null)
+    }
+}
 // A shipped build carries the official sources only. It fails if any other module of the sources
 // package, a non-official or chapter-list profile from any of its files, anything from the site lab or
 // src/lab, or the hostname of any non-official profile or sample site made it into the output.
@@ -299,9 +307,12 @@ export default defineConfig({
     vite: env => {
         keepPerfBuildProduction(env.mode)
         return {
-            plugins: buildScope.bundled
-                ? [useLabSites()]
-                : [leaveOutLab(), stripSiteProfiles(), shipOfficialSourcesOnly(env.mode === "perf")],
+            plugins: [
+                leaveOutZodJsonSchema(),
+                ...(buildScope.bundled
+                    ? [useLabSites()]
+                    : [leaveOutLab(), stripSiteProfiles(), shipOfficialSourcesOnly(env.mode === "perf")])
+            ],
             resolve: { dedupe: ["@amr/source-sdk", "zod"] },
             define: {
                 __BUILD_ID__: JSON.stringify(BUILD_ID),
