@@ -599,7 +599,8 @@ describe("a chapter published in parts", () => {
 
     describe("beside the whole chapter, whatever way the site writes its chapters", () => {
         const folder = "/manga/lantern-keeper"
-        // The address of a chapter, whether the extension reads a part in it, and the address the site is added from.
+        // The address of a chapter, whether the extension reads a part in it on a site that is not added (on an added one
+        // it always does), and the address the site is added from.
         const SHAPES: [string, (chapter: string) => string, boolean, string][] = [
             ...["chapter-", "ch-", "chap-", "episode-", "ep-", "issue-"].map(
                 (word): [string, (chapter: string) => string, boolean, string] => [
@@ -619,9 +620,9 @@ describe("a chapter published in parts", () => {
             ["chapter-/1", chapter => `${folder}/chapter-${chapter}/1`, true, "4-the-road"],
             ["chapter//1.html", chapter => `${folder}/chapter/${chapter}/1.html`, false, "4"]
         ]
-        const RUNS = SHAPES.flatMap(([name, make, parts, from]) =>
+        const RUNS = SHAPES.flatMap(([name, make, detected, from]) =>
             [1, 2, 3, 4, 5, 6].flatMap(seed =>
-                [false, true].map(added => ({ name, make, parts, from: make(from), seed, added }))
+                [false, true].map(added => ({ name, make, parts: detected || added, from: make(from), seed, added }))
             )
         )
         const readPaths = async () => {

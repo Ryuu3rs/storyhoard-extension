@@ -29,6 +29,7 @@ export { addressNumberText } from "./address-number"
 export { interpolate, InterpolationError, type InterpolationScope } from "./interpolate"
 export { seriesNameFromSlug, seriesSlugKey, stripSlugHash } from "./slug"
 export { samplePathOf } from "./sample-path"
+export { withEveryChapterForm } from "./every-chapter-form"
 export { hintedSeriesTitle, isTitlePadding, tidySeriesTitle, type SeriesTitleHints } from "./series-title"
 export { probeSource, type ProbeReport, type ProbeStage } from "./probe"
 export {

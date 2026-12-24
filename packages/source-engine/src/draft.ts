@@ -337,6 +337,24 @@ const FIRST_PAGE_SEGMENT = new RegExp(`^(?:${anyCase("(?:pages?|pg|p)")}[-_.]?)?
 export function isFirstPageSegment(segment: string): boolean {
     return FIRST_PAGE_SEGMENT.test(segment)
 }
+const PAGE_SEGMENT = new RegExp(
+    `^(?<word>(?:pages?|pg|p)?[-_.]?)0*(?<page>\\d{1,3})(?<ext>(?:\\.${PAGE_FILE_WORD})?)$`,
+    "i"
+)
+const PAGE_FOLDER = /^(?:pages?|pg|p)$/i
+const PAGE_FILE_END = new RegExp(`\\.${PAGE_FILE_TYPE}$`)
+
+// The segments after the chapter as a pattern. A page of the chapter at their end may be missing or be the first page,
+// and else is only the one the site was drafted from, so that no other page is read as the chapter.
+function tailPattern(tail: string[]): string {
+    const page = PAGE_SEGMENT.exec(tail.at(-1) ?? "")?.groups
+    const folders = tail.map(segment => `/${escapeRegex(segment)}`)
+    if (!page) return folders.join("")
+    const at = tail.length > 1 && PAGE_FOLDER.test(tail.at(-2)!) ? -2 : -1
+    const number = Number(page["page"]) === 1 ? "0*1" : `0*(?:1|${page["page"]})`
+    const last = `/${escapeRegex(page["word"]!)}${number}${escapeRegex(page["ext"]!)}`
+    return `${folders.slice(0, at).join("")}(?:${folders.slice(at, -1).join("")}${last})?`
+}
 // Whether what follows the chapter number in its own segment leaves the address the chapter itself: nothing, a chapter
 // title, a first-page marker or a page file extension. The one rule for drafting a chapter shape and for reading a
 // chapter address.
@@ -429,7 +447,12 @@ function endsInPageNumber(segs: string[]): boolean {
 
 // Derive the chapter/series URL shape from a chapter URL path, or undefined when the path does
 // not look like "<prefix>/<series>/<chapter-N>[/<tail>]".
+// An address too long for a pattern that takes every form of a chapter still gets one for the form it has itself.
 export function deriveChapterShape(pathname: string): ChapterShape | undefined {
+    return draftShape(pathname, true) ?? draftShape(pathname, false)
+}
+
+function draftShape(pathname: string, everyForm: boolean): ChapterShape | undefined {
     const segs = pathname.split("/").filter(Boolean)
     let slugIdx = -1
     let chapterPieces: string[] = []
@@ -475,10 +498,14 @@ export function deriveChapterShape(pathname: string): ChapterShape | undefined {
         if (embedded) {
             embeddedTitle = leadTitle
             slugIdx = ci
-            // The words after the number are fixed here, without the decimal of "chapter-12-5.html".
+            // The words after the number are fixed here, without the decimal of "chapter-12-5.html": other words would
+            // let news posts in. The other chapters go without them.
             const numberAndPost = rawNum + post
             const ruled = WHOLE_NUMBER.exec(numberAndPost)![0].length
-            const ending = escapeRegex(numberAndPost.slice(Math.max(ruled, rawNum.length)))
+            const words = numberAndPost.slice(Math.max(ruled, rawNum.length))
+            const extension = PAGE_FILE_END.exec(words)?.[0] ?? ""
+            const title = escapeRegex(words.slice(0, words.length - extension.length))
+            const ending = (title && `(?:${title})?`) + escapeRegex(extension)
             chapterPieces = [`([^/"'<>]+?)[-_]${escapeRegex(kw)}(${NUMBER_AND_PART})${ending}`]
             itemChapterPieces = [`{slug}[-_]${escapeRegex(kw)}(?<chapterNumber>${NUMBER_AND_PART})${ending}`]
             tail = segs.slice(ci + 1)
@@ -488,21 +515,23 @@ export function deriveChapterShape(pathname: string): ChapterShape | undefined {
         // root ("/chapter-12") with no title cannot, so it is not a recognisable shape.
         if (ci < 1) continue
         // A series-name lead ("one-piece-chapter-12") stays generic so it matches every series. A first-page
-        // marker after the number stays a first-page marker in any spelling, and a page file extension stays optional
-        // beside a title.
+        // marker after the number stays a first-page marker in any spelling, or none. Whatever the address says after
+        // the number, a chapter with a title, in parts or with neither is one too, with the same page file extension.
         const openPost = !isFirstPageMarker(post)
+        const extension = everyForm ? PAGE_FILE_END.exec(post)?.[0] : undefined
+        const openEnding = everyForm || !(post === "" || BARE_FILE_EXTENSION.test(post))
         // After a series-name lead only the last chapter word of the segment is the chapter, which also keeps a
         // segment that repeats it from being read again from every one of them.
         const last = (part: string): string =>
             lead ? `(?![^\\W_]|\\.|${part}*?[-_]${escapeRegex(kw)}\\d+(?![^\\W_]|\\.))` : ""
         const ending = (part: string, open: string): string =>
-            BARE_FILE_EXTENSION.test(post)
-                ? `(?:${escapeRegex(post)}|${last(part)}${open})`
-                : openPost
-                  ? last(part) + open
-                  : FIRST_PAGE_MARKER
+            !openPost
+                ? `(?:${FIRST_PAGE_MARKER})?`
+                : extension
+                  ? `(?:${escapeRegex(extension)}|${last(part)}${open})`
+                  : last(part) + open
         const piece = (group: string, part: string, open: string): string =>
-            `${lead ? "[^/\"'<>]*[-_]" : ""}${escapeRegex(kw)}(${group}${NUMBER})${post ? ending(part, open) : ""}`
+            `${lead ? "[^/\"'<>]*[-_]" : ""}${escapeRegex(kw)}(${group}${NUMBER})${openEnding ? ending(part, open) : escapeRegex(post)}`
         // A volume directory is not the series, unless a reader directory sits right in front of it, which
         // makes it the only thing that can name the series ("/manga/volume-3/chapter-1").
         const overVolume = ci >= 2 && VOLUME_SEGMENT.test(segs[ci - 1]!) && !READER_DIR_SEGMENT.test(segs[ci - 2]!)
@@ -521,8 +550,12 @@ export function deriveChapterShape(pathname: string): ChapterShape | undefined {
             slugIdx = k - 1
             opaqueId = longId || !!tokenId || Number.parseFloat(idSegment.replace(/[_-]/, ".")) >= OPAQUE_ID_MIN
             const idPattern = tokenId ?? (opaqueId ? OPAQUE_ID : NUMBER)
-            chapterPieces = [escapeRegex(segs[k]!), `(${idPattern})`]
-            itemChapterPieces = [escapeRegex(segs[k]!), `(?<chapterNumber>${idPattern})`]
+            const open = everyForm && !opaqueId
+            chapterPieces = [escapeRegex(segs[k]!), `(${idPattern})${open ? CHAPTER_POST : ""}`]
+            itemChapterPieces = [
+                escapeRegex(segs[k]!),
+                `(?<chapterNumber>${idPattern})${open ? ITEM_CHAPTER_POST : ""}`
+            ]
             tail = segs.slice(k + 2)
         }
     }
@@ -563,7 +596,7 @@ export function deriveChapterShape(pathname: string): ChapterShape | undefined {
         if (NUMERIC_SEGMENT.test(idSegment) && segs.slice(0, last - 1).some(seg => READER_DIR_SEGMENT.test(seg))) {
             slugIdx = last - 1
             opaqueId = Number.parseFloat(idSegment.replace(/[_-]/, ".")) >= OPAQUE_ID_MIN
-            const idPattern = opaqueId ? OPAQUE_ID : NUMBER
+            const idPattern = opaqueId ? OPAQUE_ID : NUMBER_AND_PART
             chapterPieces = [`(${idPattern})`]
             itemChapterPieces = [`(?<chapterNumber>${idPattern})`]
             tail = []
@@ -588,11 +621,11 @@ export function deriveChapterShape(pathname: string): ChapterShape | undefined {
     const prefix = segs.slice(0, slugIdx)
     if (NON_READER_SEGMENT.test(slug) || prefix.some(seg => NON_READER_SEGMENT.test(seg))) return undefined
     const prefixRegex = prefix.map(escapeRegex)
-    const tailRegex = tail.map(escapeRegex)
+    const tailRegex = tailPattern(tail)
     const seriesRegex = embeddedTitle === undefined ? ["([^/]+)"] : []
     const seriesToken = embeddedTitle === undefined ? ["{slug}"] : []
-    const chapterPath = [...prefixRegex, ...seriesRegex, ...chapterPieces, ...tailRegex].join("/")
-    const itemPath = [...prefixRegex, ...seriesToken, ...itemChapterPieces, ...tailRegex].join("/")
+    const chapterPath = [...prefixRegex, ...seriesRegex, ...chapterPieces].join("/") + tailRegex
+    const itemPath = [...prefixRegex, ...seriesToken, ...itemChapterPieces].join("/") + tailRegex
     const itemUrl = (path: string): string =>
         `(?=[^"'<>]{0,${MAX_LINK_LENGTH}}["'])(?<chapterUrl>(?:(?:https?:)?//[^"'/]+)?/${path}/?)`
     // The number group becomes non-capturing: the visible anchor text is the number source here. One
