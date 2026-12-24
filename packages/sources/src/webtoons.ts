@@ -12,6 +12,7 @@ import {
     type SourceManga,
     type SourcePageMatch
 } from "@amr/source-sdk"
+import { webtoonsManifest } from "./official-manifests"
 
 const SOURCE_ID = "webtoons"
 const ORIGIN = "https://www.webtoons.com"
@@ -162,16 +163,7 @@ function extractImages(html: string): string[] {
 }
 
 export const webtoonsAdapter: SourceAdapter = {
-    manifest: {
-        id: SOURCE_ID,
-        name: "WEBTOON",
-        domains: [DOMAIN, `www.${DOMAIN}`],
-        languages: ["en"],
-        capabilities: ["pages", "chapters"],
-        requestRateLimit: { requests: 2, intervalMs: 1500 },
-        fixtureVersion: 1,
-        homepage: ORIGIN
-    },
+    manifest: webtoonsManifest,
 
     match(url: URL): SourcePageMatch {
         if (url.hostname !== DOMAIN && url.hostname !== `www.${DOMAIN}`) return "none"

@@ -15,6 +15,7 @@ import {
     type SourceSearchResult
 } from "@amr/source-sdk"
 import { z } from "zod"
+import { mangadexManifest } from "./official-manifests"
 
 const SOURCE_ID = "mangadex"
 const API_ORIGIN = "https://api.mangadex.org"
@@ -261,21 +262,7 @@ function relatedMangaId(chapter: z.infer<typeof chapterSchema>): string {
 }
 
 export const mangadexAdapter: SourceAdapter = {
-    manifest: {
-        id: SOURCE_ID,
-        name: "MangaDex",
-        domains: ["mangadex.org", "www.mangadex.org"],
-        languages: ["*"],
-        capabilities: ["manga", "chapters", "pages"],
-        requestRateLimit: {
-            requests: 5,
-            intervalMs: 1000
-        },
-        // The API docs require a User-Agent that is not spoofed. A browser-shaped one gets 403
-        // "Bot challenge not passed", the extension's own name gets 200 with no cookie.
-        identifiedRequestHosts: ["api.mangadex.org"],
-        fixtureVersion: 1
-    },
+    manifest: mangadexManifest,
 
     match(url: URL): SourcePageMatch {
         if (extractId(url, "chapter") !== undefined) {
