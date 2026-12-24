@@ -302,6 +302,28 @@ describe("an update check that ends while the page is still loading", { timeout:
         expect(labels()).not.toContain("Checking...")
     })
 
+    const broken = { "one.example": { state: "broken", badRuns: 9, lastRunAt: 5 } }
+    const hidden = { "broken|one.example": true }
+    for (const [key, before, heard, toFix] of [
+        ["profileHealth", {}, broken, "1"],
+        ["fixitHidden", { profileHealth: broken }, hidden, "0"]
+    ] as const)
+        it(`keeps the ${key} it brought when an older answer arrives after it`, async () => {
+            const late: Array<() => void> = []
+            const saved: Record<string, unknown> = before
+            getStored = async asked =>
+                asked === key ? new Promise(resolve => late.push(() => resolve({}))) : { [asked]: saved[asked] }
+            const { target } = await openApp("Sources")
+            expect(late.length).toBeGreaterThan(0)
+            for (const listener of hearStorage) listener({ [key]: { newValue: heard } }, "local")
+            for (const answered of late) answered()
+            await wait(0)
+            const fix = [...target.querySelectorAll("button")].find(b =>
+                b.textContent.trim().startsWith("Fix updates")
+            )!
+            expect(fix.textContent.replace(/\D/g, "") || "0").toBe(toFix)
+        })
+
     for (const last of [0, 1])
         it(`shows the rows read after it, also when list ${last + 1} answers last`, async () => {
             const lists: Array<(rows: unknown) => void> = []

@@ -658,11 +658,11 @@
     }
 
     const changesHeard: Record<string, number> = {}
-    // An answer, unless a change to that stored value was heard since the question: what was heard is newer.
-    async function latest<T>(key: string, ask: () => Promise<T>, heard: () => T): Promise<T> {
+    // Applies an answer, unless a change to that stored value was heard since the question: what was heard is newer.
+    async function applyLatest<T>(key: string, ask: () => Promise<T>, heard: () => T, apply: (value: T) => void) {
         const before = changesHeard[key]
         const answer = await ask()
-        return changesHeard[key] === before ? answer : heard()
+        apply(changesHeard[key] === before ? answer : heard())
     }
     const readStored = <T,>(key: string) => browser.storage.local.get(key).then(stored => stored[key] as T | undefined)
 
@@ -763,38 +763,36 @@
         await account.loadAccount()
         await sources.loadList()
         try {
-            const stored = await latest(
+            await applyLatest(
                 "updateProgress",
                 () => readStored<typeof updateProgress>("updateProgress"),
-                () => updateProgress
+                () => updateProgress,
+                stored => {
+                    if (!stored) return
+                    updateProgress = stored
+                    // A running=true left over from a check that never finished (e.g. the
+                    // service worker died mid-loop) would otherwise disable "Check all"
+                    // forever if automatic interval checks are off - mirrors the same
+                    // isCheckDead test the updates:check handler uses to
+                    // self-heal server-side (src/features/updates/handlers.ts).
+                    checkingUpdates = stored.running && !isCheckDead(stored, Date.now())
+                }
             )
-            if (stored) {
-                updateProgress = stored
-                // A running=true left over from a check that never finished (e.g. the
-                // service worker died mid-loop) would otherwise disable "Check all"
-                // forever if automatic interval checks are off - mirrors the same
-                // isCheckDead test the updates:check handler uses to
-                // self-heal server-side (src/features/updates/handlers.ts).
-                const isStale = stored.running && isCheckDead(stored, Date.now())
-                checkingUpdates = stored.running && !isStale
-            }
         } catch {
             // optional
         }
-        void latest(
+        void applyLatest(
             FIXIT_HIDDEN_KEY,
             async () => (await readStored<Record<string, true>>(FIXIT_HIDDEN_KEY)) ?? {},
-            () => fixHidden
-        )
-            .then(hidden => (fixHidden = hidden))
-            .catch(() => undefined)
-        void latest(
+            () => fixHidden,
+            hidden => (fixHidden = hidden)
+        ).catch(() => undefined)
+        void applyLatest(
             PROFILE_HEALTH_KEY,
             async () => sanitizeProfileHealth(await readStored(PROFILE_HEALTH_KEY)),
-            () => profileHealth
-        )
-            .then(health => (profileHealth = health))
-            .catch(() => undefined)
+            () => profileHealth,
+            health => (profileHealth = health)
+        ).catch(() => undefined)
     })
 
     onDestroy(() => {
@@ -992,11 +990,12 @@
     }
 
     async function loadBesideLibrary() {
-        void latest(
+        void applyLatest(
             "updateStatus",
             () => sendRuntimeMessage<typeof updateStatus>({ type: "updates:get" }),
-            () => updateStatus
-        ).then(result => (updateStatus = result))
+            () => updateStatus,
+            result => (updateStatus = result)
+        )
         const stored = (await browser.storage.local.get("extensionUpdate"))["extensionUpdate"] as
             | typeof extensionUpdate
             | undefined
