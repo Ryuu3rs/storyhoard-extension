@@ -8,6 +8,7 @@ import {
     addressNumberText,
     deriveChapterShape,
     draftProfileFromChapterPage,
+    isInAnotherFile,
     looksLikeChapterUrl,
     looksLikeReaderPage,
     parseProfile,
@@ -273,7 +274,9 @@ function describeProbeFailure(report: ProbeReport | undefined): SourceAddResult 
 type TierDecision = { ok: true; tier: ListSource; report: ProbeReport } | { ok: false; report: ProbeReport | undefined }
 
 // Decide where this site's chapter list can be read from, by what the live check manages to read:
-//   * the plain background fetch lists chapters: "fetch"
+//   * the plain background fetch lists chapters: "fetch". Links written unlike the site's own chapters, all in a page
+//     file, can be left over beside a list a script builds, so then the rendered page is taken if it lists more chapters
+//     and has some written like the site's own
 //   * the fetch comes back empty or refused but the page rendered in a background tab lists them
 //     (a JS/AJAX-built list, or a bot check that a real tab passes): "tab"
 //   * the title page opens but neither route finds a list: "on-visit". The site is still added, and its
@@ -289,8 +292,16 @@ export async function probeListTier(profile: SiteProfile, seriesUrl: string): Pr
         }
     }
     const viaFetch = await attempt(buildProbeContext(profile))
-    if (viaFetch.report?.ok) return { ok: true, tier: "fetch", report: viaFetch.report }
+    const inFiles = ({ report }: { report: ProbeReport | undefined }) => {
+        const chapters = report?.chapters ?? []
+        const itemPattern = profile.list?.itemPattern ?? ""
+        return chapters.length > 0 && chapters.every(({ url }) => isInAnotherFile(itemPattern, url))
+    }
+    const fetched = viaFetch.report?.ok ? viaFetch.report : undefined
+    if (fetched && !inFiles(viaFetch)) return { ok: true, tier: "fetch", report: fetched }
     const viaTab = await attempt(buildTabProbeContext(profile, seriesUrl))
+    const inTab = viaTab.report?.ok && !inFiles(viaTab) ? (viaTab.report.chapters?.length ?? 0) : 0
+    if (fetched && inTab <= fetched.chapters!.length) return { ok: true, tier: "fetch", report: fetched }
     const summary = (tier: string) =>
         diag.info("add-site", `chapter list route: ${tier}`, {
             origin: profile.origin,
@@ -341,8 +352,10 @@ function seedListHoldsUp(
         const owner = parsed ? source.parseMangaUrl?.(parsed)?.sourceMangaId : undefined
         if (owner !== undefined && owner !== identity.sourceMangaId) return false
     }
-    // The list can name the chapter without the page of it that is open.
-    const here = chapters.find(chapter => `${pathOf(url.href)}/`.startsWith(`${pathOf(chapter.url)}/`))
+    // The list can name the chapter without the page of it that is open, or in a page file the open address leaves out.
+    const here =
+        chapters.find(chapter => `${pathOf(url.href)}/`.startsWith(`${pathOf(chapter.url)}/`)) ??
+        chapters.find(chapter => pathOf(url.href) === pathOf(chapter.url)?.replace(/\.[a-z]{3,5}$/i, ""))
     if (!here) return false
     const seedNumber = Number(seed.match.chapter && addressNumberText(seed.match.chapter, url.pathname))
     if (!Number.isFinite(seedNumber) || here.sortKey === seedNumber) return true

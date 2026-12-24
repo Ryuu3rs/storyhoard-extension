@@ -82,6 +82,37 @@ describe("probeListTier against a script-built chapter list", () => {
         expect(fetchChapterHtmlViaTabMock).toHaveBeenCalledWith(SERIES_URL, expect.any(Array))
     })
 
+    const inFiles = (html: string) => html.replace(/(chapter-\d)"/g, '$1.html"')
+    const ONE_LEFT_OVER = `${SHELL}<a href="/manga/demo-title/chapter-1.html">First</a>`
+
+    it("reads the rendered list where the plain page links only one chapter, in a page file", async () => {
+        stubFetch(() => ({ body: ONE_LEFT_OVER }))
+        fetchChapterHtmlViaTabMock.mockResolvedValue(RENDERED)
+
+        const decision = await probeListTier(draftedProfile(), SERIES_URL)
+
+        expect(decision).toMatchObject({ ok: true, tier: "tab" })
+        expect(decision.report!.chapters!.map(chapter => chapter.sortKey)).toEqual([3, 2, 1])
+    })
+
+    it.each([
+        ["lists the same", async () => inFiles(RENDERED)],
+        [
+            "lists more in page files too",
+            async () => inFiles(RENDERED).replaceAll("</ul>", '<a href="/manga/demo-title/chapter-4.html">4</a></ul>')
+        ],
+        ["lists fewer", async () => RENDERED.replace(/<li>.*chapter-[12].*<\/li>/g, "")],
+        ["does not load", async () => Promise.reject(new Error("Tab load timed out"))]
+    ])("keeps the plain fetch for a list in page files when the rendered page %s", async (_what, rendered) => {
+        stubFetch(() => ({ body: inFiles(RENDERED) }))
+        fetchChapterHtmlViaTabMock.mockImplementation(rendered)
+
+        const decision = await probeListTier(draftedProfile(), SERIES_URL)
+
+        expect(decision).toMatchObject({ ok: true, tier: "fetch" })
+        expect(decision.report!.chapters).toHaveLength(3)
+    })
+
     it("falls to on-visit when neither the fetch nor the rendered tab shows a list", async () => {
         stubFetch(() => ({ body: SHELL }))
         fetchChapterHtmlViaTabMock.mockResolvedValue(SHELL)
