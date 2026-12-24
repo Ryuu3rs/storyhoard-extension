@@ -38,6 +38,12 @@ const siteFor = ({ name, chapters }: Shape, use: string): ReaderSite => ({
     after: []
 })
 
+// Every order of a few chapters.
+const ordersOf = <T>(items: readonly T[]): T[][] =>
+    items.length < 2
+        ? [[...items]]
+        : items.flatMap((first, at) => ordersOf(items.toSpliced(at, 1)).map(rest => [first, ...rest]))
+
 function shuffled<T>(items: readonly T[], seed: number): T[] {
     let state = seed
     const next = () => (state = (state * 48271) % 2147483647) / 2147483647
@@ -130,3 +136,31 @@ describe.each(Object.entries(WAYS))("%s", (_, { sites: make, add }) => {
         }
     )
 })
+
+// Without a list a half is only known by the two chapters beside it, so whichever is opened last tells it.
+it.each([true, false])(
+    "has a half read once under its own number without any list, added: %s",
+    async add => {
+        const orders = new Map<ReaderSite, Chapter[]>()
+        for (const shape of shapes.filter(shape => !shape.needsLabel))
+            ordersOf([2, 3, 4].map(at => shape.chapters[at]!)).forEach((order, at) =>
+                orders.set(siteFor(shape, `order-${at}`), order)
+            )
+        const sites = [...orders.keys()]
+        const page = webOf(sites, site => site.before)
+        const unlisted = (address: string) => {
+            const found = page(address)
+            return found && { ...found, links: [] }
+        }
+        const worker = await startWorker(ENTRY, { page: unlisted })
+        for (const [site, order] of orders) {
+            for (const [at, [ending]] of order.entries()) {
+                await worker.visit(site.at(ending))
+                if (add && at === 0) expect(await worker.add(site.at(ending))).toMatchObject({ ok: true })
+            }
+        }
+        await worker.check()
+        expect(readOn(await worker.save(), sites)).toEqual(opened(sites, orders, 3))
+    },
+    60_000
+)

@@ -441,6 +441,34 @@ describe("a site that writes chapter 3 as 003 and ends every address in the same
         expect(await chapters()).toEqual(right(opened, list === "with" ? ALL : opened))
     })
 
+    it("files a half chapter opened too early under its own number once two others show the ending", async () => {
+        published = []
+        await add(at("chapter-3-vf"))
+        await captureChapter(at("chapter-3-vf"))
+        await captureChapter(at("chapter-4-5-vf"))
+        await captureChapter(at("chapter-2-vf"))
+        const read = [
+            [2, "chapter-2-vf", true],
+            [3, "chapter-3-vf", true],
+            [4.5, "chapter-4-5-vf", true]
+        ]
+        expect(await chapters()).toEqual(read)
+        expect(await title()).toMatchObject({ lastReadChapterNumber: 4.5 })
+        const half = (await db.chapters.toArray()).find(row => row.sortKey === 4.5)!
+        expect((await title())!.lastReadChapterId).toBe(half.id)
+        expect(await db.historyEvents.where("chapterId").equals(half.id).count()).toBeGreaterThan(0)
+        await check()
+        expect(await chapters()).toEqual(read)
+    })
+
+    it("keeps chapter 4 when what follows it is only its title", async () => {
+        published = []
+        await add(at("chapter-3-the-storm"))
+        for (const ending of ["3-the-storm", "4-2-years-later", "5-home", "6"])
+            await captureChapter(at(`chapter-${ending}`))
+        expect((await chapters()).map(([number]) => number)).toEqual([3, 4, 5, 6])
+    })
+
     // 0.35.3 wrote the half as "003.5" in its id. The first check after the update wrote "3.5" beside it.
     it.each([
         ["0.35.3", ["003.5"]],

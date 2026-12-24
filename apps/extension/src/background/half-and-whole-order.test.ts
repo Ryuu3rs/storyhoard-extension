@@ -14,11 +14,13 @@ const wholeOf = (site: ReaderSite, half: number) => site.before.find(([, number]
 const halfOf = (site: ReaderSite) => site.before.find(([, n]) => !Number.isInteger(n) && wholeOf(site, n))
 const forms = Object.keys(FORMS).filter(form => halfOf(siteOf(form, "any")))
 
-// H is the half chapter, W the whole one before it and N the one after both.
-const ORDERS = ["HW", "WH", "HNW", "NHW", "HWH"]
+// H is the half chapter, W the whole one before it, N the one after both and F the first one. With F and N the half is
+// known without its whole one.
+const ORDERS = ["HW", "WH", "HNW", "NHW", "HWH", "FHN", "HFN", "HNF", "NHF"]
 const chapterAt = (site: ReaderSite, letter: string) => {
     const half = halfOf(site)!
     if (letter === "H") return half
+    if (letter === "F") return site.before[0]!
     return letter === "W" ? wholeOf(site, half[1])! : site.before[site.before.indexOf(half) + 1]!
 }
 
@@ -71,7 +73,7 @@ const kept = (device: SavedDevice, site: ReaderSite) => {
 }
 const expected = (site: ReaderSite, order: string, more: readonly string[] = []) => {
     const chapters = [...new Set([...order].map(letter => chapterAt(site, letter)))]
-    const read = [...chapters, ...site.before.filter(([ending]) => more.includes(ending))]
+    const read = [...new Set([...chapters, ...site.before.filter(([ending]) => more.includes(ending))])]
         .toSorted((a, b) => a[1] - b[1])
         .map(([ending, number]) => [ending, number, true, true])
     return { titles: 1, position: read.at(-1)![1], lowered: false, read, listedTwice: 0 }
@@ -200,13 +202,16 @@ describe("a chapter opened at two addresses", () => {
 })
 
 describe("two devices of one account", () => {
-    const READ = { A: "HW", B: "WH" } as const
-    type Device = keyof typeof READ
+    type Device = "A" | "B"
+    const BOTH: Record<Device, string>[] = [
+        { A: "HW", B: "WH" },
+        { A: "HN", B: "NH" }
+    ]
     // Each device opens its next chapter (a, b) or syncs (A, B).
     const TURNS = ["aabbABA", "abABabABA", "aAbBaAbBA", "bBaAaAbBAB", "baBAbaBAB", "aaABbAbBA"]
-    it.each(TURNS)(
-        "end with both chapters read, in the order %s",
-        async turns => {
+    it.each(BOTH.flatMap(READ => TURNS.map(turns => [READ, turns] as const)))(
+        "end with both chapters read: %o in the order %s",
+        async (READ, turns) => {
             const sites = forms.map(form => siteOf(form, "shared"))
             const account = new FakeAccount()
             const web: Web = { page: pageOf(sites), api: (url, init) => accountAnswer(account, url, init) }
@@ -221,6 +226,8 @@ describe("two devices of one account", () => {
             const saved = { A: await first.save() } as Record<Device, SavedDevice>
             const second = await startWorker(ENTRY, web, undefined)
             await sync(second)
+            // Two whole chapters show the half. The first of them is known on both devices then.
+            if (!READ.A.includes("W")) for (const site of sites) await second.visit(site.at(site.before[0]![0]))
             saved.B = await second.save()
 
             const opened = { A: 0, B: 0 }
@@ -243,7 +250,7 @@ describe("two devices of one account", () => {
                 }
             }
             for (const site of sites) {
-                const right = expected(site, "HW")
+                const right = expected(site, READ.A)
                 for (const device of [saved.A, saved.B]) {
                     const { read, position, listedTwice } = kept(device, site)
                     expect({ position, listedTwice }, site.name).toEqual({ position: right.position, listedTwice: 0 })
