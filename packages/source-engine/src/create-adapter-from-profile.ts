@@ -35,7 +35,7 @@ import {
     type SourceSearchResult
 } from "@amr/source-sdk"
 import { addressNumberText } from "./address-number"
-import { readChapterAddress } from "./draft"
+import { isInAnotherFile, readChapterAddress } from "./draft"
 import { interpolate } from "./interpolate"
 import { OG_IMAGE_COVER_PATTERN, ogImageFrom } from "./page-cover"
 import { tidySeriesTitle } from "./series-title"
@@ -338,7 +338,7 @@ export function createAdapterFromProfile(profile: SiteProfile): SourceAdapter {
     // text-numbered profile). Shared by the fetched list and the list read from a rendered tab, so
     // both apply the same number, origin and de-duplication rules. `seen` carries chapter numbers
     // already taken on earlier pages of the same list. A link that is a chapter more plainly than the one that took
-    // its number takes that one's place.
+    // its number takes that one's place, and so does one written like the chapter the site was added from.
     function extractChaptersFromHtml(
         html: string,
         scope: { slug: string; parentId: string },
@@ -372,7 +372,10 @@ export function createAdapterFromProfile(profile: SiteProfile): SourceAdapter {
             if (!read) continue
             const numStr = textNumbered ? read : (halfOf(ownUrl, Number(read)) ?? read)
             const listed = seen.get(numStr)
-            if (listed && (textNumbered || !isPlainerAddress(ownUrl, listed.url, listed.sortKey))) continue
+            const isOwnForm =
+                listed && isInAnotherFile(itemPattern, listed.url) && !isInAnotherFile(itemPattern, ownUrl)
+            if (listed && (textNumbered || !(isOwnForm || isPlainerAddress(ownUrl, listed.url, listed.sortKey))))
+                continue
             const chapterTitle = scrapedTitle(m.groups?.chapterTitle, MAX_CHAPTER_TITLE_LENGTH)
             const chapter: SourceChapter = {
                 id: `${profile.id}:chapter:${slug}:${numStr}`,
@@ -612,6 +615,9 @@ export function createAdapterFromProfile(profile: SiteProfile): SourceAdapter {
                 // Stop once a page yields no new chapters (end of pagination).
                 if (pagination && found.length === 0) break
             }
+            // Where a script builds the list, links the plain page has in a file of their own are not that list.
+            if (profile.listSource === "tab" && chapters.every(({ url }) => isInAnotherFile(list.itemPattern, url)))
+                return []
             return capChapterList(chapters, context)
         },
 

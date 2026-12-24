@@ -41,6 +41,7 @@ export {
     holdsSeries,
     isFirstPageMarker,
     isFirstPageSegment,
+    isInAnotherFile,
     isNonReaderHost,
     isNonReaderSeries,
     looksLikeChapterUrl,

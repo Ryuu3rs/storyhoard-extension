@@ -194,7 +194,8 @@ describe.each(Object.entries(PATHS))("chapters stored by %s", (name, { run, whol
     })
 })
 
-// Wrong today.
+// Wrong today, and not to be guessed: "/manga/lantern/86/3" can be page 3 of chapter 86 or, on a site with its genres in
+// the address, chapter 3 of the series "86". Read the wrong way round, every series of such a genre becomes one title.
 describe("known to be wrong", () => {
     it.fails("a site whose chapters are only a number, added on a later page, keeps its series together", async () => {
         const site = siteOf("only-a-number", "late")
