@@ -1718,6 +1718,102 @@ describe("a site added on one device with its chapters open in other tabs", () =
         isHarborAt(8, a, b)
     })
 
+    describe("A removes the site's title that B is still using", () => {
+        const HARBOR = `${SITE}:manga:harbor`
+        const WWW = { mangaUrl: `https://www.${SITE}/manga/harbor`, sourceUrl: heldOnTwin().sourceUrl }
+        // B moved the title under the site and A, without the site, has it from the account, read to 8.
+        async function heldByBoth(at: Partial<LibraryManga> = {}) {
+            const [a, b] = await startWith(title("y"), { ...siteTitle(DETECTED, "harbor", 8), ...at })
+            const syncA = () => sync(a)
+            const syncB = () => siteIsOn(() => sync(b))
+            const settle = async (...steps: (() => Promise<unknown>)[]) => {
+                for (let i = 0; i < 4; i++) for (const step of steps) await step()
+            }
+            await movedOn(b)()
+            await settle(syncB, syncA)
+            isHarborAt(8, a, b)
+            return { a, b, syncA, syncB, settle }
+        }
+        const onB = {
+            "rated it": (b: Device) => on(b, () => rateHere(HARBOR, 4)),
+            "opened chapter 9": (b: Device) => readOn(b, true)(9)
+        }
+
+        it.each(Object.keys(onB).flatMap(did => SEEDS.flatMap(seed => [{}, WWW].map(at => ({ did, seed, at })))))(
+            "and reads chapter 2, B $did and syncs first: it starts over on both (seed $seed, $at)",
+            async step => {
+                const { a, b, syncA, syncB, settle } = await heldByBoth(step.at)
+                const act = () => onB[step.did as keyof typeof onB](b)
+                const read = () => readOn(a, false)(2)
+                await on(a, () => removeHere(HARBOR))
+                const [first, last] = shuffle([act, read], rng(step.seed))
+                await first!()
+                if (step.seed % 3 === 0) await syncB()
+                await last!()
+                await settle(syncB, syncA)
+                isHarborAt(last === act && step.did === "opened chapter 9" ? 9 : 2, a, b)
+                for (const device of [a, b]) await settled(device)
+            }
+        )
+
+        it("and reads chapter 2 and adds the site before its sync: it starts over on both", async () => {
+            const { a, b, syncB, settle } = await heldByBoth()
+            await on(a, () => removeHere(HARBOR))
+            await readOn(a, false)(2)
+            await movedOn(a)()
+            await settle(syncB, () => siteIsOn(() => sync(a)))
+            isHarborAt(2, a, b)
+        })
+
+        it("and adds it back by hand: it starts over on both", async () => {
+            const { a, b, syncA, syncB, settle } = await heldByBoth()
+            await on(a, () => removeHere(HARBOR))
+            tick()
+            const { lastReadChapterNumber: _read, ...unread } = siteTitle(SITE, "harbor", 1)
+            a.manga.push({ ...unread, addedAt: Date.now(), updatedAt: Date.now() })
+            await settle(syncA, syncB)
+            expect(harborOn(a, b)).toEqual([[[HARBOR, undefined]], [[HARBOR, undefined]]])
+        })
+
+        it("and reads nothing: it goes from B and stays away", async () => {
+            const { a, b, syncA, syncB, settle } = await heldByBoth()
+            await on(a, () => removeHere(HARBOR))
+            await settle(syncA, syncB)
+            expect(harborOn(a, b)).toEqual([[], []])
+            expect([...account.live().keys()]).toEqual(["y"])
+        })
+
+        it.each(["read again", "not read"])(
+            "and B's rating brings it back: a copy A opens after that does not start over (%s)",
+            async how => {
+                const { a, b, syncA, syncB, settle } = await heldByBoth()
+                await on(a, () => removeHere(HARBOR))
+                await onB["rated it"](b)
+                if (how === "read again") await readOn(a, false)(2)
+                await settle(syncB, syncA)
+                const read = how === "read again" ? 2 : 8
+                isHarborAt(read, a, b)
+                tick()
+                a.manga.push({ ...siteTitle(DETECTED, "harbor", 1), addedAt: Date.now(), updatedAt: Date.now() })
+                await settle(syncA, syncB)
+                isHarborAt(read, a, b)
+            }
+        )
+    })
+
+    it("a removed detected title that comes back as the site's own does not start over later", async () => {
+        const [a, b] = await startWith(title("y"), siteTitle(DETECTED, "harbor", 5))
+        const syncB = () => siteIsOn(() => sync(b))
+        await movedOn(b)()
+        await on(a, () => removeHere(`${DETECTED}:manga:harbor`))
+        for (let i = 0; i < 3; i++) for (const step of [() => sync(a), syncB]) await step()
+        isHarborAt(5, a, b)
+        tick()
+        a.manga.push({ ...siteTitle(DETECTED, "harbor", 2), addedAt: Date.now(), updatedAt: Date.now() })
+        for (let i = 0; i < 3; i++) for (const step of [() => sync(a), syncB]) await step()
+        isHarborAt(5, a, b)
+    })
+
     it.each(SEEDS)("a number lowered by hand on the copy A opened stays lowered on both (seed %i)", async seed => {
         const [a, b] = await startWith(title("y"))
         const syncB = () => siteIsOn(() => sync(b))
@@ -5924,6 +6020,19 @@ describe("a restore or import over removals the account already took", () => {
         await on(a, old)
         await converge(a, b)
         expect(everywhere(a, b)).toEqual(held("x", "y"))
+    })
+
+    it("many removals do not push out where a title moved to", async () => {
+        const [a] = await startWith(title("x"), title("y"))
+        await on(a, async () => {
+            const { getMovedTitles, recordTombstone, recordTombstones } = await import("./account")
+            await recordTombstone("x", "y")
+            await recordTombstones(Array.from({ length: 2100 }, (_, i) => `gone:${i}`))
+            const moved = await getMovedTitles()
+            expect(moved["x"]).toBe("y")
+            expect(Object.keys(moved)).toHaveLength(2000)
+            expect(moved["gone:2099"]).toBe("")
+        })
     })
 
     it("a removal taken back after a failed merge leaves no moved record", async () => {

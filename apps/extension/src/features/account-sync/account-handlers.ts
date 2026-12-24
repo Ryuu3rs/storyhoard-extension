@@ -581,6 +581,12 @@ async function stampFreshStart(manga: LibraryManga): Promise<LibraryManga> {
     return { ...manga, ...stamps }
 }
 
+// The id a title of an added site had, or would have, on a device that only detected its site.
+function detectedIdOf({ mangaUrl, sourceMangaId }: LibraryManga): string | undefined {
+    if (!mangaUrl || !URL.canParse(mangaUrl)) return undefined
+    return `${detectedSourceIdFor(new URL(mangaUrl).hostname)}:manga:${sourceMangaId}`
+}
+
 function statusPatch(status: AccountStatus): Partial<AccountProfile> {
     return {
         userId: status.userId,
@@ -792,16 +798,15 @@ async function syncOnce(run: AccountRun, token: string): Promise<AccountProfile>
 
         const library = await db.manga.toArray()
         // A detected title also leaves the account by moving under its site. Read again here while the library holds
-        // the site's title of the series, it was not removed by the reader, so it does not start over.
+        // the site's title of the series, and neither was removed by the reader, it does not start over. The site's
+        // title may be one the reader removed that another device's edit just brought back.
         const onlyMoved = ({ id, sourceId, sourceMangaId }: LibraryManga) =>
             (parked[id] === undefined ? moved[id] !== "" : moves[id] !== undefined) &&
             library.some(
                 own =>
-                    own.sourceMangaId === sourceMangaId &&
                     own.sourceId !== sourceId &&
-                    !!own.mangaUrl &&
-                    URL.canParse(own.mangaUrl) &&
-                    detectedSourceIdFor(new URL(own.mangaUrl).hostname) === sourceId
+                    moved[own.id] !== "" &&
+                    detectedIdOf(own) === `${sourceId}:manga:${sourceMangaId}`
             )
         const localIds = new Set(library.map(m => m.id))
         const shadows = new Map(
@@ -902,6 +907,11 @@ async function syncOnce(run: AccountRun, token: string): Promise<AccountProfile>
                 }
             }
             if (Object.keys(outOfDate).length > 0) await clearTombstones(outOfDate)
+            const removed = Object.keys(moved).filter(id => moved[id] === "" && tombstones[id] === undefined)
+            if (removed.length > 0) {
+                const back = new Set(library.flatMap(title => [title.id, detectedIdOf(title)]))
+                await forgetMovedTitles(removed.filter(id => back.has(id)))
+            }
             return { tombstones, outgoing }
         })
         // Each batch's removals are cleared as the account answers it, so a later batch failing does not send
