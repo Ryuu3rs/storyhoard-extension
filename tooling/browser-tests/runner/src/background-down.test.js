@@ -36,6 +36,8 @@ const LIBRARY = TITLES.map((title, i) => ({
     updatedAt: i + 1
 }))
 const NOTICE = "[data-background-down]"
+const CUT_OFF =
+    "StoryHoard was interrupted before it could answer, so this may or may not have gone through. Check before you try again."
 
 const databaseOf = install =>
     path.join(install.profile, "Default", "IndexedDB", `chrome-extension_${EXTENSION_ID}_0.indexeddb.leveldb`)
@@ -178,7 +180,7 @@ test.describe("a background killed while it waits for the account site", () => {
     let message
     let answers = false
 
-    test("known bug: the page shows the browser's own error text", async () => {
+    test("the page says the link may have gone through, not the browser's own error text", async () => {
         let asked
         const waiting = new Promise(resolve => (asked = resolve))
         await open(async (url, route) => {
@@ -195,10 +197,8 @@ test.describe("a background killed while it waits for the account site", () => {
         await account.getByRole("button", { name: "Link", exact: true }).click()
         await waiting
         await stopBackground(app)
-        await expect(message).toBeVisible()
+        await expect(message).toHaveText(CUT_OFF)
         await shoot(app, "background-killed-while-linking", message)
-        test.fail(true, "Chromium's 'message channel closed before a response was received' is not recognised")
-        await expect(message).toHaveText("Could not link this device. Try again in a moment.", { timeout: 500 })
     })
 
     test("the page stays as it was, and the next click works", async () => {

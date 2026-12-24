@@ -758,17 +758,30 @@ const TECHNICAL_TEXT = new RegExp(
     "i"
 )
 
+// The browser's words for a background that heard the request and was stopped before it answered (Chromium, then
+// Firefox). The request may have been carried out, so no page may say that it failed.
+const CUT_OFF = /message channel (is )?closed|destroyed before query|listener went out of scope/i
+const MAY_HAVE_GONE_THROUGH =
+    "StoryHoard was interrupted before it could answer, so this may or may not have gone through. Check before you try again."
+
 // The one way a page turns a failed request into words: a refused request's own sentence, a message the
 // background wrote for people, or the page's fallback when the message was written for a log. The raw failure
 // still goes to the console.
 export function readableError(cause: unknown, fallback: string): string {
     if (cause instanceof RuntimeRequestError && cause.code === INVALID_REQUEST) return cause.message
     const raw = cause instanceof Error ? cause.message.trim() : ""
-    if (!raw || TECHNICAL_TEXT.test(raw)) {
+    const cutOff = CUT_OFF.test(raw)
+    if (!raw || cutOff || TECHNICAL_TEXT.test(raw)) {
         console.warn("[StoryHoard] request failed:", cause, cause instanceof RuntimeRequestError ? cause.detail : "")
-        return fallback
+        return cutOff ? MAY_HAVE_GONE_THROUGH : fallback
     }
     return raw
+}
+
+// The same after a lead-in such as "Merge failed", which a request that was cut off goes without.
+export function readableFailure(leadIn: string, cause: unknown): string {
+    const words = readableError(cause, "try again in a moment.")
+    return words === MAY_HAVE_GONE_THROUGH ? words : `${leadIn}: ${words}`
 }
 
 // The full failure for a debug copy the user can paste to us: the message plus where the request went.

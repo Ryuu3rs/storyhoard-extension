@@ -8,6 +8,7 @@ import {
     fullRuntimeRequestSchema,
     parseRuntimeRequest,
     readableError,
+    readableFailure,
     runtimeRequestSchemaFor,
     safeParseRuntimeRequest
 } from "./runtime"
@@ -393,6 +394,27 @@ describe("failed request wording", () => {
                 fallback
             )
         ).toBe("The name is too long.")
+    })
+
+    it("never says a request failed when the background was stopped half way, as it may have been carried out", () => {
+        vi.spyOn(console, "warn").mockImplementation(() => {})
+        const words =
+            "StoryHoard was interrupted before it could answer, so this may or may not have gone through. Check before you try again."
+        for (const raw of [
+            "A listener indicated an asynchronous response by returning true, but the message channel closed before a response was received",
+            "The page keeping the extension port is moved into back/forward cache, so the message channel is closed.",
+            "Actor 'Conduits' destroyed before query 'RuntimeMessage' was resolved",
+            "Promised response from onMessage listener went out of scope"
+        ]) {
+            expect(readableError(new Error(raw), "Could not do that."), raw).toBe(words)
+            expect(readableFailure("Merge failed", new Error(raw)), raw).toBe(words)
+        }
+        expect(readableFailure("Merge failed", new Error("Failed to fetch"))).toBe(
+            "Merge failed: try again in a moment."
+        )
+        expect(readableFailure("Merge failed", new Error("That title is gone."))).toBe(
+            "Merge failed: That title is gone."
+        )
     })
 
     it("keeps the detail in a debug copy", () => {
