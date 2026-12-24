@@ -356,7 +356,7 @@ export function createAdapterFromProfile(profile: SiteProfile): SourceAdapter {
                 ? chapterNumberFromText(m.groups?.chapterText)
                 : chapterNumberFromLink(m.groups?.chapterNumber, ownUrl, profile)
             if (!read) continue
-            const numStr = textNumbered ? read : String(halfOf(ownUrl, Number(read)) ?? read)
+            const numStr = textNumbered ? read : (halfOf(ownUrl, Number(read)) ?? read)
             const listed = seen.get(numStr)
             if (listed && (textNumbered || !isPlainerAddress(ownUrl, listed.url, listed.sortKey))) continue
             const chapterTitle = scrapedTitle(m.groups?.chapterTitle, MAX_CHAPTER_TITLE_LENGTH)

@@ -1216,15 +1216,16 @@ describe("a chapter in parts, on a device with this version and one with version
         lastReadChapterNumber: 5,
         latestChapterNumber: 5
     })
-    const listHere = () => {
+    const showList = (...paths: string[]) => {
         tick()
-        const { allowedOrigins, match, ownerOf, numberOf } = detectedPageFor(site + part)!
-        const paths = [part, "/manga/quiet/chapter-5-part-1", "/manga/quiet/chapter-4", "/manga/quiet/chapter-3"]
+        const { allowedOrigins, match, ownerOf, numberOf } = detectedPageFor(site + paths[0]!)!
         const items = paths.map(path => ({ url: site + path, text: "Read" }))
         const page = { sourceId: src, allowedOrigins, match, ownerOf, numberOf, numberFromUrl: true }
         const chapters = chaptersFromObservedList({ ...page, sourceMangaId: "quiet", mangaId, items })
         return recordObservedChapters({ mangaId, chapters })
     }
+    const listHere = () =>
+        showList(part, "/manga/quiet/chapter-5-part-1", "/manga/quiet/chapter-4", "/manga/quiet/chapter-3")
     const positions = (a: Device, b: Device) =>
         [a.manga[0], b.manga[0], account.rows.get(mangaId)].map(row => row?.["lastReadChapterNumber"])
 
@@ -1320,14 +1321,7 @@ describe("a chapter in parts, on a device with this version and one with version
     it.each(SEEDS)("a half chapter before the site's own words, read as 5 and then as 5.5 (seed %i)", async seed => {
         const at = (number: string) => `/manga/quiet/chapter-${number}-vf`
         const [a, b] = await startWith({ ...stored, lastReadChapterNumber: 4, latestChapterNumber: 5.5 })
-        const listVf = () => {
-            tick()
-            const { allowedOrigins, match, ownerOf, numberOf } = detectedPageFor(site + at("5"))!
-            const items = ["5-5", "5", "4", "3"].map(number => ({ url: site + at(number), text: "Read" }))
-            const page = { sourceId: src, allowedOrigins, match, ownerOf, numberOf, numberFromUrl: true }
-            const chapters = chaptersFromObservedList({ ...page, sourceMangaId: "quiet", mangaId, items })
-            return recordObservedChapters({ mangaId, chapters })
-        }
+        const listVf = () => showList(...["5-5", "5", "4", "3"].map(at))
         await on(a, () => here(at("5-5")))
         const steps = shuffle(
             [
@@ -1353,6 +1347,72 @@ describe("a chapter in parts, on a device with this version and one with version
         }
         for (const device of [a, b]) await settled(device)
     })
+
+    const NEXT_PARTS = [
+        ["5-1-the-gate", 5.1, "5-2-the-gate", 5.2],
+        ["5-1-the-gate", 5.1, "5-2-the-key", 5.2],
+        ["5-1-the-gate", 5.1, "5-10-the-gate", 5.1],
+        ["5-the-gate", 5, "5-2-the-gate", 5.2]
+    ] as const
+    it.each(
+        NEXT_PARTS.flatMap(parts =>
+            SEEDS.flatMap(seed =>
+                (["this version", "version 0.35.3"] as const).map(other => [...parts, other, seed] as const)
+            )
+        )
+    )(
+        "%s read (%d) before %s came out (%d), with %s on the other device (seed %i)",
+        async (first, firstNumber, second, secondNumber, other, seed) => {
+            const [one, two] = [`/manga/quiet/chapter-${first}`, `/manga/quiet/chapter-${second}`] as const
+            const rest = ["/manga/quiet/chapter-4-the-calm", "/manga/quiet/chapter-3-home"]
+            const isSame = other === "this version"
+            const [a, b] = await startWith({ ...stored, lastReadChapterNumber: 4, latestChapterNumber: 4 })
+            await on(a, () => here(one))
+            expect(a.manga[0]).toMatchObject({ lastReadChapterNumber: 5, latestChapterNumber: 5 })
+            const lists = [
+                () => showList(one, ...rest),
+                () => showList(two, one, ...rest),
+                () => showList(two, ...rest)
+            ]
+            const steps = shuffle(
+                [
+                    ...lists.map(list => () => on(a, list)),
+                    () => on(a, () => here(one)),
+                    () => on(b, () => (isSame ? here(one) : visit(one, firstNumber))),
+                    ...(isSame ? lists.map(list => () => on(b, list)) : []),
+                    () => sync(a),
+                    () => sync(b),
+                    () => sync(a)
+                ],
+                rng(seed)
+            )
+            for (const step of steps) await step()
+            await converge(a, b)
+            for (const device of isSame ? [a, b] : [a]) await on(device, lists[1]!)
+            await converge(a, b)
+            for (const row of [a.manga[0], b.manga[0], account.rows.get(mangaId)]) {
+                expect(row).toMatchObject({ lastReadChapterNumber: firstNumber, latestChapterNumber: secondNumber })
+                expect(row?.progressResetAt ?? row?.latestResetAt ?? undefined).toBeUndefined()
+            }
+            for (const device of isSame ? [a, b] : [a]) {
+                const rows = device.reading.chapters as { id: string; url: string; sortKey: number }[]
+                expect(rows.map(row => [row.url, row.sortKey]).sort()).toEqual([
+                    [site + rest[1]!, 3],
+                    [site + rest[0]!, 4],
+                    ...[
+                        [site + one, firstNumber],
+                        [site + two, secondNumber]
+                    ].sort()
+                ])
+                const read = rows.find(row => row.url === site + one)!.id
+                expect((device.reading.progress as { chapterId: string }[]).map(row => row.chapterId)).toEqual([read])
+                const history = device.reading.historyEvents as { chapterId: string }[]
+                expect(new Set(history.map(event => event.chapterId))).toEqual(new Set([read]))
+                expect(device.manga[0]!.lastReadChapterId).toBe(read)
+            }
+            for (const device of [a, b]) await settled(device)
+        }
+    )
 })
 
 // A turns a site on, or adds it, while chapters of it are open in other tabs there.

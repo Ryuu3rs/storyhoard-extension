@@ -369,8 +369,9 @@ describe("halvesByEnding", () => {
 
     it.each(["-vf", "-read-online", "_vf", "-vf/", "-vf?from=list"])("reads the half before %s", ending => {
         const halfOf = siblings(`12${ending}`, `11${ending}`)
-        expect(halfOf(at(`12-5${ending}`), 12)).toBe(12.5)
-        expect(halfOf(at(`12_5${ending}`), 12)).toBe(12.5)
+        expect(halfOf(at(`12-5${ending}`), 12)).toBe("12.5")
+        expect(halfOf(at(`12_5${ending}`), 12)).toBe("12.5")
+        expect(halfOf(at(`12-10${ending}`), 12)).toBe("12.10")
         expect(halfOf(at(`12${ending}`), 12)).toBeUndefined()
         expect(halfOf(at(`12-105${ending}`), 12)).toBeUndefined()
     })
@@ -385,9 +386,47 @@ describe("halvesByEnding", () => {
         expect(siblings(...chapters)(at("14-2-years-later"), 14)).toBeUndefined()
     })
 
+    it.each([
+        ["13-1-the-gate", ["13-2-the-gate"], "13.1"],
+        ["13-2-the-gate", ["13-1-the-gate", "12-the-calm"], "13.2"],
+        ["13_3_the_gate", ["13_1_the_gate", "13_2_the_gate"], "13.3"],
+        ["13-1-the-gate", ["13-10-the-gate"], "13.1"],
+        ["13-10-the-gate", ["13-1-the-gate"], "13.10"],
+        ["13-2-the-key", ["13-1-the-gate"], "13.2"],
+        ["013-2-the-key", ["013-1-the-gate"], "13.2"],
+        ["13-2-the-gate", ["13-the-gate"], "13.2"],
+        ["14-2-years-later", ["14-3-days-to-live"], "14.2"],
+        ["1-2-vf", ["1-1-vf"], "1.2"],
+        ["1-10-vf", ["1-1-vf"], "1.10"],
+        ["2-1-vf", ["1-1-vf", "1-2-vf"], "2.1"]
+    ])("reads %s as a part beside %j", (chapter, others, part) => {
+        expect(siblings(...others)(at(chapter), Number.parseInt(part))).toBe(part)
+        expect(siblings(chapter, ...others)(at(chapter), Number.parseInt(part))).toBe(part)
+    })
+
+    it.each([
+        ["14-2-years-later", ["14-the-storm"]],
+        ["14-2-years-later", ["14-5-extra", "14-6", "14.5"]],
+        ["14-2-years-later", ["13-3-days-to-live", "15-7-seas"]],
+        ["14-2-years-later", ["14-2-days-later"]],
+        ["13-the-gate", ["13-2-the-gate", "13-3-the-key"]],
+        ["14-2-years-later", ["14-2-years-later", "14-2-years-later?from=list"]],
+        ["2-1-vf", ["1-1-vf", "3-1-vf"]],
+        ["14-105-vf", ["14-106-vf"]],
+        ["14-2024-01-05", ["14-2024-01-06"]]
+    ])("reads no part in %s beside %j", (chapter, others) => {
+        expect(siblings(chapter, ...others)(at(chapter), Number.parseInt(chapter))).toBeUndefined()
+    })
+
+    it("reads no part in the number of a series name", () => {
+        const halfOf = halvesByEnding(["/2-5-demo-chapter-2-1-the-gate", "/2-5-demo-chapter-2-2-the-gate"])
+        expect(halfOf("/2-5-demo-chapter-2-3-the-gate", 2)).toBe("2.3")
+        expect(halfOf("/2-5-demo-chapter-2-the-start", 2)).toBeUndefined()
+    })
+
     it("compares the part of the address that has the chapter, in whatever folder it is", () => {
         const halfOf = halvesByEnding(["/read/v1/demo-chapter-3-vf", "/read/v1/demo-chapter-4-vf"])
-        expect(halfOf("https://reader.example/read/v2/demo-chapter-12-5-vf", 12)).toBe(12.5)
+        expect(halfOf("https://reader.example/read/v2/demo-chapter-12-5-vf", 12)).toBe("12.5")
         expect(halfOf("https://reader.example/read/v2/other-chapter-12-5-vf", 12)).toBeUndefined()
     })
 })

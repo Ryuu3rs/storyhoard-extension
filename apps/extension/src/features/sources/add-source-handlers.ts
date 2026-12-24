@@ -344,7 +344,7 @@ function seedListHoldsUp(
     if (!here) return false
     const seedNumber = Number(seed.match.chapter && addressNumberText(seed.match.chapter, url.pathname))
     if (!Number.isFinite(seedNumber) || here.sortKey === seedNumber) return true
-    return here.sortKey === halvesByEnding(chapters.map(chapter => chapter.url))(url.href, seedNumber)
+    return here.sortKey === Number(halvesByEnding(chapters.map(chapter => chapter.url))(url.href, seedNumber))
 }
 
 // Only the list comes from a draft: everything else about the source stays its own.
