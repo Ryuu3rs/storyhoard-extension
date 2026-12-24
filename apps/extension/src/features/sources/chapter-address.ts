@@ -58,8 +58,20 @@ function readsPageAsChapter(
     return !titles.has(`${folder}/${slug}`) && !holdsNoTitle(folder) && ![...titles].some(isSeriesNumber)
 }
 
+// Every language of ISO 639-1 by its first letter, then the countries sites write instead.
 const LANGUAGE_FOLDER =
-    /^(?:en|id|es|pt|br|fr|de|it|ru|pl|tr|ar|th|vi|vn|ja|jp|ko|kr|zh|cn|tw|hk|us|gb|uk|ua|nl|sv|cs|ro|hu|el|he|fa|ms|bg|fi|mx)$/i
+    /^(?:a[abefkmnrsvyz]|b[aeghimnors]|c[aehorsuvy]|d[aevz]|e[elnostu]|f[afijory]|g[adlnuv]|h[aehiortuyz]|i[adegikostu]|j[av]|k[agijklmnorsuvwy]|l[abgilnotuv]|m[ghiklnrsty]|n[abdeglnorvy]|o[cjmrs]|p[ailst]|qu|r[mnouw]|s[acdegiklmnoqrstuvw]|t[aeghiklnorstwy]|u[gkrz]|v[eio]|w[ao]|xh|y[io]|z[ahu]|br|cn|gb|hk|jp|mx|u[as]|vn)$/i
+
+// The address of each title's series. A title without one whose name could be taken for a language ("It") gets the one
+// its name would have, so its chapters are not taken for a folder of that language.
+export function seriesAddressesOf(
+    titles: readonly { mangaUrl?: string | undefined; normalizedTitle: string }[]
+): (string | undefined)[] {
+    return titles.map(
+        ({ mangaUrl, normalizedTitle: name }) =>
+            mangaUrl ?? (LANGUAGE_FOLDER.test(name) ? `https://title.invalid/title/${name}` : undefined)
+    )
+}
 
 // "/manga/chapter/881" names only the chapter: its series part is the site's own directory, the same for every title.
 // Unless a title in the library has that very address ("/manga/read"). Two letters are a directory only when they are
@@ -75,7 +87,7 @@ function isSiteDirectory(
     if (slug.length > 2) return true
     const isTitle = (path: string | undefined) => {
         const [folder = "", name] = path?.split("/").slice(-2) ?? []
-        return name === slug && folder.length > 2 && holdsSeries(folder)
+        return name?.toLowerCase() === slug.toLowerCase() && folder.length > 2 && holdsSeries(folder)
     }
     return LANGUAGE_FOLDER.test(slug) && !titles.some(isTitle)
 }

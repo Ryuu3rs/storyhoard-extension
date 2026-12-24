@@ -642,7 +642,9 @@ describe("a site whose chapter addresses end in their first page", () => {
         "/read/chapter/475/1.html",
         "/manga/episode/475/1",
         "/en/chapter/475/1",
-        "/manga/en/chapter/475/1"
+        "/manga/en/chapter/475/1",
+        "/da/chapter/475/1",
+        "/manga/hi/chapter/475/1"
     ])("never makes a title of the site's own directory, where %s names only a chapter", async path => {
         await db.manga.bulkPut([
             pulled("f1", B_ID, at("/manga/demo-title"), { lastReadChapterNumber: 5, lastReadChapterUrl: at(path) }),
@@ -657,6 +659,43 @@ describe("a site whose chapter addresses end in their first page", () => {
             ["f1", 5],
             ["f2", 9]
         ])
+        expect(await db.chapters.count()).toBe(0)
+    })
+
+    const withoutAddress = async (name: string, own: string) => {
+        const { mangaUrl: _none, ...row } = pulled("f1", B_ID, "", {
+            title: name,
+            normalizedTitle: name.toLowerCase(),
+            sourceUrl: at(own),
+            lastReadChapterNumber: 5,
+            lastReadChapterUrl: at(own)
+        })
+        await db.manga.put(row)
+        const profile = await librarySiteProfile(B_ID)
+        if (profile) await saveLibrarySiteProfile(profile)
+        await resyncStoredArchProfiles()
+    }
+
+    it.each([
+        ["XO", "/manga/xo/chapter-"],
+        ["It", "/manga/it/chapter-"],
+        ["Id", "/read/id/"],
+        ["Br", "/en/manga/br/chapter-"]
+    ])("is turned on from a title %s with no series address, read at %s", async (name, chapter) => {
+        await withoutAddress(name, `${chapter}5`)
+        expect(kindOf(`${chapter}6`)).toBe("chapter")
+    })
+
+    it.each([
+        ["Demo Title", "/en/chapter/"],
+        ["Demo Title", "/manga/it/chapter/"],
+        ["1984", "/manga/demo-title/1984/"]
+    ])("records nothing for a title %s with no series address, read at %s", async (name, chapter) => {
+        await withoutAddress(name, `${chapter}1`)
+        const next = chapter.endsWith("1984/") ? `${chapter}1` : `${chapter}881`
+        await handleTabUpdated(7, { url: at(next) }, { url: at(next) })
+        await read(next)
+        expect((await db.manga.toArray()).map(row => [row.id, row.lastReadChapterNumber])).toEqual([["f1", 5]])
         expect(await db.chapters.count()).toBe(0)
     })
 

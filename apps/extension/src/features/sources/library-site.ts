@@ -12,7 +12,7 @@ import { OFFICIAL_SITES_DEFAULT, isOfficialHost } from "./official-sources"
 import { isStillSample } from "../../core/sample-rows"
 import { isAddableUrl, isPublicSuffixHost } from "./source-scope"
 import { getSourceById } from "./sources"
-import { seriesKeyOfChapterAddress, seriesKeyOfSeriesAddress } from "./chapter-address"
+import { seriesAddressesOf, seriesKeyOfChapterAddress, seriesKeyOfSeriesAddress } from "./chapter-address"
 
 const MAX_ROWS_READ = 50
 
@@ -161,7 +161,7 @@ export async function librarySiteProfile(sourceId: string): Promise<SiteProfile 
         }
     }
     if (!host) return undefined
-    const titleAddresses = rows.map(manga => manga.mangaUrl)
+    const titleAddresses = seriesAddressesOf(rows)
     for (const from of ["own-series", "any", "none"] as const) {
         for (const manga of rows) {
             const profile = profileFromRow(sourceId, manga, host, from, titleAddresses)
