@@ -341,6 +341,17 @@ describe("titles a stopped-listing site is about", () => {
         ])
     })
 
+    it("leaves out titles that only update when the reader visits", () => {
+        const groups = groupUpdateProblems({
+            shortLists: { s1: 1 },
+            listTitles: [
+                { mangaId: "a", sourceId: "s1", kind: "short" },
+                { mangaId: "b", sourceId: "s1", kind: "visit" }
+            ]
+        })
+        expect(groups.short).toEqual([{ sourceId: "s1", count: 1, mangaIds: ["a"] }])
+    })
+
     it("gives a stopped site no title count when the checks counted none, but still counts it as one problem", () => {
         const groups = groupUpdateProblems({}, degraded)
         expect(groups.broken).toEqual([{ sourceId: "s", count: 0, mangaIds: [], state: "degraded" }])

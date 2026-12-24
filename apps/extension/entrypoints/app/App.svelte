@@ -402,7 +402,7 @@
         failedTitleIds?: Record<string, string[]>
         notReachedIds?: Record<string, string[]>
         pausedUntil?: Record<string, number>
-        listTitles?: Array<{ mangaId: string; sourceId: string; kind: "empty" | "short" }>
+        listTitles?: Array<{ mangaId: string; sourceId: string; kind: "empty" | "short" | "visit" }>
     } | null>(null)
     // Added sites that keep a title tracked but cannot list chapters. Their titles are flagged
     // "tracking only" in the title detail, because new chapters are never auto-detected for them.
@@ -1901,12 +1901,21 @@
             {#if account.showSyncDataPrompt}
                 <div class="announce announce-warning" role="status">
                     <div class="announce-body">
-                        <strong>Firefox needs your permission to sync</strong>
-                        <span
-                            >Your weeb.ltd account sync, GitHub backup and AniList list sync send your reading history
-                            (titles, chapter links and progress). Nothing is sent until you allow it.</span>
+                        {#if account.syncDataUnsupported}
+                            <strong>Update Firefox to sync</strong>
+                            <span
+                                >This version of Firefox can't ask for the permission to send your reading history, so
+                                nothing is sent.</span>
+                        {:else}
+                            <strong>Firefox needs your permission to sync</strong>
+                            <span
+                                >Your weeb.ltd account sync, GitHub backup and AniList list sync send your reading
+                                history (titles, chapter links and progress). Nothing is sent until you allow it.</span>
+                        {/if}
                     </div>
-                    <button type="button" class="btn-sm" onclick={() => void account.allowSyncData()}>Allow</button>
+                    {#if !account.syncDataUnsupported}
+                        <button type="button" class="btn-sm" onclick={() => void account.allowSyncData()}>Allow</button>
+                    {/if}
                 </div>
             {/if}
             <UsageNotice onsettings={next => settingsStore.set(next)} onsettled={shown => (usageNoticeShown = shown)} />

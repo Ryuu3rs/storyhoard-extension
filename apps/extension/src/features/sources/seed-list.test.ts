@@ -328,6 +328,40 @@ describe("a visit gives a recognition-only seed its chapter list", () => {
         expect(row?.derivedList).toMatchObject({ listSource: "tab" })
         expect(updateModeOf(SEED_ID)).toBe("auto")
     })
+
+    describe("on Firefox for Android, where a tab shows in the reader's tab tray", () => {
+        const runtime = { getPlatformInfo: async () => ({ os: "android" }) }
+        beforeEach(() => void Object.assign(browser, { runtime }))
+        afterEach(() => void Reflect.deleteProperty(browser, "runtime"))
+
+        it("opens no tab on a visit", async () => {
+            await installSeed()
+            titlePage = "<html><head><title>Demo Title</title></head><body>Loading</body></html>"
+            fetchChapterHtmlViaTabMock.mockResolvedValue(seriesPage(5))
+
+            await deriveSeedListOnVisit(7, CHAPTER_URL)
+
+            expect(fetchChapterHtmlViaTabMock).not.toHaveBeenCalled()
+            expect(isTrackingOnlySource(SEED_ID)).toBe(true)
+        })
+
+        it("takes a list the plain fetch reads on a visit", async () => {
+            await installSeed()
+            await deriveSeedListOnVisit(7, CHAPTER_URL)
+            expect(updateModeOf(SEED_ID)).toBe("auto")
+        })
+
+        it("reads the list in a tab when the reader sets the site up, and says it updates on a visit", async () => {
+            await installSeed()
+            titlePage = "<html><head><title>Demo Title</title></head><body>Loading</body></html>"
+            fetchChapterHtmlViaTabMock.mockResolvedValue(seriesPage(5))
+
+            const added = await addSourceFromTab({ url: CHAPTER_URL, tabId: 7 })
+
+            expect(fetchChapterHtmlViaTabMock).toHaveBeenCalled()
+            expect(added).toMatchObject({ ok: true, tier: "tab", updateMode: "on-visit" })
+        })
+    })
 })
 
 describe("running it again changes nothing", () => {
