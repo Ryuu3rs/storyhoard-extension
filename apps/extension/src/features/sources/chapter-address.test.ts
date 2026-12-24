@@ -23,6 +23,11 @@ describe("the series a chapter address names", () => {
         expect(keyOf(chapterWith(tail), "learn")).toBe("demo-title")
     })
 
+    it("reads the first page as the chapter", () => {
+        expect(keyOf(chapterWith("/1"), "turn-on")).toBe("demo-title")
+        expect(keyOf(chapterWith("/1"), "learn")).toBe("demo-title")
+    })
+
     it.each(["/fullscreen", "/single-page", "/night_mode"])(
         "turns a site on from %s but never learns from it",
         tail => {
@@ -52,7 +57,6 @@ describe("the series a chapter address names", () => {
         "/download-zip",
         "/report-error",
         "/comments-section",
-        "/1",
         "/2",
         "/page-2",
         "/raw/1",

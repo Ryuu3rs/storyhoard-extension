@@ -119,7 +119,14 @@ describe("turning a site on from a chapter address that ends in a word", () => {
         }
     )
 
-    it.each(["download", "report", "print", "share", "comments", "discuss", "replies", "dl", "1", "raw/1"])(
+    it("turns the site on with chapter pages for the first page of a chapter, and not for its second", async () => {
+        const adapter = createAdapterFromProfile(await turnedOnFrom("1"))
+        const kindOf = (page: number) => adapter.match(new URL(`https://${B_HOST}/manga/other-title/chapter-9/${page}`))
+        expect(kindOf(1)).toBe("chapter")
+        expect(kindOf(2)).toBe("none")
+    })
+
+    it.each(["download", "report", "print", "share", "comments", "discuss", "replies", "dl", "2", "raw/1"])(
         "turns the site on without chapter pages for /chapter-4/%s",
         async word => {
             expect((await turnedOnFrom(word)).match.chapter).toBeUndefined()
