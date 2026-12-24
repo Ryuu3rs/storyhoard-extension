@@ -434,6 +434,64 @@ describe("a chapter published in parts", () => {
             expect(await numbers()).toEqual([4, 5, 5.5, 6])
         })
 
+        const SEEDS = [1, 2, 3, 4, 5, 6, 7, 8]
+        it.each(SEEDS.flatMap(seed => ["listed", "visited", "added"].map(kind => [kind, seed] as const)))(
+            "keeps the mark, the history and the position in any order (%s row, seed %i)",
+            async (kind, seed) => {
+                let state = seed * 7919
+                const random = () => (state = (state * 1103515245 + 12345) & 0x7fffffff) / 0x80000000
+                const { open, list, readTo } = await withPartAsFive(HALF, kind === "added", LIST, at("4.html"))
+                if (kind === "visited") await asVisitRow(5)
+                const steps = [WHOLE, WHOLE, HALF, "list", "list"]
+                    .map(step => ({ step, at: random() }))
+                    .sort((a, b) => a.at - b.at)
+                    .map(({ step }) => step)
+                const opened = [HALF]
+                let position = await readTo()
+                for (const step of steps) {
+                    if (step === "list") await list()
+                    else {
+                        opened.push(step)
+                        await open(step)
+                    }
+                    expect(await read(), steps.join(" ")).toEqual([...new Set(opened)].sort())
+                    expect(await readTo(), steps.join(" ")).toBeGreaterThanOrEqual(position)
+                    position = await readTo()
+                }
+                expect(await rows()).toEqual(LIST.map(([path, number]) => [number, path]).reverse())
+                expect(position).toBe(5.5)
+                const history = await db.historyEvents.toArray()
+                const ids = (await db.chapters.toArray()).filter(row => row.sortKey % 5 < 1 && row.sortKey >= 5)
+                expect(history.map(event => event.chapterId).sort()).toEqual(ids.flatMap(({ id }) => [id, id]).sort())
+                expect(vi.mocked(notifyNewChapters).mock.calls.flat(2)).toEqual(
+                    kind === "added" ? [] : expect.any(Array)
+                )
+            }
+        )
+
+        it("the whole chapter opened without reading leaves the half where it was read to", async () => {
+            settings.markReadOnVisit = false
+            const { open, readTo } = await withPartAsFive(HALF, false, LIST)
+            await asVisitRow(5)
+            await open(WHOLE)
+            expect(await rows()).toEqual([
+                [4, at("4.html")],
+                [5, WHOLE],
+                [5.5, HALF]
+            ])
+            expect(await read()).toEqual([HALF])
+            expect(await readTo()).toBe(5.5)
+        })
+
+        it("a position set back moves to the chapter opened, not to the half read before", async () => {
+            const { open, readTo } = await withPartAsFive(HALF, false, LIST)
+            await asVisitRow(5)
+            await setChapterNumbers(`${SITE}:manga:lantern-keeper`, { lastReadChapterNumber: 3 })
+            await open(WHOLE)
+            expect(await readTo()).toBe(5)
+            expect(await read()).toEqual([HALF, WHOLE].sort())
+        })
+
         it("the day of a date is no half chapter", async () => {
             const dated = at("5-2024-05-06.html")
             const { open } = await withPartAsFive(dated, false, [[WHOLE, 5], ...LIST.slice(3)])
@@ -441,6 +499,18 @@ describe("a chapter published in parts", () => {
             expect(await numbers()).toEqual([4, 5])
         })
     })
+
+    // The row of this number as a visit left it, on a title without a list.
+    const asVisitRow = async (number: number) => {
+        const listed = `${SITE}:chapter:lantern-keeper:${number}`
+        const [chapter, progress] = await Promise.all([db.chapters.get(listed), db.progress.get(listed)])
+        const id = `${chapter!.mangaId}:ext:ch-${number}`
+        await Promise.all([db.chapters.delete(listed), db.progress.delete(listed)])
+        await db.chapters.put({ ...chapter!, id, title: `Chapter ${number}` })
+        await db.progress.put({ ...progress!, chapterId: id })
+        await db.historyEvents.where("chapterId").equals(listed).modify({ chapterId: id })
+        await db.manga.update(chapter!.mangaId, { lastReadChapterId: id, latestChapterId: id })
+    }
 
     // A title whose row 5, from an older list, is one of the parts of that chapter.
     const withPartAsFive = async (part: string, added: boolean, list: [string, number][], from = at("4-the-road")) => {
