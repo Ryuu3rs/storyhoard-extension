@@ -25,7 +25,8 @@
         countFixProblems,
         groupUpdateProblems,
         hasFixItWork,
-        relinkCandidates
+        relinkCandidates,
+        waitingCount
     } from "../../src/features/sources/fix-it-groups"
     import {
         PROFILE_HEALTH_KEY,
@@ -398,6 +399,8 @@
         emptyLists?: Record<string, number>
         shortLists?: Record<string, number>
         failedTitleIds?: Record<string, string[]>
+        notReachedIds?: Record<string, string[]>
+        pausedUntil?: Record<string, number>
         listTitles?: Array<{ mangaId: string; sourceId: string; kind: "empty" | "short" }>
     } | null>(null)
     // Added sites that keep a title tracked but cannot list chapters. Their titles are flagged
@@ -1678,11 +1681,12 @@
     const relinkCount = $derived(Math.max(relinkTitleRows.length, relinkTotal))
     const sourcesProblemCount = $derived(Math.max(fixProblemCount, relinkTotal))
     const onFixUpdates = $derived(nav.section === "Sources" && sourcesPage === "fix")
+    const notReachedCount = $derived(waitingCount(updateProblems))
     const lastCheckLine = $derived(
         updateStatus?.checkedAt
             ? updateStatus.scheduled
                 ? `Last scheduled run ${new Date(updateStatus.checkedAt).toLocaleString()} - ${updateStatus.checked} of ${updateStatus.eligible ?? updateStatus.checked} titles checked, ${updateStatus.updated} updated, ${updateStatus.failed} failed`
-                : `Last checked ${new Date(updateStatus.checkedAt).toLocaleString()} - ${updateStatus.updated} updated, ${updateStatus.failed} failed`
+                : `Last checked ${new Date(updateStatus.checkedAt).toLocaleString()} - ${updateStatus.updated} updated, ${updateStatus.failed} failed${notReachedCount > 0 ? `, ${notReachedCount} not checked yet` : ""}`
             : ""
     )
 </script>

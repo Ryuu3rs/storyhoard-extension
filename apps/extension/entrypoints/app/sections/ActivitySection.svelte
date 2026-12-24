@@ -234,6 +234,10 @@
                 </span>
                 {#if updateProgress.running && updateProgress.currentTitle}
                     <span class="progress-current muted">- currently checking {updateProgress.currentTitle}</span>
+                {:else if !updateProgress.running && updateProgress.done < updateProgress.total}
+                    <span class="muted" data-check-cut-short>
+                        - {updateProgress.total - updateProgress.done} not checked yet. The next check starts with them.
+                    </span>
                 {:else if !updateProgress.running}
                     <span class="progress-done">Done ✓</span>
                 {/if}

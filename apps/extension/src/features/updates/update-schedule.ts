@@ -44,6 +44,12 @@ function checkedAt(lastChecked: LastChecked, id: string, now: number): number | 
 }
 
 // Never-checked titles come first, then the longest-unchecked.
+export function oldestCheckFirst(titles: LibraryManga[], lastChecked: LastChecked, now: number): LibraryManga[] {
+    return [...titles].sort(
+        (a, b) => (checkedAt(lastChecked, a.id, now) ?? 0) - (checkedAt(lastChecked, b.id, now) ?? 0)
+    )
+}
+
 export function selectDueTitles(
     titles: LibraryManga[],
     lastChecked: LastChecked,
@@ -51,12 +57,11 @@ export function selectDueTitles(
     autoPauseDays: number,
     now: number
 ): LibraryManga[] {
-    return titles
-        .filter(item => {
-            const last = checkedAt(lastChecked, item.id, now)
-            return last === undefined || now - last >= effectiveIntervalMs(item, intervalMinutes, autoPauseDays, now)
-        })
-        .sort((a, b) => (checkedAt(lastChecked, a.id, now) ?? 0) - (checkedAt(lastChecked, b.id, now) ?? 0))
+    const due = titles.filter(item => {
+        const last = checkedAt(lastChecked, item.id, now)
+        return last === undefined || now - last >= effectiveIntervalMs(item, intervalMinutes, autoPauseDays, now)
+    })
+    return oldestCheckFirst(due, lastChecked, now)
 }
 
 export type RunBudget = { wallMs: number; maxTitles: number }
@@ -76,7 +81,8 @@ export function hostOf(url: string): string | undefined {
     }
 }
 
-export type HostBackoff = Record<string, { until: number; step: number }>
+// limited: the site answered 429. A manual check waits for these too, but not for other refusals.
+export type HostBackoff = Record<string, { until: number; step: number; limited?: true }>
 
 const BACKOFF_BASE_MS = 30 * MINUTE_MS
 const BACKOFF_MAX_MS = 6 * 60 * MINUTE_MS
@@ -93,9 +99,21 @@ export function isBackedOff(backoff: HostBackoff, host: string, now: number): bo
     return entry !== undefined && backoffUntil(entry, now) > now
 }
 
-export function recordHostBlock(backoff: HostBackoff, host: string, now: number): void {
+export function isRateLimited(backoff: HostBackoff, host: string, now: number): boolean {
+    return backoff[host]?.limited === true && isBackedOff(backoff, host, now)
+}
+
+// A site's own Retry-After replaces the usual wait, but is never less than a minute or more than the maximum.
+export function recordHostBlock(
+    backoff: HostBackoff,
+    host: string,
+    now: number,
+    limit?: { retryAfterMs?: number | undefined }
+): void {
     const step = (backoff[host]?.step ?? -1) + 1
-    backoff[host] = { until: now + Math.min(BACKOFF_BASE_MS * 2 ** step, BACKOFF_MAX_MS), step }
+    const wait =
+        limit?.retryAfterMs === undefined ? BACKOFF_BASE_MS * 2 ** step : Math.max(limit.retryAfterMs, MINUTE_MS)
+    backoff[host] = { until: now + Math.min(wait, BACKOFF_MAX_MS), step, ...(limit ? { limited: true } : {}) }
 }
 
 export function recordHostSuccess(backoff: HostBackoff, host: string): void {
@@ -145,7 +163,10 @@ export class HostQueue<T> {
         for (const [host, queue] of this.queues) {
             const head = queue[0]
             if (!head) continue
-            const readyAt = (this.lastAt.get(host) ?? -Infinity) + this.minGapMs
+            // A stamp ahead of the clock means the clock moved back, and costs one full gap at most.
+            const last = Math.min(this.lastAt.get(host) ?? -Infinity, now)
+            this.lastAt.set(host, last)
+            const readyAt = last + this.minGapMs
             if (readyAt <= now) {
                 if (!best || head.order < best.order) best = { host, order: head.order }
             } else {

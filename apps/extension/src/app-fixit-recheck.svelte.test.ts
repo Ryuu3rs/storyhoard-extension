@@ -1,10 +1,11 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
+import type { UpdateStatusLike } from "./features/sources/fix-it-groups"
 import { press, stubDocument } from "./test-support/mounted-page"
 
 stubDocument()
 
 type Run = { running: boolean; done: number; total: number; startedAt: number; checked?: number }
-type Request = { type: string; sourceIds?: string[] }
+type Request = { type: string; sourceIds?: string[]; mangaIds?: string[] }
 
 let stored: Record<string, unknown>
 let ack: unknown
@@ -42,13 +43,13 @@ const stopsShort = (checkedAt: number) => ({
 })
 const ended: Run = { running: false, done: 5, total: 5, startedAt: 1_000, checked: 5 }
 
-async function openFixIt() {
+async function openFixIt(status: ReturnType<typeof stopsShort> & UpdateStatusLike = stopsShort(1)) {
     const { flushSync, mount, unmount } = await import("svelte")
     const { default: FixIt } = await import("../entrypoints/app/FixIt.svelte")
     const target = document.createElement("div")
     document.body.append(target)
     const props = $state({
-        status: stopsShort(1),
+        status,
         progress: ended as Run | null,
         sourceName: () => "Source 1",
         siteSessions: [],
@@ -74,6 +75,10 @@ async function openFixIt() {
         button,
         settle,
         text: () => target.textContent ?? "",
+        clickRetry: async () => {
+            press([...target.querySelectorAll("button")].find(b => b.textContent?.trim() === "Retry now")!)
+            await settle()
+        },
         clickReread: async () => {
             press(button()!)
             await settle()
@@ -160,3 +165,21 @@ describe("the re-check on a list that stops short", { timeout: 30_000 }, () => {
         await page.close()
     })
 })
+
+it("says which titles wait for their site, and retries only those and the failed ones", async () => {
+    const page = await openFixIt({
+        ...stopsShort(1),
+        errors: [{ mangaId: "f1", title: "Failed", message: "", sourceId: SITE, cause: "http-429" }],
+        failedTitleIds: { [SITE]: ["f1", "f2"] },
+        notReachedIds: { [SITE]: ["n1", "n2"] },
+        pausedUntil: { [SITE]: Date.now() + 600_000 }
+    })
+    expect(page.text()).toMatch(/Source 1 · 2 titles\.\s+Not checked yet: the site asked for a pause\. Nothing is sent/)
+
+    await page.clickRetry()
+    expect(sent.find(request => request.type === "updates:check")).toEqual({
+        type: "updates:check",
+        mangaIds: ["n1", "n2", "f1", "f2"]
+    })
+    await page.close()
+}, 30_000)

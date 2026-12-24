@@ -3,6 +3,7 @@ import {
     createBoundedRequestClient,
     matchesSourceDomain,
     type SourceChallengeError,
+    type SourceRequestError,
     type ResolveMangaInput,
     type SourceContext,
     type SourceManga,
@@ -152,7 +153,11 @@ function requestScopeFor(sourceId: string): { allowedOrigins: readonly string[];
         : { allowedOrigins: SOURCE_ORIGINS, requirePublicHttps: false }
 }
 
-export type UpdateCheckRequest = { onChallenge: (error: SourceChallengeError) => void }
+export type UpdateCheckRequest = {
+    onChallenge?: (error: SourceChallengeError) => void
+    // The site's rate limit: nothing more is sent to it for this operation.
+    onRateLimit?: (error: SourceRequestError) => void
+}
 
 function createSourceContext(
     sourceId: string,
@@ -175,7 +180,8 @@ function createSourceContext(
         cache: getSourceResponseCache(sourceId),
         cacheMaxEntries: SOURCE_RESPONSE_CACHE_MAX,
         // Only an update check may use a session the user turned on. Every other path stays cookieless.
-        ...(check ? { sessionOrigins: siteSessionOrigins(), onChallenge: check.onChallenge } : {}),
+        ...(check?.onChallenge ? { sessionOrigins: siteSessionOrigins(), onChallenge: check.onChallenge } : {}),
+        ...(check?.onRateLimit ? { onRateLimit: check.onRateLimit } : {}),
         ...(rateLimit ? { rateLimit } : {}),
         ...(overrides?.maxRetries !== undefined ? { maxRetries: overrides.maxRetries } : {})
     })
@@ -266,11 +272,10 @@ export async function resolveMangaMetadata(manga: {
     }
 }
 
-export async function resolveGenresFor(manga: {
-    sourceId: string
-    sourceMangaId?: string
-    mangaUrl?: string
-}): Promise<string[]> {
+export async function resolveGenresFor(
+    manga: { sourceId: string; sourceMangaId?: string; mangaUrl?: string },
+    check?: UpdateCheckRequest
+): Promise<string[]> {
     const source = sourceRegistry.get(manga.sourceId)
     if (!source?.resolveGenres) return []
     const input: { sourceMangaId?: string; url?: URL } = {}
@@ -286,7 +291,7 @@ export async function resolveGenresFor(manga: {
     try {
         return await source.resolveGenres(
             input,
-            createSourceContext(source.manifest.id, source.manifest.requestRateLimit)
+            createSourceContext(source.manifest.id, source.manifest.requestRateLimit, undefined, check)
         )
     } catch {
         return []
@@ -684,13 +689,18 @@ export async function listChaptersBySource(
     return chapters
 }
 
-export async function findMovedSeriesFor(item: LibraryManga, link: SourceLinkRecord, chapterUrls: readonly URL[]) {
+export async function findMovedSeriesFor(
+    item: LibraryManga,
+    link: SourceLinkRecord,
+    chapterUrls: readonly URL[],
+    check?: UpdateCheckRequest
+) {
     const source = sourceRegistry.get(link.sourceId)
     const sourceMangaId = link.sourceMangaId ?? item.sourceMangaId
     if (!source?.findMovedSeries || !sourceMangaId) return null
     return source.findMovedSeries(
         { sourceMangaId, title: item.title, chapterUrls },
-        createSourceContext(source.manifest.id, source.manifest.requestRateLimit)
+        createSourceContext(source.manifest.id, source.manifest.requestRateLimit, undefined, check)
     )
 }
 

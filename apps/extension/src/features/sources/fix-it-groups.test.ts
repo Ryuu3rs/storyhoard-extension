@@ -10,9 +10,36 @@ import {
     hasFixItWork,
     isHostnameTitle,
     relinkCandidates,
+    retryTitleIds,
     siteProblemCount,
-    siteTitleNames
+    siteTitleNames,
+    waitingLine
 } from "./fix-it-groups"
+
+describe("titles left out because their site asked for a pause", () => {
+    const status = {
+        errors: [
+            { mangaId: "gone", title: "Gone", message: "", sourceId: "s1", cause: "http-404" },
+            { mangaId: "busy", title: "Busy", message: "", sourceId: "s1", cause: "http-429" }
+        ],
+        failedTitleIds: { s1: ["gone", "busy", "unlisted"] },
+        notReachedIds: { s1: ["n1", "n2"], s2: [] },
+        pausedUntil: { s1: 5_000 }
+    }
+
+    it("are shown and counted as waiting, not as failed", () => {
+        const groups = groupUpdateProblems(status)
+        expect(groups.waiting).toEqual([{ sourceId: "s1", mangaIds: ["n1", "n2"], until: 5_000 }])
+        expect(countFixProblems(groups)).toBe(4)
+        expect(hasFixItWork(groupUpdateProblems({ notReachedIds: { s1: ["n1"] } }))).toBe(true)
+        expect(waitingLine(5_000, 1_000)).toMatch(/Nothing is sent to it before .+\./)
+        expect(waitingLine(5_000, 6_000)).toContain("The next check starts with these titles.")
+    })
+
+    it("are retried with every failed title, also one no row names, but not with a title whose page is gone", () => {
+        expect(retryTitleIds(status, groupUpdateProblems(status)).sort()).toEqual(["busy", "n1", "n2", "unlisted"])
+    })
+})
 
 describe("groupUpdateProblems", () => {
     it("sorts problems by the action that fixes them", () => {
@@ -119,6 +146,7 @@ describe("groupUpdateProblems", () => {
             visit: [],
             lost: [],
             retry: [],
+            waiting: [],
             tooLong: [],
             short: [],
             broken: [],

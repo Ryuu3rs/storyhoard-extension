@@ -211,3 +211,123 @@ describe("a check started right after another one ended", () => {
         expect(asked[1]!.from - movedTo).toBe(400)
     })
 })
+
+describe("a site that answers 429", () => {
+    const asked: string[] = []
+    let limitAfter = Infinity
+    let retryAfterMs: number | undefined
+    const answered = (count: number, site: string) => asked.filter(id => id.startsWith(site)).length > count
+    beforeEach(() => {
+        asked.length = 0
+        limitAfter = Infinity
+        retryAfterMs = undefined
+        store.set("updateStatus", { checked: 0, updated: 0, failed: 0, checkedAt: 1 })
+        m.list.mockImplementation(async (item: LibraryManga) => {
+            m.now += 1_000
+            asked.push(item.id)
+            if (item.sourceId === "s-one" && answered(limitAfter, "s-one"))
+                throw new SourceRequestError("Request failed with status 429", 429, { retryAfterMs })
+            return []
+        })
+    })
+    const fill = async (site: string, count: number) => {
+        for (let i = 0; i < count; i++) await seed(`${site}-${String(i).padStart(3, "0")}`, site, `${site}.test`)
+    }
+    const status = () =>
+        store.get("updateStatus") as {
+            failed: number
+            failedTitleIds: Record<string, string[]>
+            notReachedIds?: Record<string, string[]>
+            pausedUntil?: Record<string, number>
+        }
+
+    it("is asked for nothing more in a manual check, and the titles left over are named as not reached", async () => {
+        const { checkUpdates } = await import("./handlers")
+        await fill("s-one", 91)
+        await fill("s-two", 5)
+        limitAfter = 65
+        retryAfterMs = 10 * 60_000
+
+        await checkUpdates()
+
+        expect(asked.filter(id => id.startsWith("s-one"))).toHaveLength(66)
+        expect(asked.filter(id => id.startsWith("s-two"))).toHaveLength(5)
+        expect(status().failedTitleIds).toEqual({ "s-one": ["s-one-065"] })
+        expect(status().notReachedIds!["s-one"]).toHaveLength(25)
+        const until = status().pausedUntil!["s-one"]!
+        expect(until - m.now).toBeLessThanOrEqual(10 * 60_000)
+        expect(until - m.now).toBeGreaterThan(9 * 60_000)
+        expect(store.get("updateProgress")).toMatchObject({ running: false, done: 71, total: 96, checked: 71 })
+    })
+
+    it("gets nothing from a retry until its pause ends, then only the titles that are left", async () => {
+        const { checkUpdates } = await import("./handlers")
+        await fill("s-one", 10)
+        limitAfter = 6
+        await checkUpdates()
+        const left = [...status().failedTitleIds["s-one"]!, ...status().notReachedIds!["s-one"]!].sort()
+        expect(left).toEqual(["s-one-006", "s-one-007", "s-one-008", "s-one-009"])
+        const until = status().pausedUntil!["s-one"]!
+
+        asked.length = 0
+        await checkUpdates(undefined, left)
+        expect(asked).toEqual([])
+        expect(status()).toMatchObject({ failed: 0, notReachedIds: { "s-one": left } })
+        expect(status().pausedUntil!["s-one"]).toBe(until)
+
+        limitAfter = Infinity
+        await checkUpdates(undefined, [left[3]!])
+        expect(asked, "one title asked for by itself goes through").toEqual([left[3]])
+        await checkUpdates(undefined, left.slice(0, 3))
+        expect(asked.slice(1).sort()).toEqual(left.slice(0, 3))
+        expect(status()).toMatchObject({ failed: 0, notReachedIds: {} })
+    })
+
+    it.each(["manual", "scheduled"])("has the titles it left out checked first by the next %s run", async kind => {
+        const { checkScheduledUpdates, checkUpdates } = await import("./handlers")
+        every(720)
+        await fill("s-one", 6)
+        await checkUpdates()
+        asked.length = 0
+        m.now += 60_000
+        limitAfter = 3
+        await checkUpdates()
+        const left = status().notReachedIds!["s-one"]!
+        expect(left).toHaveLength(2)
+
+        m.now += 31 * 60_000
+        asked.length = 0
+        limitAfter = Infinity
+        await (kind === "manual" ? checkUpdates() : checkScheduledUpdates())
+        expect(asked.slice(0, 2).sort()).toEqual([...left].sort())
+        if (kind === "scheduled") expect(asked, "the others are not due yet").toHaveLength(2)
+    })
+})
+
+it("spaces a manual check per site, and lets the other sites go on meanwhile", async () => {
+    const { checkUpdates } = await import("./handlers")
+    const sites = Array.from({ length: 10 }, (_, i) => `site-${i}`)
+    const unregister = registerFakeSites(...sites)
+    const took = async (count: number, over: string[]) => {
+        await Promise.all([db.manga.clear(), db.sourceLinks.clear()])
+        invalidateAllViews()
+        for (let i = 0; i < count; i++) {
+            const site = over[i % over.length]!
+            await seed(`t${i}`, site, `${site}.test`)
+        }
+        store.delete("updateLastChecked")
+        m.now += 10_000
+        const from = m.now
+        await checkUpdates()
+        return (m.now - from) / 1000
+    }
+    m.list.mockImplementation(async () => {
+        m.now += 1_000
+        return []
+    })
+
+    // With the fixed 400 ms after every title these took 127 s and 420 s.
+    expect(await took(91, sites.slice(0, 1))).toBe(271)
+    expect(await took(300, sites)).toBe(300)
+    unregister()
+})

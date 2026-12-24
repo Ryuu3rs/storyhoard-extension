@@ -77,6 +77,9 @@ export type BoundedRequestClientOptions = {
     sessionOrigins?: readonly string[]
     // Told about every bot challenge seen, including one an adapter goes on to swallow.
     onChallenge?: (error: SourceChallengeError) => void
+    // Told about a 429, including one an adapter goes on to swallow. With it a 429 is not asked again, and every
+    // later request of this client fails with the same error without being sent.
+    onRateLimit?: (error: SourceRequestError) => void
 }
 
 type ClientRequest = {
@@ -90,6 +93,13 @@ const defaultSleep = (ms: number): Promise<void> => new Promise(resolve => setTi
 
 function isRedirect(response: FetchResponse): boolean {
     return response.type === "opaqueredirect" || (response.status >= 300 && response.status < 400)
+}
+
+// Retry-After is a number of seconds or a date.
+function retryAfterMs(value: string | undefined, now: number): number | undefined {
+    if (!value) return undefined
+    const wait = /^\s*\d+\s*$/.test(value) ? Number(value) * 1000 : Date.parse(value) - now
+    return wait > 0 ? wait : undefined
 }
 
 function isRetryable(error: unknown): boolean {
@@ -204,6 +214,7 @@ export function createBoundedRequestClient(options: BoundedRequestClientOptions)
 
     let requestCount = 0
     let nextAllowedAt = 0
+    let rateLimited: SourceRequestError | undefined
 
     // Dedupe concurrent identical GETs. Keyed by URL string; the entry lives only
     // while the underlying fetch is in flight (no time-based caching).
@@ -235,6 +246,7 @@ export function createBoundedRequestClient(options: BoundedRequestClientOptions)
         }
         requestCount += 1
         await waitForRateSlot()
+        if (rateLimited) throw rateLimited
 
         const controller = new AbortController()
         const timeout = setTimeout(() => controller.abort(), options.timeoutMs)
@@ -289,9 +301,17 @@ export function createBoundedRequestClient(options: BoundedRequestClientOptions)
                 throw challengeFrom(url, response.status)
             }
             if (!response.ok) {
-                throw new SourceRequestError(`Request failed with status ${response.status}`, response.status, {
-                    url: url.toString()
+                const wait =
+                    response.status === 429 ? retryAfterMs(response.headers?.["retry-after"], now()) : undefined
+                const error = new SourceRequestError(`Request failed with status ${response.status}`, response.status, {
+                    url: url.toString(),
+                    ...(wait === undefined ? {} : { retryAfterMs: wait })
                 })
+                if (response.status === 429 && options.onRateLimit) {
+                    rateLimited = error
+                    options.onRateLimit(error)
+                }
+                throw error
             }
             return body
         } catch (error) {
@@ -316,7 +336,7 @@ export function createBoundedRequestClient(options: BoundedRequestClientOptions)
             try {
                 return await attemptOnce(url, init)
             } catch (error) {
-                if (attempt >= maxRetries || !isRetryable(error)) throw error
+                if (rateLimited || attempt >= maxRetries || !isRetryable(error)) throw error
                 const backoff = retryBaseDelayMs * 2 ** attempt + Math.floor(random() * retryBaseDelayMs)
                 attempt += 1
                 await sleep(backoff)

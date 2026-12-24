@@ -304,6 +304,39 @@ describe("createBoundedRequestClient retry + rate limit", () => {
         expect(calls).toBe(3)
     })
 
+    it("sends nothing more once a site answered 429 to a caller that watches for it", async () => {
+        const at = Date.parse("2026-01-01T12:00:00Z")
+        const limitedBy = async (retryAfter: string) => {
+            let calls = 0
+            const seen: unknown[] = []
+            const client = createBoundedRequestClient({
+                fetch: async () => {
+                    calls += 1
+                    return { ok: false, status: 429, headers: { "retry-after": retryAfter }, text: async () => "" }
+                },
+                allowedOrigins: ["https://api.example.test"],
+                maxRequests: 10,
+                maxResponseBytes: 100,
+                timeoutMs: 100,
+                sleep: async () => undefined,
+                now: () => at,
+                onRateLimit: error => seen.push(error.details?.["retryAfterMs"])
+            })
+            for (const page of ["a", "b"]) {
+                await expect(client.getText(new URL(`https://api.example.test/${page}`))).rejects.toMatchObject({
+                    status: 429
+                })
+            }
+            expect(calls).toBe(1)
+            return seen
+        }
+
+        expect(await limitedBy("120")).toEqual([120_000])
+        expect(await limitedBy("Thu, 01 Jan 2026 12:05:00 GMT")).toEqual([300_000])
+        expect(await limitedBy("Thu, 01 Jan 2026 11:00:00 GMT")).toEqual([undefined])
+        expect(await limitedBy("soon")).toEqual([undefined])
+    })
+
     it("spaces requests according to the rate limit", async () => {
         const waits: number[] = []
         const client = createBoundedRequestClient({

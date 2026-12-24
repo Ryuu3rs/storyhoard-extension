@@ -3,6 +3,7 @@ import type { LibraryManga } from "../../core/db/database"
 import {
     HostQueue,
     isBackedOff,
+    isRateLimited,
     pruneBackoff,
     recordHostBlock,
     recordHostSuccess,
@@ -122,6 +123,15 @@ describe("HostQueue", () => {
     ]
     const pull = (queue: HostQueue<Entry>, at: number) => queue.next(at) as { item: Entry; host: string }
 
+    it("holds a host back for one gap at most when the clock moved back", () => {
+        const queue = new HostQueue(items.slice(0, 2), item => item.host)
+        pull(queue, NOW)
+        queue.markRequested("a.test", NOW)
+        const earlier = NOW - 60 * MIN
+        expect(queue.next(earlier)).toEqual({ waitMs: 2000 })
+        expect(pull(queue, earlier + 2000).item.id).toBe("a2")
+    })
+
     it("interleaves hosts instead of draining one", () => {
         const queue = new HostQueue(items, item => item.host, 2000)
         const first = pull(queue, 0)
@@ -165,6 +175,25 @@ describe("host backoff", () => {
         expect(isBackedOff(backoff, "a.test", NOW + 31 * MIN)).toBe(false)
         recordHostBlock(backoff, "a.test", NOW + 31 * MIN)
         expect(backoff["a.test"]?.until).toBe(NOW + 31 * MIN + 60 * MIN)
+    })
+
+    it("takes a site's own Retry-After, within a minute and 6 hours, and marks only a rate limit as one", () => {
+        const wait = (retryAfterMs?: number) => {
+            const backoff: HostBackoff = {}
+            recordHostBlock(backoff, "a.test", NOW, { retryAfterMs })
+            expect(isRateLimited(backoff, "a.test", NOW)).toBe(true)
+            return backoff["a.test"]!.until - NOW
+        }
+        expect([wait(10 * MIN), wait(1), wait(90 * 24 * 60 * MIN), wait()]).toEqual([
+            10 * MIN,
+            MIN,
+            6 * 60 * MIN,
+            30 * MIN
+        ])
+
+        const refused: HostBackoff = {}
+        recordHostBlock(refused, "a.test", NOW)
+        expect(isRateLimited(refused, "a.test", NOW)).toBe(false)
     })
 
     it("caps the wait at 6 hours", () => {

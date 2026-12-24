@@ -17,6 +17,8 @@ export type FixGroups = {
     lost: FixTitle[]
     // Temporary trouble (offline, busy, rate limited). The next check retries by itself.
     retry: FixTitle[]
+    // Titles the last check left out because their site asked for a pause, one row per site, with the pause's end.
+    waiting: Array<{ sourceId: string; mangaIds: string[]; until: number }>
     // A chapter list longer than one check may read. Waiting does not help: every check stops at the same place.
     tooLong: FixTitle[]
     // Sites whose chapter list ends below a chapter their titles already have, worst first.
@@ -54,6 +56,9 @@ export type UpdateStatusLike = {
     shortLists?: Record<string, number>
     emptyLists?: Record<string, number>
     listTitles?: ListRow[]
+    failedTitleIds?: Record<string, string[]>
+    notReachedIds?: Record<string, string[]>
+    pausedUntil?: Record<string, number>
 }
 
 const LOST_CAUSES = new Set(["http-404", "http-410", "parse"])
@@ -104,6 +109,9 @@ export function groupUpdateProblems(
         visit: status?.needsVerify ?? [],
         lost: [],
         retry: [],
+        waiting: Object.entries(status?.notReachedIds ?? {})
+            .filter(([, mangaIds]) => mangaIds.length > 0)
+            .map(([sourceId, mangaIds]) => ({ sourceId, mangaIds, until: status?.pausedUntil?.[sourceId] ?? 0 })),
         tooLong: [],
         short: [],
         broken: [],
@@ -180,6 +188,30 @@ export function groupUpdateProblems(
     return groups
 }
 
+// What "Retry now" checks: the titles that were not reached, and every failed one except those a check cannot help.
+// The rows are only the first failures of a check, so the ids it kept are what counts.
+export function retryTitleIds(status: UpdateStatusLike, groups: FixGroups): string[] {
+    const elsewhere = new Set([...groups.lost, ...groups.tooLong, ...groups.other].map(title => title.mangaId))
+    return [
+        ...new Set([
+            ...groups.waiting.flatMap(row => row.mangaIds),
+            ...groups.retry.map(title => title.mangaId),
+            ...Object.values(status.failedTitleIds ?? {}).flat()
+        ])
+    ].filter(mangaId => !elsewhere.has(mangaId))
+}
+
+export const waitingCount = (groups: FixGroups): number => groups.waiting.reduce((n, row) => n + row.mangaIds.length, 0)
+
+const clockText = (at: number) => new Date(at).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })
+
+export function waitingLine(until: number, now: number): string {
+    const pause = "Not checked yet: the site asked for a pause."
+    return until > now
+        ? `${pause} Nothing is sent to it before ${clockText(until)}.`
+        : `${pause} The next check starts with these titles.`
+}
+
 // A site row counts in the page's totals by its titles, and as one problem when how many is unknown.
 export const siteProblemCount = (row: SiteTitles): number => Math.max(1, row.count)
 
@@ -233,8 +265,7 @@ export type CheckRun = { running: boolean; startedAt: number; checked?: number }
 export function recheckNote(run: CheckRun | undefined): string {
     if (run?.checked === undefined) return "The check stopped before it finished. Try again."
     if (run.checked === 0) return "Nothing could be read this time. Try again later."
-    const at = new Date(run.startedAt).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })
-    return `Checked again at ${at}, but this is not fixed yet.`
+    return `Checked again at ${clockText(run.startedAt)}, but this is not fixed yet.`
 }
 
 // The Fix updates page keeps the rows a user closed under this storage key, by these row keys.
@@ -252,6 +283,7 @@ export function countFixProblems(groups: FixGroups, hidden: Readonly<Record<stri
         groups.visit.filter(row => !hidden[fixVisitKey(row.origin)]).reduce((n, row) => n + row.count, 0) +
         shown(groups.lost) +
         shown(groups.retry) +
+        waitingCount(groups) +
         shown(groups.tooLong) +
         groups.short
             .filter(row => !hidden[fixShortKey(row.sourceId)])
@@ -274,6 +306,7 @@ export function hasFixItWork(groups: FixGroups): boolean {
         groups.visit.length > 0 ||
         groups.lost.length > 0 ||
         groups.retry.length > 0 ||
+        groups.waiting.length > 0 ||
         groups.tooLong.length > 0 ||
         groups.short.length > 0 ||
         groups.broken.length > 0 ||

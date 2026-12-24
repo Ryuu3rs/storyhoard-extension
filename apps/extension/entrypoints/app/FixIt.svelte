@@ -13,6 +13,9 @@
         groupUpdateProblems,
         hasFixItWork,
         recheckNote,
+        retryTitleIds,
+        waitingCount,
+        waitingLine,
         siteProblemCount,
         siteTitleNames,
         type CheckRun,
@@ -163,6 +166,7 @@
         visit: allGroups.visit.filter(row => shownRow(visitKey(row.origin))),
         lost: allGroups.lost.filter(title => shownRow(rowKey(title)) && !stubIds.has(title.mangaId)),
         retry: allGroups.retry.filter(title => shownRow(rowKey(title))),
+        waiting: allGroups.waiting,
         tooLong: allGroups.tooLong.filter(title => shownRow(rowKey(title))),
         short: allGroups.short.filter(row => shownRow(shortKey(row.sourceId))),
         broken: allGroups.broken.filter(row => shownRow(brokenKey(row.sourceId))),
@@ -222,11 +226,12 @@
         )
     ])
     const nothingToFix = $derived(!hasFixItWork(groups) && names.length === 0 && stubs.length === 0)
+    const retryCount = $derived(groups.retry.length + waitingCount(groups))
     const problemCount = $derived(
         sitesTitleCount +
             groups.visit.reduce((n, row) => n + row.count, 0) +
             groups.lost.length +
-            groups.retry.length +
+            retryCount +
             groups.tooLong.length +
             groups.short.reduce((n, row) => n + row.count, 0) +
             groups.broken.reduce((n, row) => n + siteProblemCount(row), 0) +
@@ -284,16 +289,16 @@
     })
 
     // One message for every site, because the background runs one check at a time and refuses a second.
-    // An empty list re-checks everything.
-    async function recheck(sourceIds: string[], keys: string[]) {
+    async function recheck(what: { sourceIds: string[] } | { mangaIds: string[] }, keys: string[]) {
         for (const key of keys) {
             setBusy(key, "Re-checking…")
             notes = { ...notes, [key]: "" }
         }
         const before = (await storedRun().catch(() => undefined))?.startedAt
-        const ack = await sendRuntimeMessage<{ started: boolean; alreadyRunning?: boolean; updatePending?: boolean }>(
-            sourceIds.length > 0 ? { type: "updates:check", sourceIds } : { type: "updates:check" }
-        ).catch(() => undefined)
+        const ack = await sendRuntimeMessage<{ started: boolean; alreadyRunning?: boolean; updatePending?: boolean }>({
+            type: "updates:check",
+            ...what
+        }).catch(() => undefined)
         if (ack?.started) rechecks = [...rechecks, { keys, before }]
         else if (ack?.alreadyRunning) release(keys, "Another update check is running. Try again when it finishes.")
         else if (ack?.updatePending)
@@ -322,7 +327,7 @@
             if (result.enabled) enabled.push(sourceId)
             else release([sourceId], "Couldn't turn it on. Try again.")
         }
-        if (enabled.length > 0) await recheck(enabled, enabled)
+        if (enabled.length > 0) await recheck({ sourceIds: enabled }, enabled)
     }
 
     async function findAgain(titles: FixTitle[], key: string) {
@@ -375,7 +380,7 @@
                 clearTimeout(giveUp)
                 browser.tabs.onUpdated.removeListener(onUpdated)
                 browser.tabs.onRemoved.removeListener(onRemoved)
-                void recheck([row.sourceId], [row.origin])
+                void recheck({ sourceIds: [row.sourceId] }, [row.origin])
             }
             const onUpdated = (id: number, info: { status?: string }) => {
                 if (id !== tabId || info.status !== "complete") return
@@ -391,10 +396,7 @@
         })
     }
 
-    async function retryNow() {
-        const sourceIds = [...new Set(groups.retry.map(title => title.sourceId))]
-        await recheck(sourceIds.includes("") ? [] : sourceIds, ["retry"])
-    }
+    const retryNow = () => recheck({ mangaIds: retryTitleIds(status, allGroups) }, ["retry"])
 
     async function fixNames() {
         setBusy("names", "Fixing names…")
@@ -595,10 +597,8 @@
                         class="fixit-chip"
                         onclick={() => scrollTo("fixit-lost")}><b>{groups.lost.length}</b> lost their page</button
                     >{/if}
-                {#if groups.retry.length > 0}<button
-                        type="button"
-                        class="fixit-chip"
-                        onclick={() => scrollTo("fixit-retry")}><b>{groups.retry.length}</b> will retry</button
+                {#if retryCount > 0}<button type="button" class="fixit-chip" onclick={() => scrollTo("fixit-retry")}
+                        ><b>{retryCount}</b> will retry</button
                     >{/if}
                 {#if groups.tooLong.length > 0}<button
                         type="button"
@@ -761,10 +761,10 @@
             </section>
         {/if}
 
-        {#if groups.retry.length > 0}
+        {#if retryCount > 0}
             <section class="fixit-card" id="fixit-retry">
                 <div class="fixit-card-head">
-                    <h4>Will retry on their own <span class="muted">· {plural(groups.retry.length, "title")}</span></h4>
+                    <h4>Will retry on their own <span class="muted">· {plural(retryCount, "title")}</span></h4>
                     <button
                         type="button"
                         class="btn-sm btn-outline"
@@ -773,9 +773,17 @@
                         {busy["retry"] || "Retry now"}
                     </button>
                 </div>
-                <p class="muted fixit-help">
-                    The site was busy or offline for a moment. The next scheduled check tries again.
-                </p>
+                {#if groups.retry.length > 0}
+                    <p class="muted fixit-help">
+                        The site was busy or offline for a moment. The next scheduled check tries again.
+                    </p>
+                {/if}
+                {#each groups.waiting as row (row.sourceId)}
+                    <p class="muted fixit-help" data-fixit-waiting>
+                        <b>{sourceName(row.sourceId)}</b> · {plural(row.mangaIds.length, "title")}.
+                        {waitingLine(row.until, Date.now())}
+                    </p>
+                {/each}
                 {#if notes["retry"]}<p class="muted fixit-note">{notes["retry"]}</p>{/if}
                 {@render titleRows(groups.retry, "retry")}
             </section>
@@ -793,9 +801,12 @@
                         class="btn-sm btn-outline"
                         disabled={!!busy["tooLong"]}
                         onclick={() =>
-                            void recheck([...new Set(groups.tooLong.map(title => title.sourceId))].filter(Boolean), [
-                                "tooLong"
-                            ])}>
+                            void recheck(
+                                {
+                                    sourceIds: [...new Set(groups.tooLong.map(title => title.sourceId))].filter(Boolean)
+                                },
+                                ["tooLong"]
+                            )}>
                         {busy["tooLong"] || "Check again"}
                     </button>
                 </div>
@@ -836,7 +847,7 @@
                                 type="button"
                                 class="btn-sm btn-outline"
                                 data-fixit-reread
-                                onclick={() => void recheck([row.sourceId], [key])}>
+                                onclick={() => void recheck({ sourceIds: [row.sourceId] }, [key])}>
                                 Re-read this site's list
                             </button>
                         {/if}
@@ -875,7 +886,7 @@
                                 type="button"
                                 class="btn-sm btn-outline"
                                 data-fixit-reread
-                                onclick={() => void recheck([row.sourceId], [key])}>
+                                onclick={() => void recheck({ sourceIds: [row.sourceId] }, [key])}>
                                 Re-read this site's list
                             </button>
                         {/if}
