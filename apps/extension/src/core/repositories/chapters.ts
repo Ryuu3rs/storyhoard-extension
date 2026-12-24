@@ -1178,13 +1178,19 @@ export async function trackExternalChapter(input: {
                     return series !== undefined && own !== undefined && own !== series
                 }
                 const all = await db.manga.toArray()
-                manga = all.find(
-                    m =>
-                        m.mangaUrl &&
-                        !isSiteWideUrl(m.mangaUrl) &&
-                        startsWithUrlPrefix(url, m.mangaUrl) &&
-                        !isOtherSeries(m)
-                )
+                const under = (address: string) =>
+                    all.find(
+                        m =>
+                            m.mangaUrl &&
+                            !isSiteWideUrl(m.mangaUrl) &&
+                            startsWithUrlPrefix(address, m.mangaUrl) &&
+                            !isOtherSeries(m)
+                    )
+                // Then at the site's other address: a title synced from a device that added the site keeps the one it
+                // was added from.
+                manga =
+                    under(url) ??
+                    under(url.replace(/^(https?:\/\/)(www\.)?/, (_, scheme, www) => scheme + (www ? "" : "www.")))
             }
             const slug = manga ? null : deriveSlug(u)
             // The title that has the id this address would be added under is this one, wherever it is read now, unless

@@ -1734,6 +1734,20 @@ describe("a site added on one device with its chapters open in other tabs", () =
         for (const device of [a, b]) await settled(device)
     })
 
+    it.each(SEEDS)("A without the site reads on in B's title, added from the www address (seed %i)", async seed => {
+        const [a, b] = await startWith({ ...heldOnTwin(), id: `${SITE}:manga:harbor`, sourceId: SITE })
+        const syncB = () => siteIsOn(() => sync(b))
+        const reads = [3, 4, 6].map(n => () => readOn(a, false)(n))
+        for (const step of shuffle([...reads, () => readOn(b, true)(5), () => sync(a), syncB, syncB], rng(seed))) {
+            await step()
+            expect([a.manga.length, b.manga.length]).toEqual([1, 1])
+        }
+        for (const step of [() => sync(a), syncB, () => sync(a), syncB]) await step()
+        isHarborAt(6, a, b)
+        expect([a, b].map(({ manga }) => manga[0]!.rating)).toEqual([4, 4])
+        for (const device of [a, b]) await settled(device)
+    })
+
     it.each(SEEDS)("a detected title removed on B leaves one title at most, the same on both (seed %i)", async seed => {
         const [a, b] = await startWith(heldOnTwin())
         const { readA, syncA, syncB } = steppedOn(false, a, b)
