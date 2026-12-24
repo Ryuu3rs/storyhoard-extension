@@ -1,4 +1,4 @@
-import { isDetectedSourceId } from "./detected-site"
+import { DETECTED_SOURCE_PREFIX, isDetectedSourceId } from "./detected-site"
 import { errorDetail, relinkDetail, type UpdateStatusLike } from "./fix-it-groups"
 import { UPDATE_MODE_LABEL } from "./update-mode"
 
@@ -23,12 +23,16 @@ export function titleCheckLine(
     status: TitleCheckStatus | null | undefined,
     title: TitleCheckFacts
 ): string | undefined {
-    const { mangaId, sourceId } = title
+    const { mangaId } = title
+    // The site a detected title is checked by has its host as its id.
+    const sourceId = title.sourceId.replace(DETECTED_SOURCE_PREFIX, "")
     const relink = status?.relinkTitles?.find(row => row.mangaId === mangaId)
     if (relink) return `${relinkDetail(relink)}. Your progress is kept.`
     if (title.manual) return "Manual tracking"
     if (title.onHold) return "On hold, not checked for new chapters"
-    if (title.visitsOnly || isDetectedSourceId(sourceId)) return UPDATE_MODE_LABEL["on-visit"]
+    // Only a detected title the added site reads is ever checked.
+    if (title.visitsOnly || (isDetectedSourceId(title.sourceId) && title.lastCheckedAt === null))
+        return UPDATE_MODE_LABEL["on-visit"]
     const error = status?.errors?.find(row => row.mangaId === mangaId)
     if (error) return `Last check failed: ${errorDetail(error)}`
     if (Object.values(status?.failedTitleIds ?? {}).some(ids => ids.includes(mangaId))) return "Last check failed"

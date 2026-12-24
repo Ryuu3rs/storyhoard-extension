@@ -491,7 +491,10 @@ describe("nothing is derived without good evidence", () => {
         expect((await db.archProfiles.get(SEED_ID))?.derivedList).toBeUndefined()
     })
 
-    it("reads the seed's number by the rule the list uses when the chapter's title starts with a number", async () => {
+    it.each([
+        ["starts with a number", ["14-2-years-later", "13-the-gate"]],
+        ["is the site's own ending, on a half chapter", ["12-5-vf", "12-vf", "11-vf"]]
+    ])("reads the seed's number by the rule the list uses when what follows it %s", async (_, chapters) => {
         await installSeed()
         const profile = seedProfile()
         const parsed = parseProfile({
@@ -503,10 +506,11 @@ describe("nothing is derived without good evidence", () => {
         try {
             await putArchProfile(SEED_ID, parsed.profile, "seed")
             registerProfile(parsed.profile)
-            const url = `https://${HOST}${TITLE_PATH}/chapter-14-2-years-later`
+            const url = `https://${HOST}${TITLE_PATH}/chapter-${chapters[0]}`
             captureTabSignalsMock.mockResolvedValue({ ...readerSignals, url })
             tabs.get.mockResolvedValue({ id: 7, url })
-            titlePage = `<html><head><title>Demo Title</title></head><body><a href="${TITLE_PATH}/chapter-14-2-years-later">x</a><a href="${TITLE_PATH}/chapter-13-the-gate">y</a></body></html>`
+            const links = chapters.map(chapter => `<a href="${TITLE_PATH}/chapter-${chapter}">x</a>`).join("")
+            titlePage = `<html><head><title>Demo Title</title></head><body>${links}</body></html>`
 
             await deriveSeedListOnVisit(7, url)
 

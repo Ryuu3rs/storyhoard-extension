@@ -22,7 +22,8 @@ import {
     putChapters,
     relinkMangaWithChapter,
     saveLinkedChapters,
-    saveResolvedChapter
+    saveResolvedChapter,
+    startListReading
 } from "../../core/repositories/chapters"
 import { humanizeSlug } from "../../core/chapter-urls"
 import { createBackup } from "../../core/repositories/backups"
@@ -34,6 +35,7 @@ import {
     chaptersForLanguage,
     fetchChapterHtmlViaTab,
     findSource,
+    isProfileSource,
     listChaptersBySource,
     listChaptersForSource,
     listChaptersFromSourceHtml,
@@ -1455,14 +1457,7 @@ export const libraryHandlers: HandlerMap = {
         }
     },
 
-    "library:numbers": async request => {
-        await setChapterNumbers(request.mangaId, {
-            latestChapterNumber: request.latestChapterNumber,
-            lastReadChapterNumber: request.lastReadChapterNumber,
-            lastReadChapterId: request.lastReadChapterId
-        })
-        return null
-    },
+    "library:numbers": request => setChapterNumbers(request.mangaId, request, request.forwardOnly),
 
     "library:categories": async request => {
         await setCategories(request.mangaId, request.categories)
@@ -1561,6 +1556,7 @@ export const libraryHandlers: HandlerMap = {
             try {
                 const linked = await db.manga.get(request.mangaId)
                 if (!linked) return
+                const reading = await startListReading(request.mangaId)
                 const chapters = await listChaptersForSource(linked, sourceId, sourceMangaId, request.mangaUrl)
                 if (chapters.length === 0) return
                 // Prefer the highest NUMBERED chapter so an unnumbered chapter
@@ -1581,7 +1577,8 @@ export const libraryHandlers: HandlerMap = {
                               ...(Number.isFinite(latest.sortKey) ? { latestChapterNumber: latest.sortKey } : {}),
                               updatedAt: Date.now()
                           } as Partial<LibraryManga>)
-                        : undefined
+                        : undefined,
+                    { reading, foldVisits: isProfileSource(sourceId) }
                 )
             } catch {
                 // best-effort; update alarm will retry
@@ -1701,6 +1698,9 @@ export const libraryHandlers: HandlerMap = {
         const manga = await db.manga.get(request.mangaId)
         if (!manga) return { current: null, next: null, prev: null }
         const current = manga.lastReadChapterNumber ?? null
+        const reading = await startListReading(manga.id)
+        const keep = (chapters: ChapterRecord[]) =>
+            putChapters(chapters, { reading, foldVisits: isProfileSource(manga.sourceId) })
 
         // Prev/Next steps within the user's preferred language on a multi-language source
         // (chaptersForLanguage keeps untagged chapters and falls back to the full list
@@ -1781,7 +1781,7 @@ export const libraryHandlers: HandlerMap = {
                     undefined,
                     language ? [language] : undefined
                 )
-                if (chapters.length > 0) await putChapters(chapters)
+                await keep(chapters)
                 const fresh = pickAdjacent(chapters.length > 0 ? chapters : cached)
                 return toResponse(fresh.next, fresh.prev)
             } catch {
@@ -1798,7 +1798,7 @@ export const libraryHandlers: HandlerMap = {
                 manga.sourceMangaId ?? "",
                 manga.mangaUrl ?? manga.sourceUrl
             )
-            if (chapters.length > 0) await putChapters(chapters)
+            await keep(chapters)
             const { next, prev } = pickAdjacent(chapters)
             return toResponse(next, prev)
         } catch {

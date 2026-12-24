@@ -84,6 +84,55 @@ export function isPlainerAddress(address: string, other: string, chapterNumber: 
     return secondNumber.test(others.slice(shared)) && !secondNumber.test(own.slice(shared))
 }
 
+const MAX_ADDRESS_LENGTH = 2000
+const NUMBER_HERE = new RegExp(`^\\d+${ADDRESS_DECIMAL}`, "i")
+
+// Reads the half chapters of a site that puts the same words after every number ("chapter-12-vf", "chapter-12-5-vf"),
+// given the addresses known of one title. Two whole chapters with the same words around the number show that those words
+// are the site's, so the number in front of them is a decimal and not the start of a title. So do two parts of one
+// chapter with the same words. Two addresses with one whole number and different second numbers are parts whatever their
+// words ("chapter-13-1-the-gate", "chapter-13-2-the-key"), as both cannot be chapter 13, and so is one with the words of
+// the whole chapter ("chapter-13-the-gate", "chapter-13-2-the-gate"). Returns the half or part an address read as the
+// whole number `read` names, if any, as text: part 10 is "13.10" and part 1 "13.1".
+export function halvesByEnding(addresses: Iterable<string>): (address: string, read: number) => string | undefined {
+    const pathOf = (address: string) => (address.length > MAX_ADDRESS_LENGTH ? "" : address.split(/[?#]/)[0]!)
+    const around = (path: string, from: number, to: number) =>
+        `${path.slice(path.lastIndexOf("/", from) + 1, from)}/${path.slice(to)}`
+    const halvesIn = (path: string) =>
+        [...path.matchAll(/(?<![\d.])(\d{1,6})[-_](\d\d?)(?=[-_][^\d/])/g)].map(
+            ({ 0: number, 1: first, 2: part, index }) => {
+                const [whole, words] = [String(Number(first)), around(path, index, index + number.length)]
+                const [before, ...after] = words.replace(/\/$/, "").split("/")
+                // The folders after it tell it from the same number in the series' name.
+                return { index, whole, half: `${whole}.${part}`, words, chapter: `${whole}/${after.length}/${before}` }
+            }
+        )
+    const numbers = new Map<string, Set<string>>()
+    const ofSite = new Set<string>()
+    const add = (key: string, number: string) => numbers.set(key, (numbers.get(key) ?? new Set()).add(number)).get(key)!
+    for (const address of addresses) {
+        const path = pathOf(address)
+        for (const { 0: number, index } of path.matchAll(/(?<![\d.])\d{1,6}(?=[-_][^\d/])/g)) {
+            const words = around(path, index, index + number.length)
+            if (add(words, String(Number(number))).size > 1) ofSite.add(words)
+        }
+        for (const { index, whole, half, words, chapter } of halvesIn(path)) {
+            if (add(`${whole}//${words}`, half).size > 1) ofSite.add(words)
+            // "chapter-13-5-extra" is 13.5 without any other address, so "chapter-13-2-years-later" can still be 13.
+            if (/^\d+$/.test(NUMBER_HERE.exec(path.slice(index))![0])) add(chapter, half)
+        }
+    }
+    return (address, read) => {
+        if (!Number.isInteger(read)) return undefined
+        const isPart = (half: string, chapter: string) =>
+            [...(numbers.get(chapter) ?? [])].some(other => other !== half)
+        return halvesIn(pathOf(address)).find(
+            ({ whole, half, words, chapter }) =>
+                whole === String(read) && (ofSite.has(words) || numbers.get(words)?.has(whole) || isPart(half, chapter))
+        )?.half
+    }
+}
+
 export type ChapterLabelKind = "chapter" | "volume" | "season" | "unreliable"
 
 export type ChapterLabel = { number?: number; kind: ChapterLabelKind; raw: string }

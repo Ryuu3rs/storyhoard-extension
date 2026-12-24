@@ -1,4 +1,5 @@
 import "fake-indexeddb/auto"
+import Dexie from "dexie"
 import { fakeBrowser } from "wxt/testing"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import type { ChapterRecord, SourceLinkRecord } from "@amr/contracts"
@@ -852,6 +853,45 @@ describe("setChapterNumbers", () => {
             expect(after).not.toHaveProperty(field)
         }
         expect(after).toMatchObject({ progressResetAt: AT, updatedAt: AT })
+    })
+
+    it("forward: a title already read further is left whole, and says so", async () => {
+        const ahead = title(ID, { lastReadChapterNumber: 9, lastReadAt: 900 })
+        await db.manga.put(ahead)
+        expect(await intents.setChapterNumbers(ID, { lastReadChapterNumber: 4 }, true)).toBe(false)
+        expect(await row()).toEqual(ahead)
+        expect(await intents.setChapterNumbers(ID, { lastReadChapterNumber: 12 }, true)).toBe(true)
+        expect(await row()).toMatchObject({ lastReadChapterNumber: 12, lastReadAt: AT })
+        expect(await intents.setChapterNumbers("demo:manga:gone", { lastReadChapterNumber: 2 }, true)).toBe(false)
+    })
+
+    it.each(["paused", "dropped"] as const)(
+        "forward: a %s title read further loses only that status, at its own chapter and read time",
+        async readingStatus => {
+            const place = { lastReadChapterNumber: 9.5, lastReadChapterId: `${ID}:chapter:9.5`, progressResetAt: 50 }
+            const link = `${HOST}/night-walker/9-5`
+            const ahead = title(ID, { ...place, lastReadChapterUrl: link, latestChapterNumber: 4, lastReadAt: 900 })
+            await db.manga.put({ ...ahead, readingStatus, readingStatusUpdatedAt: 200 })
+            const typed = { lastReadChapterNumber: 4, lastReadChapterId: `${ID}:chapter:4` }
+            expect(await intents.setChapterNumbers(ID, typed, true)).toBe("status")
+            expect(await row()).toEqual({ ...ahead, readingStatusUpdatedAt: AT, updatedAt: AT })
+        }
+    )
+
+    it("forward: a further read landing between the check and the write is never undone", async () => {
+        await db.manga.put(title(ID, { lastReadChapterNumber: 3 }))
+        const get = db.manga.get.bind(db.manga)
+        let furtherRead: PromiseLike<unknown> | undefined
+        vi.spyOn(db.manga, "get").mockImplementationOnce(((id: string) =>
+            get(id).then(stored => {
+                furtherRead = Dexie.ignoreTransaction(() => db.manga.update(ID, { lastReadChapterNumber: 9 }))
+                return stored
+            })) as never)
+        const typed = { lastReadChapterNumber: 7, lastReadChapterId: `${ID}:chapter:7` }
+        expect(await intents.setChapterNumbers(ID, typed, true)).toBe(true)
+        expect(furtherRead).toBeDefined()
+        await furtherRead
+        expect((await row()).lastReadChapterNumber).toBe(9)
     })
 
     it("nothing typed writes nothing, and a title that is gone is not created", async () => {

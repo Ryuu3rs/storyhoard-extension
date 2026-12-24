@@ -1,10 +1,8 @@
 import { isNonReaderSeries } from "@amr/source-engine"
 import type { SourceAdapter } from "@amr/source-sdk"
 import { sourceRegistry } from "@amr/sources"
-import { seriesMatchers } from "../../core/chapter-urls"
-import { db } from "../../core/db/database"
-import { findSameSourceTitle } from "../../core/repositories/chapters"
 import { isProfileSource } from "./arch-sources"
+import { titleAt } from "./title-on-site"
 
 export const isReadSource = (sourceId: string): boolean => sourceRegistry.get(sourceId) !== undefined
 
@@ -13,15 +11,9 @@ export const isReadSource = (sourceId: string): boolean => sourceRegistry.get(so
 // word, so one the library already holds is never refused.
 export async function isPostOutsideSeries(source: SourceAdapter, url: URL): Promise<boolean> {
     if (!isProfileSource(source.manifest.id)) return false
-    const series = source.parseMangaUrl?.(url)?.sourceMangaId
-    if (series === undefined || !isNonReaderSeries(series, url.pathname)) return false
-    const kept = await findSameSourceTitle({
-        sourceId: source.manifest.id,
-        url: url.toString(),
-        seriesId: series,
-        ...seriesMatchers(source)
-    })
-    return !kept && !(await db.manga.get(`${source.manifest.id}:manga:${series}`))
+    const info = source.parseMangaUrl?.(url)
+    if (!info || !isNonReaderSeries(info.sourceMangaId, url.pathname)) return false
+    return !(await titleAt(source, url.toString(), info))
 }
 
 // A visit to an address of this source, as isOnAnotherSite and trackExternalChapter take it.

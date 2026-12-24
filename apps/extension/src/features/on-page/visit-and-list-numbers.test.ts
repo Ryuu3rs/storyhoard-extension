@@ -28,38 +28,42 @@ beforeEach(async () => {
 })
 
 describe("a visit and a chapter list number one address the same way", () => {
-    it("opening chapter 12.5 marks 12.5 read, not 12", async () => {
-        const listed = chaptersFromObservedList({
-            sourceId: "s",
-            match: () => "chapter",
-            allowedOrigins: [ORIGIN],
-            sourceMangaId: "demo",
-            mangaId: MANGA_ID,
-            numberFromUrl: true,
-            items: [
-                { url: url("chapter-13"), text: "Chapter 13" },
-                { url: url("chapter-12-5"), text: "Chapter 12.5" },
-                { url: url("chapter-12"), text: "Chapter 12" },
-                { url: url("chapter-11"), text: "Chapter 11" }
-            ]
-        })
-        expect(listed.map(c => c.sortKey)).toEqual([13, 12.5, 12, 11])
-        const first = await trackExternalChapter({
-            url: url("chapter-11"),
-            sourceId: "s",
-            mangaInfo: { sourceMangaId: "demo", mangaUrl: url("") }
-        })
-        await recordObservedChapters({ mangaId: first.mangaId, chapters: listed })
+    it.each(["", "-vf", "-read-online"])(
+        "opening chapter 12.5 marks 12.5 read, not 12, with %j after it",
+        async ending => {
+            const listed = chaptersFromObservedList({
+                sourceId: "s",
+                match: () => "chapter",
+                allowedOrigins: [ORIGIN],
+                sourceMangaId: "demo",
+                mangaId: MANGA_ID,
+                numberFromUrl: true,
+                items: [
+                    { url: url(`chapter-13${ending}`), text: "Chapter 13" },
+                    { url: url(`chapter-12-5${ending}`), text: "Chapter 12.5" },
+                    { url: url(`chapter-12${ending}`), text: "Chapter 12" },
+                    { url: url(`chapter-11${ending}`), text: "Chapter 11" }
+                ]
+            })
+            expect(listed.map(c => c.sortKey)).toEqual([13, 12.5, 12, 11])
+            const first = await trackExternalChapter({
+                url: url(`chapter-11${ending}`),
+                sourceId: "s",
+                mangaInfo: { sourceMangaId: "demo", mangaUrl: url("") }
+            })
+            await recordObservedChapters({ mangaId: first.mangaId, chapters: listed })
 
-        const visit = await trackExternalChapter({
-            url: url("chapter-12-5"),
-            sourceId: "s",
-            mangaInfo: { sourceMangaId: "demo", mangaUrl: url("") }
-        })
+            const visit = await trackExternalChapter({
+                url: url(`chapter-12-5${ending}`),
+                sourceId: "s",
+                mangaInfo: { sourceMangaId: "demo", mangaUrl: url("") }
+            })
 
-        expect(visit.chapterNumber).toBe(12.5)
-        expect((await db.progress.get("s:chapter:demo:12"))?.completed ?? false).toBe(false)
-    })
+            expect(visit.chapterNumber).toBe(12.5)
+            expect(await db.chapters.count()).toBe(4)
+            expect((await db.progress.get("s:chapter:demo:12"))?.completed ?? false).toBe(false)
+        }
+    )
 
     it.each([
         ["/manga/demo/chapter-12-5", 12.5],
