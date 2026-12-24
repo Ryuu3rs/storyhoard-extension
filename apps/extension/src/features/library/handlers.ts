@@ -58,6 +58,7 @@ import { diag } from "../../core/log"
 import { matchReadChapterId, misreadFrom } from "../../core/chapter-number"
 import { removeFromAniList } from "../anilist"
 import { contentScriptPage, fromContentScript, type HandlerMap } from "../../background/handler-types"
+import { reopenLibrary } from "../../background/reopen-library"
 import type { RuntimeRequest } from "../../runtime"
 import {
     canReadCoverHost,
@@ -836,7 +837,8 @@ export const libraryHandlers: HandlerMap = {
 
     // A page's check that the library database opens, not only that the worker is alive: a worker whose
     // database will not open still answers anything kept in extension storage.
-    "health:ping": async () => {
+    "health:ping": async request => {
+        if (request.reopen) await reopenLibrary()
         await db.manga.limit(1).primaryKeys()
         return true
     },

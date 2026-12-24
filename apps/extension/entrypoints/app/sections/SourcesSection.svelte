@@ -1,5 +1,5 @@
 <script module lang="ts">
-    import { readableError, sendRuntimeMessage } from "../../../src/runtime"
+    import { readableError, readableReadError, sendRuntimeMessage } from "../../../src/runtime"
     let renamingSourceId = $state<string | null>(null)
     let renameDraft = $state("")
     let sourceOrderNote = $state("")
@@ -261,7 +261,7 @@
                 findPanel = {
                     ...findPanel,
                     phase: "unavailable",
-                    message: readableError(cause, "Could not look through this site.")
+                    message: readableReadError(cause, "Could not look through this site.")
                 }
             }
         }
@@ -298,7 +298,11 @@
             await runFind(sourceId, next, token)
         } catch (cause) {
             if (isCurrentRun(token, sourceId)) {
-                findPanel = { ...findPanel, phase: "done", note: readableError(cause, "Could not look any further.") }
+                findPanel = {
+                    ...findPanel,
+                    phase: "done",
+                    note: readableReadError(cause, "Could not look any further.")
+                }
             }
         }
     }

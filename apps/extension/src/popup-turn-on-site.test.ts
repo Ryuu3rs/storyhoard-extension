@@ -15,7 +15,8 @@ const permissions = {
     request: vi.fn(),
     remove: vi.fn()
 }
-const storageSet = vi.fn(async (_items: Record<string, unknown>) => undefined)
+let stored: Record<string, unknown>
+const storageSet = vi.fn(async (items: Record<string, unknown>) => void Object.assign(stored, items))
 const sendMessage = vi.fn()
 vi.stubGlobal("browser", {
     runtime: {
@@ -25,7 +26,7 @@ vi.stubGlobal("browser", {
         getPlatformInfo: async () => ({ os: "win" })
     },
     permissions,
-    storage: { local: { get: async () => ({}), set: storageSet } },
+    storage: { local: { get: async () => ({ ...stored }), set: storageSet } },
     tabs: { query: async () => [{ id: 7, url: CHAPTER }], create: async () => undefined },
     action: { getBadgeText: async () => "" }
 })
@@ -65,6 +66,7 @@ beforeEach(() => {
     vi.clearAllMocks()
     document.body.innerHTML = ""
     held = new Set()
+    stored = {}
     turnedOn = { ok: true, id: "reader.example", name: "Source 1", updateMode: "auto" }
     permissions.request.mockImplementation(async ({ origins }: { origins: string[] }) => {
         order.push("request")
@@ -134,5 +136,27 @@ describe("the popup's Turn this site on", { timeout: 30_000 }, () => {
         })
         await vi.waitFor(() => expect(close).toHaveBeenCalled())
         expect(turnOnMessage()).toBeUndefined()
+    })
+
+    describe("opened again after Firefox closed it for the prompt", () => {
+        const NEEDED = "Permission is needed to read this site."
+        const asked = (url: string, minutesAgo = 0) => ({
+            siteGrantIntent: { kind: "turn-on", url, origins: [BARE, WWW], at: Date.now() - minutesAgo * 60_000 }
+        })
+
+        it("says what is missing when the prompt was refused", async () => {
+            stored = asked(CHAPTER)
+            expect((await openPopup()).target.textContent).toContain(NEEDED)
+        })
+
+        it.each([
+            ["the access was given", () => ((held = new Set([BARE, WWW])), asked(CHAPTER))],
+            ["it was asked on another page", () => asked("https://other.example/manga/demo/chapter-1")],
+            ["it was asked long ago", () => asked(CHAPTER, 10)],
+            ["nothing was asked", () => ({})]
+        ])("says nothing when %s", async (_name, before) => {
+            stored = before()
+            expect((await openPopup()).target.textContent).not.toContain(NEEDED)
+        })
     })
 })

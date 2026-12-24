@@ -65,6 +65,11 @@ export function protectedStoreReady(): Promise<void> {
     return ready
 }
 
+// See reopenLibrary: both databases share one folder on disk, so they tend to fail together.
+export function reopenProtectedStore(): void {
+    if (store.hasFailed()) store.open().catch(() => undefined)
+}
+
 export async function getProtected<T>(key: ProtectedKey): Promise<T | undefined> {
     await protectedStoreReady()
     return (await store.kv.get(key))?.value as T | undefined

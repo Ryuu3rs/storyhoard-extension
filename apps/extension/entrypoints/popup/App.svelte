@@ -10,7 +10,11 @@
         shouldOfferFollowAll,
         type FollowAllIntent
     } from "../../src/features/on-page/follow-all-offer"
-    import { SITE_GRANT_INTENT_KEY, type SiteGrantIntent } from "../../src/features/sources/site-grant-intent"
+    import {
+        SITE_GRANT_INTENT_KEY,
+        liveSiteGrantIntent,
+        type SiteGrantIntent
+    } from "../../src/features/sources/site-grant-intent"
     import { savedCoversFor } from "../../src/core/views/covers"
     import type { LibraryManga, LibraryOverview } from "../../src/ui/row-types"
     import { rowSubtitle, visibleRows } from "../../src/features/library/popup-row"
@@ -221,6 +225,15 @@
                 )
                 originsHeldBefore = result.permissionOrigins.filter((_, i) => held[i])
                 accessHeldBefore = held.every(Boolean)
+                // Desktop Firefox closed the popup for its prompt, so a refusal is told when it is opened again.
+                if (!accessHeldBefore) {
+                    const stored = await browser.storage.local.get(SITE_GRANT_INTENT_KEY).catch(() => ({}))
+                    if (
+                        liveSiteGrantIntent((stored as Record<string, unknown>)[SITE_GRANT_INTENT_KEY], Date.now())
+                            ?.url === tab.url
+                    )
+                        message ||= "Permission is needed to read this site."
+                }
             }
             detected = result
             return true

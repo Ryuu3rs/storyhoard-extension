@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs"
 import { fileURLToPath } from "node:url"
 import { parseHTML } from "linkedom"
-import { beforeEach, describe, expect, it, vi } from "vitest"
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 
 const dom = parseHTML("<!doctype html><html><head></head><body></body></html>")
 for (const name of ["window", "document", "navigator", "Node", "Element", "HTMLElement", "Text", "Comment", "Event"])
@@ -71,6 +71,75 @@ describe("pages behind the background gate", () => {
 
         expect(page.querySelector("[data-background-down]")).toBeNull()
         expect(page.textContent).toContain(EMPTY_LIBRARY)
+    })
+})
+
+describe("Try again", () => {
+    type Request = { type: string; reopen?: boolean }
+    const reopenings = () => sendMessage.mock.calls.filter(([request]) => (request as Request).reopen)
+    const reload = vi.fn()
+    const pressTryAgain = async (page: Element) => {
+        const { press } = await import("../test-support/mounted-page")
+        press(page.querySelector("[data-background-down] button")!)
+        await new Promise(resolve => setTimeout(resolve, 0))
+    }
+    const unreadable = { ok: false, error: { code: "REQUEST_FAILED", message: "Internal error opening backing store" } }
+
+    beforeEach(() => {
+        reload.mockReset()
+        vi.stubGlobal("location", { reload })
+    })
+    afterEach(() => vi.useRealTimers())
+
+    it("asks the background to open the library anew before the page loads again", async () => {
+        let answer = (_response: unknown) => {}
+        sendMessage.mockImplementation((request: Request) =>
+            request.reopen ? new Promise(resolve => (answer = resolve)) : Promise.resolve(unreadable)
+        )
+        const page = await openPage()
+        expect(reopenings()).toEqual([])
+
+        await pressTryAgain(page)
+        expect(reopenings()).toEqual([[{ type: "health:ping", reopen: true }]])
+        expect(reload).not.toHaveBeenCalled()
+
+        answer({ ok: true, data: true })
+        await vi.waitFor(() => expect(reload).toHaveBeenCalledOnce())
+    })
+
+    it("loads the page again when the library still does not open, or no answer comes in time", async () => {
+        sendMessage.mockResolvedValue(unreadable)
+        await pressTryAgain(await openPage())
+        await vi.waitFor(() => expect(reload).toHaveBeenCalledOnce())
+
+        document.body.innerHTML = ""
+        sendMessage.mockImplementation((request: Request) =>
+            request.reopen ? new Promise(() => undefined) : Promise.resolve(unreadable)
+        )
+        const page = await openPage()
+        vi.useFakeTimers()
+        const pressed = pressTryAgain(page)
+        await vi.advanceTimersByTimeAsync(5_000)
+        await pressed
+        expect(reload).toHaveBeenCalledTimes(2)
+    })
+
+    it("only loads the page again when the background is not there at all", async () => {
+        sendMessage.mockRejectedValue(new Error(NO_LISTENER))
+        await pressTryAgain(await openPage())
+        expect(reload).toHaveBeenCalledOnce()
+        expect(reopenings()).toEqual([])
+    })
+
+    it("is the only thing that asks for it: the checks a page makes by itself do not", async () => {
+        sendMessage.mockResolvedValue(unreadable)
+        vi.useFakeTimers()
+        vi.resetModules()
+        const { backgroundStatus } = await import("./stores/background-status.svelte")
+        await backgroundStatus.check()
+        await vi.advanceTimersByTimeAsync(5 * 60_000)
+        expect(sendMessage.mock.calls.length).toBeGreaterThan(5)
+        expect(reopenings()).toEqual([])
     })
 })
 

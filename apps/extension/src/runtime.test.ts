@@ -1,3 +1,5 @@
+import { readFileSync } from "node:fs"
+import { fileURLToPath } from "node:url"
 import { describe, expect, it, vi } from "vitest"
 import { SourceRequestError } from "@amr/source-sdk"
 import { failure } from "./background/handler-types"
@@ -8,8 +10,11 @@ import {
     fullRuntimeRequestSchema,
     parseRuntimeRequest,
     readableError,
+    readableFailure,
+    readableReadError,
     runtimeRequestSchemaFor,
-    safeParseRuntimeRequest
+    safeParseRuntimeRequest,
+    type RuntimeErrorInfo
 } from "./runtime"
 
 describe("source:* (Add site) schema", () => {
@@ -393,6 +398,53 @@ describe("failed request wording", () => {
                 fallback
             )
         ).toBe("The name is too long.")
+    })
+
+    it("never says a request failed when the background was stopped half way, as it may have been carried out", () => {
+        vi.spyOn(console, "warn").mockImplementation(() => {})
+        const words =
+            "StoryHoard was interrupted before it could answer, so this may or may not have gone through. Check before you try again."
+        for (const raw of [
+            "A listener indicated an asynchronous response by returning true, but the message channel closed before a response was received",
+            "The page keeping the extension port is moved into back/forward cache, so the message channel is closed.",
+            "Actor 'Conduits' destroyed before query 'RuntimeMessage' was resolved",
+            "Promised response from onMessage listener went out of scope"
+        ]) {
+            expect(readableError(new Error(raw), "Could not do that."), raw).toBe(words)
+            expect(readableFailure("Merge failed", new Error(raw)), raw).toBe(words)
+        }
+        expect(readableFailure("Merge failed", new Error("Failed to fetch"))).toBe(
+            "Merge failed: try again in a moment."
+        )
+        expect(readableFailure("Merge failed", new Error("That title is gone."))).toBe(
+            "Merge failed: That title is gone."
+        )
+    })
+
+    it("says a cut-off request may have gone through only when it could have changed something", () => {
+        vi.spyOn(console, "warn").mockImplementation(() => {})
+        const cutOff = new Error("the message channel closed before a response was received")
+        expect(readableReadError(cutOff, "The chapter could not be loaded")).toBe("The chapter could not be loaded")
+        expect(readableReadError(new Error("That title is gone."), "Scan failed.")).toBe("That title is gone.")
+
+        // The background answered: what was cut off is its own message to a page.
+        const answer = failure(new Error("Actor 'ExtensionContent' destroyed before query 'Execute' was resolved"))
+        const answered = new RuntimeRequestError((answer as { error: RuntimeErrorInfo }).error)
+        expect(readableError(answered, "The site could not be added.")).toBe("The site could not be added.")
+        expect(readableFailure("Merge failed", answered)).toBe("Merge failed: try again in a moment.")
+    })
+
+    it.each([
+        ["app/TitleSources.svelte", 1],
+        ["app/ChangeSourceDialog.svelte", 1],
+        ["app/FindSource.svelte", 1],
+        ["app/ImportReconcile.svelte", 1],
+        ["app/sections/DataSection.svelte", 4],
+        ["app/sections/SourcesSection.svelte", 2],
+        ["reader/App.svelte", 2]
+    ])("words what %s only reads as a read", (page, reads) => {
+        const code = readFileSync(fileURLToPath(new URL(`../entrypoints/${page}`, import.meta.url)), "utf8")
+        expect(code.match(/readableReadError\(/g)).toHaveLength(reads)
     })
 
     it("keeps the detail in a debug copy", () => {

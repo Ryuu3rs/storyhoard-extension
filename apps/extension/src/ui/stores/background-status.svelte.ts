@@ -10,6 +10,9 @@ export const LIBRARY_UNREADABLE_NOTICE =
 // waiting on a slow start.
 export const BACKGROUND_PROBE_TIMEOUT_MS = 15_000
 
+// How long a click on "Try again" waits for the library to open before the page loads again regardless.
+const REOPEN_TIMEOUT_MS = 5_000
+
 // After a missed message on a page that had answers, or a probe that found the library unreadable, how long
 // until the store asks again by itself, doubling up to the last value while the background stays away.
 const RECHECK_MS = [2_000, 4_000, 8_000, 16_000, 32_000, 60_000]
@@ -120,6 +123,18 @@ class BackgroundStatusStore {
             tries += 1
             if (await read().catch(() => false)) return
         }
+    }
+
+    // The reader's click on "Try again". A background whose library did not open keeps that failure while it runs,
+    // so it is asked to open the library anew first. The checks this store makes by itself never ask for that.
+    async tryAgain(): Promise<void> {
+        if (this.#unreadable) {
+            await Promise.race([
+                sendRuntimeMessage({ type: "health:ping", reopen: true }).catch(() => undefined),
+                new Promise(resolve => setTimeout(resolve, REOPEN_TIMEOUT_MS))
+            ])
+        }
+        location.reload()
     }
 
     // One small request that opens the library database. Resolves once it is answered, refused, or out of time.
