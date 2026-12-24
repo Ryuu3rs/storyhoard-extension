@@ -353,6 +353,12 @@ const PAGE_FILE_TYPE = anyCase(PAGE_FILE_WORD)
 const FIRST_PAGE_MARKER = `[-_]${anyCase("(?:pages?|pg|p)")}[-_.]?0*1(?:\\.${PAGE_FILE_TYPE})?`
 const FIRST_PAGE_POST = new RegExp(`^${FIRST_PAGE_MARKER}$`)
 const ANY_PAGE_FILE = `\\.${PAGE_FILE_WORD}`
+const NUMBER_FILE = new RegExp(`\\d\\.${PAGE_FILE_TYPE}/?$`)
+// Whether a chapter address is one that only its page file extension keeps from being written like the chapter its site
+// was added from ("chapter-9.html" on a site added from "chapter-10").
+export function isInAnotherFile(itemPattern: string, address: string): boolean {
+    return itemPattern.includes(ANY_PAGE_FILE) && NUMBER_FILE.test(address.split(/[?#]/)[0]!)
+}
 const BARE_FILE_EXTENSION = new RegExp(`^\\.${PAGE_FILE_TYPE}$`)
 export function isFirstPageMarker(afterNumber: string): boolean {
     return FIRST_PAGE_POST.test(afterNumber)
@@ -472,12 +478,13 @@ function endsInPageNumber(segs: string[]): boolean {
 
 // Derive the chapter/series URL shape from a chapter URL path, or undefined when the path does
 // not look like "<prefix>/<series>/<chapter-N>[/<tail>]".
-// An address too long for a pattern that takes every form of a chapter still gets one for the form it has itself.
+// An address too long for a pattern that takes every form of a chapter, in a page file or not, gets one without the page
+// files, and one too long for that too still gets one for the form it has itself.
 export function deriveChapterShape(pathname: string): ChapterShape | undefined {
-    return draftShape(pathname, true) ?? draftShape(pathname, false)
+    return draftShape(pathname, true, ANY_PAGE_FILE) ?? draftShape(pathname, true) ?? draftShape(pathname, false)
 }
 
-function draftShape(pathname: string, everyForm: boolean): ChapterShape | undefined {
+function draftShape(pathname: string, everyForm: boolean, anyFile = ""): ChapterShape | undefined {
     const segs = pathname.split("/").filter(Boolean)
     let slugIdx = -1
     let chapterPieces: string[] = []
@@ -530,8 +537,7 @@ function draftShape(pathname: string, everyForm: boolean): ChapterShape | undefi
             const words = numberAndPost.slice(Math.max(ruled, rawNum.length))
             const extension = PAGE_FILE_END.exec(words)?.[0] ?? ""
             const title = escapeRegex(words.slice(0, words.length - extension.length))
-            const ending =
-                (title && `(?:${title})?`) + (escapeRegex(extension) || (everyForm ? `(?:${ANY_PAGE_FILE})?` : ""))
+            const ending = (title && `(?:${title})?`) + (escapeRegex(extension) || (anyFile && `(?:${anyFile})?`))
             chapterPieces = [`([^/"'<>]+?)[-_]${escapeRegex(kw)}(${NUMBER_AND_PART})${ending}`]
             itemChapterPieces = [`{slug}[-_]${escapeRegex(kw)}(?<chapterNumber>${NUMBER_AND_PART})${ending}`]
             tail = segs.slice(ci + 1)
@@ -547,7 +553,7 @@ function draftShape(pathname: string, everyForm: boolean): ChapterShape | undefi
         // that could be a second chapter word, so there it does not count.
         const openPost = !isFirstPageMarker(post)
         const own = escapeRegex(PAGE_FILE_END.exec(post)?.[0] ?? "")
-        const extension = everyForm && (own || (lead && post ? "" : ANY_PAGE_FILE))
+        const extension = everyForm && (own || (lead && post ? "" : anyFile))
         const plain = post === "" || BARE_FILE_EXTENSION.test(post)
         const openEnding = everyForm || !plain
         // After a series-name lead only the last chapter word of the segment is the chapter, which also keeps a

@@ -270,6 +270,22 @@ describe("a site 0.35.3 added", () => {
         expect(await title()).toMatchObject({ lastReadChapterNumber: 5 })
     })
 
+    it("that lists its chapters in .html gets its list on a visit", async () => {
+        await addedIn0353("", { listSource: "on-visit" })
+        published = published.map(ending => `${ending}.html`)
+        await resyncStoredArchProfiles()
+        expect(updateModeOf(HOST)).toBe("on-visit")
+        const open = at("chapter-5")
+        await captureChapter(open)
+        showing(open)
+        await deriveSeedListOnVisit(7, open)
+        expect(updateModeOf(HOST)).toBe("auto")
+        await resyncStoredArchProfiles()
+        await check()
+        expect(await numbers()).toEqual(LISTED)
+        expect(await title()).toMatchObject({ lastReadChapterNumber: 5 })
+    })
+
     it("still reads every form after a visit repaired its list", async () => {
         await addedIn0353("-the-storm")
         await resyncStoredArchProfiles()

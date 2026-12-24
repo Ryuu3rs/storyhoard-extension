@@ -1,4 +1,4 @@
-import type { SourceContext, SourceManga } from "@amr/source-sdk"
+import type { SourceChapter, SourceContext, SourceManga } from "@amr/source-sdk"
 import { describe, expect, it } from "vitest"
 import { addressNumberText } from "./address-number"
 import { createAdapterFromProfile } from "./create-adapter-from-profile"
@@ -52,16 +52,19 @@ function drafted(path: string): SiteProfile {
     return parsed.profile
 }
 
-async function listed(site: SiteProfile, paths: string[]): Promise<number[]> {
+async function chaptersOf(site: SiteProfile, paths: string[]): Promise<SourceChapter[]> {
     const html = paths.map(path => `<a href="${path}">read</a>`).join("")
     const context = { request: { getText: async () => html }, logger: { debug() {}, warn() {} } }
     const manga = { manga: { id: "m" }, sourceId: site.id, sourceMangaId: TITLE, url: `${HOST}/manga/${TITLE}` }
-    const chapters = await createAdapterFromProfile(site).listChapters!(
+    return createAdapterFromProfile(site).listChapters!(
         { manga: manga as unknown as SourceManga },
         context as unknown as SourceContext
     )
-    return chapters.map(chapter => chapter.sortKey)
 }
+const listed = async (site: SiteProfile, paths: string[]) =>
+    (await chaptersOf(site, paths)).map(chapter => chapter.sortKey)
+const addresses = async (site: SiteProfile, paths: string[]) =>
+    (await chaptersOf(site, paths)).map(chapter => chapter.url)
 
 function visited(site: SiteProfile, path: string): [string, number] | undefined {
     const adapter = createAdapterFromProfile(site)
@@ -150,9 +153,21 @@ describe("a site that shows a chapter without a file extension and lists it with
             const paths = ["9", "9-5", "11"].map(ending => `${start}${ending}.${type}`)
             expect(paths.map(path => visited(site, path))).toEqual([9, 9.5, 11].map(number => [TITLE, number]))
             expect(await listed(site, paths)).toEqual([9, 9.5, 11])
-            expect(await listed(site, [`${start}9`, `${start}9.${type}`])).toEqual([9])
+            for (const both of [
+                [`${start}9`, `${start}9.${type}`],
+                [`${start}9.${type}`, `${start}9`]
+            ]) {
+                expect(await listed(site, both)).toEqual([9])
+                expect(await addresses(site, both)).toEqual([`${HOST}${start}9`])
+            }
         }
     )
+
+    it("and one added from a page file keeps the address that comes first", async () => {
+        const start = FOLDERS[0]!
+        const both = [`${start}9.html`, `${start}9`]
+        expect(await addresses(drafted(`${start}10.html`), both)).toEqual([`${HOST}${both[0]}`])
+    })
 
     it("also when it was added from a titled chapter", async () => {
         const site = drafted(`${FOLDERS[0]}10-the-storm`)
@@ -295,6 +310,42 @@ describe("patterns that read every form", () => {
             expect(pattern.length).toBeLessThanOrEqual(MAX_REGEX_LENGTH)
             expect(regexComplexityIssue(pattern)).toBeUndefined()
         }
+    })
+
+    const ENDINGS = ["11", "12-the-storm", "13-part-2"]
+    const readsAll = (start: string, endings: string[]) => {
+        const { chapterMatch } = deriveChapterShape(`${start}10`)!
+        return endings.filter(ending => new RegExp(chapterMatch).test(start + ending))
+    }
+
+    it.each([
+        `/%E6%97%A5%E6%9C%AC%E6%BC%AB%E7%94%BB/%E9%80%A3%E8%BC%89%E4%B8%AD/${TITLE}/${TITLE}-chapter-`,
+        `/${"library-".repeat(14)}/${TITLE}/chapter-`
+    ])("a site with a long folder still reads and lists titled chapters: %s", async start => {
+        expect(readsAll(start, ENDINGS)).toEqual(ENDINGS)
+        const site = drafted(`${start}10`)
+        const paths = ["10", "9-the-storm", "8", "7-the-calm"].map(ending => start + ending)
+        expect(await listed(site, paths)).toEqual([10, 9, 8, 7])
+    })
+
+    // With a longer folder first the page files go, then the titles and parts, and the plain chapters stay throughout.
+    it.each([
+        ["chapter-", `${TITLE}/chapter-`],
+        ["the name before the word", `${TITLE}/${TITLE}-chapter-`]
+    ])("give up one thing at a time as the folder grows: %s", (_name, place) => {
+        const at = (length: number) => `/${"x".repeat(length)}/${place}`
+        const longest = (ending: string) => {
+            let length = 1
+            while (readsAll(at(length + 1), [ending]).length > 0) length += 1
+            return length
+        }
+        const inFiles = longest("11.html")
+        const titled = longest("12-the-storm")
+        expect(titled).toBeGreaterThan(inFiles)
+        expect(readsAll(at(inFiles), [...ENDINGS, "11.html"])).toEqual([...ENDINGS, "11.html"])
+        for (const length of [inFiles + 1, titled])
+            expect(readsAll(at(length), [...ENDINGS, "11.html"])).toEqual(ENDINGS)
+        for (const length of [titled + 1, titled + 30]) expect(readsAll(at(length), ENDINGS)).toEqual(["11"])
     })
 
     it("fall back to the form of the address when it is too long for them", () => {
