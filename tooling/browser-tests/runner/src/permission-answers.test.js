@@ -27,6 +27,7 @@ const SYNCED_SERIES = `https://${SYNCED_HOST}/manga/demo-title`
 const FOLLOWED = '#__amr-chapter-prompt__[data-amr-mode="followed"]'
 const siteAccess = host => [`https://${host}/*`, `https://www.${host}/*`]
 const ALL_SITES = "https://*/*"
+const DENIED = "Access wasn't given, so nothing changed."
 const LOST_REQUIRED =
     "StoryHoard lost access to its own services, so account sync, AniList and the official sources do not work. Restarting your browser usually brings them back too."
 
@@ -73,6 +74,27 @@ test.afterAll(async () => {
     install?.remove()
 })
 
+// On a narrow screen the notice's buttons sit under its text, which has the whole width; on a wide one beside it.
+async function expectButtonsUnderTextWhenNarrow(notice, buttonName) {
+    const size = app.viewportSize()
+    const boxes = async width => {
+        await app.setViewportSize({ width, height: 740 })
+        const [box, text, button] = await Promise.all(
+            [notice, notice.locator("span").first(), notice.getByRole("button", { name: buttonName })].map(part =>
+                part.boundingBox()
+            )
+        )
+        return { box, text, button }
+    }
+    const narrow = await boxes(360)
+    expect(narrow.button.y).toBeGreaterThanOrEqual(narrow.text.y + narrow.text.height)
+    expect(narrow.text.width).toBeGreaterThan(narrow.box.width - 40)
+    const wide = await boxes(1280)
+    expect(wide.button.x).toBeGreaterThanOrEqual(wide.text.x + wide.text.width)
+    expect(wide.button.y).toBeLessThan(wide.text.y + wide.text.height)
+    await app.setViewportSize(size)
+}
+
 const readUpTo = async () => (await libraryOf(app))[0]?.lastReadChapterNumber
 
 test("a synced title's site: Deny changes nothing, Allow records its next chapter", async () => {
@@ -84,8 +106,9 @@ test("a synced title's site: Deny changes nothing, Allow records its next chapte
     await expect(allow).toBeVisible()
     await readerDenies(app, `https://${SYNCED_HOST}/*`)
     await allow.click()
-    await expect(banner).toContainText("Access wasn't given, so nothing changed.")
+    await expect(banner).toContainText(DENIED)
     await shoot(app, "library-access-denied", banner)
+    await expectButtonsUnderTextWhenNarrow(banner, "Allow access")
     await readerAnswers(app)
 
     await browserWillAllow(context, siteAccess(SYNCED_HOST))
@@ -143,12 +166,14 @@ test("Detect on all sites: Deny leaves it off, and turning it off keeps followed
     await flip()
     await expect(toggle).toBeEnabled()
     await expect(toggle).not.toBeChecked()
+    await expect(row.locator("p.notice")).toHaveText(DENIED)
     await shoot(app, "all-sites-denied", row)
     await readerAnswers(app)
 
     await browserWillAllow(context, [ALL_SITES])
     await flip()
     await expect(toggle).toBeChecked()
+    await expect(row.locator("p.notice")).toHaveCount(0)
     await expect(row).toContainText(
         "your browser asks once more so that account sync, AniList and the official sources"
     )
@@ -170,8 +195,10 @@ test("Detect on all sites: Deny leaves it off, and turning it off keeps followed
     await expect(lost).toContainText(LOST_REQUIRED)
     await expect(lost.getByRole("button", { name: "Allow access" })).toBeEnabled()
     await goTo(app, "Library")
-    await expect(app.getByRole("status").filter({ hasText: LOST_REQUIRED })).toBeVisible()
+    const onLibrary = app.getByRole("status").filter({ hasText: LOST_REQUIRED })
+    await expect(onLibrary).toBeVisible()
     await shoot(app, "services-lost-on-library")
+    await expectButtonsUnderTextWhenNarrow(onLibrary, "Allow access")
 
     // Given back on the browser's own page for the extension, the notice goes without a click here.
     await browserWillAllow(context, await app.evaluate(() => chrome.runtime.getManifest().host_permissions))

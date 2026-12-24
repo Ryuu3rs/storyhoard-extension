@@ -1,5 +1,5 @@
 <script lang="ts">
-    import { readableError, sendRuntimeMessage } from "../../src/runtime"
+    import { readableError, readableReadError, sendRuntimeMessage } from "../../src/runtime"
     import type { ChangePreview, SourceCandidate } from "../../src/features/titles/title-sources"
     import { holdFocus } from "../../src/ui/focus-trap"
 
@@ -48,7 +48,7 @@
                       }
             preview = await sendRuntimeMessage<ChangePreview>(request)
         } catch (cause) {
-            error = readableError(cause, "Could not look at that source. It may be slow or unavailable.")
+            error = readableReadError(cause, "Could not look at that source. It may be slow or unavailable.")
         } finally {
             loading = false
         }

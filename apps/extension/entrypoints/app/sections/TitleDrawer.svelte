@@ -2,7 +2,7 @@
     import { onDestroy, untrack } from "svelte"
     import type { LibraryManga } from "../../../src/ui/row-types"
     import { caughtUpLine, effectiveReadingStatus, neverRead } from "../../../src/features/library/reading-status"
-    import { readableError, sendRuntimeMessage } from "../../../src/runtime"
+    import { readableFailure, sendRuntimeMessage } from "../../../src/runtime"
     import { isStillSample as isSeedData } from "../../../src/core/sample-rows"
     import { blursCover } from "../../../src/ui/cover-view"
     import { createGenreLookup } from "../../../src/features/library/genre-lookup"
@@ -235,7 +235,7 @@
             await load()
             if (detailManga?.id === source.id) detailManga = library.find(m => m.id === target.id) ?? null
         } catch (error) {
-            mergeIntoError = `Merge failed: ${readableError(error, "try again in a moment.")}`
+            mergeIntoError = readableFailure("Merge failed", error)
         } finally {
             mergeIntoBusy = false
         }
