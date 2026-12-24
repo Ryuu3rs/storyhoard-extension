@@ -57,7 +57,7 @@ import { fetchChapterHtmlViaTab } from "./tab-fetch"
 import { diag } from "../../core/log"
 import { seriesAddressesOf, seriesKeyOfChapterAddress, seriesKeyOfSeriesAddress } from "./chapter-address"
 import { withChapterShapes } from "./chapter-shapes"
-import { noteFixedEnding, readingEveryForm } from "./every-chapter-form"
+import { forgetOpened, noteFixedEnding, readingEveryForm } from "./every-chapter-form"
 import { forgetProfileHealth, isDegradedHealth, readProfileHealth, type ProfileHealth } from "./profile-health"
 
 // The adapters this module registered from a profile (as opposed to bundled ones), by source id.
@@ -1162,6 +1162,7 @@ export async function deleteImportedProfile(id: string): Promise<boolean> {
     renderedSelectorsById.delete(id)
     clearExtraSourceOrigins(id)
     await forgetProfileHealth(id).catch(() => undefined)
+    await forgetOpened(id).catch(() => undefined)
     const released = await revokeOriginsNotUsedByOthers(granted, id)
     // Tried twice: what is left of a removed site would count for a copy of it that a backup brings back.
     await forgetSiteOrigins(released)

@@ -165,9 +165,31 @@ describe("what is no chapter stays out", () => {
 
     const OTHER_VERSIONS = [
         ...["raw", "raw.html", "es", "pt-br", "vf", "v2", "es-raw", "5-raw", "part-2-raw", "end-raw", "preview"],
-        ...["release-date", "release-date-and-spoilers", "spoilers", "spoilers-and-raws", "announcement", "delayed"]
+        ...["release-date", "release-date-and-spoilers", "spoilers", "spoilers-and-raws", "announcement", "delayed"],
+        ...[
+            "raw-2",
+            "es-2",
+            "es-la-2",
+            "preview-2",
+            "raw-part-2",
+            "raw-spoilers",
+            "raw-release-date",
+            "notice",
+            "raw-leaks"
+        ]
     ]
-    const TITLES_WITH_SUCH_WORDS = ["the-raw-deal", "raw-power", "preview-of-doom", "it-begins", "end", "final"]
+    const TITLES_WITH_SUCH_WORDS = [
+        "the-raw-deal",
+        "raw-power",
+        "raw-2-power",
+        "en-route",
+        "leaks-below",
+        "final-2",
+        "preview-of-doom",
+        "it-begins",
+        "end",
+        "final"
+    ]
     it.each(["chapter-3", "chapter-4-5", "chapter-5/3", "chapter/3"])(
         "added from %s: another version of a chapter or news about it, but not a title with such a word",
         async from => {

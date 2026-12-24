@@ -325,11 +325,13 @@ const CHAPTER_POST = `(?:${notAnotherPage("[^/]")}[-_][^/]*)?`
 const ANY_POST = CHAPTER_POST.replace(/\?$/, "{0,1}")
 // An ending that says nothing but which version of the chapter this is ("chapter-31-raw", "chapter-31-es"), or that is
 // news about it. The last chapter ("chapter-31-end") is the chapter, and so is one whose title holds such a word.
-const NEWS_WORD = "announcements?|previews?|teasers?|delayed|hiatus"
+const NEWS_WORD = "announcements?|previews?|teasers?|delayed|hiatus|notices?|leaks?"
+const NEWS = "(?:release[-_]date|spoilers?)(?![a-z]).*"
 const VERSION = `(?:vf|vostfr|${LANGUAGE_WORD}|${RELEASE_WORD}|${NEWS_WORD})`
 const LAST_WORD = "(?:end|final|fin)"
+const PART = "(?:part[-_])?\\d+"
 const VERSION_ENDING = new RegExp(
-    `^(?:[-_](?:(?:part[-_])?\\d+|${LAST_WORD}))*[-_](?:(?:release[-_]date|spoilers?)(?![a-z]).*|(?!${LAST_WORD}(?![a-z]))${VERSION}(?:[-_]${VERSION})*(?:\\.\\w{1,5})?)$`,
+    `^(?:[-_](?:${PART}|${LAST_WORD}))*[-_](?:${NEWS}|(?!${LAST_WORD}(?![a-z]))${VERSION}(?:[-_]${VERSION})*(?:[-_]${NEWS}|(?:[-_]${PART})?(?:\\.\\w{1,5})?))$`,
     "i"
 )
 

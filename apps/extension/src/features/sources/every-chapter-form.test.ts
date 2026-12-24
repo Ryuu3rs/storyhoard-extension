@@ -57,7 +57,9 @@ const { addSourceHandlers, deriveSeedListOnVisit } = await import("./add-source-
 const { captureChapter } = await import("../on-page/capture")
 const { checkUpdates } = await import("../updates/handlers")
 const { beginUserSourcesInit } = await import("../../background/user-sources-ready")
-const { resyncStoredArchProfiles, updateModeOf } = await import("./arch-sources")
+const { deleteImportedProfile, resyncStoredArchProfiles, updateModeOf } = await import("./arch-sources")
+const { dataSyncSettingsHandlers } = await import("../data-sync/data-sync-settings-handlers")
+const { createBackup } = await import("../../core/repositories/backups")
 
 const HOST = "reader.example"
 const TITLE = `${HOST}:manga:demo-title`
@@ -280,6 +282,52 @@ describe("a site 0.35.3 added", () => {
             await stored("chapter-11-the-storm")
             await resyncStoredArchProfiles()
             expect([reads("chapter-13-vf"), reads("chapter-13-the-storm")]).toEqual([true, true])
+        })
+
+        describe("which is judged once and remembered", () => {
+            const MEMORY = "chapterFormsOpened"
+            const OTHER = "other.example"
+
+            it.each(["get", "set"] as const)("works as before when storage fails to %s it", async method => {
+                await addedIn0353("-vf")
+                await stored("chapter-11-vf")
+                storage.set(MEMORY, [OTHER])
+                sourceRegistry.unregister(HOST)
+                const { local } = browser.storage
+                const working = local[method] as (arg: unknown) => Promise<unknown>
+                vi.spyOn(local, method).mockImplementation(async (arg: unknown) => {
+                    if (arg === MEMORY || Object.hasOwn(Object(arg), MEMORY)) throw new Error("storage failed")
+                    return working(arg)
+                })
+                await resyncStoredArchProfiles()
+                expect([reads("chapter-13-vf"), reads("chapter-13")]).toEqual([true, true])
+                expect(storage.get(MEMORY)).toEqual([OTHER])
+            })
+
+            it("until the site is removed", async () => {
+                await addedIn0353("-vf")
+                await stored("chapter-11-vf")
+                storage.set(MEMORY, [OTHER])
+                await resyncStoredArchProfiles()
+                expect(storage.get(MEMORY)).toEqual([OTHER, HOST])
+                await deleteImportedProfile(HOST)
+                expect(storage.get(MEMORY)).toEqual([OTHER])
+            })
+
+            it("until a backup that knows more chapters is restored", async () => {
+                await addedIn0353("-vf")
+                await resyncStoredArchProfiles()
+                await captureChapter(at("chapter-11-vf"))
+                await stored("chapter-12-vf")
+                const id = await createBackup("auto")
+                await db.chapters.delete(`${HOST}:chapter:demo-title:chapter-12-vf`)
+                await resyncStoredArchProfiles()
+                expect(storage.get(MEMORY)).toEqual([HOST])
+                expect(reads("chapter-13")).toBe(true)
+                await dataSyncSettingsHandlers["data:backup:restore"]!({ type: "data:backup:restore", id }, fromPopup)
+                expect([reads("chapter-13-vf"), reads("chapter-13")]).toEqual([true, false])
+                expect(storage.get(MEMORY)).toEqual([])
+            })
         })
 
         it("does not keep a part for one", async () => {
