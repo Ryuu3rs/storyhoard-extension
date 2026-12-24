@@ -478,6 +478,7 @@
         currentTitle?: string
         sourceId?: string
         startedAt: number
+        checked?: number
     } | null>(null)
     // Must match STALE_PROGRESS_TIMEOUT_MS in src/features/updates/handlers.ts - a
     // running=true progress record older than this is treated as a crashed check
@@ -1317,6 +1318,7 @@
                 // A check is already running (this popup's own alarm-triggered check, or
                 // one started elsewhere) - leave checkingUpdates on, the storage listener
                 // will clear it when that check completes.
+                checkingUpdates = ack.alreadyRunning === true
                 return
             }
         } catch (cause) {
@@ -2153,6 +2155,7 @@
                         {hasPermission}
                         {grantPermission}
                         {updateStatus}
+                        {updateProgress}
                         {profileHealth}
                         {fixProblemCount}
                         {lastCheckLine}

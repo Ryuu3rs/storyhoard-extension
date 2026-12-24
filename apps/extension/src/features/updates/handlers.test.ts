@@ -2606,6 +2606,16 @@ describe("pending-update latch (Bug 22)", () => {
         expect(resolveGenresForMock).not.toHaveBeenCalled()
     })
 
+    it("tells the page that no check started, because none would leave a result", async () => {
+        const { markUpdatePending, updatesSourcesHandlers } = await import("./handlers")
+        await markUpdatePending()
+
+        expect(await updatesSourcesHandlers["updates:check"]!({ type: "updates:check" }, { sender: {} })).toEqual({
+            started: false,
+            updatePending: true
+        })
+    })
+
     it("clearUpdatePending re-enables the checks", async () => {
         const { checkUpdates, markUpdatePending, clearUpdatePending } = await import("./handlers")
 

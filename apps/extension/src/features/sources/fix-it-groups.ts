@@ -226,6 +226,17 @@ export function siteTitleNames(
     }
 }
 
+// An update check as its progress record shows it. How many titles it checked is only there once it has finished.
+export type CheckRun = { running: boolean; startedAt: number; checked?: number }
+
+// What a re-check came to, for a problem that is still listed after it. Undefined when no check ran.
+export function recheckNote(run: CheckRun | undefined): string {
+    if (run?.checked === undefined) return "The check stopped before it finished. Try again."
+    if (run.checked === 0) return "Nothing could be read this time. Try again later."
+    const at = new Date(run.startedAt).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })
+    return `Checked again at ${at}, but this is not fixed yet.`
+}
+
 // The Fix updates page keeps the rows a user closed under this storage key, by these row keys.
 export const FIXIT_HIDDEN_KEY = "fixitHidden"
 export const fixRowKey = (title: FixTitle) => `${title.mangaId}|${title.detail}`

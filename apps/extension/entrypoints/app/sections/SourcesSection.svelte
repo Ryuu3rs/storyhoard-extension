@@ -99,6 +99,7 @@
         hasPermission,
         grantPermission,
         updateStatus,
+        updateProgress,
         profileHealth,
         fixProblemCount,
         lastCheckLine,
@@ -122,6 +123,7 @@
         hasPermission: boolean
         grantPermission: () => Promise<void>
         updateStatus: ComponentProps<typeof FixIt>["status"] | null
+        updateProgress: ComponentProps<typeof FixIt>["progress"]
         profileHealth: Record<string, ProfileHealth>
         fixProblemCount: number
         lastCheckLine: string
@@ -548,6 +550,7 @@
                 {#if updateStatus}
                     <FixIt
                         status={updateStatus}
+                        progress={updateProgress}
                         health={profileHealth}
                         {sourceName}
                         {siteSessions}

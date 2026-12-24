@@ -1,6 +1,7 @@
 <script lang="ts">
+    import { untrack } from "svelte"
     import { browser } from "wxt/browser"
-    import { sendRuntimeMessage } from "../../src/runtime"
+    import { RuntimeRequestError, sendRuntimeMessage } from "../../src/runtime"
     import type { ProfileHealth } from "../../src/features/sources/profile-health"
     import {
         FIXIT_HIDDEN_KEY,
@@ -11,8 +12,10 @@
         fixVisitKey,
         groupUpdateProblems,
         hasFixItWork,
+        recheckNote,
         siteProblemCount,
         siteTitleNames,
+        type CheckRun,
         type FixTitle,
         type SiteTitles,
         type UpdateStatusLike
@@ -30,6 +33,8 @@
     }
     type Props = {
         status: Status
+        // The last update check, running or ended.
+        progress: CheckRun | null
         health?: Record<string, ProfileHealth>
         sourceName: (sourceId: string) => string
         siteSessions: Array<{ origin: string; enabled: boolean }>
@@ -46,6 +51,7 @@
     }
     let {
         status,
+        progress,
         health = {},
         sourceName,
         siteSessions,
@@ -235,6 +241,48 @@
     function setBusy(key: string, text: string) {
         busy = { ...busy, [key]: text }
     }
+    // Buttons waiting for the check they started, each with the start time of the last check stored before the click:
+    // theirs is any other one.
+    type Recheck = { keys: string[]; before: number | undefined }
+    let rechecks = $state<Recheck[]>([])
+    const PROBE_MS = 30_000
+
+    const storedRun = async () =>
+        (await browser.storage.local.get("updateProgress"))["updateProgress"] as CheckRun | undefined
+
+    function release(keys: string[], note: string) {
+        for (const key of keys) {
+            setBusy(key, "")
+            notes = { ...notes, [key]: note }
+        }
+    }
+    function endRechecks(run: CheckRun | undefined, isOver: (recheck: Recheck) => boolean) {
+        const over = rechecks.filter(isOver)
+        if (over.length === 0) return
+        rechecks = rechecks.filter(recheck => !over.includes(recheck))
+        for (const { keys, before } of over) release(keys, recheckNote(run?.startedAt === before ? undefined : run))
+    }
+    $effect(() => {
+        const run = progress
+        if (!run || run.running || rechecks.length === 0) return
+        untrack(() => endRechecks(run, ({ before }) => run.startedAt !== before))
+    })
+    // A background that was stopped mid-check writes nothing more. Any message starts it again, and a fresh start
+    // marks the check it was in as ended.
+    $effect(() => {
+        if (rechecks.length === 0) return
+        const timer = setInterval(async () => {
+            const asked = [...rechecks]
+            const reached = await sendRuntimeMessage({ type: "health:ping" }).then(
+                () => true,
+                error => error instanceof RuntimeRequestError
+            )
+            const run = await storedRun().catch(() => undefined)
+            if (!reached || !run?.running) endRechecks(run, recheck => asked.includes(recheck))
+        }, PROBE_MS)
+        return () => clearInterval(timer)
+    })
+
     // One message for every site, because the background runs one check at a time and refuses a second.
     // An empty list re-checks everything.
     async function recheck(sourceIds: string[], keys: string[]) {
@@ -242,14 +290,15 @@
             setBusy(key, "Re-checking…")
             notes = { ...notes, [key]: "" }
         }
-        const ack = await sendRuntimeMessage<{ started: boolean; alreadyRunning?: boolean }>(
+        const before = (await storedRun().catch(() => undefined))?.startedAt
+        const ack = await sendRuntimeMessage<{ started: boolean; alreadyRunning?: boolean; updatePending?: boolean }>(
             sourceIds.length > 0 ? { type: "updates:check", sourceIds } : { type: "updates:check" }
         ).catch(() => undefined)
-        if (!ack?.alreadyRunning) return
-        for (const key of keys) {
-            setBusy(key, "")
-            notes = { ...notes, [key]: "Another update check is running. Try again when it finishes." }
-        }
+        if (ack?.started) rechecks = [...rechecks, { keys, before }]
+        else if (ack?.alreadyRunning) release(keys, "Another update check is running. Try again when it finishes.")
+        else if (ack?.updatePending)
+            release(keys, "A new version of StoryHoard waits to be installed. Restart the browser, then try again.")
+        else release(keys, "StoryHoard did not answer. Try again.")
     }
 
     // One browser prompt for every site asked for; the request is the first await so the click still
@@ -271,7 +320,7 @@
                 sourceId
             }).catch(() => ({ enabled: false }))
             if (result.enabled) enabled.push(sourceId)
-            else setBusy(sourceId, "Couldn't turn it on")
+            else release([sourceId], "Couldn't turn it on. Try again.")
         }
         if (enabled.length > 0) await recheck(enabled, enabled)
     }

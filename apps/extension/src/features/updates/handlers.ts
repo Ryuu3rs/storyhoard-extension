@@ -159,12 +159,14 @@ type UpdateProgress = {
     currentTitle?: string
     sourceId?: string
     startedAt: number
+    // How many titles the check looked at, once it has finished. Missing for one that was stopped.
+    checked?: number
 }
 
 // Proactively clear a stale "running" progress record left by a check whose
 // service worker was killed mid-loop (browser closed, SW evicted, or - the case
 // that bricked installs - an extension update landing while a check ran). Called
-// from the background's onStartup/onInstalled: the in-memory updateCheckRunning
+// each time the background starts: the in-memory updateCheckRunning
 // guard is definitionally false in a freshly-started worker, so any persisted
 // running: true at that point belongs to a dead check and nothing else will ever
 // flip it back. Without this the check UI showed "running" forever until the next
@@ -172,7 +174,7 @@ type UpdateProgress = {
 // updates:check handler. Leaves done/total/startedAt intact for display.
 export async function clearStaleUpdateProgress(): Promise<void> {
     const stored = (await browser.storage.local.get("updateProgress"))["updateProgress"] as UpdateProgress | undefined
-    // Re-check the in-memory guard AFTER the async get: onStartup fires this unawaited
+    // Re-check the in-memory guard AFTER the async get: a start fires this unawaited
     // while an overdue alarm can start a real check in the same fresh worker moments
     // later. If that check is now running, its progress record is live - clearing it
     // would flip the UI to "not running" mid-check until the next per-title write. The
@@ -1067,7 +1069,13 @@ async function runUpdateCheck(sourceIds: string[] | undefined, scheduled: boolea
             shortLists: Object.fromEntries([...shortListCounts].sort((a, b) => b[1] - a[1]))
         }
         const finalWrite: Record<string, unknown> = {
-            updateProgress: { running: false, done, total, startedAt } satisfies UpdateProgress
+            updateProgress: {
+                running: false,
+                done,
+                total,
+                startedAt,
+                ...(updateCheckAborted ? {} : { checked: checkedIds.size })
+            } satisfies UpdateProgress
         }
         // Only a full, all-sources check represents the library-wide status the Updates
         // page displays - a single-source "refresh this source" run would otherwise
@@ -1652,7 +1660,9 @@ export const updatesSourcesHandlers: HandlerMap = {
                 updateProgress: { ...storedProgress, running: false } satisfies UpdateProgress
             })
         }
-        // Another run may have claimed the guard while the progress record was read.
+        // The run would end at once and leave nothing behind for the page to see.
+        if (await isUpdatePending()) return { started: false, updatePending: true }
+        // Another run may have claimed the guard while the stored state was read.
         if (updateCheckRunning) return { started: false, alreadyRunning: true }
         const sourceIds = request.sourceIds ?? (request.sourceId ? [request.sourceId] : undefined)
         void checkUpdates(sourceIds).catch(error => {

@@ -233,6 +233,8 @@ export default defineBackground(() => {
     if (import.meta.env.PERF_HARNESS) void userSourcesReady().then(() => markGateOpen("amr:gate-open"))
     // A worker killed mid-fetch never closed its hidden fetch tabs; this worker closes them.
     void startStep("leftover fetch tabs", closeLeftoverInternalTabs)
+    // Nor did it mark its update check as ended, so a page would wait for that check for ever.
+    void startStep("stale update progress", clearStaleUpdateProgress)
     void startStep("analytics prune", pruneAnalyticsIfOverdue)
     // The repair reads only the library, never a site. It still waits for a start where the added sources loaded,
     // so it never removes anything while the worker started broken.
@@ -248,8 +250,8 @@ export default defineBackground(() => {
     // NOT call runtime.reload() here: a forced reload would abort an in-flight import,
     // restore, or sync-pull (silently rolling the whole transaction back) and tear down
     // any open reader/dashboard tabs mid-use. Letting the browser's own hold-until-idle
-    // apply the update avoids yanking active work; onStartup's clearStaleUpdateProgress
-    // then resets any progress record the killed check left behind.
+    // apply the update avoids yanking active work; clearStaleUpdateProgress then resets
+    // any progress record the killed check left behind.
     void startStep("update-available listener", () =>
         browser.runtime.onUpdateAvailable.addListener(() => {
             // Latch first (persistent), then abort. abortLongRunningTasks only stops a task
@@ -267,7 +269,6 @@ export default defineBackground(() => {
             // The new version is now running, so any pending-update latch has served its
             // purpose - clear it before the backfill reads it, or a leftover flag would skip
             // the backfill forever.
-            void startStep("stale update progress", clearStaleUpdateProgress)
             armAlarms()
             void startStep("official-sites refresh", refreshOfficialSites)
             // force=true: bypass 24h throttle and clear stale banner on every install/update
@@ -335,7 +336,6 @@ export default defineBackground(() => {
     void startStep("browser startup listener", () =>
         browser.runtime.onStartup.addListener(() => {
             void startStep("leftover fetch tabs", closeLeftoverInternalTabs)
-            void startStep("stale update progress", clearStaleUpdateProgress)
             armAlarms()
             void startStep("official-sites refresh", refreshOfficialSites)
             void startStep("extension-update check", () => checkExtensionUpdate())
