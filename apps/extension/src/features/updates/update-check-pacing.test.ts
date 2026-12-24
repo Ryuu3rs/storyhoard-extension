@@ -331,3 +331,49 @@ it("spaces a manual check per site, and lets the other sites go on meanwhile", a
     expect(await took(300, sites)).toBe(300)
     unregister()
 })
+
+describe("the stored record of a check that was cut off", () => {
+    const run = { running: true, done: 3, total: 10 }
+
+    it("is marked as ended when an alarm wakes the background and no title is due", async () => {
+        const { checkScheduledUpdates, clearStaleUpdateProgress } = await import("./handlers")
+        every(60)
+        await seed("only", "s-one", "s-one.test")
+        store.set("updateLastChecked", { only: m.now - 60_000 })
+        store.set("updateProgress", { ...run, startedAt: m.now - 120_000 })
+
+        // The background starts the clear, and the event that woke it follows in the same turn.
+        await Promise.all([clearStaleUpdateProgress(), checkScheduledUpdates()])
+
+        expect(m.list).not.toHaveBeenCalled()
+        expect(store.get("updateProgress")).toMatchObject({ ...run, running: false })
+    })
+
+    it("counts as dead 15 minutes after its last sign of life, however long ago it started", async () => {
+        const { updatesSourcesHandlers } = await import("./handlers")
+        const check = () => updatesSourcesHandlers["updates:check"]!({ type: "updates:check" }, { sender: {} })
+        const startedAt = m.now - 60 * 60_000
+        store.set("updateProgress", { ...run, startedAt, at: m.now - 14 * 60_000 })
+        expect(await check()).toEqual({ started: false, alreadyRunning: true })
+        store.set("updateProgress", { ...run, startedAt, at: m.now - 16 * 60_000 })
+        expect(await check()).toEqual({ started: true })
+        await vi.waitFor(() => expect(store.get("updateProgress")).toMatchObject({ running: false, total: 0 }))
+    })
+
+    it("shows a sign of life with every title of a check that takes longer than that", async () => {
+        const { checkUpdates } = await import("./handlers")
+        const { isCheckDead } = await import("./update-schedule")
+        for (let i = 0; i < 320; i++) await seed(`t${i}`, "s-one", "s-one.test")
+        const from = m.now
+        const seen: boolean[] = []
+        m.list.mockImplementation(async () => {
+            seen.push(isCheckDead(store.get("updateProgress") as { startedAt: number }, m.now))
+            m.now += 1_000
+            return []
+        })
+        await checkUpdates()
+        expect(m.now - from).toBeGreaterThan(15 * 60_000)
+        expect(seen).toHaveLength(320)
+        expect(seen).not.toContain(true)
+    })
+})

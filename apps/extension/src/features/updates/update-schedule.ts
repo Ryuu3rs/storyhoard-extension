@@ -87,6 +87,11 @@ export function hostOf(url: string): string | undefined {
     }
 }
 
+// A check writes its progress before every title, so one silent for this long was stopped, however long it has run.
+const CHECK_SILENT_MS = 15 * 60_000
+export const isCheckDead = (run: { startedAt: number; at?: number }, now: number) =>
+    now - (run.at ?? run.startedAt) > CHECK_SILENT_MS
+
 // By host, and by sourceKey for a source whose site answered 429 on any of its hosts.
 // limited: the site answered 429. A manual check waits for these too, but not for other refusals.
 export type HostBackoff = Record<string, { until: number; step: number; limited?: true }>

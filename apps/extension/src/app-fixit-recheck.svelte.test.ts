@@ -4,7 +4,7 @@ import { press, stubDocument } from "./test-support/mounted-page"
 
 stubDocument()
 
-type Run = { running: boolean; done: number; total: number; startedAt: number; checked?: number }
+type Run = { running: boolean; done: number; total: number; startedAt: number; at?: number; checked?: number }
 type Request = { type: string; sourceIds?: string[]; mangaIds?: string[] }
 
 let stored: Record<string, unknown>
@@ -148,16 +148,17 @@ describe("the re-check on a list that stops short", { timeout: 30_000 }, () => {
     })
 
     it("wakes a background that was stopped mid-check, and comes back once it has cleared that check", async () => {
+        const startedAt = Date.now()
         const page = await openFixIt()
         await page.clickReread()
-        await page.store({ running: true, done: 0, total: 1, startedAt: 2_000 })
+        await page.store({ running: true, done: 0, total: 1, startedAt })
 
         await vi.advanceTimersByTimeAsync(31_000)
         await page.settle()
         expect(sent.filter(request => request.type === "health:ping")).toHaveLength(1)
         expect(page.button(), "a check that is still running is left alone").toBeNull()
 
-        onPing = () => (stored["updateProgress"] = { running: false, done: 0, total: 1, startedAt: 2_000 })
+        onPing = () => (stored["updateProgress"] = { running: false, done: 0, total: 1, startedAt })
         await vi.advanceTimersByTimeAsync(31_000)
         await page.settle()
         expect(page.button()).not.toBeNull()
@@ -165,6 +166,32 @@ describe("the re-check on a list that stops short", { timeout: 30_000 }, () => {
         await page.close()
     })
 })
+
+it("comes back when the record of a dead check is never cleared", async () => {
+    const page = await openFixIt()
+    await page.clickReread()
+    await page.store({ running: true, done: 0, total: 1, startedAt: Date.now(), at: Date.now() })
+    await vi.advanceTimersByTimeAsync(14 * 60_000)
+    await page.settle()
+    expect(page.button()).toBeNull()
+    await vi.advanceTimersByTimeAsync(2 * 60_000)
+    await page.settle()
+    expect(page.button()).not.toBeNull()
+    expect(page.text()).toContain("The check stopped before it finished. Try again.")
+    await page.close()
+}, 30_000)
+
+it("says nothing of an earlier re-check when the problem was gone and comes back", async () => {
+    const page = await openFixIt()
+    await page.clickReread()
+    const fixed = { ...stopsShort(2), shortLists: { [SITE]: 0 }, listTitles: [] }
+    await page.store({ running: false, done: 1, total: 1, startedAt: 2_000, checked: 1 }, fixed)
+    expect(page.button()).toBeNull()
+    await page.store({ running: false, done: 1, total: 1, startedAt: 9_000, checked: 1 }, stopsShort(3))
+    expect(page.button()).not.toBeNull()
+    expect(page.text()).not.toContain("this is not fixed yet")
+    await page.close()
+}, 30_000)
 
 it("says which titles wait for their site, and retries only those and the failed ones", async () => {
     const page = await openFixIt({

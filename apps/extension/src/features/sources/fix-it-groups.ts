@@ -282,7 +282,7 @@ export function siteTitleNames(
 }
 
 // An update check as its progress record shows it. How many titles it checked is only there once it has finished.
-export type CheckRun = { running: boolean; startedAt: number; checked?: number }
+export type CheckRun = { running: boolean; startedAt: number; at?: number; checked?: number }
 
 // What a re-check came to, for a problem that is still listed after it. Undefined when no check ran.
 export function recheckNote(run: CheckRun | undefined): string {

@@ -37,6 +37,7 @@
     import { coverCrossOrigin, proxiedCoverUrl } from "../../src/features/library/cover-crossorigin"
     import { coverAddress, savedCoverQuery } from "../../src/ui/cover-view"
     import { hasNoSite } from "../../src/features/titles/find-source"
+    import { isCheckDead } from "../../src/features/updates/update-schedule"
     import { formatUpdateFailureLog } from "../../src/features/updates/updates-failure-log"
     import {
         COMMUNITY_DATA_PERMISSION,
@@ -481,13 +482,9 @@
         currentTitle?: string
         sourceId?: string
         startedAt: number
+        at?: number
         checked?: number
     } | null>(null)
-    // Must match STALE_PROGRESS_TIMEOUT_MS in src/features/updates/handlers.ts - a
-    // running=true progress record older than this is treated as a crashed check
-    // rather than a real one still in flight.
-    const UPDATE_PROGRESS_STALE_MS = 15 * 60 * 1000
-
     let updateLogCopyState = $state<"idle" | "ok" | "fail">("idle")
     let updateLogCopyTimer: ReturnType<typeof setTimeout> | undefined
     // Two clipboard writes started moments apart settle in no guaranteed order, so
@@ -734,9 +731,9 @@
                 // A running=true left over from a check that never finished (e.g. the
                 // service worker died mid-loop) would otherwise disable "Check all"
                 // forever if automatic interval checks are off - mirrors the same
-                // STALE_PROGRESS_TIMEOUT_MS threshold the updates:check handler uses to
+                // isCheckDead test the updates:check handler uses to
                 // self-heal server-side (src/features/updates/handlers.ts).
-                const isStale = stored.running && Date.now() - stored.startedAt > UPDATE_PROGRESS_STALE_MS
+                const isStale = stored.running && isCheckDead(stored, Date.now())
                 checkingUpdates = stored.running && !isStale
             }
         } catch {

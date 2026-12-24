@@ -67,6 +67,7 @@ import {
     HostQueue,
     hostOf,
     isBackedOff,
+    isCheckDead,
     oldestCheckFirst,
     pauseEnd,
     pruneBackoff,
@@ -150,14 +151,7 @@ export function abortLongRunningTasks(): void {
 // nothing but a fresh check's writeProgress() call ever flips it back, and the
 // in-memory updateCheckRunning guard resets to false on every SW restart, so it
 // can't tell a genuinely running check apart from a dead one. Treat a stored
-// running: true older than this as dead rather than trusting it forever. Sized
-// generously above what even a very large library could plausibly take: each
-// title pauses 400ms for rate-limiting plus its own network round trip, so a
-// library of many hundreds of titles can legitimately run several minutes -
-// 15 minutes is comfortably past that while still recovering a stuck state quickly
-// rather than leaving it wedged indefinitely.
-const STALE_PROGRESS_TIMEOUT_MS = 15 * 60 * 1000
-
+// running: true that isCheckDead calls silent as dead rather than trusting it forever.
 type UpdateProgress = {
     running: boolean
     done: number
@@ -165,6 +159,8 @@ type UpdateProgress = {
     currentTitle?: string
     sourceId?: string
     startedAt: number
+    // When this was written.
+    at?: number
     // How many titles the check got a chapter list for, once it has finished. Missing for one that was stopped.
     checked?: number
 }
@@ -808,7 +804,8 @@ async function runUpdateCheck(sourceIds: string[] | undefined, scheduled: boolea
                 total,
                 ...(currentTitle ? { currentTitle } : {}),
                 ...(sourceId ? { sourceId } : {}),
-                startedAt
+                startedAt,
+                at: Date.now()
             }
             await browser.storage.local.set({ updateProgress: progress })
         }
@@ -1282,6 +1279,9 @@ async function runUpdateCheck(sourceIds: string[] | undefined, scheduled: boolea
         updateCheckRunning = false
         updateCheckAborted = false
         runBackoff = undefined
+        // The clear at the background's start leaves the record alone while a check runs, also one that finds
+        // nothing due and writes no progress of its own.
+        await clearStaleUpdateProgress().catch(() => {})
     }
 }
 
@@ -1789,7 +1789,7 @@ export const updatesSourcesHandlers: HandlerMap = {
             | UpdateProgress
             | undefined
         if (storedProgress?.running) {
-            if (Date.now() - storedProgress.startedAt < STALE_PROGRESS_TIMEOUT_MS) {
+            if (!isCheckDead(storedProgress, Date.now())) {
                 return { started: false, alreadyRunning: true }
             }
             console.warn("[AMR] Clearing stale updateProgress from a crashed check", storedProgress)

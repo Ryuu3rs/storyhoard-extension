@@ -23,6 +23,7 @@
         type SiteTitles,
         type UpdateStatusLike
     } from "../../src/features/sources/fix-it-groups"
+    import { isCheckDead } from "../../src/features/updates/update-schedule"
 
     // What the last update check could not do, sorted by the action that fixes it. Each group has one
     // button that acts on the whole group, and every title opens its own details in place.
@@ -246,6 +247,21 @@
     function setBusy(key: string, text: string) {
         busy = { ...busy, [key]: text }
     }
+    // What a check came to is said only while its problem is there, so not when the same problem comes back later.
+    const reportedKeys = $derived(
+        new Set([
+            ...currentKeys,
+            ...allGroups.sites.map(site => site.sourceId),
+            ...allGroups.visit.map(row => row.origin),
+            ...(allGroups.retry.length + allGroups.waiting.length > 0 ? ["retry"] : []),
+            ...(allGroups.tooLong.length > 0 ? ["tooLong"] : []),
+            ...["sites", "lost", "names"]
+        ])
+    )
+    $effect(() => {
+        const kept = Object.entries(notes).filter(([key]) => reportedKeys.has(key))
+        if (kept.length < Object.keys(notes).length) notes = Object.fromEntries(kept)
+    })
     // Buttons waiting for the check they started, each with the start time of the last check stored before the click:
     // theirs is any other one.
     type Recheck = { keys: string[]; before: number | undefined }
@@ -283,7 +299,8 @@
                 error => error instanceof RuntimeRequestError
             )
             const run = await storedRun().catch(() => undefined)
-            if (!reached || !run?.running) endRechecks(run, recheck => asked.includes(recheck))
+            if (!reached || !run?.running || isCheckDead(run, Date.now()))
+                endRechecks(run, recheck => asked.includes(recheck))
         }, PROBE_MS)
         return () => clearInterval(timer)
     })
