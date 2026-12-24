@@ -3,13 +3,13 @@ import {
     buildScope,
     isScopeActive,
     isSourceInScope,
-    mangadexAdapter,
+    mangadexManifest,
     siteAdapters,
     siteExtraHosts,
     siteOrigins,
-    webtoonsAdapter,
+    webtoonsManifest,
     type BuildScope
-} from "@amr/sources"
+} from "@amr/sources/hosts"
 
 // Single source of truth for source host origins. Consumed by the manifest (wxt.config.ts), the
 // background permission helpers, and every UI grant prompt. The official sources' hosts live here;
@@ -50,15 +50,15 @@ function siteOfPattern(pattern: string): string {
 function owningSources(pattern: string, sites: SiteSet): string[] {
     const site = siteOfPattern(pattern)
     const extra = { ...OFFICIAL_EXTRA_HOSTS, ...sites.siteExtraHosts }
-    return [mangadexAdapter, webtoonsAdapter, ...sites.siteAdapters]
-        .filter(({ manifest }) =>
+    return [mangadexManifest, webtoonsManifest, ...sites.siteAdapters.map(adapter => adapter.manifest)]
+        .filter(manifest =>
             [
                 ...manifest.domains.map(domain => siteOfPattern(`https://${domain.replace(/^\*\./, "")}/`)),
                 ...(manifest.imageOrigins ?? []).map(siteOfPattern),
                 ...(extra[manifest.id] ?? [])
             ].includes(site)
         )
-        .map(({ manifest }) => manifest.id)
+        .map(manifest => manifest.id)
 }
 
 // The host patterns a build with these sites requests. A testing build that drops an adapter also

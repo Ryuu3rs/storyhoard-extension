@@ -25,7 +25,8 @@
         countFixProblems,
         groupUpdateProblems,
         hasFixItWork,
-        relinkCandidates
+        relinkCandidates,
+        waitingCount
     } from "../../src/features/sources/fix-it-groups"
     import {
         PROFILE_HEALTH_KEY,
@@ -36,6 +37,7 @@
     import { coverCrossOrigin, proxiedCoverUrl } from "../../src/features/library/cover-crossorigin"
     import { coverAddress, savedCoverQuery } from "../../src/ui/cover-view"
     import { hasNoSite } from "../../src/features/titles/find-source"
+    import { isCheckDead } from "../../src/features/updates/update-schedule"
     import { formatUpdateFailureLog } from "../../src/features/updates/updates-failure-log"
     import {
         COMMUNITY_DATA_PERMISSION,
@@ -398,6 +400,8 @@
         emptyLists?: Record<string, number>
         shortLists?: Record<string, number>
         failedTitleIds?: Record<string, string[]>
+        notReachedIds?: Record<string, string[]>
+        pausedUntil?: Record<string, number>
         listTitles?: Array<{ mangaId: string; sourceId: string; kind: "empty" | "short" }>
     } | null>(null)
     // Added sites that keep a title tracked but cannot list chapters. Their titles are flagged
@@ -478,12 +482,9 @@
         currentTitle?: string
         sourceId?: string
         startedAt: number
+        at?: number
+        checked?: number
     } | null>(null)
-    // Must match STALE_PROGRESS_TIMEOUT_MS in src/features/updates/handlers.ts - a
-    // running=true progress record older than this is treated as a crashed check
-    // rather than a real one still in flight.
-    const UPDATE_PROGRESS_STALE_MS = 15 * 60 * 1000
-
     let updateLogCopyState = $state<"idle" | "ok" | "fail">("idle")
     let updateLogCopyTimer: ReturnType<typeof setTimeout> | undefined
     // Two clipboard writes started moments apart settle in no guaranteed order, so
@@ -730,9 +731,9 @@
                 // A running=true left over from a check that never finished (e.g. the
                 // service worker died mid-loop) would otherwise disable "Check all"
                 // forever if automatic interval checks are off - mirrors the same
-                // STALE_PROGRESS_TIMEOUT_MS threshold the updates:check handler uses to
+                // isCheckDead test the updates:check handler uses to
                 // self-heal server-side (src/features/updates/handlers.ts).
-                const isStale = stored.running && Date.now() - stored.startedAt > UPDATE_PROGRESS_STALE_MS
+                const isStale = stored.running && isCheckDead(stored, Date.now())
                 checkingUpdates = stored.running && !isStale
             }
         } catch {
@@ -1317,6 +1318,7 @@
                 // A check is already running (this popup's own alarm-triggered check, or
                 // one started elsewhere) - leave checkingUpdates on, the storage listener
                 // will clear it when that check completes.
+                checkingUpdates = ack.alreadyRunning === true
                 return
             }
         } catch (cause) {
@@ -1676,11 +1678,12 @@
     const relinkCount = $derived(Math.max(relinkTitleRows.length, relinkTotal))
     const sourcesProblemCount = $derived(Math.max(fixProblemCount, relinkTotal))
     const onFixUpdates = $derived(nav.section === "Sources" && sourcesPage === "fix")
+    const notReachedCount = $derived(waitingCount(updateProblems))
     const lastCheckLine = $derived(
         updateStatus?.checkedAt
             ? updateStatus.scheduled
                 ? `Last scheduled run ${new Date(updateStatus.checkedAt).toLocaleString()} - ${updateStatus.checked} of ${updateStatus.eligible ?? updateStatus.checked} titles checked, ${updateStatus.updated} updated, ${updateStatus.failed} failed`
-                : `Last checked ${new Date(updateStatus.checkedAt).toLocaleString()} - ${updateStatus.updated} updated, ${updateStatus.failed} failed`
+                : `Last checked ${new Date(updateStatus.checkedAt).toLocaleString()} - ${updateStatus.updated} updated, ${updateStatus.failed} failed${notReachedCount > 0 ? `, ${notReachedCount} not checked yet` : ""}`
             : ""
     )
 </script>
@@ -2153,6 +2156,7 @@
                         {hasPermission}
                         {grantPermission}
                         {updateStatus}
+                        {updateProgress}
                         {profileHealth}
                         {fixProblemCount}
                         {lastCheckLine}

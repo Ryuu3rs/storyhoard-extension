@@ -7,7 +7,8 @@ import { db } from "../../core/db/database"
 import { skipPauses } from "../../test-support/skip-pauses"
 
 // The pause an update check takes after each title.
-skipPauses(1000)
+skipPauses(2000)
+const clock = Date.now
 
 // One site whose chapters differ in form, added now or by 0.35.3, read and checked with the real engine.
 
@@ -132,7 +133,9 @@ beforeEach(async () => {
     vi.clearAllMocks()
     storage.clear()
     now += 60 * 60 * 1000
-    vi.spyOn(Date, "now").mockImplementation(() => now)
+    const started = clock()
+    // Moves on by the pauses the check takes, which it waits for by the clock.
+    vi.spyOn(Date, "now").mockImplementation(() => now + clock() - started)
     beginUserSourcesInit(async () => undefined)
     sourceRegistry.unregister(HOST)
     await Promise.all([

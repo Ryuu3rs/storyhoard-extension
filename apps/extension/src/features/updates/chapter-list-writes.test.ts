@@ -8,6 +8,9 @@ import { db } from "../../core/db/database"
 import { putArchProfile } from "../../core/repositories/sources"
 import { _resetProtectedStoreForTests } from "../../core/protected-store"
 import { recordChanges } from "../../test-support/change-recorder"
+import { skipPauses } from "../../test-support/skip-pauses"
+
+skipPauses(2000)
 
 // Every path that reads a title's chapter list and stores it, run over the same table: whichever one happens to run,
 // the title must end up with the same chapters. Add a new path to `paths` below.
@@ -21,10 +24,6 @@ vi.mock("../../settings", async importOriginal => ({
         updateIntervalMinutes: 60,
         autoPauseDays: 0
     })
-}))
-vi.mock("../../background/handler-types", async importOriginal => ({
-    ...(await importOriginal<typeof import("../../background/handler-types")>()),
-    delay: async () => undefined
 }))
 
 const pages = new Map<string, { body: string; wait?: Promise<void> }>()

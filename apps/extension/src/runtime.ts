@@ -191,7 +191,9 @@ const requestSchemas = {
         z.object({
             type: z.literal("updates:check"),
             sourceId: z.string().optional(),
-            sourceIds: z.array(z.string().min(1)).max(500).optional()
+            sourceIds: z.array(z.string().min(1)).max(500).optional(),
+            // Only these titles, for "Retry now".
+            mangaIds: z.array(z.string().min(1)).min(1).max(20_000).optional()
         }),
     "updates:get": () => z.object({ type: z.literal("updates:get") }),
     "updates:repair-chapter-numbers": () => z.object({ type: z.literal("updates:repair-chapter-numbers") }),
