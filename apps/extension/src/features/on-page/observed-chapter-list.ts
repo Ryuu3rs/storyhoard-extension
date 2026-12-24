@@ -12,6 +12,7 @@ import {
     addressDecimalText,
     OPAQUE_ID_MIN,
     createOriginAllowlist,
+    halvesByEnding,
     isPlainerAddress,
     latestNumberedChapter,
     parseChapterLabel,
@@ -102,9 +103,11 @@ export function chaptersFromObservedList(
 ): ChapterRecord[] {
     const { sourceMangaId, mangaId, sourceId, language } = input
     const isOwnOrigin = createOriginAllowlist(input.allowedOrigins)
-    const byNumber = new Map<number, ChapterRecord>()
+    const byNumber = new Map<string, ChapterRecord>()
     const seenUrls = new Set<string>()
-    for (const item of input.items.slice(0, MAX_OBSERVED_ITEMS)) {
+    const items = input.items.slice(0, MAX_OBSERVED_ITEMS)
+    const halfOf = halvesByEnding(items.map(item => item.url))
+    for (const item of items) {
         let url: URL
         try {
             url = new URL(item.url)
@@ -119,16 +122,19 @@ export function chaptersFromObservedList(
         if (seenUrls.has(address)) continue
         seenUrls.add(address)
         const label = sanitizePageText(sanitizeScrapedText(item.text), MAX_TITLE_LENGTH)
-        const fromUrl = input.numberFromUrl ? (input.numberOf ? input.numberOf(url) : numberInUrl(url)) : undefined
+        const read = input.numberFromUrl ? (input.numberOf ? input.numberOf(url) : numberInUrl(url)) : undefined
+        const half = usableNumber(read) ? halfOf(address, read) : undefined
+        const fromUrl = half === undefined ? read : Number(half)
         const number = usableNumber(fromUrl) ? fromUrl : parseChapterLabel(label).number
         if (!usableNumber(number)) continue
-        const listed = byNumber.get(number)
+        const numStr = half ?? String(number)
+        const listed = byNumber.get(numStr)
         if (listed && !(number === fromUrl && isPlainerAddress(address, listed.url, number))) continue
-        byNumber.set(number, {
-            id: `${sourceId}:chapter:${sourceMangaId}:${number}`,
+        byNumber.set(numStr, {
+            id: `${sourceId}:chapter:${sourceMangaId}:${numStr}`,
             mangaId,
             sourceId,
-            title: label || `Ch.${number}`,
+            title: label || `Ch.${numStr}`,
             url: address,
             sortKey: number,
             ...(language ? { language } : {})

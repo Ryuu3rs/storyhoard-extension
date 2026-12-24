@@ -1457,14 +1457,7 @@ export const libraryHandlers: HandlerMap = {
         }
     },
 
-    "library:numbers": async request => {
-        await setChapterNumbers(request.mangaId, {
-            latestChapterNumber: request.latestChapterNumber,
-            lastReadChapterNumber: request.lastReadChapterNumber,
-            lastReadChapterId: request.lastReadChapterId
-        })
-        return null
-    },
+    "library:numbers": request => setChapterNumbers(request.mangaId, request, request.forwardOnly),
 
     "library:categories": async request => {
         await setCategories(request.mangaId, request.categories)

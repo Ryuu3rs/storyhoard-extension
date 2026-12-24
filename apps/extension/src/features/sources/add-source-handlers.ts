@@ -2,7 +2,7 @@
 // source with one click. Detect infers a source from the page; add-from-tab health-checks it and
 // registers it. Nothing is stored or registered unless the user grants the site's host access.
 
-import { matchesSourceDomain, type SourceAdapter, type SourceChapter } from "@amr/source-sdk"
+import { halvesByEnding, matchesSourceDomain, type SourceAdapter, type SourceChapter } from "@amr/source-sdk"
 import { sourceRegistry } from "@amr/sources"
 import {
     addressNumberText,
@@ -343,7 +343,8 @@ function seedListHoldsUp(
     const here = chapters.find(chapter => pathOf(chapter.url) === pathOf(url.href))
     if (!here) return false
     const seedNumber = Number(seed.match.chapter && addressNumberText(seed.match.chapter, url.pathname))
-    return !Number.isFinite(seedNumber) || here.sortKey === seedNumber
+    if (!Number.isFinite(seedNumber) || here.sortKey === seedNumber) return true
+    return here.sortKey === Number(halvesByEnding(chapters.map(chapter => chapter.url))(url.href, seedNumber))
 }
 
 // Only the list comes from a draft: everything else about the source stays its own.
