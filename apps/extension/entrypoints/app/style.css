@@ -1672,6 +1672,12 @@ button:disabled {
     font-size: 0.82rem;
 }
 
+@media (max-width: 560px) {
+    .update-banner > span {
+        flex-basis: 100%;
+    }
+}
+
 .restore-banner {
     display: flex;
     align-items: center;
@@ -5926,6 +5932,18 @@ button.source-menu-btn[aria-expanded="true"] {
 .slim-notice-close:hover:not(:disabled) {
     color: var(--text);
     background: var(--surface-2);
+}
+@media (max-width: 560px) {
+    .slim-notice {
+        flex-wrap: wrap;
+        padding-block: 8px;
+    }
+    .slim-notice-text {
+        flex-basis: 100%;
+    }
+    .slim-notice-close {
+        margin-left: auto;
+    }
 }
 .picks-head {
     display: flex;

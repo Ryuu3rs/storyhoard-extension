@@ -13,7 +13,7 @@
     import type { Suggestion } from "../../../src/features/discover/suggestions"
     import { blursCover } from "../../../src/ui/cover-view"
     import { hasNoSite } from "../../../src/features/titles/find-source"
-    import { readableError, sendRuntimeMessage } from "../../../src/runtime"
+    import { readableError, readableFailure, sendRuntimeMessage } from "../../../src/runtime"
     import { runSettled } from "../../../src/features/library/bulk"
     import { catchUp } from "../../../src/features/library/catch-up"
     import { patternCoversUrl, sourceOrigins } from "../../../src/features/sources/permissions"
@@ -556,7 +556,7 @@
             libraryStore.rows = libraryStore.rows.filter(m => !gone.has(m.id))
             libraryPage.clearSelection()
         } catch (error) {
-            suggestionsStore.showToast(`Merge failed: ${readableError(error, "try again in a moment.")}`)
+            suggestionsStore.showToast(readableFailure("Merge failed", error))
         } finally {
             mergingGroups = new Set([...mergingGroups].filter(k => k !== key))
         }

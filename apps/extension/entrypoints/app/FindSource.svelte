@@ -1,7 +1,7 @@
 <script lang="ts">
     import type { LibraryManga } from "../../src/ui/row-types"
     import type { ResolveResult } from "../../src/features/titles/source-resolver"
-    import { readableError, sendRuntimeMessage } from "../../src/runtime"
+    import { readableReadError, sendRuntimeMessage } from "../../src/runtime"
     import { sources } from "../../src/ui/stores/sources.svelte"
     import { nav } from "../../src/ui/stores/nav.svelte"
     import { onMount, tick, untrack } from "svelte"
@@ -57,7 +57,7 @@
             }
         } catch (cause) {
             error = true
-            message = readableError(cause, "Search failed - you may be offline. Try again in a moment.")
+            message = readableReadError(cause, "Search failed - you may be offline. Try again in a moment.")
         } finally {
             resolving = false
         }

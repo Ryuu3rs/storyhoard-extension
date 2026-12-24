@@ -208,6 +208,21 @@ describe("account store", () => {
                 noRawText(store.message)
             }
         })
+
+        it("says the link may have gone through when the background was stopped before it answered", async () => {
+            const store = await freshStore()
+            vi.spyOn(console, "warn").mockImplementation(() => {})
+            store.linkToken = "weeb_full_length_token"
+            sendRuntimeMessage.mockRejectedValueOnce(
+                new Error(
+                    "A listener indicated an asynchronous response by returning true, but the message channel closed before a response was received"
+                )
+            )
+            await store.link()
+            expect(store.message).toContain("this may or may not have gone through")
+            expect(store.linkToken).toBe("weeb_full_length_token")
+            noRawText(store.message)
+        })
     })
 
     it("reloads after a sync while still busy, and words each sync problem", async () => {

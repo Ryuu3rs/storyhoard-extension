@@ -1,5 +1,5 @@
 <script lang="ts">
-    import { readableError, sendRuntimeMessage } from "../../src/runtime"
+    import { readableError, readableReadError, sendRuntimeMessage } from "../../src/runtime"
     import type { SourceCandidate, TitleSourceRow, TitleSources } from "../../src/features/titles/title-sources"
 
     // The "Sources" section of a title: the current (main) source and every other known version of the
@@ -25,7 +25,7 @@
         try {
             data = await sendRuntimeMessage<TitleSources>({ type: "title:sources", mangaId })
         } catch (cause) {
-            message = readableError(cause, "Could not load this title's sources.")
+            message = readableReadError(cause, "Could not load this title's sources.")
         }
     }
 
