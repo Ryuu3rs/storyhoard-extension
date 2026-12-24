@@ -48,6 +48,7 @@ import { updateCheckCause, type RelinkReason } from "./update-check-cause"
 import {
     dropSettledTitles,
     keepUnreadLists,
+    countIds,
     mergeRetryStatus,
     mergeSiteOffTitles,
     mergeSourceStatus,
@@ -730,16 +731,16 @@ async function runUpdateCheck(sourceIds: string[] | undefined, scheduled: boolea
         const errors: Array<{ mangaId: string; title: string; message: string; sourceId: string; cause: string }> = []
         // Titles that gained a new chapter this run, for the end-of-run notification.
         const updatedTitles: string[] = []
-        // Per-sourceId count of titles skipped this run because the source's own
+        // Per sourceId the titles skipped this run because the source's own
         // listChapters call threw a bot-block-shaped error (e.g. a Cloudflare 403) -
         // see the per-title catch block below. Kept separate from `failed` since this
         // routine background loop has no tab-fallback to recover with, so a persistent
         // per-title "failed to update" row here is noisy and unactionable; one
         // aggregate notice per source is added to `errors` after the loop instead.
-        const botBlockedCounts = new Map<string, number>()
+        const botBlockedIds = new Map<string, string[]>()
         // Per-sourceId count of titles that hard-failed this run, so the exported
         // failure log can show which adapters carry the failures instead of only a
-        // 20-row sample. Distinct from botBlockedCounts (a skip, not a failure).
+        // 20-row sample. Distinct from botBlockedIds (a skip, not a failure).
         const failuresBySource = new Map<string, number>()
         // Per-sourceId count of titles that can't be checked because the source has no
         // registered adapter (retired/removed, e.g. manganato), has no source link at all,
@@ -794,12 +795,20 @@ async function runUpdateCheck(sourceIds: string[] | undefined, scheduled: boolea
         // the right site without ever naming it.
         const needsVerify = new Map<
             string,
-            { origin: string; sourceId: string; count: number; openUrl: string; sampleTitle: string }
+            {
+                origin: string
+                sourceId: string
+                count: number
+                openUrl: string
+                sampleTitle: string
+                titleIds: Record<string, string[]>
+            }
         >()
         const bumpVerify = (error: SourceChallengeError, candidate: LibraryManga, link: SourceLinkRecord) => {
             const row = needsVerify.get(error.origin)
             if (row) {
                 row.count += 1
+                ;(row.titleIds[candidate.sourceId] ??= []).push(candidate.id)
                 return
             }
             const slug = link.sourceMangaId ?? candidate.sourceMangaId
@@ -809,7 +818,8 @@ async function runUpdateCheck(sourceIds: string[] | undefined, scheduled: boolea
                 sourceId: candidate.sourceId,
                 count: 1,
                 openUrl: /^https?:\/\//i.test(url) ? url : error.origin,
-                sampleTitle: candidate.title
+                sampleTitle: candidate.title,
+                titleIds: { [candidate.sourceId]: [candidate.id] }
             })
         }
         // A site that challenged once will challenge the rest of this run too. Its other titles are counted
@@ -908,7 +918,7 @@ async function runUpdateCheck(sourceIds: string[] | undefined, scheduled: boolea
                 continue
             }
             if (botBlockedSources.has(link.sourceId)) {
-                botBlockedCounts.set(item.sourceId, (botBlockedCounts.get(item.sourceId) ?? 0) + 1)
+                noteTitle(botBlockedIds, item.sourceId, item.id)
                 bumpCause(item.sourceId, updateCheckCause(botBlockedSources.get(link.sourceId)))
                 done += 1
                 continue
@@ -1100,20 +1110,31 @@ async function runUpdateCheck(sourceIds: string[] | undefined, scheduled: boolea
                 } catch (error) {
                     const challenge = error instanceof SourceChallengeError ? error : seenChallenge
                     const limit = error instanceof SourceRequestError && error.status === 429 ? error : undefined
+                    // A scheduled run drops the other titles of the host without asking for them. They were stopped too.
+                    const stopped = [item]
                     if (challenge || limit || isBotBlocked(error)) {
+                        if (scheduled && (challenge || !limit)) stopped.push(...queue.waitingOn(host))
+                        for (const title of stopped) {
+                            checkedIds.add(title.id)
+                            reachedSources.add(title.sourceId)
+                        }
                         stampChecked = false
                         noteRefusal(schedule.refused, item.id, Date.now(), (await readSites()).site(listed))
                         await noteBlocked(challenge ? undefined : limit)
                     }
                     if (challenge) {
                         // Not a failure either, and unlike the plain block below the user can act on it.
-                        bumpVerify(challenge, item, link)
-                        bumpCause(item.sourceId, updateCheckCause(challenge))
+                        for (const title of stopped) {
+                            bumpVerify(challenge, title, link)
+                            bumpCause(title.sourceId, updateCheckCause(challenge))
+                        }
                         challengedSources.set(link.sourceId, challenge)
                     } else if (isBotBlocked(error)) {
                         botBlockedSources.set(link.sourceId, error)
-                        botBlockedCounts.set(item.sourceId, (botBlockedCounts.get(item.sourceId) ?? 0) + 1)
-                        bumpCause(item.sourceId, updateCheckCause(error))
+                        for (const title of stopped) {
+                            noteTitle(botBlockedIds, title.sourceId, title.id)
+                            bumpCause(title.sourceId, updateCheckCause(error))
+                        }
                         console.debug("[AMR] Update check skipped (bot-blocked)", {
                             mangaId: item.id,
                             sourceId: item.sourceId
@@ -1174,6 +1195,9 @@ async function runUpdateCheck(sourceIds: string[] | undefined, scheduled: boolea
             await scheduleUpdateContinuation().catch(() => {})
         }
 
+        const skippedTitleIds = Object.fromEntries(botBlockedIds)
+        const skippedSources = countIds(skippedTitleIds)
+
         // Written before the status, so the session choice a prompt offers is usable the moment it shows.
         const verifyRows = [...needsVerify.values()].sort((a, b) => b.count - a.count)
         await recordChallengedSites(verifyRows)
@@ -1198,7 +1222,8 @@ async function runUpdateCheck(sourceIds: string[] | undefined, scheduled: boolea
             // own field, sorted worst-first, so the UI can render them as an expected
             // "skipped" notice instead of burying them in the failure list where they read
             // as something broken that should clear.
-            skippedSources: Object.fromEntries([...botBlockedCounts].sort((a, b) => b[1] - a[1])),
+            skippedSources,
+            skippedTitleIds,
             // Sites that showed a bot challenge. Each row carries a link for the prompt's button and
             // never reaches any text the user or a support chat sees.
             needsVerify: verifyRows,
@@ -1293,7 +1318,7 @@ async function runUpdateCheck(sourceIds: string[] | undefined, scheduled: boolea
             {
                 aborted: updateCheckAborted,
                 updatedTitles: updatedTitles.slice(0, 50),
-                botBlocked: Object.fromEntries(botBlockedCounts),
+                botBlocked: skippedSources,
                 needsVerify: verifyRows.map(row => ({ sourceId: row.sourceId, count: row.count })),
                 causes: Object.fromEntries([...causes].map(([source, counts]) => [source, Object.fromEntries(counts)])),
                 failuresBySource: Object.fromEntries(failuresBySource),

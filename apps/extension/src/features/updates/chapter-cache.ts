@@ -86,7 +86,9 @@ function renderListPage(source: SourceAdapter, sourceMangaId: string, mangaUrl: 
 async function readTabRenderStamps(): Promise<Record<string, number>> {
     try {
         const stored = (await browser.storage.local.get(TAB_RENDER_STAMPS_KEY))[TAB_RENDER_STAMPS_KEY]
-        return stored !== null && typeof stored === "object" ? (stored as Record<string, number>) : {}
+        const stamps = stored !== null && typeof stored === "object" ? (stored as Record<string, number>) : {}
+        // A stamp in the future was written while the device clock ran ahead and says nothing.
+        return Object.fromEntries(Object.entries(stamps).filter(([, at]) => at <= Date.now()))
     } catch {
         return {}
     }

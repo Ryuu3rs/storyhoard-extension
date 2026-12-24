@@ -118,6 +118,19 @@ describe("listChaptersViaRenderedTab", () => {
         expect(fetchChapterHtmlViaTabMock).toHaveBeenCalledTimes(2)
     })
 
+    it("renders again after the clock was a month ahead and has been put right", async () => {
+        const month = 30 * 24 * 60 * 60 * 1000
+        now += month
+        await cache.listChaptersViaRenderedTab(manga("demo-title"), source, "demo-title", MANGA_URL)
+        now -= month
+        await cache.listChaptersViaRenderedTab(manga("demo-title"), source, "demo-title", MANGA_URL)
+        expect(fetchChapterHtmlViaTabMock).toHaveBeenCalledTimes(2)
+        now += cache.TAB_LIST_COOLDOWN_MS - 1
+        expect(await cache.listChaptersViaRenderedTab(manga("demo-title"), source, "demo-title", MANGA_URL)).toBe(
+            undefined
+        )
+    })
+
     it("gates each title on its own", async () => {
         await cache.listChaptersViaRenderedTab(manga("one"), source, "one", MANGA_URL)
         await cache.listChaptersViaRenderedTab(manga("two"), source, "two", MANGA_URL)

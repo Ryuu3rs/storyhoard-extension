@@ -588,7 +588,8 @@ describe("checkUpdates bot challenges", () => {
                 sourceId: "mangadex",
                 count: 2,
                 openUrl: "https://reader.example/title/one",
-                sampleTitle: "First"
+                sampleTitle: "First",
+                titleIds: { mangadex: ["m-1", "m-2"] }
             }
         ])
         expect(status().skippedSources).toEqual({})
