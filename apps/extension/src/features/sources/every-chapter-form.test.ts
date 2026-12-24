@@ -1,0 +1,442 @@
+import "fake-indexeddb/auto"
+import { sourceRegistry } from "@amr/sources"
+import { addressNumberText, type CaptureSignals, type SiteProfile } from "@amr/source-engine"
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
+import type { HandlerContext } from "../../background/handler-types"
+import { db } from "../../core/db/database"
+import { skipPauses } from "../../test-support/skip-pauses"
+
+// The pause an update check takes after each title.
+skipPauses(1000)
+
+// One site whose chapters differ in form, added now or by 0.35.3, read and checked with the real engine.
+
+const captureTabSignalsMock = vi.fn()
+vi.mock("./arch-sources", async importOriginal => ({
+    ...(await importOriginal<typeof import("./arch-sources")>()),
+    captureTabSignals: (...args: unknown[]) => captureTabSignalsMock(...args)
+}))
+vi.mock("../updates/chapter-cache", async importOriginal => ({
+    ...(await importOriginal<typeof import("../updates/chapter-cache")>()),
+    scheduleChapterListRefresh: vi.fn()
+}))
+vi.mock("../../settings", () => ({
+    getSettings: async () => ({ language: "en", autoAdd: true, markReadOnVisit: true })
+}))
+const notifyNewChaptersMock = vi.fn()
+vi.mock("../updates/notifications", () => ({
+    notifyNewChapters: (...args: unknown[]) => notifyNewChaptersMock(...args)
+}))
+vi.mock("./tab-fetch", () => ({ fetchChapterHtmlViaTab: async () => Promise.reject(new Error("no tab")) }))
+vi.mock("../on-page/panel-injection", () => ({ injectPanelForTab: vi.fn(async () => true) }))
+
+const storage = new Map<string, unknown>()
+const tabs = { get: vi.fn(), query: vi.fn() }
+vi.stubGlobal("browser", {
+    permissions: {
+        getAll: async () => ({ origins: [] }),
+        contains: async () => true,
+        request: async () => true,
+        remove: async () => true
+    },
+    tabs,
+    runtime: { getURL: (p: string) => `chrome-extension://amr-id/${p}` },
+    action: { setBadgeBackgroundColor: async () => undefined, setBadgeText: async () => undefined },
+    storage: {
+        local: {
+            get: async (key: string) => (storage.has(key) ? { [key]: storage.get(key) } : {}),
+            set: async (items: Record<string, unknown>) => {
+                for (const [key, value] of Object.entries(items)) storage.set(key, value)
+            },
+            remove: async (key: string) => void storage.delete(key)
+        }
+    }
+})
+
+const { addSourceHandlers, deriveSeedListOnVisit } = await import("./add-source-handlers")
+const { captureChapter } = await import("../on-page/capture")
+const { checkUpdates } = await import("../updates/handlers")
+const { beginUserSourcesInit } = await import("../../background/user-sources-ready")
+const { deleteImportedProfile, resyncStoredArchProfiles, updateModeOf } = await import("./arch-sources")
+const { dataSyncSettingsHandlers } = await import("../data-sync/data-sync-settings-handlers")
+const { createBackup } = await import("../../core/repositories/backups")
+
+const HOST = "reader.example"
+const TITLE = `${HOST}:manga:demo-title`
+const at = (ending: string, series = "demo-title") => `https://${HOST}/manga/${series}/${ending}`
+const fromPopup = { sender: { url: "chrome-extension://amr-id/popup.html" } } as unknown as HandlerContext
+
+let published: string[] = []
+// Only ever moves forward: the response cache every source has outlives a test.
+let now = Date.now()
+
+const signalsOf = (url: string) =>
+    ({
+        url,
+        ogTitle: "Demo Title | Example Reader",
+        ogSiteName: "Example Reader",
+        links: [],
+        images: [],
+        largeImages: 5,
+        readerContainer: true
+    }) as unknown as CaptureSignals
+
+function showing(url: string): void {
+    tabs.get.mockResolvedValue({ id: 7, url })
+    tabs.query.mockResolvedValue([{ id: 7, url }])
+    captureTabSignalsMock.mockResolvedValue(signalsOf(url))
+}
+
+async function add(url: string): Promise<void> {
+    showing(url)
+    const request = { type: "source:add-from-tab" as const, url, tabId: 7 }
+    expect(await addSourceHandlers["source:add-from-tab"]!(request, fromPopup)).toMatchObject({ ok: true })
+}
+
+// The row 0.35.3 left for a site added from a chapter with this after its number.
+const NUMBER_0353 = "[0-9]{1,6}(?:[._-][0-9]{1,6})?"
+const VOLUME_0353 = "(?:[vV](?:ol|olume)?[-_.]?[0-9]{1,4}/)?"
+async function addedIn0353(rest: string, extra: Partial<SiteProfile> = {}): Promise<SiteProfile> {
+    await add(at("chapter-1"))
+    const { profile } = (await db.archProfiles.get(HOST))! as { profile: SiteProfile }
+    const chapter = (series: string, group: string) =>
+        `/manga/${series}/${VOLUME_0353}chapter-(${group}${NUMBER_0353})${rest}/?`
+    const old: SiteProfile = {
+        ...profile,
+        match: { ...profile.match, chapter: `^${chapter("([^/]+)", "")}$` },
+        list: {
+            itemPattern: `href=["'](?<chapterUrl>(?:(?:https?:)?//[^"'/]+)?${chapter("{slug}", "?<chapterNumber>")})["']`
+        },
+        ...extra
+    }
+    await db.archProfiles.put({ id: HOST, profile: old, importedAt: 1, origin: "user" })
+    return old
+}
+
+async function check(): Promise<void> {
+    now += 60 * 60 * 1000
+    await checkUpdates()
+}
+
+const title = (id = TITLE) => db.manga.get(id)
+const numbers = async () =>
+    [...new Set((await db.chapters.where("mangaId").equals(TITLE).toArray()).map(row => row.sortKey))].sort(
+        (a, b) => a - b
+    )
+const announced = () => notifyNewChaptersMock.mock.calls.filter(([titles]) => (titles as string[]).length > 0).length
+
+const reads = (ending: string) => sourceRegistry.get(HOST)!.match(new URL(at(ending))) === "chapter"
+const plain = (from: number, to: number) => Array.from({ length: to - from + 1 }, (_, i) => `chapter-${from + i}`)
+
+beforeEach(async () => {
+    vi.clearAllMocks()
+    storage.clear()
+    now += 60 * 60 * 1000
+    vi.spyOn(Date, "now").mockImplementation(() => now)
+    beginUserSourcesInit(async () => undefined)
+    sourceRegistry.unregister(HOST)
+    await Promise.all([
+        db.archProfiles.clear(),
+        db.manga.clear(),
+        db.chapters.clear(),
+        db.progress.clear(),
+        db.historyEvents.clear(),
+        db.sourceLinks.clear()
+    ])
+    published = ["chapter-1", "chapter-2", "chapter-2-5", "chapter-3-the-storm", "chapter-4-part-2", "chapter-5"]
+    vi.stubGlobal(
+        "fetch",
+        vi.fn(async (url: string) => {
+            const rows = published.map(ending => `<a href="${new URL(at(ending)).pathname}">read</a>`).join("")
+            const found = new URL(url).pathname === "/manga/demo-title"
+            const response = new Response(found ? `<title>Demo Title</title>${rows}` : "gone", {
+                status: found ? 200 : 404
+            })
+            return Object.defineProperty(response, "url", { value: url })
+        })
+    )
+})
+
+afterEach(() => {
+    vi.restoreAllMocks()
+})
+
+const LISTED = [1, 2, 2.5, 3, 4.2, 5]
+
+describe("a site added from any form of chapter", () => {
+    it.each(["chapter-2", "chapter-2-5", "chapter-3-the-storm", "chapter-4-part-2"])(
+        "%s: reads on, lists the rest and announces a new titled chapter once",
+        async from => {
+            await add(at(from))
+            await captureChapter(at(from))
+            await captureChapter(at("chapter-4-part-2"))
+            await captureChapter(at("chapter-3-the-storm", "other-title"))
+            expect(await title()).toMatchObject({ lastReadChapterNumber: 4.2 })
+            expect(await title(`${HOST}:manga:other-title`)).toMatchObject({ lastReadChapterNumber: 3 })
+            await check()
+            expect(await numbers()).toEqual(LISTED)
+            notifyNewChaptersMock.mockClear()
+            published.push("chapter-6-the-calm")
+            await check()
+            await check()
+            expect(await title()).toMatchObject({ latestChapterNumber: 6 })
+            expect(announced()).toBe(1)
+        }
+    )
+
+    it("a later page of the chapter: reads and lists the next ones", async () => {
+        published = published.map(ending => `${ending}/1`)
+        await add(at("chapter-2/3"))
+        expect(updateModeOf(HOST)).toBe("auto")
+        await captureChapter(at("chapter-2/3"))
+        await captureChapter(at("chapter-3-the-storm/1"))
+        expect(await title()).toMatchObject({ lastReadChapterNumber: 3 })
+        await check()
+        expect(await numbers()).toEqual(LISTED)
+    })
+})
+
+describe("a site 0.35.3 added", () => {
+    it.each(["", "-the-storm", "-part-2"])("from a chapter ending in '%s' reads and lists every form", async rest => {
+        const old = await addedIn0353(rest)
+        await resyncStoredArchProfiles()
+        await captureChapter(at("chapter-3-the-storm"))
+        await captureChapter(at("chapter-4-part-2"))
+        expect(await title()).toMatchObject({ lastReadChapterNumber: 4.2 })
+        await check()
+        expect(await numbers()).toEqual(LISTED)
+        expect((await db.archProfiles.get(HOST))!.profile).toEqual(old)
+    })
+
+    it("does not announce older chapters it now sees for the first time", async () => {
+        published = ["chapter-1", "chapter-2", "chapter-5"]
+        await addedIn0353("")
+        await resyncStoredArchProfiles()
+        await captureChapter(at("chapter-5"))
+        await check()
+        notifyNewChaptersMock.mockClear()
+        published.push("chapter-3-the-storm", "chapter-4-part-2")
+        await check()
+        expect(await numbers()).toEqual([1, 2, 3, 4.2, 5])
+        expect(announced()).toBe(0)
+        expect(await title()).toMatchObject({ lastReadChapterNumber: 5, latestChapterNumber: 5 })
+    })
+
+    it("on a later page gets its list back on a visit to any chapter", async () => {
+        await addedIn0353("/3", { listSource: "on-visit" })
+        await resyncStoredArchProfiles()
+        expect(updateModeOf(HOST)).toBe("on-visit")
+        const open = at("chapter-5/1")
+        await captureChapter(open)
+        expect(await title()).toMatchObject({ lastReadChapterNumber: 5 })
+        showing(open)
+        await deriveSeedListOnVisit(7, open)
+        expect(updateModeOf(HOST)).toBe("auto")
+        await resyncStoredArchProfiles()
+        await check()
+        expect(await numbers()).toEqual(LISTED)
+        await captureChapter(at("chapter-1/3"))
+        expect(await title()).toMatchObject({ lastReadChapterNumber: 5 })
+    })
+
+    it("still reads every form after a visit repaired its list", async () => {
+        await addedIn0353("-the-storm")
+        await resyncStoredArchProfiles()
+        storage.set("profileHealth", {
+            [HOST]: { state: "degraded", badRuns: 2, lastRunAt: now - 1, degradedSince: now - 1 }
+        })
+        const open = at("chapter-3-the-storm")
+        showing(open)
+        await deriveSeedListOnVisit(7, open)
+        expect((await db.archProfiles.get(HOST))!.previousProfile).toBeDefined()
+        await captureChapter(at("chapter-5"))
+        expect(await title()).toMatchObject({ lastReadChapterNumber: 5 })
+    })
+
+    // "vf" is the site's own ending when it follows more than one chapter, and then says that 12-5 is a half chapter.
+    describe("from a chapter ending in words that could be the site's", () => {
+        const HALF = "/manga/demo-title/chapter-12-5-vf"
+        const stored = (ending: string) =>
+            db.chapters.put({
+                id: `${HOST}:chapter:demo-title:${ending}`,
+                mangaId: TITLE,
+                sourceId: HOST,
+                title: ending,
+                url: at(ending),
+                sortKey: Number(/\d+/.exec(ending)![0])
+            })
+        it("keeps the ending after two chapters with it", async () => {
+            const { match } = await addedIn0353("-vf")
+            await stored("chapter-11-vf")
+            await stored("chapter-12-vf")
+            await resyncStoredArchProfiles()
+            expect([reads("chapter-13-vf"), reads("chapter-13-the-storm")]).toEqual([true, false])
+            expect(sourceRegistry.get(HOST)!.chapterNumberOf!(new URL(at("chapter-12-5-vf")))).toBe(
+                Number(addressNumberText(match.chapter!, HALF))
+            )
+        })
+
+        it("takes it for a title after one", async () => {
+            await addedIn0353("-vf")
+            await stored("chapter-12-vf")
+            await stored("chapter-11-the-storm")
+            await resyncStoredArchProfiles()
+            expect([reads("chapter-13-vf"), reads("chapter-13-the-storm")]).toEqual([true, true])
+        })
+
+        describe("which is judged once and remembered", () => {
+            const MEMORY = "chapterFormsOpened"
+            const OTHER = "other.example"
+
+            it.each(["get", "set"] as const)("works as before when storage fails to %s it", async method => {
+                await addedIn0353("-vf")
+                await stored("chapter-11-vf")
+                storage.set(MEMORY, [OTHER])
+                sourceRegistry.unregister(HOST)
+                const { local } = browser.storage
+                const working = local[method] as (arg: unknown) => Promise<unknown>
+                vi.spyOn(local, method).mockImplementation(async (arg: unknown) => {
+                    if (arg === MEMORY || Object.hasOwn(Object(arg), MEMORY)) throw new Error("storage failed")
+                    return working(arg)
+                })
+                await resyncStoredArchProfiles()
+                expect([reads("chapter-13-vf"), reads("chapter-13")]).toEqual([true, true])
+                expect(storage.get(MEMORY)).toEqual([OTHER])
+            })
+
+            it("until the site is removed", async () => {
+                await addedIn0353("-vf")
+                await stored("chapter-11-vf")
+                storage.set(MEMORY, [OTHER])
+                await resyncStoredArchProfiles()
+                expect(storage.get(MEMORY)).toEqual([OTHER, HOST])
+                await deleteImportedProfile(HOST)
+                expect(storage.get(MEMORY)).toEqual([OTHER])
+            })
+
+            it("until a backup that knows more chapters is restored", async () => {
+                await addedIn0353("-vf")
+                await resyncStoredArchProfiles()
+                await captureChapter(at("chapter-11-vf"))
+                await stored("chapter-12-vf")
+                const id = await createBackup("auto")
+                await db.chapters.delete(`${HOST}:chapter:demo-title:chapter-12-vf`)
+                await resyncStoredArchProfiles()
+                expect(storage.get(MEMORY)).toEqual([HOST])
+                expect(reads("chapter-13")).toBe(true)
+                await dataSyncSettingsHandlers["data:backup:restore"]!({ type: "data:backup:restore", id }, fromPopup)
+                expect([reads("chapter-13-vf"), reads("chapter-13")]).toEqual([true, false])
+                expect(storage.get(MEMORY)).toEqual([])
+            })
+        })
+
+        it("does not keep a part for one", async () => {
+            await addedIn0353("-part-2")
+            await stored("chapter-11-part-2")
+            await stored("chapter-12-part-2")
+            await resyncStoredArchProfiles()
+            expect(reads("chapter-13")).toBe(true)
+        })
+    })
+})
+
+// Every start reads the site from what is stored, and what a check or a visit stored must not change how it is read.
+describe("over three rounds of start, check and visit", () => {
+    // Publishes, checks and opens the next chapter each round: it is announced once and read.
+    async function followsOn(next: number): Promise<void> {
+        for (const number of [next, next + 1, next + 2]) {
+            await resyncStoredArchProfiles()
+            published.push(`chapter-${number}`)
+            notifyNewChaptersMock.mockClear()
+            await check()
+            await check()
+            await captureChapter(at(`chapter-${number}`))
+            expect(await title()).toMatchObject({ latestChapterNumber: number, lastReadChapterNumber: number })
+            expect(announced()).toBe(1)
+        }
+    }
+    async function updatedFrom0353(rest: string, open: string): Promise<SiteProfile> {
+        const old = await addedIn0353(rest)
+        await resyncStoredArchProfiles()
+        await captureChapter(at(open))
+        await check()
+        return old
+    }
+
+    const TITLES = ["-the-storm", "-season-finale", "-special", "-side-story", "-extra", "-epilogue", "-uncensored"]
+    it.each(TITLES)("a site 0.35.3 added from a %s chapter, two of them beside plain ones, stays open", async rest => {
+        published = [...plain(1, 30), `chapter-12${rest}`, `chapter-20${rest}`]
+        const old = await updatedFrom0353(rest, `chapter-12${rest}`)
+        await followsOn(31)
+        expect((await db.archProfiles.get(HOST))!.profile).toEqual(old)
+    })
+
+    it.each(TITLES)("and so with a number of their own for the %s chapters", async rest => {
+        published = [...plain(1, 11), `chapter-12${rest}`, ...plain(13, 23), `chapter-24${rest}`, ...plain(25, 30)]
+        await updatedFrom0353(rest, `chapter-12${rest}`)
+        await followsOn(31)
+    })
+
+    it("a title starting with a number, filed as a decimal by 0.35.3, is one chapter", async () => {
+        const ending = "chapter-14-2-years-later"
+        published = [...plain(1, 13), ending, ...plain(15, 20)]
+        await addedIn0353("-years-later")
+        await resyncStoredArchProfiles()
+        await captureChapter(at(ending))
+        const row = (await db.chapters.where("mangaId").equals(TITLE).first())!
+        const id = `${HOST}:chapter:demo-title:14.2`
+        await db.chapters.clear()
+        await db.chapters.put({ ...row, id, sortKey: 14.2 })
+        await db.manga.update(TITLE, {
+            latestChapterId: id,
+            latestChapterNumber: 14.2,
+            lastReadChapterId: id,
+            lastReadChapterNumber: 14.2
+        })
+        storage.clear()
+        await resyncStoredArchProfiles()
+        await check()
+        await followsOn(21)
+    })
+
+    it.each(["raw", "es", "release-date", "spoilers", "announcement", "preview"])(
+        "chapter-N-%s never stands for the chapter on a site added from a plain one",
+        async word => {
+            published = plain(1, 30)
+            await updatedFrom0353("", "chapter-30")
+            for (const number of [31, 32, 33]) {
+                await resyncStoredArchProfiles()
+                published.push(`chapter-${number}-${word}`)
+                notifyNewChaptersMock.mockClear()
+                await check()
+                await captureChapter(at(`chapter-${number}-${word}`))
+                const before = { latestChapterNumber: number - 1, lastReadChapterNumber: number - 1 }
+                expect(await title()).toMatchObject(before)
+                expect(announced()).toBe(0)
+                published.push(`chapter-${number}`)
+                await check()
+                expect(announced()).toBe(1)
+                await captureChapter(at(`chapter-${number}`))
+                expect(await title()).toMatchObject({ latestChapterNumber: number, lastReadChapterNumber: number })
+            }
+        }
+    )
+
+    it.each(["-raw", "-es"])("a site whose chapters all end in %s keeps following them", async rest => {
+        published = plain(1, 5)
+        await addedIn0353(rest)
+        published = published.map(ending => ending + rest)
+        await resyncStoredArchProfiles()
+        await captureChapter(at(`chapter-5${rest}`))
+        await check()
+        for (const number of [6, 7, 8]) {
+            await resyncStoredArchProfiles()
+            published.push(`chapter-${number}${rest}`)
+            notifyNewChaptersMock.mockClear()
+            await check()
+            await captureChapter(at(`chapter-${number}${rest}`))
+            expect(await title()).toMatchObject({ latestChapterNumber: number, lastReadChapterNumber: number })
+            expect(announced()).toBe(1)
+        }
+    })
+})

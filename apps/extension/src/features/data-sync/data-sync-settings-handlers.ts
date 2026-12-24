@@ -13,7 +13,7 @@ import {
 import { getSettings, updateSettings } from "../../settings"
 import { exportContentSignature, getSyncConfig, getSyncStatus, pullFromGist, pushToGist, setSyncConfig } from "./sync"
 import { configureBackupAlarm, configureSyncAlarm, configureUpdateAlarm } from "../../background/alarms"
-import { resyncStoredArchProfiles, runSourceMigrationSeed } from "../sources"
+import { forgetOpened, resyncStoredArchProfiles, runSourceMigrationSeed } from "../sources"
 import { removeReturnedSamples } from "../library"
 import type { HandlerMap } from "../../background/handler-types"
 import { beginUserSourcesInit, userSourcesReady } from "../../background/user-sources-ready"
@@ -43,6 +43,7 @@ async function rewriteLibrary(rewrite: (account: AccountSide) => ReturnType<type
 
 function reapplyStoredSources(): Promise<void> {
     const sources = (async () => {
+        await forgetOpened()
         await removeReturnedSamples().catch(error => console.error("[AMR] Removing returned samples failed", error))
         await runSourceMigrationSeed().catch(error => console.error("[AMR] Source migration seed failed", error))
         await resyncStoredArchProfiles()

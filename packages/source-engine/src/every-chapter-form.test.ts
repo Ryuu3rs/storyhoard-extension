@@ -1,0 +1,276 @@
+import type { SourceContext, SourceManga } from "@amr/source-sdk"
+import { describe, expect, it } from "vitest"
+import { addressNumberText } from "./address-number"
+import { createAdapterFromProfile } from "./create-adapter-from-profile"
+import { deriveChapterShape, draftProfileFromChapterPage, type CaptureSignals } from "./draft"
+import { withEveryChapterForm } from "./every-chapter-form"
+import { MAX_REGEX_LENGTH, parseProfile, regexComplexityIssue, type SiteProfile } from "./profile-schema"
+
+const HOST = "https://reader.example"
+const TITLE = "lantern-keeper"
+const OTHER = "river-of-glass"
+
+// How a chapter address can end, and the number it says.
+const FORMS = {
+    whole: ["3", 3],
+    half: ["4-5", 4.5],
+    dot: ["5.5", 5.5],
+    part: ["6-part-2", 6.2],
+    title: ["7-the-storm", 7],
+    counted: ["14-2-years-later", 14],
+    end: ["9-end", 9],
+    zero: ["010", 10]
+} as const
+type Form = keyof typeof FORMS
+const ALL = Object.keys(FORMS) as Form[]
+const TITLED: Form[] = ["title", "counted", "end"]
+const UNTITLED = ALL.filter(form => !TITLED.includes(form))
+
+// The ways a site writes the address around it, the forms it can be added from, and the forms read whatever that was.
+// Without a series folder or a chapter word a title cannot be told from a news post or another series.
+const SITES: [string, (series: string, ending: string) => string, Form[], Form[]][] = [
+    ["chapter-", (s, n) => `/manga/${s}/chapter-${n}`, ALL, ALL],
+    ["ch-", (s, n) => `/${s}/ch-${n}`, ALL, ALL],
+    ["episode_", (s, n) => `/webtoon/${s}/episode_${n}`, ALL, ALL],
+    ["the name before the word", (s, n) => `/manga/${s}/${s}-chapter-${n}`, ALL, ALL],
+    ["a file", (s, n) => `/manga/${s}/chapter-${n}.html`, ALL, ALL],
+    ["the first page", (s, n) => `/manga/${s}/chapter-${n}/1`, ALL, ALL],
+    ["the first page by name", (s, n) => `/manga/${s}/chapter-${n}/page-1`, ALL, ALL],
+    ["a language", (s, n) => `/en/manga/${s}/chapter-${n}`, ALL, ALL],
+    ["chapter/", (s, n) => `/manga/${s}/chapter/${n}`, ["whole", "half", "dot", "zero"], ALL],
+    ["only the number", (s, n) => `/manga/${s}/${n}`, ["whole", "half", "dot", "zero"], UNTITLED],
+    ["no series folder", (s, n) => `/${s}-chapter-${n}`, ALL, UNTITLED],
+    ["no series folder, a file", (s, n) => `/${s}-chapter-${n}.html`, ALL, UNTITLED]
+]
+
+const signals = (path: string) =>
+    ({ url: HOST + path, ogTitle: "Lantern Keeper", links: [], images: [] }) as unknown as CaptureSignals
+
+function drafted(path: string): SiteProfile {
+    const parsed = parseProfile(draftProfileFromChapterPage(signals(path))!.profile)
+    if (!parsed.ok) throw new Error(`${path} drafts no valid site`)
+    return parsed.profile
+}
+
+async function listed(site: SiteProfile, paths: string[]): Promise<number[]> {
+    const html = paths.map(path => `<a href="${path}">read</a>`).join("")
+    const context = { request: { getText: async () => html }, logger: { debug() {}, warn() {} } }
+    const manga = { manga: { id: "m" }, sourceId: site.id, sourceMangaId: TITLE, url: `${HOST}/manga/${TITLE}` }
+    const chapters = await createAdapterFromProfile(site).listChapters!(
+        { manga: manga as unknown as SourceManga },
+        context as unknown as SourceContext
+    )
+    return chapters.map(chapter => chapter.sortKey)
+}
+
+function visited(site: SiteProfile, path: string): [string, number] | undefined {
+    const adapter = createAdapterFromProfile(site)
+    const url = new URL(HOST + path)
+    if (adapter.match(url) !== "chapter") return undefined
+    return [adapter.parseMangaUrl!(url)!.sourceMangaId, adapter.chapterNumberOf!(url)!]
+}
+
+// The patterns 0.35.3 stored for a site added from an address: `folder` holds the series, `rest` follows the number.
+const NUMBER_0353 = "[0-9]{1,6}(?:[._-][0-9]{1,6})?"
+const VOLUME_0353 = "(?:[vV](?:ol|olume)?[-_.]?[0-9]{1,4}/)?"
+function stored(path: string, chapter: string): SiteProfile {
+    const item = chapter.replace(/\(\[\^\/[^\]]*\]\+\??\)/, "{slug}").replace("([0-9]", "(?<chapterNumber>[0-9]")
+    const site = drafted(path)
+    return {
+        ...site,
+        match: { ...site.match, chapter: `^${chapter}/?$` },
+        list: { itemPattern: `href=["'](?<chapterUrl>(?:(?:https?:)?//[^"'/]+)?${item}/?)["']` }
+    }
+}
+const inFolder = (rest: string) => `/manga/([^/]+)/${VOLUME_0353}chapter-(${NUMBER_0353})${rest}`
+const STORED: [string, SiteProfile][] = [
+    ["chapter-12", inFolder("")],
+    ["chapter-7-the-storm", inFolder("-the-storm")],
+    ["chapter-14-2-years-later", inFolder("-years-later")],
+    ["chapter-6-part-2", inFolder("-part-2")],
+    ["chapter-5/3", inFolder("/3")],
+    ["chapter-5/page/3", inFolder("/page/3")],
+    ["chapter/12", `/manga/([^/]+)/chapter/(${NUMBER_0353})`]
+].map(([ending, chapter]) => [ending!, stored(`/manga/${TITLE}/${ending}`, chapter!)])
+
+describe("a site reads its chapters whatever form the one it was added from had", () => {
+    const PAIRS = SITES.flatMap(([name, make, from, reads]) => from.map(form => ({ name, make, form, reads })))
+
+    it.each(PAIRS)("$name, added from the $form form", async ({ make, form, reads }) => {
+        const site = drafted(make(TITLE, FORMS[form][0]))
+        const readable = ALL.filter(other => reads.includes(other) || other === form)
+        for (const other of ALL) {
+            const [ending, number] = FORMS[other]
+            const expected = readable.includes(other)
+            for (const series of [TITLE, OTHER]) {
+                const read = visited(site, make(series, ending))
+                expect(read, make(series, ending)).toEqual(expected ? [series, number] : undefined)
+            }
+        }
+        const paths = ALL.flatMap(other => [TITLE, OTHER].map(series => make(series, FORMS[other][0])))
+        expect(await listed(site, paths)).toEqual(readable.map(other => FORMS[other][1]))
+    })
+})
+
+describe("a site added on a later page of a chapter", () => {
+    it.each([
+        ["3", "1", "2"],
+        ["page-3", "page-1", "page-2"],
+        ["p3", "p1", "p13"],
+        ["page/3", "page/1", "page/30"],
+        ["3.html", "1.html", "2.html"],
+        ["en/12", "en/01", "en/11"]
+    ])("/%s reads /%s and that page, and not /%s", async (open, first, later) => {
+        const chapter = (n: number) => `/manga/${TITLE}/chapter-${n}`
+        const site = drafted(`${chapter(5)}/${open}`)
+        expect(visited(site, `${chapter(5)}/${open}`)).toEqual([TITLE, 5])
+        expect(visited(site, `${chapter(6)}/${first}`)).toEqual([TITLE, 6])
+        expect(visited(site, `${chapter(6)}/${later}`)).toBeUndefined()
+        expect(await listed(site, [`${chapter(6)}/${first}`, `${chapter(7)}/${later}`])).toEqual([6])
+    })
+
+    it("lists chapters linked without a page", async () => {
+        const site = drafted(`/manga/${TITLE}/chapter-5/3`)
+        expect(
+            await listed(
+                site,
+                [1, 2, 3].map(n => `/manga/${TITLE}/chapter-${n}`)
+            )
+        ).toEqual([1, 2, 3])
+    })
+})
+
+describe("what is no chapter stays out", () => {
+    const FOLDER = `/manga/${TITLE}`
+    it.each<readonly [string, string]>([
+        ...["chapter-3", "chapter-4-5", "chapter-7-the-storm", "chapter-6-part-2", "chapter-5/3"].flatMap(from =>
+            ["comments", "page-2", "p2-of-20", "001.jpg", "download-zip", "the-storm-comments-2"].map(
+                post => [`${FOLDER}/${from}`, `${FOLDER}/chapter-8-${post}`] as const
+            )
+        ),
+        [`${FOLDER}/chapter/3`, `${FOLDER}/chapter/8-comments`],
+        [`${FOLDER}/chapter/3`, `${FOLDER}/chapter/8-page-2`],
+        [`${FOLDER}/chapter/3`, `${FOLDER}/chapter/8/2`],
+        [`${FOLDER}/chapter-3`, `${FOLDER}/chapter-8/2`],
+        [`${FOLDER}/chapter-3`, `${FOLDER}/news/chapter-8`],
+        [`${FOLDER}/12`, "/manga/genre/7-seeds"],
+        [`${FOLDER}/12`, "/manga/page/2-the-list"],
+        [`/${TITLE}-chapter-3`, `/${TITLE}-chapter-1100-release-date`],
+        [`/${TITLE}-chapter-7-the-storm`, `/${TITLE}-chapter-1100-release-date`]
+    ])("added from %s: %s", async (from, address) => {
+        const site = drafted(from)
+        expect(visited(site, address)).toBeUndefined()
+        expect(await listed(site, [address])).toEqual([])
+    })
+
+    const OTHER_VERSIONS = [
+        ...["raw", "raw.html", "es", "pt-br", "vf", "v2", "es-raw", "5-raw", "part-2-raw", "end-raw", "preview"],
+        ...["release-date", "release-date-and-spoilers", "spoilers", "spoilers-and-raws", "announcement", "delayed"],
+        ...[
+            "raw-2",
+            "es-2",
+            "es-la-2",
+            "preview-2",
+            "raw-part-2",
+            "raw-spoilers",
+            "raw-release-date",
+            "notice",
+            "raw-leaks"
+        ]
+    ]
+    const TITLES_WITH_SUCH_WORDS = [
+        "the-raw-deal",
+        "raw-power",
+        "raw-2-power",
+        "en-route",
+        "leaks-below",
+        "final-2",
+        "preview-of-doom",
+        "it-begins",
+        "end",
+        "final"
+    ]
+    it.each(["chapter-3", "chapter-4-5", "chapter-5/3", "chapter/3"])(
+        "added from %s: another version of a chapter or news about it, but not a title with such a word",
+        async from => {
+            const site = drafted(`${FOLDER}/${from}`)
+            const chapter = (post: string) => `${FOLDER}/${from.replace(/\d.*/, "")}8-${post}`
+            for (const post of OTHER_VERSIONS) expect(visited(site, chapter(post)), post).toBeUndefined()
+            expect(await listed(site, OTHER_VERSIONS.map(chapter))).toEqual([])
+            for (const post of TITLES_WITH_SUCH_WORDS) {
+                expect(visited(site, chapter(post)), post).toEqual([TITLE, 8])
+                expect(await listed(site, [chapter(post)]), post).toEqual([8])
+            }
+        }
+    )
+
+    it.each(["raw", "es", "v2", "preview", "raw.html", "the-calm"])(
+        "unless the site was added from a %s one",
+        async post => {
+            const file = /\.html$/.exec(post)?.[0] ?? ""
+            const paths = [`8-raw${file}`, `9${file}`, `10-the-storm${file}`].map(
+                ending => `${FOLDER}/chapter-${ending}`
+            )
+            const site = drafted(`${FOLDER}/chapter-3-${post}`)
+            expect(paths.map(path => visited(site, path))).toEqual([8, 9, 10].map(number => [TITLE, number]))
+            expect(await listed(site, paths)).toEqual([8, 9, 10])
+        }
+    )
+})
+
+describe("a site 0.35.3 stored", () => {
+    it.each(STORED)("added from %s reads what the same site reads when it is added now", (ending, site) => {
+        const now = drafted(`/manga/${TITLE}/${ending}`)
+        expect(visited(site, `/manga/${TITLE}/${ending}`)).toBeDefined()
+        expect(withEveryChapterForm(site)).toEqual({ ...site, match: now.match, list: now.list })
+    })
+
+    it("without a series folder keeps to its own title, which may be missing", () => {
+        const site = stored(`/${TITLE}-chapter-7-the-storm`, `/([^/"'<>]+?)[-_]chapter-(${NUMBER_0353})-the-storm`)
+        const now = withEveryChapterForm(site)!
+        expect(visited(site, `/${OTHER}-chapter-8`)).toBeUndefined()
+        expect(visited(now, `/${OTHER}-chapter-8`)).toEqual([OTHER, 8])
+        expect(visited(now, `/${OTHER}-chapter-8-out-now`)).toBeUndefined()
+    })
+
+    const [, site] = STORED[1]!
+    it.each<[string, SiteProfile]>([
+        [
+            "a list pattern someone wrote",
+            { ...site, list: { itemPattern: 'href="(?<chapterUrl>/x/(?<chapterNumber>1))"' } }
+        ],
+        [
+            "a chapter pattern someone wrote",
+            { ...site, match: { ...site.match, chapter: "^/manga/([^/]+)/c-([0-9]+)$" } }
+        ],
+        ["another series page", { ...site, series: { ...site.series, urlTemplate: "/title/{slug}" } }],
+        ["numbers read from the link text", { ...site, list: { ...site.list!, itemTextPattern: "(?<chapterText>x)" } }],
+        ["no list", (({ list: _list, ...rest }) => rest)(site)],
+        ["a site added now", drafted(`/manga/${TITLE}/chapter-7-the-storm`)]
+    ])("is left alone with %s", (_why, other) => {
+        expect(withEveryChapterForm(other)).toBeUndefined()
+    })
+})
+
+describe("patterns that read every form", () => {
+    const LONG = `/library/read-online/english/translated/comics/webtoons/all-the-series/of-this-site/by-name`
+    it.each([
+        ...SITES.flatMap(([, make, from]) => from.map(form => make(TITLE, FORMS[form][0]))),
+        `/manga/${TITLE}/vol-2/${TITLE}-chapter-12-the-end.html/page/3`,
+        `${LONG}/${TITLE}/${TITLE}-chapter-12`,
+        `${LONG}/${TITLE}/${TITLE}-chapter-12.html`,
+        `/library/read-online/english/translated/comics/webtoons/by-name/${TITLE}/${TITLE}-chapter-12-the-end.html/page/3`
+    ])("stay within the limits of a profile for %s", path => {
+        const shape = deriveChapterShape(path)!
+        for (const pattern of [shape.chapterMatch, shape.itemPattern, shape.itemTextPattern]) {
+            expect(pattern.length).toBeLessThanOrEqual(MAX_REGEX_LENGTH)
+            expect(regexComplexityIssue(pattern)).toBeUndefined()
+        }
+    })
+
+    it("fall back to the form of the address when it is too long for them", () => {
+        const { chapterMatch } = deriveChapterShape(`${LONG}/${TITLE}/${TITLE}-chapter-12`)!
+        expect(addressNumberText(chapterMatch, `${LONG}/${OTHER}/${OTHER}-chapter-13`)).toBe("13")
+        expect(new RegExp(chapterMatch).test(`${LONG}/${OTHER}/${OTHER}-chapter-13-the-storm`)).toBe(false)
+    })
+})

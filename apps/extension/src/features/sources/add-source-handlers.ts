@@ -55,6 +55,7 @@ import { recordTombstone } from "../account-sync"
 import { clearAddAvailableBadge, injectPanelForTab, joinOpenTabs } from "../on-page"
 import { userSourcesReady, userSourcesRegistered } from "../../background/user-sources-ready"
 import { detectedSourceIdFor, siteIdForHost } from "./detected-site"
+import { readingEveryForm } from "./every-chapter-form"
 import { diag } from "../../core/log"
 import { db } from "../../core/db/database"
 import { promoteDetectedManga } from "../../core/repositories/library"
@@ -340,7 +341,8 @@ function seedListHoldsUp(
         const owner = parsed ? source.parseMangaUrl?.(parsed)?.sourceMangaId : undefined
         if (owner !== undefined && owner !== identity.sourceMangaId) return false
     }
-    const here = chapters.find(chapter => pathOf(chapter.url) === pathOf(url.href))
+    // The list can name the chapter without the page of it that is open.
+    const here = chapters.find(chapter => `${pathOf(url.href)}/`.startsWith(`${pathOf(chapter.url)}/`))
     if (!here) return false
     const seedNumber = Number(seed.match.chapter && addressNumberText(seed.match.chapter, url.pathname))
     if (!Number.isFinite(seedNumber) || here.sortKey === seedNumber) return true
@@ -406,10 +408,10 @@ async function reprobeOnVisitSite(site: SiteProfile, url: URL): Promise<SourceAd
     if (!source || !identity) {
         return fail("unverified", "This page doesn't say which title it belongs to, so try a different chapter.")
     }
-    const { listSource: _onVisit, ...candidate } = site
+    const { listSource: _onVisit, ...candidate } = readingEveryForm(site)
     const tiered = await probeListTier(candidate, identity.mangaUrl)
     if (!tiered.ok) return describeProbeFailure(tiered.report)
-    if (tiered.tier === "on-visit" || !seedListHoldsUp(site, source, url, identity, tiered.report.chapters)) {
+    if (tiered.tier === "on-visit" || !seedListHoldsUp(candidate, source, url, identity, tiered.report.chapters)) {
         return fail(
             "unverified",
             "Found this title's page but no chapter list in it, so new chapters are still picked up when you open the site."

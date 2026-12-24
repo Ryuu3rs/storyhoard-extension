@@ -58,6 +58,7 @@ import { detectedTitleLinks, titleAt } from "./title-on-site"
 import { diag } from "../../core/log"
 import { seriesAddressesOf, seriesKeyOfChapterAddress, seriesKeyOfSeriesAddress } from "./chapter-address"
 import { withChapterShapes } from "./chapter-shapes"
+import { forgetOpened, noteFixedEnding, readingEveryForm } from "./every-chapter-form"
 import { forgetProfileHealth, isDegradedHealth, readProfileHealth, type ProfileHealth } from "./profile-health"
 
 // The adapters this module registered from a profile (as opposed to bundled ones), by source id.
@@ -138,9 +139,12 @@ export async function lacksSiteAccess(id: string, isChosen = holdsChosenAccess):
     return !(await isChosen(patterns))
 }
 
-// otherChapterShapes: chapter patterns the site learned besides the profile's own; its pages of every shape are
-// recognised.
-export function registerProfile(profile: SiteProfile, otherChapterShapes: readonly string[] = []): boolean {
+// learnedShapes: chapter patterns the site learned besides the profile's own; its pages of every shape are
+// recognised. A site an earlier release drafted reads every form of its chapter address, and what it read before.
+export function registerProfile(stored: SiteProfile, learnedShapes: readonly string[] = []): boolean {
+    const profile = readingEveryForm(stored)
+    const drafted = profile === stored ? undefined : stored.match.chapter
+    const otherChapterShapes = drafted === undefined ? learnedShapes : [...learnedShapes, drafted]
     if (resolvesToBundledAdapter(profile.id)) {
         console.warn(`[AMR] Not registering profile "${profile.id}": it collides with a bundled source`)
         return false
@@ -449,6 +453,7 @@ async function registerStoredRows(options: {
             console.warn(`[AMR] Skipping stored profile "${row.id}": host access for its origins was never granted`)
             continue
         }
+        await noteFixedEnding(profile)
         // A visit may have taught the row a chapter address while access was checked: register what is stored now,
         // not the profile read before. A row whose origins changed meanwhile is left as it is live (a newer pass may
         // already have registered the change, and this one must not put the old origins back); the next pass
@@ -717,7 +722,7 @@ export async function findOnVisitUserSite(url: URL): Promise<SiteProfile | undef
 // Store and register a re-read on-visit site under the route its list was read by. False when the row changed
 // since the check began: a profile the user imported or edited meanwhile always wins.
 export async function saveReprobedSite(site: SiteProfile, tier: "fetch" | "tab"): Promise<boolean> {
-    const { listSource: _onVisit, ...rest } = site
+    const { listSource: _onVisit, ...rest } = readingEveryForm(site)
     const parsed = parseProfile(tier === "tab" ? { ...rest, listSource: "tab" } : rest)
     if (!parsed.ok) return false
     const stored = await storeReprobedSiteProfile(site.id, parsed.profile, row => {
@@ -761,7 +766,7 @@ export function healCandidate(target: HealTarget, derived: DerivedSeedList): Sit
         numberSource: _numberSource,
         numberingKind: _numberingKind,
         ...identity
-    } = target.profile
+    } = readingEveryForm(target.profile)
     return withDerivedList(identity as SiteProfile, derived)
 }
 
@@ -1152,6 +1157,7 @@ export async function deleteImportedProfile(id: string): Promise<boolean> {
     renderedSelectorsById.delete(id)
     clearExtraSourceOrigins(id)
     await forgetProfileHealth(id).catch(() => undefined)
+    await forgetOpened(id).catch(() => undefined)
     const released = await revokeOriginsNotUsedByOthers(granted, id)
     // Tried twice: what is left of a removed site would count for a copy of it that a backup brings back.
     await forgetSiteOrigins(released)
