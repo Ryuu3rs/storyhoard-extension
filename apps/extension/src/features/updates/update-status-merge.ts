@@ -313,22 +313,26 @@ export function mergeRetryStatus<T extends MergeableStatus>(
 
 // What an earlier check found about a chapter list stays until the list is read again. `unread` are the titles a run
 // set out to read and got no list for, `unreadSites` the sites it read no title of, whose count names no titles.
-// That a title updates on a visit is no such finding: it is said only while the last check came to that.
+// That a title updates on a visit is no such finding: a run that `checked` the title says anew what it came to.
 export function keepUnreadLists<T extends MergeableStatus>(
     merged: T,
     previous: MergeableStatus,
     unread: ReadonlySet<string>,
-    unreadSites: ReadonlySet<string>
+    unreadSites: ReadonlySet<string>,
+    checked: ReadonlySet<string> = unread
 ): T {
     const listed = new Set((merged.listTitles ?? []).map(row => row.mangaId))
     const listTitles = [
         ...(merged.listTitles ?? []),
         ...(previous.listTitles ?? []).filter(
-            row => unread.has(row.mangaId ?? "") && !listed.has(row.mangaId) && row["kind"] !== "visit"
+            row =>
+                unread.has(row.mangaId ?? "") &&
+                !listed.has(row.mangaId) &&
+                !(row["kind"] === "visit" && checked.has(row.mangaId ?? ""))
         )
     ]
     const visited = new Set(
-        listTitles.filter(row => row["kind"] === "visit" && unread.has(row.mangaId ?? "")).map(row => row.sourceId)
+        listTitles.filter(row => row["kind"] === "visit" && checked.has(row.mangaId ?? "")).map(row => row.sourceId)
     )
     const counts = (kind: ListKind) => {
         const key = LIST_COUNTS[kind]

@@ -3736,6 +3736,19 @@ describe("scheduled update check", () => {
             expect(android.miscounted).toEqual([])
         })
 
+        it("still says so after a check the reader started left the title out, its tab opened a short while ago", async () => {
+            const { checkUpdates, checkScheduledUpdates } = await import("./handlers")
+            runOn("android")
+            await seed("one", "a.test")
+            await run(checkScheduledUpdates)
+            listChaptersViaRenderedTabMock.mockResolvedValue(undefined)
+
+            await run(checkUpdates)
+
+            expect(status()).toMatchObject({ checked: 0, trackingOnly: { mangadex: 1 } })
+            expect(status().listTitles).toEqual([{ mangaId: "one", sourceId: "mangadex", kind: "visit" }])
+        })
+
         it("reads the list in a tab when the reader starts the check", async () => {
             const { checkUpdates } = await import("./handlers")
             runOn("android")

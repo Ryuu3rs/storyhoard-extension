@@ -1263,7 +1263,8 @@ async function runUpdateCheck(sourceIds: string[] | undefined, scheduled: boolea
                     next,
                     previous,
                     new Set(unread.map(item => item.id)),
-                    new Set(unread.map(item => item.sourceId).filter(id => !readSites.has(id)))
+                    new Set(unread.map(item => item.sourceId).filter(id => !readSites.has(id))),
+                    checkedIds
                 )
             }
             if (next) {
