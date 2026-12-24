@@ -2153,6 +2153,157 @@ describe("a chapter filed under a misread number, opened again on two devices", 
     )
 })
 
+describe("a list check over chapters 0.35.3 misread, on two devices", () => {
+    const id = "demo:manga:m"
+    const series = "https://demo.example/manga/m"
+    const forms = {
+        id: { tail: ["-98600", "-98700", "-98765", "-98801"], wrong: [10.986, 11.987, 12.98765, 13.98801] },
+        date: {
+            tail: ["-2024-01-05", "-2024-01-12", "-2024-01-19", "-2024-01-26"],
+            wrong: [10, 11, 12, 13].map(n => n + 0.2024)
+        }
+    }
+    // Chapters 10 to 12, and 13 once it is out, as each version numbers them.
+    const listed = (form: keyof typeof forms, version: "this" | "0.35.3", isOut: boolean) =>
+        [10, 11, 12, ...(isOut ? [13] : [])].map((whole, i) => {
+            const number = version === "this" ? whole : forms[form].wrong[i]!
+            const url = `${series}/chapter-${whole}${forms[form].tail[i]}`
+            return {
+                id: `demo:chapter:m:${number}`,
+                mangaId: id,
+                sourceId: "demo",
+                title: `Ch.${number}`,
+                url,
+                sortKey: number
+            }
+        })
+
+    it.each(
+        (["id", "date"] as const).flatMap(form =>
+            (["this", "0.35.3"] as const).flatMap(other =>
+                [false, true].flatMap(isNew => SEEDS.map(seed => ({ form, other, isNew, seed })))
+            )
+        )
+    )(
+        "$form, the other device on $other, new chapter $isNew: one row per chapter, nothing goes back (seed $seed)",
+        async ({ form, other, isNew, seed }) => {
+            const { wrong } = forms[form]
+            const old = listed(form, "0.35.3", false)
+            const [a, b] = await startWith(
+                title(id, {
+                    sourceMangaId: "m",
+                    sourceUrl: old[2]!.url,
+                    mangaUrl: series,
+                    latestChapterNumber: wrong[2]!,
+                    lastReadChapterNumber: wrong[1]!,
+                    lastReadAt: Date.now(),
+                    rating: 3
+                })
+            )
+            const held = async () => {
+                await db.chapters.bulkPut(old)
+                for (const row of old.slice(0, 2)) {
+                    const read = { mangaId: id, chapterId: row.id }
+                    await db.progress.put({ ...read, pageIndex: 0, pageCount: 1, completed: true, updatedAt: 5 })
+                    await db.historyEvents.add({ ...read, type: "completed", occurredAt: row.sortKey })
+                }
+                await db.manga.update(id, { lastReadChapterId: old[1]!.id, latestChapterId: old[2]!.id })
+            }
+            await on(a, held)
+            await on(b, held)
+            let isOut = false
+            const check = (device: Device, version: "this" | "0.35.3") =>
+                on(device, async () => {
+                    tick()
+                    const chapters = listed(form, version, isOut)
+                    const before = await db.manga.get(id)
+                    const result = await applyUpdateCheckResult({
+                        mangaId: id,
+                        chapters,
+                        latest: chapters.at(-1),
+                        previousLatestChapterId: before?.latestChapterId,
+                        previousLatestChapterNumber: before?.latestChapterNumber,
+                        profileListed: true
+                    })
+                    if (version === "this") expect(result.stoppedShort, "stops short").toBe(false)
+                })
+            const read = (device: Device, version: "this" | "0.35.3") =>
+                on(device, () => {
+                    tick()
+                    const { url, sortKey } = listed(form, version, false)[2]!
+                    return trackExternalChapter({
+                        ...{ url, sourceId: "demo", number: sortKey, createIfMissing: false },
+                        mangaInfo: { sourceMangaId: "m", mangaUrl: series }
+                    })
+                })
+            const steps = shuffle(
+                [
+                    () => check(a, "this"),
+                    () => check(a, "this"),
+                    () => check(b, other),
+                    () => read(a, "this"),
+                    () => read(b, other),
+                    () => on(b, () => rateHere(id, 5)),
+                    ...(isNew ? [async () => void (isOut = true)] : []),
+                    () => sync(a),
+                    () => sync(b),
+                    () => sync(a)
+                ],
+                rng(seed)
+            )
+            for (const step of steps) await step()
+            await converge(a, b)
+            for (const [device, version] of [
+                [a, "this"],
+                [b, other]
+            ] as const)
+                await check(device, version)
+            await converge(a, b)
+
+            const [ours, theirs, saved] = [a.manga[0]!, b.manga[0]!, account.rows.get(id)!]
+            for (const row of [ours, theirs, saved]) {
+                expect(row).toMatchObject({ rating: 5, lastReadChapterNumber: ours.lastReadChapterNumber })
+                expect(row).toMatchObject({ latestChapterNumber: ours.latestChapterNumber })
+                expect(row.progressResetAt ?? row.latestResetAt ?? undefined).toBeUndefined()
+            }
+            expect(ours.lastReadChapterNumber).toBeGreaterThanOrEqual(12)
+            expect(ours.latestChapterNumber).toBeGreaterThanOrEqual(isNew ? 13 : wrong[2]!)
+            for (const [device, version] of [
+                [a, "this"],
+                [b, other]
+            ] as const) {
+                const rows = device.reading.chapters as { id: string; url: string; sortKey: number }[]
+                const wanted = listed(form, version, isNew)
+                expect(rows.map(row => [row.url, row.sortKey]).sort()).toEqual(
+                    wanted.map(c => [c.url, c.sortKey]).sort()
+                )
+                const reads = device.reading.progress as { chapterId: string; completed: boolean }[]
+                expect(
+                    reads
+                        .filter(row => row.completed)
+                        .map(row => row.chapterId)
+                        .sort()
+                ).toEqual(
+                    wanted
+                        .slice(0, 3)
+                        .map(c => c.id)
+                        .sort()
+                )
+                const history = device.reading.historyEvents as { chapterId: string; occurredAt: number }[]
+                for (const [i, chapter] of wanted.slice(0, 2).entries()) {
+                    expect(history).toContainEqual(
+                        expect.objectContaining({ chapterId: chapter.id, occurredAt: wrong[i] })
+                    )
+                }
+            }
+            const sent = account.answers.length
+            await converge(a, b)
+            expect(account.answers.length, "pushes after both devices settled").toBe(sent)
+            for (const device of [a, b]) await settled(device)
+        }
+    )
+})
+
 describe("a half chapter with a title in its address, on two devices", () => {
     const id = "demo:manga:m"
     const series = "https://demo.example/manga/m"

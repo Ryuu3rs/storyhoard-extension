@@ -199,6 +199,7 @@ export function underTheirHalves<T extends ChapterRecord>(
     listed: readonly ChapterRecord[] = chapters
 ): T[] {
     const halfOf = halvesByEnding(stored.map(row => row.url))
+    const known = [...stored, ...listed]
     const asHalf = (chapter: T) => {
         const sortKey = halfOf(chapter.url, chapter.sortKey)
         if (sortKey === undefined || !chapter.id.endsWith(`:${chapter.sortKey}`)) return undefined
@@ -206,7 +207,7 @@ export function underTheirHalves<T extends ChapterRecord>(
         return { id: chapter.id.replace(/\d+$/, String(sortKey)), sortKey, title }
     }
     return chapters.map(chapter => {
-        const half = realHalfOf(chapter.url, chapter.sortKey, stored) ?? asHalf(chapter)
+        const half = realHalfOf<ChapterRecord>(chapter.url, chapter.sortKey, known) ?? asHalf(chapter)
         return half && listed.every(other => other.sortKey !== half.sortKey)
             ? { ...chapter, id: half.id, sortKey: half.sortKey, title: half.title }
             : chapter
@@ -643,6 +644,41 @@ export async function foldMisreadRows(
     return visited.id
 }
 
+// The same for every chapter a list has: a row filed for it under a misread number is that chapter, not another one
+// beside it. A number that opens a title stays when another page is that chapter or a part of it, in the library or in
+// the list, as it can be a real half then, unless the list has another chapter with that number. Runs before the list
+// is stored: that other chapter can have the row's id.
+export async function foldMisreadList(
+    manga: Parameters<typeof moveChapterRows>[0],
+    stored: readonly ChapterRecord[],
+    listed: readonly ChapterRecord[]
+): Promise<void> {
+    const decimals = stored.filter(row => !Number.isInteger(row.sortKey))
+    if (decimals.length === 0) return
+    const listedAt = new Map(listed.map(chapter => [chapterAddressKey(chapter.url), chapter]))
+    const folded: [string, ChapterRecord][] = []
+    for (const { id, url, sortKey } of decimals) {
+        const address = chapterAddressKey(url)
+        const chapter = address && listedAt.get(address)
+        const misread = chapter && misreadFrom(url, sortKey, chapter.sortKey)
+        if (!misread) continue
+        const isElsewhere = (other: ChapterRecord) =>
+            Math.trunc(other.sortKey) === chapter.sortKey && chapterPage(other.url) !== chapterPage(url)
+        const isTaken = listed.some(other => other.sortKey === sortKey)
+        if (misread === "title" && !isTaken && [...stored, ...listed].some(isElsewhere)) continue
+        folded.push([id, chapter])
+    }
+    if (folded.length === 0) return
+    await trackTitles(
+        [manga.id],
+        async () => {
+            await db.chapters.bulkPut(folded.map(([, chapter]) => chapter))
+            await moveChapterRows(manga, new Map(folded.map(([id, chapter]) => [id, chapter.id])))
+        },
+        ["chapters", "progress", "historyEvents"]
+    )
+}
+
 // Whether a row filed under the whole number is one part of that chapter while the address opened is the whole chapter:
 // taken for it, the row would move to the part later and take the visit along. Both addresses can name a part in the
 // name of the series, so the row's has to name one more, and that of the whole chapter can name a part behind its path
@@ -738,6 +774,8 @@ export async function dropRenumberedRows(
             readTo = next
         }
     }
+    const others = stored.filter(row => !moves.has(row.id))
+    await foldMisreadList(manga, others, listed)
     if (moves.size === 0) return
     const read =
         readTo && readTo.sortKey > (manga.lastReadChapterNumber ?? -1)

@@ -16,6 +16,7 @@ import {
     remapExternalChapterProgress,
     findCanonicalChapter,
     fixupDanglingChapterIds,
+    foldMisreadList,
     foldVisitRows,
     underTheirHalves,
     dropRenumberedRows,
@@ -30,7 +31,7 @@ import { sanitizeMangaRow } from "./backups"
 import { libraryMangaSchema } from "../validate"
 import { isDistinctiveName } from "../name-key"
 import { isDifferentWork } from "../work-identity"
-import { matchReadChapterId } from "../chapter-number"
+import { matchReadChapterId, misreadFrom } from "../chapter-number"
 
 // Merges two optional numbers, keeping the larger; returns undefined only when
 // BOTH are undefined. Replaces the `Math.max(a ?? 0, b ?? 0) || undefined` idiom,
@@ -1241,7 +1242,9 @@ export async function switchMangaSource(input: {
 //   * visit rows fold into the list row of the same number, so a chapter stays one row
 //   * the first list a title ever gets is its baseline, not new chapters (see listBaselinePending)
 //   * a list that stops below the known latest never lowers it. Lowering would let the next visit's own
-//     list "advance" it again and announce chapters that are not new, over and over. The caller reports it.
+//     list "advance" it again and announce chapters that are not new, over and over. The caller reports it, unless
+//     the known latest is a number this list's latest was once misread as: that list is complete.
+//   * a row filed under a misread number folds into the list row with its address (see foldMisreadRows)
 //
 // listedFrom: the source link the chapters were read from. A source change (Change source, fix-it "Find
 // again") can land while that read is in flight; it keeps the title id but points the title at another
@@ -1287,6 +1290,7 @@ export async function applyUpdateCheckResult(input: {
                 const chapters = underTheirHalves(input.chapters, stored)
                 const parts = partsFiledWhole(stored, chapters)
                 if (parts.length > 0) await dropRenumberedRows(current, stored, parts)
+                if (input.profileListed) await foldMisreadList(current, stored, chapters)
                 await db.chapters.bulkPut(chapters)
                 if (input.purgeStaleMangahub) {
                     await input.purgeStaleMangahub(new Set(chapters.map(c => c.id)))
@@ -1297,12 +1301,13 @@ export async function applyUpdateCheckResult(input: {
                     ? current.latestChapterNumber
                     : input.previousLatestChapterNumber
                 const previousId = input.profileListed ? current.latestChapterId : input.previousLatestChapterId
-                stoppedShort =
+                const isLower =
                     input.profileListed === true &&
                     latest !== undefined &&
                     previousNumber !== undefined &&
                     latest.sortKey < previousNumber
-                if (latest && latest.id !== previousId && !stoppedShort) {
+                stoppedShort = isLower && misreadFrom(latest.url, previousNumber, latest.sortKey) === undefined
+                if (latest && latest.id !== previousId && !isLower) {
                     const baseline =
                         input.profileListed === true &&
                         (current.listBaselinePending === true ||
