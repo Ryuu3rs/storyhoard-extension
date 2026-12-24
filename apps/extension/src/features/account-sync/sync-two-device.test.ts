@@ -6210,6 +6210,91 @@ describe("one series on two sites, on a device with this version and one that st
     })
 })
 
+describe("Caught up on a title one device read past the newest listed chapter", () => {
+    const caughtUp = (device: Device) =>
+        on(device, () => {
+            tick()
+            const request = { type: "library:numbers", mangaId: "t", lastReadChapterNumber: 40, forwardOnly: true }
+            return libraryHandlers["library:numbers"]!(request as never, ctx)
+        })
+    const typed = (device: Device, lastReadChapterNumber: number | null) =>
+        on(device, () => {
+            tick()
+            return titles.setChapterNumbers("t", { lastReadChapterNumber })
+        })
+    const both = (a: Device, b: Device) =>
+        [a.manga[0], b.manga[0], account.rows.get("t")].map(row => row?.["lastReadChapterNumber"])
+    const stored = title("t", { lastReadChapterNumber: 38, latestChapterNumber: 40, lastReadAt: 1 })
+
+    it.each(SEEDS)("keeps the furthest chapter on both (seed %i)", async seed => {
+        const [a, b] = await startWith(stored)
+        await typed(a, 45)
+        const steps = [() => caughtUp(a), () => caughtUp(b), () => caughtUp(b), () => sync(a), () => sync(b)]
+        for (const step of shuffle(steps, rng(seed))) await step()
+        await converge(a, b)
+        expect(both(a, b)).toEqual([45, 45, 45])
+        for (const device of [a, b]) {
+            expect(device.manga[0]!.progressResetAt).toBeUndefined()
+            await settled(device)
+        }
+    })
+
+    it.each(SEEDS)("brings a dropped title back to reading on both, at the furthest chapter (seed %i)", async seed => {
+        const dropped = { readingStatus: "dropped", readingStatusUpdatedAt: 1 } as const
+        const [a, b] = await startWith({ ...stored, ...dropped, lastReadChapterNumber: 45 })
+        const steps = [() => caughtUp(a), () => caughtUp(b), () => sync(a), () => sync(b)]
+        for (const step of shuffle(steps, rng(seed))) await step()
+        await converge(a, b)
+        expect(both(a, b)).toEqual([45, 45, 45])
+        for (const device of [a, b]) {
+            expect(device.manga[0]!.readingStatus ?? null).toBeNull()
+            expect(device.manga[0]!.progressResetAt).toBeUndefined()
+            await settled(device)
+        }
+    })
+
+    it.each(SEEDS)("a chapter typed lower by hand still reaches the other device (seed %i)", async seed => {
+        const [a, b] = await startWith({ ...stored, lastReadChapterNumber: 45 })
+        for (const step of shuffle([() => caughtUp(a), () => caughtUp(b), () => sync(b)], rng(seed))) await step()
+        await typed(a, 12)
+        await converge(a, b)
+        expect(both(a, b)).toEqual([12, 12, 12])
+    })
+
+    // B presses Caught up before it has pulled what A did. Clearing the status there is no reading, so the number A
+    // set stays: a misread chapter corrected, progress moved back, and Reset progress.
+    it.each(
+        (["paused", "dropped"] as const).flatMap(status =>
+            (
+                [
+                    [450, 40],
+                    [45, 12],
+                    [45, null]
+                ] as const
+            ).flatMap(([from, to]) => SEEDS.map(seed => ({ status, from, to, seed })))
+        )
+    )(
+        "$from lowered to $to on A wins over Caught up on B, $status (seed $seed)",
+        async ({ status, from, to, seed }) => {
+            const random = rng(seed)
+            const putAside = { readingStatus: status, readingStatusUpdatedAt: 1 }
+            const [a, b] = await startWith({ ...stored, ...putAside, lastReadChapterNumber: from })
+            const lowered = async () => {
+                await typed(a, to)
+                if (random() < 0.5) await sync(a)
+            }
+            for (const step of shuffle([lowered, () => caughtUp(b)], random)) await step()
+            for (const step of shuffle([() => sync(a), () => sync(b)], random)) await step()
+            await converge(a, b)
+            expect(both(a, b).map(number => number ?? null)).toEqual([to, to, to])
+            for (const device of [a, b]) {
+                expect(device.manga[0]!.readingStatus ?? null).toBeNull()
+                await settled(device)
+            }
+        }
+    )
+})
+
 describe("the two-device harness", () => {
     // A test that times out leaves its sync running. Under CI load one did, and every test after it found the
     // account sync still busy and pulled nothing.
