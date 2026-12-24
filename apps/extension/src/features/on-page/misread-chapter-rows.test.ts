@@ -838,25 +838,29 @@ describe("a half chapter with a title in its address", () => {
             [
                 [13, "/chapter-13-the-door"],
                 [14.2, "/chapter-14-2-years-later"]
-            ]
+            ],
+            // It can be a part or half, so a list leaves it as it is.
+            14.2
         ],
         [
             "dated",
             [
                 [13.2024, "/chapter-13-2024-01-08"],
                 [14.2024, "/chapter-14-2024-01-15"]
-            ]
+            ],
+            14
         ],
         [
             "three digits",
             [
                 [13.105, "/chapter-13-105"],
                 [14.106, "/chapter-14-106"]
-            ]
+            ],
+            14
         ]
-    ] as [string, [number, string][]][])(
+    ] as [string, [number, string][], number][])(
         "a misread latest is not left as new when the page's list is read first (%s)",
-        async (_form, rows) => {
+        async (_form, rows, listed) => {
             const [older, newest] = rows.map(([number, path]) => [number, at(path)] as [number, string])
             await keptBefore("detected", [older!, newest!], {
                 latestChapterId: rowId("detected", newest![0]),
@@ -866,7 +870,7 @@ describe("a half chapter with a title in its address", () => {
             await db.chapters.toCollection().modify({ title: "Read" })
             await visitDetected(older![1])
             await showList(older![1], [older![1], newest![1]])
-            expect((await stored()).numbers).toEqual([13, 14])
+            expect((await stored()).numbers).toEqual([13, listed])
             expect(unreadChapterCount((await stored()).title)).toBe(1)
             await visitDetected(newest![1])
             expect(unreadChapterCount((await stored()).title)).toBe(0)
