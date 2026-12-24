@@ -1,8 +1,9 @@
 import { expect, test } from "@playwright/test"
 import { chromium } from "playwright"
-import { cpSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import path from "node:path"
+import { copyChromiumBuild } from "./copy-build.js"
 import { chromiumExtension } from "../../src/paths.js"
 import { extensionDb } from "./extension-db.js"
 
@@ -95,7 +96,7 @@ function setVersion(dir, version) {
 // Launches a copy of the build at version 0.0.1. update() loads the same folder at the shipped version.
 async function launchOld() {
     const ext = mkdtempSync(path.join(tmpdir(), "amr-upgrade-ext-"))
-    cpSync(chromiumExtension, ext, { recursive: true })
+    copyChromiumBuild(ext)
     const shipped = JSON.parse(readFileSync(path.join(chromiumExtension, "manifest.json"), "utf8")).version
     setVersion(ext, "0.0.1")
     const context = await chromium.launchPersistentContext("", {
