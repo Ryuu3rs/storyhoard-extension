@@ -43,6 +43,7 @@ import {
     officialSitesAlarmName,
     configureAccountAlarm,
     configureUpdateAlarm,
+    scheduleUpdateContinuation,
     configureSyncAlarm,
     configureCommunityAlarm,
     configureAniListAlarm,
@@ -184,6 +185,9 @@ function acceptSearchPort(port: Port): void {
 
 function armAlarms(): void {
     void startStep("update alarm", configureUpdateAlarm)
+    // An update drops every alarm, and Firefox drops them whenever the browser closes. A new one waits a whole period,
+    // so the titles that were due meanwhile are checked in a minute. With checks off the step above takes this back.
+    void startStep("due update check", scheduleUpdateContinuation)
     void startStep("sync alarm", configureSyncAlarm)
     void startStep("community alarm", configureCommunityAlarm)
     void startStep("account alarm", configureAccountAlarm)
