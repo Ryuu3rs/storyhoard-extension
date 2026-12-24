@@ -100,11 +100,11 @@ const flat = (tail: string) => `https://${HOST}/demo-chapter-${tail}`
 const SITES: Record<string, Site> = {
     "in a series folder, added in 0.35.3": {
         at: folder,
-        add: ending => keptBy0353("/manga/", "([^/]+)/", ending, "/manga/")
+        add: ending => keptBy0353("/manga/", "([^/]+)/", ending.replace(".", "\\."), "/manga/")
     },
     "with the series in the chapter's name, added in 0.35.3": {
         at: flat,
-        add: ending => keptBy0353("/", `([^/"'<>]+?)[-_]`, ending, "/")
+        add: ending => keptBy0353("/", `([^/"'<>]+?)[-_]`, ending.replace(".", "\\."), "/")
     },
     "in a series folder, added now": { at: folder, add: ending => addFromTab(folder(`11${ending}`)) },
     "with the series in the chapter's name, added now": { at: flat, add: ending => addFromTab(flat(`11${ending}`)) }
