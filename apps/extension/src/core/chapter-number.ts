@@ -1,4 +1,4 @@
-import { ADDRESS_DECIMAL, addressDecimalText } from "@amr/source-sdk"
+import { ADDRESS_DECIMAL, addressDecimalText, partNumbersIn } from "@amr/source-sdk"
 import { chapterBehindPath, chapterPage, deriveSlug } from "./chapter-urls"
 
 // The chapter number an address names, read from a "chapter" keyword in its path. A series slug can
@@ -120,17 +120,19 @@ function namesSeries(parts: string[], index: number): boolean {
 
 // The row that holds this address as a real half chapter, for an address read as the whole number `read`. Nothing in
 // "chapter-12-5-the-extra" tells it from "chapter-14-2-years-later", so the title's own rows do: it is chapter 12.5
-// when a row has that number at this very page and chapter 12 is not known to be the same page.
+// when a row has that number at this very page and another page is known to be chapter 12, or a part of it.
 export function realHalfOf<T extends { url: string; sortKey: number }>(
     address: string,
     read: number,
     rows: readonly T[]
 ): T | undefined {
-    const halves = rows.filter(row => misreadFrom(row.url, row.sortKey, read) === "title")
-    if (halves.length === 0) return undefined
     const page = chapterPage(address)
-    if (page === undefined || !rows.some(row => row.sortKey === read && chapterPage(row.url) !== page)) return undefined
-    return halves.find(row => chapterPage(row.url) === page)
+    const half = rows.find(row => misreadFrom(row.url, row.sortKey, read) === "title" && chapterPage(row.url) === page)
+    const isChapter = ({ url, sortKey }: T) =>
+        sortKey === read ||
+        partNumbersIn(url, read).includes(sortKey) ||
+        (misreadFrom(url, sortKey, read) ?? "title") !== "title"
+    return half && rows.some(row => isChapter(row) && chapterPage(row.url) !== page) ? half : undefined
 }
 
 // The number a title is read up to once this chapter is. When its latest chapter is the number this very address was

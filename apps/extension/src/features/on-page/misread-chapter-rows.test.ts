@@ -482,6 +482,156 @@ describe("a half chapter with a title in its address", () => {
         expect(progress.map(row => row.chapterId)).toEqual([rowId(site, 12.5)])
     })
 
+    const WORDS = ["chapter", "ch", "chap", "ep", "episode"]
+    const EVERY_WORD = (["detected", "added"] as Site[]).flatMap(site => WORDS.map(word => [word, site] as const))
+
+    it.each(EVERY_WORD)("stays beside the parts of its chapter (%s, %s)", async (word, site) => {
+        const half = at(`/${word}-12-5-the-extra`)
+        const kept: [number, string][] = [
+            [12.1, at(`/${word}-12-part-1`)],
+            [12.2, at(`/${word}-12-part-2`)],
+            [12.5, half]
+        ]
+        await keptBefore(site, kept, { latestChapterNumber: 12.5, lastReadChapterNumber: 12.2 })
+        for (let i = 0; i < 2; i++) await visits[site].visit!(half)
+        expect(await addresses()).toEqual(kept)
+        const { title, progress, history } = await stored()
+        expect(progress).toHaveLength(3)
+        expect(history).toContainEqual({ chapterId: rowId(site, 12.5), type: "completed", occurredAt: 5 })
+        expect([title.lastReadChapterNumber, unreadChapterCount(title)]).toEqual([12.5, 0])
+    })
+
+    it.each(EVERY_WORD)("stays once a list files an old part under its own number (%s, %s)", async (word, site) => {
+        const [first, second, half] = ["12-part-1", "12-part-2", "12-5-the-extra"].map(tail => at(`/${word}-${tail}`))
+        await keptBefore(
+            site,
+            [
+                [12, first!],
+                [12.5, half!]
+            ],
+            { latestChapterNumber: 12.5, lastReadChapterNumber: 11 }
+        )
+        await showList(half!, [half!, second!, first!])
+        await visits[site].visit!(half!)
+        expect(await addresses()).toEqual([
+            [12.1, first],
+            [12.2, second],
+            [12.5, half]
+        ])
+        const { title } = await stored()
+        expect([title.lastReadChapterNumber, unreadChapterCount(title)]).toEqual([12.5, 0])
+    })
+
+    it("stays when the list that shows it brings the first parts", async () => {
+        const parts = [at("/chapter-12-part-1"), at("/chapter-12-part-2")]
+        await keptBefore("detected", [[12.5, HALF]], { latestChapterNumber: 12.5, lastReadChapterNumber: 11 })
+        await showList(HALF, [HALF, ...parts])
+        await visitDetected(HALF)
+        expect(await addresses()).toEqual([
+            [12.1, parts[0]],
+            [12.2, parts[1]],
+            [12.5, HALF]
+        ])
+    })
+
+    it("is the whole chapter after all when a list has another chapter with its number", async () => {
+        const parts = [at("/chapter-14-part-1"), at("/chapter-14-part-2")] as const
+        await keptBefore(
+            "detected",
+            [
+                [14.1, parts[0]],
+                [14.2, TITLED]
+            ],
+            { latestChapterNumber: 14.2, lastReadChapterNumber: 14.2 }
+        )
+        await showList(TITLED, [TITLED, parts[1], parts[0]])
+        await visitDetected(TITLED)
+        expect(await addresses()).toEqual([
+            [14, TITLED],
+            [14.1, parts[0]],
+            [14.2, parts[1]]
+        ])
+    })
+
+    it.each([
+        ["with a date", 12.2024, "/chapter-12-2024-01-05"],
+        ["with three digits", 12.105, "/chapter-12-105"]
+    ])("stays when the whole one is itself misread %s", async (_how, wrong, path) => {
+        await keptBefore(
+            "detected",
+            [
+                [wrong, at(path)],
+                [12.5, HALF]
+            ],
+            { latestChapterNumber: 12.5, lastReadChapterNumber: 11 }
+        )
+        await visitDetected(HALF)
+        expect((await stored()).numbers).toEqual([wrong, 12.5])
+        await visitDetected(at(path))
+        expect(await addresses()).toEqual([
+            [12, at(path)],
+            [12.5, HALF]
+        ])
+    })
+
+    it.each([
+        ["a decimal", 12.1, "/chapter-12-1"],
+        ["a title of its own", 12.2, "/chapter-12-2-the-start"]
+    ])("keeps its row beside another decimal of the chapter: %s", async (_what, number, path) => {
+        const other = at(path)
+        await keptBefore(
+            "detected",
+            [
+                [number, other],
+                [12.5, HALF]
+            ],
+            { latestChapterNumber: 12.5, lastReadChapterNumber: number }
+        )
+        await visitDetected(HALF)
+        const { title, rows, history } = await stored()
+        expect(rows).toContainEqual(expect.objectContaining({ id: rowId("detected", 12.5), url: HALF }))
+        expect(history).toContainEqual({ chapterId: rowId("detected", 12.5), type: "completed", occurredAt: 5 })
+        expect(unreadChapterCount(title)).toBe(0)
+    })
+
+    it.each(EVERY_WORD.flatMap(way => Array.from({ length: 8 }, (_, seed) => [...way, seed + 1] as const)))(
+        "stays in any order of visits and lists, beside an old part (%s, %s, order %i)",
+        async (word, site, seed) => {
+            let state = seed * 7919
+            const random = () => (state = (state * 1103515245 + 12345) & 0x7fffffff) / 0x80000000
+            const pages: [number, string][] = [
+                [11, "11"],
+                [12.1, "12-part-1"],
+                [12.2, "12-part-2"],
+                [12.5, "12-5-the-extra"],
+                [13, "13"]
+            ].map(([number, tail]) => [number as number, at(`/${word}-${tail}`)])
+            const urls = pages.map(([, url]) => url)
+            await keptBefore(
+                site,
+                [
+                    [11, urls[0]!],
+                    [12, urls[random() < 0.5 ? 1 : 2]!],
+                    [12.5, urls[3]!]
+                ],
+                { latestChapterNumber: 12.5, lastReadChapterNumber: 12 }
+            )
+            const acts = [...urls, ...urls, "list", "list"]
+            for (let left = acts.length; left > 0; left--) {
+                const [act] = acts.splice(Math.floor(random() * left), 1)
+                if (act === "list") await showList(urls[3]!, [...urls].reverse())
+                else await visits[site].visit!(act!)
+                const half = await db.chapters.get(rowId(site, 12.5))
+                expect(half?.url).toBe(urls[3])
+            }
+            await showList(urls[3]!, urls)
+            expect(await addresses()).toEqual(pages)
+            const { title, progress } = await stored()
+            expect(progress).toHaveLength(5)
+            expect([title.lastReadChapterNumber, unreadChapterCount(title)]).toEqual([13, 0])
+        }
+    )
+
     it("is not proven by the same page opened another way", async () => {
         await keptBefore(
             "detected",

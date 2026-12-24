@@ -1292,7 +1292,7 @@ export async function applyUpdateCheckResult(input: {
                     await input.purgeStaleMangahub(new Set(chapters.map(c => c.id)))
                 }
                 if (input.profileListed) await foldVisitRows(current, stored, chapters)
-                const latest = input.latest && underTheirHalves([input.latest], stored)[0]
+                const latest = input.latest && underTheirHalves([input.latest], stored, input.chapters)[0]
                 const previousNumber = input.profileListed
                     ? current.latestChapterNumber
                     : input.previousLatestChapterNumber

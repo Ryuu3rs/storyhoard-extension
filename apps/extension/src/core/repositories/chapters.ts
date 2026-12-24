@@ -19,6 +19,7 @@ import {
     MAX_GAP,
     VOLATILE_PARAMS,
     EXTERNAL_CHAPTER_TITLE,
+    chapterPage,
     type SeriesMatchers
 } from "../chapter-urls"
 import { chapterNumberInPath, misreadFrom, realHalfOf } from "../chapter-number"
@@ -190,15 +191,19 @@ async function withPlainAddress(visited: ChapterRecord): Promise<ChapterRecord> 
 }
 
 // Chapters read as whole numbers, each under the row the title already holds it by when that is a real half chapter
-// (see realHalfOf). Every list and visit goes through this before it is stored.
+// (see realHalfOf) and the list has no other chapter with that number. Every list and visit goes through this before it
+// is stored.
 export function underTheirHalves<T extends ChapterRecord>(
     chapters: readonly T[],
-    stored: readonly ChapterRecord[]
+    stored: readonly ChapterRecord[],
+    listed: readonly ChapterRecord[] = chapters
 ): T[] {
     if (stored.every(row => Number.isInteger(row.sortKey))) return [...chapters]
     return chapters.map(chapter => {
         const half = realHalfOf(chapter.url, chapter.sortKey, stored)
-        return half ? { ...chapter, id: half.id, sortKey: half.sortKey, title: half.title } : chapter
+        return half && listed.every(other => other.sortKey !== half.sortKey)
+            ? { ...chapter, id: half.id, sortKey: half.sortKey, title: half.title }
+            : chapter
     })
 }
 
@@ -218,7 +223,7 @@ export async function saveResolvedChapter<T extends ChapterRecord>(input: {
                 const stored = await db.chapters.where("mangaId").equals(input.manga.id).toArray()
                 const held = await db.manga.get(input.manga.id)
                 if (!held && input.mayCreate?.() === false) return false
-                const chapter = underTheirHalves([input.chapter], stored)[0]!
+                const chapter = underTheirHalves([input.chapter], stored, input.chapters)[0]!
                 await db.manga.put(captureTitle(held, { ...input, chapter }))
                 await db.sourceLinks.put(input.sourceLink)
                 await db.chapters.bulkPut(
@@ -602,8 +607,9 @@ export function isPartFiledWhole(
 // 7, the next chapter read replaces it, and lowering it would need a progress reset, which can undo a further read
 // another device has not sent yet. Nor is the latest number lowered: that would take newer chapters off devices that
 // know of them; reading the chapter catches up with it instead (see readThrough). A real half chapter (see
-// realHalfOf) stays, also when the whole one only turned up after the visit was saved. Returns the row the visit
-// belongs to. Must run inside a transaction over chapters, manga, progress and historyEvents.
+// realHalfOf) stays, also when the whole one only turned up after the visit was saved, and so does a titled address
+// beside another decimal of the chapter, as either can be the real one. Returns the row the visit belongs to. Must run
+// inside a transaction over chapters, manga, progress and historyEvents.
 export async function foldMisreadRows(
     manga: { id: string; lastReadChapterId?: string | undefined; latestChapterId?: string | undefined },
     stored: readonly ChapterRecord[],
@@ -613,11 +619,14 @@ export async function foldMisreadRows(
     const half = realHalfOf(visited.url, visited.sortKey, stored)
     if (half) return half.id
     const address = chapterAddressKey(visited.url)
-    if (address === undefined || !isNumberedChapter(visited.sortKey)) return visited.id
+    if (address === undefined) return visited.id
+    const page = chapterPage(visited.url)
+    const isOtherDecimal = (other: ChapterRecord, sortKey: number) =>
+        Math.trunc(other.sortKey) === visited.sortKey && other.sortKey !== sortKey && chapterPage(other.url) !== page
     const misreads = stored.filter(row => {
-        if (row.id === visited.id || Math.trunc(row.sortKey) !== visited.sortKey) return false
-        if (chapterAddressKey(row.url) !== address) return false
+        if (row.id === visited.id || chapterAddressKey(row.url) !== address) return false
         const misread = misreadFrom(row.url, row.sortKey, visited.sortKey)
+        if (misread === "title" && stored.some(other => isOtherDecimal(other, row.sortKey))) return false
         return misread === "date" || (misread !== undefined && readBySource)
     })
     if (misreads.length === 0) return visited.id
