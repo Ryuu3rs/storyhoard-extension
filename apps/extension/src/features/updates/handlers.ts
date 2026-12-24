@@ -961,7 +961,10 @@ async function runUpdateCheck(sourceIds: string[] | undefined, scheduled: boolea
                         onRateLimit
                     }).catch(async error => {
                         // A tab may clear a challenge the plain fetch cannot, so the tab tier below gets its turn.
-                        if (error instanceof SourceChallengeError && isTabListSource(listedLink.sourceId)) return []
+                        if (error instanceof SourceChallengeError && isTabListSource(listedLink.sourceId)) {
+                            seenChallenge = error
+                            return []
+                        }
                         // Moving a detected title is left to the add and the sync.
                         if (isSeriesGone(error) && !isDetected) {
                             const moved = await followMovedSeries(listed, listedLink, language, {
@@ -983,6 +986,7 @@ async function runUpdateCheck(sourceIds: string[] | undefined, scheduled: boolea
                     // it runs at most once per cooldown window per title (undefined: skipped this run).
                     if (chapters.length === 0 && isTabListSource(link.sourceId)) {
                         if (scheduled && (await onAndroid())) {
+                            if (seenChallenge) throw seenChallenge
                             trackingOnlyCounts.set(item.sourceId, (trackingOnlyCounts.get(item.sourceId) ?? 0) + 1)
                             listTitles.push({ mangaId: item.id, sourceId: item.sourceId, kind: "visit" })
                             done += 1

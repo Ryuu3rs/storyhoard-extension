@@ -3513,6 +3513,7 @@ describe("scheduled update check", () => {
                 trackingOnly: Record<string, number>
                 emptyLists: Record<string, number>
                 listTitles: { mangaId: string; sourceId: string; kind: string }[]
+                needsVerify: { origin: string; sourceId: string }[]
             }
         beforeEach(() => {
             setInterval(5)
@@ -3534,16 +3535,47 @@ describe("scheduled update check", () => {
             expect(status().listTitles).toEqual([{ mangaId: "one", sourceId: "mangadex", kind: "visit" }])
         })
 
-        it("opens no tab when the plain request met a challenge either", async () => {
+        describe.each(["win", "android"])("when the site asks for a browser check (%s)", os => {
+            const challenge = () => new SourceChallengeError("https://a.test", 403)
+            beforeEach(async () => {
+                const { checkScheduledUpdates } = await import("./handlers")
+                runOn(os)
+                for (const id of ["one", "two", "three"]) await seed(id, "a.test")
+                listMangaChaptersMock.mockRejectedValue(challenge())
+                listChaptersViaRenderedTabMock.mockRejectedValue(challenge())
+                await run(checkScheduledUpdates)
+            })
+
+            it("asks it once in a run, in a tab on desktop only", () => {
+                expect(listMangaChaptersMock).toHaveBeenCalledTimes(1)
+                expect(listChaptersViaRenderedTabMock).toHaveBeenCalledTimes(os === "android" ? 0 : 1)
+            })
+
+            it("backs it off", () => {
+                expect(backoffMap() ?? {}).toHaveProperty(["a.test"])
+            })
+
+            it("offers the reader the check, and says nothing about visits", () => {
+                expect(status().needsVerify).toMatchObject([{ origin: "https://a.test", sourceId: "mangadex" }])
+                expect(status()).toMatchObject({ checked: 0, failed: 0, listTitles: [] })
+                expect(status().trackingOnly).toEqual({})
+            })
+        })
+
+        it("offers the check too when the source only reported the challenge and gave an empty list", async () => {
             const { checkScheduledUpdates } = await import("./handlers")
             runOn("android")
             await seed("one", "a.test")
-            listMangaChaptersMock.mockRejectedValue(new SourceChallengeError("https://a.test", 403))
+            listMangaChaptersMock.mockImplementation(async (_item, _link, _language, check) => {
+                check.onChallenge(new SourceChallengeError("https://a.test", 403))
+                return []
+            })
 
             await run(checkScheduledUpdates)
 
             expect(listChaptersViaRenderedTabMock).not.toHaveBeenCalled()
-            expect(status().trackingOnly).toEqual({ mangadex: 1 })
+            expect(status().needsVerify).toHaveLength(1)
+            expect(status().listTitles).toEqual([])
         })
 
         it("replaces what an earlier check found about the list", async () => {
