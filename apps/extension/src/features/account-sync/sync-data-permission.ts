@@ -24,7 +24,21 @@ export function requestSyncData(origins?: string[]): Promise<boolean> {
         return origins ? browser.permissions.request({ origins }).catch(() => false) : Promise.resolve(true)
     }
     const request = { data_collection: ["browsingActivity"], ...(origins ? { origins } : {}) } as never
-    return browser.permissions.request(request).catch(() => false)
+    return browser.permissions.request(request).catch(error => {
+        // A request that fails is not the user saying no, so what Firefox holds decides.
+        console.warn("[AMR] Firefox could not ask for the data permission", error)
+        return browser.permissions.contains(request).catch(() => false)
+    })
+}
+
+// Firefox has data permissions from 140 on desktop and 142 on Android; an older one leaves the key out of getAll().
+export async function syncDataSupported(): Promise<boolean> {
+    if (!onFirefox()) return true
+    try {
+        return "data_collection" in (await browser.permissions.getAll())
+    } catch {
+        return true
+    }
 }
 
 export class SyncDataPermissionError extends Error {

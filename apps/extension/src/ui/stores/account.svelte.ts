@@ -6,7 +6,7 @@ import {
     safeParseRuntimeRequest,
     sendRuntimeMessage
 } from "../../runtime"
-import { requestSyncData } from "../../features/account-sync/sync-data-permission"
+import { requestSyncData, syncDataSupported } from "../../features/account-sync/sync-data-permission"
 
 export const MALFORMED_LINK_TOKEN = "That doesn't look like a full link token. Copy it again from weeb.ltd/account."
 
@@ -52,6 +52,8 @@ class AccountStore {
     // On Firefox, account sync, the GitHub backup and AniList list sync send nothing until Firefox's
     // browsingActivity data permission is granted. Every click that turns one on asks for it first.
     syncDataGranted = $state(!import.meta.env.FIREFOX)
+    // Firefox is too old to be asked, which is not the user saying no.
+    syncDataUnsupported = $state(false)
     walletBalance = $state(0)
 
     readonly linked = $derived(Boolean(this.profile?.token))
@@ -148,6 +150,7 @@ class AccountStore {
 
     async allowSyncData(): Promise<void> {
         this.syncDataGranted = await requestSyncData()
+        this.syncDataUnsupported = !this.syncDataGranted && !(await syncDataSupported())
         if (!this.syncDataGranted) return
         if (this.linked) {
             this.profile = await sendRuntimeMessage<AccountProfile>({ type: "account:sync" }).catch(() => this.profile)

@@ -42,6 +42,7 @@ import {
 import { findMissingCover, mayFillCover, saveCoverImage } from "../library"
 import { resolveMetadata } from "../metadata"
 import { diag } from "../../core/log"
+import { onAndroid } from "../../core/platform"
 import { getSettings } from "../../settings"
 import { updateCheckCause, type RelinkReason } from "./update-check-cause"
 import {
@@ -101,6 +102,11 @@ const ERROR_ROWS_CAP = 200
 const RELINK_TITLES_CAP = 200
 // Titles with an empty or short list kept in the stored status, so each title's page can say so.
 const LIST_TITLES_CAP = 200
+// The rows of titles that update on a visit are not capped: that row is all that says a title was not checked.
+const capListRows = <T extends Record<string, unknown>>(rows: T[]): T[] => {
+    let listed = 0
+    return rows.filter(row => row["kind"] === "visit" || ++listed <= LIST_TITLES_CAP)
+}
 
 let updateCheckRunning = false
 let updateCheckAborted = false
@@ -773,7 +779,7 @@ async function runUpdateCheck(sourceIds: string[] | undefined, scheduled: boolea
         // already has (a list that only shows its first page, say). New chapters past that point cannot be
         // seen from it, so it is surfaced too, and the title keeps the latest chapter it knew.
         const shortListCounts = new Map<string, number>()
-        const listTitles: Array<{ mangaId: string; sourceId: string; kind: "empty" | "short" }> = []
+        const listTitles: Array<{ mangaId: string; sourceId: string; kind: "empty" | "short" | "visit" }> = []
         // Per profile source: titles whose list was read this run, and how many came back empty or short.
         const profileRuns = new Map<string, ProfileRunObservation>()
         const noteProfileRun = (sourceId: string, outcome: "ok" | "empty" | "short") => {
@@ -938,6 +944,13 @@ async function runUpdateCheck(sourceIds: string[] | undefined, scheduled: boolea
                     if (scheduled) total -= queue.skipHost(host)
                     else if (limit) queue.skipHost(host)
                 }
+                const noteAnswered = async () => {
+                    const { backoff } = schedule
+                    const limited = pauseEnd(backoff, [host, sourceKey(link!.sourceId)], Date.now())
+                    // A refusal of another lookup that came in meanwhile is newer than this answer.
+                    for (const key of limited ? await siteKeys(host, link!.sourceId) : [host])
+                        if (backoff[key] === held[key]) recordHostSuccess(backoff, key)
+                }
                 // Set by the request client even when an adapter catches the error and returns nothing.
                 let seenChallenge: SourceChallengeError | undefined
                 let seenLimit: SourceRequestError | undefined
@@ -955,7 +968,10 @@ async function runUpdateCheck(sourceIds: string[] | undefined, scheduled: boolea
                         onRateLimit
                     }).catch(async error => {
                         // A tab may clear a challenge the plain fetch cannot, so the tab tier below gets its turn.
-                        if (error instanceof SourceChallengeError && isTabListSource(listedLink.sourceId)) return []
+                        if (error instanceof SourceChallengeError && isTabListSource(listedLink.sourceId)) {
+                            seenChallenge = error
+                            return []
+                        }
                         // Moving a detected title is left to the add and the sync.
                         if (isSeriesGone(error) && !isDetected) {
                             const moved = await followMovedSeries(listed, listedLink, language, {
@@ -976,6 +992,14 @@ async function runUpdateCheck(sourceIds: string[] | undefined, scheduled: boolea
                     // source is read by rendering its page in a background tab, which is expensive, so
                     // it runs at most once per cooldown window per title (undefined: skipped this run).
                     if (chapters.length === 0 && isTabListSource(link.sourceId)) {
+                        if (scheduled && (await onAndroid())) {
+                            if (seenChallenge) throw seenChallenge
+                            await noteAnswered()
+                            trackingOnlyCounts.set(item.sourceId, (trackingOnlyCounts.get(item.sourceId) ?? 0) + 1)
+                            listTitles.push({ mangaId: item.id, sourceId: item.sourceId, kind: "visit" })
+                            done += 1
+                            continue
+                        }
                         const rendered = await listRenderedChapters(item, link)
                         if (rendered === undefined) {
                             checkedIds.delete(item.id)
@@ -1072,13 +1096,7 @@ async function runUpdateCheck(sourceIds: string[] | undefined, scheduled: boolea
                     }
                     checked += 1
                     readIds.add(item.id)
-                    if (!seenLimit) {
-                        const { backoff } = schedule
-                        const limited = pauseEnd(backoff, [host, sourceKey(link.sourceId)], Date.now())
-                        // A refusal of another lookup that came in meanwhile is newer than this answer.
-                        for (const key of limited ? await siteKeys(host, link.sourceId) : [host])
-                            if (backoff[key] === held[key]) recordHostSuccess(backoff, key)
-                    }
+                    if (!seenLimit) await noteAnswered()
                 } catch (error) {
                     const challenge = error instanceof SourceChallengeError ? error : seenChallenge
                     const limit = error instanceof SourceRequestError && error.status === 429 ? error : undefined
@@ -1197,7 +1215,7 @@ async function runUpdateCheck(sourceIds: string[] | undefined, scheduled: boolea
             // The specific titles behind the needs-relink counts, so the UI can list them and link
             // each into its relink flow, and the exported log can name them (title only, no host).
             relinkTitles,
-            listTitles: listTitles.slice(0, LIST_TITLES_CAP),
+            listTitles: capListRows(listTitles),
             failedTitleIds: Object.fromEntries(failedTitleIds),
             relinkTitleIds: Object.fromEntries(relinkTitleIds),
             // Titles left out because their site asked for a pause: not checked, and first in the next run.
@@ -1245,7 +1263,8 @@ async function runUpdateCheck(sourceIds: string[] | undefined, scheduled: boolea
                     next,
                     previous,
                     new Set(unread.map(item => item.id)),
-                    new Set(unread.map(item => item.sourceId).filter(id => !readSites.has(id)))
+                    new Set(unread.map(item => item.sourceId).filter(id => !readSites.has(id))),
+                    checkedIds
                 )
             }
             if (next) {
@@ -1254,7 +1273,7 @@ async function runUpdateCheck(sourceIds: string[] | undefined, scheduled: boolea
                     ...merged,
                     errors: merged.errors?.slice(0, ERROR_ROWS_CAP),
                     relinkTitles: merged.relinkTitles?.slice(0, RELINK_TITLES_CAP),
-                    listTitles: merged.listTitles?.slice(0, LIST_TITLES_CAP),
+                    listTitles: merged.listTitles && capListRows(merged.listTitles),
                     pausedUntil: await pauseEnds(merged, schedule.backoff, detected)
                 }
             }

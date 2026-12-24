@@ -276,6 +276,21 @@ describe("a visit repairs a degraded site's list", () => {
         expect(healthOf(HOST)).toMatchObject({ state: "healthy", heal: { ok: true } })
         sourceRegistry.unregister(HOST)
     })
+
+    it.each([
+        ["android", 0],
+        ["win", 1]
+    ])("reads a list the plain fetch cannot in a tab, but not where the reader sees it (%s)", async (os, opened) => {
+        await installStaleSeed()
+        setHealth(SEED_ID, { state: "degraded" })
+        titlePage = "<html><head><title>Demo Title</title></head><body>Loading</body></html>"
+        fetchChapterHtmlViaTabMock.mockResolvedValue(seriesPage(5))
+        Object.assign(browser, { runtime: { getPlatformInfo: async () => ({ os }) } })
+
+        await deriveSeedListOnVisit(7, CHAPTER_URL).finally(() => Reflect.deleteProperty(browser, "runtime"))
+
+        expect(fetchChapterHtmlViaTabMock).toHaveBeenCalledTimes(opened)
+    })
 })
 
 describe("nothing is repaired without good evidence", () => {

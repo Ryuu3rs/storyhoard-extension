@@ -57,6 +57,22 @@ describe("titleCheckLine", () => {
         expect(line(null, { sourceId: "detected:site-a.example", lastCheckedAt: null })).toBe("Updates when you visit")
     })
 
+    it("says a title this device only updates on a visit does, for that title only", () => {
+        const listTitles = [{ mangaId: "a", sourceId: "site-a", kind: "visit" as const }]
+        expect(line({ listTitles })).toBe("Updates when you visit")
+        expect(line({ listTitles }, { mangaId: "b" })).toBeUndefined()
+    })
+
+    it("says what its site asked for since instead, a pause or a browser check", () => {
+        const status = { listTitles: [{ mangaId: "a", sourceId: "site-a", kind: "visit" as const }] }
+        const check = { origin: "https://site-a.example", sourceId: "site-a", count: 1, openUrl: "", sampleTitle: "B" }
+        expect(line({ ...status, needsVerify: [check] })).toBe("Not checked: the site wants a quick browser check")
+        expect(line({ ...status, notReachedIds: { "site-a": ["a"] } })).toBe(
+            "Not checked yet: the site asked for a pause"
+        )
+        expect(line({ ...status, needsVerify: [{ ...check, sourceId: "site-b" }] })).toBe("Updates when you visit")
+    })
+
     it("says what went wrong with a detected title that its added site checks", () => {
         const detected = { sourceId: "detected:site-a" }
         expect(line(null, detected)).toBeUndefined()

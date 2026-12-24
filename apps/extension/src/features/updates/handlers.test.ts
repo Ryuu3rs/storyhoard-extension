@@ -3490,6 +3490,290 @@ describe("scheduled update check", () => {
         expect(backoffAtNext).toHaveProperty(["a.test"])
     })
 
+    describe("titles whose list only a rendered tab shows, on Firefox for Android", () => {
+        const listed = (id: string) => [
+            {
+                id: `mangadex:chapter:${id}:1`,
+                mangaId: id,
+                sourceId: "mangadex",
+                sourceChapterId: "1",
+                title: "Chapter 1",
+                url: "https://a.test/chapter/1",
+                sortKey: 1
+            }
+        ]
+        const runOn = (os: string) => {
+            const { runtime } = (globalThis as unknown as { browser: { runtime: Record<string, unknown> } }).browser
+            runtime.getPlatformInfo = async () => ({ os })
+        }
+        const status = () =>
+            storageLocal.store.get("updateStatus") as {
+                checked: number
+                failed: number
+                trackingOnly: Record<string, number>
+                emptyLists: Record<string, number>
+                listTitles: { mangaId: string; sourceId: string; kind: string }[]
+                needsVerify: { origin: string; sourceId: string }[]
+            }
+        beforeEach(() => {
+            setInterval(5)
+            tabListIds.add("mangadex")
+            profileIds.add("mangadex")
+            listChaptersViaRenderedTabMock.mockImplementation(async (item: LibraryManga) => listed(item.id))
+        })
+
+        it("opens no tab, does not count the title as checked and says it updates on a visit", async () => {
+            const { checkScheduledUpdates } = await import("./handlers")
+            runOn("android")
+            await seed("one", "a.test")
+
+            await run(checkScheduledUpdates)
+
+            expect(listChaptersViaRenderedTabMock).not.toHaveBeenCalled()
+            expect(status()).toMatchObject({ checked: 0, failed: 0, trackingOnly: { mangadex: 1 } })
+            expect(status().emptyLists).toEqual({})
+            expect(status().listTitles).toEqual([{ mangaId: "one", sourceId: "mangadex", kind: "visit" }])
+        })
+
+        describe.each(["win", "android"])("when the site asks for a browser check (%s)", os => {
+            const challenge = () => new SourceChallengeError("https://a.test", 403)
+            beforeEach(async () => {
+                const { checkScheduledUpdates } = await import("./handlers")
+                runOn(os)
+                for (const id of ["one", "two", "three"]) await seed(id, "a.test")
+                listMangaChaptersMock.mockRejectedValue(challenge())
+                listChaptersViaRenderedTabMock.mockRejectedValue(challenge())
+                await run(checkScheduledUpdates)
+            })
+
+            it("asks it once in a run, in a tab on desktop only", () => {
+                expect(listMangaChaptersMock).toHaveBeenCalledTimes(1)
+                expect(listChaptersViaRenderedTabMock).toHaveBeenCalledTimes(os === "android" ? 0 : 1)
+            })
+
+            it("backs it off", () => {
+                expect(backoffMap() ?? {}).toHaveProperty(["a.test"])
+            })
+
+            it("offers the reader the check, and says nothing about visits", () => {
+                expect(status().needsVerify).toMatchObject([{ origin: "https://a.test", sourceId: "mangadex" }])
+                expect(status()).toMatchObject({ checked: 0, failed: 0, listTitles: [] })
+                expect(status().trackingOnly).toEqual({})
+            })
+        })
+
+        it("offers the check too when the source only reported the challenge and gave an empty list", async () => {
+            const { checkScheduledUpdates } = await import("./handlers")
+            runOn("android")
+            await seed("one", "a.test")
+            listMangaChaptersMock.mockImplementation(async (_item, _link, _language, check) => {
+                check.onChallenge(new SourceChallengeError("https://a.test", 403))
+                return []
+            })
+
+            await run(checkScheduledUpdates)
+
+            expect(listChaptersViaRenderedTabMock).not.toHaveBeenCalled()
+            expect(status().needsVerify).toHaveLength(1)
+            expect(status().listTitles).toEqual([])
+        })
+
+        it("replaces what an earlier check found about the list", async () => {
+            const { checkUpdates, checkScheduledUpdates } = await import("./handlers")
+            runOn("android")
+            await seed("one", "a.test")
+            listChaptersViaRenderedTabMock.mockResolvedValue([])
+            await run(checkUpdates)
+            expect(status().emptyLists).toEqual({ mangadex: 1 })
+
+            fakeClock.now += 60 * 60_000
+            await run(checkScheduledUpdates)
+
+            expect(status().listTitles.map(row => row.kind)).toEqual(["visit"])
+            expect(status().emptyLists).toEqual({})
+        })
+
+        it("keeps every title that updates on a visit, and the lists that stop short beside them", async () => {
+            const { checkScheduledUpdates } = await import("./handlers")
+            runOn("android")
+            await seed("last", "b.test")
+            const visits = Array.from({ length: 250 }, (_, i) => ({
+                mangaId: `v-${i}`,
+                sourceId: "mangadex",
+                kind: "visit"
+            }))
+            const short = Array.from({ length: 201 }, (_, i) => ({
+                mangaId: `s-${i}`,
+                sourceId: "mangadex",
+                kind: "short"
+            }))
+            for (const { mangaId } of [...visits, ...short]) await seed(mangaId, "a.test")
+            const now = Date.now()
+            storageLocal.store.set(
+                "updateLastChecked",
+                Object.fromEntries([...visits, ...short].map(({ mangaId }) => [mangaId, now]))
+            )
+            storageLocal.store.set("updateStatus", {
+                checked: 0,
+                updated: 0,
+                failed: 0,
+                checkedAt: 1,
+                listTitles: [...visits, ...short]
+            })
+
+            await run(checkScheduledUpdates)
+
+            const kinds = status().listTitles.map(row => row.kind)
+            expect(kinds.filter(kind => kind === "visit")).toHaveLength(251)
+            expect(kinds.filter(kind => kind === "short")).toHaveLength(200)
+            expect(status().trackingOnly).toEqual({ mangadex: 251 })
+        })
+
+        it("still checks a title of such a site whose plain list works", async () => {
+            const { checkScheduledUpdates } = await import("./handlers")
+            runOn("android")
+            await seed("plain", "a.test")
+            listMangaChaptersMock.mockResolvedValue(listed("plain"))
+
+            await run(checkScheduledUpdates)
+
+            expect(status()).toMatchObject({ checked: 1, listTitles: [] })
+            expect(status().trackingOnly).toEqual({})
+            expect((await db.manga.get("plain"))?.latestChapterNumber).toBe(1)
+        })
+
+        it("lets the title wait its turn, so the others are not starved", async () => {
+            const { checkScheduledUpdates } = await import("./handlers")
+            runOn("android")
+            await seed("a-visit", "a.test")
+            await run(checkScheduledUpdates)
+            listMangaChaptersMock.mockClear()
+            fakeClock.now += 60_000
+            await seed("b-new", "b.test")
+
+            await run(checkScheduledUpdates)
+
+            expect(listMangaChaptersMock.mock.calls.map(call => call[0].id)).toEqual(["b-new"])
+        })
+
+        const challenge = () => new SourceChallengeError("https://a.test", 403)
+        const limit = () => new SourceRequestError("Request failed with status 429", 429)
+
+        it.each([
+            ["win", "a browser check", challenge],
+            ["android", "a browser check", challenge],
+            ["win", "a rate limit", limit],
+            ["android", "a rate limit", limit]
+        ])("pauses a site that answered since as if it were the first time (%s, %s)", async (os, _what, refusal) => {
+            const { checkScheduledUpdates } = await import("./handlers")
+            runOn(os)
+            await seed("one", "a.test")
+            const refuse = async () => {
+                listMangaChaptersMock.mockRejectedValue(refusal())
+                listChaptersViaRenderedTabMock.mockRejectedValue(challenge())
+                await run(checkScheduledUpdates)
+                return Math.round((backoffMap()!["a.test"]!.until - fakeClock.now) / 60_000)
+            }
+            const first = await refuse()
+            fakeClock.now += 31 * 60_000
+            expect(await refuse()).toBeGreaterThan(first)
+
+            fakeClock.now += 3 * 60 * 60_000
+            listMangaChaptersMock.mockResolvedValue([])
+            listChaptersViaRenderedTabMock.mockImplementation(async (item: LibraryManga) => listed(item.id))
+            await run(checkScheduledUpdates)
+            expect(backoffMap() ?? {}).not.toHaveProperty(["a.test"])
+
+            fakeClock.now += 60 * 60_000
+            expect(await refuse()).toBe(first)
+        })
+
+        it("asks the same titles as on desktop over days of answers, refusals and retries", async () => {
+            const { checkUpdates, checkScheduledUpdates } = await import("./handlers")
+            const { groupUpdateProblems, retryTitleIds } = await import("../sources/fix-it-groups")
+            const simulate = async (os: string) => {
+                await Promise.all([db.manga.clear(), db.sourceLinks.clear()])
+                storageLocal.store.clear()
+                setInterval(5)
+                fakeClock.now = Date.parse("2026-01-01T12:00:00Z")
+                runOn(os)
+                for (let i = 0; i < 6; i++) await seed(`t${i}`, i < 4 ? "a.test" : "b.test")
+                let seedNo = 7
+                const random = () => (seedNo = (seedNo * 16807) % 2147483647) / 2147483647
+                const asked: string[] = []
+                const miscounted: string[] = []
+                let mode = "empty"
+                listChaptersViaRenderedTabMock.mockImplementation(async (item: LibraryManga) => {
+                    if (mode === "challenge") throw challenge()
+                    return listed(item.id)
+                })
+                listMangaChaptersMock.mockImplementation(async (item: LibraryManga) => {
+                    asked.push(item.id)
+                    if (mode === "challenge") throw challenge()
+                    if (mode === "limit") throw limit()
+                    return []
+                })
+                for (let step = 0; step < 150; step++) {
+                    mode = ["empty", "empty", "empty", "empty", "challenge", "limit"][Math.floor(random() * 6)]!
+                    asked.push(`|${mode}`)
+                    const stored = status() as ReturnType<typeof status> | undefined
+                    const ids = stored ? retryTitleIds(stored as never, groupUpdateProblems(stored as never)) : []
+                    if (random() < 0.8 || ids.length === 0) await run(checkScheduledUpdates)
+                    else await run(() => checkUpdates(undefined, ids))
+                    const rows = status()?.listTitles?.filter(row => row.kind === "visit").length ?? 0
+                    const counted = status()?.trackingOnly?.["mangadex"] ?? 0
+                    if (rows !== counted) miscounted.push(`${step}: ${rows} rows, ${counted} counted`)
+                    fakeClock.now += Math.floor(random() * 400) * 60_000
+                }
+                return { asked, miscounted, titles: asked.filter(entry => !entry.startsWith("|")).length }
+            }
+
+            const desktop = await simulate("win")
+            const android = await simulate("android")
+
+            expect(desktop.titles).toBeGreaterThan(40)
+            expect(android).toEqual(desktop)
+            expect(android.miscounted).toEqual([])
+        })
+
+        it("still says so after a check the reader started left the title out, its tab opened a short while ago", async () => {
+            const { checkUpdates, checkScheduledUpdates } = await import("./handlers")
+            runOn("android")
+            await seed("one", "a.test")
+            await run(checkScheduledUpdates)
+            listChaptersViaRenderedTabMock.mockResolvedValue(undefined)
+
+            await run(checkUpdates)
+
+            expect(status()).toMatchObject({ checked: 0, trackingOnly: { mangadex: 1 } })
+            expect(status().listTitles).toEqual([{ mangaId: "one", sourceId: "mangadex", kind: "visit" }])
+        })
+
+        it("reads the list in a tab when the reader starts the check", async () => {
+            const { checkUpdates } = await import("./handlers")
+            runOn("android")
+            await seed("one", "a.test")
+
+            await run(checkUpdates)
+
+            expect(listChaptersViaRenderedTabMock).toHaveBeenCalledOnce()
+            expect(status()).toMatchObject({ checked: 1, listTitles: [] })
+            expect(status().trackingOnly).toEqual({})
+        })
+
+        it.each(["win", "mac", "linux", "cros"])("reads the list in a tab on schedule on desktop (%s)", async os => {
+            const { checkScheduledUpdates } = await import("./handlers")
+            runOn(os)
+            await seed("one", "a.test")
+
+            await run(checkScheduledUpdates)
+
+            expect(listChaptersViaRenderedTabMock).toHaveBeenCalledOnce()
+            expect(status()).toMatchObject({ checked: 1, listTitles: [] })
+            expect(status().trackingOnly).toEqual({})
+        })
+    })
+
     it("does nothing, and leaves the status alone, when nothing is due", async () => {
         const { checkScheduledUpdates } = await import("./handlers")
         setInterval(60)

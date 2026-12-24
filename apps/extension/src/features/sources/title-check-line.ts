@@ -30,6 +30,7 @@ export function titleCheckLine(
     if (title.manual) return "Manual tracking"
     if (title.onHold) return "On hold, not checked for new chapters"
     // Only a detected title the added site reads is ever checked.
+    const list = status?.listTitles?.find(row => row.mangaId === mangaId)
     if (title.visitsOnly || (isDetectedSourceId(title.sourceId) && title.lastCheckedAt === null))
         return UPDATE_MODE_LABEL["on-visit"]
     if (Object.values(status?.notReachedIds ?? {}).some(ids => ids.includes(mangaId)))
@@ -41,7 +42,7 @@ export function titleCheckLine(
         return "Not checked: the site wants a quick browser check"
     }
     if ((status?.skippedSources?.[sourceId] ?? 0) > 0) return "Not checked: the site blocks automated checks"
-    const list = status?.listTitles?.find(row => row.mangaId === mangaId)
+    if (list?.kind === "visit") return UPDATE_MODE_LABEL["on-visit"]
     if (list) return list.kind === "empty" ? "Last check found no chapter list" : "Chapter list stops short"
     if (title.lastCheckedAt === null) return "Not checked for new chapters yet"
     return undefined
