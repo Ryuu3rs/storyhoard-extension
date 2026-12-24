@@ -1,6 +1,7 @@
 // eslint-disable-next-line no-restricted-imports -- pages load this module; the library index would pull background code into them
 import { effectiveReadingStatus } from "../library/reading-status"
 import type { LibraryManga } from "../../core/db/database"
+import { askOrder, checkedAt, type LastChecked } from "./ask-order"
 
 export const UPDATE_INTERVAL_MINUTES = [0, 5, 10, 15, 30, 60, 180, 360, 720, 1440] as const
 export type UpdateIntervalMinutes = (typeof UPDATE_INTERVAL_MINUTES)[number]
@@ -34,16 +35,6 @@ export function effectiveIntervalMs(item: LibraryManga, intervalMinutes: number,
     return Math.max(intervalMinutes, slow ? SLOW_TITLE_INTERVAL_MINUTES : 0) * MINUTE_MS
 }
 
-export type LastChecked = Record<string, number>
-
-// A stamp in the future was written while the device clock ran ahead. Trusting it would keep the title
-// out of every run until the clock caught up, so it counts as never checked.
-function checkedAt(lastChecked: LastChecked, id: string, now: number): number | undefined {
-    const last = lastChecked[id]
-    return last === undefined || last > now ? undefined : last
-}
-
-// Never-checked titles come first, then the longest-unchecked.
 export function selectDueTitles(
     titles: LibraryManga[],
     lastChecked: LastChecked,
@@ -51,12 +42,11 @@ export function selectDueTitles(
     autoPauseDays: number,
     now: number
 ): LibraryManga[] {
-    return titles
-        .filter(item => {
-            const last = checkedAt(lastChecked, item.id, now)
-            return last === undefined || now - last >= effectiveIntervalMs(item, intervalMinutes, autoPauseDays, now)
-        })
-        .sort((a, b) => (checkedAt(lastChecked, a.id, now) ?? 0) - (checkedAt(lastChecked, b.id, now) ?? 0))
+    const due = titles.filter(item => {
+        const last = checkedAt(lastChecked, item.id, now)
+        return last === undefined || now - last >= effectiveIntervalMs(item, intervalMinutes, autoPauseDays, now)
+    })
+    return askOrder(due, { lastChecked, now })
 }
 
 export type RunBudget = { wallMs: number; maxTitles: number }
@@ -76,7 +66,14 @@ export function hostOf(url: string): string | undefined {
     }
 }
 
-export type HostBackoff = Record<string, { until: number; step: number }>
+// A check writes its progress before every title, so one silent for this long was stopped, however long it has run.
+const CHECK_SILENT_MS = 15 * 60_000
+export const isCheckDead = (run: { startedAt: number; at?: number }, now: number) =>
+    now - (run.at ?? run.startedAt) > CHECK_SILENT_MS
+
+// By host, and by sourceKey for a source whose site answered 429 on any of its hosts.
+// limited: the site answered 429. A manual check waits for these too, but not for other refusals.
+export type HostBackoff = Record<string, { until: number; step: number; limited?: true }>
 
 const BACKOFF_BASE_MS = 30 * MINUTE_MS
 const BACKOFF_MAX_MS = 6 * 60 * MINUTE_MS
@@ -93,9 +90,33 @@ export function isBackedOff(backoff: HostBackoff, host: string, now: number): bo
     return entry !== undefined && backoffUntil(entry, now) > now
 }
 
-export function recordHostBlock(backoff: HostBackoff, host: string, now: number): void {
+export function isRateLimited(backoff: HostBackoff, host: string, now: number): boolean {
+    return backoff[host]?.limited === true && isBackedOff(backoff, host, now)
+}
+
+export const sourceKey = (sourceId: string) => `source:${sourceId}`
+
+// When the rate limit on any of these keys ends, or undefined when none is running.
+export function pauseEnd(backoff: HostBackoff, keys: readonly string[], now: number): number | undefined {
+    const ends = keys.filter(key => isRateLimited(backoff, key, now)).map(key => backoff[key]!.until)
+    return ends.length > 0 ? Math.max(...ends) : undefined
+}
+
+// A site's own Retry-After replaces the usual wait, but is never less than a minute or more than the maximum. No
+// other refusal ends a running rate limit early.
+export function recordHostBlock(
+    backoff: HostBackoff,
+    host: string,
+    now: number,
+    limit?: { retryAfterMs?: number | undefined }
+): void {
+    const held = pauseEnd(backoff, [host], now)
+    if (held && !limit) return
     const step = (backoff[host]?.step ?? -1) + 1
-    backoff[host] = { until: now + Math.min(BACKOFF_BASE_MS * 2 ** step, BACKOFF_MAX_MS), step }
+    const wait =
+        limit?.retryAfterMs === undefined ? BACKOFF_BASE_MS * 2 ** step : Math.max(limit.retryAfterMs, MINUTE_MS)
+    const until = Math.max(held ?? 0, now + Math.min(wait, BACKOFF_MAX_MS))
+    backoff[host] = { until, step, ...(limit ? { limited: true } : {}) }
 }
 
 export function recordHostSuccess(backoff: HostBackoff, host: string): void {
@@ -111,11 +132,12 @@ export function pruneBackoff(backoff: HostBackoff, now: number): HostBackoff {
     return kept
 }
 
-type Slot<T> = { item: T; order: number }
+type Slot<T> = { item: T; order: number; site: string }
 
 // Hands titles out in their given order, but never one whose host was asked less than minGapMs ago:
 // a ready host with the oldest-checked title goes first, and when every host is cooling down the
-// caller is told how long to wait.
+// caller is told how long to wait. The titles of a site
+// that refused one before keep their order across its hosts too: askOrder counts on it.
 export class HostQueue<T> {
     private readonly queues = new Map<string, Slot<T>[]>()
     private readonly lastAt = new Map<string, number>()
@@ -123,12 +145,14 @@ export class HostQueue<T> {
     constructor(
         items: T[],
         hostFor: (item: T) => string,
-        private readonly minGapMs = HOST_MIN_GAP_MS
+        private readonly minGapMs = HOST_MIN_GAP_MS,
+        siteFor: (item: T) => string = hostFor,
+        private readonly inOrder: (site: string) => boolean = () => false
     ) {
         items.forEach((item, order) => {
             const host = hostFor(item)
             const queue = this.queues.get(host) ?? []
-            queue.push({ item, order })
+            queue.push({ item, order, site: siteFor(item) })
             this.queues.set(host, queue)
         })
     }
@@ -144,8 +168,11 @@ export class HostQueue<T> {
         let soonest = Infinity
         for (const [host, queue] of this.queues) {
             const head = queue[0]
-            if (!head) continue
-            const readyAt = (this.lastAt.get(host) ?? -Infinity) + this.minGapMs
+            if (!head || (this.inOrder(head.site) && this.hasEarlier(head))) continue
+            // A stamp ahead of the clock means the clock moved back, and costs one full gap at most.
+            const last = Math.min(this.lastAt.get(host) ?? -Infinity, now)
+            this.lastAt.set(host, last)
+            const readyAt = last + this.minGapMs
             if (readyAt <= now) {
                 if (!best || head.order < best.order) best = { host, order: head.order }
             } else {
@@ -161,6 +188,10 @@ export class HostQueue<T> {
         return soonest === Infinity ? undefined : { waitMs: soonest - now }
     }
 
+    private hasEarlier({ order, site }: Slot<T>): boolean {
+        return [...this.queues.values()].some(queue => queue.some(slot => slot.site === site && slot.order < order))
+    }
+
     markRequested(host: string, at: number): void {
         this.lastAt.set(host, at)
     }
@@ -171,4 +202,18 @@ export class HostQueue<T> {
         this.queues.delete(host)
         return dropped
     }
+}
+
+// The site of a title: all its source's hosts, and every other source that uses one of them.
+export function siteLookup<T>(items: readonly T[], keysOf: (item: T) => readonly string[]): (item: T) => string {
+    const parent = new Map<string, string>()
+    const root = (key: string): string => {
+        const up = parent.get(key)
+        return up === undefined ? key : root(up)
+    }
+    for (const item of items) {
+        const [first = "", ...rest] = keysOf(item).map(root)
+        for (const key of rest) if (root(key) !== root(first)) parent.set(root(key), root(first))
+    }
+    return item => root(keysOf(item)[0] ?? "")
 }
