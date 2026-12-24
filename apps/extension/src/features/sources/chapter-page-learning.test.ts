@@ -8,6 +8,10 @@ import { db, type LibraryManga, type StoredArchProfile } from "../../core/db/dat
 import { isSoundChapterShape, putArchProfile } from "../../core/repositories/sources"
 import { _resetProtectedStoreForTests } from "../../core/protected-store"
 import { storageReturnsCopies } from "../../test-support/fake-storage"
+import { skipPauses } from "../../test-support/skip-pauses"
+
+// An address change nothing recognises waits 1.2 s for the page to settle before anything is offered.
+skipPauses(2000)
 
 vi.mock("./seed-profiles", async importOriginal => ({
     ...(await importOriginal<typeof import("./seed-profiles")>()),

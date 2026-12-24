@@ -626,6 +626,17 @@ export async function foldMisreadRows(
     return visited.id
 }
 
+// Whether a row filed under the whole number is a part of that chapter while the address opened is another: the whole
+// chapter beside its parts. Taken for the same chapter, it would move to the part later and take the whole one along.
+function isPartOfAnother(row: ChapterRecord, url: string): boolean {
+    const sortKey = chapterNumberInPath(row.url)
+    return (
+        sortKey !== undefined &&
+        isPartFiledWhole(row, { url: row.url, sortKey }) &&
+        chapterAddressKey(row.url) !== chapterAddressKey(url)
+    )
+}
+
 // Move each chapter row's progress, history and the title's read/latest pointers onto another row id, then
 // delete the old row. Moves can chain (A to B while B moves to C), so every moving row's progress and history
 // is read before anything changes, and a row that another move lands on is kept. Must run inside a transaction
@@ -1173,7 +1184,7 @@ export async function trackExternalChapter(input: {
             }
             // A chapter the title's list already holds under its own id is that same chapter: record the visit
             // against it rather than minting a second row for the number. Only when exactly one row has the number.
-            const listed = stored.filter(c => c.sortKey === number && !isVisitRow(c.id))
+            const listed = stored.filter(c => c.sortKey === number && !isVisitRow(c.id) && !isPartOfAnother(c, url))
             const chapterId = listed.length === 1 ? listed[0]!.id : `${manga.id}:ext:${chapterKey}`
             if (listed.length !== 1) {
                 const row: ChapterRecord = {

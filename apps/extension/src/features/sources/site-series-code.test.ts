@@ -8,6 +8,10 @@ import { db, type LibraryManga } from "../../core/db/database"
 import { putArchProfile } from "../../core/repositories/sources"
 import { _resetProtectedStoreForTests } from "../../core/protected-store"
 import { storageReturnsCopies } from "../../test-support/fake-storage"
+import { skipPauses } from "../../test-support/skip-pauses"
+
+// An address change nothing recognises waits 1.2 s for the page to settle before anything is offered.
+skipPauses(2000)
 
 // A site that puts a short code in front of some series names: a code never files a chapter under another title
 // or moves a title's address.

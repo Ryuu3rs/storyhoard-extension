@@ -1,0 +1,76 @@
+// Lets a test run through the pauses the code takes (between two requests, before a retry, while a page settles)
+// without sitting them out. The pauses still end in the order they fall due, each one only once the database work
+// under way has finished, and the clock moves on by what was left of it, so code that reads the time sees the pause
+// as taken.
+
+const SHORTEST_PAUSE_MS = 50
+// fake-indexeddb runs every request and transaction step in a setImmediate, so turns of the event loop that start
+// none mean no database work is under way.
+const QUIET_TURNS = 5
+
+const real = {
+    setTimeout: globalThis.setTimeout,
+    clearTimeout: globalThis.clearTimeout,
+    setImmediate: globalThis.setImmediate,
+    now: Date.now.bind(Date)
+}
+
+type Pause = { due: number; run: () => void }
+const pauses = new Set<Pause>()
+let skippedMs = 0
+let started = 0
+let longestPause: number | undefined
+let ending = false
+
+const clock = () => real.now() + skippedMs
+
+async function quietOr(isOver: () => boolean): Promise<void> {
+    for (let turns = 0; turns < QUIET_TURNS && !isOver(); ) {
+        const before = started
+        await new Promise<void>(resolve => real.setImmediate(resolve))
+        turns = started === before ? turns + 1 : 0
+    }
+}
+
+// Settles once no database work is under way. Work that only waits, on a pause or on the test itself, does not count.
+export const databaseQuiet = (): Promise<void> => quietOr(() => false)
+
+const nextPause = () => [...pauses].reduce<Pause | undefined>((a, b) => (a && a.due <= b.due ? a : b), undefined)
+
+async function endPauses(): Promise<void> {
+    if (ending) return
+    ending = true
+    while (pauses.size > 0) {
+        await quietOr(() => (nextPause()?.due ?? 0) <= clock())
+        const pause = nextPause()
+        if (!pause) break
+        pauses.delete(pause)
+        skippedMs += Math.max(0, pause.due - clock())
+        // Not called here: what it throws must surface as it would from a real timer.
+        queueMicrotask(pause.run)
+    }
+    ending = false
+}
+
+// Skips every setTimeout of up to `longestMs` for the rest of the test file. Longer ones, such as the limit on a
+// request, keep their real length, and so do waits too short to matter.
+export function skipPauses(longestMs: number): void {
+    const installed = longestPause !== undefined
+    longestPause = longestMs
+    if (installed) return
+    globalThis.setTimeout = ((run: (...args: unknown[]) => void, ms = 0, ...args: unknown[]) => {
+        if (ms < SHORTEST_PAUSE_MS || ms > longestPause!) return real.setTimeout(run, ms, ...args)
+        const pause: Pause = { due: clock() + ms, run: () => run(...args) }
+        pauses.add(pause)
+        void endPauses()
+        return pause
+    }) as unknown as typeof setTimeout
+    globalThis.clearTimeout = ((timer: unknown) => {
+        if (!pauses.delete(timer as Pause)) real.clearTimeout(timer as Parameters<typeof clearTimeout>[0])
+    }) as typeof clearTimeout
+    globalThis.setImmediate = ((run: (...args: unknown[]) => void, ...args: unknown[]) => {
+        started++
+        return real.setImmediate(run, ...args)
+    }) as typeof setImmediate
+    Date.now = clock
+}

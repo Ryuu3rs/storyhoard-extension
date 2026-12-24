@@ -9,6 +9,10 @@ import type { LibraryManga } from "../../core/db/database"
 import { _resetProtectedStoreForTests, getProtected } from "../../core/protected-store"
 import { recordChanges } from "../../test-support/change-recorder"
 import { invalidateAllViews } from "../../core/views/keyed-view"
+import { skipPauses } from "../../test-support/skip-pauses"
+
+// The pause between two titles of one site in a check.
+skipPauses(1000)
 // Legacy libraries hold id-sized counts written before the guard existed; repair tests seed them with it off.
 function pauseIdGuard(): void {
     db.manga.hook("creating").unsubscribe(guardMangaOnCreate)
@@ -110,6 +114,9 @@ vi.mock("../../background/handler-types", async importOriginal => {
         }
     }
 })
+
+// Loaded here, where no test pays for it out of its own time limit.
+beforeAll(() => import("./handlers").then(() => undefined), 60_000)
 
 const ID_SIZED_CHAPTER_MIN = 100_000
 
@@ -1975,9 +1982,10 @@ describe("updates:check handler", () => {
             item.id === "md-title" ? held : Promise.resolve([])
         )
 
+        const askedSoFar = () => listMangaChaptersMock.mock.calls.map(call => (call[0] as LibraryManga).id)
         const first = await handler({ type: "updates:check", sourceIds: ["mangadex", "kagane"] }, { sender: {} })
         expect(first).toEqual({ started: true })
-        await vi.waitFor(() => expect(listMangaChaptersMock).toHaveBeenCalledTimes(1))
+        await vi.waitFor(() => expect(askedSoFar()).toContain("md-title"))
         const second = await handler({ type: "updates:check", sourceIds: ["mangakatana"] }, { sender: {} })
         expect(second, "a request while a check runs is refused, so the page can say so").toEqual({
             started: false,
@@ -1993,7 +2001,7 @@ describe("updates:check handler", () => {
             { timeout: 5000 }
         )
 
-        const asked = listMangaChaptersMock.mock.calls.map(call => (call[0] as LibraryManga).id)
+        const asked = askedSoFar()
         expect(asked, "the second source was never re-checked").toContain("kg-title")
         expect(asked).toContain("md-title")
         expect(asked).not.toContain("other-title")

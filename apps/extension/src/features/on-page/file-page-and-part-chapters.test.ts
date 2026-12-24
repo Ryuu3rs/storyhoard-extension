@@ -58,6 +58,7 @@ vi.stubGlobal(
 
 const { notifyNewChapters } = await import("../updates/notifications")
 const { db } = await import("../../core/db/database")
+const { trackExternalChapter } = await import("../../core/repositories/chapters")
 const { readerHandlers } = await import("./handlers")
 const { captureChapter } = await import("./capture")
 const { registerProfile } = await import("../sources/arch-sources")
@@ -393,6 +394,147 @@ describe("a chapter published in parts", () => {
             await visit(at("5-part-2"))
             expect(await numbers()).toEqual([4, 5.2])
             expect(await readTo()).toBe(5.2)
+        })
+    })
+
+    describe("beside the whole chapter, on a title whose old row 5 is one of the parts", () => {
+        const GATE = at("5-the-gate")
+        const PARTS = [at("5-part-1"), at("5-part-2")] as const
+        const LIST: [string, number][] = [
+            [at("6"), 6],
+            [PARTS[1], 5.2],
+            [PARTS[0], 5.1],
+            [GATE, 5],
+            [at("4"), 4]
+        ]
+        const older = async (part: string, added = false) => {
+            const source = added ? "reader.example" : SITE
+            const id = `${source}:manga:lantern-keeper`
+            const rowId = (number: number) => `${source}:chapter:lantern-keeper:${number}`
+            const row = ([path, number]: [string, number]) => ({
+                id: rowId(number),
+                mangaId: id,
+                sourceId: source,
+                title: `Ch.${number}`,
+                url: ORIGIN + path,
+                sortKey: number
+            })
+            if (added) addSiteFrom(at("4-the-road"))
+            const held: [string, number][] = [
+                [at("4"), 4],
+                [part, 5]
+            ]
+            const name = { name: "Lantern Keeper", series: "/manga/lantern-keeper" }
+            await stored("lantern-keeper", { ...name, chapters: held, source })
+            await Promise.all([db.chapters.clear(), db.progress.clear()])
+            await db.chapters.bulkPut(held.map(row))
+            const reading = { mangaId: id, chapterId: rowId(5) }
+            await db.progress.put({ ...reading, pageIndex: 0, pageCount: 1, completed: true, updatedAt: 1 })
+            await db.historyEvents.bulkAdd([
+                { ...reading, type: "started", occurredAt: 1 },
+                { ...reading, type: "completed", occurredAt: 1 }
+            ])
+            await db.manga.update(id, { lastReadChapterId: rowId(5), latestChapterId: rowId(5) })
+            const check = () =>
+                applyUpdateCheckResult({
+                    mangaId: id,
+                    chapters: LIST.map(row),
+                    latest: row(LIST[0]!),
+                    previousLatestChapterId: rowId(5),
+                    previousLatestChapterNumber: 5,
+                    profileListed: true
+                })
+            const paths = LIST.map(([path]) => path)
+            return {
+                open: (path: string): Promise<unknown> => (added ? visit(path) : visitUnadded(path)),
+                list: (): Promise<unknown> => (added ? check() : recordPageList(GATE, paths)),
+                readTo: async () => (await db.manga.get(id))!.lastReadChapterNumber!
+            }
+        }
+        // Each chapter read, with how many history entries it has.
+        const read = async () => {
+            const events = await db.historyEvents.toArray()
+            const done = new Set((await db.progress.toArray()).filter(row => row.completed).map(row => row.chapterId))
+            const chapters = (await db.chapters.toArray()).filter(row => done.has(row.id))
+            const entries = (id: string) => events.filter(event => event.chapterId === id).length
+            return Object.fromEntries(chapters.map(row => [new URL(row.url).pathname, entries(row.id)]))
+        }
+
+        it.each([
+            [PARTS[0], 5.1, "before"],
+            [PARTS[0], 5.1, "after"],
+            [PARTS[1], 5.2, "before"],
+            [PARTS[1], 5.2, "after"]
+        ] as const)("%s is %d, and the whole chapter opened %s it stays too", async (part, number, when) => {
+            const { open, list, readTo } = await older(part)
+            for (const path of when === "before" ? [GATE, part] : [part, GATE]) await open(path)
+            expect(await numbers()).toEqual([4, 5, number])
+            await list()
+            expect(await numbers()).toEqual([4, 5, 5.1, 5.2, 6])
+            expect(await read()).toEqual({ [GATE]: 2, [part]: 2 })
+            expect(await readTo()).toBe(number)
+        })
+
+        const SITES = [
+            ["not added", false],
+            ["added", true]
+        ] as const
+        it.each(SITES)("a list moves only the reading of the part, on a site %s", async (_name, added) => {
+            const { open, list, readTo } = await older(PARTS[0], added)
+            await list()
+            expect(await rows()).toEqual([...LIST].reverse().map(([path, number]) => [number, path]))
+            expect(await read()).toEqual({ [PARTS[0]]: 2 })
+            await open(GATE)
+            await list()
+            expect(await numbers()).toEqual([4, 5, 5.1, 5.2, 6])
+            expect(await read()).toEqual({ [GATE]: 2, [PARTS[0]]: 2 })
+            expect(await readTo()).toBe(5.1)
+        })
+
+        it.each(SITES)("the whole chapter opened before a list stays read, on a site %s", async (_name, added) => {
+            const { open, list, readTo } = await older(PARTS[0], added)
+            await open(GATE)
+            await list()
+            await list()
+            expect(await numbers()).toEqual([4, 5, 5.1, 5.2, 6])
+            expect(await read()).toMatchObject({ [GATE]: 2 })
+            expect(await readTo()).toBeGreaterThanOrEqual(5)
+        })
+
+        it("a part its source still numbers 5 is recorded on the row it has", async () => {
+            await older(PARTS[0])
+            await trackExternalChapter({ url: ORIGIN + PARTS[0], sourceId: SITE, number: 5, numberFromSource: true })
+            expect(await rows()).toEqual([
+                [4, at("4")],
+                [5, PARTS[0]]
+            ])
+        })
+
+        const SHUFFLED = SITES.flatMap(([name, added]) =>
+            [1, 2, 3, 4, 5, 6, 7, 8].map(seed => [name, seed, added] as const)
+        )
+        it.each(SHUFFLED)("nothing opened is lost in any order, on a site %s (seed %i)", async (_name, seed, added) => {
+            let state = seed * 7919
+            const random = () => (state = (state * 1103515245 + 12345) & 0x7fffffff) / 0x80000000
+            const { open, list, readTo } = await older(PARTS[seed % 2]!, added)
+            const steps = [GATE, GATE, ...PARTS, "list", "list"]
+                .map(step => ({ step, at: random() }))
+                .sort((a, b) => a.at - b.at)
+                .map(({ step }) => step)
+            const opened: string[] = []
+            let position = await readTo()
+            for (const step of steps) {
+                if (step === "list") await list()
+                else {
+                    opened.push(step)
+                    await open(step)
+                }
+                expect(Object.keys(await read()), steps.join(" ")).toEqual(expect.arrayContaining(opened))
+                expect(await readTo(), steps.join(" ")).toBeGreaterThanOrEqual(position)
+                position = await readTo()
+            }
+            expect(await numbers()).toEqual([4, 5, 5.1, 5.2, 6])
+            expect(position).toBe(5.2)
         })
     })
 
