@@ -40,6 +40,7 @@ import {
     sourceAddressFor,
     tabOriginsForSource,
     isReadSource,
+    titleOnSite,
     visitTo
 } from "../sources"
 import {
@@ -157,7 +158,7 @@ async function findChapterByNumberInUrl(rawUrl: string) {
     if (!source || !mangaInfo) return undefined
     const num = source.chapterNumberOf?.(parsed) ?? chapterNumberInPath(parsed.pathname)
     if (num === undefined || !Number.isFinite(num)) return undefined
-    const mangaId = `${source.manifest.id}:manga:${mangaInfo.sourceMangaId}`
+    const { id: mangaId } = await titleOnSite(source, mangaInfo)
     return await db.chapters
         .where("mangaId")
         .equals(mangaId)
@@ -350,7 +351,7 @@ async function trackChapterOnSite(
         ...(completed === false ? { completed, readingPosition: false as const } : {}),
         ...(createIfMissing ? {} : { createIfMissing: false }),
         ...(number !== undefined ? { number } : {}),
-        ...(mangaInfo ? { mangaInfo } : {}),
+        ...(mangaInfo ? { mangaInfo, heldAs: await titleOnSite(source, mangaInfo) } : {}),
         matchers: seriesMatchers(source)
     })
     if (!tracked.tracked) {
@@ -899,6 +900,8 @@ export const readerHandlers: HandlerMap = {
         if (origins.length === 0) return none
         const sourceId = source.manifest.id
         const info = source.parseMangaUrl?.(pageUrl) ?? undefined
+        const heldAs = info ? await titleOnSite(source, info) : undefined
+        if (heldAs && heldAs.sourceId !== sourceId) return recordDetectedList(request)
         let manga = request.mangaId ? await db.manga.get(request.mangaId) : undefined
         if (manga && manga.sourceId !== sourceId) manga = undefined
         if (!manga && info) manga = await db.manga.get(`${sourceId}:manga:${info.sourceMangaId}`)

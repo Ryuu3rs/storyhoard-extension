@@ -4,6 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { fakeBrowser } from "wxt/testing"
 import type { HandlerContext } from "../../background/handler-types"
 import { db } from "../../core/db/database"
+import { trackExternalChapter } from "../../core/repositories/chapters"
 import { _resetProtectedStoreForTests } from "../../core/protected-store"
 import { storageReturnsCopies } from "../../test-support/fake-storage"
 import { databaseQuiet, skipPauses } from "../../test-support/skip-pauses"
@@ -458,6 +459,14 @@ describe("titles read while a site was off, when it is turned on from the Librar
         await loaded(url)
         await settle()
     }
+    // A second title of the series, as older versions started under the site next to the detected one.
+    async function readOnSecondTitle(...numbers: number[]): Promise<void> {
+        const mangaInfo = { sourceMangaId: "other-title", mangaUrl: `https://${HOST}/manga/other-title` }
+        const [detected] = await db.manga.toArray()
+        await db.manga.put({ ...detected!, ...mangaInfo, id: SECOND_TITLE, sourceId: HOST })
+        for (const number of numbers)
+            await trackExternalChapter({ url: chapter(number), sourceId: HOST, completed: true, number, mangaInfo })
+    }
     async function library() {
         await settle()
         const numbers = new Map<string, number[]>()
@@ -497,11 +506,11 @@ describe("titles read while a site was off, when it is turned on from the Librar
             expect(await library()).toEqual({ titles: [[SECOND_TITLE, 9, [8, 9]]], finished: 2 })
         })
 
-        it("folds the carried title into one a visit already made under the site", async () => {
+        it("folds the carried title into one already made under the site", async () => {
             await readWhileOff(chapter(8))
             await readWhileOff(chapter(9))
             await resyncStoredArchProfiles()
-            await visit(chapter(10))
+            await readOnSecondTitle(10)
             expect((await library()).titles).toHaveLength(2)
 
             await turnOn()
@@ -511,8 +520,7 @@ describe("titles read while a site was off, when it is turned on from the Librar
         it("keeps one row for a chapter read both before and under the site", async () => {
             await readWhileOff(chapter(9))
             await resyncStoredArchProfiles()
-            await visit(chapter(8))
-            await visit(chapter(9))
+            await readOnSecondTitle(8, 9)
             await turnOn()
             expect((await library()).titles).toEqual([[SECOND_TITLE, 9, [8, 9]]])
         })

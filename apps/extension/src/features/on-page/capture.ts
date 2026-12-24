@@ -45,6 +45,7 @@ import {
     resolveChapterUrl,
     resolveMangaMetadata,
     sourceAddressFor,
+    titleOnSite,
     visitTo
 } from "../sources"
 import { getSettings } from "../../settings"
@@ -157,7 +158,7 @@ async function doCaptureChapter(url: string, mayAdd: () => boolean) {
                     completed: true,
                     createIfMissing: false,
                     ...(number !== undefined ? { number } : {}),
-                    ...(mangaInfo ? { mangaInfo } : {}),
+                    ...(mangaInfo ? { mangaInfo, heldAs: await titleOnSite(source, mangaInfo) } : {}),
                     matchers: seriesMatchers(source)
                 })
             } catch (error) {
@@ -190,7 +191,7 @@ async function doCaptureChapter(url: string, mayAdd: () => boolean) {
                 ...visitTo(source, url),
                 completed: markRead,
                 mayCreate: mayAdd,
-                ...(mangaInfo ? { mangaInfo } : {}),
+                ...(mangaInfo ? { mangaInfo, heldAs: await titleOnSite(source, mangaInfo) } : {}),
                 matchers: seriesMatchers(source)
             })
         } catch (trackError) {
@@ -263,7 +264,9 @@ async function doCaptureChapter(url: string, mayAdd: () => boolean) {
             seriesId: resolved.manga.sourceMangaId,
             ...seriesMatchers(source)
         })
-        if (owner) return await recordOnTrackedTitle(source, resolved, url, markRead)
+        const held = await titleOnSite(source, { ...resolved.manga, mangaUrl: resolved.manga.url })
+        if (owner || held.sourceId !== source.manifest.id)
+            return await recordOnTrackedTitle(source, resolved, url, markRead)
     }
 
     void recordAnalyticsEvent({ event: "capture_ok", sourceId: source.manifest.id, ts: Date.now() })
@@ -371,12 +374,14 @@ async function recordOnTrackedTitle(
     url: string,
     markRead: boolean
 ) {
+    const mangaInfo = { sourceMangaId: resolved.sourceMangaId, mangaUrl: resolved.url }
     const tracked = await trackExternalChapter({
         ...visitTo(source, url),
         completed: markRead,
         createIfMissing: false,
         ...(Number.isFinite(chapter.sortKey) ? { number: chapter.sortKey, numberFromSource: true } : {}),
-        mangaInfo: { sourceMangaId: resolved.sourceMangaId, mangaUrl: resolved.url },
+        mangaInfo,
+        heldAs: await titleOnSite(source, mangaInfo),
         matchers: seriesMatchers(source)
     })
     if (!tracked.tracked) {
@@ -776,7 +781,7 @@ export async function nameTitleFromTab(tabId: number, rawUrl: string, firstDelay
         const wait = attempt === 0 ? firstDelayMs : delay
         if (wait > 0) await new Promise<void>(resolve => setTimeout(resolve, wait))
         const manga =
-            (info ? await db.manga.get(`${source.manifest.id}:manga:${info.sourceMangaId}`) : undefined) ??
+            (info ? await db.manga.get((await titleOnSite(source, info)).id) : undefined) ??
             (await findSameSourceTitle({
                 sourceId: source.manifest.id,
                 url: rawUrl,

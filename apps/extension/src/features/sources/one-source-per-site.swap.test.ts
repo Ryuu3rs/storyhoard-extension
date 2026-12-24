@@ -260,7 +260,7 @@ describe("a detected title already on the twin address of an added site", () => 
         const copies = await detectedCopies()
         expect(copies).toHaveLength(1)
         expect(copies[0]).toContain(COPY)
-        expect(await db.manga.get(`${PROFILE_ID}:manga:other-title`)).toMatchObject({ lastReadChapterNumber: 3 })
+        expect(await db.manga.toArray()).toMatchObject([{ sourceId: DETECTED_ID, lastReadChapterNumber: 3 }])
     })
 })
 

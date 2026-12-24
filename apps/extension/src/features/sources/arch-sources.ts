@@ -54,6 +54,7 @@ import {
 } from "./sources"
 import { scheduleChapterListRefresh } from "../updates"
 import { fetchChapterHtmlViaTab } from "./tab-fetch"
+import { titleOnSite } from "./title-on-site"
 import { diag } from "../../core/log"
 import { seriesAddressesOf, seriesKeyOfChapterAddress, seriesKeyOfSeriesAddress } from "./chapter-address"
 import { withChapterShapes } from "./chapter-shapes"
@@ -1007,7 +1008,7 @@ export async function chapterListForUrl(url: string): Promise<Array<{ url: strin
             const parsed = new URL(url)
             const source = findSource(parsed)
             const info = source?.parseMangaUrl?.(parsed) ?? undefined
-            if (source && info) manga = await db.manga.get(`${source.manifest.id}:manga:${info.sourceMangaId}`)
+            if (source && info) manga = await db.manga.get((await titleOnSite(source, info)).id)
         } catch {
             // Not a URL we can resolve a series from; nothing to list.
         }

@@ -899,6 +899,8 @@ export async function trackExternalChapter(input: {
     // here so we use a stable, correct ID and series prefix URL instead of deriveSlug/deriveMangaUrl.
     // Important for sites like Webtoons where the path alone carries no per-title slug.
     mangaInfo?: { sourceMangaId: string; mangaUrl: string }
+    // The title the caller found this series under, when that is not the source's own (see titleOnSite).
+    heldAs?: { id: string; sourceId: string }
     // How the source reads a series out of an address, so a chapter attaches to the title already following that
     // series instead of forking a duplicate, and never to another series of the site.
     matchers?: SeriesMatchers
@@ -988,6 +990,7 @@ export async function trackExternalChapter(input: {
                     ...(input.mangaInfo ? { seriesId: input.mangaInfo.sourceMangaId } : {}),
                     ...input.matchers
                 })
+                if (!manga && input.heldAs) manga = await db.manga.get(input.heldAs.id)
 
                 if (!manga) {
                     const matchers = input.matchers ?? {}
@@ -1198,7 +1201,7 @@ export async function trackExternalChapter(input: {
                 const row: ChapterRecord = {
                     id: chapterId,
                     mangaId: manga.id,
-                    sourceId: input.sourceId,
+                    sourceId: manga.id === input.heldAs?.id ? input.heldAs.sourceId : input.sourceId,
                     title: number !== undefined ? `Chapter ${number}` : EXTERNAL_CHAPTER_TITLE,
                     url,
                     sortKey: number ?? Number.POSITIVE_INFINITY

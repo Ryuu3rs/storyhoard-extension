@@ -1434,6 +1434,73 @@ describe("a site added on one device with its chapters open in other tabs", () =
         for (const device of [a, b]) await settled(device)
     })
 
+    // The site was added before this version, which left the series under its detected title, on the www address.
+    const heldOnTwin = (): LibraryManga => ({
+        ...siteTitle(DETECTED, "harbor", 2),
+        mangaUrl: `https://www.${SITE}/manga/harbor`,
+        sourceUrl: `https://www.${SITE}/manga/harbor/chapter-2`,
+        rating: 4
+    })
+    const readOn = (device: Device, hasSite: boolean) => async (n: number) => {
+        const { readerHandlers } = await import("../on-page/handlers")
+        const type = hasSite ? "chapter:track" : "work:track-detected"
+        const url = chapterOf("harbor", n)
+        const read = async () => {
+            tick()
+            return readerHandlers[type]!({ type, url } as never, { sender: { tab: { id: 10, url } } } as never)
+        }
+        expect(await on(device, () => (hasSite ? siteIsOn(read) : read()))).toMatchObject({ tracked: true })
+    }
+    const steppedOn = (bHasSite: boolean, a: Device, b: Device) => {
+        const syncOn = (device: Device, hasSite: boolean) => () =>
+            hasSite ? siteIsOn(() => sync(device)) : sync(device)
+        return {
+            readA: readOn(a, true),
+            readB: readOn(b, bHasSite),
+            syncA: syncOn(a, true),
+            syncB: syncOn(b, bHasSite)
+        }
+    }
+
+    it.each(SEEDS.flatMap(seed => [true, false].map(bHasSite => ({ seed, bHasSite }))))(
+        "a detected title read on goes on as one title with its rating (seed $seed, B has the site: $bHasSite)",
+        async ({ seed, bHasSite }) => {
+            const [a, b] = await startWith(heldOnTwin())
+            const { readA, readB, syncA, syncB } = steppedOn(bHasSite, a, b)
+            const random = rng(seed)
+            const steps = shuffle([() => readA(3), () => readB(4), () => readA(5), syncA, syncA, syncB, syncB], random)
+            for (const step of steps) {
+                await step()
+                expect([a.manga.length, b.manga.length]).toEqual([1, 1])
+            }
+            for (const step of [syncA, syncB, syncA, syncB]) await step()
+
+            const kept = (rows: Partial<LibraryManga>[]) =>
+                rows.map(row => [row.id, row.rating, row.lastReadChapterNumber])
+            expect(kept(a.manga)).toEqual([[a.manga[0]!.id, 4, 5]])
+            expect(kept(b.manga)).toEqual(kept(a.manga))
+            expect([...account.live().keys()]).toEqual([a.manga[0]!.id])
+            for (const device of [a, b]) await settled(device)
+        }
+    )
+
+    it.each(SEEDS)("a detected title removed on B leaves one title at most, the same on both (seed %i)", async seed => {
+        const [a, b] = await startWith(heldOnTwin())
+        const { readA, syncA, syncB } = steppedOn(false, a, b)
+        const remove = async () => {
+            tick()
+            await on(b, () => removeHere(b.manga[0]!.id))
+        }
+        const steps = shuffle([remove, () => readA(3), syncA, syncB], rng(seed))
+        for (const step of steps) await step()
+        for (const step of [syncA, syncB, syncA, syncB]) await step()
+
+        const ids = (device: Device) => device.manga.map(row => row.id)
+        expect(ids(a).length).toBeLessThanOrEqual(1)
+        expect(ids(b)).toEqual(ids(a))
+        expect([...account.live().keys()]).toEqual(ids(a))
+    })
+
     const HARBOR = `${SITE}:manga:harbor`
     const removals = ["removed there", "added and removed there", "removed here", "not removed"] as const
     it.each(cases(removals))(
