@@ -159,4 +159,25 @@ describe("new chapters of a site the reader does not open", () => {
 
         expect(await latest()).toBe(11)
     })
+
+    it("are found in the site's language when a chapter of another source is in the reader's", async () => {
+        plainPage = listPage(1, 10, "id")
+        await addSiteFrom(chapterPath(10), "id")
+        await openChapter(chapterPath(10), "id")
+        await checkLater()
+        await db.chapters.put({
+            id: "other.example:lantern:5",
+            mangaId: TITLE,
+            sourceId: "other.example",
+            title: "Chapter 5",
+            url: "https://other.example/manga/lantern/chapter-5",
+            sortKey: 5,
+            language: "en"
+        })
+
+        plainPage = listPage(1, 11, "id")
+        await checkLater()
+
+        expect(await latest()).toBe(11)
+    })
 })

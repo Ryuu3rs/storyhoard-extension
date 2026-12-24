@@ -454,7 +454,7 @@ export async function saveLinkedChapters(
 // off the site, the source lists every language instead, and those must not show up as new chapters for someone
 // who follows it in their own language: the stored chapters in that language stand in, which also brings back down
 // a count other languages already raised. A title never seen in the language keeps the fallback, so one followed
-// only in another language still updates.
+// only in another language still updates. Chapters left from another source say nothing about this one's list.
 export async function chaptersForUpdateCheck(
     mangaId: string,
     chapters: ChapterRecord[],
@@ -466,7 +466,7 @@ export async function chaptersForUpdateCheck(
     const stored = await db.chapters
         .where("mangaId")
         .equals(mangaId)
-        .filter(c => c.language === language)
+        .filter(c => c.language === language && c.sourceId === chapters[0]?.sourceId)
         .toArray()
     return stored.length > 0 ? stored : chapters
 }
