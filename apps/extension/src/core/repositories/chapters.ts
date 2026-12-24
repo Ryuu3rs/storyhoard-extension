@@ -35,6 +35,8 @@ import { chapterNumberInPath, misreadFrom, realHalfOf } from "../chapter-number"
 import { saveProgress } from "./progress"
 import { recordFirstTitleAdded } from "./analytics"
 
+const chaptersOf = (mangaId: string) => db.chapters.where("mangaId").equals(mangaId).toArray()
+
 // Re-points one fallback-created "loser" manga's read progress/history onto the
 // canonical chapter list, per CHAPTER rather than blindly re-pointing everything to a
 // single chapter id - trackExternalChapter can attach a SECOND (or later) external
@@ -81,7 +83,7 @@ export async function remapExternalChapterProgress(
         [loserId, ...canonicalChapters.map(chapter => chapter.mangaId)],
         async () => {
             const translated: ChapterRecord[] = []
-            const loserChapters = await db.chapters.where("mangaId").equals(loserId).toArray()
+            const loserChapters = await chaptersOf(loserId)
             for (const extChapter of loserChapters) {
                 const canonical = findCanonicalChapter(extChapter, canonicalChapters)
                 // No canonical match for this specific ext chapter - leave its progress/history
@@ -249,9 +251,9 @@ export async function saveResolvedChapter<T extends ChapterRecord>(input: {
         [input.manga.id],
         () =>
             db.transaction("rw", [db.manga, db.sourceLinks, db.chapters, db.progress, db.historyEvents], async () => {
-                const rows = () => db.chapters.where("mangaId").equals(input.manga.id).toArray()
-                if (!input.chapters) await setHalfApart({ ...input.chapter, mangaId: input.manga.id }, await rows())
-                const stored = await rows()
+                const mangaId = input.manga.id
+                if (!input.chapters) await setHalfApart({ ...input.chapter, mangaId }, await chaptersOf(mangaId))
+                const stored = await chaptersOf(mangaId)
                 const held = await db.manga.get(input.manga.id)
                 if (!held && input.mayCreate?.() === false) return false
                 const chapter = underTheirHalves([input.chapter], stored, input.chapters ?? [])[0]!
@@ -350,7 +352,7 @@ export async function putChapters(
                 }
                 if (reading?.held && !(await isStillListedFrom(mangaId, reading.from))) return []
                 if (isOnAnotherSite(title, rows[0]!)) return []
-                const ownRows = () => db.chapters.where("mangaId").equals(mangaId).toArray()
+                const ownRows = () => chaptersOf(mangaId)
                 const stored = await ownRows()
                 const listed = underTheirHalves(rows, stored)
                 await dropRenumberedRows(title, stored, listed)
@@ -550,7 +552,7 @@ async function clampIdSizedRows(mangaId: string): Promise<boolean> {
     return db.transaction("rw", db.chapters, db.manga, db.progress, db.historyEvents, async () => {
         const existing = await db.manga.get(mangaId)
         if (existing === undefined) return false
-        const rows = await db.chapters.where("mangaId").equals(mangaId).toArray()
+        const rows = await chaptersOf(mangaId)
         const isIdSized = (c: ChapterRecord) => Number.isFinite(c.sortKey) && c.sortKey >= ID_SIZED_CHAPTER_MIN
         const poisoned = rows.filter(isIdSized)
         const real = rows.filter(c => Number.isFinite(c.sortKey) && !isIdSized(c))
@@ -821,9 +823,11 @@ async function setHalfApart(visited: ChapterRecord, held: readonly ChapterRecord
     const halfIn = (row: ChapterRecord) => {
         const [half, another] = halvesInFiles(row.url, number)
         if (!half) return halvesByEnding([row.url, url])(row.url, number)
-        return !another && chapterNumberInPath(new URL(row.url).pathname) === Number(half) ? half : undefined
+        return !another && chapterNumberInPath(row.url) === Number(half) ? half : undefined
     }
-    const row = held.find(row => row.sortKey === number && row.id.endsWith(whole) && halfIn(row))
+    const row = held.find(
+        row => row.sortKey === number && row.id.endsWith(whole) && URL.canParse(row.url) && halfIn(row)
+    )
     const title = row && (await db.manga.get(visited.mangaId))
     if (!title || halvesInFiles(url, number).length > 0 || halvesByEnding([row.url, url])(url, number)) return
     const half = halfIn(row)!
@@ -834,15 +838,16 @@ async function setHalfApart(visited: ChapterRecord, held: readonly ChapterRecord
         title: row.title.replace(new RegExp(`^(Ch\\.|Chapter )${whole}(?![\\d.])`), `$1${half}`),
         sortKey
     }
-    if (!isPartFiledWhole(row, own)) return
+    const rows = held.filter(row => isPartFiledWhole(row, own))
+    if (rows.length === 0) return
     await trackTitles(
         [title.id],
         async () => {
             await db.chapters.put(own)
-            await dropRenumberedRows(title, [row], [own])
-            await foldVisitRows(title, [row], [own])
-            if (title.latestChapterNumber !== row.sortKey) return
-            const raised = applyLatest(row.sortKey, { chapterId: own.id, number: sortKey }, Date.now(), {
+            await dropRenumberedRows(title, rows, [own])
+            await foldVisitRows(title, rows, [own])
+            if (title.latestChapterNumber !== number) return
+            const raised = applyLatest(number, { chapterId: own.id, number: sortKey }, Date.now(), {
                 isNew: false
             })
             await db.manga.update(title.id, raised)
@@ -1110,7 +1115,7 @@ async function detectedTitleOf(series: SeriesAddress, { seriesIdOf }: SeriesMatc
     if (!held || held.sourceId !== sourceId) return held
     // A detected title is named by the last part of its address only, which another folder of the site can share.
     if (held.mangaUrl && chapterAddressKey(held.mangaUrl) === chapterAddressKey(series.mangaUrl)) return held
-    const rows = await db.chapters.where("mangaId").equals(held.id).toArray()
+    const rows = await chaptersOf(held.id)
     const isRead = rows.some(({ url }) => {
         if (!URL.canParse(url)) return false
         const address = new URL(url)
@@ -1402,7 +1407,7 @@ export async function trackExternalChapter(input: {
                 if (Number.isFinite(knownMax) && number - knownMax > MAX_GAP) number = urlNumber
             }
 
-            const stored = number === undefined ? [] : await db.chapters.where("mangaId").equals(manga.id).toArray()
+            const stored = number === undefined ? [] : await chaptersOf(manga.id)
             const readBySource = number === given
             if (number !== undefined) {
                 const half =
@@ -1465,7 +1470,7 @@ export async function trackExternalChapter(input: {
             }
             // Before the visit is saved: a part read under the whole number was started and finished already.
             if (number !== undefined && !Number.isInteger(number)) {
-                const rows = await db.chapters.where("mangaId").equals(manga.id).toArray()
+                const rows = await chaptersOf(manga.id)
                 const visited = rows.filter(row => row.id === chapterId)
                 const whole = rows.filter(row => visited.some(part => isPartFiledWhole(row, part)))
                 const current = whole.length > 0 ? await db.manga.get(manga.id) : undefined
