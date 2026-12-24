@@ -57,6 +57,12 @@ describe("titleCheckLine", () => {
         expect(line(null, { sourceId: "detected:site-a.example", lastCheckedAt: null })).toBe("Updates when you visit")
     })
 
+    it("says a title this device only updates on a visit does, for that title only", () => {
+        const listTitles = [{ mangaId: "a", sourceId: "site-a", kind: "visit" as const }]
+        expect(line({ listTitles })).toBe("Updates when you visit")
+        expect(line({ listTitles }, { mangaId: "b" })).toBeUndefined()
+    })
+
     it("says what went wrong with a detected title that its added site checks", () => {
         const detected = { sourceId: "detected:site-a" }
         expect(line(null, detected)).toBeUndefined()

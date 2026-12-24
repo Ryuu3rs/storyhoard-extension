@@ -42,6 +42,7 @@ import {
 import { findMissingCover, mayFillCover, saveCoverImage } from "../library"
 import { resolveMetadata } from "../metadata"
 import { diag } from "../../core/log"
+import { onAndroid } from "../../core/platform"
 import { getSettings } from "../../settings"
 import { updateCheckCause, type RelinkReason } from "./update-check-cause"
 import {
@@ -655,7 +656,7 @@ async function runUpdateCheck(sourceIds: string[] | undefined, scheduled: boolea
         // already has (a list that only shows its first page, say). New chapters past that point cannot be
         // seen from it, so it is surfaced too, and the title keeps the latest chapter it knew.
         const shortListCounts = new Map<string, number>()
-        const listTitles: Array<{ mangaId: string; sourceId: string; kind: "empty" | "short" }> = []
+        const listTitles: Array<{ mangaId: string; sourceId: string; kind: "empty" | "short" | "visit" }> = []
         // Per profile source: titles whose list was read this run, and how many came back empty or short.
         const profileRuns = new Map<string, ProfileRunObservation>()
         const noteProfileRun = (sourceId: string, outcome: "ok" | "empty" | "short") => {
@@ -851,6 +852,12 @@ async function runUpdateCheck(sourceIds: string[] | undefined, scheduled: boolea
                     // source is read by rendering its page in a background tab, which is expensive, so
                     // it runs at most once per cooldown window per title (undefined: skipped this run).
                     if (chapters.length === 0 && isTabListSource(link.sourceId)) {
+                        if (scheduled && (await onAndroid())) {
+                            trackingOnlyCounts.set(item.sourceId, (trackingOnlyCounts.get(item.sourceId) ?? 0) + 1)
+                            listTitles.push({ mangaId: item.id, sourceId: item.sourceId, kind: "visit" })
+                            done += 1
+                            continue
+                        }
                         const rendered = await listRenderedChapters(item, link)
                         if (rendered === undefined) {
                             checkedIds.delete(item.id)

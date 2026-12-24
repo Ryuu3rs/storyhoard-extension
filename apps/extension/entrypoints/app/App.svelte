@@ -398,7 +398,7 @@
         emptyLists?: Record<string, number>
         shortLists?: Record<string, number>
         failedTitleIds?: Record<string, string[]>
-        listTitles?: Array<{ mangaId: string; sourceId: string; kind: "empty" | "short" }>
+        listTitles?: Array<{ mangaId: string; sourceId: string; kind: "empty" | "short" | "visit" }>
     } | null>(null)
     // Added sites that keep a title tracked but cannot list chapters. Their titles are flagged
     // "tracking only" in the title detail, because new chapters are never auto-detected for them.

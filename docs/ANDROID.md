@@ -12,6 +12,8 @@ This page covers the browser extension on Firefox for Android (phones and tablet
 - Known gaps: **Search the web** is hidden (Firefox for Android has no search API), and
   site access may not grant cleanly on a fresh install, so update checks and detection can
   fail on sites other than the official sources.
+- Every tab an extension opens shows in the tab tray, so scheduled checks open none. A title whose
+  chapter list can only be read in a tab says **Updates when you visit**; **Check all** on Activity still reads it.
 
 ## Stuck on an old version
 

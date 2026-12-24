@@ -28,6 +28,7 @@ import {
     findUpgradeableSeed,
     healCandidate,
     isProfileSource,
+    isTabListSource,
     lacksSiteAccess,
     learnSiteChapterAddress,
     listImportedProfiles,
@@ -57,6 +58,7 @@ import { userSourcesReady, userSourcesRegistered } from "../../background/user-s
 import { detectedSourceIdFor, siteIdForHost } from "./detected-site"
 import { readingEveryForm } from "./every-chapter-form"
 import { diag } from "../../core/log"
+import { onAndroid } from "../../core/platform"
 import { db } from "../../core/db/database"
 import { promoteDetectedManga } from "../../core/repositories/library"
 import { chapterUrlWithoutPage } from "../../core/chapter-urls"
@@ -279,7 +281,8 @@ type TierDecision = { ok: true; tier: ListSource; report: ProbeReport } | { ok: 
 //   * the title page opens but neither route finds a list: "on-visit". The site is still added, and its
 //     chapters are recorded from the user's own tab when they open it.
 // A site whose title page cannot be opened at all, by either route, is not added.
-export async function probeListTier(profile: SiteProfile, seriesUrl: string): Promise<TierDecision> {
+// onVisit: nobody asked for this check, so on Android it opens no tab.
+export async function probeListTier(profile: SiteProfile, seriesUrl: string, onVisit = false): Promise<TierDecision> {
     const probeOptions = { seriesUrl }
     const attempt = async (context: ReturnType<typeof buildProbeContext>) => {
         try {
@@ -290,7 +293,10 @@ export async function probeListTier(profile: SiteProfile, seriesUrl: string): Pr
     }
     const viaFetch = await attempt(buildProbeContext(profile))
     if (viaFetch.report?.ok) return { ok: true, tier: "fetch", report: viaFetch.report }
-    const viaTab = await attempt(buildTabProbeContext(profile, seriesUrl))
+    const viaTab =
+        onVisit && (await onAndroid())
+            ? { report: undefined, error: "not opened on Android" }
+            : await attempt(buildTabProbeContext(profile, seriesUrl))
     const summary = (tier: string) =>
         diag.info("add-site", `chapter list route: ${tier}`, {
             origin: profile.origin,
@@ -311,6 +317,11 @@ export async function probeListTier(profile: SiteProfile, seriesUrl: string): Pr
     }
     summary("none")
     return { ok: false, report: viaFetch.report ?? viaTab.report }
+}
+
+// A list only a rendered tab shows is read on the update schedule, but not on Android.
+async function updateModeHere(mode: UpdateMode, inTab: boolean): Promise<UpdateMode> {
+    return inTab && (await onAndroid()) ? "on-visit" : mode
 }
 
 function attemptSummary(attempt: { report: ProbeReport | undefined; error?: unknown }): string {
@@ -362,7 +373,12 @@ function draftedList(drafted: unknown): DerivedSeedList {
 // Give a recognition-only seed a chapter list, worked out from the user's own chapter page by the same draft
 // and live check a new site gets. Only the list comes from the draft: the seed keeps its id, domains and
 // address patterns, so the titles already filed under it keep resolving under the same ids.
-export async function deriveSeedList(seed: SiteProfile, url: URL, signals: CaptureSignals): Promise<SourceAddResult> {
+export async function deriveSeedList(
+    seed: SiteProfile,
+    url: URL,
+    signals: CaptureSignals,
+    onVisit = false
+): Promise<SourceAddResult> {
     const row = await seedRowOf(seed)
     if (!row) return changedMeanwhile()
     const source = sourceRegistry.get(seed.id)
@@ -378,7 +394,7 @@ export async function deriveSeedList(seed: SiteProfile, url: URL, signals: Captu
     const candidate = withDerivedList(seed, derived)
     if (!candidate) return fail("unsupported", "Couldn't work out this site's chapter list from this page.")
 
-    const tiered = await probeListTier(candidate, identity.mangaUrl)
+    const tiered = await probeListTier(candidate, identity.mangaUrl, onVisit)
     if (!tiered.ok) return describeProbeFailure(tiered.report)
     if (tiered.tier === "on-visit" || !seedListHoldsUp(seed, source, url, identity, tiered.report.chapters)) {
         return fail(
@@ -395,7 +411,7 @@ export async function deriveSeedList(seed: SiteProfile, url: URL, signals: Captu
         name: seed.name,
         domain: url.hostname,
         tier: tiered.tier,
-        updateMode: "auto",
+        updateMode: await updateModeHere("auto", tiered.tier === "tab"),
         upgraded: true
     }
 }
@@ -409,7 +425,7 @@ async function reprobeOnVisitSite(site: SiteProfile, url: URL): Promise<SourceAd
         return fail("unverified", "This page doesn't say which title it belongs to, so try a different chapter.")
     }
     const { listSource: _onVisit, ...candidate } = readingEveryForm(site)
-    const tiered = await probeListTier(candidate, identity.mangaUrl)
+    const tiered = await probeListTier(candidate, identity.mangaUrl, true)
     if (!tiered.ok) return describeProbeFailure(tiered.report)
     if (tiered.tier === "on-visit" || !seedListHoldsUp(candidate, source, url, identity, tiered.report.chapters)) {
         return fail(
@@ -453,7 +469,7 @@ export async function deriveSeedListOnVisit(tabId: number, rawUrl: string): Prom
         const signals = await readerPageSignals(tabId, url)
         if (!signals) return
         await browser.storage.local.set({ [SEED_DERIVE_STAMPS_KEY]: { ...stamps, [target.id]: Date.now() } })
-        const result = seed ? await deriveSeedList(seed, url, signals) : await reprobeOnVisitSite(target, url)
+        const result = seed ? await deriveSeedList(seed, url, signals, true) : await reprobeOnVisitSite(target, url)
         if (!result.ok && result.reason === "changed") return await forgetDeriveStamp(target.id)
         await noteListReadResult(target.id, result.ok ? undefined : result.message).catch(() => undefined)
         if (!result.ok) diag.info("add-site", `no chapter list derived for ${target.id}`, { reason: result.reason })
@@ -507,7 +523,7 @@ async function healSource(target: HealTarget, url: URL, signals: CaptureSignals)
     const candidate = healCandidate(target, derived)
     if (!candidate) return fail("unsupported", "Couldn't work out this site's chapter list from this page.")
 
-    const tiered = await probeListTier(candidate, identity.mangaUrl)
+    const tiered = await probeListTier(candidate, identity.mangaUrl, true)
     if (!tiered.ok) return describeProbeFailure(tiered.report)
     const chapters = tiered.report.chapters
     if (tiered.tier === "on-visit" || !seedListHoldsUp(candidate, source, url, identity, chapters)) {
@@ -589,7 +605,7 @@ export async function detectSource(request: { url: string; tabId?: number | unde
         ? {
               status: "known",
               name: await labelForSource(known.manifest.id),
-              ...(mode ? { updateMode: mode } : {})
+              ...(mode ? { updateMode: await updateModeHere(mode, isTabListSource(known.manifest.id)) } : {})
           }
         : { status: "none" }
     if (known && !upgrade) return knownResult
@@ -855,7 +871,7 @@ async function addFromPage({
         name: profile.name,
         domain: profile.domains[0] ?? url.hostname,
         tier,
-        updateMode: tier === "on-visit" ? ("on-visit" as const) : ("auto" as const),
+        updateMode: await updateModeHere(tier === "on-visit" ? "on-visit" : "auto", tier === "tab"),
         ...(carriedOver ? { carriedOver: true as const } : {})
     }
 }
@@ -928,7 +944,7 @@ async function turnOnFromPage(
         ok: true,
         id: off.id,
         name: await labelForSource(off.id),
-        updateMode: updateModeOf(off.id) ?? "auto",
+        updateMode: await updateModeHere(updateModeOf(off.id) ?? "auto", isTabListSource(off.id)),
         ...(carriedOver ? { carriedOver: true as const } : {})
     }
 }
