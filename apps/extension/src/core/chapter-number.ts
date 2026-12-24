@@ -1,4 +1,4 @@
-import { ADDRESS_DECIMAL, addressDecimalText, partNumbersIn } from "@amr/source-sdk"
+import { ADDRESS_DECIMAL, addressDecimalText, parseChapterLabel, partNumbersIn } from "@amr/source-sdk"
 import { chapterBehindPath, chapterPage, deriveSlug } from "./chapter-urls"
 
 // The chapter number an address names, read from a "chapter" keyword in its path. A series slug can
@@ -116,6 +116,13 @@ function namesSeries(parts: string[], index: number): boolean {
     return SERIES_FOLDER.test(parts[index - 1] ?? "")
         ? /[a-z]|%/i.test(part)
         : /[-_]/.test(part) && /[a-z]{3}|%/i.test(part)
+}
+
+// The half chapter a label names for an address read as the whole number `read`, when the address can be that half too:
+// "Chapter 12.5 - The Extra" for "chapter-12-5-the-extra". "Chapter 14 - 2 Years Later" names no half.
+export function halfNamedBy(label = "", address: string, read = NaN): number | undefined {
+    const { number = read } = parseChapterLabel(label)
+    return misreadFrom(address, number, read) === "title" ? number : undefined
 }
 
 // The row that holds this address as a real half chapter, for an address read as the whole number `read`. Nothing in
