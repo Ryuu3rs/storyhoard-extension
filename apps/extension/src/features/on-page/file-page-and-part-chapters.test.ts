@@ -476,6 +476,37 @@ describe("a chapter published in parts", () => {
             expect(await readTo()).toBe(number)
         })
 
+        it.each(["?from=chapter-5-part-2", "#chapter-5-part-2", "?utm_source=5-part-2"])(
+            "the whole chapter opened with the part behind its path (%s) stays too",
+            async behind => {
+                const { open, readTo } = await older(PARTS[1])
+                for (const path of [`${GATE}${behind}`, PARTS[1]]) await open(path)
+                expect(await numbers()).toEqual([4, 5, 5.2])
+                expect(await read()).toEqual({ [GATE]: 2, [PARTS[1]]: 2 })
+                expect(await readTo()).toBe(5.2)
+            }
+        )
+
+        it("stays too where the chapter is named behind the path", async () => {
+            const at = (chapter: string) => `/read/lantern-keeper?chapter=${chapter}`
+            const { id } = await stored("lantern-keeper", {
+                name: "Lantern Keeper",
+                series: "/manga/lantern-keeper",
+                chapters: [[at("4"), 4]]
+            })
+            const part = { id: `${SITE}:chapter:lantern-keeper:5`, mangaId: id, sourceId: SITE, sortKey: 5 }
+            await db.chapters.put({ ...part, title: "Ch.5", url: ORIGIN + at("5-part-2") })
+            await trackExternalChapter({
+                url: ORIGIN + at("5"),
+                sourceId: SITE,
+                number: 5,
+                mangaInfo: { sourceMangaId: "lantern-keeper", mangaUrl: `${ORIGIN}/manga/lantern-keeper` }
+            })
+            expect((await db.chapters.toArray()).map(row => row.url).sort()).toEqual(
+                ["4", "5", "5-part-2"].map(chapter => ORIGIN + at(chapter))
+            )
+        })
+
         it("a series with a part in its name keeps the whole chapter and the part", async () => {
             const series = "/manga/area-5-part-2"
             const chapters: [string, number][] = [[`${series}/episode-5-part-2`, 5]]

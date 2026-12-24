@@ -637,9 +637,12 @@ export async function foldMisreadRows(
 
 // Whether a row filed under the whole number is one part of that chapter while the address opened is the whole chapter:
 // taken for it, the row would move to the part later and take the visit along. Both addresses can name a part in the
-// name of the series, so the row's has to name one more.
+// name of the series, so the row's has to name one more, and that of the whole chapter can name a part behind its path
+// ("?from=chapter-5-part-2"), so the paths alone can show it too.
 function isPartOnlyOf(row: ChapterRecord, url: string): boolean {
-    return partNumbersIn(row.url, row.sortKey).length > partNumbersIn(url, row.sortKey).length
+    const names = (address: string) => partNumbersIn(address, row.sortKey).length
+    const path = (address: string) => address.split(/[?#]/)[0]!
+    return names(row.url) > names(url) || names(path(row.url)) > names(path(url))
 }
 
 // Move each chapter row's progress, history and the title's read/latest pointers onto another row id, then
