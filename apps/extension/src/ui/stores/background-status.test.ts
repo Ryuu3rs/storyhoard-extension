@@ -123,7 +123,7 @@ describe("a page that cannot reach the background", () => {
     it("asks again after a probe that was never answered, when a read is waiting", async () => {
         vi.useFakeTimers()
         const { sendRuntimeMessage, backgroundStatus } = await fresh()
-        sendMessage.mockRejectedValueOnce(new Error(NO_LISTENER)).mockReturnValueOnce(new Promise(() => undefined))
+        sendMessage.mockRejectedValueOnce(new Error(NO_LISTENER)).mockReturnValue(new Promise(() => undefined))
         const list = sendRuntimeMessage({ type: "library:list" })
         await vi.advanceTimersByTimeAsync(15_300)
         expect(backgroundStatus.blocking).toBe(true)
@@ -182,6 +182,136 @@ describe("a page that cannot reach the background", () => {
         expect(BACKGROUND_DOWN_NOTICE).toContain("Your library is safe")
         expect(BACKGROUND_DOWN_NOTICE).toContain("do not remove the extension")
         expect([...BACKGROUND_DOWN_NOTICE].some(char => char === "\u2013" || char === "\u2014")).toBe(false)
+    })
+})
+
+describe("a page whose first messages are lost without a word", () => {
+    const WRITE = { type: "settings:update", settings: {} } as const
+    const sent = (type: string) => sendMessage.mock.calls.filter(([request]) => request.type === type).length
+    const never = () => new Promise(() => undefined)
+
+    // Loses every message sent before `from` ms, and answers the later ones at once.
+    function losesUntil(from: number) {
+        const start = Date.now()
+        sendMessage.mockImplementation(({ type }: { type: string }) =>
+            Date.now() - start < from ? never() : Promise.resolve({ ok: true, data: `${type} answered` })
+        )
+    }
+
+    beforeEach(() => vi.useFakeTimers())
+
+    it("asks for a read again and shows it, with no notice", async () => {
+        const { sendRuntimeMessage, backgroundStatus } = await fresh()
+        losesUntil(200)
+        void backgroundStatus.check()
+        const list = sendRuntimeMessage({ type: "library:list" })
+        for (let i = 0; i < 25; i++) {
+            await vi.advanceTimersByTimeAsync(100)
+            expect(backgroundStatus.down).toBe(false)
+        }
+        await expect(list).resolves.toBe("library:list answered")
+        expect(sent("library:list")).toBe(2)
+    })
+
+    it("never sends a write twice, and tells its caller that it may have gone through", async () => {
+        const { sendRuntimeMessage, readableError, backgroundStatus } = await fresh()
+        losesUntil(200)
+        void backgroundStatus.check()
+        const saved = sendRuntimeMessage(WRITE).catch((error: unknown) => error)
+        await vi.advanceTimersByTimeAsync(MINUTE)
+        vi.spyOn(console, "warn").mockImplementation(() => undefined)
+        expect(readableError(await saved, "Could not save.")).toContain("may or may not have gone through")
+        expect(sent("settings:update")).toBe(1)
+        expect(backgroundStatus.down).toBe(false)
+    })
+
+    it("sends a refused write once more, but not one that another page or a dying worker may have heard", async () => {
+        const { sendRuntimeMessage, BackgroundUnreachableError, backgroundStatus } = await fresh()
+        void backgroundStatus.check()
+        sendMessage.mockRejectedValueOnce(new Error(NO_LISTENER))
+        const refused = sendRuntimeMessage(WRITE)
+        sendMessage.mockRejectedValueOnce(new Error("The message port closed before a response was received."))
+        await expect(sendRuntimeMessage({ type: "library:clear" })).rejects.toBeInstanceOf(BackgroundUnreachableError)
+
+        sendMessage.mockResolvedValue({ ok: true, data: "saved" })
+        await vi.advanceTimersByTimeAsync(MINUTE)
+        await expect(refused).resolves.toBe("saved")
+        expect(sent("settings:update")).toBe(2)
+        expect(sent("library:clear")).toBe(1)
+    })
+
+    it("sends nothing twice to a worker that answers everything after 4 s, and shows no notice", async () => {
+        const { sendRuntimeMessage, backgroundStatus } = await fresh()
+        sendMessage.mockImplementation(
+            ({ type }: { type: string }) =>
+                new Promise(resolve => setTimeout(() => resolve({ ok: true, data: `${type} answered` }), 4_000))
+        )
+        void backgroundStatus.check()
+        const answers = Promise.all([
+            sendRuntimeMessage({ type: "library:list" }),
+            sendRuntimeMessage({ type: "settings:get" }),
+            sendRuntimeMessage(WRITE)
+        ])
+        for (let i = 0; i < 100; i++) {
+            await vi.advanceTimersByTimeAsync(100)
+            expect(backgroundStatus.down).toBe(false)
+        }
+        expect(await answers).toEqual(["library:list answered", "settings:get answered", "settings:update answered"])
+        for (const type of ["library:list", "settings:get", "settings:update"]) expect(sent(type)).toBe(1)
+        expect(sent("health:ping")).toBeLessThanOrEqual(4)
+        await vi.advanceTimersByTimeAsync(MINUTE)
+        expect(sent("settings:update")).toBe(1)
+    })
+
+    it.each(["an answer", "a refusal"])("keeps the second answer when the first message gets %s later", async late => {
+        const { sendRuntimeMessage, backgroundStatus } = await fresh()
+        let answerFirst: (said: unknown) => void = () => undefined
+        let refuseFirst: (error: Error) => void = () => undefined
+        sendMessage.mockReturnValueOnce(
+            new Promise((resolve, reject) => {
+                answerFirst = resolve
+                refuseFirst = reject
+            })
+        )
+        const list = sendRuntimeMessage({ type: "library:list" })
+        sendMessage.mockResolvedValue({ ok: true, data: "newer" })
+        void backgroundStatus.check()
+        await vi.advanceTimersByTimeAsync(3_000)
+        await expect(list).resolves.toBe("newer")
+
+        if (late === "an answer") answerFirst({ ok: true, data: "older" })
+        else refuseFirst(new Error(NO_LISTENER))
+        await vi.advanceTimersByTimeAsync(MINUTE)
+        await expect(list).resolves.toBe("newer")
+        expect(backgroundStatus.down).toBe(false)
+    })
+
+    it("takes the first message's answer when it comes before the second one's", async () => {
+        const { sendRuntimeMessage, backgroundStatus } = await fresh()
+        const after = (ms: number, data: string) =>
+            new Promise(resolve => setTimeout(() => resolve({ ok: true, data }), ms))
+        sendMessage.mockReturnValueOnce(after(3_000, "first")).mockResolvedValueOnce({ ok: true, data: true })
+        sendMessage.mockReturnValue(after(9_000, "second"))
+        const list = sendRuntimeMessage({ type: "library:list" })
+        void backgroundStatus.check()
+        await vi.advanceTimersByTimeAsync(3_100)
+        expect(sent("library:list")).toBe(2)
+        await expect(list).resolves.toBe("first")
+    })
+
+    it("shows the notice after 15 s and not sooner, and takes it away once a probe is answered", async () => {
+        const { sendRuntimeMessage, backgroundStatus } = await fresh()
+        losesUntil(40_000)
+        void backgroundStatus.check()
+        const list = sendRuntimeMessage({ type: "library:list" })
+        await vi.advanceTimersByTimeAsync(14_900)
+        expect(backgroundStatus.down).toBe(false)
+        await vi.advanceTimersByTimeAsync(200)
+        expect(backgroundStatus.blocking).toBe(true)
+
+        await vi.advanceTimersByTimeAsync(2 * MINUTE)
+        await expect(list).resolves.toBe("library:list answered")
+        expect(backgroundStatus.down).toBe(false)
     })
 })
 

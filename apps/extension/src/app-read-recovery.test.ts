@@ -244,6 +244,27 @@ describe("the full page opened before the background is registered", { timeout: 
         expect(notice(target)).toBeNull()
     })
 
+    it("shows the titles without a notice when its first messages are lost without a word", async () => {
+        const lost: string[] = []
+        sendMessage.mockImplementation((request: Request) => {
+            if (there) return Promise.resolve(answer(request))
+            lost.push(request.type)
+            return new Promise(() => undefined)
+        })
+        const target = await openAt("")
+        expect(lost).toContain("library:list")
+        there = true
+        for (let i = 0; i < 30; i++) {
+            await wait(100)
+            expect(notice(target)).toBeNull()
+            expect(target.textContent).not.toContain("Your library is empty")
+        }
+        expect(target.textContent).toContain("Title c")
+        const { settingsStore } = await import("./ui/stores/settings.svelte")
+        expect(settingsStore.value?.searchDisabledSourceIds).toEqual(["two.example"])
+        expect(asked("library:list")).toHaveLength(2)
+    })
+
     it("replaces the notice by the titles, the settings and the rest when the background comes late", async () => {
         const target = await openAt("")
         await wait(20_000)

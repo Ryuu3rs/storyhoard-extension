@@ -829,32 +829,72 @@ function reached(answered: boolean, answer?: BackgroundAnswer): void {
     for (const listener of reachListeners) listener(answered, answer)
 }
 
-// A page's wait for a background that has not been there yet, or undefined once it has answered.
-let firstAnswer: (() => Promise<void> | undefined) | undefined
+// A request sent before the page had its first answer: when that answer comes, and whether the request may be
+// sent a second time although the background could already have it.
+export type EarlyRequest = { firstAnswer: Promise<void>; mayRepeat: boolean }
+let earlyRequest: ((request: RuntimeRequest) => EarlyRequest | undefined) | undefined
 
-// A request that found no background was never delivered. One sent before a page had its first answer waits for
-// that answer and is sent again, so a page opened a moment before the background is registered loads as if
-// the background had only been slow. The probes that look for the background are never held.
-export function holdUntilFirstAnswer(wait: typeof firstAnswer): void {
-    firstAnswer = wait
+export function handleEarlyRequests(early: typeof earlyRequest): void {
+    earlyRequest = early
 }
 
-async function deliver<T>(request: RuntimeRequest): Promise<RuntimeResponse<T>> {
-    for (;;) {
-        const answer = request.type === "health:ping" ? undefined : firstAnswer?.()
+// Only these words mean that nobody at all heard the request. After the others the background may have.
+const NEVER_DELIVERED = /receiving end does not exist|could not establish connection/i
+
+// How long after the first answer an early request may still go unanswered. The background answers nothing before
+// its startup gate opens, so by then it has had time for a read it did get.
+const REPEAT_READ_AFTER_MS = 2_000
+const GIVE_UP_AFTER_MS = 30_000
+
+async function sendOnce<T>(request: RuntimeRequest): Promise<RuntimeResponse<T> | BackgroundUnreachableError> {
+    try {
+        const response = (await browser.runtime.sendMessage(request)) as RuntimeResponse<T> | undefined
         // Firefox answers undefined when only another open page, never the background, heard the message.
-        let message = "The background did not answer"
-        try {
-            const response = (await browser.runtime.sendMessage(request)) as RuntimeResponse<T> | undefined
-            if (typeof response === "object" && response !== null && typeof response.ok === "boolean") return response
-        } catch (error) {
-            message = errorMessage(error)
-            if (!UNREACHABLE.test(message)) throw error
-        }
-        reached(false)
-        if (!answer) throw new BackgroundUnreachableError(message)
-        await answer
+        if (typeof response === "object" && response !== null && typeof response.ok === "boolean") return response
+        return new BackgroundUnreachableError("The background did not answer")
+    } catch (error) {
+        const message = errorMessage(error)
+        if (!UNREACHABLE.test(message)) throw error
+        return new BackgroundUnreachableError(message)
     }
+}
+
+function answered<T>(said: RuntimeResponse<T> | BackgroundUnreachableError): RuntimeResponse<T> {
+    if (!(said instanceof BackgroundUnreachableError)) return said
+    reached(false)
+    throw said
+}
+
+// While the browser registers the background, it refuses a message or loses it without a word. A refused one was
+// never delivered and is sent again after the first answer. One without a word may have been lost or may only be
+// slow: a read is then asked again and the first answer counts, anything else is given up as cut off, never
+// repeated.
+async function deliver<T>(request: RuntimeRequest): Promise<RuntimeResponse<T>> {
+    const early = earlyRequest?.(request)
+    const first = sendOnce<T>(request)
+    if (!early) return answered(await first)
+
+    const { firstAnswer, mayRepeat } = early
+    const wait = mayRepeat ? REPEAT_READ_AFTER_MS : GIVE_UP_AFTER_MS
+    const outcome = await Promise.race([
+        first,
+        firstAnswer.then(() => new Promise<undefined>(resolve => setTimeout(resolve, wait)))
+    ])
+    if (outcome instanceof BackgroundUnreachableError) {
+        if (!mayRepeat && !NEVER_DELIVERED.test(outcome.message)) return answered(outcome)
+        reached(false)
+        await firstAnswer
+        return answered(await sendOnce<T>(request))
+    }
+    if (outcome) return outcome
+    if (!mayRepeat) throw new Error("The message channel closed before the background answered")
+
+    const again = sendOnce<T>(request)
+    const late = first.then(
+        said => (said instanceof BackgroundUnreachableError ? again : said),
+        () => again
+    )
+    return answered(await Promise.race([late, again]))
 }
 
 export async function sendRuntimeMessage<T>(request: RuntimeRequest): Promise<T> {
