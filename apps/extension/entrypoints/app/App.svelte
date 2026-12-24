@@ -1501,6 +1501,7 @@
     let usageNoticeShown = $state<boolean | undefined>(undefined)
     // Switching community on in Settings asks with the same card rather than turning it on: only Turn on does.
     let consentRequested = $state(false)
+    let consentAskedFrom = $state.raw<Element | null>(null)
     let consentCard = $state<HTMLElement>()
     const showConsentCard = $derived(
         (nav.section === "Stats" || nav.section === "Settings") &&
@@ -1558,13 +1559,22 @@
         }
         communityProfile = await sendRuntimeMessage<CommunityProfile>({ type: "community:toggle", enabled })
     }
-    async function requestCommunityConsent(input: HTMLInputElement) {
+    function requestCommunityConsent(input: HTMLInputElement) {
         input.checked = false
         consentRequested = true
-        await tick()
-        consentCard?.scrollIntoView({ block: "nearest" })
-        consentCard?.querySelector<HTMLButtonElement>(".consent-accept")?.focus()
+        consentAskedFrom = document.activeElement
     }
+    // The card waits for the profile, which can still be loading when the switch is flipped. By the time it comes the
+    // reader may be somewhere else, and a key pressed there must not land on Turn on.
+    $effect(() => {
+        if (nav.section !== "Settings") consentAskedFrom = null
+        if (!consentAskedFrom || !consentCard) return
+        const stillThere = document.activeElement === consentAskedFrom
+        consentAskedFrom = null
+        if (!stillThere) return
+        consentCard.scrollIntoView({ block: "nearest" })
+        consentCard.querySelector<HTMLButtonElement>(".consent-accept")?.focus()
+    })
     // Consent card: Accept turns community on (the handler stamps the consent version and
     // auto-registers a random username), and a toast names the username it was given.
     async function acceptConsent() {
