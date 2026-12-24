@@ -64,6 +64,14 @@ export function addressDecimalText(written: string): string {
     return written.replace(/[-_](?:part[-_])?/i, ".")
 }
 
+// Each part of a whole chapter an address names, as a decimal, whatever word stands before the number
+// ("episode-5-part-2" is 5.2 of chapter 5).
+export function partNumbersIn(address: string, chapterNumber: number): number[] {
+    if (!Number.isInteger(chapterNumber)) return []
+    const parts = address.matchAll(new RegExp(`(?<![\\d.])0*(${chapterNumber}${PART})`, "gi"))
+    return [...parts].map(part => Number(addressDecimalText(part[1]!)))
+}
+
 // Of two addresses read as one chapter number, whether the first is that chapter more plainly: nothing says so of
 // "chapter-12-5-the-title" when "chapter-12" is there too. Only what comes after the shared part of the two is compared,
 // so a number in the series name says nothing.

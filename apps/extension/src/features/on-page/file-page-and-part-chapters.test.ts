@@ -397,6 +397,50 @@ describe("a chapter published in parts", () => {
         })
     })
 
+    // A title whose row 5, from an older list, is one of the parts of that chapter.
+    const withPartAsFive = async (part: string, added: boolean, list: [string, number][], from = at("4-the-road")) => {
+        const source = added ? "reader.example" : SITE
+        const id = `${source}:manga:lantern-keeper`
+        const rowId = (number: number) => `${source}:chapter:lantern-keeper:${number}`
+        const row = ([path, number]: [string, number]) => ({
+            id: rowId(number),
+            mangaId: id,
+            sourceId: source,
+            title: `Ch.${number}`,
+            url: ORIGIN + path,
+            sortKey: number
+        })
+        if (added) addSiteFrom(from)
+        const held: [string, number][] = [list.at(-1)!, [part, 5]]
+        const name = { name: "Lantern Keeper", series: "/manga/lantern-keeper" }
+        await stored("lantern-keeper", { ...name, chapters: held, source })
+        await Promise.all([db.chapters.clear(), db.progress.clear()])
+        await db.chapters.bulkPut(held.map(row))
+        const reading = { mangaId: id, chapterId: rowId(5) }
+        await db.progress.put({ ...reading, pageIndex: 0, pageCount: 1, completed: true, updatedAt: 1 })
+        await db.historyEvents.bulkAdd([
+            { ...reading, type: "started", occurredAt: 1 },
+            { ...reading, type: "completed", occurredAt: 1 }
+        ])
+        await db.manga.update(id, { lastReadChapterId: rowId(5), latestChapterId: rowId(5) })
+        const check = () =>
+            applyUpdateCheckResult({
+                mangaId: id,
+                chapters: list.map(row),
+                latest: row(list[0]!),
+                previousLatestChapterId: rowId(5),
+                previousLatestChapterNumber: 5,
+                profileListed: true
+            })
+        const paths = list.map(([path]) => path)
+        return {
+            open: (path: string): Promise<unknown> => (added ? visit(path) : visitUnadded(path)),
+            list: (): Promise<unknown> =>
+                added ? check() : recordPageList(list.find(([, number]) => number === 5)![0], paths),
+            readTo: async () => (await db.manga.get(id))!.lastReadChapterNumber!
+        }
+    }
+
     describe("beside the whole chapter, on a title whose old row 5 is one of the parts", () => {
         const GATE = at("5-the-gate")
         const PARTS = [at("5-part-1"), at("5-part-2")] as const
@@ -407,50 +451,7 @@ describe("a chapter published in parts", () => {
             [GATE, 5],
             [at("4"), 4]
         ]
-        const older = async (part: string, added = false) => {
-            const source = added ? "reader.example" : SITE
-            const id = `${source}:manga:lantern-keeper`
-            const rowId = (number: number) => `${source}:chapter:lantern-keeper:${number}`
-            const row = ([path, number]: [string, number]) => ({
-                id: rowId(number),
-                mangaId: id,
-                sourceId: source,
-                title: `Ch.${number}`,
-                url: ORIGIN + path,
-                sortKey: number
-            })
-            if (added) addSiteFrom(at("4-the-road"))
-            const held: [string, number][] = [
-                [at("4"), 4],
-                [part, 5]
-            ]
-            const name = { name: "Lantern Keeper", series: "/manga/lantern-keeper" }
-            await stored("lantern-keeper", { ...name, chapters: held, source })
-            await Promise.all([db.chapters.clear(), db.progress.clear()])
-            await db.chapters.bulkPut(held.map(row))
-            const reading = { mangaId: id, chapterId: rowId(5) }
-            await db.progress.put({ ...reading, pageIndex: 0, pageCount: 1, completed: true, updatedAt: 1 })
-            await db.historyEvents.bulkAdd([
-                { ...reading, type: "started", occurredAt: 1 },
-                { ...reading, type: "completed", occurredAt: 1 }
-            ])
-            await db.manga.update(id, { lastReadChapterId: rowId(5), latestChapterId: rowId(5) })
-            const check = () =>
-                applyUpdateCheckResult({
-                    mangaId: id,
-                    chapters: LIST.map(row),
-                    latest: row(LIST[0]!),
-                    previousLatestChapterId: rowId(5),
-                    previousLatestChapterNumber: 5,
-                    profileListed: true
-                })
-            const paths = LIST.map(([path]) => path)
-            return {
-                open: (path: string): Promise<unknown> => (added ? visit(path) : visitUnadded(path)),
-                list: (): Promise<unknown> => (added ? check() : recordPageList(GATE, paths)),
-                readTo: async () => (await db.manga.get(id))!.lastReadChapterNumber!
-            }
-        }
+        const older = (part: string, added = false) => withPartAsFive(part, added, LIST)
         // Each chapter read, with how many history entries it has.
         const read = async () => {
             const events = await db.historyEvents.toArray()
@@ -473,6 +474,24 @@ describe("a chapter published in parts", () => {
             expect(await numbers()).toEqual([4, 5, 5.1, 5.2, 6])
             expect(await read()).toEqual({ [GATE]: 2, [part]: 2 })
             expect(await readTo()).toBe(number)
+        })
+
+        it("a series with a part in its name keeps the whole chapter and the part", async () => {
+            const series = "/manga/area-5-part-2"
+            const chapters: [string, number][] = [[`${series}/episode-5-part-2`, 5]]
+            const { id } = await stored("area-5-part-2", { name: "Area 5 Part 2", series, chapters })
+            const listed = `${SITE}:chapter:area-5-part-2:5`
+            const [chapter] = await db.chapters.toArray()
+            const [progress] = await db.progress.toArray()
+            await Promise.all([db.chapters.clear(), db.progress.clear()])
+            await db.chapters.put({ ...chapter!, id: listed })
+            await db.progress.put({ ...progress!, chapterId: listed })
+            for (const page of ["episode-5", "episode-5-part-2", "episode-5"]) await visitUnadded(`${series}/${page}`)
+            expect(await rows()).toEqual([
+                [5, `${series}/episode-5`],
+                [5.2, `${series}/episode-5-part-2`]
+            ])
+            expect((await db.manga.toArray()).map(title => title.id)).toEqual([id])
         })
 
         const SITES = [
@@ -501,9 +520,18 @@ describe("a chapter published in parts", () => {
             expect(await readTo()).toBeGreaterThanOrEqual(5)
         })
 
-        it("a part its source still numbers 5 is recorded on the row it has", async () => {
+        it.each([
+            PARTS[0],
+            `${PARTS[0]}/`,
+            `${PARTS[0]}.html`,
+            `${PARTS[0]}/1`,
+            `${PARTS[0]}#top`,
+            `${PARTS[0]}?style=list`,
+            PARTS[0].replace("chapter-5-part", "Chapter-05-Part")
+        ])("a part its source still numbers 5 is recorded on the row it has, opened as %s", async path => {
             await older(PARTS[0])
-            await trackExternalChapter({ url: ORIGIN + PARTS[0], sourceId: SITE, number: 5, numberFromSource: true })
+            const url = ORIGIN + path
+            await trackExternalChapter({ url, sourceId: SITE, number: 5, numberFromSource: true })
             expect(await rows()).toEqual([
                 [4, at("4")],
                 [5, PARTS[0]]
@@ -536,6 +564,79 @@ describe("a chapter published in parts", () => {
             expect(await numbers()).toEqual([4, 5, 5.1, 5.2, 6])
             expect(position).toBe(5.2)
         })
+    })
+
+    describe("beside the whole chapter, whatever way the site writes its chapters", () => {
+        const folder = "/manga/lantern-keeper"
+        // The address of a chapter, whether the extension reads a part in it, and the address the site is added from.
+        const SHAPES: [string, (chapter: string) => string, boolean, string][] = [
+            ...["chapter-", "ch-", "chap-", "episode-", "ep-", "issue-"].map(
+                (word): [string, (chapter: string) => string, boolean, string] => [
+                    word,
+                    chapter => `${folder}/${word}${chapter}`,
+                    true,
+                    "4-the-road"
+                ]
+            ),
+            ["bare", chapter => `${folder}/${chapter}`, false, "4"],
+            ["chapter/", chapter => `${folder}/chapter/${chapter}`, false, "4"],
+            ["episode/", chapter => `${folder}/episode/${chapter}`, false, "4"],
+            ["flat chapter-", chapter => `/lantern-keeper-chapter-${chapter}`, true, "4"],
+            ["flat episode-", chapter => `/lantern-keeper-episode-${chapter}`, true, "4"],
+            ["chapter-.html", chapter => `${folder}/chapter-${chapter}.html`, true, "4"],
+            ["episode-.html", chapter => `${folder}/episode-${chapter}.html`, true, "4"],
+            ["chapter-/1", chapter => `${folder}/chapter-${chapter}/1`, true, "4-the-road"],
+            ["chapter//1.html", chapter => `${folder}/chapter/${chapter}/1.html`, false, "4"]
+        ]
+        const RUNS = SHAPES.flatMap(([name, make, parts, from]) =>
+            [1, 2, 3, 4, 5, 6].flatMap(seed =>
+                [false, true].map(added => ({ name, make, parts, from: make(from), seed, added }))
+            )
+        )
+        const readPaths = async () => {
+            const done = new Set((await db.progress.toArray()).filter(row => row.completed).map(row => row.chapterId))
+            return (await db.chapters.toArray()).filter(row => done.has(row.id)).map(row => new URL(row.url).pathname)
+        }
+        it.each(RUNS)(
+            "$name keeps every chapter opened (added: $added, seed $seed)",
+            async ({ make, parts, from, seed, added }) => {
+                let state = seed * 104729
+                const random = () => (state = (state * 1103515245 + 12345) & 0x7fffffff) / 0x80000000
+                const whole = make("5")
+                const both = [make("5-part-1"), make("5-part-2")] as const
+                const list: [string, number][] = [
+                    [make("6"), 6],
+                    [both[1], 5.2],
+                    [both[0], 5.1],
+                    [whole, 5],
+                    [make("4"), 4]
+                ]
+                const title = await withPartAsFive(
+                    both[seed % 2]!,
+                    added,
+                    parts ? list : list.filter(row => row[1] % 1 === 0),
+                    from
+                )
+                const steps = [whole, whole, ...both, "list", "list"]
+                    .map(step => ({ step, at: random() }))
+                    .sort((a, b) => a.at - b.at)
+                    .map(({ step }) => step)
+                const opened: string[] = []
+                let position = await title.readTo()
+                for (const step of steps) {
+                    if (step === "list") await title.list()
+                    else {
+                        const visited = (await title.open(step)) as { supported?: boolean; tracked?: boolean }
+                        expect(visited.tracked ?? visited.supported, step).toBe(step === whole || parts)
+                        if (step === whole || parts) opened.push(step)
+                    }
+                    expect(await readPaths(), steps.join(" ")).toEqual(expect.arrayContaining(opened))
+                    expect(await title.readTo(), steps.join(" ")).toBeGreaterThanOrEqual(position)
+                    position = await title.readTo()
+                }
+                expect(position).toBe(parts ? 5.2 : 5)
+            }
+        )
     })
 
     it.each([3, null])("a position set back to %s stays when a list is read", async position => {
