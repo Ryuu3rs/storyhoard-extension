@@ -397,6 +397,51 @@ describe("a chapter published in parts", () => {
         })
     })
 
+    // An older version read "chapter-5-5.html" as chapter 5.
+    describe("a half chapter in a page file, on a title whose old row 5 is that half", () => {
+        const [HALF, WHOLE] = [at("5-5.html"), at("5.html")]
+        const LIST: [string, number][] = [
+            [at("6.html"), 6],
+            [HALF, 5.5],
+            [WHOLE, 5],
+            [at("4.html"), 4]
+        ]
+        const read = async () => {
+            const done = new Set((await db.progress.toArray()).filter(row => row.completed).map(row => row.chapterId))
+            const chapters = (await db.chapters.toArray()).filter(row => done.has(row.id))
+            return chapters.map(row => new URL(row.url).pathname).sort()
+        }
+
+        it.each([true, false])("a list files it as the half that was read, on an added site: %s", async added => {
+            const { list, readTo } = await withPartAsFive(HALF, added, LIST)
+            await list()
+            expect(await rows()).toEqual(LIST.map(([path, number]) => [number, path]).reverse())
+            expect(await read()).toEqual([HALF])
+            expect(await readTo()).toBe(5.5)
+        })
+
+        it.each([
+            ["before", [WHOLE, HALF]],
+            ["after", [HALF, WHOLE]]
+        ])("the whole chapter opened %s it stays a chapter of its own", async (_when, order) => {
+            const { open, list, readTo } = await withPartAsFive(HALF, false, LIST)
+            for (const path of order) await open(path)
+            for (const step of [async () => {}, list]) {
+                await step()
+                expect(await read()).toEqual([HALF, WHOLE].sort())
+                expect(await readTo()).toBe(5.5)
+            }
+            expect(await numbers()).toEqual([4, 5, 5.5, 6])
+        })
+
+        it("the day of a date is no half chapter", async () => {
+            const dated = at("5-2024-05-06.html")
+            const { open } = await withPartAsFive(dated, false, [[WHOLE, 5], ...LIST.slice(3)])
+            await open(WHOLE)
+            expect(await numbers()).toEqual([4, 5])
+        })
+    })
+
     // A title whose row 5, from an older list, is one of the parts of that chapter.
     const withPartAsFive = async (part: string, added: boolean, list: [string, number][], from = at("4-the-road")) => {
         const source = added ? "reader.example" : SITE

@@ -697,6 +697,15 @@ export function partsFiledWhole(stored: readonly ChapterRecord[], listed: readon
     )
 }
 
+// The parts of a chapter an address names (see partNumbersIn) and the half chapter a page file is named after, which
+// an older release read as the whole number too ("chapter-12-5.html" as 12). The day of a date is no half chapter.
+const HALF_IN_FILE = /(?<![\d.]|\d[-_])0*(\d+)[-_](\d\d?)\.[a-z]{3,5}(?=$|[?#])/gi
+
+function partsNamedIn(address: string, whole: number): number[] {
+    const files = [...address.matchAll(HALF_IN_FILE)].filter(([, number]) => Number(number) === whole)
+    return [...partNumbersIn(address, whole), ...files.map(([, , half]) => Number(`${whole}.${half}`))]
+}
+
 // Whether a visit was filed under the whole number of a chapter published in parts ("chapter-5-part-2" once read as 5),
 // or of a half chapter whose site was not known yet to end every address in the same words ("chapter-12-5-vf"), and
 // this is that part or half.
@@ -709,7 +718,7 @@ export function isPartFiledWhole(
     return (
         address !== undefined &&
         address === chapterAddressKey(chapter.url) &&
-        (partNumbersIn(chapter.url, visit.sortKey).includes(chapter.sortKey) ||
+        (partsNamedIn(chapter.url, visit.sortKey).includes(chapter.sortKey) ||
             misreadFrom(chapter.url, chapter.sortKey, visit.sortKey) === "title")
     )
 }
@@ -785,7 +794,7 @@ export async function foldMisreadList(
 // name of the series, so the row's has to name one more, and that of the whole chapter can name a part behind its path
 // ("?from=chapter-5-part-2"), so the paths alone can show it too.
 function isPartOnlyOf(row: ChapterRecord, url: string): boolean {
-    const names = (address: string) => partNumbersIn(address, row.sortKey).length
+    const names = (address: string) => partsNamedIn(address, row.sortKey).length
     const path = (address: string) => address.split(/[?#]/)[0]!
     return names(row.url) > names(url) || names(path(row.url)) > names(path(url))
 }

@@ -39,10 +39,6 @@ const wrong = (sites: ReaderSite[], look: (site: ReaderSite) => unknown) =>
         })
     )
 
-// Read by 0.35.3 as whole chapters, so a half and the whole one before it became one row.
-const READ_AS_ONE = ["file-added", "file-seen"]
-const others = SITES.filter(site => !READ_AS_ONE.includes(site.name))
-
 describe.each(["check", "visit"] as const)("a library of 0.35.3, after the update a %s first", first => {
     const steps: Step[] = []
     const account = new FakeAccount()
@@ -89,8 +85,8 @@ describe.each(["check", "visit"] as const)("a library of 0.35.3, after the updat
         await firstSync("the last sync")
     }, 60_000)
 
-    const over = (look: (now: Kept, before: Kept, site: ReaderSite, step: Step) => unknown, sites = SITES) =>
-        wrong(sites, site =>
+    const over = (look: (now: Kept, before: Kept, site: ReaderSite, step: Step) => unknown) =>
+        wrong(SITES, site =>
             steps.slice(1).flatMap((step, index) => {
                 const found = look(step.kept[site.name]!, steps[index]!.kept[site.name]!, site, step)
                 return found === undefined ? [] : [`${step.name}: ${JSON.stringify(found)}`]
@@ -111,7 +107,7 @@ describe.each(["check", "visit"] as const)("a library of 0.35.3, after the updat
             )
             return found.length > 0 ? now.chapters : undefined
         }
-        expect(over(twice, others)).toEqual({})
+        expect(over(twice)).toEqual({})
     })
 
     it("keeps every chapter that was read marked as read, with its place in the history", () => {
@@ -120,7 +116,7 @@ describe.each(["check", "visit"] as const)("a library of 0.35.3, after the updat
             const gone = before.chapters.filter(([ending, , done]) => done && !kept.has(ending))
             return gone.length > 0 ? gone : undefined
         }
-        expect(over(lost, others)).toEqual({})
+        expect(over(lost)).toEqual({})
     })
 
     it("never lowers a reading position", () => {
@@ -208,9 +204,9 @@ describe.each(["check", "visit"] as const)("a library of 0.35.3, after the updat
     })
 })
 
-// Wrong today. Once fixed, READ_AS_ONE goes.
+// Read by 0.35.3 as chapter 11, so the half and the whole one before it became one row.
 describe("a half chapter in an .html address, read in 0.35.3", () => {
-    it.fails.each(["check", "visit"] as const)("stays one entry, marked as read, after a %s", async first => {
+    it.each(["check", "visit"] as const)("stays one entry, marked as read, after a %s", async first => {
         const { site, at } = LIBRARY.find(({ site }) => site.name === "file-added")!
         const worker = await startWorker(ENTRY, { page: page(site => site.before) }, released)
         if (first === "check") await worker.check()
