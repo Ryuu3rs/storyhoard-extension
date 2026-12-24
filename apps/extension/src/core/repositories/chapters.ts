@@ -1,5 +1,5 @@
 import type { ChapterRecord, MangaRecord, SourceLinkRecord, ReadingProgress } from "@amr/contracts"
-import { isNumberedChapter, isPlainerAddress, partNumbersIn, sanitizePageText } from "@amr/source-sdk"
+import { halvesByEnding, isNumberedChapter, isPlainerAddress, partNumbersIn, sanitizePageText } from "@amr/source-sdk"
 import { trackTitles, db, type LibraryManga, trackKeys, TITLE_STORES } from "../db/database"
 import { rekeyManga } from "./library"
 import { captureTitle, applyLatest, isOnAnotherSite } from "./titles"
@@ -191,16 +191,22 @@ async function withPlainAddress(visited: ChapterRecord): Promise<ChapterRecord> 
 }
 
 // Chapters read as whole numbers, each under the row the title already holds it by when that is a real half chapter
-// (see realHalfOf) and the list has no other chapter with that number. Every list and visit goes through this before it
-// is stored.
+// (see realHalfOf) or its own rows show that the words after the number are the site's (see halvesByEnding), and the
+// list has no other chapter with that number. Every list and visit goes through this before it is stored.
 export function underTheirHalves<T extends ChapterRecord>(
     chapters: readonly T[],
     stored: readonly ChapterRecord[],
     listed: readonly ChapterRecord[] = chapters
 ): T[] {
-    if (stored.every(row => Number.isInteger(row.sortKey))) return [...chapters]
+    const halfOf = halvesByEnding(stored.map(row => row.url))
+    const asHalf = (chapter: T) => {
+        const sortKey = halfOf(chapter.url, chapter.sortKey)
+        if (sortKey === undefined || !chapter.id.endsWith(`:${chapter.sortKey}`)) return undefined
+        const title = chapter.title.replace(new RegExp(`^Ch\\.${chapter.sortKey}(?!\\d)`), `Ch.${sortKey}`)
+        return { id: chapter.id.replace(/\d+$/, String(sortKey)), sortKey, title }
+    }
     return chapters.map(chapter => {
-        const half = realHalfOf(chapter.url, chapter.sortKey, stored)
+        const half = realHalfOf(chapter.url, chapter.sortKey, stored) ?? asHalf(chapter)
         return half && listed.every(other => other.sortKey !== half.sortKey)
             ? { ...chapter, id: half.id, sortKey: half.sortKey, title: half.title }
             : chapter
@@ -1158,7 +1164,11 @@ export async function trackExternalChapter(input: {
 
             const stored = number === undefined ? [] : await db.chapters.where("mangaId").equals(manga.id).toArray()
             const readBySource = number === given
-            if (number !== undefined) number = realHalfOf(url, number, stored)?.sortKey ?? number
+            if (number !== undefined) {
+                const half =
+                    realHalfOf(url, number, stored)?.sortKey ?? halvesByEnding(stored.map(c => c.url))(url, number)
+                number = half ?? number
+            }
 
             const answer = {
                 tracked: true,

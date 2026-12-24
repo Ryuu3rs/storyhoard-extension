@@ -148,6 +148,43 @@ describe("a profile stored by 0.35.3", () => {
     })
 })
 
+describe("words the pattern itself names after the number", () => {
+    const pattern = (post: string) => `^/manga/([^/]+)/chapter-(${OLD_NUMBER})${post}/?$`
+
+    it.each(
+        ["-vf", "-online", "-read-online", "-manga", "-free", "-team-nobody", "-vf\\.html", "_vf"].flatMap(post =>
+            [
+                ["12", "12"],
+                ["12-5", "12.5"],
+                ["12_5", "12.5"],
+                ["12.5", "12.5"],
+                ["12-05", "12.05"],
+                ["12-105", "12"],
+                ["12-98765", "12"]
+            ].map(([number, read]) => [post, number!, read!])
+        )
+    )("ending in %s: %s is %s", (post, number, read) => {
+        const path = `/manga/demo-title/chapter-${number}${post.replaceAll("\\", "")}`
+        expect(addressNumberText(pattern(post), path)).toBe(read)
+    })
+
+    it.each([
+        ["14-2", "-years-later"],
+        ["14-1", "-year-gap"],
+        ["14-3", "-days-left"],
+        ["14-24", "-hours"],
+        ["14-1", "-v-1"]
+    ])("that count or continue the second number keep it out: %s%s is 14", (number, post) => {
+        expect(addressNumberText(pattern(post), `/manga/demo-title/chapter-${number}${post}`)).toBe("14")
+    })
+
+    it("say nothing when the pattern was drawn from this very address", () => {
+        const path = "/demo-title-chapter-12-5-enemies"
+        const { chapterMatch } = deriveChapterShape(path)!
+        expect(addressNumberText(chapterMatch, path, true)).toBe("12")
+    })
+})
+
 describe("a list and a visit", () => {
     const paths = ["14-2-years-later", "13-5", "12-5-the-title", "11-5.html", "10-2024-01-05"].map(
         ending => `/manga/demo-title/chapter-${ending}`

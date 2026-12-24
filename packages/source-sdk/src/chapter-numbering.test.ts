@@ -5,6 +5,7 @@ import {
     UNNUMBERED_SORT_KEY,
     addressDecimalText,
     assignListSortKeys,
+    halvesByEnding,
     isNumberedChapter,
     isPlainerAddress,
     latestNumberedChapter,
@@ -359,6 +360,35 @@ describe("isPlainerAddress with a number in the series name", () => {
         expect(isPlainerAddress(at("2"), at("2-5-the-title"), 2)).toBe(true)
         expect(isPlainerAddress(at("2-5-the-title"), at("2"), 2)).toBe(false)
         expect(isPlainerAddress(at("12-5"), at("12-5-3-the-title"), 12.5)).toBe(true)
+    })
+})
+
+describe("halvesByEnding", () => {
+    const at = (chapter: string) => `https://reader.example/manga/demo/chapter-${chapter}`
+    const siblings = (...chapters: string[]) => halvesByEnding(chapters.map(at))
+
+    it.each(["-vf", "-read-online", "_vf", "-vf/", "-vf?from=list"])("reads the half before %s", ending => {
+        const halfOf = siblings(`12${ending}`, `11${ending}`)
+        expect(halfOf(at(`12-5${ending}`), 12)).toBe(12.5)
+        expect(halfOf(at(`12_5${ending}`), 12)).toBe(12.5)
+        expect(halfOf(at(`12${ending}`), 12)).toBeUndefined()
+        expect(halfOf(at(`12-105${ending}`), 12)).toBeUndefined()
+    })
+
+    it.each([
+        ["no other chapter", []],
+        ["one other chapter", ["16-years-later"]],
+        ["the same chapter twice", ["16-years-later", "16-years-later"]],
+        ["other titles", ["12-the-big-fight", "13-2-enemies", "11-home"]],
+        ["other half chapters", ["12-2-years-later", "13-2-years-later"]]
+    ])("leaves a title alone beside %s", (_, chapters) => {
+        expect(siblings(...chapters)(at("14-2-years-later"), 14)).toBeUndefined()
+    })
+
+    it("compares the part of the address that has the chapter, in whatever folder it is", () => {
+        const halfOf = halvesByEnding(["/read/v1/demo-chapter-3-vf", "/read/v1/demo-chapter-4-vf"])
+        expect(halfOf("https://reader.example/read/v2/demo-chapter-12-5-vf", 12)).toBe(12.5)
+        expect(halfOf("https://reader.example/read/v2/other-chapter-12-5-vf", 12)).toBeUndefined()
     })
 })
 
