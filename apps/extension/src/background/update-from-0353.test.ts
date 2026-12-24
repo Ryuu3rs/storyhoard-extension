@@ -39,10 +39,6 @@ const wrong = (sites: ReaderSite[], look: (site: ReaderSite) => unknown) =>
         })
     )
 
-// Read by 0.35.3 as whole chapters, so a half and the whole one before it became one row.
-const READ_AS_ONE = ["file-added", "file-seen"]
-const others = SITES.filter(site => !READ_AS_ONE.includes(site.name))
-
 describe.each(["check", "visit"] as const)("a library of 0.35.3, after the update a %s first", first => {
     const steps: Step[] = []
     const account = new FakeAccount()
@@ -89,8 +85,8 @@ describe.each(["check", "visit"] as const)("a library of 0.35.3, after the updat
         await firstSync("the last sync")
     }, 60_000)
 
-    const over = (look: (now: Kept, before: Kept, site: ReaderSite, step: Step) => unknown, sites = SITES) =>
-        wrong(sites, site =>
+    const over = (look: (now: Kept, before: Kept, site: ReaderSite, step: Step) => unknown) =>
+        wrong(SITES, site =>
             steps.slice(1).flatMap((step, index) => {
                 const found = look(step.kept[site.name]!, steps[index]!.kept[site.name]!, site, step)
                 return found === undefined ? [] : [`${step.name}: ${JSON.stringify(found)}`]
@@ -111,7 +107,7 @@ describe.each(["check", "visit"] as const)("a library of 0.35.3, after the updat
             )
             return found.length > 0 ? now.chapters : undefined
         }
-        expect(over(twice, others)).toEqual({})
+        expect(over(twice)).toEqual({})
     })
 
     it("keeps every chapter that was read marked as read, with its place in the history", () => {
@@ -120,7 +116,7 @@ describe.each(["check", "visit"] as const)("a library of 0.35.3, after the updat
             const gone = before.chapters.filter(([ending, , done]) => done && !kept.has(ending))
             return gone.length > 0 ? gone : undefined
         }
-        expect(over(lost, others)).toEqual({})
+        expect(over(lost)).toEqual({})
     })
 
     it("never lowers a reading position", () => {
@@ -208,9 +204,9 @@ describe.each(["check", "visit"] as const)("a library of 0.35.3, after the updat
     })
 })
 
-// Wrong today. Once fixed, READ_AS_ONE goes.
+// Read by 0.35.3 as chapter 11, so the half and the whole one before it became one row.
 describe("a half chapter in an .html address, read in 0.35.3", () => {
-    it.fails.each(["check", "visit"] as const)("stays one entry, marked as read, after a %s", async first => {
+    it.each(["check", "visit"] as const)("stays one entry, marked as read, after a %s", async first => {
         const { site, at } = LIBRARY.find(({ site }) => site.name === "file-added")!
         const worker = await startWorker(ENTRY, { page: page(site => site.before) }, released)
         if (first === "check") await worker.check()
@@ -218,6 +214,94 @@ describe("a half chapter in an .html address, read in 0.35.3", () => {
         const { chapters } = keptOf(await worker.save(), site)
         expect(chapters.filter(([, , read]) => read)).toEqual([["11-5", 11.5, true, true]])
     })
+
+    const PATHS = ["file-added", "file-seen"].flatMap(name =>
+        [
+            ["11", "11-5", "check"],
+            ["11", "check", "11-5"],
+            ["11-5", "11", "check"],
+            ["check", "11", "11-5"],
+            ["12", "11", "check"],
+            ["11", "11", "check"]
+        ].map(order => [name, order] as const)
+    )
+    it.each(PATHS)("%s keeps its mark and its row, opened in the order %j", async (name, order) => {
+        const { site, at } = LIBRARY.find(({ site }) => site.name === name)!
+        const worker = await startWorker(ENTRY, { page: page(site => site.before) }, released)
+        let { position } = keptOf(await worker.save(), site)
+        for (const step of order) {
+            if (step === "check") await worker.check()
+            else await worker.visit(at(step))
+            const now = keptOf(await worker.save(), site)
+            const half = now.chapters.find(([ending]) => ending === "11-5")
+            expect(half?.slice(2), step).toEqual([true, true])
+            expect(now.position, step).toBeGreaterThanOrEqual(position!)
+            expect(now.lowered).toBe(false)
+            position = now.position
+        }
+        const opened = new Set(["11-5", ...order.filter(step => step !== "check")])
+        const { chapters } = keptOf(await worker.save(), site)
+        expect(chapters).toContainEqual(["11-5", 11.5, true, true])
+        expect(position).toBe(opened.has("12") ? 12 : 11.5)
+        expect(
+            chapters
+                .filter(([, , read]) => read)
+                .map(([ending]) => ending)
+                .sort()
+        ).toEqual([...opened].sort())
+        expect(new Set(chapters.map(([, number]) => number)).size).toBe(chapters.length)
+    })
+})
+
+describe("two devices with a half chapter in an .html address, read in 0.35.3", () => {
+    const DEVICES = { A: "11", B: "11-5" } as const
+    type Device = keyof typeof DEVICES
+    const ORDERS = [
+        "A B sA sB sA",
+        "B A sA sB sA",
+        "A sA B sB sA",
+        "B sB A sA sB",
+        "sB A sA B sB sA",
+        "A sA sB B sB sA"
+    ]
+    it.each(ORDERS)(
+        "one opens the whole chapter, the other the half, in the order %s",
+        async order => {
+            const files = LIBRARY.filter(({ site }) => site.form === "file")
+            const account = new FakeAccount()
+            account.holds(structuredClone(released.account))
+            const web = {
+                page: page(site => site.before),
+                api: (url: URL, init: RequestInit | undefined) => accountAnswer(account, url, init)
+            }
+            const saved: Record<Device, SavedDevice> = { A: released, B: structuredClone(released) }
+            let now = released.at
+            for (const step of order.split(" ")) {
+                const device = step.at(-1) as Device
+                const worker = await startWorker(ENTRY, web, { ...saved[device], at: now })
+                if (step.startsWith("s")) {
+                    await worker.ask(LINK)
+                    await worker.ask({ type: "account:sync" })
+                } else for (const { at } of files) await worker.visit(at(DEVICES[device]))
+                const before = saved[device]
+                saved[device] = await worker.save()
+                now = saved[device].at
+                for (const { site } of files) {
+                    const [was, is] = [keptOf(before, site), keptOf(saved[device], site)]
+                    expect(is.position, `${site.name} ${step}`).toBeGreaterThanOrEqual(was.position!)
+                    expect([is.titles, is.lowered]).toEqual([1, false])
+                    const marks = is.chapters.flatMap(([ending, , read]) => (read ? [ending] : []))
+                    expect(marks, `${site.name} ${step}`).toContain("11-5")
+                }
+            }
+            for (const { site } of files) {
+                expect([keptOf(saved.A, site).position, keptOf(saved.B, site).position]).toEqual([11.5, 11.5])
+                const rows = [...account.rows.values()].filter(row => !row.deleted && row["title"] === site.title)
+                expect(rows.map(row => row["lastReadChapterNumber"])).toEqual([11.5])
+            }
+        },
+        60_000
+    )
 })
 
 it("restores a backup of 0.35.3 and goes on from it", async () => {
