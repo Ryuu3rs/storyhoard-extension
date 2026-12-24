@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest"
 import { FORMS, siteOf, webOf, type ReaderSite } from "../test-support/chapter-sites"
 import { accountAnswer, FakeAccount } from "../test-support/fake-account"
 import { keptOf } from "../test-support/released-library"
-import { startWorker, type SavedDevice, type Web, type WholeWorker } from "../test-support/whole-worker"
+import { rowsOf, startWorker, type SavedDevice, type Web, type WholeWorker } from "../test-support/whole-worker"
 
 // A half chapter and the whole one before it are two chapters whichever is opened first, on every form of address: each
 // keeps its row, its read mark and its place in the history, and the position is the furthest one. Some addresses
@@ -39,6 +39,15 @@ const addFrom = async (worker: WholeWorker, url: string) => {
 }
 
 let listShown = false
+// Lists with whole addresses, as a page gives them, without the links to `unlisted`.
+const absolute =
+    (page: Web["page"], unlisted: string[] = []): Web["page"] =>
+    address => {
+        const found = page(address)
+        if (!found) return undefined
+        const links = found.links.filter(link => !unlisted.includes(link.href))
+        return { ...found, links: links.map(link => ({ ...link, href: new URL(link.href, address).href })) }
+    }
 const pageOf = (sites: ReaderSite[]): Web["page"] => {
     const seriesPage = webOf(sites, site => site.before.slice(0, 1))
     const chapterPage = webOf(
@@ -46,11 +55,10 @@ const pageOf = (sites: ReaderSite[]): Web["page"] => {
         site => site.before,
         () => listShown
     )
-    return address => {
+    return absolute(address => {
         const isSeries = sites.some(site => site.seriesUrl === address.replace(/\/$/, ""))
-        const page = (isSeries ? seriesPage : chapterPage)(address)
-        return page && { ...page, links: page.links.map(link => ({ ...link, href: new URL(link.href, address).href })) }
-    }
+        return (isSeries ? seriesPage : chapterPage)(address)
+    })
 }
 
 const kept = (device: SavedDevice, site: ReaderSite) => {
@@ -95,6 +103,78 @@ describe.each(CASES)("a half chapter and its whole one on a site %s, with %s", (
         },
         60_000
     )
+})
+
+// A reader that puts the page in the address, or a slash at its end, in one of the two only.
+describe("a half chapter and its whole one at addresses that end differently", () => {
+    const [folder, flat] = ["ending", "flat-ending"].map(form => siteOf(form, "ends")) as [ReaderSite, ReaderSite]
+    const pages = (site: ReaderSite, ending: string, ...at: number[]) => at.map(page => site.at(ending, { page }))
+    const ENDS: [string, ReaderSite, half: string[], whole: string[]][] = [
+        ["the half read to page 3", folder, pages(folder, "11-5-vf", 1, 2, 3), pages(folder, "11-vf", 1)],
+        ["both read to page 2", folder, pages(folder, "11-5-vf", 1, 2), pages(folder, "11-vf", 1, 2)],
+        ["no page on the whole one", folder, pages(folder, "11-5-vf", 2), [folder.at("11-vf")]],
+        ["a slash behind the half", folder, [`${folder.at("11-5-vf")}/`], [folder.at("11-vf")]],
+        ["a slash behind the whole one", flat, [flat.at("11-5-vf")], [`${flat.at("11-vf")}/`]]
+    ]
+    describe.each(["half", "whole"])("the %s first", first => {
+        it.each(ENDS)("stay two read chapters: %s", async (_, site, half, whole) => {
+            const worker = await startWorker(ENTRY, { page: pageOf([site]) })
+            listShown = false
+            for (const url of first === "half" ? [...half, ...whole] : [...whole, ...half]) await worker.visit(url)
+            const device = await worker.save()
+            const readings = rowsOf<{ type: string }>(device, "historyEvents").filter(
+                ({ type }) => type === "completed"
+            )
+            const { position, chapters } = keptOf(device, site)
+            const rows = chapters.map(([, ...row]) => row)
+            expect({ position, rows, readings: readings.length }).toEqual({
+                position: 11.5,
+                rows: [
+                    [11, true, true],
+                    [11.5, true, true]
+                ],
+                readings: 2
+            })
+        })
+    })
+})
+
+// Not to be guessed: "/2-5-demo/3" can be a series and its chapter, so a part that also names the series says nothing
+// while a page follows it (see misreadFrom).
+it.fails("known to be wrong: a half on page 3 of an address without a series folder keeps its row", async () => {
+    const site = siteOf("flat-ending", "late")
+    const worker = await startWorker(ENTRY, { page: pageOf([site]) })
+    listShown = false
+    await worker.visit(site.at("11-5-vf", { page: 3 }))
+    await worker.visit(site.at("11-vf", { page: 1 }))
+    expect(keptOf(await worker.save(), site).chapters).toHaveLength(2)
+})
+
+// A site can call a second upload by the number of the first and list only that one. A list, a visit and the split all
+// read the number from the address, so they agree and no round adds anything.
+it("a second upload listed as the same chapter settles, with the first one opened between checks", async () => {
+    const sites = Object.keys(FORMS).flatMap((form): ReaderSite[] => {
+        const site = siteOf(form, "second")
+        const [half, whole] = [halfOf(site), site.before[1]!]
+        return half && whole[1] === 11 ? [{ ...site, before: [site.before[0]!, whole, [half[0], 11]] }] : []
+    })
+    const worker = await startWorker(ENTRY, {
+        page: absolute(
+            webOf(sites, site => site.before),
+            sites.map(site => new URL(site.at(site.before[1]![0])).pathname)
+        )
+    })
+    for (const site of sites) await addFrom(worker, site.at(site.before[0]![0]))
+    const rounds: unknown[] = []
+    for (let round = 0; round < 3; round++) {
+        for (const site of sites) await worker.visit(site.at(site.before[1]![0]))
+        await worker.check()
+        const device = await worker.save()
+        rounds.push([sites.map(site => keptOf(device, site)), rowsOf(device, "historyEvents")])
+    }
+    expect(rounds[1]).toEqual(rounds[0])
+    expect(rounds[2]).toEqual(rounds[0])
+    expect(sites.length).toBeGreaterThan(5)
 })
 
 // The number behind these is a title, a date, an id or the only half known, so nothing shows a second chapter.

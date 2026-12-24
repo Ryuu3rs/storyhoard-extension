@@ -85,6 +85,9 @@ export function isPlainerAddress(address: string, other: string, chapterNumber: 
 }
 
 const MAX_ADDRESS_LENGTH = 2000
+// What follows a chapter in its path without being part of it: a slash, or the page it is open at ("/chapter-12-vf/3").
+// Without the word in front of the number, "/2-5-demo/3" can be a series and its chapter.
+const BEHIND_CHAPTER = /(?<=(?:chapter|episode)[-_]?\d[^/]*)\/\d{1,3}\/*$|\/+$/i
 const NUMBER_HERE = new RegExp(`^\\d+${ADDRESS_DECIMAL}`, "i")
 
 // Reads the half chapters of a site that puts the same words after every number ("chapter-12-vf", "chapter-12-5-vf"),
@@ -95,14 +98,15 @@ const NUMBER_HERE = new RegExp(`^\\d+${ADDRESS_DECIMAL}`, "i")
 // the whole chapter ("chapter-13-the-gate", "chapter-13-2-the-gate"). Returns the half or part an address read as the
 // whole number `read` names, if any, as text: part 10 is "13.10" and part 1 "13.1".
 export function halvesByEnding(addresses: Iterable<string>): (address: string, read: number) => string | undefined {
-    const pathOf = (address: string) => (address.length > MAX_ADDRESS_LENGTH ? "" : address.split(/[?#]/)[0]!)
+    const pathOf = (address: string) =>
+        address.length > MAX_ADDRESS_LENGTH ? "" : address.split(/[?#]/)[0]!.replace(BEHIND_CHAPTER, "")
     const around = (path: string, from: number, to: number) =>
         `${path.slice(path.lastIndexOf("/", from) + 1, from)}/${path.slice(to)}`
     const halvesIn = (path: string) =>
         [...path.matchAll(/(?<![\d.])(\d{1,6})[-_](\d\d?)(?=[-_][^\d/])/g)].map(
             ({ 0: number, 1: first, 2: part, index }) => {
                 const [whole, words] = [String(Number(first)), around(path, index, index + number.length)]
-                const [before, ...after] = words.replace(/\/$/, "").split("/")
+                const [before, ...after] = words.split("/")
                 // The folders after it tell it from the same number in the series' name.
                 return { index, whole, half: `${whole}.${part}`, words, chapter: `${whole}/${after.length}/${before}` }
             }
