@@ -1,8 +1,7 @@
 import { restartUsageWindow } from "../../core/usage-window"
 import { isPublicCoverUrl } from "../../core/cover-url"
-import { SITE_BASE } from "../../core/config"
+import { DETECTED_SOURCE_PREFIX, SITE_BASE } from "../../core/config"
 import { isChapterLink } from "../../core/chapter-link"
-import { DETECTED_SOURCE_PREFIX } from "../../core/chapter-urls"
 import type { LibraryManga } from "../../core/db/database"
 import { getProtected, removeProtected, setProtected } from "../../core/protected-store"
 

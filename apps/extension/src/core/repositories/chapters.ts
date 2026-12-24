@@ -14,7 +14,6 @@ import {
     isVisitRow,
     chapterAddressKey,
     chapterUrlWithoutPage,
-    DETECTED_SOURCE_PREFIX,
     detectedSourceIdFor,
     sameHostSlug,
     normalizedSlugOf,
@@ -31,6 +30,7 @@ import {
     chapterPage,
     type SeriesMatchers
 } from "../chapter-urls"
+import { DETECTED_SOURCE_PREFIX } from "../config"
 import { chapterNumberInPath, misreadFrom, realHalfOf } from "../chapter-number"
 import { saveProgress } from "./progress"
 import { recordFirstTitleAdded } from "./analytics"
