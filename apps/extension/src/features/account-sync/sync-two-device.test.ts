@@ -6049,6 +6049,20 @@ describe("Caught up on a title one device read past the newest listed chapter", 
         }
     })
 
+    it.each(SEEDS)("brings a dropped title back to reading on both, at the furthest chapter (seed %i)", async seed => {
+        const dropped = { readingStatus: "dropped", readingStatusUpdatedAt: 1 } as const
+        const [a, b] = await startWith({ ...stored, ...dropped, lastReadChapterNumber: 45 })
+        const steps = [() => caughtUp(a), () => caughtUp(b), () => sync(a), () => sync(b)]
+        for (const step of shuffle(steps, rng(seed))) await step()
+        await converge(a, b)
+        expect(both(a, b)).toEqual([45, 45, 45])
+        for (const device of [a, b]) {
+            expect(device.manga[0]!.readingStatus ?? null).toBeNull()
+            expect(device.manga[0]!.progressResetAt).toBeUndefined()
+            await settled(device)
+        }
+    })
+
     it.each(SEEDS)("a chapter typed lower by hand still reaches the other device (seed %i)", async seed => {
         const [a, b] = await startWith({ ...stored, lastReadChapterNumber: 45 })
         for (const step of shuffle([() => caughtUp(a), () => caughtUp(b), () => sync(b)], rng(seed))) await step()

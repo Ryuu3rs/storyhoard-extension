@@ -47,6 +47,7 @@ import { getSettings } from "../../settings"
 import { isBotBlocked, noteTitlesRemoved } from "../on-page"
 import { ensureOwnSourceVersions, matchReadChapterByUrl } from "../titles"
 import { libraryOverview, listTitles, titlesByIds, withDisplayValues } from "./library-views"
+import { effectiveReadingStatus } from "./reading-status"
 import { fetchCoverBlob } from "./covers"
 import { isPublicCoverUrl } from "../../core/cover-url"
 import { proxiedCoverUrl } from "./cover-crossorigin"
@@ -1455,7 +1456,15 @@ export const libraryHandlers: HandlerMap = {
         }
     },
 
-    "library:numbers": request => setChapterNumbers(request.mangaId, request, request.forwardOnly),
+    "library:numbers": async request => {
+        if (!request.forwardOnly) return setChapterNumbers(request.mangaId, request)
+        const { autoPauseDays } = await getSettings()
+        return setChapterNumbers(request.mangaId, request, {
+            // The On Hold flag is the reader's own and stays, so a title that has it is not brought back.
+            autoPaused: row =>
+                !row.onHold && effectiveReadingStatus(row, { autoPauseDays, now: Date.now() }) === "on-hold"
+        })
+    },
 
     "library:categories": async request => {
         await setCategories(request.mangaId, request.categories)

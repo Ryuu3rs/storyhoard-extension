@@ -58,11 +58,12 @@ Object.assign(window, {
 })
 
 type Request = { type: string; mangaId?: string }
-type Numbers = { read?: number; latest?: number }
+type Numbers = { read?: number; latest?: number; status?: "paused" | "dropped" }
 const id = (name: string) => `reader.example:manga:${name}`
-const row = (name: string, { read, latest }: Numbers) => ({
+const row = (name: string, { read, latest, status }: Numbers) => ({
     ...{ id: id(name), title: `Title ${name}`, normalizedTitle: `title ${name}`, authors: [], status: "unknown" },
     ...{ sourceId: "reader.example", sourceUrl: `https://reader.example/manga/${name}/1`, addedAt: 1, updatedAt: 1 },
+    ...(status === undefined ? {} : { readingStatus: status }),
     ...(read === undefined ? {} : { lastReadChapterNumber: read }),
     ...(latest === undefined ? {} : { latestChapterNumber: latest })
 })
@@ -142,6 +143,7 @@ async function openLibrary(shown: Record<string, Numbers>, stored: Record<string
             await vi.dynamicImportSettled()
             await wait(0)
         },
+        storedStatus: async () => (await db.manga.get(id("a")))!.readingStatus,
         shownRead: () => Object.fromEntries(libraryStore.rows.map(r => [r.title.slice(-1), r.lastReadChapterNumber])),
         storedRead: async () =>
             Object.fromEntries(
@@ -207,6 +209,26 @@ describe("Caught up on a title read past the newest chapter the site lists", { t
         await use(page)
         expect(await page.storedRead()).toEqual({ a: [40, undefined] })
         expect(page.shownRead()).toEqual({ a: 40 })
+    })
+
+    it.each([
+        ["a selection", select],
+        ["the list row", inList],
+        ["the title page", inDrawer]
+    ])("%s brings a dropped title back to reading at its chapter", async (_, use) => {
+        const page = await openLibrary({ a: BEHIND }, { a: { ...AHEAD, status: "dropped" } })
+        await use(page)
+        expect(await page.storedStatus()).toBeUndefined()
+        expect(await page.storedRead()).toEqual({ a: [45, undefined] })
+        expect(page.shownRead()).toEqual({ a: 38 })
+    })
+
+    it("counts a paused title a selection brought back", async () => {
+        const library = { a: { ...AHEAD, status: "paused" as const }, b: AHEAD, c: BEHIND }
+        const page = await openLibrary(library, library, [id("c")])
+        await select(page)
+        expect(page.libraryPage.bulkMessage).toBe("Marked 1 caught up. 1 failed - still selected, try again.")
+        expect(page.shownRead()).toEqual({ a: 45, b: 45, c: 38 })
     })
 
     it("counts only the titles a selection moved, and keeps only the failed ones selected", async () => {

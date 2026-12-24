@@ -388,7 +388,8 @@
     // Bulk "Caught up": set every selected title's last-read to its own latest chapter, so
     // a batch of titles clears their New-ch badge at once. Same per-id success/failure
     // tracking as bulkManual - only ids whose write landed get their local numbers moved.
-    // Titles with no known latest chapter, or already read past it, are skipped, not failed.
+    // Titles with no known latest chapter, or already read past it, are skipped, not failed; a paused or
+    // dropped one read past it goes back to reading and counts.
     async function bulkCaughtUp() {
         const byId = new Map(libraryStore.rows.map(m => [m.id, m]))
         const marked = new Map<string, Partial<LibraryManga>>()

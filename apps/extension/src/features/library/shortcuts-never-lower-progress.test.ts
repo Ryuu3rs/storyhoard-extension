@@ -34,6 +34,8 @@ const { captureChapter } = await import("../on-page/capture")
 const { registerProfile } = await import("../sources/arch-sources")
 const { libraryHandlers } = await import("./handlers")
 const { catchUp } = await import("./catch-up")
+const { effectiveReadingStatus } = await import("./reading-status")
+const { updateSettings } = await import("../../settings")
 
 const SITE = "reader.example"
 const PATH = "/manga/quiet-harbor/chapter-40"
@@ -99,6 +101,37 @@ async function after({ source = SITE, run }: Shortcut, read: number) {
     return stored[0]!
 }
 
+// Whether the object around this place in the code asks to move forward only.
+function isForward(code: string, at: number): boolean {
+    let start = at
+    for (let depth = 0; start >= 0; start--) {
+        if (code[start] === "}") depth++
+        else if (code[start] === "{" && depth-- === 0) break
+    }
+    let end = at
+    for (let depth = 0; end < code.length; end++) {
+        if (code[end] === "{") depth++
+        else if (code[end] === "}" && depth-- === 0) break
+    }
+    return code.slice(start, end).includes("forwardOnly: true")
+}
+
+// The shipped files a pattern is found in, once for each place.
+function mentions(pattern: RegExp): string[] {
+    const root = fileURLToPath(new URL("../../..", import.meta.url))
+    return ["src", "entrypoints"]
+        .flatMap(folder =>
+            readdirSync(`${root}/${folder}`, { recursive: true, encoding: "utf8" }).map(file => `${folder}/${file}`)
+        )
+        .filter(file => /\.(ts|svelte)$/.test(file) && !/\.test\.ts$/.test(file))
+        .flatMap(file => {
+            const code = readFileSync(`${root}/${file}`, "utf8")
+            const name = file.replaceAll("\\", "/")
+            return [...code.matchAll(pattern)].map(({ index }) => name + (isForward(code, index) ? " forward" : ""))
+        })
+        .sort()
+}
+
 beforeEach(async () => {
     sourceRegistry.unregister(SITE)
     fakeBrowser.reset()
@@ -125,24 +158,68 @@ describe("a shortcut that marks a title read", () => {
         expect([row.lastReadChapterNumber, row.progressResetAt]).toEqual([40, undefined])
     })
 
-    it("is the only thing that sends chapter numbers, beside the number fields and Reset progress", () => {
-        const root = fileURLToPath(new URL("../../..", import.meta.url))
-        const sends = ["src", "entrypoints"]
-            .flatMap(folder =>
-                readdirSync(`${root}/${folder}`, { recursive: true, encoding: "utf8" }).map(file => `${folder}/${file}`)
-            )
-            .filter(file => /\.(ts|svelte)$/.test(file) && !/\.test\.ts$/.test(file))
-            .flatMap(file =>
-                [...readFileSync(`${root}/${file}`, "utf8").matchAll(/\{\s*type: "library:numbers"[^}]*\}/g)].map(
-                    ([request]) =>
-                        `${file.replaceAll("\\", "/")}${request.includes("forwardOnly: true") ? " forward" : ""}`
-                )
-            )
-        expect(sends.sort()).toEqual([
+    // Every mention counts, whatever the order of a request's keys or the name it is kept under: a new one fails here
+    // until it is listed, with a row above if it is a shortcut.
+    it("is the only thing that writes chapter numbers, beside the number fields and Reset progress", () => {
+        expect(mentions(/["'`]library:numbers["'`]/g)).toEqual([
             "entrypoints/app/sections/TitleDrawer.svelte",
             "entrypoints/app/sections/TitleDrawer.svelte",
-            "src/features/library/catch-up.ts forward"
+            "src/features/library/catch-up.ts forward",
+            "src/features/library/handlers.ts",
+            "src/runtime.ts",
+            "src/runtime.ts"
         ])
+        expect(mentions(/\bsetChapterNumbers\b/g)).toEqual([
+            "src/core/repositories/titles.ts",
+            "src/features/library/handlers.ts",
+            "src/features/library/handlers.ts",
+            "src/features/library/handlers.ts"
+        ])
+    })
+
+    it.each([
+        ['{ type: "library:numbers", mangaId, forwardOnly: true }', true],
+        ['{ mangaId, forwardOnly: true, type: "library:numbers" }', true],
+        ['{ ...{ mangaId }, type: "library:numbers", lastReadChapterNumber: 4 }', false],
+        ['{ mangaId, type: "library:numbers" }; send({ forwardOnly: true })', false]
+    ])("the check above reads the whole request: %s", (code, forward) => {
+        expect(isForward(code, code.indexOf('"library:numbers"'))).toBe(forward)
+    })
+})
+
+describe("Caught up on a title read past the latest", () => {
+    const LONG_AGO = Date.now() - 400 * 86_400_000
+    const PLACE = { lastReadChapterId: "own:45", lastReadChapterUrl: `https://${SITE}/manga/quiet-harbor/chapter-45` }
+    const caughtUp = async (extra: Partial<LibraryManga>) => {
+        await updateSettings({ autoPauseDays: 30 })
+        const row = { ...title(SITE, 45), ...PLACE, lastReadAt: Date.now(), ...extra }
+        await db.manga.put(row)
+        const answer = await catchUp({ ...row, lastReadChapterNumber: 12 })
+        const stored = (await db.manga.get(row.id))!
+        return { row, answer, stored, status: effectiveReadingStatus(stored, { autoPauseDays: 30, now: Date.now() }) }
+    }
+
+    it.each([
+        ["paused", { readingStatus: "paused" }],
+        ["paused long ago", { readingStatus: "paused", lastReadAt: LONG_AGO }],
+        ["dropped", { readingStatus: "dropped" }],
+        ["auto-paused", { lastReadAt: LONG_AGO }]
+    ] as const)("brings a %s title back to reading, at its own chapter", async (_, extra) => {
+        const { stored, answer, status } = await caughtUp(extra)
+        expect(status).toBe("reading")
+        expect(answer).toEqual({})
+        expect(stored).toMatchObject({ lastReadChapterNumber: 45, ...PLACE })
+        expect(stored.progressResetAt).toBeUndefined()
+    })
+
+    it.each([
+        ["being read", {}],
+        ["planned", { readingStatus: "planning" }],
+        ["put On Hold by the reader", { onHold: true, lastReadAt: LONG_AGO }]
+    ] as const)("does not write a title that is %s", async (_, extra) => {
+        const { row, stored, answer } = await caughtUp(extra)
+        expect(stored).toEqual(row)
+        expect(answer).toBeUndefined()
     })
 })
 
