@@ -42,7 +42,8 @@ const requestSchemas = {
             mangaId: z.string().min(1),
             latestChapterNumber: z.union([z.number().finite().nonnegative(), z.null()]).optional(),
             lastReadChapterNumber: z.union([z.number().finite().nonnegative(), z.null()]).optional(),
-            lastReadChapterId: z.union([z.string(), z.null()]).optional()
+            lastReadChapterId: z.union([z.string(), z.null()]).optional(),
+            forwardOnly: z.boolean().optional()
         }),
     "library:dismiss": () => z.object({ type: z.literal("library:dismiss"), mangaId: z.string().min(1) }),
     "library:merge": () =>

@@ -1,10 +1,10 @@
 import { expect, test } from "@playwright/test"
 import { chromium } from "playwright"
-import { cpSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import path from "node:path"
 import { fileURLToPath } from "node:url"
-import { chromiumExtension } from "../../src/paths.js"
+import { copyChromiumBuild } from "./copy-build.js"
 import { extensionDb } from "./extension-db.js"
 import { addSiteFromPopup } from "./toolbar-popup.js"
 
@@ -42,7 +42,7 @@ const LIBRARY = Array.from({ length: 30 }, (_, i) => {
 
 function buildWithGrant() {
     const directory = mkdtempSync(path.join(tmpdir(), "amr-find-rerun-"))
-    cpSync(chromiumExtension, directory, { recursive: true })
+    copyChromiumBuild(directory)
     const manifestPath = path.join(directory, "manifest.json")
     const manifest = JSON.parse(readFileSync(manifestPath, "utf8"))
     manifest.host_permissions = [...(manifest.host_permissions ?? []), `https://${HOST}/*`, `https://www.${HOST}/*`]

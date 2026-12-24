@@ -1,8 +1,9 @@
 import { expect, test } from "@playwright/test"
 import { chromium } from "playwright"
-import { cpSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import path from "node:path"
+import { copyChromiumBuild } from "./copy-build.js"
 import { chromiumExtension } from "../../src/paths.js"
 import { extensionDb } from "./extension-db.js"
 
@@ -50,7 +51,7 @@ const TITLE = {
 
 function buildWithGrant() {
     const directory = mkdtempSync(path.join(tmpdir(), "amr-library-access-"))
-    cpSync(chromiumExtension, directory, { recursive: true })
+    copyChromiumBuild(directory)
     const manifestPath = path.join(directory, "manifest.json")
     const manifest = JSON.parse(readFileSync(manifestPath, "utf8"))
     manifest.host_permissions = [...(manifest.host_permissions ?? []), `https://${HOST}/*`]
