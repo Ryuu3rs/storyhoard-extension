@@ -140,6 +140,35 @@ describe("a site added on a later page of a chapter", () => {
     })
 })
 
+describe("a site that shows a chapter without a file extension and lists it with one", () => {
+    const FOLDERS = ["/manga/lantern-keeper/chapter-", "/manga/lantern-keeper/lantern-keeper-chapter-"]
+    const FLAT = "/lantern-keeper-chapter-"
+    it.each([...FOLDERS, FLAT].flatMap(start => ["html", "htm", "php", "aspx"].map(type => [start, type] as const)))(
+        "%s10 reads and lists chapters in .%s",
+        async (start, type) => {
+            const site = drafted(`${start}10`)
+            const paths = ["9", "9-5", "11"].map(ending => `${start}${ending}.${type}`)
+            expect(paths.map(path => visited(site, path))).toEqual([9, 9.5, 11].map(number => [TITLE, number]))
+            expect(await listed(site, paths)).toEqual([9, 9.5, 11])
+            expect(await listed(site, [`${start}9`, `${start}9.${type}`])).toEqual([9])
+        }
+    )
+
+    it("also when it was added from a titled chapter", async () => {
+        const site = drafted(`${FOLDERS[0]}10-the-storm`)
+        const paths = ["9", "11-the-calm"].map(ending => `${FOLDERS[0]}${ending}.html`)
+        expect(await listed(site, paths)).toEqual([9, 11])
+    })
+
+    it.each([...FOLDERS, FLAT])("%s10 takes nothing else for a chapter", async start => {
+        const site = drafted(`${start}10`)
+        const no = ["9.jpg", "9.zip", "9.html.bak", "9.html/2", "9-comments.html", "9-page-2.html", "9-raw.html"]
+        const others = [...no.map(ending => start + ending), `${start.replaceAll(TITLE, OTHER)}9.html`]
+        expect(await listed(site, others)).toEqual([])
+        for (const ending of no) expect(visited(site, start + ending), ending).toBeUndefined()
+    })
+})
+
 describe("what is no chapter stays out", () => {
     const FOLDER = `/manga/${TITLE}`
     it.each<readonly [string, string]>([

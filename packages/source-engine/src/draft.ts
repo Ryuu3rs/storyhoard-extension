@@ -352,6 +352,7 @@ const OPEN_POST = new RegExp(`^${CHAPTER_POST}$`)
 const PAGE_FILE_TYPE = anyCase(PAGE_FILE_WORD)
 const FIRST_PAGE_MARKER = `[-_]${anyCase("(?:pages?|pg|p)")}[-_.]?0*1(?:\\.${PAGE_FILE_TYPE})?`
 const FIRST_PAGE_POST = new RegExp(`^${FIRST_PAGE_MARKER}$`)
+const ANY_PAGE_FILE = `\\.${PAGE_FILE_WORD}`
 const BARE_FILE_EXTENSION = new RegExp(`^\\.${PAGE_FILE_TYPE}$`)
 export function isFirstPageMarker(afterNumber: string): boolean {
     return FIRST_PAGE_POST.test(afterNumber)
@@ -529,7 +530,8 @@ function draftShape(pathname: string, everyForm: boolean): ChapterShape | undefi
             const words = numberAndPost.slice(Math.max(ruled, rawNum.length))
             const extension = PAGE_FILE_END.exec(words)?.[0] ?? ""
             const title = escapeRegex(words.slice(0, words.length - extension.length))
-            const ending = (title && `(?:${title})?`) + escapeRegex(extension)
+            const ending =
+                (title && `(?:${title})?`) + (escapeRegex(extension) || (everyForm ? `(?:${ANY_PAGE_FILE})?` : ""))
             chapterPieces = [`([^/"'<>]+?)[-_]${escapeRegex(kw)}(${NUMBER_AND_PART})${ending}`]
             itemChapterPieces = [`{slug}[-_]${escapeRegex(kw)}(?<chapterNumber>${NUMBER_AND_PART})${ending}`]
             tail = segs.slice(ci + 1)
@@ -540,9 +542,12 @@ function draftShape(pathname: string, everyForm: boolean): ChapterShape | undefi
         if (ci < 1) continue
         // A series-name lead ("one-piece-chapter-12") stays generic so it matches every series. A first-page
         // marker after the number stays a first-page marker in any spelling, or none. Whatever the address says after
-        // the number, a chapter with a title, in parts or with neither is one too, with the same page file extension.
+        // the number, a chapter with a title, in parts or with neither is one too, with the same page file extension. A
+        // site that shows its chapters without one can still list them with it; behind a series-name lead and a title
+        // that could be a second chapter word, so there it does not count.
         const openPost = !isFirstPageMarker(post)
-        const extension = everyForm ? PAGE_FILE_END.exec(post)?.[0] : undefined
+        const own = escapeRegex(PAGE_FILE_END.exec(post)?.[0] ?? "")
+        const extension = everyForm && (own || (lead && post ? "" : ANY_PAGE_FILE))
         const plain = post === "" || BARE_FILE_EXTENSION.test(post)
         const openEnding = everyForm || !plain
         // After a series-name lead only the last chapter word of the segment is the chapter, which also keeps a
@@ -553,7 +558,7 @@ function draftShape(pathname: string, everyForm: boolean): ChapterShape | undefi
             !openPost
                 ? `(?:${FIRST_PAGE_MARKER})?`
                 : extension
-                  ? `(?:${escapeRegex(extension)}|${last(part)}${open})`
+                  ? `(?:${extension}|${last(part)}${open})`
                   : last(part) + open
         const piece = (group: string, part: string, open: string): string =>
             `${lead ? "[^/\"'<>]*[-_]" : ""}${escapeRegex(kw)}(${group}${NUMBER})${openEnding ? ending(part, open) : escapeRegex(post)}`

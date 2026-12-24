@@ -194,6 +194,34 @@ describe("a site added from any form of chapter", () => {
         await check()
         expect(await numbers()).toEqual(LISTED)
     })
+
+    it.each(["chapter-2", "chapter-2-5", "chapter-3-the-storm"])(
+        "%s, whose list links end in .html: is checked for new chapters",
+        async from => {
+            published = published.map(ending => `${ending}.html`)
+            await add(at(from))
+            expect(updateModeOf(HOST)).toBe("auto")
+            await captureChapter(at(from))
+            await captureChapter(at("chapter-5.html"))
+            expect(await title()).toMatchObject({ lastReadChapterNumber: 5 })
+            await check()
+            expect(await numbers()).toEqual(LISTED)
+            expect(await db.chapters.count()).toBe(LISTED.length)
+            notifyNewChaptersMock.mockClear()
+            published.push("chapter-6.html")
+            await check()
+            expect(announced()).toBe(1)
+        }
+    )
+
+    it.each(["chapter-9-comments.html", "chapter-9.jpg", "chapter-9.html/2"])(
+        "a page that only links to %s has no list",
+        async ending => {
+            published = [ending]
+            await add(at("chapter-2"))
+            expect(updateModeOf(HOST)).toBe("on-visit")
+        }
+    )
 })
 
 describe("a site 0.35.3 added", () => {
