@@ -10,6 +10,7 @@ import {
     ADDRESS_DECIMAL,
     LANGUAGE_WORD,
     OPAQUE_ID_MIN,
+    RELEASE_WORD,
     parseChapterLabel,
     type ChapterLabelKind
 } from "@amr/source-sdk"
@@ -319,6 +320,27 @@ const PAGE_IMAGE = "\\d+\\.(?:jpe?g|png|webp|gif|avif|JPE?G|PNG|WEBP|GIF|AVIF)"
 const notAnotherPage = (part: string): string =>
     `(?!(?:(?:[-_]\\d+)?[-_.]${ALONE_WORD}${NUMBER_OR_FORMAT}|${part}*?[-_.](?:${COMMENTS_WORD}|${REVIEW_WORD}|${PAGE_NUMBER}|${PAGE_IMAGE}))${FILE_EXTENSION}(?!${part})|${part}*?[-_.]${PAGE_WORD})`
 const CHAPTER_POST = `(?:${notAnotherPage("[^/]")}[-_][^/]*)?`
+// The same for a site added from a chapter with an ending of its own ("chapter-12-raw", "chapter-7-the-storm"), which
+// takes any ending.
+const ANY_POST = CHAPTER_POST.replace(/\?$/, "{0,1}")
+// An ending that says nothing but which version of the chapter this is ("chapter-31-raw", "chapter-31-es"), or that is
+// news about it. The last chapter ("chapter-31-end") is the chapter, and so is one whose title holds such a word.
+const NEWS_WORD = "announcements?|previews?|teasers?|delayed|hiatus"
+const VERSION = `(?:vf|vostfr|${LANGUAGE_WORD}|${RELEASE_WORD}|${NEWS_WORD})`
+const LAST_WORD = "(?:end|final|fin)"
+const VERSION_ENDING = new RegExp(
+    `^(?:[-_](?:(?:part[-_])?\\d+|${LAST_WORD}))*[-_](?:(?:release[-_]date|spoilers?)(?![a-z]).*|(?!${LAST_WORD}(?![a-z]))${VERSION}(?:[-_]${VERSION})*(?:\\.\\w{1,5})?)$`,
+    "i"
+)
+
+// What a chapter pattern reads in an address. The pattern of a site added from a plain chapter leaves out the other
+// versions of one, for which there are too many words to say it in the pattern itself.
+export function readChapterAddress(chapterMatch: string, pathname: string): RegExpExecArray | null {
+    const read = new RegExp(chapterMatch, "d").exec(pathname)
+    const end = read?.indices?.[2]?.[1]
+    if (end === undefined || !chapterMatch.includes(CHAPTER_POST)) return read
+    return VERSION_ENDING.test(pathname.slice(end).split("/")[0]!) ? null : read
+}
 // In a list a chapter ending stops at the quote, query or fragment of its href. Raw spaces stay in, as in a slug written unencoded.
 const ITEM_PART = "[^/\"'#?]"
 const ITEM_CHAPTER_POST = `(?:${notAnotherPage(ITEM_PART)}[-_]${ITEM_PART}*)?`
@@ -346,8 +368,8 @@ const PAGE_FILE_END = new RegExp(`\\.${PAGE_FILE_TYPE}$`)
 
 // The segments after the chapter as a pattern. A page of the chapter at their end may be missing or be the first page,
 // and else is only the one the site was drafted from, so that no other page is read as the chapter.
-function tailPattern(tail: string[]): string {
-    const page = PAGE_SEGMENT.exec(tail.at(-1) ?? "")?.groups
+function tailPattern(tail: string[], everyForm: boolean): string {
+    const page = everyForm ? PAGE_SEGMENT.exec(tail.at(-1) ?? "")?.groups : undefined
     const folders = tail.map(segment => `/${escapeRegex(segment)}`)
     if (!page) return folders.join("")
     const at = tail.length > 1 && PAGE_FOLDER.test(tail.at(-2)!) ? -2 : -1
@@ -519,7 +541,8 @@ function draftShape(pathname: string, everyForm: boolean): ChapterShape | undefi
         // the number, a chapter with a title, in parts or with neither is one too, with the same page file extension.
         const openPost = !isFirstPageMarker(post)
         const extension = everyForm ? PAGE_FILE_END.exec(post)?.[0] : undefined
-        const openEnding = everyForm || !(post === "" || BARE_FILE_EXTENSION.test(post))
+        const plain = post === "" || BARE_FILE_EXTENSION.test(post)
+        const openEnding = everyForm || !plain
         // After a series-name lead only the last chapter word of the segment is the chapter, which also keeps a
         // segment that repeats it from being read again from every one of them.
         const last = (part: string): string =>
@@ -536,7 +559,7 @@ function draftShape(pathname: string, everyForm: boolean): ChapterShape | undefi
         // makes it the only thing that can name the series ("/manga/volume-3/chapter-1").
         const overVolume = ci >= 2 && VOLUME_SEGMENT.test(segs[ci - 1]!) && !READER_DIR_SEGMENT.test(segs[ci - 2]!)
         slugIdx = overVolume ? ci - 2 : ci - 1
-        chapterPieces = [`${OPTIONAL_VOLUME}${piece("", "[^/]", CHAPTER_POST)}`]
+        chapterPieces = [`${OPTIONAL_VOLUME}${piece("", "[^/]", plain ? CHAPTER_POST : ANY_POST)}`]
         itemChapterPieces = [`${OPTIONAL_VOLUME}${piece("?<chapterNumber>", ITEM_PART, ITEM_CHAPTER_POST)}`]
         tail = segs.slice(ci + 1)
     }
@@ -621,7 +644,7 @@ function draftShape(pathname: string, everyForm: boolean): ChapterShape | undefi
     const prefix = segs.slice(0, slugIdx)
     if (NON_READER_SEGMENT.test(slug) || prefix.some(seg => NON_READER_SEGMENT.test(seg))) return undefined
     const prefixRegex = prefix.map(escapeRegex)
-    const tailRegex = tailPattern(tail)
+    const tailRegex = tailPattern(tail, everyForm)
     const seriesRegex = embeddedTitle === undefined ? ["([^/]+)"] : []
     const seriesToken = embeddedTitle === undefined ? ["{slug}"] : []
     const chapterPath = [...prefixRegex, ...seriesRegex, ...chapterPieces].join("/") + tailRegex

@@ -3,7 +3,7 @@
 // that the chapter links the user's own page shows belong to the same site and the same title. It is
 // what lets passive tracking work on a site that has no registered source.
 
-import { addressNumberText, deriveChapterShape, isNonReaderHost } from "@amr/source-engine"
+import { addressNumberText, deriveChapterShape, isNonReaderHost, readChapterAddress } from "@amr/source-engine"
 import type { SourcePageMatch } from "@amr/source-sdk"
 import { isAddableUrl, isPublicSuffixHost } from "./source-scope"
 
@@ -79,14 +79,13 @@ export function detectedPageFor(rawUrl: string): DetectedPage | undefined {
     if (isPublicSuffixHost(host) || isPublicSuffixHost(host.replace(/^www\./, ""))) return undefined
     const hosts = new Set([host, twinHost(host)])
     const allowedOrigins = [...hosts].map(h => `https://${h}/*`)
-    const chapterPath = new RegExp(shape.chapterMatch)
     const mangaPath = new RegExp(shape.mangaMatch)
     const ownOrigin = (candidate: URL): boolean =>
         candidate.protocol === "https:" && candidate.port === "" && hosts.has(candidate.hostname)
 
     const ownerOf = (candidate: URL): string | undefined => {
         if (!ownOrigin(candidate) || candidate.pathname.length > MAX_PATH_LENGTH) return undefined
-        return chapterPath.exec(candidate.pathname)?.[1]
+        return readChapterAddress(shape.chapterMatch, candidate.pathname)?.[1]
     }
     const numberOf = (candidate: URL): number | undefined => {
         if (!ownOrigin(candidate) || candidate.pathname.length > MAX_PATH_LENGTH || shape.opaqueId) return undefined
@@ -106,7 +105,7 @@ export function detectedPageFor(rawUrl: string): DetectedPage | undefined {
         allowedOrigins,
         match: candidate => {
             if (!ownOrigin(candidate) || candidate.pathname.length > MAX_PATH_LENGTH) return "none"
-            if (chapterPath.test(candidate.pathname)) return "chapter"
+            if (readChapterAddress(shape.chapterMatch, candidate.pathname)) return "chapter"
             return mangaPath.test(candidate.pathname) ? "manga" : "none"
         },
         ownerOf,

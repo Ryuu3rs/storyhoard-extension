@@ -34,6 +34,7 @@ import {
     type SourceSearchResult
 } from "@amr/source-sdk"
 import { addressNumberText } from "./address-number"
+import { readChapterAddress } from "./draft"
 import { interpolate } from "./interpolate"
 import { OG_IMAGE_COVER_PATTERN, ogImageFrom } from "./page-cover"
 import { tidySeriesTitle } from "./series-title"
@@ -104,7 +105,9 @@ function chapterNumberFromUrl(url: URL, profile: SiteProfile): string | undefine
 function chapterNumberFromLink(raw: string | undefined, chapterUrl: string, profile: SiteProfile): string | undefined {
     if (!raw || Number.parseFloat(raw) >= OPAQUE_ID_MIN) return undefined
     const url = new URL(chapterUrl)
-    const read = profile.match.chapter ? new RegExp(profile.match.chapter).exec(url.pathname)?.[2] : undefined
+    const { chapter } = profile.match
+    const read = chapter ? new RegExp(chapter).exec(url.pathname)?.[2] : undefined
+    if (chapter && read !== undefined && !readChapterAddress(chapter, url.pathname)) return undefined
     if (read === raw) return chapterNumberFromUrl(url, profile)
     return raw.replace(/^(\d+)[-_](\d+)$/, "$1.$2")
 }
@@ -166,7 +169,7 @@ export function profileListsChapters(profile: Pick<SiteProfile, "list" | "match"
 }
 
 function slugFromUrl(url: URL, profile: SiteProfile): string | undefined {
-    const chapter = profile.match.chapter ? url.pathname.match(new RegExp(profile.match.chapter)) : null
+    const chapter = profile.match.chapter ? readChapterAddress(profile.match.chapter, url.pathname) : null
     if (chapter?.[1]) return chapter[1]
     const manga = url.pathname.match(new RegExp(profile.match.manga))
     return manga?.[1]
@@ -499,7 +502,7 @@ export function createAdapterFromProfile(profile: SiteProfile): SourceAdapter {
 
         match(url: URL): SourcePageMatch {
             if (!matchesSourceDomain(url.hostname, profile.domains)) return "none"
-            if (profile.match.chapter && new RegExp(profile.match.chapter).test(url.pathname)) return "chapter"
+            if (profile.match.chapter && readChapterAddress(profile.match.chapter, url.pathname)) return "chapter"
             if (new RegExp(profile.match.manga).test(url.pathname)) return "manga"
             return "none"
         },

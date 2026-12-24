@@ -36,6 +36,7 @@ export {
     draftProfileFromSignals,
     draftProfileFromChapterPage,
     deriveChapterShape,
+    readChapterAddress,
     isChapterPost,
     holdsSeries,
     isFirstPageMarker,

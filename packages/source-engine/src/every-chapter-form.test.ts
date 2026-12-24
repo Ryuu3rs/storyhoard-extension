@@ -162,6 +162,38 @@ describe("what is no chapter stays out", () => {
         expect(visited(site, address)).toBeUndefined()
         expect(await listed(site, [address])).toEqual([])
     })
+
+    const OTHER_VERSIONS = [
+        ...["raw", "raw.html", "es", "pt-br", "vf", "v2", "es-raw", "5-raw", "part-2-raw", "end-raw", "preview"],
+        ...["release-date", "release-date-and-spoilers", "spoilers", "spoilers-and-raws", "announcement", "delayed"]
+    ]
+    const TITLES_WITH_SUCH_WORDS = ["the-raw-deal", "raw-power", "preview-of-doom", "it-begins", "end", "final"]
+    it.each(["chapter-3", "chapter-4-5", "chapter-5/3", "chapter/3"])(
+        "added from %s: another version of a chapter or news about it, but not a title with such a word",
+        async from => {
+            const site = drafted(`${FOLDER}/${from}`)
+            const chapter = (post: string) => `${FOLDER}/${from.replace(/\d.*/, "")}8-${post}`
+            for (const post of OTHER_VERSIONS) expect(visited(site, chapter(post)), post).toBeUndefined()
+            expect(await listed(site, OTHER_VERSIONS.map(chapter))).toEqual([])
+            for (const post of TITLES_WITH_SUCH_WORDS) {
+                expect(visited(site, chapter(post)), post).toEqual([TITLE, 8])
+                expect(await listed(site, [chapter(post)]), post).toEqual([8])
+            }
+        }
+    )
+
+    it.each(["raw", "es", "v2", "preview", "raw.html", "the-calm"])(
+        "unless the site was added from a %s one",
+        async post => {
+            const file = /\.html$/.exec(post)?.[0] ?? ""
+            const paths = [`8-raw${file}`, `9${file}`, `10-the-storm${file}`].map(
+                ending => `${FOLDER}/chapter-${ending}`
+            )
+            const site = drafted(`${FOLDER}/chapter-3-${post}`)
+            expect(paths.map(path => visited(site, path))).toEqual([8, 9, 10].map(number => [TITLE, number]))
+            expect(await listed(site, paths)).toEqual([8, 9, 10])
+        }
+    )
 })
 
 describe("a site 0.35.3 stored", () => {
@@ -204,7 +236,8 @@ describe("patterns that read every form", () => {
         ...SITES.flatMap(([, make, from]) => from.map(form => make(TITLE, FORMS[form][0]))),
         `/manga/${TITLE}/vol-2/${TITLE}-chapter-12-the-end.html/page/3`,
         `${LONG}/${TITLE}/${TITLE}-chapter-12`,
-        `${LONG}/${TITLE}/${TITLE}-chapter-12.html`
+        `${LONG}/${TITLE}/${TITLE}-chapter-12.html`,
+        `/library/read-online/english/translated/comics/webtoons/by-name/${TITLE}/${TITLE}-chapter-12-the-end.html/page/3`
     ])("stay within the limits of a profile for %s", path => {
         const shape = deriveChapterShape(path)!
         for (const pattern of [shape.chapterMatch, shape.itemPattern, shape.itemTextPattern]) {
