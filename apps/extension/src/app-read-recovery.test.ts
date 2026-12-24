@@ -29,6 +29,7 @@ vi.mock("./core/views/covers", async importOriginal => ({
 const sendMessage = vi.fn()
 const event = { addListener: () => undefined, removeListener: () => undefined }
 let hear: Array<(message: unknown, sender: unknown) => void> = []
+let hearStorage: Array<(changes: Record<string, { newValue?: unknown }>, area: string) => void> = []
 vi.stubGlobal("browser", {
     runtime: {
         id: "storyhoard",
@@ -44,7 +45,10 @@ vi.stubGlobal("browser", {
         onAdded: event,
         onRemoved: event
     },
-    storage: { local: { get: async () => ({}), set: async () => undefined }, onChanged: event },
+    storage: {
+        local: { get: async () => ({}), set: async () => undefined },
+        onChanged: { ...event, addListener: (listener: (typeof hearStorage)[number]) => hearStorage.push(listener) }
+    },
     tabs: { query: async () => [], create: async () => undefined }
 })
 vi.stubGlobal("HTMLMediaElement", class {})
@@ -149,6 +153,7 @@ beforeEach(() => {
     vi.spyOn(console, "warn").mockImplementation(() => undefined)
     failing = new Set()
     hear = []
+    hearStorage = []
     sendMessage.mockReset()
     sendMessage.mockImplementation(async (request: Request) => answer(request))
     document.body.innerHTML = ""
@@ -214,6 +219,55 @@ describe("a title changed while the first library read is slow", { timeout: 30_0
         await wait(0)
 
         expect(libraryStore.rows[0]!.title).toBe("New name")
+    })
+})
+
+describe("an update check that ends while the page is still loading", { timeout: 30_000 }, () => {
+    const status = (checkedAt: number) => ({
+        checkedAt,
+        checked: 3,
+        updated: 0,
+        failed: checkedAt ? 2 : 0,
+        errors: [],
+        ...(checkedAt ? { failuresBySource: { "one.example": 2 } } : {})
+    })
+    const ended = async () => {
+        for (const listener of hearStorage) listener({ updateStatus: { newValue: status(5) } }, "local")
+        await wait(0)
+    }
+    const heldBack = (type: string) => {
+        const held: Array<() => void> = []
+        sendMessage.mockImplementation(async (request: Request) => {
+            const said = request.type === "updates:get" ? { ok: true, data: status(0) } : answer(request)
+            return request.type === type ? new Promise(resolve => held.push(() => resolve(said))) : said
+        })
+        return held
+    }
+    async function openFixUpdates() {
+        const { target } = await openApp("Sources")
+        press([...target.querySelectorAll("button")].find(b => b.textContent.trim().startsWith("Fix updates"))!)
+        await wait(0)
+        return target
+    }
+    const lastCheck = (target: HTMLElement) => target.querySelector("[data-fix-last-check]")?.textContent
+
+    it("shows while the account is still being read", async () => {
+        const held = heldBack("source:permission:check")
+        const target = await openFixUpdates()
+        expect(held).toHaveLength(1)
+        expect(lastCheck(target)).toContain("No update check has run yet")
+        await ended()
+        expect(lastCheck(target)).toContain("Last checked")
+    })
+
+    it("is not replaced by an older answer that arrives after it", async () => {
+        const held = heldBack("updates:get")
+        const target = await openFixUpdates()
+        await ended()
+        expect(held).toHaveLength(1)
+        held[0]!()
+        await wait(0)
+        expect(lastCheck(target)).toContain("Last checked")
     })
 })
 

@@ -657,6 +657,7 @@
         else suggestionsStore.showToast(landing.message)
     }
 
+    let updateStatusChanges = 0
     let unsubscribeLibraryChanges: (() => void) | undefined
 
     onMount(async () => {
@@ -667,6 +668,37 @@
         // open and regains focus (e.g. the reader's "back to dashboard" refocuses it rather than opening a fresh
         // one) also re-reads once, with a cheap indexed query and without re-triggering the cover backfill.
         unsubscribeLibraryChanges = libraryStore.listen(batch => void refresh(batch))
+        // An update check (this popup's own, or the background alarm's) writes its
+        // live progress to storage as it goes - reflect it here instead of awaiting
+        // the `updates:check` message, which is now fire-and-forget (see checkForUpdates).
+        // Heard from before the first read on: the account and sync reads below can take seconds, and a check that
+        // ends meanwhile would never show.
+        browser.storage.onChanged.addListener((changes, area) => {
+            // The Library's own notice reads whether each site is registered, which the lost-access notice settles first.
+            if (SITE_ACCESS_NOTICE_KEY in changes) void refreshLibraryAccess()
+            if (area !== "local") return
+            if (changes["updateProgress"]) {
+                const next = (changes["updateProgress"].newValue as typeof updateProgress) ?? null
+                const wasRunning = (changes["updateProgress"].oldValue as typeof updateProgress | undefined)?.running
+                updateProgress = next
+                if (wasRunning && !next?.running) {
+                    checkingUpdates = false
+                    // The check just finished - the library data it touched (latest
+                    // chapter ids/numbers) needs a refresh to show up in the UI.
+                    void refresh()
+                }
+            }
+            if (changes["updateStatus"]) {
+                updateStatusChanges += 1
+                updateStatus = (changes["updateStatus"].newValue as typeof updateStatus) ?? null
+            }
+            if (changes[FIXIT_HIDDEN_KEY]) {
+                fixHidden = (changes[FIXIT_HIDDEN_KEY].newValue as Record<string, true> | undefined) ?? {}
+            }
+            if (changes[PROFILE_HEALTH_KEY]) {
+                profileHealth = sanitizeProfileHealth(changes[PROFILE_HEALTH_KEY].newValue)
+            }
+        })
         // Probe the companion site once. A no-cors HEAD resolves (opaquely) when the site
         // answers and rejects when it's unreachable, gating the Community links either way.
         void fetch(WEEB_SITE_URL, { method: "HEAD", mode: "no-cors", credentials: "omit" })
@@ -739,34 +771,6 @@
         } catch {
             // optional
         }
-        // An update check (this popup's own, or the background alarm's) writes its
-        // live progress to storage as it goes - reflect it here instead of awaiting
-        // the `updates:check` message, which is now fire-and-forget (see checkForUpdates).
-        browser.storage.onChanged.addListener((changes, area) => {
-            // The Library's own notice reads whether each site is registered, which the lost-access notice settles first.
-            if (SITE_ACCESS_NOTICE_KEY in changes) void refreshLibraryAccess()
-            if (area !== "local") return
-            if (changes["updateProgress"]) {
-                const next = (changes["updateProgress"].newValue as typeof updateProgress) ?? null
-                const wasRunning = (changes["updateProgress"].oldValue as typeof updateProgress | undefined)?.running
-                updateProgress = next
-                if (wasRunning && !next?.running) {
-                    checkingUpdates = false
-                    // The check just finished - the library data it touched (latest
-                    // chapter ids/numbers) needs a refresh to show up in the UI.
-                    void refresh()
-                }
-            }
-            if (changes["updateStatus"]) {
-                updateStatus = (changes["updateStatus"].newValue as typeof updateStatus) ?? null
-            }
-            if (changes[FIXIT_HIDDEN_KEY]) {
-                fixHidden = (changes[FIXIT_HIDDEN_KEY].newValue as Record<string, true> | undefined) ?? {}
-            }
-            if (changes[PROFILE_HEALTH_KEY]) {
-                profileHealth = sanitizeProfileHealth(changes[PROFILE_HEALTH_KEY].newValue)
-            }
-        })
         void browser.storage.local
             .get(FIXIT_HIDDEN_KEY)
             .then(stored => (fixHidden = (stored[FIXIT_HIDDEN_KEY] as Record<string, true> | undefined) ?? {}))
@@ -972,8 +976,10 @@
     }
 
     async function loadBesideLibrary() {
+        const changesBefore = updateStatusChanges
         void sendRuntimeMessage<typeof updateStatus>({ type: "updates:get" }).then(result => {
-            updateStatus = result
+            // A change heard since the question is newer than its answer.
+            if (updateStatusChanges === changesBefore) updateStatus = result
         })
         const stored = (await browser.storage.local.get("extensionUpdate"))["extensionUpdate"] as
             | typeof extensionUpdate
