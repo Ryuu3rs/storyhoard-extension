@@ -3656,6 +3656,86 @@ describe("scheduled update check", () => {
             expect(listMangaChaptersMock.mock.calls.map(call => call[0].id)).toEqual(["b-new"])
         })
 
+        const challenge = () => new SourceChallengeError("https://a.test", 403)
+        const limit = () => new SourceRequestError("Request failed with status 429", 429)
+
+        it.each([
+            ["win", "a browser check", challenge],
+            ["android", "a browser check", challenge],
+            ["win", "a rate limit", limit],
+            ["android", "a rate limit", limit]
+        ])("pauses a site that answered since as if it were the first time (%s, %s)", async (os, _what, refusal) => {
+            const { checkScheduledUpdates } = await import("./handlers")
+            runOn(os)
+            await seed("one", "a.test")
+            const refuse = async () => {
+                listMangaChaptersMock.mockRejectedValue(refusal())
+                listChaptersViaRenderedTabMock.mockRejectedValue(challenge())
+                await run(checkScheduledUpdates)
+                return Math.round((backoffMap()!["a.test"]!.until - fakeClock.now) / 60_000)
+            }
+            const first = await refuse()
+            fakeClock.now += 31 * 60_000
+            expect(await refuse()).toBeGreaterThan(first)
+
+            fakeClock.now += 3 * 60 * 60_000
+            listMangaChaptersMock.mockResolvedValue([])
+            listChaptersViaRenderedTabMock.mockImplementation(async (item: LibraryManga) => listed(item.id))
+            await run(checkScheduledUpdates)
+            expect(backoffMap() ?? {}).not.toHaveProperty(["a.test"])
+
+            fakeClock.now += 60 * 60_000
+            expect(await refuse()).toBe(first)
+        })
+
+        it("asks the same titles as on desktop over days of answers, refusals and retries", async () => {
+            const { checkUpdates, checkScheduledUpdates } = await import("./handlers")
+            const { groupUpdateProblems, retryTitleIds } = await import("../sources/fix-it-groups")
+            const simulate = async (os: string) => {
+                await Promise.all([db.manga.clear(), db.sourceLinks.clear()])
+                storageLocal.store.clear()
+                setInterval(5)
+                fakeClock.now = Date.parse("2026-01-01T12:00:00Z")
+                runOn(os)
+                for (let i = 0; i < 6; i++) await seed(`t${i}`, i < 4 ? "a.test" : "b.test")
+                let seedNo = 7
+                const random = () => (seedNo = (seedNo * 16807) % 2147483647) / 2147483647
+                const asked: string[] = []
+                const miscounted: string[] = []
+                let mode = "empty"
+                listChaptersViaRenderedTabMock.mockImplementation(async (item: LibraryManga) => {
+                    if (mode === "challenge") throw challenge()
+                    return listed(item.id)
+                })
+                listMangaChaptersMock.mockImplementation(async (item: LibraryManga) => {
+                    asked.push(item.id)
+                    if (mode === "challenge") throw challenge()
+                    if (mode === "limit") throw limit()
+                    return []
+                })
+                for (let step = 0; step < 150; step++) {
+                    mode = ["empty", "empty", "empty", "empty", "challenge", "limit"][Math.floor(random() * 6)]!
+                    asked.push(`|${mode}`)
+                    const stored = status() as ReturnType<typeof status> | undefined
+                    const ids = stored ? retryTitleIds(stored as never, groupUpdateProblems(stored as never)) : []
+                    if (random() < 0.8 || ids.length === 0) await run(checkScheduledUpdates)
+                    else await run(() => checkUpdates(undefined, ids))
+                    const rows = status()?.listTitles?.filter(row => row.kind === "visit").length ?? 0
+                    const counted = status()?.trackingOnly?.["mangadex"] ?? 0
+                    if (rows !== counted) miscounted.push(`${step}: ${rows} rows, ${counted} counted`)
+                    fakeClock.now += Math.floor(random() * 400) * 60_000
+                }
+                return { asked, miscounted, titles: asked.filter(entry => !entry.startsWith("|")).length }
+            }
+
+            const desktop = await simulate("win")
+            const android = await simulate("android")
+
+            expect(desktop.titles).toBeGreaterThan(40)
+            expect(android).toEqual(desktop)
+            expect(android.miscounted).toEqual([])
+        })
+
         it("reads the list in a tab when the reader starts the check", async () => {
             const { checkUpdates } = await import("./handlers")
             runOn("android")

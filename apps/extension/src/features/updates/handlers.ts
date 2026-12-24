@@ -944,6 +944,13 @@ async function runUpdateCheck(sourceIds: string[] | undefined, scheduled: boolea
                     if (scheduled) total -= queue.skipHost(host)
                     else if (limit) queue.skipHost(host)
                 }
+                const noteAnswered = async () => {
+                    const { backoff } = schedule
+                    const limited = pauseEnd(backoff, [host, sourceKey(link!.sourceId)], Date.now())
+                    // A refusal of another lookup that came in meanwhile is newer than this answer.
+                    for (const key of limited ? await siteKeys(host, link!.sourceId) : [host])
+                        if (backoff[key] === held[key]) recordHostSuccess(backoff, key)
+                }
                 // Set by the request client even when an adapter catches the error and returns nothing.
                 let seenChallenge: SourceChallengeError | undefined
                 let seenLimit: SourceRequestError | undefined
@@ -987,6 +994,7 @@ async function runUpdateCheck(sourceIds: string[] | undefined, scheduled: boolea
                     if (chapters.length === 0 && isTabListSource(link.sourceId)) {
                         if (scheduled && (await onAndroid())) {
                             if (seenChallenge) throw seenChallenge
+                            await noteAnswered()
                             trackingOnlyCounts.set(item.sourceId, (trackingOnlyCounts.get(item.sourceId) ?? 0) + 1)
                             listTitles.push({ mangaId: item.id, sourceId: item.sourceId, kind: "visit" })
                             done += 1
@@ -1088,13 +1096,7 @@ async function runUpdateCheck(sourceIds: string[] | undefined, scheduled: boolea
                     }
                     checked += 1
                     readIds.add(item.id)
-                    if (!seenLimit) {
-                        const { backoff } = schedule
-                        const limited = pauseEnd(backoff, [host, sourceKey(link.sourceId)], Date.now())
-                        // A refusal of another lookup that came in meanwhile is newer than this answer.
-                        for (const key of limited ? await siteKeys(host, link.sourceId) : [host])
-                            if (backoff[key] === held[key]) recordHostSuccess(backoff, key)
-                    }
+                    if (!seenLimit) await noteAnswered()
                 } catch (error) {
                     const challenge = error instanceof SourceChallengeError ? error : seenChallenge
                     const limit = error instanceof SourceRequestError && error.status === 429 ? error : undefined
