@@ -24,6 +24,8 @@ import {
     sourceLinkRecordSchema,
     readingProgressSchema
 } from "@amr/contracts"
+import { isNumberedChapter } from "@amr/source-sdk"
+import { chapterPage } from "../chapter-urls"
 import { type SourcePref, sanitizeSourceName } from "../source-labels"
 import { isPublicCoverUrl } from "../cover-url"
 import { normalizeTitle } from "@amr/normalize"
@@ -849,14 +851,27 @@ export async function importDatabase(
                     if (historyToWrite.length > 0) {
                         // History carries no stable natural key, so re-importing the same backup or a
                         // routine sync:pull (both merge without clearing) would multiply events and
-                        // inflate stats. Dedup against existing rows by their natural identity.
-                        const key = (h: Omit<HistoryEvent, "id">) =>
-                            `${h.mangaId}|${h.chapterId}|${h.type}|${h.occurredAt}`
-                        const seenHistory = new Set((await db.historyEvents.toArray()).map(key))
+                        // inflate stats. An event of one title, type and moment is the same visit when it names
+                        // the same chapter: by its id, or by its page or number, as the library can hold that
+                        // chapter under another id by now. Without a chapter row only the id can tell, so an
+                        // event is never taken for one of another chapter.
+                        const stored = await db.historyEvents.toArray()
+                        const chapterIds = new Set([...stored, ...historyToWrite].map(h => h.chapterId))
+                        const rows = new Map(
+                            (await db.chapters.bulkGet([...chapterIds])).flatMap(row => (row ? [[row.id, row]] : []))
+                        )
+                        const namesOf = (h: Omit<HistoryEvent, "id">) => {
+                            const row = rows.get(h.chapterId)
+                            const number = isNumberedChapter(row?.sortKey) ? row!.sortKey : undefined
+                            return [h.chapterId, row && chapterPage(row.url), number].flatMap(name =>
+                                name === undefined ? [] : `${h.mangaId}|${h.type}|${h.occurredAt}|${name}`
+                            )
+                        }
+                        const seen = new Set(stored.flatMap(namesOf))
                         const historyDeduped = historyToWrite.filter(h => {
-                            const k = key(h)
-                            if (seenHistory.has(k)) return false
-                            seenHistory.add(k)
+                            const names = namesOf(h)
+                            if (names.some(name => seen.has(name))) return false
+                            for (const name of names) seen.add(name)
                             return true
                         })
                         if (historyDeduped.length > 0) await db.historyEvents.bulkAdd(historyDeduped)
