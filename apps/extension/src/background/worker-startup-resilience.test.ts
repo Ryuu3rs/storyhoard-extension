@@ -199,3 +199,47 @@ describe("worker startup survives a failing step", { timeout: 60_000 }, () => {
         expect(loggedFailure("update alarm")).toBe(true)
     })
 })
+
+describe("a click on the new-chapters notification", { timeout: 60_000 }, () => {
+    const APP = `${BASE}app.html`
+
+    async function click(open: { id: number; windowId?: number }[], windows: Record<string, unknown>) {
+        const update = vi.fn(async () => ({}))
+        const create = vi.fn(async () => ({}))
+        const clear = vi.fn(async () => true)
+        const listeners = await startWorker({
+            "tabs.query": async () => open,
+            "tabs.update": update,
+            "tabs.create": create,
+            "notifications.clear": clear,
+            ...windows
+        })
+        listeners.get("notifications.onClicked")![0]!("amr-new-chapters")
+        await vi.waitFor(() => expect(clear).toHaveBeenCalled())
+        return { update, create }
+    }
+
+    it("focuses the open tab, and only that, on Firefox for Android, which has no windows API", async () => {
+        const { update, create } = await click([{ id: 4, windowId: 1 }], { windows: undefined })
+        expect(update).toHaveBeenCalledExactlyOnceWith(4, { active: true })
+        expect(create).not.toHaveBeenCalled()
+    })
+
+    it("opens one tab on Android when none is open", async () => {
+        const { create } = await click([], { windows: undefined })
+        expect(create).toHaveBeenCalledExactlyOnceWith({ url: APP })
+    })
+
+    it("focuses the open tab and its window on desktop", async () => {
+        const focus = vi.fn(async () => ({}))
+        const { update, create } = await click([{ id: 4, windowId: 1 }], { "windows.update": focus })
+        expect(update).toHaveBeenCalledExactlyOnceWith(4, { active: true })
+        expect(focus).toHaveBeenCalledExactlyOnceWith(1, { focused: true })
+        expect(create).not.toHaveBeenCalled()
+    })
+
+    it("still opens a tab on desktop when the window cannot be focused", async () => {
+        const { create } = await click([{ id: 4, windowId: 1 }], { "windows.update": broke })
+        expect(create).toHaveBeenCalledExactlyOnceWith({ url: APP })
+    })
+})

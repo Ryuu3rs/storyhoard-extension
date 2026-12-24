@@ -113,6 +113,24 @@ describe("probeListTier against a script-built chapter list", () => {
         expect(decision.report!.chapters).toHaveLength(3)
     })
 
+    it.each([
+        ["a visit on Android", "android", true, 0, "fetch"],
+        ["a visit on desktop", "win", true, 1, "tab"],
+        ["an add on Android", "android", false, 1, "tab"]
+    ])(
+        "opens a tab for a list in page files unless nobody asked for it on Android: %s",
+        async (_who, os, onVisit, tabs, tier) => {
+            vi.stubGlobal("browser", { runtime: { getPlatformInfo: async () => ({ os }) } })
+            stubFetch(() => ({ body: ONE_LEFT_OVER }))
+            fetchChapterHtmlViaTabMock.mockResolvedValue(RENDERED)
+
+            const decision = await probeListTier(draftedProfile(), SERIES_URL, onVisit)
+
+            expect(decision).toMatchObject({ ok: true, tier })
+            expect(fetchChapterHtmlViaTabMock).toHaveBeenCalledTimes(tabs)
+        }
+    )
+
     it("falls to on-visit when neither the fetch nor the rendered tab shows a list", async () => {
         stubFetch(() => ({ body: SHELL }))
         fetchChapterHtmlViaTabMock.mockResolvedValue(SHELL)
