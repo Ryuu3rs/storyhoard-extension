@@ -188,15 +188,13 @@ describe.each(Object.entries(PATHS))("chapters stored by %s", (name, { run, whol
     })
 
     it("leave the position at the furthest chapter read", () => {
-        const moved = (site: ReaderSite, { position, lowered }: Kept) => {
-            if (name === SYNC && site.form === "part-of-a-title") return undefined // See the end.
-            return position === read(site)[1] && !lowered ? undefined : position
-        }
+        const moved = (site: ReaderSite, { position, lowered }: Kept) =>
+            position === read(site)[1] && !lowered ? undefined : position
         expect(wrong(moved)).toEqual({})
     })
 })
 
-// Wrong today. Once one is fixed, the exception made for it above goes too.
+// Wrong today.
 describe("known to be wrong", () => {
     it.fails("a site whose chapters are only a number, added on a later page, keeps its series together", async () => {
         const site = siteOf("only-a-number", "late")
@@ -207,13 +205,5 @@ describe("known to be wrong", () => {
         for (const [ending] of site.before) await worker.visit(site.at(ending, { page: 3 }))
         const names = rowsOf<{ sourceMangaId: string }>(await worker.save(), "manga").map(row => row.sourceMangaId)
         expect(names).toEqual([site.name])
-    })
-
-    it.fails("a later part of a titled chapter read on a second device moves its position there", async () => {
-        const site = readElsewhere.find(site => site.form === "part-of-a-title")!
-        const { position, chapters } = keptOf(await afterSync(), site)
-        // The chapter itself is there and read.
-        if (!chapters.some(([ending, , read]) => ending === newest(site)[0] && read)) return
-        expect(position).toBe(newest(site)[1])
     })
 })
