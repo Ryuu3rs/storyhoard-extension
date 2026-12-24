@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest"
 import {
     dropSettledTitles,
+    mergeRetryStatus,
     mergeSiteOffTitles,
     mergeSourceStatus,
     mergeTitleStatus,
@@ -212,6 +213,15 @@ describe("mergeTitleStatus", () => {
         }
     })
 
+    it("counts a short list no longer once its title has left the library", () => {
+        const stored = scheduledRun({
+            shortLists: { s1: 2 },
+            listTitles: ["a", "b"].map(mangaId => ({ mangaId, sourceId: "s1", kind: "short" }))
+        })
+        const left = { sitesOf: (id: string) => (id === "b" ? undefined : ["s1"]), titlesOn: () => 5 }
+        expect(dropSettledTitles(stored, left)).toMatchObject({ shortLists: { s1: 1 }, listTitles: [{ mangaId: "a" }] })
+    })
+
     it("takes a title out of its old site's count when a run finds it on another", () => {
         const stored = scheduledRun({ failed: 1, failedTitleIds: { s1: ["a"] }, failuresBySource: { s1: 1 } })
         const run = scheduledRun({ failed: 1, failedTitleIds: { s2: ["a"] }, failuresBySource: { s2: 1 } })
@@ -219,6 +229,60 @@ describe("mergeTitleStatus", () => {
         expect(merged.failedTitleIds).toEqual({ s2: ["a"] })
         expect(merged.failuresBySource).toEqual({ s2: 1 })
         expect(merged.failed).toBe(1)
+    })
+})
+
+describe("mergeRetryStatus", () => {
+    const stored: MergeableStatus = {
+        checked: 91,
+        updated: 2,
+        failed: 2,
+        checkedAt: 1,
+        errors: [{ mangaId: "f1", sourceId: "s1" }],
+        failedTitleIds: { s1: ["f1", "f2"] },
+        failuresBySource: { s1: 2 },
+        notReachedIds: { s1: ["n1", "n2"], s2: ["n3"] },
+        pausedUntil: { s1: 50, s2: 60 },
+        listTitles: [
+            { mangaId: "short", sourceId: "s1", kind: "short" },
+            { mangaId: "n1", sourceId: "s1", kind: "short" }
+        ],
+        shortLists: { s1: 4 },
+        skippedSources: { s1: 3 }
+    }
+    const run: MergeableStatus = { checked: 0, updated: 0, failed: 0, checkedAt: 9 }
+
+    it("takes out only the titles it checked, and keeps what is known of the others on the site", () => {
+        const merged = mergeRetryStatus(
+            stored,
+            {
+                ...run,
+                checked: 2,
+                updated: 1,
+                listTitles: [{ mangaId: "n1", sourceId: "s1", kind: "short" }],
+                shortLists: { s1: 1 }
+            },
+            new Set(["f1", "n1"])
+        )
+        expect(merged).toMatchObject({
+            checked: 91,
+            updated: 3,
+            failed: 1,
+            checkedAt: 9,
+            errors: [],
+            failedTitleIds: { s1: ["f2"] },
+            notReachedIds: { s1: ["n2"], s2: ["n3"] },
+            shortLists: { s1: 4 },
+            skippedSources: { s1: 3 },
+            listTitles: [{ mangaId: "n1" }, { mangaId: "short" }]
+        })
+    })
+
+    it("is no new check when the site's pause kept every title from being asked", () => {
+        const waiting = { s1: ["f1", "f2", "n1", "n2"] }
+        const merged = mergeRetryStatus(stored, { ...run, notReachedIds: waiting, pausedUntil: { s1: 50 } }, new Set())
+        expect(merged).toMatchObject({ checkedAt: 1, failed: 0, errors: [], shortLists: { s1: 4 } })
+        expect(merged.notReachedIds).toEqual({ ...waiting, s2: ["n3"] })
     })
 })
 

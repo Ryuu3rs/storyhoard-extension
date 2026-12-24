@@ -24,6 +24,7 @@ import { recordAnalyticsEvent } from "../../core/repositories/analytics"
 import { libraryMangaSchema } from "../../core/validate"
 import { isPublicCoverUrl } from "../../core/cover-url"
 import { isChapterLink } from "../../core/chapter-link"
+import { detectedSourceIdFor } from "../../core/chapter-urls"
 import {
     AccountAuthError,
     AccountSuspendedError,
@@ -576,7 +577,14 @@ async function stampFreshStart(manga: LibraryManga): Promise<LibraryManga> {
             : { readingStatusUpdatedAt: Math.max(manga.readingStatusUpdatedAt ?? 0, placed) })
     }
     await patchSyncedManga(manga.id, stamps)
+    await forgetMovedTitles([manga.id])
     return { ...manga, ...stamps }
+}
+
+// The id a title of an added site had, or would have, on a device that only detected its site.
+function detectedIdOf({ mangaUrl, sourceMangaId }: LibraryManga): string | undefined {
+    if (!mangaUrl || !URL.canParse(mangaUrl)) return undefined
+    return `${detectedSourceIdFor(new URL(mangaUrl).hostname)}:manga:${sourceMangaId}`
 }
 
 function statusPatch(status: AccountStatus): Partial<AccountProfile> {
@@ -767,7 +775,8 @@ async function syncOnce(run: AccountRun, token: string): Promise<AccountProfile>
                         // id by the user. A row that a background write merely touched goes with the removal.
                         if (placedHereAt(local) > r.server.clientUpdatedAt) {
                             refused.add(r.clientId)
-                            reAdds.push({ ...toSyncItem(await stampFreshStart(local)), deleted: false })
+                            const placed = onlyMoved(local) ? local : await stampFreshStart(local)
+                            reAdds.push({ ...toSyncItem(placed), deleted: false })
                         } else {
                             await forgetSyncShadow(r.clientId)
                             await backupBeforePulledDelete()
@@ -788,6 +797,17 @@ async function syncOnce(run: AccountRun, token: string): Promise<AccountProfile>
         }
 
         const library = await db.manga.toArray()
+        // A detected title also leaves the account by moving under its site. Read again here while the library holds
+        // the site's title of the series, and neither was removed by the reader, it does not start over. The site's
+        // title may be one the reader removed that another device's edit just brought back.
+        const onlyMoved = ({ id, sourceId, sourceMangaId }: LibraryManga) =>
+            (parked[id] === undefined ? moved[id] !== "" : moves[id] !== undefined) &&
+            library.some(
+                own =>
+                    own.sourceId !== sourceId &&
+                    moved[own.id] !== "" &&
+                    detectedIdOf(own) === `${sourceId}:manga:${sourceMangaId}`
+            )
         const localIds = new Set(library.map(m => m.id))
         const shadows = new Map(
             (await readSyncShadows()).filter(shadow => !shadow.gone).map(shadow => [shadow.clientId, shadow])
@@ -797,6 +817,8 @@ async function syncOnce(run: AccountRun, token: string): Promise<AccountProfile>
         // old one, so the removal goes first and the title then goes as an explicit re-add, which starts fresh
         // instead of taking back the old progress.
         const parked = await getTombstones()
+        const moves = await getTombstoneMoves()
+        const moved = await getMovedTitles()
         const reAddedHere = library.filter(m => parked[m.id] !== undefined && placedHereAt(m) > parked[m.id]!)
         const freshReAdds = new Set<string>()
         beingReAdded.clear()
@@ -814,7 +836,7 @@ async function syncOnce(run: AccountRun, token: string): Promise<AccountProfile>
             }
         )
         for (const [i, manga] of library.entries()) {
-            if (freshReAdds.has(manga.id)) library[i] = await commit(() => stampFreshStart(manga))
+            if (freshReAdds.has(manga.id) && !onlyMoved(manga)) library[i] = await commit(() => stampFreshStart(manga))
         }
 
         const now = Date.now()
@@ -885,6 +907,11 @@ async function syncOnce(run: AccountRun, token: string): Promise<AccountProfile>
                 }
             }
             if (Object.keys(outOfDate).length > 0) await clearTombstones(outOfDate)
+            const removed = Object.keys(moved).filter(id => moved[id] === "" && tombstones[id] === undefined)
+            if (removed.length > 0) {
+                const back = new Set(library.flatMap(title => [title.id, detectedIdOf(title)]))
+                await forgetMovedTitles(removed.filter(id => back.has(id)))
+            }
             return { tombstones, outgoing }
         })
         // Each batch's removals are cleared as the account answers it, so a later batch failing does not send

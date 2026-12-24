@@ -5,3 +5,5 @@ coverage
 archive
 package-lock.json
 CHANGELOG.md
+# Written by a script, one row on each line.
+apps/extension/fixtures/released-*/*.json

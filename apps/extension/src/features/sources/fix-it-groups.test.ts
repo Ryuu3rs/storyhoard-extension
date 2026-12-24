@@ -8,11 +8,60 @@ import {
     fixVisitKey,
     groupUpdateProblems,
     hasFixItWork,
+    openGroups,
     isHostnameTitle,
     relinkCandidates,
+    retryTitleIds,
     siteProblemCount,
-    siteTitleNames
+    siteTitleNames,
+    waitingCount,
+    waitingLine,
+    recheckNote,
+    visitNote,
+    type CheckRun
 } from "./fix-it-groups"
+
+describe("titles left out because their site asked for a pause", () => {
+    const status = {
+        errors: [
+            { mangaId: "gone", title: "Gone", message: "", sourceId: "s1", cause: "http-404" },
+            { mangaId: "busy", title: "Busy", message: "", sourceId: "s1", cause: "http-429" }
+        ],
+        failedTitleIds: { s1: ["gone", "busy", "unlisted"] },
+        notReachedIds: { s1: ["n1", "n2"], s2: [] },
+        pausedUntil: { s1: 5_000 }
+    }
+
+    it("are shown and counted as waiting, not as failed", () => {
+        const groups = groupUpdateProblems(status)
+        expect(groups.waiting).toEqual([{ sourceId: "s1", mangaIds: ["n1", "n2"], until: 5_000 }])
+        expect(countFixProblems(groups)).toBe(4)
+        expect(hasFixItWork(groupUpdateProblems({ notReachedIds: { s1: ["n1"] } }))).toBe(true)
+        expect(waitingLine(5_000, 1_000)).toMatch(/Nothing is sent to it before .+\./)
+        expect(waitingLine(5_000, 6_000)).toContain("The next check starts with these titles.")
+    })
+
+    it("are counted in a row about their chapter list, and listed by themselves once the reader closed it", () => {
+        const groups = groupUpdateProblems({
+            ...status,
+            shortLists: { s1: 2 },
+            listTitles: ["n1", "busy"].map(mangaId => ({ mangaId, sourceId: "s1", kind: "short" as const }))
+        })
+        expect(groups.waiting).toEqual([{ sourceId: "s1", mangaIds: ["n2"], until: 5_000 }])
+        expect(waitingCount(groups)).toBe(2)
+        expect(openGroups(groups, {})).toEqual(groups)
+        const hidden = { [fixShortKey("s1")]: true } as const
+        const open = openGroups(groups, hidden)
+        expect(open.short).toEqual([])
+        expect(open.waiting).toEqual([{ sourceId: "s1", mangaIds: ["n2", "n1"], until: 5_000 }])
+        expect(open.retry.map(title => title.mangaId)).toEqual(["busy"])
+        expect([countFixProblems(groups), countFixProblems(groups, hidden)]).toEqual([4, 4])
+    })
+
+    it("are retried with every failed title, also one no row names, but not with a title whose page is gone", () => {
+        expect(retryTitleIds(status, groupUpdateProblems(status)).sort()).toEqual(["busy", "n1", "n2", "unlisted"])
+    })
+})
 
 describe("groupUpdateProblems", () => {
     it("sorts problems by the action that fixes them", () => {
@@ -119,6 +168,7 @@ describe("groupUpdateProblems", () => {
             visit: [],
             lost: [],
             retry: [],
+            waiting: [],
             tooLong: [],
             short: [],
             broken: [],
@@ -391,5 +441,30 @@ describe("countFixProblems", () => {
 
     it("lists titles on a site that is off and titles that lost their link for relinking", () => {
         expect(relinkCandidates(groups).map(title => title.mangaId)).toEqual(["a", "b"])
+    })
+})
+
+describe("visitNote", () => {
+    const refused: CheckRun = { running: false, startedAt: 1, checked: 0 }
+
+    it("names the browser session box only while it is there and off", () => {
+        expect(visitNote(refused, false)).toContain("Tick 'Use my browser session'")
+        expect(visitNote(refused, true)).toBe(
+            "The site asked for a browser check again, even with your browser session. A chapter you open there is still recorded, and newer ones too if its page lists them."
+        )
+        expect(visitNote(refused, undefined)).toBe(
+            "The site asked for a browser check again. A chapter you open there is still recorded, and newer ones too if its page lists them."
+        )
+    })
+
+    it("asks only to open the site again when the box was ticked during the check", () => {
+        expect(visitNote(refused, false, true)).toBe(
+            "The site asked for a browser check again. Open it once more to let update checks use the one you passed."
+        )
+    })
+
+    it("says nothing of the site when the check did not finish", () => {
+        expect(visitNote(undefined, false)).toBe(recheckNote(undefined))
+        expect(visitNote({ running: false, startedAt: 1 }, true)).toBe(recheckNote(undefined))
     })
 })

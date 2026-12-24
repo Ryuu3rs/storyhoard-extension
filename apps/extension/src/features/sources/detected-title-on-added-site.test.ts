@@ -551,3 +551,27 @@ describe("a title whose stored address is the other one of its site", () => {
         expect(await library()).toEqual(before)
     })
 })
+
+describe("a title synced to a device without the site", () => {
+    it.each([BARE, WWW].flatMap(host => ["3", "5-2-years-later"].map(tail => [tail, host] as const)))(
+        "stays one title when chapter %s is opened there on %s",
+        async (tail, host) => {
+            await LIBRARY["own"]!()
+            await switchSite(false)
+            await open(chapter(tail, host))
+            expect((await db.manga.toArray()).map(row => [row.id, row.lastReadChapterNumber, row.mangaUrl])).toEqual([
+                [OWN, parseInt(tail), `${WWW}/manga/other-title`]
+            ])
+        }
+    )
+
+    it("leaves a series with a longer name on the other address alone", async () => {
+        await LIBRARY["own"]!()
+        await switchSite(false)
+        await open(`${BARE}/manga/other-title-two/chapter-3`)
+        expect((await db.manga.toArray()).map(row => row.id).sort()).toEqual([
+            `detected:${SITE}:manga:other-title-two`,
+            OWN
+        ])
+    })
+})

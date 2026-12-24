@@ -211,3 +211,171 @@ describe("a check started right after another one ended", () => {
         expect(asked[1]!.from - movedTo).toBe(400)
     })
 })
+
+describe("a site that answers 429", () => {
+    const asked: string[] = []
+    let limitAfter = Infinity
+    let retryAfterMs: number | undefined
+    const answered = (count: number, site: string) => asked.filter(id => id.startsWith(site)).length > count
+    beforeEach(() => {
+        asked.length = 0
+        limitAfter = Infinity
+        retryAfterMs = undefined
+        store.set("updateStatus", { checked: 0, updated: 0, failed: 0, checkedAt: 1 })
+        m.list.mockImplementation(async (item: LibraryManga) => {
+            m.now += 1_000
+            asked.push(item.id)
+            if (item.sourceId === "s-one" && answered(limitAfter, "s-one"))
+                throw new SourceRequestError("Request failed with status 429", 429, { retryAfterMs })
+            return []
+        })
+    })
+    const fill = async (site: string, count: number) => {
+        for (let i = 0; i < count; i++) await seed(`${site}-${String(i).padStart(3, "0")}`, site, `${site}.test`)
+    }
+    const status = () =>
+        store.get("updateStatus") as {
+            failed: number
+            failedTitleIds: Record<string, string[]>
+            notReachedIds?: Record<string, string[]>
+            pausedUntil?: Record<string, number>
+        }
+
+    it("is asked for nothing more in a manual check, and the titles left over are named as not reached", async () => {
+        const { checkUpdates } = await import("./handlers")
+        await fill("s-one", 91)
+        await fill("s-two", 5)
+        limitAfter = 65
+        retryAfterMs = 10 * 60_000
+
+        await checkUpdates()
+
+        expect(asked.filter(id => id.startsWith("s-one"))).toHaveLength(66)
+        expect(asked.filter(id => id.startsWith("s-two"))).toHaveLength(5)
+        expect(status().failedTitleIds).toEqual({ "s-one": ["s-one-065"] })
+        expect(status().notReachedIds!["s-one"]).toHaveLength(25)
+        const until = status().pausedUntil!["s-one"]!
+        expect(until - m.now).toBeLessThanOrEqual(10 * 60_000)
+        expect(until - m.now).toBeGreaterThan(9 * 60_000)
+        expect(store.get("updateProgress")).toMatchObject({ running: false, done: 71, total: 96, checked: 70 })
+    })
+
+    it("gets nothing from a retry until its pause ends, then only the titles that are left", async () => {
+        const { checkUpdates } = await import("./handlers")
+        await fill("s-one", 10)
+        limitAfter = 6
+        await checkUpdates()
+        const left = [...status().failedTitleIds["s-one"]!, ...status().notReachedIds!["s-one"]!].sort()
+        expect(left).toEqual(["s-one-006", "s-one-007", "s-one-008", "s-one-009"])
+        const until = status().pausedUntil!["s-one"]!
+
+        asked.length = 0
+        await checkUpdates(undefined, left)
+        expect(asked).toEqual([])
+        expect(status()).toMatchObject({ failed: 0, notReachedIds: { "s-one": expect.arrayContaining(left) } })
+        expect(status().pausedUntil!["s-one"]).toBe(until)
+
+        limitAfter = Infinity
+        await checkUpdates(undefined, [left[3]!])
+        expect(asked, "one title asked for by itself goes through").toEqual([left[3]])
+        await checkUpdates(undefined, left.slice(0, 3))
+        expect(asked.slice(1).sort()).toEqual(left.slice(0, 3))
+        expect(status()).toMatchObject({ failed: 0, notReachedIds: {} })
+    })
+
+    it.each(["manual", "scheduled"])("has the titles it left out checked first by the next %s run", async kind => {
+        const { checkScheduledUpdates, checkUpdates } = await import("./handlers")
+        every(720)
+        await fill("s-one", 6)
+        await checkUpdates()
+        asked.length = 0
+        m.now += 60_000
+        limitAfter = 3
+        await checkUpdates()
+        const left = status().notReachedIds!["s-one"]!
+        expect(left).toHaveLength(2)
+        // Refused behind others it only had bad luck, so it is still the one read longest ago.
+        const first = kind === "manual" ? [...status().failedTitleIds["s-one"]!, ...left] : left
+
+        m.now += 31 * 60_000
+        asked.length = 0
+        limitAfter = Infinity
+        await (kind === "manual" ? checkUpdates() : checkScheduledUpdates())
+        expect(asked.slice(0, first.length).sort()).toEqual([...first].sort())
+        if (kind === "scheduled") expect(asked, "the others are not due yet").toHaveLength(2)
+    })
+})
+
+it("spaces a manual check per site, and lets the other sites go on meanwhile", async () => {
+    const { checkUpdates } = await import("./handlers")
+    const sites = Array.from({ length: 10 }, (_, i) => `site-${i}`)
+    const unregister = registerFakeSites(...sites)
+    const took = async (count: number, over: string[]) => {
+        await Promise.all([db.manga.clear(), db.sourceLinks.clear()])
+        invalidateAllViews()
+        for (let i = 0; i < count; i++) {
+            const site = over[i % over.length]!
+            await seed(`t${i}`, site, `${site}.test`)
+        }
+        store.delete("updateLastChecked")
+        m.now += 10_000
+        const from = m.now
+        await checkUpdates()
+        return (m.now - from) / 1000
+    }
+    m.list.mockImplementation(async () => {
+        m.now += 1_000
+        return []
+    })
+
+    // With the fixed 400 ms after every title these took 127 s and 420 s.
+    expect(await took(91, sites.slice(0, 1))).toBe(271)
+    expect(await took(300, sites)).toBe(300)
+    unregister()
+})
+
+describe("the stored record of a check that was cut off", () => {
+    const run = { running: true, done: 3, total: 10 }
+
+    it("is marked as ended when an alarm wakes the background and no title is due", async () => {
+        const { checkScheduledUpdates, clearStaleUpdateProgress } = await import("./handlers")
+        every(60)
+        await seed("only", "s-one", "s-one.test")
+        store.set("updateLastChecked", { only: m.now - 60_000 })
+        store.set("updateProgress", { ...run, startedAt: m.now - 120_000 })
+
+        // The background starts the clear, and the event that woke it follows in the same turn.
+        await Promise.all([clearStaleUpdateProgress(), checkScheduledUpdates()])
+
+        expect(m.list).not.toHaveBeenCalled()
+        expect(store.get("updateProgress")).toMatchObject({ ...run, running: false })
+    })
+
+    it("counts as dead 15 minutes after its last sign of life, however long ago it started", async () => {
+        const { updatesSourcesHandlers } = await import("./handlers")
+        const check = () => updatesSourcesHandlers["updates:check"]!({ type: "updates:check" }, { sender: {} })
+        const startedAt = m.now - 60 * 60_000
+        store.set("updateProgress", { ...run, startedAt, at: m.now - 14 * 60_000 })
+        expect(await check()).toEqual({ started: false, alreadyRunning: true })
+        store.set("updateProgress", { ...run, startedAt, at: m.now - 16 * 60_000 })
+        expect(await check()).toEqual({ started: true })
+        await vi.waitFor(() => expect(store.get("updateProgress")).toMatchObject({ running: false, total: 0 }))
+    })
+
+    it("shows a sign of life with every title of a check that takes longer than that", async () => {
+        const { checkUpdates } = await import("./handlers")
+        const { isCheckDead } = await import("./update-schedule")
+        for (let i = 0; i < 320; i++) await seed(`t${i}`, "s-one", "s-one.test")
+        const from = m.now
+        const seen: boolean[] = []
+        m.list.mockImplementation(async () => {
+            seen.push(isCheckDead(store.get("updateProgress") as { startedAt: number }, m.now))
+            m.now += 1_000
+            return []
+        })
+        await checkUpdates()
+        expect(m.now - from).toBeGreaterThan(15 * 60_000)
+        expect(seen).toHaveLength(320)
+        expect(seen).not.toContain(true)
+    })
+})
