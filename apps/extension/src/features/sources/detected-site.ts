@@ -5,11 +5,12 @@
 
 import { addressNumberText, deriveChapterShape, isNonReaderHost } from "@amr/source-engine"
 import type { SourcePageMatch } from "@amr/source-sdk"
+import { DETECTED_SOURCE_PREFIX, detectedSourceIdFor, siteIdForHost } from "../../core/chapter-urls"
 import { isAddableUrl, isPublicSuffixHost } from "./source-scope"
 
 // Rows tracked on a detected site are filed under this namespace. The namespace is what keeps them
 // tracking-only: no source is ever registered under it, so nothing fetches for it in the background.
-export const DETECTED_SOURCE_PREFIX = "detected:"
+export { DETECTED_SOURCE_PREFIX, detectedSourceIdFor, siteIdForHost }
 
 // Longest path the matcher will test, the page's own address included. Both come from the page, so they are
 // length-bounded first.
@@ -36,22 +37,6 @@ export type DetectedPage = {
 
 export function isDetectedSourceId(sourceId: string): boolean {
     return sourceId.startsWith(DETECTED_SOURCE_PREFIX)
-}
-
-// The registered source id a followed site gets, which is also what a detected site's id is built
-// from, so promoting a detected site files its titles under the id the follow will create.
-export function siteIdForHost(host: string): string {
-    return (
-        host
-            .toLowerCase()
-            .replace(/\.$/, "")
-            .replace(/^www\./, "")
-            .replace(/[^a-z0-9.-]/g, "-") || "site"
-    )
-}
-
-export function detectedSourceIdFor(host: string): string {
-    return `${DETECTED_SOURCE_PREFIX}${siteIdForHost(host)}`
 }
 
 function twinHost(host: string): string {

@@ -54,6 +54,7 @@ import {
 } from "./sources"
 import { scheduleChapterListRefresh } from "../updates"
 import { fetchChapterHtmlViaTab } from "./tab-fetch"
+import { detectedTitleLinks, titleAt } from "./title-on-site"
 import { diag } from "../../core/log"
 import { seriesAddressesOf, seriesKeyOfChapterAddress, seriesKeyOfSeriesAddress } from "./chapter-address"
 import { withChapterShapes } from "./chapter-shapes"
@@ -995,22 +996,14 @@ export async function captureTabSignals(tabId: number): Promise<CaptureSignals |
 // page (e.g. Webtoons), a background refresh is scheduled so the dropdown fills out on the next open
 // instead of showing only the handful of chapters captured so far. Returns [] when not tracked.
 export async function chapterListForUrl(url: string): Promise<Array<{ url: string; title: string; sortKey: number }>> {
-    const ch = await db.chapters.where("url").equals(url).first()
-    // The current chapter may not be stored under this exact URL string (param order differs from the
-    // fetched list, an in-page navigation has not been captured yet, or the title was tracked from a
-    // sibling). Fall back to resolving the series from the URL via its source, so the dropdown still
-    // fills from the cached list and the background refresh is still scheduled instead of the panel
-    // being stranded with no list and no retry.
-    let manga = ch ? await db.manga.get(ch.mangaId) : undefined
+    // The title is looked up by the series the address names, as the current chapter may not be stored under this exact
+    // URL string (param order differs from the fetched list, or an in-page navigation has not been captured yet). A
+    // stored chapter names it for an address no source reads.
+    const page = URL.canParse(url) ? findSource(new URL(url)) : undefined
+    let manga = page && (await titleAt(page, url))
     if (!manga) {
-        try {
-            const parsed = new URL(url)
-            const source = findSource(parsed)
-            const info = source?.parseMangaUrl?.(parsed) ?? undefined
-            if (source && info) manga = await db.manga.get(`${source.manifest.id}:manga:${info.sourceMangaId}`)
-        } catch {
-            // Not a URL we can resolve a series from; nothing to list.
-        }
+        const ch = await db.chapters.where("url").equals(url).first()
+        manga = ch && (await db.manga.get(ch.mangaId))
     }
     if (!manga) return []
     const { language } = await getSettings()
@@ -1035,11 +1028,13 @@ export async function chapterListForUrl(url: string): Promise<Array<{ url: strin
     // Fill a sparse/paginated list in the background for next time (source-gated; only runs for a
     // source that knows how to fetch its full list: a tab-crawled list URL, or a profile-backed
     // source whose listChapters fetches it directly).
-    const source = manga ? getSourceById(manga.sourceId) : undefined
+    const link = (await detectedTitleLinks([manga])).get(manga.id)
+    const source = getSourceById(link?.sourceId ?? manga.sourceId)
     // An on-visit source is never read in the background, so no refresh is scheduled for it.
     const backgroundListed = source?.getChapterListUrl || (source && updateModeOf(source.manifest.id) === "auto")
-    if (source && manga && backgroundListed) {
-        scheduleChapterListRefresh(source, manga.sourceMangaId ?? manga.id, manga.mangaUrl ?? manga.sourceUrl, manga.id)
+    if (source && backgroundListed) {
+        const address = link?.url ?? manga.mangaUrl ?? manga.sourceUrl
+        scheduleChapterListRefresh(source, manga.sourceMangaId ?? manga.id, address, manga.id)
     }
 
     return scoped.map(c => ({ url: c.url, title: c.title, sortKey: c.sortKey }))

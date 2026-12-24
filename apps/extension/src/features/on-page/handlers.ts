@@ -45,6 +45,7 @@ import {
     sourceAddressFor,
     tabOriginsForSource,
     isReadSource,
+    titleAt,
     visitTo
 } from "../sources"
 import {
@@ -143,31 +144,29 @@ function dropMangahubInternalIds<T extends { sourceId: string; sortKey: number }
     )
 }
 
-// Fallback for chapter:siblings when no cached row has the exact page URL. A stored URL
+// The stored chapter a page shows: its row on the title the page is read under, by its address or by the number in it.
+// Any row with the address counts for a page no source reads, and for a title the library does not have. A stored URL
 // can legitimately differ from the one the user is on: Comix, for example, addresses
 // chapters by an opaque id that only its encrypted API knows, so the cached list uses a
 // placeholder-id URL the site redirects to the canonical one. Without this the on-page
 // panel's prev/next stayed dead even with a fully cached list. Matches on the manga the
 // URL belongs to plus the chapter number in the path, so it only ever resolves to a
 // chapter of that same title.
-async function findChapterByNumberInUrl(rawUrl: string) {
-    let parsed: URL
-    try {
-        parsed = new URL(rawUrl)
-    } catch {
-        return undefined
-    }
-    const source = findSource(parsed)
-    const mangaInfo = source?.parseMangaUrl?.(parsed)
-    if (!source || !mangaInfo) return undefined
-    const num = source.chapterNumberOf?.(parsed) ?? chapterNumberInPath(parsed.pathname)
-    if (num === undefined || !Number.isFinite(num)) return undefined
-    const mangaId = `${source.manifest.id}:manga:${mangaInfo.sourceMangaId}`
-    return await db.chapters
-        .where("mangaId")
-        .equals(mangaId)
-        .filter(c => c.sortKey === num)
-        .first()
+async function storedChapterAt(url: string) {
+    const rows = await db.chapters.where("url").equals(url).toArray()
+    const page = URL.canParse(url) ? new URL(url) : undefined
+    const source = page && findSource(page)
+    const title = source && (await titleAt(source, url))
+    if (!page || !title) return rows[0]
+    const num = source.chapterNumberOf?.(page) ?? chapterNumberInPath(page.pathname)
+    return (
+        rows.find(row => row.mangaId === title.id) ??
+        (await db.chapters
+            .where("mangaId")
+            .equals(title.id)
+            .filter(c => c.sortKey === num && Number.isFinite(num))
+            .first())
+    )
 }
 
 // ARCH TRACK A: build the ranking context from the user's settings. preferredLanguages is the
@@ -270,6 +269,9 @@ async function recordDetectedList(request: {
     }
     if (!manga || isOnAnotherSite(manga, { sourceId: page.sourceId, url: request.url, isSource: isReadSource }))
         return none
+    // A chapter the added site has listed already is not listed again by a page the site cannot read.
+    const rows = await db.chapters.where("mangaId").equals(manga.id).toArray()
+    const listed = new Set(rows.filter(r => r.sourceId !== page.sourceId && !isVisitRow(r.id)).map(r => r.sortKey))
     const chapters = chaptersFromObservedList({
         sourceId: page.sourceId,
         match: page.match,
@@ -280,7 +282,7 @@ async function recordDetectedList(request: {
         numberFromUrl: page.numberFromUrl,
         numberOf: page.numberOf,
         items: request.items
-    })
+    }).filter(chapter => !listed.has(chapter.sortKey))
     return recordObservedChapters({ mangaId: manga.id, chapters })
 }
 
@@ -568,8 +570,7 @@ export const readerHandlers: HandlerMap = {
         const { url, forPage } = onSiteAddress(request.url)
         // Look up cached chapters from DB - no network call needed.
         // auto-capture already stored chapters when the user first visited.
-        let chRecord = await db.chapters.where("url").equals(url).first()
-        if (!chRecord) chRecord = await findChapterByNumberInUrl(url)
+        const chRecord = await storedChapterAt(url)
         if (!chRecord) return none
         const manga = await db.manga.get(chRecord.mangaId)
         if (!manga) return none
@@ -905,9 +906,11 @@ export const readerHandlers: HandlerMap = {
         if (origins.length === 0) return none
         const sourceId = source.manifest.id
         const info = source.parseMangaUrl?.(pageUrl) ?? undefined
-        let manga = request.mangaId ? await db.manga.get(request.mangaId) : undefined
-        if (manga && manga.sourceId !== sourceId) manga = undefined
-        if (!manga && info) manga = await db.manga.get(`${sourceId}:manga:${info.sourceMangaId}`)
+        let manga = await titleAt(source, url, info)
+        if (!manga && request.mangaId) {
+            const named = await db.manga.get(request.mangaId)
+            if (named?.sourceId === sourceId) manga = named
+        }
         if (!manga) {
             const chapter = await db.chapters.where("url").equals(url).first()
             manga = chapter ? await db.manga.get(chapter.mangaId) : undefined
@@ -938,8 +941,7 @@ export const readerHandlers: HandlerMap = {
         const none = { hasBetter: false as const }
         if (urlFromOtherSite(handlerCtx, request.url)) return none
         const { url } = onSiteAddress(request.url)
-        let chRecord = await db.chapters.where("url").equals(url).first()
-        if (!chRecord) chRecord = await findChapterByNumberInUrl(url)
+        const chRecord = await storedChapterAt(url)
         if (!chRecord) return none
         const manga = await db.manga.get(chRecord.mangaId)
         if (!manga) return none
