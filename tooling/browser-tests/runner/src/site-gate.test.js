@@ -130,9 +130,10 @@ test("a challenge leads to a prompt that names no site, and its button opens the
         expect(tab.url()).toBe(SERIES_URL)
         const before = (await send(app, { type: "updates:get" })).data?.checkedAt ?? 0
         await tab.close()
-        // Closing the tab re-checks that site by itself; it is still gated, so the prompt stays.
+        // Closing the tab re-checks that site by itself; it is still gated, so the prompt stays and says what helps.
         await settleAutoRecheck(app, before)
-        await expect(prompt).toBeVisible()
+        await expect(prompt).toContainText("asked for a browser check again. Tick 'Use my browser session'")
+        await expect(prompt.getByRole("checkbox")).not.toBeChecked()
 
         // The slim notice elsewhere opens the site directly and can be closed for good.
         await app.locator("nav button", { hasText: "Discover" }).first().click()

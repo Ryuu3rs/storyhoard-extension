@@ -102,7 +102,15 @@ try {
                 async () => ((await send(driver, { type: "updates:get" })).data?.checkedAt ?? 0) > checkedBefore,
                 20_000
             )
-            console.log("PASS its button opens the title's page and re-checks once the tab closes")
+            await driver.wait(
+                async () =>
+                    (await driver.findElement(By.css(PROMPT)).getText()).includes(
+                        "asked for a browser check again. Tick 'Use my browser session'"
+                    ),
+                10_000,
+                "the prompt does not say what to do when the site refuses again"
+            )
+            console.log("PASS its button opens the title's page, re-checks once the tab closes and says what helps")
 
             const stillGated = await runCheck(driver)
             assert.ok(fromChecks(site.requests).every(request => !request.hasCookie))
