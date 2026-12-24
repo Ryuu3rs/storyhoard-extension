@@ -245,8 +245,9 @@ export async function saveResolvedChapter<T extends ChapterRecord>(input: {
         [input.manga.id],
         () =>
             db.transaction("rw", [db.manga, db.sourceLinks, db.chapters, db.progress, db.historyEvents], async () => {
-                if (!input.chapters) await setHalfApart({ ...input.chapter, mangaId: input.manga.id })
-                const stored = await db.chapters.where("mangaId").equals(input.manga.id).toArray()
+                const rows = () => db.chapters.where("mangaId").equals(input.manga.id).toArray()
+                if (!input.chapters) await setHalfApart({ ...input.chapter, mangaId: input.manga.id }, await rows())
+                const stored = await rows()
                 const held = await db.manga.get(input.manga.id)
                 if (!held && input.mayCreate?.() === false) return false
                 const chapter = underTheirHalves([input.chapter], stored, input.chapters ?? [])[0]!
@@ -806,18 +807,23 @@ function isPartOnlyOf(row: ChapterRecord, url: string): boolean {
     return names(row.url) > names(url) || names(path(row.url)) > names(path(url))
 }
 
-// Before a visit to a whole chapter is written over a row that an older release filed a half chapter in ("chapter-12-5.html"
-// as 12), that half moves to a row of its own with its reading, as it does when the half is opened first. Must run inside
-// a transaction over chapters, manga, progress and historyEvents.
-async function setHalfApart(visited: ChapterRecord): Promise<void> {
-    const [row, title] = await Promise.all([db.chapters.get(visited.id), db.manga.get(visited.mangaId)])
-    if (!row || !title || halvesInFiles(visited.url, row.sortKey).length > 0) return
-    const whole = String(row.sortKey)
-    const [half, another] = halvesInFiles(row.url, row.sortKey)
-    if (!half || another || !row.id.endsWith(whole)) return
+// Before a visit to a whole chapter is written, a half chapter filed under its number moves to a row of its own with its
+// reading, as it does when the whole one is opened first. An older release filed it there ("chapter-12-5.html" as 12), or
+// a visit did before the address of the whole one showed that it is a half ("chapter-12-5-vf", see halvesByEnding). Must
+// run inside a transaction over chapters, manga, progress and historyEvents.
+async function setHalfApart(visited: ChapterRecord, held: readonly ChapterRecord[]): Promise<void> {
+    const { sortKey: number, url } = visited
+    const whole = String(number)
+    const halfIn = (row: ChapterRecord) => {
+        const [half, another] = halvesInFiles(row.url, number)
+        if (!half) return halvesByEnding([row.url, url])(row.url, number)
+        return !another && chapterNumberInPath(new URL(row.url).pathname) === Number(half) ? half : undefined
+    }
+    const row = held.find(row => row.sortKey === number && row.id.endsWith(whole) && halfIn(row))
+    const title = row && (await db.manga.get(visited.mangaId))
+    if (!title || halvesInFiles(url, number).length > 0 || halvesByEnding([row.url, url])(url, number)) return
+    const half = halfIn(row)!
     const sortKey = Number(half)
-    if (chapterNumberInPath(new URL(row.url).pathname) !== sortKey) return
-    const held = await db.chapters.where("mangaId").equals(title.id).toArray()
     const own = held.find(chapter => chapter.sortKey === sortKey) ?? {
         ...row,
         id: row.id.slice(0, -whole.length) + (isVisitRow(row.id) ? sortKey : half),
@@ -1445,7 +1451,7 @@ export async function trackExternalChapter(input: {
                     url,
                     sortKey: number ?? Number.POSITIVE_INFINITY
                 }
-                await setHalfApart(row)
+                await setHalfApart(row, stored)
                 const kept = await withPlainAddress(row)
                 await trackKeys("chapters", [chapterId], () => db.chapters.put(kept))
             }
