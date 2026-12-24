@@ -1,10 +1,10 @@
 import { expect, test } from "@playwright/test"
 import { chromium } from "playwright"
-import { cpSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import path from "node:path"
 import { fileURLToPath } from "node:url"
-import { chromiumExtension } from "../../src/paths.js"
+import { copyChromiumBuild } from "./copy-build.js"
 import { extensionDb } from "./extension-db.js"
 
 // A user who updated from a release that bundled their sites keeps a stored row for each site, but the store
@@ -47,7 +47,7 @@ const STORED_SITE = {
 
 function buildWithGrant() {
     const directory = mkdtempSync(path.join(tmpdir(), "amr-turn-on-"))
-    cpSync(chromiumExtension, directory, { recursive: true })
+    copyChromiumBuild(directory)
     const manifestPath = path.join(directory, "manifest.json")
     const manifest = JSON.parse(readFileSync(manifestPath, "utf8"))
     manifest.host_permissions = [...(manifest.host_permissions ?? []), `https://${HOST}/*`, `https://www.${HOST}/*`]

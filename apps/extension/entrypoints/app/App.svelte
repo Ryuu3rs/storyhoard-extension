@@ -5,6 +5,7 @@
     import { isStillSample } from "../../src/core/sample-rows"
     import { selfUpdateAllowed } from "../../src/features/self-update/self-update"
     import { firefoxUpdateWaiting } from "../../src/features/self-update/firefox-store-update"
+    import { catchUp } from "../../src/features/library/catch-up"
     import { landOpenLink, readOpenLink, type OpenLink } from "../../src/features/library/open-link"
     import type { AppSettings } from "../../src/settings"
     import { account } from "../../src/ui/stores/account.svelte"
@@ -1408,19 +1409,9 @@
     }
 
     async function markCaughtUp(manga: LibraryManga) {
-        const latest = manga.latestChapterNumber
-        if (latest === undefined) return
-        await sendRuntimeMessage({
-            type: "library:numbers",
-            mangaId: manga.id,
-            lastReadChapterNumber: latest,
-            ...(manga.latestChapterId ? { lastReadChapterId: manga.latestChapterId } : {})
-        })
-        const caughtUp = (m: LibraryManga): LibraryManga => ({
-            ...m,
-            lastReadChapterNumber: latest,
-            ...(manga.latestChapterId ? { lastReadChapterId: manga.latestChapterId } : {})
-        })
+        const read = await catchUp(manga)
+        if (!read) return
+        const caughtUp = (m: LibraryManga): LibraryManga => ({ ...m, ...read })
         libraryStore.rows = libraryStore.rows.map(m => (m.id === manga.id ? caughtUp(m) : m))
         if (detailManga?.id === manga.id) detailManga = caughtUp(detailManga)
     }

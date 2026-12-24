@@ -12,6 +12,7 @@ import {
     UNNUMBERED_SORT_KEY,
     isPlainerAddress,
     createOriginAllowlist,
+    halvesByEnding,
     decodeHtmlEntities,
     isOnSameSite,
     isPublicHttpsUrl,
@@ -342,16 +343,20 @@ export function createAdapterFromProfile(profile: SiteProfile): SourceAdapter {
             () => slugPattern(slug)
         )
         const chapters: SourceChapter[] = []
-        let scanned = 0
+        const items: RegExpExecArray[] = []
         for (const m of globalMatches(itemPattern, html)) {
-            if (++scanned > MAX_ITEMS_PER_PAGE) break
+            if (items.push(m) === MAX_ITEMS_PER_PAGE) break
+        }
+        const halfOf = halvesByEnding(items.map(m => m.groups?.chapterUrl ?? ""))
+        for (const m of items) {
             const chapterUrl = m.groups?.chapterUrl
             const ownUrl = chapterUrl ? ownChapterUrl(chapterUrl) : undefined
             if (!ownUrl) continue
-            const numStr = textNumbered
+            const read = textNumbered
                 ? chapterNumberFromText(m.groups?.chapterText)
                 : chapterNumberFromLink(m.groups?.chapterNumber, ownUrl, profile)
-            if (!numStr) continue
+            if (!read) continue
+            const numStr = textNumbered ? read : (halfOf(ownUrl, Number(read)) ?? read)
             const listed = seen.get(numStr)
             if (listed && (textNumbered || !isPlainerAddress(ownUrl, listed.url, listed.sortKey))) continue
             const chapterTitle = scrapedTitle(m.groups?.chapterTitle, MAX_CHAPTER_TITLE_LENGTH)

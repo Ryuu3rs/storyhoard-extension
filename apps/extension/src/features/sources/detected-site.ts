@@ -75,7 +75,7 @@ export function detectedPageFor(rawUrl: string): DetectedPage | undefined {
     }
     const numberOf = (candidate: URL): number | undefined => {
         if (!ownOrigin(candidate) || candidate.pathname.length > MAX_PATH_LENGTH || shape.opaqueId) return undefined
-        const text = addressNumberText(shape.chapterMatch, candidate.pathname)
+        const text = addressNumberText(shape.chapterMatch, candidate.pathname, true)
         const value = text === undefined ? undefined : Number(text)
         return value !== undefined && Number.isFinite(value) ? value : undefined
     }

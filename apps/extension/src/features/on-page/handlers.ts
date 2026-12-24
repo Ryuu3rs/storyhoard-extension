@@ -2,7 +2,12 @@ import type { ReadingProgress } from "@amr/contracts"
 import { db, isHttpUrl } from "../../core/db/database"
 import { isPublicCoverUrl } from "../../core/cover-url"
 import { isOnAnotherSite, setSeriesDetails, type SeriesDetails } from "../../core/repositories/titles"
-import { putChapters, saveReaderResolvedChapter, trackExternalChapter } from "../../core/repositories/chapters"
+import {
+    putChapters,
+    saveReaderResolvedChapter,
+    startListReading,
+    trackExternalChapter
+} from "../../core/repositories/chapters"
 import { chapterUrlWithoutPage, humanizeSlug, isVisitRow, seriesMatchers } from "../../core/chapter-urls"
 import { listVersionsByWork } from "../../core/repositories/versions"
 import { listWorkOverrides } from "../../core/repositories/sources"
@@ -656,6 +661,7 @@ export const readerHandlers: HandlerMap = {
         }
 
         try {
+            const reading = await startListReading(request.mangaId)
             const chapters = await listChaptersBySource(
                 request.sourceId,
                 request.sourceMangaId,
@@ -665,7 +671,7 @@ export const readerHandlers: HandlerMap = {
             // A list that's just the 2-3 paginate prev/next links isn't useful - fall
             // back to whatever's cached rather than showing a broken nav with 1-2 items.
             if (chapters.length <= 2) return await fromCache()
-            await putChapters(chapters)
+            await putChapters(chapters, { reading, foldVisits: isProfileSource(request.sourceId) })
             return chaptersForLanguage(dropMangahubInternalIds(chapters), language)
                 .map(c => ({ url: c.url, sortKey: c.sortKey, title: c.title }))
                 .sort((a, b) => a.sortKey - b.sortKey)
