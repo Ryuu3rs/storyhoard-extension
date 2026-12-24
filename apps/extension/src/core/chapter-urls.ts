@@ -87,7 +87,7 @@ export function chapterBehindPath({ searchParams, hash }: URL): string {
 export function chapterPage(url: string): string | undefined {
     if (!URL.canParse(url)) return undefined
     const parsed = new URL(url)
-    return `${parsed.hostname.replace(/^www\./, "")}${parsed.pathname.replace(/\/+$/, "")}${chapterBehindPath(parsed)}`
+    return `${parsed.hostname.replace(/^www\./, "")}${parsed.pathname.replace(/(?<!\/)\/+$/, "")}${chapterBehindPath(parsed)}`
 }
 
 // A placeholder's address can be the whole site. It names no title, so nothing on the site belongs to it.

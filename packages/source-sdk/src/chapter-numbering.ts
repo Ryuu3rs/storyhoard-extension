@@ -85,10 +85,18 @@ export function isPlainerAddress(address: string, other: string, chapterNumber: 
 }
 
 const MAX_ADDRESS_LENGTH = 2000
-// What follows a chapter in its path without being part of it: a slash, or the page it is open at ("/chapter-12-vf/3").
-// Without the word in front of the number, "/2-5-demo/3" can be a series and its chapter.
-const BEHIND_CHAPTER = /(?<=(?:chapter|episode)[-_]?\d[^/]*)\/\d{1,3}\/*$|\/+$/i
 const NUMBER_HERE = new RegExp(`^\\d+${ADDRESS_DECIMAL}`, "i")
+
+// The path of an address without what follows the chapter in it: a slash, or the page it is open at
+// ("/chapter-12-vf/3"). Without the word in front of the number, "/2-5-demo/3" can be a series and its chapter. Each
+// expression looks for the end first and starts once in a row of slashes: a page can list thousands of long addresses.
+const chapterPathOf = (address: string) =>
+    address.length > MAX_ADDRESS_LENGTH
+        ? ""
+        : address
+              .split(/[?#]/)[0]!
+              .replace(/(?<!\/)\/+$/, "")
+              .replace(/\/\d{1,3}$(?<=(?:chapter|episode)[-_]?\d[^/]*\/\d+)/i, "")
 
 // Reads the half chapters of a site that puts the same words after every number ("chapter-12-vf", "chapter-12-5-vf"),
 // given the addresses known of one title. Two whole chapters with the same words around the number show that those words
@@ -98,8 +106,6 @@ const NUMBER_HERE = new RegExp(`^\\d+${ADDRESS_DECIMAL}`, "i")
 // the whole chapter ("chapter-13-the-gate", "chapter-13-2-the-gate"). Returns the half or part an address read as the
 // whole number `read` names, if any, as text: part 10 is "13.10" and part 1 "13.1".
 export function halvesByEnding(addresses: Iterable<string>): (address: string, read: number) => string | undefined {
-    const pathOf = (address: string) =>
-        address.length > MAX_ADDRESS_LENGTH ? "" : address.split(/[?#]/)[0]!.replace(BEHIND_CHAPTER, "")
     const around = (path: string, from: number, to: number) =>
         `${path.slice(path.lastIndexOf("/", from) + 1, from)}/${path.slice(to)}`
     const halvesIn = (path: string) =>
@@ -115,7 +121,7 @@ export function halvesByEnding(addresses: Iterable<string>): (address: string, r
     const ofSite = new Set<string>()
     const add = (key: string, number: string) => numbers.set(key, (numbers.get(key) ?? new Set()).add(number)).get(key)!
     for (const address of addresses) {
-        const path = pathOf(address)
+        const path = chapterPathOf(address)
         for (const { 0: number, index } of path.matchAll(/(?<![\d.])\d{1,6}(?=[-_][^\d/])/g)) {
             const words = around(path, index, index + number.length)
             if (add(words, String(Number(number))).size > 1) ofSite.add(words)
@@ -130,7 +136,7 @@ export function halvesByEnding(addresses: Iterable<string>): (address: string, r
         if (!Number.isInteger(read)) return undefined
         const isPart = (half: string, chapter: string) =>
             [...(numbers.get(chapter) ?? [])].some(other => other !== half)
-        return halvesIn(pathOf(address)).find(
+        return halvesIn(chapterPathOf(address)).find(
             ({ whole, half, words, chapter }) =>
                 whole === String(read) && (ofSite.has(words) || numbers.get(words)?.has(whole) || isPart(half, chapter))
         )?.half

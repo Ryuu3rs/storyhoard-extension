@@ -477,3 +477,33 @@ describe("partNumbersIn", () => {
         expect(partNumbersIn(`${origin}/manga/lantern-keeper/${address}`, chapter)).toEqual([])
     })
 })
+
+describe("halvesByEnding on a page of long links", () => {
+    // An expression that starts over at every character took 17 to 34 seconds here, reading from the end takes none.
+    it.each([
+        ["digits", "1".repeat(1900)],
+        ["letters", "a".repeat(1900)],
+        ["slashes", `${"/".repeat(1900)}a`],
+        ["chapters", "chapter-1".repeat(205)]
+    ])(
+        "is quick with %s",
+        (_, long) => {
+            const addresses = Array.from({ length: 2000 }, (_, at) => `https://reader.example/${long}-${at}`)
+            const started = cpuMs()
+            const halfOf = halvesByEnding(addresses)
+            for (const address of addresses) halfOf(address, 11)
+            expect(cpuMs() - started).toBeLessThan(2000)
+        },
+        60_000
+    )
+
+    it.each([
+        ["chapter-11-5-vf/3//", "chapter-11-vf", "11.5"],
+        ["chapter-11-5-vf/1234", "chapter-11-vf", undefined],
+        ["chapter-11-5-vf//3", "chapter-11-vf", undefined],
+        ["11-5-demo/3", "11-demo/4", undefined]
+    ])("reads %s beside %s", (address, other, half) => {
+        const [one, two] = [address, other].map(ending => `https://reader.example/manga/${ending}`) as [string, string]
+        expect(halvesByEnding([one, two])(one, 11)).toBe(half)
+    })
+})
