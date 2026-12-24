@@ -408,7 +408,8 @@ describe("failed request wording", () => {
             "A listener indicated an asynchronous response by returning true, but the message channel closed before a response was received",
             "The page keeping the extension port is moved into back/forward cache, so the message channel is closed.",
             "Actor 'Conduits' destroyed before query 'RuntimeMessage' was resolved",
-            "Promised response from onMessage listener went out of scope"
+            "Promised response from onMessage listener went out of scope",
+            "The message port closed before a response was received."
         ]) {
             expect(readableError(new Error(raw), "Could not do that."), raw).toBe(words)
             expect(readableFailure("Merge failed", new Error(raw)), raw).toBe(words)

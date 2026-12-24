@@ -127,6 +127,86 @@ test("a background that fails to start is named on every page, and a working one
     await expectWholeLibrary(app, popup)
 })
 
+test.describe("pages opened before the background is there", () => {
+    let app
+    let popup
+    let worker
+    let working
+    const background = () => path.join(install.extension, "background.js")
+    const swapBackground = script => {
+        writeFileSync(background(), script)
+        rmSync(path.join(install.profile, "Default", "Service Worker"), { recursive: true, force: true })
+    }
+
+    // A worker that keeps its listeners back until __arrive stands for one that is still being registered. Until
+    // then the browser refuses each message, or, with `losing`, the message is taken and never answered.
+    async function openBeforeBackground(losing) {
+        await context.close()
+        working = readFileSync(background())
+        swapBackground(`const on = chrome.runtime.onMessage
+const add = on.addListener.bind(on)
+const late = []
+globalThis.__lost = []
+const lose = message => {
+    globalThis.__lost.push(message.type)
+    return true
+}
+if (${losing}) add(lose)
+on.addListener = listener => late.push(listener)
+globalThis.__arrive = () => {
+    on.removeListener(lose)
+    late.splice(0).forEach(listener => add(listener))
+}
+${working}`)
+        await open()
+        worker = context.serviceWorkers()[0] ?? (await context.waitForEvent("serviceworker"))
+        await expect.poll(() => worker.evaluate(() => typeof globalThis.__arrive)).toBe("function")
+        app = await openPage(context, "app")
+        popup = await openPage(context, "popup", POPUP_SIZE)
+        for (const page of [app, popup]) await page.evaluate(() => (globalThis.__sameDocument = true))
+    }
+
+    async function expectTitlesOnceItArrives() {
+        await worker.evaluate(() => globalThis.__arrive())
+        for (const page of [app, popup]) await expect(page.locator(NOTICE)).toHaveCount(0, { timeout: 20_000 })
+        await expectWholeLibrary(app, popup)
+        for (const page of [app, popup]) expect(await page.evaluate(() => globalThis.__sameDocument)).toBe(true)
+    }
+
+    test.afterEach(async () => {
+        await context.close()
+        swapBackground(working)
+        await open()
+        await expect.poll(() => context.serviceWorkers().length).toBeGreaterThan(0)
+    })
+
+    test("show the titles by themselves after messages that were refused", async () => {
+        await openBeforeBackground(false)
+        for (const page of [app, popup]) {
+            await expect(page.locator(`${NOTICE} p`)).toHaveText(BACKGROUND_DOWN)
+            await expectNoFalseEmptyLibrary(page)
+        }
+        await expectTitlesOnceItArrives()
+    })
+
+    test("show the titles by themselves, without a notice, after messages that were lost", async () => {
+        await openBeforeBackground(true)
+        const lost = () => worker.evaluate(() => globalThis.__lost)
+        await expect.poll(lost).toEqual(expect.arrayContaining(["library:list", "library:overview", "settings:get"]))
+        for (const page of [app, popup]) {
+            await page.evaluate(selector => {
+                new MutationObserver(() => {
+                    if (document.querySelector(selector)) globalThis.__noticed = true
+                }).observe(document.body, { childList: true, subtree: true })
+            }, NOTICE)
+            await expect(page.locator(NOTICE)).toHaveCount(0)
+            await expectNoFalseEmptyLibrary(page)
+        }
+        await expectTitlesOnceItArrives()
+        for (const page of [app, popup]) expect(await page.evaluate(() => globalThis.__noticed)).toBeUndefined()
+    })
+})
+
 test("a startup step that throws costs only itself: the pages still answer", async () => {
     await context.close()
     // Without the permission there is no notifications API, so the step that listens to it throws.
