@@ -385,3 +385,30 @@ it.each([
         expect(Math.max(...times) - Math.min(...times)).toBeLessThanOrEqual(2)
     }
 )
+
+it("a clock set back does not leave a site stuck on the title it always refuses", async () => {
+    const { checkUpdates } = await load()
+    for (const id of ["bad", "c", "d", "e", "f"]) await seed(id)
+    const read = new Set<string>()
+    let answered = 0
+    answer = id => {
+        if (id === "bad" || ++answered > 1) return limited(30 * MIN)
+        read.add(id)
+        return []
+    }
+    const checkHourly = async (times: number) => {
+        for (let i = 0; i < times; i++) {
+            const at = m.now
+            answered = 0
+            await checkUpdates()
+            m.now = at + 60 * MIN
+        }
+    }
+    const ahead = 400 * 24 * 60 * MIN
+    m.now += ahead
+    await checkHourly(5)
+    m.now -= ahead
+    read.clear()
+    await checkHourly(60)
+    expect([...read].sort()).toEqual(["c", "d", "e", "f"])
+})

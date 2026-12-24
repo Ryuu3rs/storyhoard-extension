@@ -169,7 +169,8 @@ function createSourceContext(
     const request = createBoundedRequestClient({
         fetch: (url, init) => {
             check?.onSend?.()
-            return wrapFetch(url, init)
+            // The browser may keep a title page for days, and a check answered from there never sees a new chapter.
+            return wrapFetch(url, check?.onChallenge ? { ...init, cache: "no-cache" } : init)
         },
         // Pass every origin entry through as-is - exact origins like
         // "https://mangadex.org/*" and wildcard host patterns like
