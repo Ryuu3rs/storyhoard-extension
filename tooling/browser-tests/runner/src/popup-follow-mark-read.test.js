@@ -103,16 +103,27 @@ async function onFollowedPage(autoAdd, shot, run) {
     }
 }
 
+// The button says "Marking..." until the answer is in, so a label other than the first one is not the result yet.
+async function labelsOnceMarked(page, selector) {
+    let labels = []
+    await expect
+        .poll(
+            async () => {
+                labels = (await panelElements(page, selector, { mode: "followed" })).map(b => b.text)
+                const waiting = labels.some(label => ["Mark read", "Mark & next", "Marking..."].includes(label))
+                return labels.length > 0 && !waiting
+            },
+            { timeout: 10_000 }
+        )
+        .toBe(true)
+    return labels
+}
+
 const journey = (autoAdd, shot) =>
     onFollowedPage(autoAdd, shot, async (page, control) => {
         await clickPanel(page, "button.btn.pri", { mode: "followed", text: "Mark read" })
-        await expect
-            .poll(async () => (await panelElements(page, "button.btn.pri", { mode: "followed" })).map(b => b.text), {
-                timeout: 10_000
-            })
-            .not.toContain("Mark read")
+        const buttons = await labelsOnceMarked(page, "button.btn.pri")
         await page.screenshot({ path: path.join(SHOTS, `${shot}-panel-after-mark.png`) })
-        const buttons = (await panelElements(page, "button.btn.pri", { mode: "followed" })).map(b => b.text)
         const after = await library(control)
         let heading = ""
         await expect
@@ -140,13 +151,8 @@ const markAndNext = (autoAdd, shot) =>
             await page.screenshot({ path: path.join(SHOTS, `${shot}-next-chapter.png`) })
             return { url: page.url(), buttons: [], after: await library(control) }
         }
-        await expect
-            .poll(async () => (await panelElements(page, "button.btn.sec", { mode: "followed" })).map(b => b.text), {
-                timeout: 10_000
-            })
-            .not.toContain("Mark & next")
+        const buttons = await labelsOnceMarked(page, "button.btn.sec")
         await page.screenshot({ path: path.join(SHOTS, `${shot}-panel-after-mark-next.png`) })
-        const buttons = (await panelElements(page, "button.btn.sec", { mode: "followed" })).map(b => b.text)
         return { url: page.url(), buttons, after: await library(control) }
     })
 

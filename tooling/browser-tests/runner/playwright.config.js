@@ -3,7 +3,8 @@ import { defineConfig } from "@playwright/test"
 export default defineConfig({
     testDir: "./src",
     testMatch: "*.test.js",
-    timeout: 30_000,
+    // Four browsers at a time on a busy PC can take 20 s to start, which is not a hang.
+    timeout: process.env.CI ? 30_000 : 60_000,
     retries: process.env.CI ? 1 : 0,
     // Every test has its own profile, extension copy and port. CI splits the files over machines instead.
     workers: process.env.CI ? 1 : 4,

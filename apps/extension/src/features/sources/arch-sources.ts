@@ -55,7 +55,7 @@ import {
 import { scheduleChapterListRefresh } from "../updates"
 import { fetchChapterHtmlViaTab } from "./tab-fetch"
 import { diag } from "../../core/log"
-import { seriesKeyOfChapterAddress, seriesKeyOfSeriesAddress } from "./chapter-address"
+import { seriesAddressesOf, seriesKeyOfChapterAddress, seriesKeyOfSeriesAddress } from "./chapter-address"
 import { withChapterShapes } from "./chapter-shapes"
 import { forgetProfileHealth, isDegradedHealth, readProfileHealth, type ProfileHealth } from "./profile-health"
 
@@ -687,9 +687,10 @@ async function namesLibraryTitle(
     pathname: string,
     chapterMatch: string
 ): Promise<boolean> {
-    const series = seriesKeyOfChapterAddress(chapterMatch, pathname, "learn")
+    const titles = await db.manga.where("sourceId").equals(id).toArray()
+    const series = seriesKeyOfChapterAddress(chapterMatch, pathname, "learn", seriesAddressesOf(titles))
     if (series === undefined) return false
-    for (const title of await db.manga.where("sourceId").equals(id).toArray()) {
+    for (const title of titles) {
         for (const address of [title.mangaUrl, title.sourceUrl]) {
             if (seriesKeyOfSeriesAddress(site.match.manga, address) === series) return true
         }
