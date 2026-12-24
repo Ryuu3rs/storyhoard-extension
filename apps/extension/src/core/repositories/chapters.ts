@@ -729,10 +729,11 @@ export function isPartFiledWhole(
     chapter: { url: string; sortKey: number }
 ): boolean {
     if (visit.sortKey === chapter.sortKey || Math.trunc(chapter.sortKey) !== visit.sortKey) return false
-    const address = chapterAddressKey(visit.url)
+    const [address, own] = [chapterAddressKey(visit.url), chapterAddressKey(chapter.url)]
     return (
-        address !== undefined &&
-        address === chapterAddressKey(chapter.url) &&
+        own !== undefined &&
+        // Also opened at a later page: "/chapter-12-5-the-extra/3".
+        (address === own || address?.replace(/\/\d{1,3}$/, "") === own) &&
         (partsNamedIn(chapter.url, visit.sortKey).includes(chapter.sortKey) ||
             misreadFrom(chapter.url, chapter.sortKey, visit.sortKey) === "title")
     )

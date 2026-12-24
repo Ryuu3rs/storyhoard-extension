@@ -1,6 +1,7 @@
+import { readFileSync } from "node:fs"
 import { describe, expect, it } from "vitest"
 import { siteOf, webOf, type Chapter, type ReaderSite } from "../test-support/chapter-sites"
-import { keptOf } from "../test-support/released-library"
+import { keptOf, LIBRARY, page, readAsBefore } from "../test-support/released-library"
 import { startWorker, type SavedDevice, type WholeWorker } from "../test-support/whole-worker"
 
 // Every opened chapter is read once and under its own number, whichever page the site was added from and in whatever
@@ -37,6 +38,9 @@ const siteFor = ({ name, chapters }: Shape, use: string): ReaderSite => ({
     before: chapters,
     after: []
 })
+
+const needsLabel = (address: string) =>
+    shapes.some(shape => shape.needsLabel && new URL(address).hostname.startsWith(`plain-${shape.name}-`))
 
 // Every order of a few chapters.
 const ordersOf = <T>(items: readonly T[]): T[][] =>
@@ -79,7 +83,7 @@ const opened = (sites: ReaderSite[], orders: Map<ReaderSite, Chapter[]>, count: 
 
 const WAYS: Record<string, { sites: (use: string) => ReaderSite[]; add: boolean }> = {
     "a site that is added": {
-        sites: use => shapes.filter(shape => !shape.needsLabel).map(shape => siteFor(shape, use)),
+        sites: use => shapes.map(shape => siteFor(shape, use)),
         add: true
     },
     "a site that is only read, with its list on each page": {
@@ -104,7 +108,7 @@ describe.each(Object.entries(WAYS))("%s", (_, { sites: make, add }) => {
                 page: (address: string) => {
                     const found = page(address)
                     const links = found?.links.map(link => ({ ...link, href: new URL(link.href, address).href })) ?? []
-                    return found && { ...found, links: isListed ? links : links.slice(-1) }
+                    return found && { ...found, links: isListed || needsLabel(address) ? links : links.slice(-1) }
                 }
             }
             const orders = new Map(
@@ -203,3 +207,22 @@ it("has 00 beside 0 and 01 beside 1 as rows of their own", async () => {
         }
     }
 })
+
+// The reader and the steps of the library 0.35.3 wrote (fixtures/released-0.35.3).
+it("reads every chapter 0.35.3 read in the same steps, under the same number", async () => {
+    const file = new URL("../../fixtures/released-0.35.3/library.json", import.meta.url)
+    const released: SavedDevice = JSON.parse(readFileSync(file, "utf8"))
+    const worker = await startWorker(ENTRY, { page: page(site => site.before) })
+    await readAsBefore(worker)
+    await worker.check()
+    const now = await worker.save()
+    const readIn = (device: SavedDevice, site: ReaderSite) =>
+        keptOf(device, site).chapters.flatMap(([ending, number, done]) => (done ? [`${number} at ${ending}`] : []))
+    const lost = LIBRARY.flatMap(({ site }) => {
+        const right = site.before.map(([ending, number]) => `${number} at ${ending}`)
+        const missing = readIn(released, site).filter(row => right.includes(row) && !readIn(now, site).includes(row))
+        return missing.length > 0 ? [[site.name, missing]] : []
+    })
+    // Nothing but its address names this one, on a site that is not added, and "14-2-years-later" looks the same.
+    expect(lost).toEqual([["part-of-a-title-seen", ["13.1 at 13-1-the-gate"]]])
+}, 60_000)

@@ -50,6 +50,10 @@ const MAX_ITEMS_PER_PAGE = 50_000
 // (newest) chapters are kept and the cut is logged.
 const MAX_CHAPTERS_PER_LIST = 5000
 
+// The words of a link, from behind its address.
+const MAX_LINK_TEXT = 2000
+const LINK_TEXT = /^[^<>]*>([\s\S]*?)<\/a>/i
+
 // A chapter's own title follows "Ch.N - ", so the whole label still fits the page-text cap.
 const MAX_CHAPTER_TITLE_LENGTH = 120
 
@@ -209,7 +213,11 @@ function makeManga(
     }
 }
 
-export function createAdapterFromProfile(profile: SiteProfile): SourceAdapter {
+// `halfNamedBy` says which half chapter a link's own text names for an address read as a whole number, if any.
+export function createAdapterFromProfile(
+    profile: SiteProfile,
+    halfNamedBy?: (label: string, address: string, read: number) => number | undefined
+): SourceAdapter {
     const ORIGIN = originOf(profile)
     const headers = {
         "User-Agent":
@@ -370,7 +378,14 @@ export function createAdapterFromProfile(profile: SiteProfile): SourceAdapter {
                 ? chapterNumberFromText(m.groups?.chapterText)
                 : chapterNumberFromLink(m.groups?.chapterNumber, ownUrl, profile)
             if (!read) continue
-            const numStr = textNumbered ? read : (halfOf(ownUrl, Number(read)) ?? read)
+            const label = () => LINK_TEXT.exec(html.slice(m.index + m[0].length).slice(0, MAX_LINK_TEXT))?.[1] ?? ""
+            const numStr = textNumbered
+                ? read
+                : String(
+                      halfOf(ownUrl, Number(read)) ??
+                          halfNamedBy?.(sanitizeScrapedText(label()), ownUrl, Number(read)) ??
+                          read
+                  )
             const listed = seen.get(numStr)
             const isOwnForm =
                 listed && isInAnotherFile(itemPattern, listed.url) && !isInAnotherFile(itemPattern, ownUrl)

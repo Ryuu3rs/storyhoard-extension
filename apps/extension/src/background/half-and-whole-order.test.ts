@@ -203,21 +203,35 @@ describe("a chapter opened at two addresses", () => {
 
 describe("two devices of one account", () => {
     type Device = "A" | "B"
-    const BOTH: Record<Device, string>[] = [
+    const BOTH: (Record<Device, string> & { titled?: true })[] = [
         { A: "HW", B: "WH" },
-        { A: "HN", B: "NH" }
+        { A: "HN", B: "NH" },
+        { A: "HW", B: "WH", titled: true },
+        { A: "HN", B: "NH", titled: true }
     ]
+    // Only the list of its series page tells such a half from "11-2-years-later", so both devices add the site.
+    const titled: ReaderSite = {
+        ...siteOf("title", "half-shared"),
+        before: [
+            ["10-the-calm", 10],
+            ["11-homecoming", 11],
+            ["11-5-last-light", 11.5],
+            ["12-2-years-later", 12]
+        ]
+    }
     // Each device opens its next chapter (a, b) or syncs (A, B).
     const TURNS = ["aabbABA", "abABabABA", "aAbBaAbBA", "bBaAaAbBAB", "baBAbaBAB", "aaABbAbBA"]
     it.each(BOTH.flatMap(READ => TURNS.map(turns => [READ, turns] as const)))(
         "end with both chapters read: %o in the order %s",
         async (READ, turns) => {
-            const sites = forms.map(form => siteOf(form, "shared"))
+            const sites = READ.titled ? [titled] : forms.map(form => siteOf(form, "shared"))
             const account = new FakeAccount()
-            const web: Web = { page: pageOf(sites), api: (url, init) => accountAnswer(account, url, init) }
+            const page = READ.titled ? absolute(webOf(sites, site => site.before)) : pageOf(sites)
+            const web: Web = { page, api: (url, init) => accountAnswer(account, url, init) }
             listShown = false
             const first = await startWorker(ENTRY, web)
             for (const site of sites) await first.visit(site.at(site.before[0]![0]))
+            if (READ.titled) await addFrom(first, titled.at("10-the-calm"))
             const sync = async (worker: WholeWorker) => {
                 await worker.ask({ type: "account:link", token: "made-up-token" })
                 await worker.ask({ type: "account:sync" })
@@ -228,6 +242,7 @@ describe("two devices of one account", () => {
             await sync(second)
             // Two whole chapters show the half. The first of them is known on both devices then.
             if (!READ.A.includes("W")) for (const site of sites) await second.visit(site.at(site.before[0]![0]))
+            if (READ.titled) await addFrom(second, titled.at("10-the-calm"))
             saved.B = await second.save()
 
             const opened = { A: 0, B: 0 }

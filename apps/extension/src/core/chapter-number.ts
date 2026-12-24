@@ -119,15 +119,17 @@ function namesSeries(parts: string[], index: number): boolean {
 }
 
 // The half chapter a label names for an address read as the whole number `read`, when the address can be that half too:
-// "Chapter 12.5 - The Extra" for "chapter-12-5-the-extra". "Chapter 14 - 2 Years Later" names no half.
+// "Chapter 12.5 - The Extra" for "chapter-12-5-the-extra", in words of any language. "Chapter 14 - 2 Years Later" names
+// no half.
 export function halfNamedBy(label = "", address: string, read = NaN): number | undefined {
-    const { number = read } = parseChapterLabel(label)
+    const { number = Number(/\d{1,6}\.\d+/.exec(label)) } = parseChapterLabel(label)
     return misreadFrom(address, number, read) === "title" ? number : undefined
 }
 
 // The row that holds this address as a real half chapter, for an address read as the whole number `read`. Nothing in
 // "chapter-12-5-the-extra" tells it from "chapter-14-2-years-later", so the title's own rows do: it is chapter 12.5
-// when a row has that number at this very page and another page is known to be chapter 12, or a part of it.
+// when a row has that number at this very page and another page is known to be chapter 12, or a part of it. A row that says
+// 12.5 is enough by itself: halves are nearly always that, and titles hardly ever start with a 5.
 export function realHalfOf<T extends { url: string; sortKey: number }>(
     address: string,
     read: number,
@@ -139,7 +141,9 @@ export function realHalfOf<T extends { url: string; sortKey: number }>(
         sortKey === read ||
         partNumbersIn(url, read).includes(sortKey) ||
         (misreadFrom(url, sortKey, read) ?? "title") !== "title"
-    return half && rows.some(row => isChapter(row) && chapterPage(row.url) !== page) ? half : undefined
+    const isKnown = (row: T) =>
+        row.sortKey === read + 0.5 || rows.some(row => isChapter(row) && chapterPage(row.url) !== page)
+    return half && isKnown(half) ? half : undefined
 }
 
 // The number a title is read up to once this chapter is. When its latest chapter is the number this very address was
