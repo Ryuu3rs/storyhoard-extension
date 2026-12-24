@@ -141,7 +141,7 @@
         communityRegisterError: string
         registerCommunity: () => Promise<void>
         toggleCommunity: (enabled: boolean, input?: HTMLInputElement) => Promise<void>
-        requestCommunityConsent: (input: HTMLInputElement) => Promise<void>
+        requestCommunityConsent: (input: HTMLInputElement) => void
         deleteDataConfirm: boolean
         deleteDataWorking: boolean
         deleteCommunityData: () => Promise<void>
@@ -891,7 +891,7 @@
                             checked={communityProfile?.enabled ?? false}
                             onchange={e =>
                                 e.currentTarget.checked
-                                    ? void requestCommunityConsent(e.currentTarget)
+                                    ? requestCommunityConsent(e.currentTarget)
                                     : void toggleCommunity(false, e.currentTarget)} />
                         <span class="track"></span>
                     </label>
