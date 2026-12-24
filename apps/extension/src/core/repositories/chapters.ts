@@ -250,7 +250,7 @@ export async function saveResolvedChapter<T extends ChapterRecord>(input: {
                 const mangaId = input.manga.id
                 if (!input.chapters) await setHalfApart({ ...input.chapter, mangaId }, await chaptersOf(mangaId))
                 const stored = await chaptersOf(mangaId)
-                const held = await db.manga.get(input.manga.id)
+                const held = await db.manga.get(mangaId)
                 if (!held && input.mayCreate?.() === false) return false
                 const chapter = underTheirHalves([input.chapter], stored, input.chapters ?? [])[0]!
                 await db.manga.put(captureTitle(held, { ...input, chapter }))
@@ -348,8 +348,7 @@ export async function putChapters(
                 }
                 if (reading?.held && !(await isStillListedFrom(mangaId, reading.from))) return []
                 if (isOnAnotherSite(title, rows[0]!)) return []
-                const ownRows = () => chaptersOf(mangaId)
-                const stored = await ownRows()
+                const stored = await chaptersOf(mangaId)
                 const listed = underTheirHalves(rows, stored)
                 await dropRenumberedRows(title, stored, listed)
                 await db.chapters.bulkPut(listed)
@@ -359,7 +358,7 @@ export async function putChapters(
                     // Judged by the number it was read to before the rows above moved (see recordObservedChapters).
                     const { lastReadChapterNumber } = title
                     const moved = (await db.manga.get(mangaId))!
-                    await foldVisitRows({ ...moved, lastReadChapterNumber }, await ownRows(), listed)
+                    await foldVisitRows({ ...moved, lastReadChapterNumber }, await chaptersOf(mangaId), listed)
                 }
                 const latest = counted && latestNumberedChapter(underTheirHalves(counted, stored, rows))
                 const known = title.latestChapterNumber
@@ -705,11 +704,12 @@ export function partsFiledWhole(stored: readonly ChapterRecord[], listed: readon
 
 // The parts of a chapter an address names (see partNumbersIn) and the half chapter a page file is named after, which
 // an older release read as the whole number too ("chapter-12-5.html" as 12). The day of a date is no half chapter.
-const HALF_IN_FILE = /(?<![\d.]|\d[-_])0*(\d+)[-_](\d\d?)\.[a-z]{3,5}(?=$|[?#])/gi
+const HALF_IN_FILE = /(?<![\d.]|\d[-_])(\d+)[-_](\d\d?)\.[a-z]{3,5}(?=$|[?#])/gi
 
 function halvesInFiles(address: string, whole: number): string[] {
-    const files = [...address.matchAll(HALF_IN_FILE)].filter(([, number]) => Number(number) === whole)
-    return files.map(([, , half]) => `${whole}.${half}`)
+    return [...address.matchAll(HALF_IN_FILE)].flatMap(([, number, half]) =>
+        Number(number) === whole ? `${whole}.${half}` : []
+    )
 }
 
 function partsNamedIn(address: string, whole: number): number[] {
@@ -819,13 +819,14 @@ async function setHalfApart(visited: ChapterRecord, held: readonly ChapterRecord
     const halfIn = (row: ChapterRecord) => {
         const [half, another] = halvesInFiles(row.url, number)
         if (!half) return halvesByEnding([row.url, url])(row.url, number)
-        return !another && chapterNumberInPath(row.url) === Number(half) ? half : undefined
+        // A site can list a second upload in a file ("chapter-12-2.html") as 12, so only a visit's own row is a half.
+        return row.id === visited.id && !another && chapterNumberInPath(row.url) === Number(half) ? half : undefined
     }
     const row = held.find(
         row => row.sortKey === number && row.id.endsWith(whole) && URL.canParse(row.url) && halfIn(row)
     )
     const title = row && (await db.manga.get(visited.mangaId))
-    if (!title || halvesInFiles(url, number).length > 0 || halvesByEnding([row.url, url])(url, number)) return
+    if (!title || halvesInFiles(url, number)[0] || halvesByEnding([row.url, url])(url, number)) return
     const half = halfIn(row)!
     const sortKey = Number(half)
     const own = held.find(chapter => chapter.sortKey === sortKey) ?? {
@@ -834,8 +835,8 @@ async function setHalfApart(visited: ChapterRecord, held: readonly ChapterRecord
         title: row.title.replace(new RegExp(`^(Ch\\.|Chapter )${whole}(?![\\d.])`), `$1${half}`),
         sortKey
     }
-    const rows = held.filter(row => isPartFiledWhole(row, own))
-    if (rows.length === 0) return
+    const rows = held.filter(row => isPartFiledWhole(row, own) && halfIn(row))
+    if (!rows[0]) return
     await trackTitles(
         [title.id],
         async () => {
