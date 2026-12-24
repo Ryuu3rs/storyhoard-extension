@@ -576,9 +576,9 @@ export class AmrDatabase extends Dexie {
         // persisting a sentinel that corrupts backups. Deleting the field (undefined)
         // to heal a record - as the migration above and the repair sweep do - is still
         // allowed; only a genuinely non-finite VALUE is rejected.
-        // One subscriber per hook: with two, Dexie chains them through a sloppy-mode function whose
-        // minified form reuses the modifications parameter, so in the built extension the second hook
-        // receives null (arguments aliasing). Both guards live in these two functions instead.
+        // One subscriber per hook, so both guards live in these two functions. Dexie's minified file for old
+        // browsers hands the second of two null instead of the change. The file in use (src/build/modern-dexie.ts)
+        // does not, but only a built extension would show it if a later one did again.
         this.manga.hook("creating", guardMangaOnCreate)
         this.manga.hook("updating", guardMangaOnUpdate)
     }

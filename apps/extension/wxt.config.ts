@@ -15,6 +15,7 @@ import {
     profilesIn,
     unshippableProfileIds
 } from "./src/build/ship-guard"
+import { MODERN_DEXIE } from "./src/build/modern-dexie"
 import { isZodJsonSchemaModule, withoutJsonSchema } from "./src/build/zod-json-schema"
 import {
     ALL_OPTIONAL_ORIGINS,
@@ -314,7 +315,7 @@ export default defineConfig({
                     ? [useLabSites()]
                     : [leaveOutLab(), stripSiteProfiles(), shipOfficialSourcesOnly(env.mode === "perf")])
             ],
-            resolve: { dedupe: ["@amr/source-sdk", "zod"] },
+            resolve: { alias: [MODERN_DEXIE], dedupe: ["@amr/source-sdk", "zod"] },
             define: {
                 __BUILD_ID__: JSON.stringify(BUILD_ID),
                 ...(env.mode === "perf" ? { "process.env.NODE_ENV": JSON.stringify("production") } : {}),
