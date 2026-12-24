@@ -164,3 +164,42 @@ it.each([true, false])(
     },
     60_000
 )
+
+// Two uploads that differ only in the zeros of their number are two chapters, each with its own mark.
+it("has 00 beside 0 and 01 beside 1 as rows of their own", async () => {
+    const chapters: Chapter[] = [
+        ["00", 0],
+        ["0", 0],
+        ["01", 1],
+        ["1", 1],
+        ["2", 2]
+    ]
+    const orders = new Map(
+        chapters.map((_, at) => {
+            const site = { ...siteOf("plain", `zeros-${at}`), before: chapters, after: [] }
+            return [site as ReaderSite, shuffled(chapters, 2000 + at)] as const
+        })
+    )
+    const sites = [...orders.keys()]
+    const worker = await startWorker(ENTRY, { page: webOf(sites, site => site.before) })
+    for (const count of [1, 2, 3]) {
+        for (const [site, order] of orders) {
+            const url = site.at(order[count - 1]![0])
+            await worker.visit(url)
+            if (count === 1) expect(await worker.add(url)).toMatchObject({ ok: true })
+        }
+        await worker.check()
+        const device = await worker.save()
+        for (const [site, order] of orders) {
+            const rows = keptOf(device, site).chapters
+            expect(rows.map(([ending]) => ending).toSorted()).toEqual(chapters.map(([ending]) => ending).toSorted())
+            const read = rows.flatMap(([ending, , done]) => (done ? [ending] : []))
+            expect(read.toSorted(), site.name).toEqual(
+                order
+                    .slice(0, count)
+                    .map(([ending]) => ending)
+                    .toSorted()
+            )
+        }
+    }
+})

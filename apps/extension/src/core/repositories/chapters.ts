@@ -205,8 +205,8 @@ async function withPlainAddress(visited: ChapterRecord): Promise<ChapterRecord> 
 // ("chapter-12-5-the-extra", see misreadFrom) or its own rows show that the words after the number are the site's (see
 // halvesByEnding), and the list has no other chapter with that number. A visit without a list (`listed` is empty) moves
 // one row it is about, so there the row has to be a real half (see realHalfOf). A chapter whose number is written with
-// zeros in one place and without them in another (":003" and ":3") keeps the id it is stored by. Every list and visit
-// goes through this before it is stored.
+// zeros in one place and without them in another (":003" and ":3") keeps the id it is stored by at that address: "chapter-00"
+// and "chapter-0" are two chapters. Every list and visit goes through this before it is stored.
 export function underTheirHalves<T extends ChapterRecord>(
     chapters: readonly T[],
     stored: readonly ChapterRecord[],
@@ -216,7 +216,8 @@ export function underTheirHalves<T extends ChapterRecord>(
     const decimals = stored.filter(row => !Number.isInteger(row.sortKey))
     const heldAt = new Map(decimals.reverse().map(row => [chapterPage(row.url), row]))
     const numbers = new Set(listed.map(chapter => chapter.sortKey))
-    const ids = new Map(stored.map(({ id }) => [withoutZeros(id), id]))
+    const keyOf = (id: string, url: string) => withoutZeros(id) + (chapterAddressKey(url) ?? id)
+    const ids = new Map(stored.map(({ id, url }) => [keyOf(id, url), id]))
     const heldAs = ({ url, sortKey }: T) => {
         if (listed.length === 0) return realHalfOf(url, sortKey, stored)
         const row = heldAt.size > 0 ? heldAt.get(chapterPage(url)) : undefined
@@ -232,7 +233,7 @@ export function underTheirHalves<T extends ChapterRecord>(
     return chapters.map(chapter => {
         const half = heldAs(chapter) ?? asHalf(chapter)
         const { id, sortKey, title } = half && !numbers.has(half.sortKey) ? half : chapter
-        return { ...chapter, id: ids.get(withoutZeros(id)) ?? id, sortKey, title }
+        return { ...chapter, id: ids.get(keyOf(id, chapter.url)) ?? id, sortKey, title }
     })
 }
 
