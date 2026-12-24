@@ -28,7 +28,12 @@ const notifyNewChaptersMock = vi.fn()
 vi.mock("../updates/notifications", () => ({
     notifyNewChapters: (...args: unknown[]) => notifyNewChaptersMock(...args)
 }))
-vi.mock("./tab-fetch", () => ({ fetchChapterHtmlViaTab: async () => Promise.reject(new Error("no tab")) }))
+let rendered: string[] | undefined
+const rowsOf = (endings: string[]) =>
+    `<title>Demo Title</title>${endings.map(ending => `<a href="/manga/demo-title/${ending}">read</a>`).join("")}`
+vi.mock("./tab-fetch", () => ({
+    fetchChapterHtmlViaTab: async () => (rendered ? rowsOf(rendered) : Promise.reject(new Error("no tab")))
+}))
 vi.mock("../on-page/panel-injection", () => ({ injectPanelForTab: vi.fn(async () => true) }))
 
 const storage = new Map<string, unknown>()
@@ -146,13 +151,13 @@ beforeEach(async () => {
         db.historyEvents.clear(),
         db.sourceLinks.clear()
     ])
+    rendered = undefined
     published = ["chapter-1", "chapter-2", "chapter-2-5", "chapter-3-the-storm", "chapter-4-part-2", "chapter-5"]
     vi.stubGlobal(
         "fetch",
         vi.fn(async (url: string) => {
-            const rows = published.map(ending => `<a href="${new URL(at(ending)).pathname}">read</a>`).join("")
             const found = new URL(url).pathname === "/manga/demo-title"
-            const response = new Response(found ? `<title>Demo Title</title>${rows}` : "gone", {
+            const response = new Response(found ? rowsOf(published) : "gone", {
                 status: found ? 200 : 404
             })
             return Object.defineProperty(response, "url", { value: url })
@@ -217,6 +222,21 @@ describe("a site added from any form of chapter", () => {
         }
     )
 
+    it("whose plain page links one chapter in a page file is read from the rendered page", async () => {
+        rendered = published
+        published = ["chapter-1.html"]
+        await add(at("chapter-5"))
+        await captureChapter(at("chapter-5"))
+        await check()
+        expect(await numbers()).toEqual(LISTED)
+        notifyNewChaptersMock.mockClear()
+        rendered = [...rendered, "chapter-6"]
+        now += 4 * 60 * 60 * 1000
+        await check()
+        expect(await numbers()).toEqual([...LISTED, 6])
+        expect(announced()).toBe(1)
+    })
+
     it.each(["chapter-9-comments.html", "chapter-9.jpg", "chapter-9.html/2"])(
         "a page that only links to %s has no list",
         async ending => {
@@ -268,6 +288,16 @@ describe("a site 0.35.3 added", () => {
         expect(await numbers()).toEqual(LISTED)
         await captureChapter(at("chapter-1/3"))
         expect(await title()).toMatchObject({ lastReadChapterNumber: 5 })
+    })
+
+    it("that a script lists, with one old link in .html on its plain page, is still read from the tab", async () => {
+        await addedIn0353("", { listSource: "tab" })
+        rendered = published
+        published = ["chapter-1.html"]
+        await resyncStoredArchProfiles()
+        await captureChapter(at("chapter-5"))
+        await check()
+        expect(await numbers()).toEqual(LISTED)
     })
 
     it("that lists its chapters in .html gets its list on a visit", async () => {

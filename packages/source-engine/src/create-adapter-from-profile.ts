@@ -615,6 +615,9 @@ export function createAdapterFromProfile(profile: SiteProfile): SourceAdapter {
                 // Stop once a page yields no new chapters (end of pagination).
                 if (pagination && found.length === 0) break
             }
+            // Where a script builds the list, links the plain page has in a file of their own are not that list.
+            if (profile.listSource === "tab" && chapters.every(({ url }) => isInAnotherFile(list.itemPattern, url)))
+                return []
             return capChapterList(chapters, context)
         },
 
