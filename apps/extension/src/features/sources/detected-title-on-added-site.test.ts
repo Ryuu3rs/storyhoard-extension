@@ -74,6 +74,7 @@ const { checkScheduledUpdates, checkUpdates, statusWithSiteOffTitles, updatesSou
     await import("../updates/handlers")
 const { _awaitRefreshesForTests, _resetRefreshCooldownForTests, scheduleChapterListRefresh } =
     await import("../updates/chapter-cache")
+const { listSiteSessions } = await import("./site-session")
 const { beginUserSourcesInit } = await import("../../background/user-sources-ready")
 
 const SITE = "reader.example"
@@ -493,6 +494,50 @@ describe("a title whose stored address is the other one of its site", () => {
         expect(source.chapterListRenderUrl!("other-title", `${stored}/manga/other-title`)).toBe(
             `${allowed}/manga/other-title`
         )
+    })
+
+    const CHALLENGED = "<title>Just a moment...</title><script src='/cdn-cgi/challenge-platform/x'></script>"
+    const siteAsksForACheck = () =>
+        siteAnswers(() => new Response(CHALLENGED, { status: 403, headers: { "cf-mitigated": "challenge" } }))
+    const expectOpenedAt = async (origin: string) => {
+        const openUrl = `${origin}/manga/other-title`
+        expect((await status())["needsVerify"]).toMatchObject([{ origin, count: 1, openUrl }])
+        expect(await listSiteSessions()).toMatchObject([{ origin, openUrl }])
+    }
+
+    it.each(STORED)("%s: a bot check is opened where it was met", async (_name, stored, allowed, store) => {
+        await store()
+        siteAsksForACheck()
+        await checkUpdates()
+        await expectOpenedAt(allowed)
+        expect((await db.manga.get(OWN))!.mangaUrl).toBe(`${stored}/manga/other-title`)
+    })
+
+    it.each(STORED)("%s: so is a bot check met in a tab", async (_name, _stored, allowed, store) => {
+        await store()
+        const row = (await switchSite(false)) as { profile: object }
+        await switchSite(true, { ...row, profile: { ...row.profile, listSource: "tab" } })
+        const opened: string[] = []
+        const { create } = tabs
+        Object.assign(tabs, {
+            create: async ({ url }: { url: string }) => {
+                opened.push(url)
+                tabs.get.mockResolvedValue({ id: 9, url, status: "complete" })
+                return { id: 9 }
+            },
+            remove: async () => undefined,
+            onUpdated: { addListener: () => undefined, removeListener: () => undefined }
+        })
+        shownOnPage.mockReturnValue(CHALLENGED)
+        siteAsksForACheck()
+        try {
+            await checkUpdates()
+        } finally {
+            Object.assign(tabs, { create })
+            shownOnPage.mockReset()
+        }
+        expect(opened).toEqual([`${allowed}/manga/other-title`])
+        await expectOpenedAt(allowed)
     })
 
     it("fails and keeps everything when the two addresses are different sites", async () => {

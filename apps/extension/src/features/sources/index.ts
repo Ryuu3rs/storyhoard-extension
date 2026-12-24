@@ -60,4 +60,5 @@ export {
     tabOriginsForSource,
     type MangaSearchResult
 } from "./sources"
+export { listPageOf } from "./list-page"
 export { fetchChapterHtmlViaTab, isInternalTab, isInternalUrl } from "./tab-fetch"

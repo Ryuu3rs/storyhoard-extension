@@ -26,6 +26,7 @@ import {
     lacksSiteAccess,
     listChaptersForSource,
     listMangaChapters,
+    listPageOf,
     listSourceLabels,
     listSourcePingTargets,
     onSiteApprovalsChanged,
@@ -671,12 +672,14 @@ async function runUpdateCheck(sourceIds: string[] | undefined, scheduled: boolea
             string,
             { origin: string; sourceId: string; count: number; openUrl: string; sampleTitle: string }
         >()
-        const bumpVerify = (error: SourceChallengeError, candidate: LibraryManga, url: string) => {
+        const bumpVerify = (error: SourceChallengeError, candidate: LibraryManga, link: SourceLinkRecord) => {
             const row = needsVerify.get(error.origin)
             if (row) {
                 row.count += 1
                 return
             }
+            const slug = link.sourceMangaId ?? candidate.sourceMangaId
+            const url = listPageOf(sourceRegistry.get(link.sourceId), slug, link.url)
             needsVerify.set(error.origin, {
                 origin: error.origin,
                 sourceId: candidate.sourceId,
@@ -789,7 +792,7 @@ async function runUpdateCheck(sourceIds: string[] | undefined, scheduled: boolea
             }
             const challenged = challengedSources.get(link.sourceId)
             if (challenged) {
-                bumpVerify(challenged, item, link.url)
+                bumpVerify(challenged, item, link)
                 bumpCause(item.sourceId, updateCheckCause(challenged))
                 done += 1
                 continue
@@ -949,7 +952,7 @@ async function runUpdateCheck(sourceIds: string[] | undefined, scheduled: boolea
                     if (challenge) {
                         noteBlocked()
                         // Not a failure either, and unlike the plain block below the user can act on it.
-                        bumpVerify(challenge, item, link.url)
+                        bumpVerify(challenge, item, link)
                         bumpCause(item.sourceId, updateCheckCause(challenge))
                         challengedSources.set(link.sourceId, challenge)
                     } else if (isBotBlocked(error)) {

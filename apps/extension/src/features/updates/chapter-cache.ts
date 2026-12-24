@@ -15,6 +15,7 @@ import {
     isProfileSource,
     listChaptersBySource,
     listChaptersFromSourceHtml,
+    listPageOf,
     tabOriginsForSource
 } from "../sources"
 
@@ -77,7 +78,7 @@ async function withTabRenderSlot<T>(task: () => Promise<T>): Promise<T> {
 // Render the page a source's chapter list lives on in a background tab and return its HTML. The tab
 // may only stay on the source's own origins when it is a profile source.
 function renderListPage(source: SourceAdapter, sourceMangaId: string, mangaUrl: string): Promise<string> {
-    const url = source.chapterListRenderUrl?.(sourceMangaId, mangaUrl) ?? mangaUrl
+    const url = listPageOf(source, sourceMangaId, mangaUrl)
     return withTabRenderSlot(() => fetchChapterHtmlViaTab(url, tabOriginsForSource(source.manifest.id)))
 }
 
@@ -131,7 +132,10 @@ export async function listChaptersViaRenderedTab(
         // Tab load timed out: retry soon, not after the full window.
     }
     if (chapters.length === 0) await writeTabRenderStamp(key, Date.now() - (TAB_LIST_COOLDOWN_MS - TAB_LIST_RETRY_MS))
-    if (stillChallenged) throw new SourceChallengeError(new URL(mangaUrl).origin, undefined, { url: mangaUrl })
+    if (stillChallenged) {
+        const url = listPageOf(source, sourceMangaId, mangaUrl)
+        throw new SourceChallengeError(new URL(url).origin, undefined, { url })
+    }
     return chapters
 }
 
