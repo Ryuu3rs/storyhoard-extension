@@ -20,7 +20,9 @@ import {
     foldVisitRows,
     underTheirHalves,
     dropRenumberedRows,
-    partsFiledWhole
+    partsFiledWhole,
+    isStillListedFrom,
+    type ListedFrom
 } from "./chapters"
 import { chapterAddressKey, sameHostSlug } from "../chapter-urls"
 import { isNumberedChapter } from "@amr/source-sdk"
@@ -1252,7 +1254,7 @@ export async function switchMangaSource(input: {
 // re-point the title at the old site, so nothing is written and the result says superseded.
 export async function applyUpdateCheckResult(input: {
     mangaId: string
-    listedFrom?: Pick<SourceLinkRecord, "sourceId" | "sourceMangaId" | "url">
+    listedFrom?: ListedFrom
     chapters: ChapterRecord[]
     latest: ChapterRecord | undefined
     previousLatestChapterId: string | undefined
@@ -1273,16 +1275,9 @@ export async function applyUpdateCheckResult(input: {
                 // manga still existing, same as repairMangahubChapters.
                 const current = await db.manga.get(input.mangaId)
                 if (current === undefined) return
-                if (input.listedFrom) {
-                    const link = await db.sourceLinks.get(input.mangaId)
-                    if (
-                        link?.sourceId !== input.listedFrom.sourceId ||
-                        link.url !== input.listedFrom.url ||
-                        (link.sourceMangaId ?? "") !== (input.listedFrom.sourceMangaId ?? "")
-                    ) {
-                        superseded = true
-                        return
-                    }
+                if (input.listedFrom && !(await isStillListedFrom(input.mangaId, input.listedFrom))) {
+                    superseded = true
+                    return
                 }
                 const stored = input.profileListed
                     ? await db.chapters.where("mangaId").equals(input.mangaId).toArray()
