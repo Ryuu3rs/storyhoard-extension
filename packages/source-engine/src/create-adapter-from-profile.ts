@@ -263,6 +263,17 @@ export function createAdapterFromProfile(profile: SiteProfile): SourceAdapter {
         }
     }
 
+    // A title keeps the address it was read at. When that is this site's other one (with or without "www.") and the
+    // source may not reach it, its pages are asked for at the address the site was added with.
+    function reachable(address: string): string {
+        const url = new URL(address)
+        const { hostname } = new URL(ORIGIN)
+        const other = hostname.startsWith("www.") ? hostname.slice(4) : `www.${hostname}`
+        if (url.hostname !== other || isChapterOrigin(url.origin)) return address
+        url.hostname = hostname
+        return url.toString()
+    }
+
     // The series a chapter page belongs to: the first link on it to one of this source's series pages,
     // on the source's own origins, plus the chapter number the page title names.
     function parentSeriesOf(
@@ -470,7 +481,7 @@ export function createAdapterFromProfile(profile: SiteProfile): SourceAdapter {
 
     async function listFromSeriesLinks(input: ListChaptersInput, context: SourceContext): Promise<SourceChapter[]> {
         const scope = { slug: input.manga.sourceMangaId, parentId: input.manga.manga.id }
-        const seriesUrl = new URL(input.manga.url)
+        const seriesUrl = new URL(reachable(input.manga.url))
         const html = await context.request.getText(seriesUrl, { headers })
         const fullUrl = fullListUrl(html, seriesUrl, scope.slug)
         if (fullUrl) {
@@ -497,11 +508,11 @@ export function createAdapterFromProfile(profile: SiteProfile): SourceAdapter {
         // names one, else the series page.
         chapterListRenderUrl(sourceMangaId: string, mangaUrl: string): string {
             const template = profile.list?.urlTemplate
-            if (!template) return mangaUrl
+            if (!template) return reachable(mangaUrl)
             try {
                 return absolute(interpolate(template, { slug: sourceMangaId }), ORIGIN)
             } catch {
-                return mangaUrl
+                return reachable(mangaUrl)
             }
         },
 
@@ -541,7 +552,7 @@ export function createAdapterFromProfile(profile: SiteProfile): SourceAdapter {
             const slug = input.url ? slugFromUrl(input.url, profile) : input.sourceMangaId
             if (!slug) throw new SourceError("invalid-input", `A valid ${profile.name} manga URL is required`)
             const seriesUrl =
-                input.url?.toString() ??
+                (input.url && reachable(input.url.toString())) ??
                 (profile.series.urlTemplate
                     ? absolute(interpolate(profile.series.urlTemplate, { slug }), ORIGIN)
                     : undefined)
@@ -580,7 +591,7 @@ export function createAdapterFromProfile(profile: SiteProfile): SourceAdapter {
             const slug = input.manga.sourceMangaId
             const listUrl = list.urlTemplate
                 ? absolute(interpolate(list.urlTemplate, { slug }), ORIGIN)
-                : input.manga.url
+                : reachable(input.manga.url)
             const scope = { slug, parentId: input.manga.manga.id }
             const pagination = list.pagination
             const maxPages = pagination ? pagination.maxPages : 1
@@ -608,7 +619,8 @@ export function createAdapterFromProfile(profile: SiteProfile): SourceAdapter {
         // request made. One page only: a rendered list is not paginated by the engine.
         listChaptersFromHtml(input: ListChaptersInput, html: string): SourceChapter[] {
             const scope = { slug: input.manga.sourceMangaId, parentId: input.manga.manga.id }
-            if (fromSeriesLinks) return capChapterList(chaptersLinkedFrom(html, new URL(input.manga.url), scope))
+            if (fromSeriesLinks)
+                return capChapterList(chaptersLinkedFrom(html, new URL(reachable(input.manga.url)), scope))
             return capChapterList(extractChaptersFromHtml(html, scope))
         },
 

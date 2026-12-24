@@ -41,12 +41,14 @@ vi.stubGlobal("browser", {
 const BARE = "https://reader.example"
 const WWW = "https://www.reader.example"
 let answer: (url: string) => Response
+const asked: string[] = []
 const siteAnswers = (next: typeof answer) => {
     clearSourceResponseCaches()
     answer = next
 }
 vi.stubGlobal("fetch", async (input: unknown) => {
     const url = String(input instanceof Request ? input.url : input)
+    asked.push(url)
     return Object.defineProperty(answer(url), "url", { value: url })
 })
 // The site lists every series of its /manga folder up to this chapter, on both addresses.
@@ -67,10 +69,12 @@ const { addSourceHandlers } = await import("./add-source-handlers")
 const { resyncStoredArchProfiles } = await import("./arch-sources")
 const { readerHandlers } = await import("../on-page/handlers")
 const { captureChapter, nameTitleFromTab } = await import("../on-page/capture")
-const { clearSourceResponseCaches } = await import("./sources")
+const { clearSourceResponseCaches, resolveCoverFor } = await import("./sources")
 const { checkScheduledUpdates, checkUpdates, statusWithSiteOffTitles, updatesSourcesHandlers } =
     await import("../updates/handlers")
-const { _awaitRefreshesForTests, _resetRefreshCooldownForTests } = await import("../updates/chapter-cache")
+const { _awaitRefreshesForTests, _resetRefreshCooldownForTests, scheduleChapterListRefresh } =
+    await import("../updates/chapter-cache")
+const { listSiteSessions } = await import("./site-session")
 const { beginUserSourcesInit } = await import("../../background/user-sources-ready")
 
 const SITE = "reader.example"
@@ -210,6 +214,7 @@ beforeEach(async () => {
     contains.mockResolvedValue(true)
     siteLists(5)
     await addSite()
+    asked.length = 0
 })
 
 describe("new chapters of a series the added site reads", () => {
@@ -389,5 +394,160 @@ describe("every path of one page works on the same title", () => {
         expect(await PATHS["the list its page shows"]!(host)).toBe("")
         expect(await PATHS["the name its page shows"]!(host)).toBe("")
         expect((await ask("chapter:siblings", chapter(3, host)))["mangaId"]).toBe(HELD)
+    })
+})
+
+describe("a title whose stored address is the other one of its site", () => {
+    const addedFromBare = async () => {
+        const row = (await switchSite(false)) as { profile: object }
+        const profile = { ...row.profile, origin: BARE, domains: [SITE], origins: [`${BARE}/*`] }
+        await switchSite(true, { ...row, profile })
+    }
+    // The first list of a title moved under an added site is where its counting starts, so it announces nothing.
+    const STORED: [string, string, string, () => Promise<unknown>, string[]][] = [
+        [
+            "read there before the site was added",
+            BARE,
+            WWW,
+            async () => {
+                await LIBRARY["held"]!()
+                await switchSite(true, await switchSite(false))
+                const { promoteDetectedManga } = await import("../../core/repositories/library")
+                const { identifyUnder } = await import("./sources")
+                await promoteDetectedManga(`detected:${SITE}`, SITE, identifyUnder(SITE))
+            },
+            []
+        ],
+        [
+            "synced from a device that added the site from there",
+            BARE,
+            WWW,
+            () => put(OWN, SITE, [1, 2], 41, { mangaUrl: `${BARE}/manga/other-title` }),
+            ["Other Title"]
+        ],
+        [
+            "synced with www to a device that added the site without it",
+            WWW,
+            BARE,
+            async () => {
+                await addedFromBare()
+                await LIBRARY["own"]!()
+            },
+            ["Other Title"]
+        ]
+    ]
+    const originsAsked = () => [...new Set(asked.map(url => new URL(url).origin))]
+    const announced = () => notifyMock.mock.calls.flatMap(([titles]) => titles)
+
+    it.each(STORED)(
+        "%s: it is checked at the address the site may read",
+        async (_name, stored, allowed, store, first) => {
+            await store()
+            const before = await db.manga.toArray()
+            expect(before).toMatchObject([{ id: OWN, mangaUrl: `${stored}/manga/other-title` }])
+            siteLists(9)
+            await checkUpdates()
+            expect((await status())["errors"]).toEqual([])
+            expect(await status()).toMatchObject({ checked: 1, updated: first.length, failed: 0 })
+            expect(announced()).toEqual(first)
+            expect(originsAsked()).toEqual([allowed])
+            expect(await db.manga.toArray()).toMatchObject([
+                { id: OWN, mangaUrl: before[0]!.mangaUrl, lastReadChapterNumber: 2, latestChapterNumber: 9 }
+            ])
+            expect((await db.sourceLinks.toArray()).map(row => row.url)).toEqual([before[0]!.mangaUrl])
+            const { listed, marked } = await chaptersOf(OWN)
+            expect(listed.filter(n => n < 10)).toEqual(upTo(9))
+            expect(marked).toEqual([1, 2])
+
+            siteLists(10)
+            await checkUpdates()
+            expect(await status()).toMatchObject({ checked: 1, updated: 1, failed: 0 })
+            expect(announced()).toEqual([...first, "Other Title"])
+        }
+    )
+
+    it.each(STORED)(
+        "%s: nothing is announced when the site has nothing new",
+        async (_name, _stored, _allowed, store) => {
+            await store()
+            siteLists(5)
+            await checkUpdates()
+            expect(await status()).toMatchObject({ checked: 1, updated: 0, failed: 0 })
+            expect(announced()).toEqual([])
+        }
+    )
+
+    it.each(STORED)("%s: its list and cover are read there too", async (_name, stored, allowed, store) => {
+        await store()
+        const { mangaUrl } = (await db.manga.get(OWN))!
+        const source = sourceRegistry.get(SITE)!
+        siteLists(9)
+        scheduleChapterListRefresh(source, "other-title", mangaUrl!, OWN)
+        await _awaitRefreshesForTests()
+        expect((await chaptersOf(OWN)).listed.filter(n => n < 10)).toEqual(upTo(9))
+
+        siteAnswers(() => new Response(`<meta property="og:image" content="${allowed}/covers/1.jpg">`))
+        expect(await resolveCoverFor({ sourceId: SITE, sourceMangaId: "other-title", mangaUrl: mangaUrl! })).toBe(
+            `${allowed}/covers/1.jpg`
+        )
+        expect(originsAsked()).toEqual([allowed])
+        expect(source.chapterListRenderUrl!("other-title", `${stored}/manga/other-title`)).toBe(
+            `${allowed}/manga/other-title`
+        )
+    })
+
+    const CHALLENGED = "<title>Just a moment...</title><script src='/cdn-cgi/challenge-platform/x'></script>"
+    const siteAsksForACheck = () =>
+        siteAnswers(() => new Response(CHALLENGED, { status: 403, headers: { "cf-mitigated": "challenge" } }))
+    const expectOpenedAt = async (origin: string) => {
+        const openUrl = `${origin}/manga/other-title`
+        expect((await status())["needsVerify"]).toMatchObject([{ origin, count: 1, openUrl }])
+        expect(await listSiteSessions()).toMatchObject([{ origin, openUrl }])
+    }
+
+    it.each(STORED)("%s: a bot check is opened where it was met", async (_name, stored, allowed, store) => {
+        await store()
+        siteAsksForACheck()
+        await checkUpdates()
+        await expectOpenedAt(allowed)
+        expect((await db.manga.get(OWN))!.mangaUrl).toBe(`${stored}/manga/other-title`)
+    })
+
+    it.each(STORED)("%s: so is a bot check met in a tab", async (_name, _stored, allowed, store) => {
+        await store()
+        const row = (await switchSite(false)) as { profile: object }
+        await switchSite(true, { ...row, profile: { ...row.profile, listSource: "tab" } })
+        const opened: string[] = []
+        const { create } = tabs
+        Object.assign(tabs, {
+            create: async ({ url }: { url: string }) => {
+                opened.push(url)
+                tabs.get.mockResolvedValue({ id: 9, url, status: "complete" })
+                return { id: 9 }
+            },
+            remove: async () => undefined,
+            onUpdated: { addListener: () => undefined, removeListener: () => undefined }
+        })
+        shownOnPage.mockReturnValue(CHALLENGED)
+        siteAsksForACheck()
+        try {
+            await checkUpdates()
+        } finally {
+            Object.assign(tabs, { create })
+            shownOnPage.mockReset()
+        }
+        expect(opened).toEqual([`${allowed}/manga/other-title`])
+        await expectOpenedAt(allowed)
+    })
+
+    it("fails and keeps everything when the two addresses are different sites", async () => {
+        await put(OWN, SITE, [1, 2], 41, { mangaUrl: `${BARE}/manga/other-title` })
+        const library = async () => [await db.manga.toArray(), await db.chapters.toArray(), await db.progress.toArray()]
+        const before = await library()
+        siteAnswers(() => new Response("gone", { status: 404 }))
+        await checkUpdates()
+        expect(await status()).toMatchObject({ updated: 0, failed: 1 })
+        expect(originsAsked()).toEqual([WWW])
+        expect(await library()).toEqual(before)
     })
 })
