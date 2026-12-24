@@ -129,7 +129,7 @@
     import type { AppSettings } from "../../../src/settings"
     import { SITE_BASE } from "../../../src/core/config"
     import { LabSampleRow } from "../../../src/lab-ui"
-    import { readableError, sendRuntimeMessage } from "../../../src/runtime"
+    import { readableError, readableReadError, sendRuntimeMessage } from "../../../src/runtime"
     import { syncOrigins } from "../../../src/features/sources/permissions"
     import { migrateLegacyImport } from "../../../src/features/imports/legacy-import"
     import { needsLiveSource } from "../../../src/features/titles/source-issues"
@@ -208,7 +208,7 @@
             cleanupSelected = Object.fromEntries(cleanupResult.groups.map(g => [g.canonicalId, true]))
             cleanupExpanded = {}
         } catch (cause) {
-            cleanupMessage = readableError(cause, "Scan failed.")
+            cleanupMessage = readableReadError(cause, "Scan failed.")
         } finally {
             cleanupScanning = false
         }
@@ -528,7 +528,7 @@
             exportPassphrase = ""
             dataMessage = pass ? "Encrypted backup exported." : "Backup exported."
         } catch (cause) {
-            dataMessage = readableError(cause, "Backup export failed.")
+            dataMessage = readableReadError(cause, "Backup export failed.")
         }
     }
 
@@ -545,7 +545,7 @@
             URL.revokeObjectURL(url)
             dataMessage = "Diagnostic log exported."
         } catch (cause) {
-            dataMessage = readableError(cause, "Log export failed.")
+            dataMessage = readableReadError(cause, "Log export failed.")
         }
     }
 
@@ -722,7 +722,7 @@
             readerImportB64 = dataB64
             readerImportPreview = preview
         } catch (cause) {
-            readerImportMessage = readableError(cause, "That file could not be read.")
+            readerImportMessage = readableReadError(cause, "That file could not be read.")
         } finally {
             readerImportWorking = false
         }

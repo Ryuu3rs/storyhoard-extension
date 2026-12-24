@@ -10,11 +10,13 @@ const READY_TIMEOUT_MS = 5000
 let ready: Promise<void> = Promise.resolve()
 // Until a registration starts and succeeds, nothing says the added sources are in the registry.
 let registered: Promise<boolean> = Promise.resolve(false)
+let atWorkerStart: (() => Promise<unknown>) | undefined
 
 // Start (or restart) registration. Never rejects: a failing registration is logged and the gate
 // still opens, so handlers fall back to whatever did register. A run that resolves to false ran but
 // did not register the added sources.
 export function beginUserSourcesInit(run: () => Promise<unknown>): Promise<void> {
+    atWorkerStart ??= run
     let timer: ReturnType<typeof setTimeout> | undefined
     const started = Promise.resolve()
         .then(run)
@@ -31,6 +33,11 @@ export function beginUserSourcesInit(run: () => Promise<unknown>): Promise<void>
     registered = Promise.race([started, timeout]).finally(() => clearTimeout(timer))
     ready = registered.then(() => undefined)
     return ready
+}
+
+// The registration of the worker's start once more, for a library that could not be opened then.
+export function restartUserSourcesInit(): Promise<void> {
+    return atWorkerStart ? beginUserSourcesInit(atWorkerStart) : ready
 }
 
 export function userSourcesReady(): Promise<void> {

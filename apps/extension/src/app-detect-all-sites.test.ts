@@ -301,6 +301,35 @@ describe("sites a Chromium page lost when it was closed halfway", { timeout: 30_
     })
 })
 
+describe("turning Detect on all sites on", { timeout: 30_000 }, () => {
+    const DENIED = "Access wasn't given, so nothing changed."
+
+    it.each(["chromium", "firefox"] as const)(
+        "says so when the prompt is refused, until it is allowed: %s",
+        async kind => {
+            await use(kind)
+            permissions = fakePermissions(kind, [REQUIRED])
+            const page = await openPage()
+            expect(page.text()).not.toContain(DENIED)
+
+            permissions.state.answer = false
+            await page.turn(true)
+            expect(page.isOn()).toBe(false)
+            expect(held()).toEqual([REQUIRED])
+            expect(page.text()).toContain(DENIED)
+
+            permissions.state.answer = true
+            await page.turn(true)
+            expect(page.isOn()).toBe(true)
+            expect(page.text()).not.toContain(DENIED)
+
+            await page.turn(false)
+            expect(page.isOn()).toBe(false)
+            expect(page.text()).not.toContain(DENIED)
+        }
+    )
+})
+
 describe("turning Detect on all sites off in Firefox", { timeout: 30_000 }, () => {
     beforeEach(() => useWithTwoSites("firefox"))
 

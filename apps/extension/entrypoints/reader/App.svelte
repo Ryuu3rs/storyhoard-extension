@@ -3,7 +3,7 @@
     import type { ResolvedChapter } from "@amr/source-sdk"
     import { onDestroy, onMount } from "svelte"
     import { OFFLINE_DOWNLOADS_ENABLED } from "../../src/core/config"
-    import { readableError, sendRuntimeMessage } from "../../src/runtime"
+    import { readableError, readableReadError, sendRuntimeMessage } from "../../src/runtime"
     import { sources } from "../../src/ui/stores/sources.svelte"
     import { AMR_KOFI_URL, AMR_SUPPORT_LABEL, supportPlatform } from "../../src/support"
     import { subscribeChanges } from "../../src/core/events/pages"
@@ -532,7 +532,7 @@
                 saveAs: false
             })
         } catch (cause) {
-            exportCbzError = readableError(cause, "CBZ export failed")
+            exportCbzError = readableReadError(cause, "CBZ export failed")
         } finally {
             exportingCbz = false
             // The download API reads the blob asynchronously; give it a head start
@@ -875,7 +875,7 @@
                 // keep defaults
             }
         } catch (cause) {
-            error = readableError(cause, "The chapter could not be loaded")
+            error = readableReadError(cause, "The chapter could not be loaded")
         } finally {
             resolving = false
         }

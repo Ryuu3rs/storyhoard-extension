@@ -1,6 +1,6 @@
 <script lang="ts">
     import type { LibraryManga } from "../../src/ui/row-types"
-    import { errorDebugText, readableError, sendRuntimeMessage } from "../../src/runtime"
+    import { errorDebugText, readableError, readableReadError, sendRuntimeMessage } from "../../src/runtime"
     import { sources } from "../../src/ui/stores/sources.svelte"
     import { runSettled } from "../../src/features/library/bulk"
     import { openExternal } from "../../src/ui/open-external"
@@ -328,7 +328,7 @@
         } catch (cause) {
             entry.searchErrors.push(errorDebugText(cause))
             card.error = true
-            card.message = readableError(cause, "Search failed - try again in a moment.")
+            card.message = readableReadError(cause, "Search failed - try again in a moment.")
             entry.finalOutcome = "search-failed"
             entry.finalMessage = card.message
         } finally {
