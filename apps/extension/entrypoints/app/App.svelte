@@ -1887,12 +1887,21 @@
             {#if account.showSyncDataPrompt}
                 <div class="announce announce-warning" role="status">
                     <div class="announce-body">
-                        <strong>Firefox needs your permission to sync</strong>
-                        <span
-                            >Your weeb.ltd account sync, GitHub backup and AniList list sync send your reading history
-                            (titles, chapter links and progress). Nothing is sent until you allow it.</span>
+                        {#if account.syncDataUnsupported}
+                            <strong>Update Firefox to sync</strong>
+                            <span
+                                >This version of Firefox can't ask for the permission to send your reading history, so
+                                nothing is sent.</span>
+                        {:else}
+                            <strong>Firefox needs your permission to sync</strong>
+                            <span
+                                >Your weeb.ltd account sync, GitHub backup and AniList list sync send your reading
+                                history (titles, chapter links and progress). Nothing is sent until you allow it.</span>
+                        {/if}
                     </div>
-                    <button type="button" class="btn-sm" onclick={() => void account.allowSyncData()}>Allow</button>
+                    {#if !account.syncDataUnsupported}
+                        <button type="button" class="btn-sm" onclick={() => void account.allowSyncData()}>Allow</button>
+                    {/if}
                 </div>
             {/if}
             <UsageNotice onsettings={next => settingsStore.set(next)} onsettled={shown => (usageNoticeShown = shown)} />

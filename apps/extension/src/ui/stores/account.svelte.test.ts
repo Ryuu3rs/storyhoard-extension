@@ -4,11 +4,12 @@ import type { AccountProfile } from "../../features/account-sync/account"
 
 const sendRuntimeMessage = vi.hoisted(() => vi.fn())
 const requestSyncData = vi.hoisted(() => vi.fn())
+const syncDataSupported = vi.hoisted(() => vi.fn())
 vi.mock("../../runtime", async importOriginal => ({
     ...(await importOriginal<typeof import("../../runtime")>()),
     sendRuntimeMessage
 }))
-vi.mock("../../features/account-sync/sync-data-permission", () => ({ requestSyncData }))
+vi.mock("../../features/account-sync/sync-data-permission", () => ({ requestSyncData, syncDataSupported }))
 vi.stubGlobal("browser", fakeBrowser)
 
 async function freshStore() {
@@ -22,6 +23,7 @@ beforeEach(() => {
     fakeBrowser.reset()
     sendRuntimeMessage.mockReset()
     requestSyncData.mockReset().mockResolvedValue(true)
+    syncDataSupported.mockReset().mockResolvedValue(true)
     vi.stubGlobal("confirm", () => true)
 })
 
@@ -287,5 +289,17 @@ describe("account store", () => {
         sendRuntimeMessage.mockRejectedValue(new Error("offline"))
         await store.allowSyncData()
         expect(store.profile?.itemCount).toBe(3)
+    })
+
+    it("tells a Firefox that cannot be asked apart from the reader saying no", async () => {
+        const store = await freshStore()
+        requestSyncData.mockResolvedValue(false)
+        await store.allowSyncData()
+        expect(store.syncDataUnsupported).toBe(false)
+
+        syncDataSupported.mockResolvedValue(false)
+        await store.allowSyncData()
+        expect(store.syncDataUnsupported).toBe(true)
+        expect(sendRuntimeMessage).not.toHaveBeenCalled()
     })
 })
