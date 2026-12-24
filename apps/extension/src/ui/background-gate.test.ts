@@ -40,10 +40,16 @@ async function openPage() {
     document.body.append(target)
     const children = createRawSnippet(() => ({ render: () => `<p>${EMPTY_LIBRARY}</p>` }))
     mount(BackgroundGate, { target, props: { children } })
-    await sendRuntimeMessage({ type: "library:list" }).catch(() => undefined)
+    void sendRuntimeMessage({ type: "library:list" }).catch(() => undefined)
     await new Promise(resolve => setTimeout(resolve, 0))
     flushSync()
     return target
+}
+
+const openPageWithoutBackground = async () => {
+    const page = await openPage()
+    await vi.waitFor(() => expect(page.querySelector("[data-background-down]")).not.toBeNull(), 3_000)
+    return page
 }
 
 beforeEach(() => {
@@ -57,7 +63,7 @@ describe("pages behind the background gate", () => {
             throw new Error(NO_LISTENER)
         })
 
-        const page = await openPage()
+        const page = await openPageWithoutBackground()
 
         expect(page.querySelector("[data-background-down]")).not.toBeNull()
         expect(page.textContent).toContain("Your library is safe - do not remove the extension.")
@@ -126,7 +132,7 @@ describe("Try again", () => {
 
     it("only loads the page again when the background is not there at all", async () => {
         sendMessage.mockRejectedValue(new Error(NO_LISTENER))
-        await pressTryAgain(await openPage())
+        await pressTryAgain(await openPageWithoutBackground())
         expect(reload).toHaveBeenCalledOnce()
         expect(reopenings()).toEqual([])
     })

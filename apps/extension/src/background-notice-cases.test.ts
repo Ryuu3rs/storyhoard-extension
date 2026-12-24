@@ -139,12 +139,13 @@ describe("a page that already heard from the background and then misses one mess
         expect(target.querySelector("input[name=draft]")).toBe(field)
     })
 
-    it("still pins the notice when the very first message found no background", async () => {
+    it("shows what a first message that found no background was sent for, once another is answered", async () => {
         const { sendRuntimeMessage, backgroundStatus } = await fresh()
-        sendMessage.mockRejectedValueOnce(new Error(NO_LISTENER)).mockResolvedValue({ ok: true, data: [] })
-        await sendRuntimeMessage({ type: "library:list" }).catch(() => undefined)
+        sendMessage.mockRejectedValueOnce(new Error(NO_LISTENER)).mockResolvedValue({ ok: true, data: [{ id: "t1" }] })
+        const first = sendRuntimeMessage({ type: "library:list" })
         await sendRuntimeMessage({ type: "library:list" })
-        expect(backgroundStatus.down).toBe(true)
+        await expect(first).resolves.toEqual([{ id: "t1" }])
+        expect(backgroundStatus.down).toBe(false)
     })
 })
 
@@ -330,6 +331,41 @@ describe("the popup when its library read fails", () => {
         expect(calls("library:overview")).toBe(2)
         expect(calls("page:current")).toBe(2)
         expect(calls("settings:get")).toBe(1)
+    })
+
+    it.each([
+        ["half a second", 500, false],
+        ["forty seconds", 40_000, true]
+    ])("shows the titles by itself when the background comes after %s", async (_name, late, noticed) => {
+        const row = { id: "t1", title: "Lantern", sourceId: "reader.example", sourceUrl: "", updatedAt: 1 }
+        const reload = vi.fn()
+        vi.stubGlobal("location", { reload })
+        vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] })
+        const { flushSync, mount } = await import("svelte")
+        vi.resetModules()
+        let there = false
+        sendMessage.mockImplementation(async (request: Request) => {
+            if (!there) throw new Error(NO_LISTENER)
+            if (request.type === "library:overview")
+                return { ok: true, data: { rows: [row], unreadCount: 0, sourceIds: ["reader.example"] } }
+            return { ok: true, data: { supported: false } }
+        })
+        const { default: Popup } = await import("../entrypoints/popup/App.svelte")
+        const target = document.createElement("div")
+        document.body.append(target)
+        mount(Popup, { target })
+        await vi.advanceTimersByTimeAsync(late)
+        flushSync()
+        expect(target.querySelector("[data-background-down]") !== null).toBe(noticed)
+        expect(target.textContent).not.toContain(EMPTY_LIBRARY)
+        expect(target.textContent).not.toContain("could not read your library")
+
+        there = true
+        await vi.advanceTimersByTimeAsync(60_000)
+        flushSync()
+        expect(target.textContent).toContain("Lantern")
+        expect(target.querySelector("[data-background-down]")).toBeNull()
+        expect(reload).not.toHaveBeenCalled()
     })
 
     it("reads the library again without waiting for a slow look at the open page", async () => {

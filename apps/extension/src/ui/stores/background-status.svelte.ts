@@ -1,4 +1,5 @@
-import { onBackgroundReach, RuntimeRequestError, sendRuntimeMessage } from "../../runtime"
+import { handleEarlyRequests, onBackgroundReach, RuntimeRequestError, sendRuntimeMessage } from "../../runtime"
+import { mayAskTwice } from "../repeatable-reads"
 
 export const BACKGROUND_DOWN_NOTICE =
     "StoryHoard did not start properly. Your library is safe - do not remove the extension. Close and reopen the browser. If this keeps happening, report it."
@@ -16,7 +17,13 @@ const REOPEN_TIMEOUT_MS = 5_000
 // After a missed message on a page that had answers, or a probe that found the library unreadable, how long
 // until the store asks again by itself, doubling up to the last value while the background stays away.
 const RECHECK_MS = [2_000, 4_000, 8_000, 16_000, 32_000, 60_000]
-const recheckDelay = (asked: number) => RECHECK_MS[Math.min(asked, RECHECK_MS.length - 1)]
+const recheckDelay = (asked: number, waits = RECHECK_MS) => waits[Math.min(asked, waits.length - 1)]
+
+// A page can load a moment before the background is registered, as a tab restored at browser start does, and its
+// first messages are then refused or lost without a word. Until the first answer it asks again at these growing
+// gaps, whether or not the last probe is still open. The notice shows when a probe after the quick ones is refused.
+const QUICK_RECHECK_MS = [300, 700]
+const FIRST_RECHECK_MS = [...QUICK_RECHECK_MS, ...RECHECK_MS]
 
 // Reads that answer only once the library database opened, so one that succeeds proves the library readable.
 const LIBRARY_READS: ReadonlySet<string> = new Set(["library:list", "library:overview", "library:rows", "library:get"])
@@ -31,8 +38,8 @@ class BackgroundStatusStore {
     #answers = 0
     // A library read on this page succeeded, so what the page shows is the user's library, not empty defaults.
     #libraryRead = $state(false)
-    // The browser said nobody is listening before any answer came. Kept until the page is reloaded: what the
-    // page loaded before is its empty defaults, not the user's data.
+    // The browser said nobody is listening before any answer came, and still did after the quick tries. The first
+    // answer clears it: no read failed meanwhile, they all wait for it, so the page then loads the user's data.
     #unreachable = $state(false)
     // The startup probe had no answer in time. Any later answer clears it.
     #silent = $state(false)
@@ -62,9 +69,18 @@ class BackgroundStatusStore {
     )
 
     constructor() {
+        let arrived = () => {}
+        const firstAnswer = new Promise<void>(resolve => (arrived = resolve))
+        handleEarlyRequests(request =>
+            this.#answered || request.type === "health:ping"
+                ? undefined
+                : { firstAnswer, mayRepeat: mayAskTwice(request) }
+        )
         onBackgroundReach((answered, answer) => {
             if (answered) {
                 this.#answered = true
+                this.#unreachable = false
+                arrived()
                 this.#answers += 1
                 this.#silent = false
                 this.#missed = false
@@ -78,7 +94,8 @@ class BackgroundStatusStore {
                 this.#missed = true
                 this.#scheduleRecheck()
             } else {
-                this.#unreachable = true
+                if (this.#rechecks > QUICK_RECHECK_MS.length) this.#unreachable = true
+                this.#scheduleRecheck()
             }
         })
     }
@@ -91,10 +108,11 @@ class BackgroundStatusStore {
 
     #scheduleRecheck(): void {
         if (this.#recheck !== undefined) return
-        const wait = recheckDelay(this.#rechecks)
+        const wait = recheckDelay(this.#rechecks, this.#answered ? RECHECK_MS : FIRST_RECHECK_MS)
         this.#rechecks += 1
         this.#recheck = setTimeout(() => {
             this.#recheck = undefined
+            if (!this.#answered) this.#scheduleRecheck()
             void this.check()
         }, wait)
     }
@@ -114,7 +132,7 @@ class BackgroundStatusStore {
 
     async #repeatOne(read: () => Promise<boolean>): Promise<void> {
         let tries = 0
-        for (let waits = 0; tries < RECHECK_MS.length && !this.#unreachable; waits += 1) {
+        for (let waits = 0; tries < RECHECK_MS.length; waits += 1) {
             await new Promise(resolve => setTimeout(resolve, recheckDelay(waits)))
             await (this.#sharedCheck ??= this.check().finally(() =>
                 setTimeout(() => (this.#sharedCheck = undefined), 1_000)
@@ -139,6 +157,7 @@ class BackgroundStatusStore {
 
     // One small request that opens the library database. Resolves once it is answered, refused, or out of time.
     async check(timeoutMs = BACKGROUND_PROBE_TIMEOUT_MS): Promise<void> {
+        if (!this.#answered) this.#scheduleRecheck()
         const probe = ++this.#probes
         const answersBefore = this.#answers
         let timer: ReturnType<typeof setTimeout> | undefined
@@ -164,12 +183,11 @@ class BackgroundStatusStore {
             timer = setTimeout(() => {
                 // Out of time while a newer probe is on its way, or while other messages were answered: the
                 // background is there and busy, not gone, so it is asked again without a notice.
-                if (!settled && probe === this.#probes) {
-                    if (this.#answers > answersBefore) this.#scheduleRecheck()
-                    else if (this.#answered) {
-                        this.#missed = true
-                        this.#scheduleRecheck()
-                    } else this.#silent = true
+                // A page without a first answer is down after this long, however many probes are on their way.
+                if (!settled && !this.#answered) this.#silent = true
+                else if (!settled && probe === this.#probes) {
+                    if (this.#answers === answersBefore) this.#missed = true
+                    this.#scheduleRecheck()
                 }
                 resolve()
             }, timeoutMs)
