@@ -1,5 +1,5 @@
 import type { ChapterRecord, MangaRecord, SourceLinkRecord, ReadingProgress } from "@amr/contracts"
-import { isNumberedChapter, isPlainerAddress, sanitizePageText } from "@amr/source-sdk"
+import { isNumberedChapter, isPlainerAddress, partNumbersIn, sanitizePageText } from "@amr/source-sdk"
 import { trackTitles, db, type LibraryManga, trackKeys, TITLE_STORES } from "../db/database"
 import { rekeyManga } from "./library"
 import { captureTitle, applyLatest, isOnAnotherSite } from "./titles"
@@ -589,7 +589,7 @@ export function isPartFiledWhole(
     return (
         address !== undefined &&
         address === chapterAddressKey(chapter.url) &&
-        new RegExp(`(?<![\\d.])0*${String(chapter.sortKey).replace(".", "[-_]part[-_]")}(?!\\d)`, "i").test(chapter.url)
+        partNumbersIn(chapter.url, visit.sortKey).includes(chapter.sortKey)
     )
 }
 
@@ -626,15 +626,11 @@ export async function foldMisreadRows(
     return visited.id
 }
 
-// Whether a row filed under the whole number is a part of that chapter while the address opened is another: the whole
-// chapter beside its parts. Taken for the same chapter, it would move to the part later and take the whole one along.
-function isPartOfAnother(row: ChapterRecord, url: string): boolean {
-    const sortKey = chapterNumberInPath(row.url)
-    return (
-        sortKey !== undefined &&
-        isPartFiledWhole(row, { url: row.url, sortKey }) &&
-        chapterAddressKey(row.url) !== chapterAddressKey(url)
-    )
+// Whether a row filed under the whole number is one part of that chapter while the address opened is the whole chapter:
+// taken for it, the row would move to the part later and take the visit along. Both addresses can name a part in the
+// name of the series, so the row's has to name one more.
+function isPartOnlyOf(row: ChapterRecord, url: string): boolean {
+    return partNumbersIn(row.url, row.sortKey).length > partNumbersIn(url, row.sortKey).length
 }
 
 // Move each chapter row's progress, history and the title's read/latest pointers onto another row id, then
@@ -1184,7 +1180,7 @@ export async function trackExternalChapter(input: {
             }
             // A chapter the title's list already holds under its own id is that same chapter: record the visit
             // against it rather than minting a second row for the number. Only when exactly one row has the number.
-            const listed = stored.filter(c => c.sortKey === number && !isVisitRow(c.id) && !isPartOfAnother(c, url))
+            const listed = stored.filter(c => c.sortKey === number && !isVisitRow(c.id) && !isPartOnlyOf(c, url))
             const chapterId = listed.length === 1 ? listed[0]!.id : `${manga.id}:ext:${chapterKey}`
             if (listed.length !== 1) {
                 const row: ChapterRecord = {

@@ -1244,6 +1244,48 @@ describe("a chapter in parts, on a device with this version and one with version
         expect(positions(a, b)).toEqual([5.2, 5.2, 5.2])
     })
 
+    const WORDS = ["chapter", "episode"] as const
+    it.each(SEEDS.flatMap(seed => WORDS.map(word => [word, seed] as const)))(
+        "%s 5 opened beside its part keeps both, on an older list row of the part (seed %i)",
+        async (word, seed) => {
+            const [whole, half] = [`/manga/quiet/${word}-5`, `/manga/quiet/${word}-5-part-2`] as const
+            const [a, b] = await startWith(stored)
+            await on(a, async () => {
+                const row = { mangaId, chapterId: `${src}:chapter:quiet:5` }
+                await db.chapters.put({
+                    ...{ id: row.chapterId, mangaId, sourceId: src },
+                    ...{ title: "Ch.5", url: site + half, sortKey: 5 }
+                })
+                await db.progress.put({ ...row, pageIndex: 0, pageCount: 1, completed: true, updatedAt: 1 })
+                await db.manga.update(mangaId, { lastReadChapterId: row.chapterId })
+            })
+            const steps = shuffle(
+                [
+                    () => on(a, () => here(whole)),
+                    () => on(a, () => here(half)),
+                    () => on(b, () => here(whole)),
+                    () => on(b, () => visit(half, 5)),
+                    () => sync(a),
+                    () => sync(b)
+                ],
+                rng(seed)
+            )
+            for (const step of steps) await step()
+            await converge(a, b)
+            const held = a.reading.chapters as { id: string; url: string; sortKey: number }[]
+            const done = (a.reading.progress as { chapterId: string; completed: boolean }[]).filter(p => p.completed)
+            const read = held.filter(row => done.some(progress => progress.chapterId === row.id))
+            expect(read.map(row => [row.sortKey, row.url]).sort()).toEqual([
+                [5, site + whole],
+                [5.2, site + half]
+            ])
+            for (const row of [a.manga[0], b.manga[0], account.rows.get(mangaId)]) {
+                expect(row).toMatchObject({ title: stored.title, lastReadChapterNumber: 5.2 })
+            }
+            for (const device of [a, b]) await settled(device)
+        }
+    )
+
     it.each(SEEDS)("a part read as 5 and then as 5.2 only goes forward (seed %i)", async seed => {
         const [a, b] = await startWith(stored)
         await on(a, () => visit(part, 5))
