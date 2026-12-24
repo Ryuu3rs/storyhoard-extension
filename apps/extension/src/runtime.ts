@@ -752,15 +752,15 @@ const TECHNICAL_TEXT = new RegExp(
         "Failed to fetch",
         "Could not establish connection",
         "Receiving end does not exist",
-        "message port closed",
         "Extension context invalidated"
     ].join("|"),
     "i"
 )
 
-// The browser's words for a background that heard the request and was stopped before it answered (Chromium, then
-// Firefox). A request that changes something may have been carried out, so no page may say that it failed.
-const CUT_OFF = /message channel (is )?closed|destroyed before query|listener went out of scope/i
+// The browser's words for a background that heard the request, or may have, and was stopped before it answered
+// (Chromium, then Firefox). A request that changes something may have been carried out, so no page may say that it
+// failed.
+const CUT_OFF = /message (channel (is )?|port )closed|destroyed before query|listener went out of scope/i
 const MAY_HAVE_GONE_THROUGH =
     "StoryHoard was interrupted before it could answer, so this may or may not have gone through. Check before you try again."
 
@@ -838,13 +838,19 @@ export function handleEarlyRequests(early: typeof earlyRequest): void {
     earlyRequest = early
 }
 
-// Only these words mean that nobody at all heard the request. After the others the background may have.
+// Whether nobody at all heard the request. Only Chromium has words for that: Firefox says the same ones when the
+// background heard the request and died while answering it.
 const NEVER_DELIVERED = /receiving end does not exist|could not establish connection/i
+const neverDelivered = (error: BackgroundUnreachableError) =>
+    !import.meta.env.FIREFOX && NEVER_DELIVERED.test(error.message)
 
 // How long after the first answer an early request may still go unanswered. The background answers nothing before
 // its startup gate opens, so by then it has had time for a read it did get.
 const REPEAT_READ_AFTER_MS = 2_000
-const GIVE_UP_AFTER_MS = 30_000
+// How long after the click a refused request that is not a listed read may still be sent. Later it is not expected.
+const RESEND_WITHIN_MS = 30_000
+
+const pause = (ms: number) => new Promise<undefined>(resolve => setTimeout(resolve, ms))
 
 async function sendOnce<T>(request: RuntimeRequest): Promise<RuntimeResponse<T> | BackgroundUnreachableError> {
     try {
@@ -865,38 +871,38 @@ function answered<T>(said: RuntimeResponse<T> | BackgroundUnreachableError): Run
     throw said
 }
 
-// While the browser registers the background, it refuses a message or loses it without a word. A refused one was
-// never delivered and is sent again after the first answer. One without a word may have been lost or may only be
-// slow: a read is then asked again and the first answer counts, anything else is given up as cut off, never
-// repeated.
+// While the browser registers the background, it refuses a message or loses it without a word. A refused one is sent
+// again after the first answer. One without a word may be lost or only slow, and nothing tells the two apart: a read
+// is asked again and the first answer counts, anything else keeps waiting for its own answer.
 async function deliver<T>(request: RuntimeRequest): Promise<RuntimeResponse<T>> {
     const early = earlyRequest?.(request)
+    const askedAt = Date.now()
     const first = sendOnce<T>(request)
-    if (!early) return answered(await first)
+    const outcome = await (early?.mayRepeat
+        ? Promise.race([first, early.firstAnswer.then(() => pause(REPEAT_READ_AFTER_MS))])
+        : first)
 
-    const { firstAnswer, mayRepeat } = early
-    const wait = mayRepeat ? REPEAT_READ_AFTER_MS : GIVE_UP_AFTER_MS
-    const outcome = await Promise.race([
-        first,
-        firstAnswer.then(() => new Promise<undefined>(resolve => setTimeout(resolve, wait)))
-    ])
-    if (outcome instanceof BackgroundUnreachableError) {
-        if (!mayRepeat && !NEVER_DELIVERED.test(outcome.message)) return answered(outcome)
-        reached(false)
-        await firstAnswer
-        return answered(await sendOnce<T>(request))
+    if (!outcome) {
+        const again = sendOnce<T>(request)
+        const late = first.then(
+            said => (said instanceof BackgroundUnreachableError ? again : said),
+            () => again
+        )
+        return answered(await Promise.race([late, again]))
     }
-    if (outcome) return outcome
-    if (!mayRepeat) throw new Error("The message channel closed before the background answered")
+    if (!(outcome instanceof BackgroundUnreachableError)) return outcome
+    if (!early || !(early.mayRepeat || neverDelivered(outcome))) return answered(outcome)
 
-    const again = sendOnce<T>(request)
-    const late = first.then(
-        said => (said instanceof BackgroundUnreachableError ? again : said),
-        () => again
-    )
-    return answered(await Promise.race([late, again]))
+    // A refusal heard only after the first answer is no sign of a missing background: the request goes out again now.
+    const unanswered = earlyRequest?.(request) !== undefined
+    if (unanswered) reached(false)
+    if (early.mayRepeat) await early.firstAnswer
+    else {
+        await Promise.race([early.firstAnswer, pause(RESEND_WITHIN_MS)])
+        if (Date.now() - askedAt >= RESEND_WITHIN_MS) throw outcome
+    }
+    return answered(await sendOnce<T>(request))
 }
-
 export async function sendRuntimeMessage<T>(request: RuntimeRequest): Promise<T> {
     const response = await deliver<T>(request)
     reached(true, { type: request.type, ok: response.ok })

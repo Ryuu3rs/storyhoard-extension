@@ -27,7 +27,8 @@ beforeAll(async () => {
     expect(await worker.add(chapter)).toMatchObject({ ok: true })
     await worker.visit(chapter)
     await worker.ask({ type: "library:quick-add", anilistId: 7, title: "Harbor of Glass", mode: "planning" })
-    expect(await worker.ask({ type: "library:list" })).toHaveLength(2)
+    await worker.ask({ type: "library:quick-add", anilistId: 8, title: "Lantern of Salt", mode: "read" })
+    expect(await worker.ask({ type: "library:list" })).toHaveLength(3)
     before = await worker.save()
 }, 60_000)
 
@@ -51,7 +52,11 @@ describe("a read that a page may send twice", () => {
             const runs: { fetches: number; databases: unknown }[] = []
             for (const asks of [1, 2]) {
                 const next = await startWorker(ENTRY, { page, api: () => ({}) }, before)
-                const fetched = vi.spyOn(globalThis, "fetch")
+                const answer = globalThis.fetch
+                const fetched = vi.spyOn(globalThis, "fetch").mockImplementation(async (...asked) => {
+                    await new Promise(resolve => setTimeout(resolve, 50))
+                    return answer(...asked)
+                })
                 await Promise.all(Array.from({ length: asks }, () => next.ask({ type })))
                 const { databases } = await next.save()
                 runs.push({ fetches: fetched.mock.calls.length, databases })

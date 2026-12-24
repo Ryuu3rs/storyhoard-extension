@@ -5,7 +5,7 @@ import type { RuntimeRequest } from "../runtime"
 // twice leaves everything the background stores as being answered once does, and calls no site or server more often.
 // background/repeatable-reads.worker.test.ts checks that for each of them. A few do more than read, all safely:
 // library:list brings the cached list of each title's own source up to date, handoff:pending drops a link offer
-// that has expired, and the two Discover lists are fetched and cached by one run that all who ask share.
+// that has expired, and the three Discover lists are fetched and cached by one run that all who ask share.
 export const STORED_READS = [
     "settings:get",
     "library:list",
@@ -25,7 +25,11 @@ export const STORED_READS = [
     "activity:get",
     "history:list"
 ] as const satisfies readonly RuntimeRequest["type"][]
-export const SHARED_FETCHES = ["suggestions:get", "discover:weeb"] as const satisfies readonly RuntimeRequest["type"][]
+export const SHARED_FETCHES = [
+    "suggestions:get",
+    "suggestions:continue",
+    "discover:weeb"
+] as const satisfies readonly RuntimeRequest["type"][]
 
 const REPEATABLE: ReadonlySet<string> = new Set([...STORED_READS, ...SHARED_FETCHES])
 

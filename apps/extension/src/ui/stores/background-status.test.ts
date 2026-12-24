@@ -25,7 +25,10 @@ async function expectHeldAndDown(request: Promise<unknown>, status: { down: bool
 beforeEach(() => {
     sendMessage.mockReset()
 })
-afterEach(() => vi.useRealTimers())
+afterEach(() => {
+    vi.useRealTimers()
+    vi.unstubAllEnvs()
+})
 
 describe("a page that cannot reach the background", () => {
     it.each([
@@ -213,17 +216,92 @@ describe("a page whose first messages are lost without a word", () => {
         expect(sent("library:list")).toBe(2)
     })
 
-    it("never sends a write twice, and tells its caller that it may have gone through", async () => {
-        const { sendRuntimeMessage, readableError, backgroundStatus } = await fresh()
+    it("never sends a write without an answer twice, and never says that it failed", async () => {
+        const { sendRuntimeMessage, backgroundStatus } = await fresh()
         losesUntil(200)
         void backgroundStatus.check()
-        const saved = sendRuntimeMessage(WRITE).catch((error: unknown) => error)
-        await vi.advanceTimersByTimeAsync(MINUTE)
-        vi.spyOn(console, "warn").mockImplementation(() => undefined)
-        expect(readableError(await saved, "Could not save.")).toContain("may or may not have gone through")
+        const settled = vi.fn()
+        void sendRuntimeMessage(WRITE).then(settled, settled)
+        await vi.advanceTimersByTimeAsync(10 * MINUTE)
+        expect(settled).not.toHaveBeenCalled()
         expect(sent("settings:update")).toBe(1)
         expect(backgroundStatus.down).toBe(false)
     })
+
+    it("waits for a request the background works on for longer than 30 s", async () => {
+        const { sendRuntimeMessage, backgroundStatus } = await fresh()
+        sendMessage.mockImplementation(
+            ({ type }: { type: string }) =>
+                new Promise(resolve =>
+                    setTimeout(() => resolve({ ok: true, data: type }), type === "health:ping" ? 5 : 36_000)
+                )
+        )
+        void backgroundStatus.check()
+        const slow = Promise.all([sendRuntimeMessage(WRITE), sendRuntimeMessage({ type: "suggestions:continue" })])
+        await vi.advanceTimersByTimeAsync(MINUTE)
+        await expect(slow).resolves.toEqual(["settings:update", "suggestions:continue"])
+        expect(sent("settings:update")).toBe(1)
+    })
+
+    it("gives a refused write up as not delivered after 30 s, and never sends it later", async () => {
+        const { sendRuntimeMessage, BackgroundUnreachableError, readableError } = await fresh()
+        vi.spyOn(console, "warn").mockImplementation(() => undefined)
+        sendMessage.mockRejectedValue(new Error(NO_LISTENER))
+        const saved = sendRuntimeMessage(WRITE).catch((error: unknown) => error)
+        await vi.advanceTimersByTimeAsync(31_000)
+        const error = await Promise.race([saved, "still waiting"])
+        expect(error).toBeInstanceOf(BackgroundUnreachableError)
+        expect(readableError(error, "Could not save.")).toBe("Could not save.")
+
+        sendMessage.mockResolvedValue({ ok: true, data: "saved" })
+        await vi.advanceTimersByTimeAsync(5 * MINUTE)
+        expect(sent("settings:update")).toBe(1)
+    })
+
+    it("does not send a refused write after the computer slept", async () => {
+        const { sendRuntimeMessage, BackgroundUnreachableError } = await fresh()
+        sendMessage.mockRejectedValue(new Error(NO_LISTENER))
+        const saved = sendRuntimeMessage(WRITE).catch((error: unknown) => error)
+        await vi.advanceTimersByTimeAsync(100)
+        vi.setSystemTime(Date.now() + 60 * MINUTE)
+        sendMessage.mockResolvedValue({ ok: true, data: "saved" })
+        await vi.advanceTimersByTimeAsync(MINUTE)
+        expect(await saved).toBeInstanceOf(BackgroundUnreachableError)
+        expect(sent("settings:update")).toBe(1)
+    })
+
+    it("never sends a refused write again in Firefox, whose worker may have died while answering it", async () => {
+        vi.stubEnv("FIREFOX", "true")
+        const { sendRuntimeMessage, BackgroundUnreachableError } = await fresh()
+        sendMessage.mockRejectedValueOnce(new Error(NO_LISTENER)).mockRejectedValueOnce(new Error(NO_LISTENER))
+        const saved = sendRuntimeMessage(WRITE).catch((error: unknown) => error)
+        const list = sendRuntimeMessage({ type: "library:list" })
+        sendMessage.mockResolvedValue({ ok: true, data: "answered" })
+        await vi.advanceTimersByTimeAsync(MINUTE)
+        expect(await saved).toBeInstanceOf(BackgroundUnreachableError)
+        expect(sent("settings:update")).toBe(1)
+        await expect(list).resolves.toBe("answered")
+        expect(sent("library:list")).toBe(2)
+    })
+
+    it.each([WRITE, { type: "library:list" } as const])(
+        "shows no notice for a refusal of $type heard after the first answer, as it is sent again",
+        async request => {
+            const { sendRuntimeMessage, backgroundStatus, onBackgroundReach } = await fresh()
+            let refuse: (error: Error) => void = () => undefined
+            sendMessage.mockReturnValueOnce(new Promise((_resolve, reject) => (refuse = reject)))
+            const asked = sendRuntimeMessage(request)
+            sendMessage.mockResolvedValue({ ok: true, data: "answered" })
+            await backgroundStatus.check()
+            const misses = vi.fn()
+            onBackgroundReach(answered => !answered && misses())
+            refuse(new Error(NO_LISTENER))
+            await vi.advanceTimersByTimeAsync(1_000)
+            await expect(asked).resolves.toBe("answered")
+            expect(misses).not.toHaveBeenCalled()
+            expect(sent(request.type)).toBe(2)
+        }
+    )
 
     it("sends a refused write once more, but not one that another page or a dying worker may have heard", async () => {
         const { sendRuntimeMessage, BackgroundUnreachableError, backgroundStatus } = await fresh()

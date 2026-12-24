@@ -390,6 +390,7 @@ async function genreFill(library: LibraryManga[], scored: Suggestion[], hiddenId
 // Shared across concurrent suggestions:get calls so the AniList fan-out runs once, not
 // once per request (two popup/tab contexts or an alarm + a popup all hit the same SW).
 let inflightCompute: Promise<Suggestion[]> | null = null
+let inflightNext: Promise<Suggestion[]> | null = null
 
 async function computeAndCache(prevCache: SuggestionsCache | null): Promise<Suggestion[]> {
     const suggestions = await computeSuggestions()
@@ -511,15 +512,17 @@ export const suggestionsHandlers: HandlerMap = {
             if (cache && Date.now() - cache.updatedAt < STALE_MS) {
                 return filterHidden(cache.suggestions)
             }
-            const compute = computeNextInSeries().then(async suggestions => {
-                if (suggestions.length === 0 && cache) return cache.suggestions
-                try {
-                    await browser.storage.local.set({ [NEXT_KEY]: { suggestions, updatedAt: Date.now() } })
-                } catch (error) {
-                    console.warn("[AMR] Continue-series cache write failed", error)
-                }
-                return suggestions
-            })
+            const compute = (inflightNext ??= computeNextInSeries()
+                .then(async suggestions => {
+                    if (suggestions.length === 0 && cache) return cache.suggestions
+                    try {
+                        await browser.storage.local.set({ [NEXT_KEY]: { suggestions, updatedAt: Date.now() } })
+                    } catch (error) {
+                        console.warn("[AMR] Continue-series cache write failed", error)
+                    }
+                    return suggestions
+                })
+                .finally(() => (inflightNext = null)))
             if (cache) {
                 void compute.catch(() => {})
                 return filterHidden(cache.suggestions)
