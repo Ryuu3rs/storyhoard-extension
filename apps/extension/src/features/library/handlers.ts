@@ -708,7 +708,10 @@ export async function switchSource(
         // is worth the ~25s tab cost; any other failure (timeout, invalid-response,
         // etc.) rethrows exactly as before.
         if (!request.allowTabFallback || !isBotBlocked(cause)) throw cause
-        const html = await fetchChapterHtmlViaTab(request.mangaUrl, tabOriginsForSource(request.sourceId))
+        const page = sourceRegistry
+            .get(request.sourceId)
+            ?.chapterListRenderUrl?.(request.sourceMangaId, request.mangaUrl)
+        const html = await fetchChapterHtmlViaTab(page ?? request.mangaUrl, tabOriginsForSource(request.sourceId))
         chapters = await listChaptersFromSourceHtml(
             existing,
             request.sourceId,

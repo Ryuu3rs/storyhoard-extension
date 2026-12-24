@@ -1,6 +1,7 @@
 import "fake-indexeddb/auto"
 import type { ChapterRecord, MangaRecord, SourceLinkRecord } from "@amr/contracts"
 import { SourceRequestError } from "@amr/source-sdk"
+import { sourceRegistry } from "@amr/sources"
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest"
 import { fakeBrowser } from "wxt/testing"
 import { storageReturnsCopies } from "../../test-support/fake-storage"
@@ -565,6 +566,37 @@ describe("library:switch", () => {
         )
         const chaptersAfter = await db.chapters.where("mangaId").equals(manga.id).toArray()
         expect(chaptersAfter.map(c => c.id)).toEqual([tabChapter.id])
+    })
+
+    it("opens the page the source reads its list from, not the address the title came with", async () => {
+        await db.manga.put({ ...manga, sourceId: "mangadex", sourceUrl: sourceLink.url })
+        vi.mocked(listChaptersForSource).mockRejectedValue(new SourceRequestError("Refused", 403))
+        vi.mocked(fetchChapterHtmlViaTab).mockRejectedValue(new Error("no tab"))
+        const adapter = {
+            manifest: { ...sourceRegistry.list()[0]!.manifest, id: "reader.example" },
+            chapterListRenderUrl: (_id: string, url: string) => url.replace("//", "//www.")
+        }
+        sourceRegistry.register(adapter as never)
+        try {
+            await expect(
+                libraryHandlers["library:switch"]!(
+                    {
+                        type: "library:switch",
+                        mangaId: manga.id,
+                        sourceId: "reader.example",
+                        sourceMangaId: "demo-title",
+                        mangaUrl: "https://reader.example/manga/demo-title",
+                        allowTabFallback: true
+                    } as never,
+                    ctx
+                )
+            ).rejects.toThrow("no tab")
+        } finally {
+            sourceRegistry.unregister("reader.example")
+        }
+        expect(vi.mocked(fetchChapterHtmlViaTab).mock.calls.map(([url]) => url)).toEqual([
+            "https://www.reader.example/manga/demo-title"
+        ])
     })
 
     it("rethrows a bot-blocked failure without opening a tab when allowTabFallback is not set", async () => {
