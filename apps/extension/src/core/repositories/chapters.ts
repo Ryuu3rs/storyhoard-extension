@@ -202,8 +202,9 @@ async function withPlainAddress(visited: ChapterRecord): Promise<ChapterRecord> 
 // Chapters read as whole numbers, each under the row the title already holds it by when that can be a real half or part
 // ("chapter-12-5-the-extra", see misreadFrom) or its own rows show that the words after the number are the site's (see
 // halvesByEnding), and the list has no other chapter with that number. A visit without a list (`listed` is empty) moves
-// one row it is about, so there the row has to be a real half (see realHalfOf). Every list and visit goes through this
-// before it is stored.
+// one row it is about, so there the row has to be a real half (see realHalfOf). A chapter whose number is written with
+// zeros in one place and without them in another (":003" and ":3") keeps the id it is stored by. Every list and visit
+// goes through this before it is stored.
 export function underTheirHalves<T extends ChapterRecord>(
     chapters: readonly T[],
     stored: readonly ChapterRecord[],
@@ -213,6 +214,7 @@ export function underTheirHalves<T extends ChapterRecord>(
     const decimals = stored.filter(row => !Number.isInteger(row.sortKey))
     const heldAt = new Map(decimals.reverse().map(row => [chapterPage(row.url), row]))
     const numbers = new Set(listed.map(chapter => chapter.sortKey))
+    const ids = new Map(stored.map(({ id }) => [withoutZeros(id), id]))
     const heldAs = ({ url, sortKey }: T) => {
         if (listed.length === 0) return realHalfOf(url, sortKey, stored)
         const row = heldAt.size > 0 ? heldAt.get(chapterPage(url)) : undefined
@@ -220,17 +222,19 @@ export function underTheirHalves<T extends ChapterRecord>(
     }
     const asHalf = (chapter: T) => {
         const half = halfOf(chapter.url, chapter.sortKey)
-        if (half === undefined || !chapter.id.endsWith(`:${chapter.sortKey}`)) return undefined
-        const title = chapter.title.replace(new RegExp(`^Ch\\.${chapter.sortKey}(?!\\d)`), `Ch.${half}`)
+        // The number at the end of the id, not its text: the site can write zeros in front of it.
+        if (half === undefined || Number(/(?<=:)\d+$/.exec(chapter.id)) !== chapter.sortKey) return undefined
+        const title = chapter.title.replace(/^Ch\.\d+/, `Ch.${half}`)
         return { id: chapter.id.replace(/\d+$/, half), sortKey: Number(half), title }
     }
     return chapters.map(chapter => {
         const half = heldAs(chapter) ?? asHalf(chapter)
-        return half && !numbers.has(half.sortKey)
-            ? { ...chapter, id: half.id, sortKey: half.sortKey, title: half.title }
-            : chapter
+        const { id, sortKey, title } = half && !numbers.has(half.sortKey) ? half : chapter
+        return { ...chapter, id: ids.get(withoutZeros(id)) ?? id, sortKey, title }
     })
 }
+
+const withoutZeros = (id: string) => id.replace(/:0+(?=\d[\d.]*$)/, ":")
 
 // Returns the visited chapter as it was stored, or false when nothing was.
 export async function saveResolvedChapter<T extends ChapterRecord>(input: {
@@ -769,22 +773,22 @@ export async function foldMisreadRows(
 }
 
 // The same for every chapter a list has: a row filed for it under a misread number is that chapter, not another one
-// beside it. A number that opens a title is only misread here when the list has another chapter with it: the list has
-// the row's own number otherwise (see underTheirHalves). Runs before the list is stored, as that other chapter can have
-// the row's id.
+// beside it, and so is a second row whose id only differs in the zeros of the number. A number that opens a title is only
+// misread here when the list has another chapter with it: the list has the row's own number otherwise (see
+// underTheirHalves). Runs before the list is stored, as that other chapter can have the row's id.
 export async function foldMisreadList(
     manga: Parameters<typeof moveChapterRows>[0],
     stored: readonly ChapterRecord[],
     listed: readonly ChapterRecord[]
 ): Promise<void> {
-    const decimals = stored.filter(row => !Number.isInteger(row.sortKey))
-    if (decimals.length === 0) return
     const listedAt = new Map(listed.map(chapter => [chapterAddressKey(chapter.url), chapter]))
     const folded: [string, ChapterRecord][] = []
-    for (const { id, url, sortKey } of decimals) {
+    for (const { id, url, sortKey } of stored) {
         const address = chapterAddressKey(url)
         const chapter = address && listedAt.get(address)
-        if (chapter && misreadFrom(url, sortKey, chapter.sortKey)) folded.push([id, chapter])
+        if (!chapter || chapter.id === id) continue
+        if (withoutZeros(chapter.id) === withoutZeros(id) || misreadFrom(url, sortKey, chapter.sortKey))
+            folded.push([id, chapter])
     }
     if (folded.length === 0) return
     await trackTitles(

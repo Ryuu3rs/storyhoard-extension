@@ -417,6 +417,69 @@ describe("a site 0.35.3 added", () => {
     })
 })
 
+describe("a site that writes chapter 3 as 003 and ends every address in the same words", () => {
+    const ALL = ["001", "002", "003", "003-5", "004", "005"].map(number => `chapter-${number}-vf`)
+    // Every stored chapter, and whether it was read.
+    const chapters = async () => {
+        const marks = new Set((await db.progress.toArray()).flatMap(row => (row.completed ? [row.chapterId] : [])))
+        const rows = (await db.chapters.toArray()).sort((a, b) => a.sortKey - b.sortKey)
+        return rows.map(({ id, url, sortKey }) => [sortKey, url.split("/").pop(), marks.has(id)])
+    }
+    const right = (read: string[], listed = ALL) =>
+        ALL.flatMap((ending, i) =>
+            listed.includes(ending) ? [[[1, 2, 3, 3.5, 4, 5][i], ending, read.includes(ending)]] : []
+        )
+
+    it.each(["with", "without"])("reads a half chapter as itself, %s a list on its series page", async list => {
+        published = list === "with" ? ALL : []
+        await add(at(ALL[0]!))
+        const opened = ALL.slice(0, 4)
+        for (const ending of opened) await captureChapter(at(ending))
+        expect(await title()).toMatchObject({ lastReadChapterNumber: 3.5 })
+        expect(await chapters()).toEqual(right(opened, opened))
+        await check()
+        expect(await chapters()).toEqual(right(opened, list === "with" ? ALL : opened))
+    })
+
+    // 0.35.3 wrote the half as "003.5" in its id. The first check after the update wrote "3.5" beside it.
+    it.each([
+        ["0.35.3", ["003.5"]],
+        ["0.35.3 and checked since", ["003.5", "3.5"]]
+    ])("keeps one row for a half read before the first list by %s", async (_, texts) => {
+        await addedIn0353("-vf")
+        published = ALL
+        await resyncStoredArchProfiles()
+        await captureChapter(at(ALL[0]!))
+        const [row, mark] = [(await db.chapters.toArray())[0]!, (await db.progress.toArray())[0]!]
+        await Promise.all([db.chapters.clear(), db.progress.clear(), db.historyEvents.clear()])
+        const idOf = (text: string) => `${HOST}:chapter:demo-title:${text}`
+        await db.chapters.bulkPut(
+            texts.map(text => ({
+                ...row,
+                id: idOf(text),
+                title: `Ch.${text}`,
+                url: at("chapter-003-5-vf"),
+                sortKey: 3.5
+            }))
+        )
+        await db.progress.put({ ...mark, chapterId: idOf("003.5") })
+        const half = { lastReadChapterId: idOf("003.5"), lastReadChapterNumber: 3.5 }
+        await db.manga.update(TITLE, { ...half, latestChapterId: idOf(texts.at(-1)!), latestChapterNumber: 3.5 })
+
+        storage.clear()
+        await resyncStoredArchProfiles()
+        for (let round = 0; round < 2; round++) {
+            await check()
+            expect(await chapters()).toEqual(right(["chapter-003-5-vf"]))
+        }
+        const { lastReadChapterId, lastReadChapterNumber } = (await title())!
+        expect(lastReadChapterNumber).toBe(3.5)
+        expect(await db.chapters.get(lastReadChapterId!)).toMatchObject({ sortKey: 3.5 })
+        await captureChapter(at("chapter-003-5-vf"))
+        expect(await chapters()).toEqual(right(["chapter-003-5-vf"]))
+    })
+})
+
 // Every start reads the site from what is stored, and what a check or a visit stored must not change how it is read.
 describe("over three rounds of start, check and visit", () => {
     // Publishes, checks and opens the next chapter each round: it is announced once and read.
