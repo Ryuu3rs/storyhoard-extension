@@ -91,7 +91,7 @@ const titles = await import("../../core/repositories/titles")
 const { runAniListImport, runAniListSync } = await import("../anilist/handlers")
 const { detectedPageFor } = await import("../sources")
 const { chaptersFromObservedList, recordObservedChapters } = await import("../on-page/observed-chapter-list")
-const { trackExternalChapter } = await import("../../core/repositories/chapters")
+const { putChapters, startListReading, trackExternalChapter } = await import("../../core/repositories/chapters")
 const { setMangaNote } = await import("../../core/repositories/library")
 const { createBackup, exportDatabase, importDatabase } = await import("../../core/repositories/backups")
 const { dataSyncSettingsHandlers } = await import("../data-sync/data-sync-settings-handlers")
@@ -2218,6 +2218,81 @@ describe("a half chapter with a title in its address, on two devices", () => {
             for (const device of [a, b]) await settled(device)
         }
     )
+
+    // The list reads the half chapter as 12. A holds both chapters from visits, B only the whole one.
+    it.each(SEEDS)("keeps every read chapter when both devices refresh the list (seed %i)", async seed => {
+        const listedId = (n: number) => `demo:chapter:m:${n}`
+        const refresh = async () => {
+            tick()
+            const listed = [
+                { n: 12, url: HALF },
+                { n: 13, url: `${series}/chapter-13-the-calm` }
+            ].map(({ n, url }) => ({
+                id: listedId(n),
+                mangaId: id,
+                sourceId: "demo",
+                title: `Ch.${n}`,
+                url,
+                sortKey: n
+            }))
+            await putChapters(listed, { reading: await startListReading(id), counted: listed, foldVisits: true })
+        }
+        const [a, b] = await startWith(
+            title(id, {
+                sourceMangaId: "m",
+                sourceUrl: WHOLE,
+                mangaUrl: series,
+                latestChapterNumber: 12.5,
+                lastReadChapterNumber: 12.5,
+                lastReadAt: Date.now(),
+                rating: 3
+            })
+        )
+        await onRows(a, () =>
+            hold([
+                [12, WHOLE],
+                [12.5, HALF]
+            ])
+        )
+        await onRows(b, () => hold([[12, WHOLE]]))
+        const steps = shuffle(
+            [
+                () => onRows(a, refresh),
+                () => onRows(b, refresh),
+                () => onRows(a, refresh),
+                () => onRows(a, () => open(12, WHOLE)),
+                () => on(b, () => rateHere(id, 5)),
+                () => sync(a),
+                () => sync(b)
+            ],
+            rng(seed)
+        )
+        for (const step of steps) await step()
+        await converge(a, b)
+
+        expect([await numbersOn(a), await numbersOn(b)]).toEqual([
+            [12, 12.5, 13],
+            [12, 13]
+        ])
+        const readOn = (device: Device) =>
+            onRows(device, async () => {
+                const rows = new Map((await db.chapters.toArray()).map(row => [row.id, row.sortKey]))
+                const done = (await db.progress.toArray()).filter(row => row.completed)
+                const events = (await db.historyEvents.toArray()).filter(event => event.type === "completed")
+                expect(events.every(event => rows.has(event.chapterId))).toBe(true)
+                return done.map(row => rows.get(row.chapterId)).sort()
+            })
+        expect([await readOn(a), await readOn(b)]).toEqual([[12, 12.5], [12]])
+        for (const row of [a.manga[0], b.manga[0], account.rows.get(id)]) {
+            expect(row).toMatchObject({ lastReadChapterNumber: 12.5, latestChapterNumber: 13, rating: 5 })
+            expect(row?.progressResetAt ?? undefined).toBeUndefined()
+            expect(row?.latestResetAt ?? undefined).toBeUndefined()
+        }
+        const sent = account.answers.length
+        await converge(a, b)
+        expect(account.answers.length, "pushes after both devices settled").toBe(sent)
+        for (const device of [a, b]) await settled(device)
+    })
 })
 
 describe("a series with numbers in its name, on two devices", () => {

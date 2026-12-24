@@ -1,5 +1,11 @@
 import type { ChapterRecord, MangaRecord, SourceLinkRecord, ReadingProgress } from "@amr/contracts"
-import { isNumberedChapter, isPlainerAddress, partNumbersIn, sanitizePageText } from "@amr/source-sdk"
+import {
+    isNumberedChapter,
+    isPlainerAddress,
+    latestNumberedChapter,
+    partNumbersIn,
+    sanitizePageText
+} from "@amr/source-sdk"
 import { trackTitles, db, type LibraryManga, trackKeys, TITLE_STORES } from "../db/database"
 import { rekeyManga } from "./library"
 import { captureTitle, applyLatest, isOnAnotherSite } from "./titles"
@@ -261,32 +267,83 @@ export async function saveReaderResolvedChapter(input: {
         })
     )
 }
-// Thin wrapper so handlers never call db.chapters.bulkPut directly.
-export async function putChapters(chapters: ChapterRecord[]): Promise<void> {
-    if (chapters.length === 0) return
-    await trackTitles(
-        [...new Set(chapters.map(chapter => chapter.mangaId))],
+
+// The link a title's chapters are read from, taken before the read and handed to putChapters with the list, so a list
+// that comes back after the title was removed or moved is dropped. `held`: whether the title was in the library then.
+export type ListReading = { mangaId: string; held: boolean; from: ListedFrom | undefined }
+export type ListedFrom = Pick<SourceLinkRecord, "sourceId" | "sourceMangaId" | "url">
+
+export async function startListReading(mangaId: string): Promise<ListReading> {
+    return {
+        mangaId,
+        held: (await db.manga.get(mangaId)) !== undefined,
+        from: await db.sourceLinks.get(mangaId)
+    }
+}
+
+export async function isStillListedFrom(mangaId: string, from: ListedFrom | undefined): Promise<boolean> {
+    const link = await db.sourceLinks.get(mangaId)
+    return (
+        link?.sourceId === from?.sourceId &&
+        link?.url === from?.url &&
+        (link?.sourceMangaId ?? "") === (from?.sourceMangaId ?? "")
+    )
+}
+
+// Stores a chapter list a source was asked for outside an update check, by the same rules as applyUpdateCheckResult and
+// under the id the title has here (a moved title keeps the id of its first site, which a source cannot know).
+// Returns the rows as stored, or none when the title is gone or now points somewhere else.
+//   * counted: the listed chapters that may raise the title's latest chapter. They never lower it or announce it.
+//   * foldVisits: the list numbers chapters as the visits do, so visit rows move onto their listed rows.
+//   * prune: removes rows the list proves wrong, inside this write.
+//   * keepUnheld: also store the list of a title that was not in the library when the read began (the reader's own
+//     previous and next).
+export type ListWrite = {
+    reading?: ListReading
+    counted?: readonly ChapterRecord[]
+    foldVisits?: boolean
+    prune?: (listedIds: Set<string>) => Promise<void>
+    keepUnheld?: boolean
+}
+
+export async function putChapters(
+    chapters: readonly ChapterRecord[],
+    { reading, counted, foldVisits, prune, keepUnheld }: ListWrite = {}
+): Promise<ChapterRecord[]> {
+    const mangaId = reading?.mangaId ?? chapters[0]?.mangaId
+    if (mangaId === undefined || chapters.length === 0) return []
+    return trackTitles(
+        [mangaId],
         () =>
-            db.transaction("rw", [db.chapters, db.manga, db.progress, db.historyEvents], async () => {
-                // Every caller fetches the chapter list over the network first, then caches it here.
-                // If the user removed the title in that window, writing its chapters would orphan them
-                // under a parentless mangaId. Only persist rows whose manga still exists (checked in
-                // the transaction, per distinct mangaId so a mixed batch is filtered, not all-or-nothing).
-                const ids = [...new Set(chapters.map(c => c.mangaId))]
-                const present = (await Promise.all(ids.map(id => db.manga.get(id)))).filter(
-                    (m): m is LibraryManga => m !== undefined
-                )
-                const rows: ChapterRecord[] = []
-                for (const manga of present) {
-                    const stored = await db.chapters.where("mangaId").equals(manga.id).toArray()
-                    const listed = underTheirHalves(
-                        chapters.filter(c => c.mangaId === manga.id),
-                        stored
-                    )
-                    await dropRenumberedRows(manga, stored, listed)
-                    rows.push(...listed)
+            db.transaction("rw", [db.chapters, db.manga, db.sourceLinks, db.progress, db.historyEvents], async () => {
+                const rows = chapters.map(chapter => ({ ...chapter, mangaId }))
+                const title = await db.manga.get(mangaId)
+                if (!title) {
+                    if (!keepUnheld || reading?.held) return []
+                    await db.chapters.bulkPut(rows)
+                    return rows
                 }
-                if (rows.length > 0) await db.chapters.bulkPut(rows)
+                if (reading?.held && !(await isStillListedFrom(mangaId, reading.from))) return []
+                if (isOnAnotherSite(title, rows[0]!)) return []
+                const ownRows = () => db.chapters.where("mangaId").equals(mangaId).toArray()
+                const stored = await ownRows()
+                const listed = underTheirHalves(rows, stored)
+                await dropRenumberedRows(title, stored, listed)
+                await db.chapters.bulkPut(listed)
+                await prune?.(new Set(listed.map(chapter => chapter.id)))
+                if (foldVisits) {
+                    // Judged by the number it was read to before the rows above moved (see recordObservedChapters).
+                    const { lastReadChapterNumber } = title
+                    const moved = (await db.manga.get(mangaId))!
+                    await foldVisitRows({ ...moved, lastReadChapterNumber }, await ownRows(), listed)
+                }
+                const latest = counted && latestNumberedChapter(underTheirHalves(counted, stored, rows))
+                const known = title.latestChapterNumber
+                if (latest && latest.sortKey > (known ?? -1)) {
+                    const raised = { chapterId: latest.id, number: latest.sortKey }
+                    await db.manga.update(mangaId, applyLatest(known, raised, Date.now(), { isNew: false }))
+                }
+                return listed
             }),
         ["chapters"]
     )
@@ -350,17 +407,24 @@ export async function linkMangaToUrl(
 export async function saveLinkedChapters(
     mangaId: string,
     chapters: ChapterRecord[],
-    latestPatch: Partial<LibraryManga> | undefined
+    latestPatch: Partial<LibraryManga> | undefined,
+    how: Pick<ListWrite, "reading" | "foldVisits"> = {}
 ): Promise<void> {
     await trackTitles(
         [mangaId],
         () =>
-            db.transaction("rw", db.chapters, db.manga, async () => {
-                // The chapter list is fetched over the network first; if the user removed the title in
-                // the meantime, writing its chapters now would orphan them (no parent manga row). Skip.
-                if ((await db.manga.get(mangaId)) === undefined) return
-                await db.chapters.bulkPut(chapters)
-                if (latestPatch) await db.manga.update(mangaId, latestPatch)
+            db.transaction("rw", [db.chapters, db.manga, db.sourceLinks, db.progress, db.historyEvents], async () => {
+                const rows = await putChapters(
+                    chapters.map(chapter => ({ ...chapter, mangaId })),
+                    how
+                )
+                if (rows.length === 0 || !latestPatch) return
+                // The rows as stored: a chapter read as a whole number can be a half one the title holds already.
+                const latest = latestNumberedChapter(rows)
+                await db.manga.update(mangaId, {
+                    ...latestPatch,
+                    ...(latest ? { latestChapterId: latest.id, latestChapterNumber: latest.sortKey } : {})
+                })
             }),
         ["chapters"]
     )
