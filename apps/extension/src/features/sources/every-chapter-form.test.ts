@@ -558,6 +558,7 @@ describe("a site whose list names its chapters, with titles in their addresses",
 
     it.each([
         ["Capítulo 6.5 - Last Light", 6.5],
+        ["Kapitel 6,5: Last Light", 6.5],
         ["Chapter 6 - 5 Last Lights", 6],
         ["read", 6]
     ])("a link that says '%s' is chapter %s", async (text, number) => {

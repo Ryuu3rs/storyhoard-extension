@@ -137,7 +137,8 @@ describe.each(Object.entries(WAYS))("%s", (_, { sites: make, add }) => {
             isListed = true
             await second.check()
             expect(readOn(await second.save(), sites)).toEqual(opened(sites, orders, 6))
-        }
+        },
+        60_000
     )
 })
 

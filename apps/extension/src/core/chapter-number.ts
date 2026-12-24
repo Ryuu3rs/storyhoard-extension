@@ -119,10 +119,11 @@ function namesSeries(parts: string[], index: number): boolean {
 }
 
 // The half chapter a label names for an address read as the whole number `read`, when the address can be that half too:
-// "Chapter 12.5 - The Extra" for "chapter-12-5-the-extra", in words of any language. "Chapter 14 - 2 Years Later" names
-// no half.
+// "Chapter 12.5 - The Extra" for "chapter-12-5-the-extra", in words of any language and also as "12,5". "Chapter 14 - 2
+// Years Later" names no half.
 export function halfNamedBy(label = "", address: string, read = NaN): number | undefined {
-    const { number = Number(/\d{1,6}\.\d+/.exec(label)) } = parseChapterLabel(label)
+    const text = label.replace(/(\d),(?=\d)/g, "$1.")
+    const { number = Number(/\d{1,6}\.\d+/.exec(text)) } = parseChapterLabel(text)
     return misreadFrom(address, number, read) === "title" ? number : undefined
 }
 
