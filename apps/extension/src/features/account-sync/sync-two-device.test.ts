@@ -1631,6 +1631,219 @@ describe("a site added on one device with its chapters open in other tabs", () =
         expect(a).toMatchObject({ rating: 4, latest: 9 })
     })
 
+    // B adds the site, which moves its detected title under it, while the other devices never add it.
+    const movedOn = (device: Device) => async () => {
+        const { promoteDetectedManga } = await import("../../core/repositories/library")
+        const { recordTombstone } = await import("./account")
+        await on(device, () =>
+            siteIsOn(async () => {
+                tick()
+                const moves: [string, string][] = []
+                await promoteDetectedManga(DETECTED, SITE, undefined, (f, t) => moves.push([f, t]))
+                for (const [f, t] of moves) await recordTombstone(f, t)
+            })
+        )
+    }
+    const harborOn = (...devices: Device[]) =>
+        devices.map(({ manga }) => manga.filter(row => row.id !== "y").map(row => [row.id, row.lastReadChapterNumber]))
+    const isHarborAt = (n: number, ...devices: Device[]) =>
+        expect(harborOn(...devices)).toEqual(devices.map(() => [[`${SITE}:manga:harbor`, n]]))
+
+    it("a detected title first read on A after B moved its own copy does not lower how far B read", async () => {
+        const [a, b] = await startWith(title("y"))
+        const syncB = () => siteIsOn(() => sync(b))
+        b.manga.push(siteTitle(DETECTED, "harbor", 5))
+        await syncB()
+        await movedOn(b)()
+        await syncB()
+        await readOn(a, false)(2)
+        for (let i = 0; i < 3; i++) for (const step of [() => sync(a), syncB]) await step()
+        isHarborAt(5, a, b)
+        for (const device of [a, b]) await settled(device)
+    })
+
+    it.each(SEEDS)("early chapters opened on A and C leave the title as far as B read (seed %i)", async seed => {
+        const random = rng(seed)
+        const [a, b] = await startWith(title("y"))
+        const c = newDevice("C")
+        await sync(c)
+        const syncB = () => siteIsOn(() => sync(b))
+        b.manga.push(siteTitle(DETECTED, "harbor", 5))
+        if (random() < 0.5) await syncB()
+        const steps = [() => readOn(a, false)(2), () => readOn(c, false)(3), () => sync(a), () => sync(c), syncB]
+        for (const step of shuffle([movedOn(b), ...steps, ...steps.slice(2)], random)) await step()
+        for (let i = 0; i < 4; i++) for (const step of shuffle(steps.slice(2), random)) await step()
+        isHarborAt(5, a, b, c)
+        for (const device of [a, b, c]) await settled(device)
+    })
+
+    it.each(cases(["before B's move is known", "after the removal was sent", "after the move arrived"]))(
+        "removed on A $timing and read again there starts over on both (seed $seed)",
+        async ({ timing, seed }) => {
+            const [a, b] = await startWith(title("y"), siteTitle(DETECTED, "harbor", 5))
+            const syncB = () => siteIsOn(() => sync(b))
+            const sent = timing === "after the removal was sent"
+            const arrived = timing === "after the move arrived"
+            await movedOn(b)()
+            if (arrived || (!sent && seed % 2)) await syncB()
+            if (arrived) await sync(a)
+            await on(a, () => removeHere(a.manga.find(row => row.id !== "y")!.id))
+            if (sent) {
+                await sync(a)
+                await syncB()
+            }
+            await readOn(a, false)(2)
+            for (const step of shuffle([() => sync(a), syncB], rng(seed))) await step()
+            for (let i = 0; i < 3; i++) for (const step of [() => sync(a), syncB]) await step()
+            isHarborAt(2, a, b)
+        }
+    )
+
+    it("a title that started over once does not start over again when B moves it", async () => {
+        const [a, b] = await startWith(title("y"), siteTitle(DETECTED, "harbor", 5))
+        const syncB = () => siteIsOn(() => sync(b))
+        const both = async () => {
+            for (let i = 0; i < 3; i++) for (const step of [() => sync(a), syncB]) await step()
+        }
+        await on(a, () => removeHere(`${DETECTED}:manga:harbor`))
+        await sync(a)
+        await readOn(a, false)(8)
+        await both()
+        await movedOn(b)()
+        await syncB()
+        await sync(a)
+        tick()
+        a.manga.push({ ...siteTitle(DETECTED, "harbor", 2), addedAt: Date.now(), updatedAt: Date.now() })
+        await both()
+        isHarborAt(8, a, b)
+    })
+
+    describe("A removes the site's title that B is still using", () => {
+        const HARBOR = `${SITE}:manga:harbor`
+        const WWW = { mangaUrl: `https://www.${SITE}/manga/harbor`, sourceUrl: heldOnTwin().sourceUrl }
+        // B moved the title under the site and A, without the site, has it from the account, read to 8.
+        async function heldByBoth(at: Partial<LibraryManga> = {}) {
+            const [a, b] = await startWith(title("y"), { ...siteTitle(DETECTED, "harbor", 8), ...at })
+            const syncA = () => sync(a)
+            const syncB = () => siteIsOn(() => sync(b))
+            const settle = async (...steps: (() => Promise<unknown>)[]) => {
+                for (let i = 0; i < 4; i++) for (const step of steps) await step()
+            }
+            await movedOn(b)()
+            await settle(syncB, syncA)
+            isHarborAt(8, a, b)
+            return { a, b, syncA, syncB, settle }
+        }
+        const onB = {
+            "rated it": (b: Device) => on(b, () => rateHere(HARBOR, 4)),
+            "opened chapter 9": (b: Device) => readOn(b, true)(9)
+        }
+
+        it.each(Object.keys(onB).flatMap(did => SEEDS.flatMap(seed => [{}, WWW].map(at => ({ did, seed, at })))))(
+            "and reads chapter 2, B $did and syncs first: it starts over on both (seed $seed, $at)",
+            async step => {
+                const { a, b, syncA, syncB, settle } = await heldByBoth(step.at)
+                const act = () => onB[step.did as keyof typeof onB](b)
+                const read = () => readOn(a, false)(2)
+                await on(a, () => removeHere(HARBOR))
+                const [first, last] = shuffle([act, read], rng(step.seed))
+                await first!()
+                if (step.seed % 3 === 0) await syncB()
+                await last!()
+                await settle(syncB, syncA)
+                isHarborAt(last === act && step.did === "opened chapter 9" ? 9 : 2, a, b)
+                for (const device of [a, b]) await settled(device)
+            }
+        )
+
+        it("and reads chapter 2 and adds the site before its sync: it starts over on both", async () => {
+            const { a, b, syncB, settle } = await heldByBoth()
+            await on(a, () => removeHere(HARBOR))
+            await readOn(a, false)(2)
+            await movedOn(a)()
+            await settle(syncB, () => siteIsOn(() => sync(a)))
+            isHarborAt(2, a, b)
+        })
+
+        it("and adds it back by hand: it starts over on both", async () => {
+            const { a, b, syncA, syncB, settle } = await heldByBoth()
+            await on(a, () => removeHere(HARBOR))
+            tick()
+            const { lastReadChapterNumber: _read, ...unread } = siteTitle(SITE, "harbor", 1)
+            a.manga.push({ ...unread, addedAt: Date.now(), updatedAt: Date.now() })
+            await settle(syncA, syncB)
+            expect(harborOn(a, b)).toEqual([[[HARBOR, undefined]], [[HARBOR, undefined]]])
+        })
+
+        it("and reads nothing: it goes from B and stays away", async () => {
+            const { a, b, syncA, syncB, settle } = await heldByBoth()
+            await on(a, () => removeHere(HARBOR))
+            await settle(syncA, syncB)
+            expect(harborOn(a, b)).toEqual([[], []])
+            expect([...account.live().keys()]).toEqual(["y"])
+        })
+
+        it.each(["read again", "not read"])(
+            "and B's rating brings it back: a copy A opens after that does not start over (%s)",
+            async how => {
+                const { a, b, syncA, syncB, settle } = await heldByBoth()
+                await on(a, () => removeHere(HARBOR))
+                await onB["rated it"](b)
+                if (how === "read again") await readOn(a, false)(2)
+                await settle(syncB, syncA)
+                const read = how === "read again" ? 2 : 8
+                isHarborAt(read, a, b)
+                tick()
+                a.manga.push({ ...siteTitle(DETECTED, "harbor", 1), addedAt: Date.now(), updatedAt: Date.now() })
+                await settle(syncA, syncB)
+                isHarborAt(read, a, b)
+            }
+        )
+    })
+
+    it("a removed detected title that comes back as the site's own does not start over later", async () => {
+        const [a, b] = await startWith(title("y"), siteTitle(DETECTED, "harbor", 5))
+        const syncB = () => siteIsOn(() => sync(b))
+        await movedOn(b)()
+        await on(a, () => removeHere(`${DETECTED}:manga:harbor`))
+        for (let i = 0; i < 3; i++) for (const step of [() => sync(a), syncB]) await step()
+        isHarborAt(5, a, b)
+        tick()
+        a.manga.push({ ...siteTitle(DETECTED, "harbor", 2), addedAt: Date.now(), updatedAt: Date.now() })
+        for (let i = 0; i < 3; i++) for (const step of [() => sync(a), syncB]) await step()
+        isHarborAt(5, a, b)
+    })
+
+    it.each(SEEDS)("a number lowered by hand on the copy A opened stays lowered on both (seed %i)", async seed => {
+        const [a, b] = await startWith(title("y"))
+        const syncB = () => siteIsOn(() => sync(b))
+        b.manga.push(siteTitle(DETECTED, "harbor", 5))
+        await syncB()
+        await movedOn(b)()
+        await syncB()
+        await readOn(a, false)(6)
+        tick()
+        await on(a, () => titles.setChapterNumbers(`${DETECTED}:manga:harbor`, { lastReadChapterNumber: 2 }))
+        for (const step of shuffle([() => sync(a), () => sync(a), syncB, syncB], rng(seed))) await step()
+        for (let i = 0; i < 3; i++) for (const step of [() => sync(a), syncB]) await step()
+        isHarborAt(2, a, b)
+        for (const device of [a, b]) await settled(device)
+    })
+
+    it.each(SEEDS)("A without the site reads on in B's title, added from the www address (seed %i)", async seed => {
+        const [a, b] = await startWith({ ...heldOnTwin(), id: `${SITE}:manga:harbor`, sourceId: SITE })
+        const syncB = () => siteIsOn(() => sync(b))
+        const reads = [3, 4, 6].map(n => () => readOn(a, false)(n))
+        for (const step of shuffle([...reads, () => readOn(b, true)(5), () => sync(a), syncB, syncB], rng(seed))) {
+            await step()
+            expect([a.manga.length, b.manga.length]).toEqual([1, 1])
+        }
+        for (const step of [() => sync(a), syncB, () => sync(a), syncB]) await step()
+        isHarborAt(6, a, b)
+        expect([a, b].map(({ manga }) => manga[0]!.rating)).toEqual([4, 4])
+        for (const device of [a, b]) await settled(device)
+    })
+
     it.each(SEEDS)("a detected title removed on B leaves one title at most, the same on both (seed %i)", async seed => {
         const [a, b] = await startWith(heldOnTwin())
         const { readA, syncA, syncB } = steppedOn(false, a, b)
@@ -5807,6 +6020,19 @@ describe("a restore or import over removals the account already took", () => {
         await on(a, old)
         await converge(a, b)
         expect(everywhere(a, b)).toEqual(held("x", "y"))
+    })
+
+    it("many removals do not push out where a title moved to", async () => {
+        const [a] = await startWith(title("x"), title("y"))
+        await on(a, async () => {
+            const { getMovedTitles, recordTombstone, recordTombstones } = await import("./account")
+            await recordTombstone("x", "y")
+            await recordTombstones(Array.from({ length: 2100 }, (_, i) => `gone:${i}`))
+            const moved = await getMovedTitles()
+            expect(moved["x"]).toBe("y")
+            expect(Object.keys(moved)).toHaveLength(2000)
+            expect(moved["gone:2099"]).toBe("")
+        })
     })
 
     it("a removal taken back after a failed merge leaves no moved record", async () => {

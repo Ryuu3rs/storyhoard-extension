@@ -1,5 +1,6 @@
 import { seriesNameFromSlug } from "@amr/source-engine"
 import type { SourceAdapter } from "@amr/source-sdk"
+import { DETECTED_SOURCE_PREFIX } from "./config"
 
 const MANGA_PATH_MARKERS = ["manga", "comic", "comics", "series", "manhwa", "manhua", "title", "read"]
 // First path segments that name a chapter/reading context, never a title. Sites like
@@ -131,8 +132,6 @@ export type SeriesMatchers = {
     // The part of a series id that survives the site moving the series (see SourceAdapter.normalizeSourceMangaId).
     normalizeSlug?: (slug: string) => string
 }
-
-export const DETECTED_SOURCE_PREFIX = "detected:"
 
 // The registered source id a followed site gets, which is also what a detected site's id is built
 // from, so promoting a detected site files its titles under the id the follow will create.
