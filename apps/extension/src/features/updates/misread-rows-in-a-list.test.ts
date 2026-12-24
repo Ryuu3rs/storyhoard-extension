@@ -175,6 +175,8 @@ const FORMS = [
     ["a date", ["10-2024-01-05", "11-2024-01-12", "12-2024-01-19", "13-2024-01-26"], [10.2024, 11.2024, 12.2024]],
     ["a title", ["10-2-years-later", "11-3-enemies", "12-4-gates", "13-5-kings"], [10.2, 11.3, 12.4]]
 ] as const
+// A number that opens a title can also be a real part or half, so the row keeps it until another chapter needs it.
+const numbersOf = (form: string, stored: readonly number[]) => (form === "a title" ? stored : [10, 11, 12])
 const KEPT = [
     ["a list", listId],
     ["visits", visitId]
@@ -182,7 +184,9 @@ const KEPT = [
 
 describe.each(FORMS.flatMap(form => KEPT.map(kept => [...form, ...kept] as const)))(
     "%s after the number, misread by 0.35.3",
-    (_form, [ten, eleven, twelve, thirteen], [a, b, c], how, idOf) => {
+    (form, [ten, eleven, twelve, thirteen], [a, b, c], how, idOf) => {
+        const [first, second, third] = numbersOf(form, [a, b, c])
+        const once = [`${ten} = ${first} read`, `${eleven} = ${second} read`, `${twelve} = ${third}`]
         beforeEach(async () => {
             list(twelve, eleven, ten)
             await keptBefore(
@@ -199,7 +203,7 @@ describe.each(FORMS.flatMap(form => KEPT.map(kept => [...form, ...kept] as const
             expect(await check()).toMatchObject({ checked: 1, updated: 0, shortLists: {} })
             const { title, ...held } = await library()
             expect(held).toMatchObject({
-                chapters: [`${ten} = 10 read`, `${eleven} = 11 read`, `${twelve} = 12`],
+                chapters: once,
                 progress: 2,
                 history: [ten, eleven],
                 readTo: eleven
@@ -217,16 +221,16 @@ describe.each(FORMS.flatMap(form => KEPT.map(kept => [...form, ...kept] as const
                     [12, twelve]
                 ])
                 const { chapters, history, readTo } = await library()
-                expect(chapters).toEqual([`${ten} = 10 read`, `${eleven} = 11 read`, `${twelve} = 12`])
+                expect(chapters).toEqual(once)
                 expect([history, readTo]).toEqual([[ten, eleven], eleven])
             }
         )
 
         it(`changes nothing on a second check, on rows from ${how}`, async () => {
             await check()
-            const once = await library()
+            const before = await library()
             expect(await check()).toMatchObject({ checked: 1, updated: 0, shortLists: {} })
-            expect(await library()).toEqual(once)
+            expect(await library()).toEqual(before)
         })
 
         it(`announces the next chapter once and has none left when it is read, on rows from ${how}`, async () => {
@@ -319,6 +323,42 @@ describe("a stored number that is not misread", () => {
             "12-5-the-extra = 12.5 read"
         ])
         expect([history, readTo]).toEqual([["12-5-the-extra"], "12-5-the-extra"])
+    })
+
+    const ALONE: [string, Row, Row][] = [
+        ["a read first part", [13.1, "13-1-the-gate", "read"], [13, "13-2-the-gate"]],
+        ["an unread first part", [13.1, "13-1-the-gate"], [13, "13-2-the-gate"]],
+        ["a read half chapter", [12.5, "12-5-the-extra", "read"], [12, "12-the-middle"]],
+        ["an unread half chapter", [12.5, "12-5-the-extra"], [12, "12-the-middle"]]
+    ]
+    const WAYS = [
+        ["an update check finds", "a list", listId],
+        ["an update check finds", "visits", visitId],
+        ["the page shows", "a list", listId],
+        ["the page shows", "visits", visitId],
+        ["the reader looks up", "a list", listId]
+    ] as const
+
+    it.each(
+        ALONE.flatMap(([name, row, later]) => WAYS.map(([by, from, idOf]) => ({ name, row, later, by, from, idOf })))
+    )("$name from $from, known alone, stays when $by the next one", async ({ row, later, by, idOf }) => {
+        const [number, tail, state] = row
+        const [whole, laterTail] = later
+        const home: Row = [11, "11-home"]
+        const take = (...rows: Row[]) => {
+            list(...rows.map(listed => listed[1]))
+            return by === "an update check finds" ? check() : store(by, rows)
+        }
+        await keptBefore([[11, "11-home", "read"], row], idOf)
+        await take([whole, tail], home)
+        const kept = `${tail} = ${number}${state ? " read" : ""}`
+        expect((await library()).chapters).toEqual(["11-home = 11 read", kept])
+
+        await take([whole, laterTail], home)
+        const { chapters, history, readTo } = await library()
+        expect(chapters).toEqual(["11-home = 11 read", `${laterTail} = ${whole}`, kept])
+        const read = state ? ["11-home", tail] : ["11-home"]
+        expect([history, readTo]).toEqual([read, read.at(-1)])
     })
 
     it("a chapter the list has under the misread number keeps its own row, unread", async () => {
