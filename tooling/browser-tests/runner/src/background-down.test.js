@@ -115,8 +115,13 @@ test("a background that fails to start is named on every page, and a working one
     swapBackground(working)
     await open()
     app = await openPage(context, "app")
-    // With its record of the worker gone, the browser registers it anew, and a page can load before that is done.
-    await expect(() => send(app, { type: "health:ping" })).toPass({ timeout: 15_000 })
+    // With its record of the worker gone, the browser registers it anew. A message sent before that is done is
+    // refused, or lost without any answer, so each one gets a second and then the next is sent.
+    await expect(async () => {
+        const answer = send(app, { type: "health:ping" }).catch(() => undefined)
+        const late = new Promise(resolve => setTimeout(resolve, 1_000))
+        expect(await Promise.race([answer, late])).toBeTruthy()
+    }).toPass({ timeout: 15_000 })
     await app.reload({ waitUntil: "domcontentloaded" })
     popup = await openPage(context, "popup", POPUP_SIZE)
     await expectWholeLibrary(app, popup)
