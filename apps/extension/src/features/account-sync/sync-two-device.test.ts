@@ -91,7 +91,8 @@ const titles = await import("../../core/repositories/titles")
 const { runAniListImport, runAniListSync } = await import("../anilist/handlers")
 const { detectedPageFor } = await import("../sources")
 const { chaptersFromObservedList, recordObservedChapters } = await import("../on-page/observed-chapter-list")
-const { putChapters, startListReading, trackExternalChapter } = await import("../../core/repositories/chapters")
+const { linkMangaToUrl, putChapters, startListReading, trackExternalChapter } =
+    await import("../../core/repositories/chapters")
 const { setMangaNote } = await import("../../core/repositories/library")
 const { createBackup, exportDatabase, importDatabase } = await import("../../core/repositories/backups")
 const { dataSyncSettingsHandlers } = await import("../data-sync/data-sync-settings-handlers")
@@ -2293,6 +2294,114 @@ describe("a half chapter with a title in its address, on two devices", () => {
         expect(account.answers.length, "pushes after both devices settled").toBe(sent)
         for (const device of [a, b]) await settled(device)
     })
+})
+
+describe("a title linked by hand to another site, on two devices", () => {
+    const id = "demo:manga:m"
+    const oldId = (n: number) => `demo:chapter:m:${n}`
+    const newId = (n: number) => `other:chapter:n:${n}`
+    const series = "https://other.example/manga/n"
+    const link = async () => {
+        tick()
+        const at = { sourceId: "other", sourceMangaId: "n" }
+        await linkMangaToUrl(
+            id,
+            { ...at, mangaUrl: series, updatedAt: Date.now() },
+            { ...at, mangaId: id, url: series, title: "M", addedAt: 1, updatedAt: Date.now() }
+        )
+    }
+    // The new site lists 1 to 8.
+    const refresh = async () => {
+        tick()
+        const listed = [1, 2, 3, 4, 5, 6, 7, 8].map(n => ({
+            id: newId(n),
+            mangaId: id,
+            sourceId: "other",
+            title: `Ch.${n}`,
+            url: `${series}/chapter-${n}`,
+            sortKey: n
+        }))
+        await putChapters(listed, { reading: await startListReading(id), counted: listed })
+    }
+    // Chapters 1 to 5 and 9 of the old site, of which this device opened `read`.
+    const hold = async (read: number[]) => {
+        for (const n of [1, 2, 3, 4, 5, 9])
+            await db.chapters.put({
+                id: oldId(n),
+                mangaId: id,
+                sourceId: "demo",
+                title: `Ch.${n}`,
+                url: chapterUrl("m", n),
+                sortKey: n
+            })
+        for (const n of read) {
+            const at = { mangaId: id, chapterId: oldId(n) }
+            await db.progress.put({ ...at, pageIndex: 0, pageCount: 1, completed: true, updatedAt: n })
+            await db.historyEvents.add({ ...at, type: "completed", occurredAt: n })
+        }
+    }
+
+    // A device keeps its own site for a title, so where B links nothing the other site's list is not taken there.
+    it.each(cases(["linked on both", "linked on A"]))(
+        "$timing, keeps every read mark and one row a chapter (seed $seed)",
+        async ({ timing, seed }) => {
+            const both = timing === "linked on both"
+            const [a, b] = await startWith(
+                title(id, {
+                    sourceMangaId: "m",
+                    mangaUrl: "https://demo.example/manga/m",
+                    latestChapterNumber: 5,
+                    lastReadChapterNumber: 5,
+                    lastReadAt: Date.now(),
+                    rating: 3
+                })
+            )
+            await on(a, () => hold([3, 5]))
+            await on(b, () => hold([2, 9]))
+            const steps = shuffle(
+                [
+                    () => on(a, link),
+                    ...(both ? [() => on(b, link)] : []),
+                    () => on(a, refresh),
+                    () => on(b, refresh),
+                    () => on(b, () => rateHere(id, 5)),
+                    () => sync(a),
+                    () => sync(b)
+                ],
+                rng(seed)
+            )
+            for (const step of steps) await step()
+            await converge(a, b)
+            for (const device of [a, b]) await on(device, refresh)
+            await converge(a, b)
+
+            const kept = (device: Device) =>
+                on(device, async () => ({
+                    rows: (await db.chapters.orderBy("sortKey").toArray()).map(row => row.id),
+                    progress: (await db.progress.orderBy("updatedAt").toArray()).map(row => row.chapterId),
+                    history: (await db.historyEvents.orderBy("occurredAt").toArray()).map(event => event.chapterId)
+                }))
+            const listed = [1, 2, 3, 4, 5, 6, 7, 8].map(newId)
+            const onA = [3, 5].map(newId)
+            const onB = [both ? newId(2) : oldId(2), oldId(9)]
+            const rowsOnB = [...(both ? listed : [1, 2, 3, 4, 5].map(oldId)), oldId(9)]
+            expect(await kept(a)).toEqual({ rows: listed, progress: onA, history: onA })
+            expect(await kept(b)).toEqual({ rows: rowsOnB, progress: onB, history: onB })
+            for (const row of [a.manga[0], b.manga[0], account.rows.get(id)]) {
+                expect(row).toMatchObject({
+                    lastReadChapterNumber: 5,
+                    latestChapterNumber: both || row !== b.manga[0] ? 8 : 5,
+                    rating: 5
+                })
+                expect(row?.progressResetAt ?? undefined).toBeUndefined()
+                expect(row?.latestResetAt ?? undefined).toBeUndefined()
+            }
+            const sent = account.answers.length
+            await converge(a, b)
+            expect(account.answers.length, "pushes after both devices settled").toBe(sent)
+            for (const device of [a, b]) await settled(device)
+        }
+    )
 })
 
 describe("a series with numbers in its name, on two devices", () => {

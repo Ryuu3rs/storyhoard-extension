@@ -330,6 +330,7 @@ export async function putChapters(
                 const listed = underTheirHalves(rows, stored)
                 await dropRenumberedRows(title, stored, listed)
                 await db.chapters.bulkPut(listed)
+                await dropOldSiteRows(title, stored, listed)
                 await prune?.(new Set(listed.map(chapter => chapter.id)))
                 if (foldVisits) {
                     // Judged by the number it was read to before the rows above moved (see recordObservedChapters).
@@ -638,6 +639,34 @@ export async function foldVisitRows(
         },
         ["chapters", "progress", "historyEvents"]
     )
+}
+
+// Linking a title to another site by hand leaves the rows of its old one. Each moves onto the listed row of the same
+// number with its progress and history. One the list lacks goes, as with Change source, unless it was read. Must run
+// inside a transaction over chapters, manga, progress and historyEvents.
+async function dropOldSiteRows(
+    title: LibraryManga,
+    stored: readonly ChapterRecord[],
+    listed: readonly ChapterRecord[]
+): Promise<void> {
+    const old = stored.filter(row => isOnAnotherSite(title, row))
+    if (old.length === 0) return
+    const listedByNumber = new Map(listed.filter(c => isNumberedChapter(c.sortKey)).map(c => [c.sortKey, c.id]))
+    const moves = new Map<string, string>()
+    const unread: string[] = []
+    for (const { id, sortKey } of old) {
+        const target = listedByNumber.get(sortKey)
+        if (target !== undefined) moves.set(id, target)
+        else if (
+            id !== title.lastReadChapterId &&
+            sortKey > (title.lastReadChapterNumber ?? -1) &&
+            !(await db.progress.get(id)) &&
+            !(await db.historyEvents.where("chapterId").equals(id).count())
+        )
+            unread.push(id)
+    }
+    await db.chapters.bulkDelete(unread)
+    await trackTitles([title.id], () => moveChapterRows(title, moves), ["chapters", "progress", "historyEvents"])
 }
 
 // The listed parts of a chapter the title holds under the whole number: chapters it had already, not new ones.

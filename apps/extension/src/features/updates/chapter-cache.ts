@@ -3,6 +3,7 @@ import { isChallengePage, SourceChallengeError, type SourceAdapter, type SourceC
 import { db, trackKeys, type LibraryManga } from "../../core/db/database"
 import {
     chaptersForUpdateCheck,
+    isStillListedFrom,
     putChapters,
     startListReading,
     type ListReading
@@ -368,7 +369,8 @@ export async function listChaptersWithTabFallback(
             const hasNext = new RegExp(`page=${page + 1}(?:\\D|$)`).test(html)
             if (!hasNext) break
         }
-        return totalCached
+        // A visit that rewrote the link meanwhile ended the crawl halfway: read the title again soon.
+        return (await isStillListedFrom(mangaId, (await reading).from)) ? totalCached : 0
     }
 
     // Standard path: SW-fetch the chapter list then persist + update latest count.

@@ -124,6 +124,8 @@ function siteLists(host: string, numbers: number[], wait?: Promise<void>): void 
     })
 }
 
+const episode = (host: string, n: number) => `https://${host}/manga/${SLUG}/viewer?title_no=${SLUG}&episode_no=${n}`
+
 const listedId = (host: string, n: number) => `${host}:chapter:${SLUG}:${n}`
 
 // A title on `host` with chapters 1 to `latest`, all read.
@@ -432,6 +434,69 @@ describe.each(paths.filter(({ list }) => list === series))("a half chapter in a 
     })
 })
 
+// Chapters 1 to 5 and 9 to 10 of the old site, of which 3, 5 and 9 were opened. The new site lists 1 to 8.
+describe("a title linked by hand to another site", () => {
+    const linked: { name: string; url: (n: number) => string; read: (id: string) => Promise<unknown> }[] = [
+        {
+            name: "read by a plain fetch",
+            url: n => `${series(NEW)}/chapter-${n}`,
+            read: async id => {
+                await libraryHandlers["library:link-url"]!(
+                    { type: "library:link-url", mangaId: id, mangaUrl: series(NEW) },
+                    {} as never
+                )
+                await vi.waitFor(async () => expect(await db.chapters.get(listedId(NEW, 1))).toBeDefined())
+            }
+        },
+        {
+            name: "read in a tab",
+            url: n => episode(NEW, n),
+            read: async id => {
+                const at = { sourceId: NEW, sourceMangaId: SLUG }
+                const link = (await db.sourceLinks.get(id))!
+                await linkMangaToUrl(id, { ...at, mangaUrl: series(NEW) }, { ...link, ...at, url: series(NEW) })
+                await cache.ensureChapterListRefreshed(episodeSource(NEW), SLUG, series(NEW), id)
+            }
+        }
+    ]
+
+    it.each(linked)("holds each chapter once, with every read mark, when its list is $name", async ({ url, read }) => {
+        await addSite(OLD)
+        await addSite(NEW)
+        const id = await follow(OLD, 10)
+        await db.chapters.bulkDelete([6, 7, 8].map(n => listedId(OLD, n)))
+        for (const n of [3, 5, 9]) {
+            const at = { mangaId: id, chapterId: listedId(OLD, n) }
+            await db.progress.put({ ...at, pageIndex: 0, pageCount: 1, completed: true, updatedAt: n })
+            await db.historyEvents.add({ ...at, type: "completed", occurredAt: n })
+        }
+        await db.manga.update(id, { lastReadChapterNumber: 5, lastReadChapterId: listedId(OLD, 5) })
+        siteLists(NEW, upTo(8))
+
+        await read(id)
+
+        const rows = await db.chapters.where("mangaId").equals(id).sortBy("sortKey")
+        expect(rows.map(row => [row.sortKey, row.url])).toEqual([
+            ...upTo(8).map(n => [n, url(n)]),
+            [9, `${series(OLD)}/chapter-9`]
+        ])
+        const marked = [listedId(NEW, 3), listedId(NEW, 5), listedId(OLD, 9)]
+        const progress = (await db.progress.toArray()).sort((a, b) => a.updatedAt - b.updatedAt)
+        expect(progress.map(({ chapterId, updatedAt }) => [chapterId, updatedAt])).toEqual(
+            marked.map((chapterId, i) => [chapterId, [3, 5, 9][i]])
+        )
+        expect((await db.historyEvents.orderBy("occurredAt").toArray()).map(event => event.chapterId)).toEqual(marked)
+        expect(await db.manga.get(id)).toMatchObject({
+            sourceId: NEW,
+            lastReadChapterNumber: 5,
+            lastReadChapterId: listedId(NEW, 5)
+        })
+        expect(
+            await readerHandlers["chapter:siblings"]!({ type: "chapter:siblings", url: url(6) }, {} as never)
+        ).toMatchObject({ prevUrl: url(5), nextUrl: url(7) })
+    })
+})
+
 describe("a chapter list mined in a tab", () => {
     const mine = (mangaId: string, numbers: number[]) =>
         cache.mineAndCacheEpisodesFromHtml(
@@ -457,6 +522,32 @@ describe("a chapter list mined in a tab", () => {
         const id = `${OLD}:manga:${SLUG}`
         expect(await mine(id, [1, 2, 3])).toEqual([1, 2, 3])
         expect(await numbersOf(id)).toEqual([1, 2, 3])
+    })
+
+    it("is read again soon when a visit rewrites the link halfway", async () => {
+        let now = Date.now()
+        const clock = vi.spyOn(Date, "now").mockImplementation(() => now)
+        const id = await follow(OLD, 0)
+        const first = episodeList(OLD)
+        const second = `${first}&page=2`
+        const body = (numbers: number[], next: string) =>
+            numbers.map(n => `<a href="/manga/${SLUG}/viewer?title_no=${SLUG}&amp;episode_no=${n}">x</a>`).join("") +
+            next
+        let release = () => {}
+        pages.set(first, { body: body([4, 5, 6], `<a href="?title_no=${SLUG}&amp;page=2">2</a>`) })
+        pages.set(second, { body: body([1, 2, 3], ""), wait: new Promise<void>(resolve => (release = resolve)) })
+        const refresh = () => cache.ensureChapterListRefreshed(episodeSource(OLD), SLUG, series(OLD), id)
+        const crawl = refresh()
+        await vi.waitFor(() => expect(requested).toContain(second))
+        await db.sourceLinks.update(id, { url: `${series(OLD)}/` })
+        release()
+        await crawl
+
+        now += 61_000
+        await refresh()
+        clock.mockRestore()
+
+        expect(await numbersOf(id)).toEqual(upTo(6))
     })
 
     it("asks for no further page once the title is gone", async () => {
