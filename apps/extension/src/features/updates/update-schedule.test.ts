@@ -158,7 +158,7 @@ describe("HostQueue", () => {
         expect(pull(queue, 0).item.id).toBe("b-old")
     })
 
-    it("leaves a refused title for after its source's earlier titles on another host", () => {
+    it("keeps the order of a site that refused a title before across its hosts", () => {
         const queue = new HostQueue(
             [
                 { id: "a1", host: "a.test" },
@@ -168,7 +168,7 @@ describe("HostQueue", () => {
             item => item.host,
             undefined,
             () => "s-a",
-            item => item.id === "refused"
+            site => site === "s-a"
         )
         expect(pull(queue, 0).item.id).toBe("a1")
         queue.markRequested("a.test", 0)

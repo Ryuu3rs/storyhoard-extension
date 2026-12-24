@@ -387,12 +387,13 @@ async function sequence(seed: number) {
         verify("none", new Set())
     }
 
-    // The sites answer again, apart from the titles that are refused every time: each of those ends one run on its site.
+    // The sites answer again, apart from the titles that are refused every time: each of those ends two runs on its site,
+    // one as the first title and one behind a title that is read.
     for (const limit of allowance.values()) limit.per = Infinity
     const refused = [...titles.values()].filter(title => title.fate === "refused").length
     const due = ids()
     const scheduled = random() < 0.5
-    for (let i = 0; i < refused + 2; i++) {
+    for (let i = 0; i < 2 * refused + 2; i++) {
         m.now += 800 * MIN
         if (scheduled) {
             await run("last scheduled", new Set([...ids(), "x", "y"]), () => handlers.checkScheduledUpdates(), "some")

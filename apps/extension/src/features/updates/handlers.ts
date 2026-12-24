@@ -68,18 +68,18 @@ import {
     hostOf,
     isBackedOff,
     isCheckDead,
-    oldestCheckFirst,
     pauseEnd,
     pruneBackoff,
     recordHostBlock,
     recordHostSuccess,
     runBudget,
     selectDueTitles,
+    siteLookup,
     sourceKey,
     type HostBackoff,
-    type LastChecked,
     type RunBudget
 } from "./update-schedule"
+import { answersInARow, askOrder, noteRefusal, type LastChecked, type Refused } from "./ask-order"
 import {
     EXTENSION_UPDATE_INTERVAL_HOURS,
     GITHUB_RELEASES_URL,
@@ -264,7 +264,7 @@ async function noteChapterHighWater(
 
 const LAST_CHECKED_KEY = "updateLastChecked"
 const HOST_BACKOFF_KEY = "updateHostBackoff"
-const REFUSED_AT_KEY = "updateRefusedAt"
+const REFUSED_KEY = "updateRefused"
 // Mid-run saves of the per-title check times, after this many titles or this long, whichever comes first, so
 // a worker killed mid-run loses little. The run also saves them when it ends, aborts or throws.
 const SCHEDULE_FLUSH_EVERY = 20
@@ -279,24 +279,23 @@ let runBackoff: HostBackoff | undefined
 type Schedule = {
     lastChecked: LastChecked
     backoff: HostBackoff
-    // When a site last refused a title. The title is still due, but goes behind the ones not asked for since.
-    refusedAt: LastChecked
+    refused: Refused
 }
 
 async function readSchedule(): Promise<Schedule> {
-    const stored = await browser.storage.local.get([LAST_CHECKED_KEY, HOST_BACKOFF_KEY, REFUSED_AT_KEY])
+    const stored = await browser.storage.local.get([LAST_CHECKED_KEY, HOST_BACKOFF_KEY, REFUSED_KEY])
     const read = <T extends object>(key: string) => {
         const value = stored[key]
         return (value !== null && typeof value === "object" ? { ...value } : {}) as T
     }
-    return { lastChecked: read(LAST_CHECKED_KEY), backoff: read(HOST_BACKOFF_KEY), refusedAt: read(REFUSED_AT_KEY) }
+    return { lastChecked: read(LAST_CHECKED_KEY), backoff: read(HOST_BACKOFF_KEY), refused: read(REFUSED_KEY) }
 }
 
-async function writeSchedule({ lastChecked, backoff, refusedAt }: Schedule): Promise<void> {
+async function writeSchedule({ lastChecked, backoff, refused }: Schedule): Promise<void> {
     await browser.storage.local.set({
         [LAST_CHECKED_KEY]: lastChecked,
         [HOST_BACKOFF_KEY]: pruneBackoff(backoff, Date.now()),
-        [REFUSED_AT_KEY]: refusedAt
+        [REFUSED_KEY]: refused
     })
 }
 
@@ -545,7 +544,7 @@ async function runUpdateCheck(sourceIds: string[] | undefined, scheduled: boolea
     // progress record after an unexpected mid-loop throw (Bug 8).
     let done = 0
     let total = 0
-    let schedule: Schedule = { lastChecked: {}, backoff: {}, refusedAt: {} }
+    let schedule: Schedule = { lastChecked: {}, backoff: {}, refused: {} }
     let scheduleLoaded = false
     let eligibleCount = 0
     let budget: RunBudget | undefined
@@ -572,6 +571,27 @@ async function runUpdateCheck(sourceIds: string[] | undefined, scheduled: boolea
         pauseEnd(schedule.backoff, [host, sourceKey(sourceId)], Date.now()) !== undefined
     const hostFor = (item: LibraryManga) =>
         localIds.has(item.id) ? `local:${item.id}` : queueHost(item, links.get(item.id))
+    let library: LibraryManga[] = []
+    let checkedBefore: LastChecked = {}
+    let siteFor = sourceOf
+    const readSites = async () => {
+        const rows = await linkRows.read().catch(() => links)
+        const siteOf = siteLookup(library, item => {
+            const link = detected.get(item.id) ?? rows.get(item.id) ?? links.get(item.id)
+            const host = queueHost(item, link)
+            return link && !host.startsWith("local:") ? [host, sourceKey(link.sourceId)] : [host]
+        })
+        const site = (item: LibraryManga) => {
+            const ids = library.filter(title => siteOf(title) === siteOf(item)).map(title => title.id)
+            const stamps = (from: LastChecked) => ids.flatMap(id => from[id] ?? [])
+            return {
+                steady: answersInARow(stamps(schedule.lastChecked)),
+                lastAnswer: Math.max(-Infinity, ...stamps(checkedBefore)),
+                answered: ids.filter(id => schedule.lastChecked[id] !== checkedBefore[id]).length
+            }
+        }
+        return { siteOf, site }
+    }
     try {
         // An alarm can cold-start the worker; bucket library rows only once added sources are registered.
         await userSourcesReady()
@@ -607,23 +627,22 @@ async function runUpdateCheck(sourceIds: string[] | undefined, scheduled: boolea
             language = settings.language
             eligibleCount = manga.length
             schedule = await readSchedule()
-            const { lastChecked, refusedAt } = schedule
+            const { lastChecked, refused } = schedule
             runBackoff = schedule.backoff
             scheduleLoaded = true
             const libraryIds = new Set(all.map(item => item.id))
-            for (const stamps of [lastChecked, refusedAt])
+            for (const stamps of [lastChecked, refused])
                 for (const id of Object.keys(stamps)) if (!libraryIds.has(id)) delete stamps[id]
             const now = Date.now()
-            // Titles an earlier run left out because their site asked for a pause count as never checked: they
-            // are due, and they go first.
+            // Titles an earlier run left out because their site asked for a pause are due, whenever they were read.
             const before = { ...lastChecked }
             const lastStatus = (await browser.storage.local.get("updateStatus"))["updateStatus"] as
                 | MergeableStatus
                 | undefined
             for (const id of Object.values(lastStatus?.notReachedIds ?? {}).flat()) delete before[id]
             wanted = scheduled
-                ? selectDueTitles(manga, before, settings.updateIntervalMinutes, settings.autoPauseDays, now, refusedAt)
-                : oldestCheckFirst(manga, before, now, refusedAt)
+                ? selectDueTitles(manga, before, settings.updateIntervalMinutes, settings.autoPauseDays, now)
+                : manga
             for (const link of await db.sourceLinks.bulkGet(wanted.map(item => item.id))) {
                 if (link) links.set(link.mangaId, link)
             }
@@ -635,6 +654,11 @@ async function runUpdateCheck(sourceIds: string[] | undefined, scheduled: boolea
                 const restored = await restoreSourceLink(item.id)
                 if (restored) links.set(item.id, restored)
             }
+            library = all
+            checkedBefore = { ...lastChecked }
+            const sites = Object.keys(refused).length > 0 ? await readSites() : undefined
+            if (sites) siteFor = sites.siteOf
+            wanted = askOrder(wanted, { lastChecked, now, refused, ...sites })
             // The budget is network time. A title that is settled without a request (no link, a retired or
             // tracking-only source, a site the user has not turned on) is always taken and costs none of it;
             // counting those let a large turned-off site fill every run and starve the rest.
@@ -812,7 +836,8 @@ async function runUpdateCheck(sourceIds: string[] | undefined, scheduled: boolea
 
         await writeProgress()
 
-        const queue = new HostQueue(manga, hostFor, HOST_MIN_GAP_MS, sourceOf, item => item.id in schedule.refusedAt)
+        const inOrder = new Set(manga.filter(item => schedule.refused[item.id]).map(siteFor))
+        const queue = new HostQueue(manga, hostFor, HOST_MIN_GAP_MS, siteFor, site => inOrder.has(site))
         let sinceFlush = 0
         let scheduleFlushedAt = Date.now()
         for (;;) {
@@ -904,6 +929,7 @@ async function runUpdateCheck(sourceIds: string[] | undefined, scheduled: boolea
                 const host = hostOf(link.url) ?? pulled.host
                 let stampChecked = true
                 let newlyBlocked = false
+                const held = { ...schedule.backoff }
                 const noteBlocked = async (limit?: SourceRequestError) => {
                     const { backoff } = schedule
                     newlyBlocked ||= !!limit || !isBackedOff(backoff, host, Date.now())
@@ -1046,16 +1072,19 @@ async function runUpdateCheck(sourceIds: string[] | undefined, scheduled: boolea
                     }
                     checked += 1
                     readIds.add(item.id)
-                    if (!seenLimit && pauseEnd(schedule.backoff, [host, sourceKey(link.sourceId)], Date.now())) {
-                        for (const key of await siteKeys(host, link.sourceId)) recordHostSuccess(schedule.backoff, key)
+                    if (!seenLimit) {
+                        const { backoff } = schedule
+                        const limited = pauseEnd(backoff, [host, sourceKey(link.sourceId)], Date.now())
+                        // A refusal of another lookup that came in meanwhile is newer than this answer.
+                        for (const key of limited ? await siteKeys(host, link.sourceId) : [host])
+                            if (backoff[key] === held[key]) recordHostSuccess(backoff, key)
                     }
-                    if (!seenLimit) recordHostSuccess(schedule.backoff, host)
                 } catch (error) {
                     const challenge = error instanceof SourceChallengeError ? error : seenChallenge
                     const limit = error instanceof SourceRequestError && error.status === 429 ? error : undefined
                     if (challenge || limit || isBotBlocked(error)) {
                         stampChecked = false
-                        schedule.refusedAt[item.id] = Date.now()
+                        noteRefusal(schedule.refused, item.id, Date.now(), (await readSites()).site(listed))
                         await noteBlocked(challenge ? undefined : limit)
                     }
                     if (challenge) {
@@ -1101,7 +1130,7 @@ async function runUpdateCheck(sourceIds: string[] | undefined, scheduled: boolea
                 } finally {
                     if (stampChecked && !updateCheckAborted) {
                         schedule.lastChecked[item.id] = Date.now()
-                        delete schedule.refusedAt[item.id]
+                        delete schedule.refused[item.id]
                     }
                     queue.markRequested(host, Date.now())
                     for (const key of [host, link.sourceId]) askedAt.set(key, Date.now())

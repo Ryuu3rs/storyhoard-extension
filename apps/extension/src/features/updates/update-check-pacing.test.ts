@@ -294,12 +294,14 @@ describe("a site that answers 429", () => {
         await checkUpdates()
         const left = status().notReachedIds!["s-one"]!
         expect(left).toHaveLength(2)
+        // Refused behind others it only had bad luck, so it is still the one read longest ago.
+        const first = kind === "manual" ? [...status().failedTitleIds["s-one"]!, ...left] : left
 
         m.now += 31 * 60_000
         asked.length = 0
         limitAfter = Infinity
         await (kind === "manual" ? checkUpdates() : checkScheduledUpdates())
-        expect(asked.slice(0, 2).sort()).toEqual([...left].sort())
+        expect(asked.slice(0, first.length).sort()).toEqual([...first].sort())
         if (kind === "scheduled") expect(asked, "the others are not due yet").toHaveLength(2)
     })
 })

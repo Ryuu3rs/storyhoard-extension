@@ -104,6 +104,14 @@ beforeEach(() => {
 })
 afterEach(() => vi.useRealTimers())
 
+it("titles that wait for their site stay on the page when the reader closed the row they are in", async () => {
+    stored["fixitHidden"] = { [`short|${SITE}`]: true }
+    const page = await openFixIt({ ...stopsShort(1), notReachedIds: { [SITE]: ["t1"] }, pausedUntil: { [SITE]: 0 } })
+    expect(page.button()).toBeNull()
+    expect(page.text()).toContain("Not checked yet: the site asked for a pause.")
+    await page.close()
+})
+
 describe("the re-check on a list that stops short", { timeout: 30_000 }, () => {
     it("comes back when the check has run and the list still stops short", async () => {
         const page = await openFixIt()

@@ -334,3 +334,54 @@ it.each(["manual", "scheduled", "retry"])(
         expect([...new Set(asked)].sort()).toEqual(["a", "bad", "c", "d", "e"])
     }
 )
+
+it("a pause the genre lookup met while a check's request was under way is kept when that request succeeds", async () => {
+    const { backfillMangaGenres, checkUpdates } = await load()
+    await seed("a", "s-one", "s-one.test", { mangaUrl: "https://s-one.test/title/a", genres: ["x"] })
+    await seed("b", "s-one", "s-one.test", { mangaUrl: "https://s-one.test/title/b", genres: [] })
+    m.genres.mockImplementation(async (_s, check) => {
+        check?.onRateLimit?.(new SourceRequestError("Request failed with status 429", 429, { retryAfterMs: 120 * MIN }))
+        return []
+    })
+    m.list.mockImplementation(async (item: LibraryManga) => {
+        asked.push(item.id)
+        if (asked.length === 1) await backfillMangaGenres()
+        return []
+    })
+    await checkUpdates()
+    expect(m.genres).toHaveBeenCalledTimes(1)
+    expect(asked, "the next title waits").toHaveLength(1)
+})
+
+// ask-order.test.ts tries many limits and schedules. These go through the check itself.
+it.each([
+    { how: "scheduled", every: 30, count: 20, per: 5, alwaysRefused: undefined, runs: 40 },
+    { how: "manual", every: 45, count: 20, per: 5, alwaysRefused: undefined, runs: 40 },
+    { how: "scheduled", every: 1440, count: 6, per: 5, alwaysRefused: undefined, runs: 4 },
+    { how: "mixed", every: 180, count: 12, per: 4, alwaysRefused: "t05", runs: 24 }
+])(
+    "every title gets its turn: $how every $every min, $count titles, $per answered an hour, always refused: $alwaysRefused",
+    async ({ how, every, count, per, alwaysRefused, runs }) => {
+        const { checkScheduledUpdates, checkUpdates } = await load()
+        store.set("settings", { updateIntervalMinutes: Math.min(every, 720), autoPauseDays: 0 })
+        const ids = Array.from({ length: count }, (_, i) => `t${String(i).padStart(2, "0")}`)
+        for (const id of ids) await seed(id)
+        const reads = new Map<string, number>()
+        let answeredAt: number[] = []
+        answer = id => {
+            answeredAt = answeredAt.filter(at => m.now - at < 60 * MIN)
+            if (id === alwaysRefused || answeredAt.length >= per) return limited(60 * MIN)
+            answeredAt.push(m.now)
+            reads.set(id, (reads.get(id) ?? 0) + 1)
+            return []
+        }
+        for (let i = 0; i < runs; i++) {
+            const at = m.now
+            await (how === "manual" || (how === "mixed" && i % 3 === 0) ? checkUpdates() : checkScheduledUpdates())
+            m.now = Math.max(m.now, at + every * MIN)
+        }
+        const times = ids.filter(id => id !== alwaysRefused).map(id => reads.get(id) ?? 0)
+        expect(Math.min(...times)).toBeGreaterThan(1)
+        expect(Math.max(...times) - Math.min(...times)).toBeLessThanOrEqual(2)
+    }
+)

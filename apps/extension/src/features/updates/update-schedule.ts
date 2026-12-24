@@ -1,6 +1,7 @@
 // eslint-disable-next-line no-restricted-imports -- pages load this module; the library index would pull background code into them
 import { effectiveReadingStatus } from "../library/reading-status"
 import type { LibraryManga } from "../../core/db/database"
+import { askOrder, checkedAt, type LastChecked } from "./ask-order"
 
 export const UPDATE_INTERVAL_MINUTES = [0, 5, 10, 15, 30, 60, 180, 360, 720, 1440] as const
 export type UpdateIntervalMinutes = (typeof UPDATE_INTERVAL_MINUTES)[number]
@@ -34,40 +35,18 @@ export function effectiveIntervalMs(item: LibraryManga, intervalMinutes: number,
     return Math.max(intervalMinutes, slow ? SLOW_TITLE_INTERVAL_MINUTES : 0) * MINUTE_MS
 }
 
-export type LastChecked = Record<string, number>
-
-// A stamp in the future was written while the device clock ran ahead. Trusting it would keep the title
-// out of every run until the clock caught up, so it counts as never checked.
-function checkedAt(lastChecked: LastChecked, id: string, now: number): number | undefined {
-    const last = lastChecked[id]
-    return last === undefined || last > now ? undefined : last
-}
-
-// Never-checked titles come first, then the longest-unchecked. A title its site refused counts from that moment, so
-// one that is refused every time does not keep the others of its site from their turn.
-export function oldestCheckFirst(
-    titles: LibraryManga[],
-    lastChecked: LastChecked,
-    now: number,
-    refusedAt: LastChecked = {}
-): LibraryManga[] {
-    const turn = (id: string) => Math.max(checkedAt(lastChecked, id, now) ?? 0, checkedAt(refusedAt, id, now) ?? 0)
-    return [...titles].sort((a, b) => turn(a.id) - turn(b.id))
-}
-
 export function selectDueTitles(
     titles: LibraryManga[],
     lastChecked: LastChecked,
     intervalMinutes: number,
     autoPauseDays: number,
-    now: number,
-    refusedAt?: LastChecked
+    now: number
 ): LibraryManga[] {
     const due = titles.filter(item => {
         const last = checkedAt(lastChecked, item.id, now)
         return last === undefined || now - last >= effectiveIntervalMs(item, intervalMinutes, autoPauseDays, now)
     })
-    return oldestCheckFirst(due, lastChecked, now, refusedAt)
+    return askOrder(due, { lastChecked, now })
 }
 
 export type RunBudget = { wallMs: number; maxTitles: number }
@@ -153,12 +132,12 @@ export function pruneBackoff(backoff: HostBackoff, now: number): HostBackoff {
     return kept
 }
 
-type Slot<T> = { item: T; order: number; source: string }
+type Slot<T> = { item: T; order: number; site: string }
 
 // Hands titles out in their given order, but never one whose host was asked less than minGapMs ago:
 // a ready host with the oldest-checked title goes first, and when every host is cooling down the
-// caller is told how long to wait. A refused title ends its source's turn on every host, so it also waits for the
-// source's earlier titles on the others.
+// caller is told how long to wait. The titles of a site
+// that refused one before keep their order across its hosts too: askOrder counts on it.
 export class HostQueue<T> {
     private readonly queues = new Map<string, Slot<T>[]>()
     private readonly lastAt = new Map<string, number>()
@@ -167,13 +146,13 @@ export class HostQueue<T> {
         items: T[],
         hostFor: (item: T) => string,
         private readonly minGapMs = HOST_MIN_GAP_MS,
-        sourceFor: (item: T) => string = hostFor,
-        private readonly wasRefused: (item: T) => boolean = () => false
+        siteFor: (item: T) => string = hostFor,
+        private readonly inOrder: (site: string) => boolean = () => false
     ) {
         items.forEach((item, order) => {
             const host = hostFor(item)
             const queue = this.queues.get(host) ?? []
-            queue.push({ item, order, source: sourceFor(item) })
+            queue.push({ item, order, site: siteFor(item) })
             this.queues.set(host, queue)
         })
     }
@@ -189,7 +168,7 @@ export class HostQueue<T> {
         let soonest = Infinity
         for (const [host, queue] of this.queues) {
             const head = queue[0]
-            if (!head || (this.wasRefused(head.item) && this.hasEarlier(head))) continue
+            if (!head || (this.inOrder(head.site) && this.hasEarlier(head))) continue
             // A stamp ahead of the clock means the clock moved back, and costs one full gap at most.
             const last = Math.min(this.lastAt.get(host) ?? -Infinity, now)
             this.lastAt.set(host, last)
@@ -209,8 +188,8 @@ export class HostQueue<T> {
         return soonest === Infinity ? undefined : { waitMs: soonest - now }
     }
 
-    private hasEarlier({ order, source }: Slot<T>): boolean {
-        return [...this.queues.values()].some(queue => queue.some(slot => slot.source === source && slot.order < order))
+    private hasEarlier({ order, site }: Slot<T>): boolean {
+        return [...this.queues.values()].some(queue => queue.some(slot => slot.site === site && slot.order < order))
     }
 
     markRequested(host: string, at: number): void {
@@ -223,4 +202,18 @@ export class HostQueue<T> {
         this.queues.delete(host)
         return dropped
     }
+}
+
+// The site of a title: all its source's hosts, and every other source that uses one of them.
+export function siteLookup<T>(items: readonly T[], keysOf: (item: T) => readonly string[]): (item: T) => string {
+    const parent = new Map<string, string>()
+    const root = (key: string): string => {
+        const up = parent.get(key)
+        return up === undefined ? key : root(up)
+    }
+    for (const item of items) {
+        const [first = "", ...rest] = keysOf(item).map(root)
+        for (const key of rest) if (root(key) !== root(first)) parent.set(root(key), root(first))
+    }
+    return item => root(keysOf(item)[0] ?? "")
 }

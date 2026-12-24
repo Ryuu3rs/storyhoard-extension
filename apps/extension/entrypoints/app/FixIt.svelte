@@ -14,7 +14,8 @@
         hasFixItWork,
         recheckNote,
         retryTitleIds,
-        waitingCount,
+        listedWaiting,
+        openGroups,
         waitingLine,
         siteProblemCount,
         siteTitleNames,
@@ -157,6 +158,7 @@
     }
 
     const stubIds = $derived(new Set(allStubs.map(stub => stub.mangaId)))
+    const open = $derived(openGroups(allGroups, showHidden ? {} : hidden))
     const groups = $derived({
         sites: allGroups.sites
             .map(site => ({
@@ -166,11 +168,11 @@
             .filter(site => site.titles.length > 0),
         visit: allGroups.visit.filter(row => shownRow(visitKey(row.origin))),
         lost: allGroups.lost.filter(title => shownRow(rowKey(title)) && !stubIds.has(title.mangaId)),
-        retry: allGroups.retry.filter(title => shownRow(rowKey(title))),
-        waiting: allGroups.waiting,
+        retry: open.retry.filter(title => shownRow(rowKey(title))),
+        waiting: open.waiting,
         tooLong: allGroups.tooLong.filter(title => shownRow(rowKey(title))),
-        short: allGroups.short.filter(row => shownRow(shortKey(row.sourceId))),
-        broken: allGroups.broken.filter(row => shownRow(brokenKey(row.sourceId))),
+        short: open.short,
+        broken: open.broken,
         other: allGroups.other.filter(title => shownRow(rowKey(title)))
     })
     const names = $derived(allNames.filter(name => shownRow(nameKey(name.mangaId))))
@@ -227,7 +229,7 @@
         )
     ])
     const nothingToFix = $derived(!hasFixItWork(groups) && names.length === 0 && stubs.length === 0)
-    const retryCount = $derived(groups.retry.length + waitingCount(groups))
+    const retryCount = $derived(groups.retry.length + listedWaiting(groups))
     const problemCount = $derived(
         sitesTitleCount +
             groups.visit.reduce((n, row) => n + row.count, 0) +
@@ -253,7 +255,7 @@
             ...currentKeys,
             ...allGroups.sites.map(site => site.sourceId),
             ...allGroups.visit.map(row => row.origin),
-            ...(allGroups.retry.length + allGroups.waiting.length > 0 ? ["retry"] : []),
+            ...(open.retry.length + open.waiting.length > 0 ? ["retry"] : []),
             ...(allGroups.tooLong.length > 0 ? ["tooLong"] : []),
             ...["sites", "lost", "names"]
         ])

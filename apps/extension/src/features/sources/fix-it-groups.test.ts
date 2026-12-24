@@ -8,11 +8,13 @@ import {
     fixVisitKey,
     groupUpdateProblems,
     hasFixItWork,
+    openGroups,
     isHostnameTitle,
     relinkCandidates,
     retryTitleIds,
     siteProblemCount,
     siteTitleNames,
+    waitingCount,
     waitingLine
 } from "./fix-it-groups"
 
@@ -34,6 +36,23 @@ describe("titles left out because their site asked for a pause", () => {
         expect(hasFixItWork(groupUpdateProblems({ notReachedIds: { s1: ["n1"] } }))).toBe(true)
         expect(waitingLine(5_000, 1_000)).toMatch(/Nothing is sent to it before .+\./)
         expect(waitingLine(5_000, 6_000)).toContain("The next check starts with these titles.")
+    })
+
+    it("are counted in a row about their chapter list, and listed by themselves once the reader closed it", () => {
+        const groups = groupUpdateProblems({
+            ...status,
+            shortLists: { s1: 2 },
+            listTitles: ["n1", "busy"].map(mangaId => ({ mangaId, sourceId: "s1", kind: "short" as const }))
+        })
+        expect(groups.waiting).toEqual([{ sourceId: "s1", mangaIds: ["n2"], until: 5_000 }])
+        expect(waitingCount(groups)).toBe(2)
+        expect(openGroups(groups, {})).toEqual(groups)
+        const hidden = { [fixShortKey("s1")]: true } as const
+        const open = openGroups(groups, hidden)
+        expect(open.short).toEqual([])
+        expect(open.waiting).toEqual([{ sourceId: "s1", mangaIds: ["n2", "n1"], until: 5_000 }])
+        expect(open.retry.map(title => title.mangaId)).toEqual(["busy"])
+        expect([countFixProblems(groups), countFixProblems(groups, hidden)]).toEqual([4, 4])
     })
 
     it("are retried with every failed title, also one no row names, but not with a title whose page is gone", () => {

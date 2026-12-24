@@ -34,6 +34,8 @@ export type FixGroups = {
     >
     // Anything else, shown with its message.
     other: FixTitle[]
+    // The titles in a short or broken row that wait for their site: not reached by the last check, or refused in it.
+    inRows?: Array<{ sourceId: string; mangaIds: string[]; until: number; refused: FixTitle[] }>
 }
 
 // One site's row on a card about its chapter list.
@@ -205,12 +207,44 @@ export function groupUpdateProblems(
         .map(sourceId => siteTitles(sourceId, ["short"]))
         .filter(row => row.count > 0)
         .sort((a, b) => b.count - a.count)
-    const shown = new Set([...groups.broken, ...groups.short].flatMap(row => row.mangaIds))
+    const rows = [...groups.broken, ...groups.short]
+    const shown = new Set(rows.flatMap(row => row.mangaIds))
+    const inRows = rows
+        .filter(row => row.until !== undefined)
+        .map(({ sourceId, mangaIds, until = 0 }) => ({
+            sourceId,
+            mangaIds: mangaIds.filter(id => status?.notReachedIds?.[sourceId]?.includes(id)),
+            until,
+            refused: groups.retry.filter(title => mangaIds.includes(title.mangaId))
+        }))
+    if (inRows.length > 0) groups.inRows = inRows
     groups.retry = groups.retry.filter(title => !shown.has(title.mangaId))
     groups.waiting = Object.entries(status?.notReachedIds ?? {})
         .map(([sourceId, ids]) => ({ sourceId, mangaIds: ids.filter(id => !shown.has(id)), until: endOf(sourceId) }))
         .filter(row => row.mangaIds.length > 0)
     return groups
+}
+
+// The groups without the chapter-list rows the reader closed. Titles that wait for their site in such a row are listed
+// by themselves then.
+export function openGroups(groups: FixGroups, hidden: Readonly<Record<string, true>>): FixGroups {
+    const short = groups.short.filter(row => !hidden[fixShortKey(row.sourceId)])
+    const broken = groups.broken.filter(row => !hidden[fixBrokenKey(row.sourceId)])
+    const open = new Set([...short, ...broken].map(row => row.sourceId))
+    const closed = (groups.inRows ?? []).filter(row => !open.has(row.sourceId))
+    const waiting = new Map(groups.waiting.map(row => [row.sourceId, row]))
+    for (const { sourceId, mangaIds, until } of closed) {
+        if (mangaIds.length === 0) continue
+        const listed = waiting.get(sourceId)?.mangaIds ?? []
+        waiting.set(sourceId, { sourceId, mangaIds: [...listed, ...mangaIds], until })
+    }
+    return {
+        ...groups,
+        retry: [...groups.retry, ...closed.flatMap(row => row.refused)],
+        waiting: [...waiting.values()],
+        short,
+        broken
+    }
 }
 // What "Retry now" checks: the titles that were not reached, and every failed one except those a check cannot help.
 // The rows are only the first failures of a check, so the ids it kept are what counts.
@@ -225,7 +259,11 @@ export function retryTitleIds(status: UpdateStatusLike, groups: FixGroups): stri
     ].filter(mangaId => !elsewhere.has(mangaId))
 }
 
-export const waitingCount = (groups: FixGroups): number => groups.waiting.reduce((n, row) => n + row.mangaIds.length, 0)
+// The titles listed as waiting by themselves, and all that wait, those in a row about their chapter list included.
+export const listedWaiting = (groups: FixGroups): number =>
+    groups.waiting.reduce((n, row) => n + row.mangaIds.length, 0)
+export const waitingCount = (groups: FixGroups): number =>
+    (groups.inRows ?? []).reduce((n, row) => n + row.mangaIds.length, listedWaiting(groups))
 
 const clockText = (at: number) => new Date(at).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })
 
@@ -299,21 +337,17 @@ export const fixShortKey = (sourceId: string) => `short|${sourceId}`
 export const fixBrokenKey = (sourceId: string) => `broken|${sourceId}`
 
 // How many titles the Fix updates page still shows, leaving out the rows the user closed there.
-export function countFixProblems(groups: FixGroups, hidden: Readonly<Record<string, true>> = {}): number {
+export function countFixProblems(all: FixGroups, hidden: Readonly<Record<string, true>> = {}): number {
+    const groups = openGroups(all, hidden)
     const shown = (titles: FixTitle[]) => titles.filter(title => !hidden[fixRowKey(title)]).length
     return (
         groups.sites.reduce((n, site) => n + shown(site.titles), 0) +
         groups.visit.filter(row => !hidden[fixVisitKey(row.origin)]).reduce((n, row) => n + row.count, 0) +
         shown(groups.lost) +
         shown(groups.retry) +
-        waitingCount(groups) +
+        listedWaiting(groups) +
         shown(groups.tooLong) +
-        groups.short
-            .filter(row => !hidden[fixShortKey(row.sourceId)])
-            .reduce((n, row) => n + siteProblemCount(row), 0) +
-        groups.broken
-            .filter(row => !hidden[fixBrokenKey(row.sourceId)])
-            .reduce((n, row) => n + siteProblemCount(row), 0) +
+        [...groups.short, ...groups.broken].reduce((n, row) => n + siteProblemCount(row), 0) +
         shown(groups.other)
     )
 }
