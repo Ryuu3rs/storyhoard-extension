@@ -68,15 +68,17 @@ export function misreadFrom(address: string, wrong: number, right: number): "dat
     return /^[-_]./.test(rest) ? "title" : undefined
 }
 
-// Where an address names this chapter: behind the path, or in the last part of the path that has the number. Unless
-// that part ends the address it can be the series' name: it needs a word for "chapter" in front of the number and a
-// place that is not the series'.
+// Where the path of an address names this chapter: the last part that has the number. Undefined when the chapter is
+// named behind the path or in an earlier part, as that part can then be the series' name. Unless it ends the address
+// it can be that anyway: it needs a word for "chapter" in front of the number and a place that is not the series'.
 function whereChapterIsNamed(url: URL, chapter: number): RegExpExecArray | undefined {
     const namesIn = (text: string) =>
         [...text.matchAll(NUMBER_IN_ADDRESS)].filter(([, , number]) => Number(number) === chapter)
     const behindPath = chapterBehindPath(url)
-    const alone = namesIn(behindPath).find(([, , , after]) => after === undefined)
-    if (alone) return alone
+    if (namesIn(behindPath).some(([, , , after]) => after === undefined)) return undefined
+    // Any parameter counts here, "?page=2" too: a wrong read mark is worse than a misread number not recognised.
+    const values = [...url.searchParams.values(), url.hash.slice(1)]
+    if (values.some(value => Number(CHAPTER_VALUE.exec(value)?.[1]) === chapter)) return undefined
     const parts = url.pathname.split("/").filter(Boolean)
     const index = parts.findLastIndex(part => namesIn(part).length > 0)
     const [part = "", front = ""] = [parts[index], parts[index - 1]]
@@ -84,13 +86,17 @@ function whereChapterIsNamed(url: URL, chapter: number): RegExpExecArray | undef
     const isEnd = index === parts.length - 1 && behindPath === "" && !/^#\d/.test(url.hash)
     if (!isEnd && part === deriveSlug(url)) return undefined
     if (JOINED_ID.test(part)) return undefined
+    // "/read/chapter-2/2-5-dimensional-demo"
+    const namesChapter = (text: string) =>
+        CHAPTER_PART.test(text) || namesIn(text).some(([, word]) => word !== undefined)
+    if (parts.slice(0, index).some(namesChapter)) return undefined
     const isBehindSeries = namesSeries(parts, CHAPTER_FOLDER.test(front) ? index - 2 : index - 1)
     // An id in front of it, or behind it, already names the chapter: "/read/98020/episode-2-5-demo".
     const isNamedById = ID_PART.test(front) || behindPath !== "" || ID_PART.test(parts[index + 1] ?? "")
     if (isNamedById && !isBehindSeries && !(SERIES_FOLDER.test(parts[index - 2] ?? "") && ID_PART.test(front)))
         return undefined
     const withWord = names.findLast(([, word]) => word !== undefined)
-    return withWord ?? (isEnd && (index === 0 || isBehindSeries) ? names.at(-1) : undefined)
+    return withWord ?? (isEnd && isBehindSeries ? names.at(-1) : undefined)
 }
 
 const ID_PART = /^(?:\d{3,}|[\da-f-]{16,}|(?=[a-z]*\d)[\da-z]{5,})$/i
@@ -99,6 +105,9 @@ const JOINED_ID =
     /^(?:\d{4,}|(?=[a-f]*\d)[\da-f]{8,})[-_]|[a-z][-_](?:\d{4,}|(?=[a-f]*\d)[\da-f]{8,}(?:-[\da-f]{4,})*)(?:\.\w+)?$/i
 const SERIES_FOLDER = /^(?:manga|manhwa|manhua|comics?|series|title)$/i
 const CHAPTER_FOLDER = /^(?:chapters?|episodes?)$/i
+// "chapter-2", "vol-1-chapter-2-5", "chapter-98020"
+const CHAPTER_PART = /(?:^|[-_])(?:chapter|chap|ch|c|episode|ep|issue)[-_]?\d+(?:[-_.]\d+)?$/i
+const CHAPTER_VALUE = /^(?:v(?:ol)?[-_]?\d+[-_]?)?(?:chapter|chap|ch|c|episode|ep)?[-_]?(\d{1,4})(?:[-_.]\d{1,2})?$/i
 
 // True for a part that can only be a series: a name in a folder of series, or words joined together.
 function namesSeries(parts: string[], index: number): boolean {

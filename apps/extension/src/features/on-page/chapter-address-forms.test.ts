@@ -90,14 +90,37 @@ const FORMS: Record<string, (slug: string, n: number) => string> = {
     "query, id and series": (slug, n) => `/reader?id=${98000 + n * 10}&title=${slug}`,
     "query, id under a short name": (slug, n) => `/viewer/${slug}?c=${98000 + n * 10}`,
     "query, hex id under a short name": (slug, n) => `/viewer/${slug}?c=${hexId(n)}`,
-    "query, hex id under a short name, series folder": (slug, n) => `/manga/${slug}?c=${hexId(n)}`
+    "query, hex id under a short name, series folder": (slug, n) => `/manga/${slug}?c=${hexId(n)}`,
+    "chapter, series": (slug, n) => `/read/chapter-${dashed(n)}/${slug}`,
+    "chapter, series, series folder": (slug, n) => `/manga/chapter-${dashed(n)}/${slug}`,
+    "chapter, series, slash": (slug, n) => `/en/chapter-${dashed(n)}/${slug}/`,
+    "chapter with a title, series": (slug, n) => `/read/chapter-${dashed(n)}-the-start/${slug}`,
+    "chapter, language, series": (slug, n) => `/read/chapter-${dashed(n)}/en/${slug}`,
+    "volume and chapter, series": (slug, n) => `/read/vol-1-chapter-${dashed(n)}/${slug}`,
+    "short chapter word, series": (slug, n) => `/read/ch-${dashed(n)}/${slug}`,
+    "chapter word and id, series": (slug, n) => `/read/chapter-${98000 + n * 10}/${slug}`,
+    "short id joined at the root": (slug, n) => `/${slug}-${800 + n * 10}/`,
+    "short id in front at the root": (slug, n) => `/${800 + n * 10}-${slug}`,
+    "hash c": (slug, n) => `/comics/action/${slug}#c${n}`,
+    "hash volume and c": (slug, n) => `/comics/action/${slug}#v1c${n}`,
+    ...Object.fromEntries(
+        ["t", "p", "from", "img", "page", "ref"].flatMap(name => [
+            [`query, chapter in ${name}`, (slug: string, n: number) => `/manga/${slug}?${name}=${n}`],
+            [`query at the root, chapter in ${name}`, (slug: string, n: number) => `/${slug}/?${name}=${n}`]
+        ])
+    )
 }
 const SERIES = ["demo-title", "2-5-dimensional-demo", "demo-2-5-title", "episode-2-5-demo", "2-105-demo"]
 
 // "/episode-2-5-demo-2" is written like episode 2.5 of a series with no name in its address, and
 // "/read/ekqzw/episode-2-5-demo" like episode 2.5 of a series "ekqzw".
-const cannotBeTold = (form: string, slug: string) =>
-    slug === "episode-2-5-demo" && (form === "one part, no keyword" || form === "id of letters, series")
+const CANNOT_BE_TOLD = [
+    "one part, no keyword",
+    "id of letters, series",
+    "short id joined at the root",
+    "short id in front at the root"
+]
+const cannotBeTold = (form: string, slug: string) => slug === "episode-2-5-demo" && CANNOT_BE_TOLD.includes(form)
 
 const everyForm = SERIES.flatMap(slug =>
     Object.entries(FORMS)
@@ -216,6 +239,13 @@ describe("an address misread by an older release", () => {
     })
 })
 
+it.each(["?page=14", "?t=14.2", "?ref=chapter-14", "#c14", "#v2c14"])(
+    "an address that has the chapter's number behind its path as well is not judged: %s",
+    shown => {
+        expect(misreadFrom(`${SITE_URL}/manga/demo-title/chapter-14-2-years-later${shown}`, 14.2, 14)).toBeUndefined()
+    }
+)
+
 describe("chapterPage", () => {
     const base = `${SITE_URL}/manga/demo-title/chapter-2`
 
@@ -256,7 +286,9 @@ describe("chapterPage", () => {
         ["#/chapter/2", "#/chapter/2.5"],
         ["#!/read/2", "#!/read/3"],
         [`#/read/${uuid(2)}`, `#/read/${uuid(3)}`],
-        ["#chapter-2", "#chapter-3"]
+        ["#chapter-2", "#chapter-3"],
+        ["#c2", "#c2.5"],
+        ["#v1c2", "#v1c3"]
     ])("tells %s from %s", (one, other) => {
         expect(chapterPage(`${base}${one}`)).not.toBe(chapterPage(`${base}${other}`))
     })

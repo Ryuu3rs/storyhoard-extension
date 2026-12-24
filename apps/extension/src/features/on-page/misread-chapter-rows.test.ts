@@ -280,6 +280,17 @@ describe("a chapter an older release filed under a number it misread, opened aga
         }
     )
 
+    it("shows nothing new from the next page on when it is first opened at the page with its own number", async () => {
+        await misreadLatest([[13, "/chapter-13"]])
+        await visitAs(14, `${TITLED}?page=14`)
+        expect(unreadChapterCount((await stored()).title)).toBe(1)
+        for (const shown of ["?page=15", ""]) {
+            await visitAs(14, `${TITLED}${shown}`)
+            expect(unreadChapterCount((await stored()).title)).toBe(0)
+        }
+        expect((await stored()).numbers).toEqual([13, 14])
+    })
+
     it("does not read past another chapter that is still unread", async () => {
         await misreadLatest([[14.1, "/chapter-14-1"]])
         await visitAs(14, TITLED)
