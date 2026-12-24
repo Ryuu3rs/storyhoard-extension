@@ -196,6 +196,10 @@ export class HostQueue<T> {
         this.lastAt.set(host, at)
     }
 
+    waitingOn(host: string): T[] {
+        return (this.queues.get(host) ?? []).map(slot => slot.item)
+    }
+
     // Drops everything still queued for a host that refused us; returns how many titles that was.
     skipHost(host: string): number {
         const dropped = this.queues.get(host)?.length ?? 0

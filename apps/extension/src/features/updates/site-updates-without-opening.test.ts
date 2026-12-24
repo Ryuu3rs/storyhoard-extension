@@ -295,7 +295,7 @@ describe("a title whose site brings nothing new says so on its page", () => {
             manual: facts.manual ?? false,
             onHold: false,
             visitsOnly: updateModeOf(SITE) === "on-visit",
-            lastCheckedAt: now
+            lastCheckedAt: (store.get("updateLastChecked") as Record<string, number> | undefined)?.[TITLE] ?? null
         })
 
     async function followedSite() {

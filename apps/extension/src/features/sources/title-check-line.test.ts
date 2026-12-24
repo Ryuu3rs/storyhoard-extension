@@ -40,6 +40,27 @@ describe("titleCheckLine", () => {
         expect(line({ skippedSources: { "site-a": 3 } })).toBe("Not checked: the site blocks automated checks")
     })
 
+    it("says so only of the titles that were stopped, once the check names them", () => {
+        const visit = { origin: "https://site-a.example", sourceId: "site-a", openUrl: "", sampleTitle: "B" }
+        const titleIds = { "site-a": ["b"] }
+        const verify = { needsVerify: [{ ...visit, count: 1, titleIds }] }
+        const skipped = { skippedSources: { "site-a": 1 }, skippedTitleIds: titleIds }
+        for (const status of [verify, skipped]) {
+            expect(line(status)).toBeUndefined()
+            expect(line(status, { mangaId: "b" })).toMatch(/^Not checked: /)
+        }
+        // Six more counted by an older version, which named none.
+        expect(line({ needsVerify: [{ ...visit, count: 7, titleIds }] })).toMatch(/^Not checked: /)
+    })
+
+    it("does not say so of a title that was read after the status was written", () => {
+        const ids = { "site-a": ["a"] }
+        for (const status of [{ notReachedIds: ids }, { skippedSources: { "site-a": 1 }, skippedTitleIds: ids }]) {
+            expect(line({ ...status, checkedAt: 5 })).toMatch(/^Not checked/)
+            expect(line({ ...status, checkedAt: 4 })).toBeUndefined()
+        }
+    })
+
     it("tells a list that came back empty or short apart, for that title only", () => {
         const listTitles = [
             { mangaId: "a", sourceId: "site-a", kind: "short" as const },

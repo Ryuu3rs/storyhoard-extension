@@ -12,7 +12,15 @@ export type FixGroups = {
     // finding the titles elsewhere) fixes every title on it at once.
     sites: Array<{ sourceId: string; titles: FixTitle[] }>
     // Sites that asked for a browser check, as the update check reported them.
-    visit: Array<{ origin: string; sourceId: string; count: number; openUrl: string; sampleTitle: string }>
+    // titleIds names the counted titles by source; a status of an older version has none.
+    visit: Array<{
+        origin: string
+        sourceId: string
+        count: number
+        openUrl: string
+        sampleTitle: string
+        titleIds?: Record<string, string[]>
+    }>
     // Titles whose page is gone or whose link is missing or unreadable: found again on the user's sites.
     lost: FixTitle[]
     // Temporary trouble (offline, busy, rate limited). The next check retries by itself.

@@ -102,7 +102,14 @@ test("a challenge leads to a prompt that names no site, and its button opens the
         expect(fromChecks(site.requests).length).toBeGreaterThan(0)
         expect(status.failed).toBe(0)
         expect(status.needsVerify).toEqual([
-            { origin: ORIGIN, sourceId: HOST, count: 1, openUrl: SERIES_URL, sampleTitle: TITLE }
+            {
+                origin: ORIGIN,
+                sourceId: HOST,
+                count: 1,
+                openUrl: SERIES_URL,
+                sampleTitle: TITLE,
+                titleIds: { [HOST]: [`${HOST}:manga:gated-demo`] }
+            }
         ])
         expect(status.causesBySource).toEqual({ [HOST]: { challenge: 1 } })
 

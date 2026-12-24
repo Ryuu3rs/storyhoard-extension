@@ -728,7 +728,7 @@
                     The site wants a quick browser check. This opens it in a tab, then re-checks its titles by itself
                     once the page has loaded.
                 </p>
-                {#each groups.visit as row (row.origin)}
+                {#each groups.visit as row (row.origin + row.sourceId)}
                     {@const session = siteSessions.find(site => site.origin === row.origin)}
                     <div class="fixit-site site-gate-row">
                         <span class="fixit-site-name"
