@@ -66,7 +66,7 @@ import { fromExtensionPage, type HandlerMap } from "../../background/handler-typ
 import { communityAllowed, getCommunityProfile } from "../community"
 import { syncDataAllowed } from "./sync-data-permission"
 import { buildPatch, MERGED_FIELDS, mergePulled, same, type SyncValues } from "./sync-merge"
-import { WORK_SOURCE_ID, isWorkId, workIdOfRowId, workRowUrl } from "../../core/work-identity"
+import { WORK_SOURCE_ID, hasNoSite, isWorkId, workIdOfRowId, workRowUrl } from "../../core/work-identity"
 
 const PUSH_BATCH = 400
 const MAX_PULL_PAGES = 200
@@ -76,6 +76,7 @@ const READING_DIRECTIONS = new Set(["ltr", "rtl", "vertical"])
 const PAGE_FITS = new Set(["width", "height", "contain", "original", "actual"])
 const READER_THEMES = new Set(["auto", "light", "dark"])
 const ADDRESS_FIELDS = ["sourceId", "sourceMangaId", "mangaUrl"] as const
+const SITE_FIELDS = [...ADDRESS_FIELDS, "manualTracking"] as const
 
 type Status = LibraryManga["status"]
 
@@ -421,18 +422,29 @@ export async function applyRemoteItem(raw: SyncItem, tabs = tabListing()): Promi
             ((local.sourceRestoredAt ?? 0) > item.clientUpdatedAt ||
                 (!!item.sourceId && item.sourceId !== local.sourceId))
         const remoteIsNewer = item.clientUpdatedAt > local.updatedAt
-        for (const field of ADDRESS_FIELDS) {
+        // A copy on no site decides neither the address nor the manual tracking of one that has a site. It holds no
+        // chapters to move, so here it takes the account's site, unless the reader took the title off that site.
+        const nowhere = hasNoSite(local)
+        const oneSite = !!item.sourceId && nowhere !== hasNoSite({ sourceId: item.sourceId })
+        const isEdited = (field: (typeof SITE_FIELDS)[number]) =>
+            shadow ? !same(mine[field], shadow[field]) : oneSite ? !nowhere || undone : !remoteIsNewer || undone
+        const takesSite = oneSite && nowhere && !!values.mangaUrl && !undone && !ADDRESS_FIELDS.some(isEdited)
+        for (const field of oneSite ? SITE_FIELDS : ADDRESS_FIELDS) {
             delete changes[field]
             if (same(mine[field], values[field])) continue
-            const localEdit = shadow ? !same(mine[field], shadow[field]) : !remoteIsNewer || undone
+            if (takesSite) {
+                Object.assign(changes, { [field]: values[field] ?? null })
+                continue
+            }
+            const localEdit = isEdited(field)
             const kept = localEdit ? (shadow ? shadow[field] : values[field]) : mine[field]
             if (kept === undefined || kept === null) delete saved[field]
-            else saved[field] = kept
+            else Object.assign(saved, { [field]: kept })
         }
         // A copy that names another source, or one from before an undo, counts that source's chapters: this
         // device neither takes that count nor treats its own as an edit to send.
         if (item.sourceId) saved.accountSourceId = item.sourceId
-        const otherSource = !!item.sourceId && item.sourceId !== local.sourceId
+        const otherSource = !!item.sourceId && item.sourceId !== local.sourceId && !takesSite
         if (otherSource || (!shadow && undone)) {
             delete changes.latestChapterNumber
             // A move or undo waiting to go out sends its count with it; otherwise the count stays this device's.
@@ -448,6 +460,7 @@ export async function applyRemoteItem(raw: SyncItem, tabs = tabListing()): Promi
             saved.lastReadChapterUrl = number === mine.lastReadChapterNumber ? (mine.lastReadChapterUrl ?? null) : null
         }
         const patch = { ...toLocalPatch(changes), ...serverValues(local, item) }
+        if (takesSite) patch["sourceUrl"] = values.mangaUrl
         if (Object.keys(changes).length > 0) patch["updatedAt"] = Math.max(local.updatedAt, item.clientUpdatedAt)
         return patch
     })

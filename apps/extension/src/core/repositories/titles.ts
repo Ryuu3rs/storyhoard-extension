@@ -12,6 +12,7 @@ import {
     type FieldGroup,
     type TitleField
 } from "./title-fields"
+import { hasNoSite } from "../work-identity"
 
 type Fields = Record<string, unknown>
 
@@ -236,7 +237,20 @@ function mergeStatus(row: Fields, primary: LibraryManga, other: LibraryManga): v
 
 const holdsGroup = (group: FieldGroup, row: Partial<LibraryManga>) => group.fields.some(f => row[f] !== undefined)
 
-// Two copies of one title become one. The primary keeps its identity and source; each field group comes
+// Where a title is read and what goes with that.
+const SITE_FIELDS: readonly TitleField[] = [
+    "sourceId",
+    "sourceUrl",
+    "sourceMangaId",
+    "mangaUrl",
+    "manualTracking",
+    "chapterNumberingUnreliable",
+    "sourceRestoredAt"
+]
+
+// Two copies of one title become one. The primary keeps its identity and source, but a copy on no site yet takes the
+// other's site, and its manual tracking, which only said it had none, goes. Its numbers belong to no other site, so
+// they count as the site's own. Each field group comes
 // whole from the copy whose key value wins (the further chapter within one source, the status with its own
 // stamp, the display overrides as a pair), the reset stamps keep the later one, and a field the reader owns
 // that the primary lacks is filled from the other copy. Notes are joined and categories united, so neither
@@ -244,10 +258,13 @@ const holdsGroup = (group: FieldGroup, row: Partial<LibraryManga>) => group.fiel
 export function mergeTitleRows(
     primary: LibraryManga,
     other: LibraryManga,
-    { sameSource }: { sameSource: boolean }
+    options: { sameSource: boolean }
 ): LibraryManga {
     const row: Fields = { ...primary }
     for (const field of USER_FIELDS) if (row[field] === undefined) setValue(row, field, other[field])
+    const nowhere = hasNoSite(primary)
+    if (nowhere !== hasNoSite(other)) setGroup(row, SITE_FIELDS, nowhere ? other : primary)
+    const sameSource = options.sameSource || nowhere || hasNoSite(other)
 
     for (const group of [READ_GROUP, LATEST_GROUP]) {
         const winner = mergePosition(row, group, primary, other, sameSource)

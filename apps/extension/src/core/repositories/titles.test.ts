@@ -147,6 +147,84 @@ describe("mergeMangaRecords", () => {
     })
 })
 
+describe("merging a copy on no site with one that has a site", () => {
+    const onSite = (extra: Partial<LibraryManga> = {}) =>
+        title("s", { sourceMangaId: "night-walker", mangaUrl: `${HOST}/series/night-walker`, ...extra })
+    const nowhere = (sourceId: string, extra: Partial<LibraryManga> = {}) =>
+        title("c", { sourceId, sourceUrl: `https://${sourceId}/1`, manualTracking: true, ...extra })
+    const { sourceId, sourceUrl, sourceMangaId, mangaUrl } = onSite()
+    const site = { sourceId, sourceUrl, sourceMangaId, mangaUrl }
+
+    it.each(["anilist.co", "import", "weeb.ltd"])("from %s keeps the site and is still checked, either way", from => {
+        for (const [primary, other] of [
+            [nowhere(from), onSite()],
+            [onSite(), nowhere(from)]
+        ] as const) {
+            const merged = mergeTitleRows(primary, other, { sameSource: false })
+            expect(merged).toMatchObject({ ...site, id: primary.id })
+            expect(merged.manualTracking).toBeUndefined()
+        }
+    })
+
+    it("keeps manual tracking the reader set on the copy with the site", () => {
+        const merged = mergeTitleRows(nowhere("import"), onSite({ manualTracking: true }), { sameSource: false })
+        expect(merged.manualTracking).toBe(true)
+    })
+
+    it.each([
+        [9, 3],
+        [3, 9]
+    ])("keeps the further of chapters %i and %i", (mine, theirs) => {
+        const merged = mergeTitleRows(
+            onSite({ lastReadChapterNumber: mine }),
+            nowhere("import", { lastReadChapterNumber: theirs }),
+            { sameSource: false }
+        )
+        expect(merged.lastReadChapterNumber).toBe(9)
+    })
+
+    it("leaves two copies on different sites as they were", () => {
+        const other = title("o", { sourceId: "other", manualTracking: true, lastReadChapterNumber: 9 })
+        const merged = mergeTitleRows(onSite({ lastReadChapterNumber: 3 }), other, { sameSource: false })
+        expect(merged).toMatchObject({ ...site, manualTracking: true, lastReadChapterNumber: 3 })
+    })
+
+    it("moves the chapters, the reading and the source link along, also past a copy on another site", async () => {
+        await db.manga.bulkPut([
+            nowhere("anilist.co", { lastReadChapterNumber: 1 }),
+            onSite({ lastReadChapterNumber: 2 }),
+            title("o", { sourceId: "other", lastReadChapterNumber: 50, latestChapterNumber: 60 })
+        ])
+        await db.sourceLinks.put(link("s"))
+        await db.chapters.bulkPut([chapter("s", 1), chapter("s", 2)])
+        await db.progress.put({
+            chapterId: "s:chapter:2",
+            mangaId: "s",
+            pageIndex: 0,
+            pageCount: 1,
+            completed: true,
+            updatedAt: 5
+        })
+        await mergeMangaRecords("c", ["s", "o"])
+        expect(await db.manga.toArray()).toMatchObject([{ id: "c", ...site, lastReadChapterNumber: 2 }])
+        expect(await db.sourceLinks.toArray()).toEqual([{ ...link("s"), mangaId: "c" }])
+        expect((await db.chapters.toArray()).map(row => [row.id, row.mangaId])).toEqual([
+            ["s:chapter:1", "c"],
+            ["s:chapter:2", "c"]
+        ])
+        expect(await db.progress.toArray()).toMatchObject([{ chapterId: "s:chapter:2", mangaId: "c" }])
+    })
+
+    it("lets a library file bring a title its site back", async () => {
+        const file = await backups.exportDatabase()
+        await db.manga.put(nowhere("anilist.co", { rating: 4 }))
+        await backups.importDatabase({ ...file, data: { ...file.data, manga: [{ ...onSite(), id: "c" }] } })
+        const merged = (await db.manga.get("c"))!
+        expect(merged).toMatchObject({ ...site, rating: 4 })
+        expect(merged.manualTracking).toBeUndefined()
+    })
+})
+
 describe("mergeTitleRows: the status group", () => {
     it("keeps a later clear on the primary over an older status on the other copy", () => {
         const merged = mergeTitleRows(

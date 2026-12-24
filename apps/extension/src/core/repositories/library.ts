@@ -32,7 +32,7 @@ import { normalizeTitle } from "@amr/normalize"
 import { sanitizeMangaRow } from "./backups"
 import { libraryMangaSchema } from "../validate"
 import { isDistinctiveName } from "../name-key"
-import { isDifferentWork } from "../work-identity"
+import { hasNoSite, isDifferentWork } from "../work-identity"
 import { matchReadChapterId, misreadFrom } from "../chapter-number"
 
 // Merges two optional numbers, keeping the larger; returns undefined only when
@@ -698,11 +698,13 @@ async function mergeRows(
             // enough - if a cross-source loser fills an empty slot first, a later same-source
             // loser's legitimate max could carry that cross-source loser's inflated number
             // alongside a live id, since the id-carry fill condition would already be cleared.
-            // Sorting relative to the PRIMARY's sourceId (which never changes) avoids that.
+            // Sorting relative to the site the merge ends on avoids that: the PRIMARY's, or the first copy's
+            // that has one when the primary is on none.
+            const { sourceId: site } = [primary, ...loserRecords].find(copy => !hasNoSite(copy)) ?? primary
             loserRecords.sort(
                 (a, b) =>
-                    Number(options.sameSite === true || b.sourceId === primary.sourceId) -
-                    Number(options.sameSite === true || a.sourceId === primary.sourceId)
+                    Number(options.sameSite === true || b.sourceId === site) -
+                    Number(options.sameSite === true || a.sourceId === site)
             )
 
             for (const loser of loserRecords) {
@@ -710,8 +712,12 @@ async function mergeRows(
                 // Chapter numbers are only comparable within a single source (see chapterNumberingUnreliable):
                 // within one, the further position wins; across sources the primary's stays and a loser's only
                 // fills a title with none (mergeTitleRows).
-                const sameSource = options.sameSite === true || loser.sourceId === merged.sourceId
+                const { sourceId } = merged
+                const sameSource =
+                    options.sameSite === true || loser.sourceId === sourceId || hasNoSite(loser) || hasNoSite(merged)
                 merged = mergeTitleRows(merged, loser, { sameSource })
+                const link = merged.sourceId === sourceId ? undefined : await db.sourceLinks.get(loserId)
+                if (link) await db.sourceLinks.put({ ...link, mangaId: primaryId })
 
                 // A same-source copy numbers its chapters like the primary: carry each chapter's read mark and
                 // history onto the primary's matching chapter, and keep the copy's chapters the primary does not

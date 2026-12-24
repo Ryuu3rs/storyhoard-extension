@@ -576,7 +576,7 @@ function parseImportData(value: unknown): {
 function mergeManga(existing: LibraryManga, imported: LibraryManga): LibraryManga {
     const filled: Record<string, unknown> = { ...imported, ...existing }
     for (const group of FIELD_GROUPS) for (const field of group.fields) delete filled[field]
-    for (const stamp of RESET_STAMPS) delete filled[stamp]
+    for (const field of [...RESET_STAMPS, "manualTracking"]) delete filled[field]
     return {
         ...(filled as LibraryManga),
         ...mergeTitleRows(existing, imported, { sameSource: existing.sourceId === imported.sourceId }),

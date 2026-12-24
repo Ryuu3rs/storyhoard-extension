@@ -681,8 +681,17 @@ describe("the source of a title changes", () => {
 })
 
 describe("a title with no site on A and with one on B", () => {
+    const sites = (...devices: Device[]) =>
+        devices.flatMap(device =>
+            titlesOf(device).map(({ id, sourceId, mangaUrl, manualTracking }) => [
+                id,
+                sourceId,
+                mangaUrl,
+                manualTracking ?? false
+            ])
+        )
     scenario(
-        "stays on B's site and is still checked there",
+        "is on B's site on both and is checked there",
         async random => {
             const [a, b] = [newDevice("A"), newDevice("B")]
             await syncTimes(1, a, b)
@@ -696,10 +705,11 @@ describe("a title with no site on A and with one on B", () => {
             }
             await syncTimes(1, ...shuffled([a, b], random))
             await syncTimes(2, a, b)
-            const { sourceId, manualTracking } = titlesOf(b)[0]!
-            return ends([[sourceId, manualTracking ?? false]], ["demo", false])
+            const c = newDevice("C")
+            await sync(c)
+            return ends(sites(a, b, c), [CATALOG, "demo", "https://demo.example/manga/d", false])
         },
-        { open: "WEEB-81", orders: [5, 6, 7, 8, 9] }
+        { orders: [1, 2, 3, 4, 5, 6, 7, 8, 9] }
     )
     scenario(
         "under two ids with one AniList number is one title",
@@ -716,20 +726,27 @@ describe("a title with no site on A and with one on B", () => {
         },
         { open: "WEEB-82" }
     )
-    scenario(
-        "merged on A keeps the site and is still checked",
-        async (_random, seed) => {
-            const a = newDevice(
-                "A",
-                catalogTitle({ lastReadChapterNumber: 9 }),
-                title("s", { lastReadChapterNumber: 3 })
-            )
-            await (seed % 2 ? merge(a, CATALOG, "s") : merge(a, "s", CATALOG))
-            const { sourceId, manualTracking } = titlesOf(a)[0]!
-            return ends([[sourceId, manualTracking ?? false]], ["demo", false])
-        },
-        { open: "WEEB-94", orders: [1, 2] }
-    )
+    scenario("merged on A keeps the site and is still checked", async (random, seed) => {
+        const devices = await sharing(
+            ["A", "B"],
+            catalogTitle({ lastReadChapterNumber: seed % 4 > 1 ? 9 : 3 }),
+            title("s", { lastReadChapterNumber: seed % 4 > 1 ? 3 : 9 })
+        )
+        const [a, b] = devices as [Device, Device]
+        const [kept, other] = seed % 2 ? [CATALOG, "s"] : ["s", CATALOG]
+        if (random() < 0.5) await rate(b, kept!, 4)
+        await merge(a, kept!, other!)
+        await syncTimes(1, ...shuffled(devices, random))
+        await syncTimes(2, a, b)
+        const c = newDevice("C")
+        await sync(c)
+        const read = everywhere(kept!, "lastReadChapterNumber", a, b, c)
+        const ended = sites(a, b, c)
+        return {
+            right: all(ended, [kept, "demo", "https://demo.example/manga/s", false]) && all(read, 9),
+            ended: [ended, read]
+        }
+    })
 })
 
 describe("one value changed on both devices", () => {
