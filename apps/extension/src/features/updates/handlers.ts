@@ -1215,8 +1215,10 @@ async function runUpdateCheck(sourceIds: string[] | undefined, scheduled: boolea
         await recordChallengedSites(verifyRows)
 
         const notReached = new Map<string, string[]>()
+        const stopped = [skippedTitleIds, ...verifyRows.map(row => row.titleIds)]
+        const stoppedIds = new Set(stopped.flatMap(ids => Object.values(ids).flat()))
         for (const item of wanted) {
-            if (checkedIds.has(item.id)) continue
+            if (checkedIds.has(item.id) || stoppedIds.has(item.id)) continue
             if (leftOut.has(item.id) || paused.has(hostFor(item)) || paused.has(sourceKey(sourceOf(item))))
                 noteTitle(notReached, item.sourceId, item.id)
         }

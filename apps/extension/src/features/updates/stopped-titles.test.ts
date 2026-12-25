@@ -432,6 +432,25 @@ describe("titles stopped by their site", () => {
         }
     })
 
+    it.each([
+        ["browser check", challenge, () => status().needsVerify[0]!.titleIds],
+        ["block", fails(403), () => status().skippedTitleIds]
+    ])(
+        "the first check ever counts a title once: a %s at its address, a pause at its source",
+        async (_, refuse, stopped) => {
+            const { checkScheduledUpdates } = await load()
+            await seed("a", "s-one")
+            await seed("x", "s-two", "s-one.test")
+            await seed("y", "s-two")
+            // Asked for in this order: x waits on the address that a is stopped at.
+            store.set("updateLastChecked", { x: m.now - 20 * HOUR, y: m.now - 21 * HOUR, a: m.now - 22 * HOUR })
+            answer = (id, host) => (host === "s-one.test" ? refuse : fails(429))(id, host)
+            await checkScheduledUpdates()
+            expect(asked).toEqual(["a", "y"])
+            expect(stopped()).toEqual({ "s-one": ["a"], "s-two": ["x"] })
+            expect([status().failedTitleIds, status().notReachedIds]).toEqual([{ "s-two": ["y"] }, {}])
+        }
+    )
     it("two rows for one address, stored by an older version, become one", () => {
         const row = { origin: "https://a.example", openUrl: "", sampleTitle: "1" }
         const needsVerify = [
