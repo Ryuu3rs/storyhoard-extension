@@ -42,10 +42,11 @@ describe("app section loading", () => {
     }
 
     it("does not request stats on load or refresh, only marks them stale", () => {
-        for (const name of ["load", "refresh"]) {
+        for (const name of ["readPage", "refresh"]) {
             expect(body(name)).not.toContain("stats:get")
             expect(body(name)).toContain("statsVersion += 1")
         }
+        expect(body("load")).toContain("await readPage()")
         expect(app).not.toContain("stats:get")
     })
 
@@ -78,7 +79,8 @@ describe("app section loading", () => {
         )
         expect(app).toMatch(/\{:else if SettingsSection\}\s*<SettingsSection\s/)
         expect(settingsSection).not.toContain("settings:update")
-        expect(settingsSection).toContain("settingsStore.update(patch)")
+        expect(settingsSection).toContain('import { updateSetting } from "../../../src/ui/save-setting"')
+        expect(read("./ui/save-setting.ts")).toContain("settingsStore.update(patch)")
     })
 
     it("loads the Data section only once Data is opened, and it owns the import, export and snapshot calls", () => {
@@ -291,8 +293,9 @@ describe("app section loading", () => {
     })
     it("requests stats from the open Stats section, once per stale mark", () => {
         expect(statsSection.match(/type: "stats:get"/g)).toHaveLength(1)
+        expect(statsSection).toMatch(/if \(statsVersion !== statsLoadedVersion\) \{\s*void readNumbers\(\)/)
         expect(statsSection).toMatch(
-            /if \(statsVersion !== statsLoadedVersion\) \{\s*statsLoadedVersion = statsVersion\s*void sendRuntimeMessage<typeof stats>\(\{ type: "stats:get" \}\)/
+            /async function readNumbers\(\) \{\s*statsLoadedVersion = statsVersion[\s\S]*?sendRuntimeMessage<typeof stats>\(\{ type: "stats:get" \}\)/
         )
     })
 })

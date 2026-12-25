@@ -30,7 +30,7 @@ vi.stubGlobal("browser", {
                 return { ok: true, data: ack }
             }
             if (request.type === "health:ping") onPing()
-            return { ok: true, data: answers[request.type]?.() ?? { sites: [], names: [] } }
+            return { ok: true, data: (await answers[request.type]?.()) ?? { sites: [], names: [] } }
         }
     },
     tabs: {
@@ -335,6 +335,25 @@ describe("work the background left before it was done", { timeout: 30_000 }, () 
         answers["fixit:find"] = () => ({ results: [{ mangaId: "l1", outcome: "pick" }] })
         await page.click("Find them again")
         expect(page.text()).toContain("No sure matches found. Pick a site for it below.")
+        await page.close()
+    })
+
+    it("is not told as a search that found nothing when the reader stopped it half way", async () => {
+        const lost = Array.from({ length: 30 }, (_, n) => ({
+            mangaId: `l${n}`,
+            title: `L${n}`,
+            sourceId: SITE,
+            reason: "bad-link" as const
+        }))
+        let answer = (_: unknown) => {}
+        answers["fixit:find"] = () => new Promise(resolve => (answer = resolve))
+        const page = await openFixIt({ ...stopsShort(1), relinkTitles: lost })
+        await page.click("Find them again")
+        await page.click("Stop (0 of 30)")
+        answer({ results: [] })
+        await page.settle()
+        expect(page.text()).toContain("Stopped before every title was looked for.")
+        expect(page.text()).not.toContain("No sure matches found.")
         await page.close()
     })
 })

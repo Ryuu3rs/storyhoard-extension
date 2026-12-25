@@ -368,7 +368,7 @@
         setBusy(key, "Finding…")
         let relinked = 0
         let pick = 0
-        let answered = true
+        let cutOff = ""
         for (let i = 0; i < pending.length && !stopFinding; i += FIND_BATCH) {
             const batch = pending.slice(i, i + FIND_BATCH)
             const result = await sendRuntimeMessage<{ results: Array<{ mangaId: string; outcome: string }> }>({
@@ -376,7 +376,7 @@
                 mangaIds: batch.map(title => title.mangaId)
             }).catch(() => undefined)
             if (!result) {
-                answered = false
+                cutOff = "StoryHoard did not answer before every title was looked for. Try again."
                 break
             }
             const next = { ...outcomes }
@@ -392,15 +392,16 @@
             outcomes = next
             findProgress = { done: Math.min(i + batch.length, pending.length), total: pending.length }
         }
+        if (stopFinding && findProgress.done < findProgress.total) cutOff = "Stopped before every title was looked for."
         findProgress = null
         setBusy(key, "")
         notes = {
             ...notes,
             [key]: [
                 relinked > 0 ? `${plural(relinked, "title")} relinked automatically.` : "",
-                relinked === 0 && (answered || pick > 0) ? "No sure matches found." : "",
+                relinked === 0 && (!cutOff || pick > 0) ? "No sure matches found." : "",
                 pick > 0 ? `Pick a site for ${pick === 1 ? "it" : `the other ${pick}`} below.` : "",
-                answered ? "" : "StoryHoard did not answer before every title was looked for. Try again."
+                cutOff
             ]
                 .filter(Boolean)
                 .join(" ")
