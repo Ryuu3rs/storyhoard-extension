@@ -236,6 +236,61 @@ describe("a chapter opened at two addresses", () => {
 })
 
 describe("two devices of one account", () => {
+    // Device A read part 2 of chapter 5 when an older release filed it as 5. Then the title is set back to 3 on B.
+    // Device A then syncs (A), opens the whole chapter 5 (w) and sees the list (l).
+    const SET_BACK = ["AwlAB", "AlwAB", "AwAlAB", "AlAwBAB", "AwBllAB", "ABwlwAB"]
+    it.each(SET_BACK)("stay where A reads on once B set the title back: %s", async turns => {
+        const site: ReaderSite = {
+            ...siteOf("part", "set-back"),
+            before: ["3", "4", "5", "5-part-1", "5-part-2"].map(ending => [
+                ending,
+                Number(ending.replace("-part-", "."))
+            ])
+        }
+        const account = new FakeAccount()
+        const web: Web = { page: pageOf([site]), api: (url, init) => accountAnswer(account, url, init) }
+        listShown = false
+        const sync = async (worker: WholeWorker) => {
+            await worker.ask({ type: "account:link", token: "made-up-token" })
+            await worker.ask({ type: "account:sync" })
+        }
+        const first = await startWorker(ENTRY, web)
+        for (const ending of ["4", "5-part-2"]) await first.visit(site.at(ending))
+        const saved = { A: await first.save() } as Record<Device, SavedDevice>
+        const [title] = rowsOf<Record<string, unknown>>(saved.A, "manga")
+        Object.assign(title!, { lastReadChapterNumber: 5, latestChapterNumber: 5 })
+        const row = rowsOf<Record<string, unknown>>(saved.A, "chapters").find(({ sortKey }) => sortKey === 5.2)!
+        Object.assign(row, { sortKey: 5, title: "Chapter 5" })
+
+        const before = await startWorker(ENTRY, web, saved.A)
+        await sync(before)
+        saved.A = await before.save()
+        const second = await startWorker(ENTRY, web, { databases: [], storage: {}, at: saved.A.at })
+        await sync(second)
+        await second.ask({ type: "library:numbers", mangaId: title!["id"], lastReadChapterNumber: 3 })
+        await sync(second)
+        saved.B = await second.save()
+
+        let now = Math.max(saved.A.at, saved.B.at)
+        for (const turn of turns) {
+            const device = turn === "B" ? "B" : "A"
+            const worker = await startWorker(ENTRY, web, { ...saved[device], at: now })
+            listShown = turn === "l"
+            if (turn === device) await sync(worker)
+            else await worker.visit(site.at(turn === "w" ? "5" : "4"))
+            listShown = false
+            saved[device] = await worker.save()
+            now = saved[device].at
+        }
+        expect([saved.A, saved.B].map(device => keptOf(device, site).position)).toEqual([5, 5])
+        expect(keptOf(saved.A, site).chapters).toEqual(
+            expect.arrayContaining([
+                ["5", 5, true, true],
+                ["5-part-2", 5.2, true, true]
+            ])
+        )
+    })
+
     type Device = "A" | "B"
     const BOTH: (Record<Device, string> & { titled?: true })[] = [
         { A: "HW", B: "WH" },

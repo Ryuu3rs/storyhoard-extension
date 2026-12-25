@@ -659,18 +659,20 @@ export async function foldVisitRows(
 }
 
 type ReadTitle = Pick<LibraryManga, "id"> & {
-    [Field in "lastReadChapterId" | "lastReadChapterNumber" | "latestChapterId"]?: LibraryManga[Field] | undefined
+    [Field in "lastReadChapterId" | "lastReadChapterNumber" | "latestChapterId" | "progressResetAt"]?:
+        | LibraryManga[Field]
+        | undefined
 }
 
 // Moves rows onto others with all that hangs on them. When the title was read up to such a row (its whole number, for a
-// part of that chapter, or no number), it is now read up to the other one. Must run inside a transaction over
-// CHAPTER_TABLES.
+// part of that chapter, or no number), it is now read up to the other one, unless the reader or another device set the
+// title back after that reading. Must run inside a transaction over CHAPTER_TABLES.
 async function moveReadRows(title: ReadTitle, moves: ReadonlyMap<ChapterRecord, ChapterRecord>): Promise<void> {
     if (moves.size === 0) return
     const progress = await db.progress.bulkGet([...moves.keys()].map(row => row.id))
     const readTo = latestNumberedChapter(
         [...moves].flatMap(([{ sortKey }, next], at) => {
-            const isRead = progress[at]?.completed
+            const isRead = progress[at]?.completed && progress[at].updatedAt >= (title.progressResetAt ?? 0)
             const isPosition = sortKey === title.lastReadChapterNumber && Math.trunc(next.sortKey) === sortKey
             return isRead && (isPosition || !isNumberedChapter(sortKey)) ? [next] : []
         })
