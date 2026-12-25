@@ -1319,6 +1319,10 @@ describe("with statuses going both ways, the side changed last wins and stays", 
     it("a series whose end becomes known only after its last chapter was sent becomes completed there", async () => {
         const row = title(1, { lastReadChapterNumber: 49, latestChapterNumber: 50 })
         const { background, list, nextSync } = await given(BOTH, [row], [[1, 49]])
+        // An answer takes a second, so what is sent is later there than the start of the sync that sent it.
+        aniList.before = () => {
+            pass(1000)
+        }
         await background.runAniListSync()
         pass(3 * HOUR)
         await background.titles.setChapterNumbers(ID, { lastReadChapterNumber: 50 })
