@@ -24,6 +24,7 @@ import {
     readSyncShadows,
     saveSyncShadow,
     saveSyncShadows,
+    withEarlierNotes,
     type SyncShadow
 } from "../../core/repositories/shadows"
 import { isDefaultStatus } from "../../core/repositories/title-fields"
@@ -75,7 +76,15 @@ import { diag } from "../../core/log"
 import { fromExtensionPage, type HandlerMap } from "../../background/handler-types"
 import { communityAllowed, getCommunityProfile } from "../community"
 import { syncDataAllowed } from "./sync-data-permission"
-import { buildPatch, MERGED_FIELDS, mergePulled, same, type MergedField, type SyncValues } from "./sync-merge"
+import {
+    buildPatch,
+    MERGED_FIELDS,
+    mergePulled,
+    noteAfterMove,
+    same,
+    type MergedField,
+    type SyncValues
+} from "./sync-merge"
 import { WORK_SOURCE_ID, hasNoSite, isWorkId, workIdOfRowId, workRowUrl } from "../../core/work-identity"
 
 const PUSH_BATCH = 400
@@ -377,6 +386,25 @@ async function createFromRemote(item: SyncItem, values: SyncValues): Promise<boo
     return (await addSyncedManga(row)) || "present"
 }
 
+// The account shows a title under the id it moved from here, maybe with a note written on a device that did not know of
+// the move. The rest of the row goes with its removal, or folds into the title at its new id on `site`; the note is
+// taken over at once, because that title goes out next and another device reads what it lacks as cleared. Returns the
+// note the title ends with, or undefined when it is not here.
+async function takeNoteOfMoved(item: SyncItem, values: SyncValues, site: string | undefined) {
+    const to = (await getTombstoneMoves())[item.clientId]
+    const there = to === undefined ? undefined : await db.manga.get(to)
+    if (!there || (site !== undefined && there.sourceId !== site)) return undefined
+    const was = await db.syncShadow.get(item.clientId)
+    const shown = { ...values, ...(item.sourceId ? { accountSourceId: item.sourceId } : {}) } as SyncShadow
+    let notes = values.notes ?? null
+    const changed = await mergeSyncedManga(there.id, withEarlierNotes(shown, was), local => {
+        notes = noteAfterMove(local.notes, was?.notes, values.notes)
+        if (same(notes, local.notes)) return {}
+        return { notes: notes ?? undefined, updatedAt: Math.max(local.updatedAt, item.clientUpdatedAt) }
+    })
+    return { changed, notes }
+}
+
 // Applies one server row by the three-way rules in sync-merge. Local edits survive, a clear can travel,
 // and a server-only change arrives even when its row clock did not move. Returns whether the library
 // changed. Rows applied one after another share `tabs`, so the open tabs are listed once for all their removals.
@@ -411,9 +439,12 @@ export async function applyRemoteItem(raw: SyncItem, tabs = tabListing()): Promi
     if (!present) {
         // A removal still waiting to reach the server must not be undone by the row it is about to delete.
         const parked = (await getTombstones())[item.clientId]
-        if (parked !== undefined && parked > item.clientUpdatedAt) return false
+        if (parked !== undefined && parked > item.clientUpdatedAt) {
+            return (await takeNoteOfMoved(item, values, undefined))?.changed ?? false
+        }
         const followed = await followedSiteOf(item.sourceId)
-        const created = await createFromRemote(item, values)
+        const taken = parked !== undefined && followed ? await takeNoteOfMoved(item, values, followed) : undefined
+        const created = await createFromRemote(item, { ...values, ...(taken ? { notes: taken.notes } : {}) })
         // The removal lost to this newer copy. Left parked, it would make the title look like one the reader added
         // again here, and the next sync would skip what other devices do to it.
         if (created === true && parked !== undefined) await clearTombstones({ [item.clientId]: parked })
@@ -450,9 +481,13 @@ export async function applyRemoteItem(raw: SyncItem, tabs = tabListing()): Promi
     const movedFrom = Object.entries(await getTombstoneMoves()).flatMap(([from, to]) =>
         to === item.clientId ? from : []
     )
-    const before = (await db.syncShadow.bulkGet(movedFrom)).find(earlier => earlier?.notes)?.notes
+    const was = (await db.syncShadow.bulkGet(movedFrom)).find(earlier => earlier?.notes)
+    // A device that moved the title before it had pulled its last note sends the one from before that, or none (null),
+    // which is no edit. One cleared there comes as "".
+    const theirs = item.notes ?? null
+    const before = theirs === null || was?.earlierNotes?.includes(theirs) ? theirs : was?.notes
     // Saved as the new shadow once merged; its address fields are set below.
-    const saved = { ...values } as SyncShadow
+    const saved = withEarlierNotes({ ...values } as SyncShadow, stored)
     return mergeSyncedManga(item.clientId, saved, local => {
         const mine = toSyncItem(local)
         const fromFile = local.notes === local.fileNote
@@ -867,14 +902,15 @@ async function syncOnce(run: AccountRun, token: string): Promise<AccountProfile>
                     const shadow = liveShadow(await db.syncShadow.get(clientId))
                     const sentSource = typeof row.sourceId === "string" ? { accountSourceId: row.sourceId } : {}
                     const times = believable(row)
-                    await saveSyncShadow({
+                    const shown = {
                         ...shadow,
                         ...withoutFlags(row),
                         ...times,
                         ...(row.patch ? { accountClocks: { ...shadow?.accountClocks, ...times.accountClocks } } : {}),
                         ...("lastReadAt" in row ? { lastReadAt: builtFrom.get(clientId)?.lastReadAt ?? null } : {}),
                         ...sentSource
-                    } as SyncShadow)
+                    } as SyncShadow
+                    await saveSyncShadow(withEarlierNotes(shown, shadow))
                 }
                 for (const held of result.adjusted ?? []) {
                     if (!sent.has(held.clientId) || held.server?.clientId !== held.clientId) continue
@@ -960,6 +996,7 @@ async function syncOnce(run: AccountRun, token: string): Promise<AccountProfile>
             if (freshReAdds.has(manga.id) && !onlyMoved(manga)) library[i] = await commit(() => stampFreshStart(manga))
         }
 
+        const movedFrom = new Map(Object.entries(moved).map(([from, to]) => [to, from]))
         const now = accountNow()
         const rows: SyncItem[] = []
         // A push whose answer never arrives may still have been taken, so what it holds is noted before it goes. One
@@ -991,6 +1028,10 @@ async function syncOnce(run: AccountRun, token: string): Promise<AccountProfile>
                 const { latestChapterNumber: _latest, latestResetAt: _reset, ...rest } = row
                 row = MERGED_FIELDS.some(field => field in rest) ? rest : null
             }
+            // A device that has yet to move this title too takes no note (null) for one never seen here, so a note
+            // cleared here goes as "".
+            const from = movedFrom.get(manga.id)
+            if (from && row?.notes === null && (shadow ?? shadows.get(from))?.notes) row = { ...row, notes: "" }
             if (row) rows.push(row)
             if (row || held?.sent) {
                 const known = shadow ?? { clientId: manga.id, outdated: "rewritten" as const }

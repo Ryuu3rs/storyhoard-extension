@@ -609,6 +609,100 @@ describe("a detected title moves under its site", () => {
         return ends(everywhere(HARBOR, "notes", a, b), text)
     })
 
+    // The note before, and what the reader makes of it: a first one, more of it, another, a paragraph less, none.
+    const noteChanges = [
+        [undefined, "mine"],
+        ["old", "old and new"],
+        ["old", "quite another"],
+        ["old\n\nmore", "old"],
+        ["old", ""]
+    ] as const
+    const writeNote = (device: Device, text: string) =>
+        on(device, () => {
+            tick()
+            const mangaId = [HARBOR, HARBOR_DETECTED].find(id => titlesOf(device).some(row => row.id === id))
+            return send(libraryHandlers, { type: "library:note", mangaId, note: text })
+        })
+    const withNote = async (before: string | undefined) =>
+        (await sharing(["A", "B"], title("y"), {
+            ...harbor(DETECTED, 3),
+            ...(before ? { notes: before } : {})
+        })) as [Device, Device]
+    const endsWithNote = (devices: Device[], text: string) =>
+        ends(
+            everywhere(HARBOR, "notes", ...devices).map(value => value || null),
+            text || null
+        )
+    const orders = noteChanges.flatMap((_, i) => [i, i + 5, i + 10, i + 15])
+
+    scenario(
+        "a note B changes before A's sync shows the move ends the same on both",
+        async (random, seed) => {
+            const [before, text] = noteChanges[seed % 5]!
+            const [a, b] = await withNote(before)
+            const syncs = (device: Device) => withSiteAdded(() => sync(device))
+            const written = async () => {
+                await writeNote(b, text)
+                await sync(b)
+            }
+            for (const step of shuffled([() => addSite(a), written], random)) await step()
+            const movesToo = random()
+            if (movesToo < 0.4) await addSite(b)
+            await syncs(a)
+            if (movesToo > 0.6) await addSite(b)
+            await syncTimes(1, b)
+            for (const device of [a, b, a, b]) await (movesToo > 0.4 && movesToo < 0.6 ? sync(device) : syncs(device))
+            return endsWithNote([a, b], text)
+        },
+        { orders }
+    )
+
+    scenario(
+        "a note A changes after it added the site stands when B adds the site later",
+        async (random, seed) => {
+            const [before, text] = noteChanges[seed % 5]!
+            const [a, b] = await withNote(before)
+            const syncs = (device: Device) => withSiteAdded(() => sync(device))
+            if (random() < 0.3) await addSite(b)
+            await addSite(a)
+            if (random() < 0.7) await syncs(a)
+            await writeNote(a, text)
+            await syncs(a)
+            if (titlesOf(b).some(({ id }) => id === HARBOR_DETECTED)) await addSite(b)
+            for (const device of [b, a, b, a]) await syncs(device)
+            return endsWithNote([a, b], text)
+        },
+        { orders }
+    )
+
+    scenario(
+        "a note B wrote stays when a device on 0.35.3 that never saw it moves the title",
+        async (random, seed) => {
+            const [before, text] = noteChanges[seed % 4]!
+            const [a, b] = await withNote(before)
+            const syncs = (device: Device) => withSiteAdded(() => sync(device))
+            await writeNote(b, text)
+            await sync(b)
+            const adds = [
+                () => addSite(b),
+                async () => {
+                    tick()
+                    const at = { clientUpdatedAt: Date.now() }
+                    const { seq: _seq, ...held } = account.rows.get(HARBOR_DETECTED)!
+                    const moved = { ...held, clientId: HARBOR, sourceId: SITE, notes: before ?? null, ...at }
+                    account.apply([
+                        moved,
+                        { clientId: HARBOR_DETECTED, title: "x", normalizedTitle: "x", deleted: true, ...at }
+                    ])
+                }
+            ]
+            for (const step of shuffled(adds, random)) await step()
+            for (const device of [b, a, b]) await syncs(device)
+            return endsWithNote([b], text)
+        },
+        { orders }
+    )
+
     const movedOnA = async (random: () => number, onB: (b: Device) => Promise<unknown>, when: "before" | "after") => {
         const [a, b] = (await sharing(["A", "B"], title("y"), harbor(DETECTED, 9))) as [Device, Device]
         const syncA = () => anHourLater(0, () => withSiteAdded(() => sync(a)))

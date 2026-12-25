@@ -150,6 +150,18 @@ function notesWrittenApart(
     return joined.length <= NOTE_LIMIT ? joined : undefined
 }
 
+// The note of a title that moved to another id here, once the account shows its old id again: a change on either side
+// since the account last showed that one (`was`) stands, and of two changes neither is lost.
+export function noteAfterMove(
+    mine: string | null = null,
+    was: string | null = null,
+    theirs: string | null = null
+): string | null {
+    if (same(theirs, was)) return mine
+    if (same(mine, was)) return theirs
+    return notesWrittenApart({ notes: mine }, undefined, { notes: theirs }) ?? (mine || theirs)
+}
+
 // Fields a reader sets by hand on a title.
 export const READER_FIELDS = [
     "readingStatus",

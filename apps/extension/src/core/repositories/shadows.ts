@@ -11,7 +11,21 @@ import type { SourceLinkRecord } from "@amr/contracts"
 // devices on the same one. `sent` and `outdated` say how far it can be trusted (see KnownAccount).
 // `gone` marks one whose title a restore took out of the library: the account most likely still holds it, but a title
 // added here under that id since is not that copy edited.
-export type SyncShadow = KnownAccount & { clientId: string; accountSourceId?: string; gone?: true }
+// `earlierNotes` are the last few notes the account showed before this one, newest last.
+export type SyncShadow = KnownAccount & {
+    clientId: string
+    accountSourceId?: string
+    gone?: true
+    earlierNotes?: string[]
+}
+
+const EARLIER_NOTES = 5
+
+export function withEarlierNotes(shadow: SyncShadow, was: SyncShadow | undefined): SyncShadow {
+    const replaced = was?.notes && was.notes !== shadow.notes ? [was.notes] : []
+    const earlierNotes = [...(was?.earlierNotes ?? []), ...replaced].slice(-EARLIER_NOTES)
+    return earlierNotes.length > 0 ? { ...shadow, earlierNotes } : shadow
+}
 
 export function liveShadow(held: SyncShadow | undefined): SyncShadow | undefined {
     if (!held || held.outdated || held.gone) return undefined
