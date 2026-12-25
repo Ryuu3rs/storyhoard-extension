@@ -927,7 +927,8 @@ export async function importDatabase(
                         const known = new Set(rows.map(row => row.id))
                         const [listed, left] = splitBy(rows, row => !isMoved || fromFile.has(row.id))
                         const old = [...left, ...others.filter(row => !known.has(row.id))]
-                        await db.chapters.bulkPut(await foldRowsOnto(title, old, listed))
+                        const isLastRead = (row: ChapterRecord) => row.id === title.lastReadChapterId
+                        await db.chapters.bulkPut(await foldRowsOnto(title, old, listed, isLastRead))
                     }
                     if (bookmarksToWrite.length > 0) await db.pageBookmarks.bulkPut(bookmarksToWrite)
                     // ARCH TRACK A (experimental): imported source profiles round-trip through backup.

@@ -13,6 +13,7 @@ import {
 import { restoreSourceLink } from "../../core/repositories/shadows"
 import {
     chaptersForLanguage,
+    chaptersOfOwnSite,
     checkSourcePermission,
     detectedTitleLinks,
     followMovedSeries,
@@ -1758,7 +1759,8 @@ async function newChaptersFor(mangaId: string) {
     // language as "new". chaptersForLanguage keeps untagged chapters and falls back to the
     // full list when nothing matches, so single-language sources are unaffected.
     const { language } = await getSettings()
-    const all = chaptersForLanguage(await db.chapters.where("mangaId").equals(mangaId).sortBy("sortKey"), language)
+    const rows = await db.chapters.where("mangaId").equals(mangaId).sortBy("sortKey")
+    const all = chaptersForLanguage(chaptersOfOwnSite(manga, rows), language)
     const sinceKey = manga.lastReadChapterNumber ?? -1
     // isNumberedChapter first - Infinity > sinceKey is always true, so an unguarded
     // filter reports every unnumbered chapter as "new" on every single check, forever.

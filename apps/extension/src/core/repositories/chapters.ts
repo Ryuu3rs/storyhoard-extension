@@ -698,7 +698,7 @@ export async function foldRowsOnto(
     const read = new Set(progress.flatMap(row => row?.chapterId ?? []))
     const events = await db.historyEvents.where("mangaId").equals(title.id).toArray()
     for (const event of events) read.add(event.chapterId)
-    const stays = (row: ChapterRecord) => row.id === title.lastReadChapterId || read.has(row.id) || isRead(row)
+    const stays = (row: ChapterRecord) => read.has(row.id) || isRead(row)
     await trackTitles(
         [title.id],
         async () => {
@@ -733,8 +733,9 @@ function readingsHeldTwice(
 }
 
 // Puts a site's list in the place of `old`, rows of the title that go because its site changes. What was read of them
-// goes to the chapter of the same number, so it still says which chapter it was, there and after a change back. Must run
-// inside a transaction over chapters, manga, progress and historyEvents.
+// goes to the chapter of the same number, so it still says which chapter it was, there and after a change back. One the
+// new list lacks stays: without its row nothing would say its number to the next list. Must run inside a transaction
+// over chapters, manga, progress and historyEvents.
 export async function replaceList(
     title: LibraryManga,
     old: readonly ChapterRecord[],
@@ -746,8 +747,7 @@ export async function replaceList(
         [title.id],
         async () => {
             await db.chapters.bulkPut(listed)
-            const unlisted = await foldRowsOnto(title, gone, listed)
-            await db.chapters.bulkDelete(unlisted.map(row => row.id))
+            await foldRowsOnto(title, gone, listed)
         },
         ["chapters"]
     )
@@ -764,7 +764,7 @@ async function dropOldSiteRows(
         title,
         stored.filter(row => isOnAnotherSite(title, row)),
         listed,
-        row => row.sortKey <= (title.lastReadChapterNumber ?? -1)
+        row => row.id === title.lastReadChapterId || row.sortKey <= (title.lastReadChapterNumber ?? -1)
     )
 }
 

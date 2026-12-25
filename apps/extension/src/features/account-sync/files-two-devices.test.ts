@@ -122,8 +122,8 @@ const readerFile = btoa(
 )
 let backup: unknown
 
-const moveTo = async (site: string, last: number) => {
-    vi.mocked(listChaptersForSource).mockResolvedValue(chapters(site, last) as never)
+const moveTo = async (site: string, last: number, first = 1) => {
+    vi.mocked(listChaptersForSource).mockResolvedValue(chapters(site, last).slice(first - 1) as never)
     const page = { mangaId: ID, sourceId: site, sourceMangaId: "moon", mangaUrl: at(site) }
     await libraryHandlers["library:switch"]!({ type: "library:switch", ...page }, ctx)
 }
@@ -334,12 +334,14 @@ describe("files, moves and adds on two devices of one account", { timeout: 30_00
 
     // What was read goes by the chapters of the site a title is on. Up to version 0.35.3 a move left it with chapters
     // that had no row any more, as in every other order here, and a copy taken there brought it in a second time, as on
-    // the second device in the later orders. Both are updated in the end.
-    it.each(Array.from({ length: 64 }, (_, i) => i + 1))(
+    // the second device in the later orders. Both are updated in the end. In the last orders both are updated from the
+    // start, and the third site, where they go too, lists only its newest chapters.
+    it.each(Array.from({ length: 96 }, (_, i) => i + 1))(
         "what was read counts once and keeps its number, however often they move it and take copies (%i)",
         async seed => {
-            const isAsBefore = seed % 2 === 0
-            const isOneOlder = seed > 32
+            const isShort = seed > 64
+            const isAsBefore = !isShort && seed % 2 === 0
+            const isOneOlder = !isShort && seed > 32
             const [a, b] = await twoDevices()
             const readAt = new Map<number, number>()
             const copies: unknown[] = []
@@ -373,8 +375,10 @@ describe("files, moves and adds on two devices of one account", { timeout: 30_00
                 await db.historyEvents.bulkPut(events)
             }
             const moveBack = () => moveTo("old", 10)
+            const moveToShort = () => moveTo("third", 12, 5)
             const tryAnother = async () => {
-                vi.mocked(listChaptersForSource).mockResolvedValue(chapters("third", 9) as never)
+                const listed = isShort ? chapters("third", 12).slice(4) : chapters("third", 9)
+                vi.mocked(listChaptersForSource).mockResolvedValue(listed as never)
                 const page = { mangaId: ID, sourceId: "third", sourceMangaId: "moon", mangaUrl: at("third") }
                 const changed = await titleSourcesHandlers["title:source-change"]!(
                     { type: "title:source-change", ...page },
@@ -395,6 +399,10 @@ describe("files, moves and adds on two devices of one account", { timeout: 30_00
                 ? [share, share, takeAsBefore, takeAsBefore, takeAsBefore, ...(movesToo ? [moveAsBefore] : [])]
                 : [tryAnother, ...(movesToo ? [move] : []), ...everyone]
             onB.push(read(4), read(5), read(6))
+            if (isShort) {
+                onA.push(moveToShort)
+                onB.push(moveToShort, moveBack)
+            }
             const work = [
                 ...onA.map(step => () => on(a, step)),
                 ...onB.map(step => () => on(b, step)),
@@ -412,18 +420,29 @@ describe("files, moves and adds on two devices of one account", { timeout: 30_00
                 await on(to, take)
             }
 
+            const isOnce = async () => {
+                const numbers = new Map((await db.chapters.toArray()).map(chapter => [chapter.id, chapter.sortKey]))
+                const events = (await db.historyEvents.toArray()).filter(event => event.type === "completed")
+                expect(events.map(event => event.occurredAt).sort()).toEqual([...readAt.keys()].sort())
+                for (const { chapterId, occurredAt } of events) {
+                    const number =
+                        numbers.get(chapterId) ?? (isAsBefore || isOneOlder ? readAt.get(occurredAt) : undefined)
+                    expect(number).toBe(readAt.get(occurredAt))
+                }
+                const stats = await libraryHandlers["stats:get"]!({ type: "stats:get" }, ctx)
+                expect(stats).toMatchObject({ completedChapters: 6 })
+            }
+            for (const device of [a, b]) await on(device, isOnce)
+            if (!isShort) return
             for (const device of [a, b]) {
                 await on(device, async () => {
-                    const numbers = new Map((await db.chapters.toArray()).map(chapter => [chapter.id, chapter.sortKey]))
-                    const events = (await db.historyEvents.toArray()).filter(event => event.type === "completed")
-                    expect(events.map(event => event.occurredAt).sort()).toEqual([...readAt.keys()].sort())
-                    for (const { chapterId, occurredAt } of events) {
-                        const number =
-                            numbers.get(chapterId) ?? (isAsBefore || isOneOlder ? readAt.get(occurredAt) : undefined)
-                        expect(number).toBe(readAt.get(occurredAt))
-                    }
-                    const stats = await libraryHandlers["stats:get"]!({ type: "stats:get" }, ctx)
-                    expect(stats).toMatchObject({ completedChapters: 6 })
+                    await moveBack()
+                    await isOnce()
+                    expect((await db.progress.toArray()).map(mark => mark.chapterId)).toEqual(
+                        [1, 2, 3, 4, 5, 6].map(number => `old:${number}`)
+                    )
+                    const listed = new Set((await db.chapters.toArray()).map(chapter => chapter.sourceId))
+                    expect([...listed]).toEqual(["old"])
                 })
             }
         }

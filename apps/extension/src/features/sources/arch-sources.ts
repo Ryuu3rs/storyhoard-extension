@@ -54,7 +54,7 @@ import {
 } from "./sources"
 import { scheduleChapterListRefresh } from "../updates"
 import { fetchChapterHtmlViaTab } from "./tab-fetch"
-import { detectedTitleLinks, titleAt } from "./title-on-site"
+import { chaptersFromPage, detectedTitleLinks, titleAt } from "./title-on-site"
 import { halfNamedBy } from "../../core/chapter-number"
 import { diag } from "../../core/log"
 import { seriesAddressesOf, seriesKeyOfChapterAddress, seriesKeyOfSeriesAddress } from "./chapter-address"
@@ -1015,7 +1015,8 @@ export async function chapterListForUrl(url: string): Promise<Array<{ url: strin
     }
     if (!manga) return []
     const { language } = await getSettings()
-    const cached = await db.chapters.where("mangaId").equals(manga.id).sortBy("sortKey")
+    const rows = await db.chapters.where("mangaId").equals(manga.id).sortBy("sortKey")
+    const cached = chaptersFromPage(manga, page, url, rows)
 
     // Dedup by chapter number; keep the entry whose title is a real label over a titleless one so
     // the dropdown reads consistently (this is what caused the mixed "Episode 2 / Chapter 2" list).

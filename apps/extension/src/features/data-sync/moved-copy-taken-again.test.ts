@@ -10,7 +10,10 @@ import { importAs0353 } from "../../test-support/import-as-0353"
 
 vi.mock("../sources/sources", async importOriginal => ({
     ...(await importOriginal<typeof import("../sources/sources")>()),
-    listChaptersForSource: async (_title: unknown, site: Site) => [...list(site, 12), ...alsoListed(site)]
+    listChaptersForSource: async (_title: unknown, site: Site) => [
+        ...list(site, 12).slice(from(site)),
+        ...alsoListed(site)
+    ]
 }))
 vi.stubGlobal("browser", fakeBrowser)
 vi.stubGlobal(
@@ -28,7 +31,7 @@ const { dataSyncSettingsHandlers } = await import("./data-sync-settings-handlers
 const ctx = { sender: {} as never }
 
 const ID = "old:manga:moon"
-type Site = "old" | "new"
+type Site = "old" | "new" | "third"
 const at = (site: Site, page = "") => `https://${site}.example/moon${page}`
 const list = (site: Site, last: number): ChapterRecord[] =>
     Array.from({ length: last }, (_, i) => ({
@@ -41,6 +44,8 @@ const list = (site: Site, last: number): ChapterRecord[] =>
         language: "en"
     }))
 let alsoListed: (site: Site) => ChapterRecord[] = () => []
+// The third site lists only its newest chapters.
+const from = (site: Site) => (site === "third" ? 2 : 0)
 const clear = () => Promise.all(db.tables.map(table => table.clear()))
 const library = async () => new Map(await Promise.all(db.tables.map(async t => [t.name, await t.toArray()] as const)))
 const open = async (tables: Awaited<ReturnType<typeof library>>) => {
@@ -286,8 +291,8 @@ describe("what version 0.35.3 took twice from the copy of a moved title is count
 })
 
 describe("what was read keeps its chapter when the title goes back to its former site", () => {
-    const request = { mangaId: ID, sourceId: "new", sourceMangaId: "moon", mangaUrl: at("new") } as const
-    const moveAway = async () => {
+    const moveAway = async (site: Site = "new") => {
+        const request = { mangaId: ID, sourceId: site, sourceMangaId: "moon", mangaUrl: at(site) }
         const moved = titleSourcesHandlers["title:source-change"]!({ type: "title:source-change", ...request }, ctx)
         return ((await moved) as { backupId: number }).backupId
     }
@@ -390,6 +395,81 @@ describe("what was read keeps its chapter when the title goes back to its former
             await clearHistory()
             await ways["with Undo"]!(backupId)
             expect(await stored()).toMatchObject({ events: [], progress: [] })
+        })
+    })
+
+    // Of the three chapters read it has the third one only.
+    describe("also over a site that lists only its newest chapters", () => {
+        const routes = {
+            "back from there": ["third", "old"],
+            "over another one first": ["new", "third", "old"],
+            "over another one after": ["third", "new", "old"],
+            "there twice": ["new", "third", "new", "third", "old"],
+            "and back to the one before": ["third", "new"]
+        } satisfies Record<string, Site[]>
+        const cases = Object.keys(routes) as (keyof typeof routes)[]
+        const onThird = { ...allOn("third"), progress: ["1 true", "2 true", "3 false"] }
+        const numbered = async () => {
+            const numbers = new Map((await db.chapters.toArray()).map(row => [row.id, row.sortKey]))
+            const progress = await db.progress.toArray()
+            return {
+                ...(await seen()),
+                progress: progress.map(mark => `${numbers.get(mark.chapterId)} ${mark.completed}`).sort()
+            }
+        }
+
+        it.each(cases)("%s", async route => {
+            await onOldSite()
+            for (const site of routes[route]) await changeSource(site)
+            const last = routes[route].at(-1)!
+            expect(await seen()).toMatchObject(allOn(last))
+            expect(new Set((await db.chapters.toArray()).map(row => row.sourceId))).toEqual(new Set([last]))
+            await read(`${last}:1`, 5000, true)
+            expect(await seen()).toMatchObject({ events: READ, stats: { completedChapters: 2 } })
+        })
+
+        it.each(["from the first site", "over another one"])("and while it is there, %s", async way => {
+            await onOldSite()
+            if (way === "over another one") await changeSource()
+            await changeSource("third")
+            expect(await numbered()).toMatchObject(onThird)
+        })
+
+        it("with Undo of the last change, then of both", async () => {
+            await onOldSite()
+            const [first, second] = [await moveAway(), await moveAway("third")]
+            await ways["with Undo"]!(second)
+            expect(await seen()).toMatchObject(allOn("new"))
+            await ways["with Undo"]!(first)
+            expect(await seen()).toMatchObject(allOn("old"))
+        })
+
+        it("with Undo of the first change only", async () => {
+            await onOldSite()
+            const first = await moveAway()
+            await moveAway("third")
+            await ways["with Undo"]!(first)
+            expect(await seen()).toMatchObject(allOn("old"))
+        })
+
+        it.each(cases)("%s, with a copy of every step taken on another device", async route => {
+            await onOldSite()
+            const [there, copies] = [await library(), [await copy()]]
+            for (const site of routes[route]) {
+                await changeSource(site)
+                copies.push(await copy())
+            }
+            const last = routes[route].at(-1)!
+            const here = await library()
+            await open(there)
+            for (const envelope of [...copies, copies[1]!, copies.at(-1)!]) {
+                await take(envelope)
+                expect(await numbered()).toMatchObject(onThird)
+            }
+            const back = await copy()
+            await open(here)
+            await take(back)
+            expect(await seen()).toMatchObject(allOn(last))
         })
     })
 

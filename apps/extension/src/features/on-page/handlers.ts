@@ -14,6 +14,7 @@ import {
     captureTabSignals,
     chapterListForUrl,
     chaptersForLanguage,
+    chaptersFromPage,
     DETECTED_SOURCE_PREFIX,
     detectedPageFor,
     findSource,
@@ -452,7 +453,8 @@ export const readerHandlers: HandlerMap = {
         if (!chRecord) return none
         const manga = await db.manga.get(chRecord.mangaId)
         if (!manga) return none
-        const all = await db.chapters.where("mangaId").equals(chRecord.mangaId).sortBy("sortKey")
+        const rows = await db.chapters.where("mangaId").equals(chRecord.mangaId).sortBy("sortKey")
+        const all = chaptersFromPage(manga, findSource(new URL(url)), url, rows)
         // Step prev/next within a single language so on a multi-language source (MangaDex
         // serves the same chapter in several languages) "next" lands on the next chapter in
         // that language, never a different translation. Prefer the user's language; if the
