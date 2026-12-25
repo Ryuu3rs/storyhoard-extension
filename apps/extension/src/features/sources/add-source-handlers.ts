@@ -886,7 +886,7 @@ async function addFromPage({
             try {
                 registered = registerProfile(profile)
             } catch (error) {
-                console.error("[AMR] Registering the added site failed", error)
+                console.error("[StoryHoard] Registering the added site failed", error)
             }
             if (!registered) {
                 await deleteArchProfile(profile.id).catch(() => undefined)
@@ -894,7 +894,7 @@ async function addFromPage({
             }
             return undefined
         } catch (error) {
-            console.error("[AMR] Saving the added site failed", error)
+            console.error("[StoryHoard] Saving the added site failed", error)
             if (stored) await deleteArchProfile(profile.id).catch(() => undefined)
             return fail("unsupported", "Couldn't save this site. Try again.")
         }
@@ -1010,7 +1010,7 @@ export async function carryDetectedTitlesOver(url: URL, sourceId: string): Promi
         identifyUnder(sourceId),
         (from, to) => moves.push([from, to])
     ).catch(error => {
-        console.warn("[AMR] Moving detected titles to the followed site failed", error)
+        console.warn("[StoryHoard] Moving detected titles to the followed site failed", error)
         return 0
     })
     for (const [from, to] of moves) await recordTombstone(from, to).catch(() => undefined)

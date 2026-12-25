@@ -4,7 +4,11 @@ import { communityHandlers } from "../features/community/handlers"
 import { anilistHandlers } from "../features/anilist/handlers"
 import { dataSyncSettingsHandlers } from "../features/data-sync/data-sync-settings-handlers"
 import { readerHandlers } from "../features/on-page/handlers"
-import { downloadsBookmarksAnalyticsHandlers } from "../features/data-sync/downloads-bookmarks-analytics-handlers"
+import { readerPageHandlers } from "../features/on-page/reader-page-handlers"
+import {
+    analyticsHandlers,
+    downloadsBookmarksHandlers
+} from "../features/data-sync/downloads-bookmarks-analytics-handlers"
 import { suggestionsHandlers } from "../features/discover/suggestions-handlers"
 import { accountHandlers } from "../features/account-sync/account-handlers"
 import { importHandlers } from "../features/imports/handlers"
@@ -16,6 +20,10 @@ import { handoffHandlers } from "../features/account-sync/handoff-handlers"
 import { siteSessionHandlers } from "../features/sources/site-session-handlers"
 import { titleSourcesHandlers } from "../features/titles/handlers"
 import type { HandlerMap } from "./handler-types"
+
+// Only the development reader page sends these. A build without that page (wxt.config.ts) has no handler for them.
+const readerPage: HandlerMap =
+    import.meta.env.VITE_ARCH_TRACK === "A" ? { ...readerPageHandlers, ...downloadsBookmarksHandlers } : {}
 
 // Merged dispatch table for every RuntimeRequest variant. TypeScript's structural
 // typing can't prove a spread of six Partial<HandlerMap> objects is jointly
@@ -30,7 +38,8 @@ export const handlers: HandlerMap = {
     ...anilistHandlers,
     ...dataSyncSettingsHandlers,
     ...readerHandlers,
-    ...downloadsBookmarksAnalyticsHandlers,
+    ...readerPage,
+    ...analyticsHandlers,
     ...suggestionsHandlers,
     ...accountHandlers,
     ...importHandlers,
@@ -51,7 +60,8 @@ export const handlerGroups = {
     anilistHandlers,
     dataSyncSettingsHandlers,
     readerHandlers,
-    downloadsBookmarksAnalyticsHandlers,
+    readerPage,
+    analyticsHandlers,
     suggestionsHandlers,
     accountHandlers,
     importHandlers,

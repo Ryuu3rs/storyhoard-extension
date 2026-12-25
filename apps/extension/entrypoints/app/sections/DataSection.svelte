@@ -655,7 +655,7 @@
         if (meta.migrated) {
             reconcileIds = meta.needsAttention
             dataMessage =
-                `Imported ${meta.converted} manga from old AMR backup.` +
+                `Imported ${meta.converted} manga from an older backup.` +
                 (meta.skipped > 0 ? ` ${meta.skipped} entries skipped (no title or URL).` : "") +
                 invalidNote +
                 (meta.needsAttention.length > 0

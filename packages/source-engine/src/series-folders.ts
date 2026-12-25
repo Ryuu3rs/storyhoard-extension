@@ -109,16 +109,24 @@ export type SiteAdapter = SourceAdapter & {
 // an earlier release took for the series, on a site where it did. `others` are the other chapter patterns of the site.
 export function createSiteAdapter(
     profile: SiteProfile,
-    { behind, others = [] }: { behind?: string | undefined; others?: readonly string[] } = {}
+    {
+        behind,
+        others = [],
+        halfNamedBy
+    }: {
+        behind?: string | undefined
+        others?: readonly string[]
+        halfNamedBy?: Parameters<typeof createAdapterFromProfile>[1]
+    } = {}
 ): SiteAdapter {
     const adapterOf = (site: SiteProfile, chapters: readonly string[]): SourceAdapter =>
         withChapterShapes(
-            createAdapterFromProfile(site),
+            createAdapterFromProfile(site, halfNamedBy),
             chapters.map(chapter => createAdapterFromProfile({ ...site, match: { ...site.match, chapter } }))
         )
     const plain = adapterOf(profile, others)
     const named = behind === undefined ? undefined : namedByItsSeries(profile, behind)
-    const newer = named && createSiteAdapter(named)
+    const newer = named && createSiteAdapter(named, { halfNamedBy })
     const site = newer ? undefined : foldersOfSite(profile)
     const readerOf = (url: URL): SiteAdapter | undefined =>
         plain.match(url) !== "none" ? plain : newer && newer.match(url) !== "none" ? newer : undefined

@@ -1,9 +1,9 @@
 {
-    "name": "all-mangas-reader",
+    "name": "storyhoard-extension",
     "version": "0.35.3",
     "license": "Apache-2.0",
     "private": true,
-    "description": "A lightweight cross-browser manga reader extension",
+    "description": "StoryHoard, a browser extension that tracks what you read",
     "type": "module",
     "workspaces": [
         "apps/*",
@@ -34,6 +34,7 @@
         "check:amo-permissions": "npm run check:amo-permissions --workspace @amr/browser-tests",
         "check:bundle-budget": "npm run check:bundle-budget --workspace @amr/browser-tests",
         "check": "node scripts/check.mjs",
+        "check:short": "node scripts/check.mjs --short",
         "sweep:tracking": "node scripts/tracking-sweep/run.mjs",
         "prepare": "husky"
     },

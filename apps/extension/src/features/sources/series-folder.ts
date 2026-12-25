@@ -7,6 +7,7 @@ import {
     type SiteAdapter,
     type SiteProfile
 } from "@amr/source-engine"
+import { halfNamedBy } from "../../core/chapter-number"
 import { db } from "../../core/db/database"
 
 // Sites of a release up to 0.35.3 with a series among their folders ("/read/lantern/{slug}"): it took the volume or
@@ -18,7 +19,7 @@ export const folderTakenForSeries = (site: SiteProfile): string | undefined => f
 
 // How a site is read, by its stored profile. others: chapter patterns the site has besides the profile's own.
 export const siteAdapterOf = (site: SiteProfile, others: readonly string[] = []): SiteAdapter =>
-    createSiteAdapter(site, { behind: folderTakenForSeries(site), others })
+    createSiteAdapter(site, { behind: folderTakenForSeries(site), others, halfNamedBy })
 
 const segmentsOf = (address: string | undefined): string[] =>
     address && URL.canParse(address) ? new URL(address).pathname.split("/").filter(Boolean) : []

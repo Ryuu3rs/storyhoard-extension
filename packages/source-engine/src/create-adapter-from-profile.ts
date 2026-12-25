@@ -50,6 +50,12 @@ const MAX_ITEMS_PER_PAGE = 50_000
 // (newest) chapters are kept and the cut is logged.
 const MAX_CHAPTERS_PER_LIST = 5000
 
+// The words of a link, from behind its address up to the next chapter. They are read for every link of a list, so each
+// part of a page is looked at once and the expressions take no longer the stranger it is written.
+const MAX_LINK_TEXT = 2000
+const LINK_TEXT = /^[^<>]*>([\s\S]*?)<\/a>/i
+const TAGS_AND_SPACES = /(?:<[^<>]*>|\s)+/g
+
 // A chapter's own title follows "Ch.N - ", so the whole label still fits the page-text cap.
 const MAX_CHAPTER_TITLE_LENGTH = 120
 
@@ -215,7 +221,11 @@ function makeManga(
     }
 }
 
-export function createAdapterFromProfile(profile: SiteProfile): SourceAdapter {
+// `halfNamedBy` says which half chapter a link's own text names for an address read as a whole number, if any.
+export function createAdapterFromProfile(
+    profile: SiteProfile,
+    halfNamedBy?: (label: string, address: string, read: number) => number | undefined
+): SourceAdapter {
     const ORIGIN = originOf(profile)
     const headers = {
         "User-Agent":
@@ -364,19 +374,34 @@ export function createAdapterFromProfile(profile: SiteProfile): SourceAdapter {
         )
         const chapters: SourceChapter[] = []
         const items: { m: RegExpExecArray; chapterUrl: string }[] = []
-        for (const m of globalMatches(itemPattern, hidingApostrophes(html))) {
+        const page = hidingApostrophes(html)
+        for (const m of globalMatches(itemPattern, page)) {
             const chapterUrl = m.groups?.chapterUrl?.replaceAll(APOSTROPHE, "'") ?? ""
             if (items.push({ m, chapterUrl }) === MAX_ITEMS_PER_PAGE) break
         }
         const halfOf = halvesByEnding(items.map(({ chapterUrl }) => chapterUrl))
-        for (const { m, chapterUrl } of items) {
+        // One address is one chapter: a picture or "Latest" can link to it too, and only another link name it a half.
+        const halfAt = new Map<string, string>()
+        const pageOf = (url: string) => url.replace(/\/$/, "")
+        const links = items.flatMap(({ m, chapterUrl }, i) => {
             const ownUrl = chapterUrl ? ownChapterUrl(chapterUrl) : undefined
-            if (!ownUrl) continue
+            if (!ownUrl) return []
             const read = textNumbered
                 ? chapterNumberFromText(m.groups?.chapterText)
                 : chapterNumberFromLink(m.groups?.chapterNumber, ownUrl, profile)
-            if (!read) continue
-            const numStr = textNumbered ? read : (halfOf(ownUrl, Number(read)) ?? read)
+            if (!read) return []
+            if (!textNumbered) {
+                const start = m.index + m[0].length
+                const end = Math.min(items[i + 1]?.m.index ?? page.length, start + MAX_LINK_TEXT)
+                const words = LINK_TEXT.exec(page.slice(start, end))?.[1] ?? ""
+                const label = decodeHtmlEntities(words.replace(TAGS_AND_SPACES, " "))
+                const half = halfOf(ownUrl, Number(read)) ?? halfNamedBy?.(label, ownUrl, Number(read))
+                if (half !== undefined) halfAt.set(pageOf(ownUrl), String(half))
+            }
+            return [{ m, ownUrl, read }]
+        })
+        for (const { m, ownUrl, read } of links) {
+            const numStr = halfAt.get(pageOf(ownUrl)) ?? read
             const listed = seen.get(numStr)
             const isOwnForm =
                 listed && isInAnotherFile(itemPattern, listed.url) && !isInAnotherFile(itemPattern, ownUrl)
@@ -604,8 +629,8 @@ export function createAdapterFromProfile(profile: SiteProfile): SourceAdapter {
             const scope = { slug, parentId: input.manga.manga.id }
             const pagination = list.pagination
             const maxPages = pagination ? pagination.maxPages : 1
-            const chapters: SourceChapter[] = []
             const seenNums = new Map<string, SourceChapter>()
+            let pages = ""
             for (let page = 1; page <= maxPages; page++) {
                 const pageUrl = new URL(listUrl)
                 if (pagination) pageUrl.searchParams.set(pagination.param, String(page))
@@ -613,14 +638,15 @@ export function createAdapterFromProfile(profile: SiteProfile): SourceAdapter {
                 try {
                     html = await context.request.getText(pageUrl, { headers })
                 } catch (error) {
-                    if (chapters.length > 0 && error instanceof SourceError && error.code === "request-limit") break
+                    if (pages && error instanceof SourceError && error.code === "request-limit") break
                     throw error
                 }
-                const found = extractChaptersFromHtml(html, scope, seenNums)
-                chapters.push(...found)
+                pages += html
                 // Stop once a page yields no new chapters (end of pagination).
-                if (pagination && found.length === 0) break
+                if (pagination && extractChaptersFromHtml(html, scope, seenNums).length === 0) break
             }
+            // Read as one page: what names a half can be on another page than its other links.
+            const chapters = extractChaptersFromHtml(pages, scope)
             // Where a script builds the list, links the plain page has in a file of their own are not that list.
             if (profile.listSource === "tab" && chapters.every(({ url }) => isInAnotherFile(list.itemPattern, url)))
                 return []
