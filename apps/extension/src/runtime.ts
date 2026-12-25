@@ -30,12 +30,17 @@ const shippedSchemas = {
             status: z.union([z.enum(["paused", "dropped", "planning"]), z.null()])
         }),
     "library:nsfw": () => z.object({ type: z.literal("library:nsfw"), mangaId: z.string().min(1), nsfw: z.boolean() }),
-    "library:categories": () =>
-        z.object({
+    // A page sends the tags to add and to take away. The whole list is still taken from a page that sends it.
+    "library:categories": () => {
+        const tags = z.array(z.string().trim().min(1)).max(20).optional()
+        return z.object({
             type: z.literal("library:categories"),
             mangaId: z.string().min(1),
-            categories: z.array(z.string().trim().min(1)).max(20)
-        }),
+            categories: tags,
+            add: tags,
+            remove: z.array(z.string()).max(20).optional()
+        })
+    },
     "library:numbers": () =>
         z.object({
             type: z.literal("library:numbers"),
@@ -520,6 +525,9 @@ const shippedSchemas = {
                 readerTheme: z.enum(["auto", "light", "dark"]).optional()
             })
         }),
+    // Turns search on or off for these sites, whatever the stored list says about the others by then.
+    "settings:search": () =>
+        z.object({ type: z.literal("settings:search"), ids: z.array(z.string()).max(1000), on: z.boolean() }),
     "import:reader": () =>
         z.object({
             type: z.literal("import:reader"),
@@ -662,6 +670,7 @@ const TYPED_FIELD_LABELS: Record<string, string> = {
     gistId: "Gist ID",
     note: "note",
     categories: "tag",
+    add: "tag",
     term: "search",
     query: "search",
     name: "name",

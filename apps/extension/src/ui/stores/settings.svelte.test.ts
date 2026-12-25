@@ -40,26 +40,54 @@ describe("settings store", () => {
         expect(store.value?.autoAdd).toBe(false)
     })
 
-    it("keeps the old value as a fresh object when a save fails, and still reports the failure", async () => {
+    it("shows a choice at once and the old value again when its save fails, and still reports the failure", async () => {
         const store = await freshStore()
         store.set(stored({ autoAdd: true }))
-        const before = store.value
-        const seen: Array<AppSettings | undefined> = []
+        const seen: Array<boolean | undefined> = []
         const stop = $effect.root(() => {
             $effect(() => {
-                seen.push(store.value)
+                seen.push(store.value?.autoAdd)
             })
         })
         flushSync()
         sendRuntimeMessage.mockRejectedValue(new Error("offline"))
 
-        await expect(store.update({ autoAdd: false })).rejects.toThrow("offline")
+        const saving = store.update({ autoAdd: false })
+        flushSync()
+        await expect(saving).rejects.toThrow("offline")
         flushSync()
         stop()
 
-        expect(store.value).not.toBe(before)
-        expect(store.value?.autoAdd).toBe(true)
-        expect(seen).toHaveLength(2)
+        expect(seen).toEqual([true, false, true])
+    })
+
+    it("does not let an answer that comes late put older settings over a newer save", async () => {
+        const store = await freshStore()
+        store.set(stored({ dailyGoal: 0, autoPauseDays: 0 }))
+        let answerFirst!: (settings: AppSettings) => void
+        sendRuntimeMessage
+            .mockImplementationOnce(() => new Promise(resolve => (answerFirst = resolve)))
+            .mockResolvedValueOnce(stored({ dailyGoal: 3, autoPauseDays: 4 }))
+        const first = store.update({ dailyGoal: 3 })
+        await store.update({ autoPauseDays: 4 })
+        answerFirst(stored({ dailyGoal: 3, autoPauseDays: 0 }))
+        await first
+        expect(store.value).toMatchObject({ dailyGoal: 3, autoPauseDays: 4 })
+    })
+
+    it("does not let an answer put a setting back that another page changed since", async () => {
+        const store = await freshStore()
+        const stop = store.listen()
+        await fakeBrowser.storage.local.set({ settings: { dailyGoal: 1 } })
+        let answer!: (settings: AppSettings) => void
+        sendRuntimeMessage.mockImplementationOnce(() => new Promise(resolve => (answer = resolve)))
+        const saving = store.update({ autoAdd: false })
+        await fakeBrowser.storage.local.set({ settings: { dailyGoal: 1, autoAdd: false } })
+        await fakeBrowser.storage.local.set({ settings: { dailyGoal: 8, autoAdd: true } })
+        answer(stored({ dailyGoal: 1, autoAdd: false }))
+        await saving
+        stop()
+        expect(store.value).toMatchObject({ dailyGoal: 8, autoAdd: true })
     })
 
     it("follows the settings key in local storage while listening", async () => {

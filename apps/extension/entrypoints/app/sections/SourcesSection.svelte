@@ -91,7 +91,6 @@
 
     let {
         sourcesPage = $bindable(),
-        searchDisabledSourceIds = $bindable(),
         library,
         libraryLoaded,
         remove,
@@ -115,7 +114,6 @@
         showLibraryFor
     }: {
         sourcesPage: "sites" | "fix" | "relink"
-        searchDisabledSourceIds: string[] | undefined
         library: LibraryManga[]
         libraryLoaded: boolean
         remove: (mangaId: string) => Promise<void>
@@ -143,6 +141,13 @@
     async function updateSetting(patch: Partial<AppSettings>) {
         try {
             await settingsStore.update(patch)
+        } catch {
+            // the store has already put the old value back
+        }
+    }
+    async function switchSearch(ids: string[], on: boolean) {
+        try {
+            await settingsStore.switchSearch(ids, on)
         } catch {
             // the store has already put the old value back
         }
@@ -439,6 +444,8 @@
         openExternal(src.homepage ?? (src.domains[0] ? `https://${src.domains[0]}` : undefined))
     }
 
+    // Sources left out of every search. Not known until the stored settings are read.
+    const searchDisabledSourceIds = $derived(settingsStore.value && (settingsStore.value.searchDisabledSourceIds ?? []))
     const searchDisabledSet = $derived(new Set(searchDisabledSourceIds))
 
     const searchCapableSources = $derived(sources.list.filter(s => s.canSearch))
@@ -447,22 +454,18 @@
 
     async function toggleSourceSearch(src: { id: string }) {
         if (!searchDisabledSourceIds) return
-        const next = searchDisabledSet.has(src.id)
-            ? searchDisabledSourceIds.filter(id => id !== src.id)
-            : [...searchDisabledSourceIds, src.id]
-        searchDisabledSourceIds = next
-        await updateSetting({ searchDisabledSourceIds: next })
+        await switchSearch([src.id], searchDisabledSet.has(src.id))
     }
 
     async function enableAllSearch() {
-        searchDisabledSourceIds = []
         await updateSetting({ searchDisabledSourceIds: [] })
     }
 
     async function disableAllSearch() {
-        const next = searchCapableSources.map(s => s.id)
-        searchDisabledSourceIds = next
-        await updateSetting({ searchDisabledSourceIds: next })
+        await switchSearch(
+            searchCapableSources.map(s => s.id),
+            false
+        )
     }
 
     // Display-only ordering for the Sources page - registration order in

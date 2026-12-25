@@ -12,6 +12,9 @@ function listOrder(a: LibraryManga, b: LibraryManga): number {
 
 const listed = (row: LibraryManga) => typeof row.updatedAt === "number" && !Number.isNaN(row.updatedAt)
 
+// How long after an edit its title is read once more. A change notice for it has long been answered by then.
+const EDIT_READ_MS = 1_000
+
 // What the reader changed in one title on this page: the changed fields, or none when it was removed.
 type Edit = { at: number; id: string; fields?: Partial<LibraryManga> }
 
@@ -39,6 +42,11 @@ class LibraryStore {
     #fullReadsWaiting = 0
     // The latest row request per title, so an older answer for a title never lands over a newer one.
     readonly #latestRowRequest = new Map<string, number>()
+    // Titles edited here that no read was asked for since. An edit is shown when its save is answered, and a late
+    // answer may put it over something newer, so they are read once more unless a change notice does it first.
+    readonly #unread = new Set<string>()
+    #readSoon: ReturnType<typeof setTimeout> | undefined
+    #onChange: ((batch?: ChangeBatch) => void) | undefined
 
     get rows(): LibraryManga[] {
         return this.#rows
@@ -58,6 +66,13 @@ class LibraryStore {
     edited(before: LibraryManga, after?: LibraryManga): void {
         const fields = after && ($state.snapshot(changedFields(before, after)) as Partial<LibraryManga>)
         this.#edits.push({ at: ++this.#clock, id: before.id, ...(fields && { fields }) })
+        this.#unread.add(before.id)
+        this.#readSoon ??= setTimeout(() => {
+            this.#readSoon = undefined
+            const ids = [...this.#unread]
+            this.#unread.clear()
+            if (ids.length > 0) this.#onChange?.([{ table: "manga", ids }])
+        }, EDIT_READ_MS)
     }
 
     // An answer asked for before an edit does not have it, so the edit is laid over it again.
@@ -100,6 +115,7 @@ class LibraryStore {
     }
 
     ticket(): number {
+        this.#unread.clear()
         this.#generation = ++this.#clock
         return this.#generation
     }
@@ -145,7 +161,10 @@ class LibraryStore {
     async #patch(ids: readonly string[]): Promise<boolean> {
         const fullReads = this.#fullReads
         const request = ++this.#clock
-        for (const id of ids) this.#latestRowRequest.set(id, request)
+        for (const id of ids) {
+            this.#latestRowRequest.set(id, request)
+            this.#unread.delete(id)
+        }
         const found = await sendRuntimeMessage<LibraryManga[]>({ type: "library:rows", ids: [...ids] }).catch(error => {
             if (fullReads === this.#fullReads) this.failed = true
             throw error
@@ -168,7 +187,8 @@ class LibraryStore {
     // Change events for anything the library shows, only while this tab is visible, plus once on every return
     // to it (with no batch: anything may have changed).
     listen(onChange: (batch?: ChangeBatch) => void): () => void {
-        return subscribeChangesWhenVisible(
+        this.#onChange = onChange
+        const stop = subscribeChangesWhenVisible(
             LIBRARY_TABLES,
             batch => {
                 if (!batch) onChange()
@@ -176,6 +196,10 @@ class LibraryStore {
             },
             { debounceMs: PAGE_DEBOUNCE_MS, everyShow: true }
         )
+        return () => {
+            this.#onChange = undefined
+            stop()
+        }
     }
 }
 

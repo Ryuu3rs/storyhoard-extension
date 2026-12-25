@@ -735,6 +735,33 @@ describe("the reader's own title edits", () => {
         expect(await row()).not.toHaveProperty("categories")
     })
 
+    it("changeCategories builds on the stored tags, and leaves the clock alone when none of them change", async () => {
+        await stored({ categories: ["old"] })
+        await intents.changeCategories("t", { remove: ["other"] })
+        await intents.changeCategories("t", { add: ["old"] })
+        expect((await row()).updatedAt).toBe(100)
+        await Promise.all([
+            intents.changeCategories("t", { add: ["one"] }),
+            intents.changeCategories("t", { add: ["two"] }),
+            intents.changeCategories("t", { remove: ["old"] })
+        ])
+        expect(await row()).toMatchObject({ categories: ["one", "two"], updatedAt: AT })
+        await intents.changeCategories("t", { remove: ["one", "two"] })
+        expect(await row()).not.toHaveProperty("categories")
+    })
+
+    it("changeCategories refuses more tags than an account takes, and still takes tags away", async () => {
+        const many = Array.from({ length: 105 }, (_, i) => `tag ${i}`)
+        await stored({ categories: many.slice(0, 100) })
+        await expect(intents.changeCategories("t", { add: ["one more"] })).rejects.toThrow(
+            "A title can have up to 100 tags."
+        )
+        expect((await row()).categories).toHaveLength(100)
+        await stored({ categories: many })
+        await intents.changeCategories("t", { remove: ["tag 0"] })
+        expect((await row()).categories).toHaveLength(104)
+    })
+
     it("setReadingPrefs changes only the preferences named, and naming none writes nothing", async () => {
         await stored({ pageFit: "width", readerTheme: "dark" })
         await intents.setReadingPrefs("t", {})

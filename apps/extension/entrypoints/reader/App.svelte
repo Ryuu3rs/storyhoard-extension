@@ -3,6 +3,7 @@
     import type { ResolvedChapter } from "@amr/source-sdk"
     import { onDestroy, onMount } from "svelte"
     import { OFFLINE_DOWNLOADS_ENABLED } from "../../src/core/config"
+    import { changedTags, type TagChange } from "../../src/core/tags"
     import { readableError, readableReadError, sendRuntimeMessage } from "../../src/runtime"
     import { sources } from "../../src/ui/stores/sources.svelte"
     import { AMR_KOFI_URL, AMR_SUPPORT_LABEL, supportPlatform } from "../../src/support"
@@ -160,12 +161,12 @@
             .catch(() => {})
     })
 
-    async function saveCategories(next: string[]) {
+    async function changeCategories(change: TagChange) {
         if (!mangaId || catSaving) return
         catSaving = true
         try {
-            await sendRuntimeMessage({ type: "library:categories", mangaId, categories: next })
-            mangaCategories = next
+            await sendRuntimeMessage({ type: "library:categories", mangaId, ...change })
+            mangaCategories = changedTags(mangaCategories, change)
         } catch {
             // ignore
         } finally {
@@ -177,11 +178,11 @@
         const tag = catInput.trim()
         catInput = ""
         if (!tag || mangaCategories.includes(tag)) return
-        void saveCategories([...mangaCategories, tag])
+        void changeCategories({ add: [tag] })
     }
 
     function removeCategory(tag: string) {
-        void saveCategories(mangaCategories.filter(c => c !== tag))
+        void changeCategories({ remove: [tag] })
     }
 
     // Open the chapter on its own site and still record it as read - the no-scrape

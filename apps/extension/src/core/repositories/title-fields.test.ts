@@ -349,6 +349,11 @@ const INTENT_CASES: IntentCase[] = [
     { name: "setNsfw", write: id => intents.setNsfw(id, true), changes: ["nsfw", "updatedAt"] },
     { name: "setCategories", write: id => intents.setCategories(id, ["cat-b"]), changes: ["categories", "updatedAt"] },
     {
+        name: "changeCategories",
+        write: id => intents.changeCategories(id, { add: ["cat-b"] }),
+        changes: ["categories", "updatedAt"]
+    },
+    {
         name: "setReadingPrefs",
         write: id => intents.setReadingPrefs(id, { pageFit: "height", readerTheme: undefined }),
         changes: ["pageFit", "readerTheme", "updatedAt"]

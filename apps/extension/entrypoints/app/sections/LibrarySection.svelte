@@ -1,6 +1,7 @@
 <script module lang="ts">
     import type { LibraryManga } from "../../../src/ui/row-types"
     import { isStillSample as isSeedData } from "../../../src/core/sample-rows"
+    import { withTags, type TagChange } from "../../../src/core/tags"
     import {
         neverRead,
         hasNewerChapters,
@@ -150,8 +151,6 @@
 </script>
 
 <script lang="ts">
-    type ApplyCategories = <T extends { id: string; categories?: string[] }>(item: T, id: string, next?: string[]) => T
-
     let {
         detailManga = $bindable(),
         libScanIds = $bindable(),
@@ -180,9 +179,7 @@
         rate,
         markCaughtUp,
         openSeriesPage,
-        applyCategories,
-        commitCategories,
-        removeTag,
+        changeTags,
         filterByTag,
         searchSourcesFor,
         discoverSimilarTo,
@@ -215,9 +212,7 @@
         rate: (manga: LibraryManga, value: number) => Promise<void>
         markCaughtUp: (manga: LibraryManga) => Promise<void>
         openSeriesPage: (manga: LibraryManga, e?: MouseEvent) => void
-        applyCategories: ApplyCategories
-        commitCategories: (manga: LibraryManga, change: (tags: string[]) => string[]) => Promise<void>
-        removeTag: (manga: LibraryManga, tag: string) => Promise<void>
+        changeTags: (manga: LibraryManga, change: TagChange) => Promise<void>
         filterByTag: (tag: string) => void
         searchSourcesFor: (term: string) => void
         discoverSimilarTo: (title: string) => void
@@ -330,25 +325,17 @@
         // tag was applied when the write never landed - only succeeded ids are patched
         // locally and cleared from the selection.
         bulkWorking = true
-        const pending = new Map(
-            ids.map(id => [
-                id,
-                [...new Set([...(libraryStore.rows.find(x => x.id === id)?.categories ?? []), ...tags])]
-            ])
-        )
         let succeeded: string[] = []
         let failed: string[] = []
         try {
             ;({ succeeded, failed } = await runSettled(ids, async id => {
-                await sendRuntimeMessage({ type: "library:categories", mangaId: id, categories: pending.get(id)! })
+                await sendRuntimeMessage({ type: "library:categories", mangaId: id, add: tags })
             }))
         } finally {
             bulkWorking = false
         }
         const done = new Set(succeeded)
-        libraryStore.rows = libraryStore.rows.map(x =>
-            done.has(x.id) ? applyCategories(x, x.id, pending.get(x.id)!) : x
-        )
+        libraryStore.rows = libraryStore.rows.map(x => (done.has(x.id) ? withTags(x, { add: tags }) : x))
         if (failed.length > 0) {
             libraryPage.selectedIds = new Set([...libraryPage.selectedIds].filter(id => !done.has(id)))
             libraryPage.bulkMessage = `Tagged ${done.size} of ${ids.length}. ${failed.length} failed - still selected, try again.`
@@ -691,7 +678,7 @@
         tagBusy = true
         try {
             for (const m of libraryStore.rows.filter(x => (x.categories ?? []).includes(oldTag))) {
-                await commitCategories(m, tags => tags.map(t => (t === oldTag ? newTag : t)))
+                await changeTags(m, { add: [newTag], remove: [oldTag] })
             }
             // A tag currently used as the active filter no longer matches anything once
             // renamed away - follow the rename so the view doesn't silently go empty.
@@ -704,7 +691,8 @@
     async function deleteTag(tag: string) {
         tagBusy = true
         try {
-            for (const m of libraryStore.rows.filter(x => (x.categories ?? []).includes(tag))) await removeTag(m, tag)
+            for (const m of libraryStore.rows.filter(x => (x.categories ?? []).includes(tag)))
+                await changeTags(m, { remove: [tag] })
             // Same reasoning as renameTag - a deleted tag can't stay the active filter,
             // or the library view is stuck on "no titles match" with no way to clear it
             // (the category dropdown itself disappears once no tags remain).

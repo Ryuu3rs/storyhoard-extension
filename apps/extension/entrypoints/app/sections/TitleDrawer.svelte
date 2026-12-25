@@ -4,6 +4,7 @@
     import { caughtUpLine, effectiveReadingStatus, neverRead } from "../../../src/features/library/reading-status"
     import { readableFailure, sendRuntimeMessage } from "../../../src/runtime"
     import { isStillSample as isSeedData } from "../../../src/core/sample-rows"
+    import type { TagChange } from "../../../src/core/tags"
     import { blursCover } from "../../../src/ui/cover-view"
     import { createGenreLookup } from "../../../src/features/library/genre-lookup"
     import { changedNote, followStoredNote, openNote } from "../../../src/features/library/note-draft"
@@ -163,8 +164,7 @@
         rate,
         markCaughtUp,
         remove,
-        addTags,
-        removeTag,
+        changeTags,
         filterByTag,
         discoverSimilarTo,
         openInReader,
@@ -187,8 +187,7 @@
         rate: (manga: LibraryManga, value: number) => Promise<void>
         markCaughtUp: (manga: LibraryManga) => Promise<void>
         remove: (mangaId: string) => Promise<void>
-        addTags: (manga: LibraryManga, incoming: string[]) => Promise<void>
-        removeTag: (manga: LibraryManga, tag: string) => Promise<void>
+        changeTags: (manga: LibraryManga, change: TagChange) => Promise<void>
         filterByTag: (tag: string) => void
         discoverSimilarTo: (title: string) => void
         openInReader: (manga: LibraryManga) => Promise<void>
@@ -272,7 +271,7 @@
             .map(s => s.trim())
             .filter(Boolean)
         if (parts.length === 0) return
-        await addTags(manga, parts)
+        await changeTags(manga, { add: parts })
         if (detailManga?.id === manga.id) tagDraft = ""
     }
 
@@ -925,7 +924,9 @@
                                             type="button"
                                             class="tag-x"
                                             aria-label={`Remove ${tag}`}
-                                            onclick={() => detailManga && void removeTag(detailManga, tag)}>×</button>
+                                            onclick={() =>
+                                                detailManga && void changeTags(detailManga, { remove: [tag] })}
+                                            >×</button>
                                     </span>
                                 {/each}
                             </div>

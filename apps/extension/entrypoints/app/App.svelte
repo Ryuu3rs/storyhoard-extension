@@ -3,6 +3,7 @@
     import type { ChangeBatch } from "../../src/core/events"
     import { AMR_KOFI_URL } from "../../src/support"
     import { isStillSample } from "../../src/core/sample-rows"
+    import { withTags, type TagChange } from "../../src/core/tags"
     import { selfUpdateAllowed } from "../../src/features/self-update/self-update"
     import { firefoxUpdateWaiting } from "../../src/features/self-update/firefox-store-update"
     import { catchUp } from "../../src/features/library/catch-up"
@@ -82,7 +83,6 @@
         toggleSidebar
     } from "../../src/ui/sidebar-pref"
     import { nav, sections, type Section } from "../../src/ui/stores/nav.svelte"
-    import { settledOrLate } from "../../src/ui/settled"
     import { settingsStore } from "../../src/ui/stores/settings.svelte"
     import { sources } from "../../src/ui/stores/sources.svelte"
     import { libraryStore } from "../../src/ui/stores/library.svelte"
@@ -144,20 +144,14 @@
 
     const settings = $derived(settingsStore.value)
     const showCommunityLink = $derived((settings?.showCommunity ?? true) && siteReachable)
-    // Local optimistic mirrors of specific settings controls - driven synchronously by
-    // user interaction rather than by the settings:update round trip, so the displayed
-    // value never appears to "go blank" or reset on any timing hiccup while it saves.
-    let updateIntervalSelection = $state<number>(720)
+    const updateIntervalSelection = $derived(settings?.updateIntervalMinutes ?? 720)
     let updateIntervalSaved = $state(false)
     let updateIntervalSavedTimer: ReturnType<typeof setTimeout> | undefined
-    let noGapSelection = $state(false)
-
+    const noGapSelection = $derived(settings?.noGapContinuous ?? false)
     let noGapSelectionSaved = $state(false)
     let noGapSelectionSavedTimer: ReturnType<typeof setTimeout> | undefined
-    // Local mirror of the auto-pause window (days of no reading before a title reads as
-    // paused). 0 disables it. Drives both the settings input and the effective-status
-    // filtering, so keep it in sync with settings on every load/refresh.
-    let autoPauseDays = $state(0)
+    // Days of no reading before a title reads as paused. 0 disables it.
+    const autoPauseDays = $derived(settings?.autoPauseDays ?? 0)
     let loading = $state(true)
     // Deterministic hue (0-359) from a title, so each placeholder cover gets its own colour.
     function coverHue(title: string): number {
@@ -551,10 +545,6 @@
         }, 1500)
     }
 
-    // Sources excluded from aggregate search (Home search + mirror finder). Mirrors
-    // settings.searchDisabledSourceIds and is updated optimistically on toggle.
-    // Undefined until the stored settings are read: a list built on the default would replace the user's.
-    let searchDisabledSourceIds = $state<string[] | undefined>()
     let checkingUpdates = $state(false)
     let detailManga = $state<LibraryManga | null>(null)
     let changeDialog = $state<{ mangaId: string; title: string; candidate: SourceCandidate | null } | null>(null)
@@ -954,10 +944,6 @@
     async function applyStoredSettings(): Promise<AppSettings> {
         const next = await settingsStore.read()
         settingsStore.set(next)
-        updateIntervalSelection = next.updateIntervalMinutes
-        noGapSelection = next.noGapContinuous
-        autoPauseDays = next.autoPauseDays ?? 0
-        searchDisabledSourceIds = next.searchDisabledSourceIds ?? []
         return next
     }
 
@@ -1165,42 +1151,11 @@
         libraryStore.rows = libraryStore.rows.map(m => (m.id === mangaId ? { ...m, manualTracking: true } : m))
     }
 
-    function applyCategories<T extends { id: string; categories?: string[] }>(item: T, id: string, next?: string[]): T {
-        if (item.id !== id) return item
-        const copy = { ...item }
-        if (next && next.length > 0) copy.categories = next
-        else delete copy.categories
-        return copy
-    }
-
-    // Tags == categories. They are saved as a whole list, so changes are made one at a time, each to the list the
-    // one before it left.
-    let tagsSaved: Promise<void> = Promise.resolve()
-    async function commitCategories(manga: LibraryManga, change: (tags: string[]) => string[]) {
-        const turn = tagsSaved
-        const saving = turn.then(async () => {
-            const opened = detailManga?.id === manga.id ? detailManga : manga
-            const row = libraryStore.rows.find(m => m.id === manga.id) ?? opened
-            const categories = [
-                ...new Set(
-                    change(row.categories ?? [])
-                        .map(c => c.trim())
-                        .filter(Boolean)
-                )
-            ]
-            await sendRuntimeMessage({ type: "library:categories", mangaId: manga.id, categories })
-            const next = categories.length > 0 ? categories : undefined
-            libraryStore.rows = libraryStore.rows.map(m => applyCategories(m, manga.id, next))
-            if (detailManga && detailManga.id === manga.id) detailManga = applyCategories(detailManga, manga.id, next)
-        })
-        tagsSaved = turn.then(() => settledOrLate(saving))
-        await saving
-    }
-    async function addTags(manga: LibraryManga, incoming: string[]) {
-        await commitCategories(manga, tags => [...tags, ...incoming])
-    }
-    async function removeTag(manga: LibraryManga, tag: string) {
-        await commitCategories(manga, tags => tags.filter(t => t !== tag))
+    // Tags == categories. The change is sent, never the list: the one on this page may be older than the stored one.
+    async function changeTags(manga: LibraryManga, change: TagChange) {
+        await sendRuntimeMessage({ type: "library:categories", mangaId: manga.id, ...change })
+        libraryStore.rows = libraryStore.rows.map(m => (m.id === manga.id ? withTags(m, change) : m))
+        if (detailManga && detailManga.id === manga.id) detailManga = withTags(detailManga, change)
     }
     async function rate(manga: LibraryManga, value: number) {
         const next = manga.rating === value ? 0 : value
@@ -1374,9 +1329,6 @@
 
     async function changeUpdateInterval(value: string) {
         const next = Number(value) as AppSettings["updateIntervalMinutes"]
-        // Update the local selection synchronously, before the await, so the <select>
-        // never appears to reset/go blank while the round trip is in flight.
-        updateIntervalSelection = next
         await settingsStore.update({ updateIntervalMinutes: next })
         updateIntervalSaved = true
         if (updateIntervalSavedTimer) clearTimeout(updateIntervalSavedTimer)
@@ -1386,7 +1338,6 @@
     }
 
     async function changeNoGapContinuous(enabled: boolean) {
-        noGapSelection = enabled
         await settingsStore.update({ noGapContinuous: enabled })
         noGapSelectionSaved = true
         if (noGapSelectionSavedTimer) clearTimeout(noGapSelectionSavedTimer)
@@ -1397,7 +1348,6 @@
 
     async function changeAutoPauseDays(raw: string) {
         const next = Math.max(0, Math.floor(Number(raw) || 0))
-        autoPauseDays = next
         await updateSetting({ autoPauseDays: next })
     }
 
@@ -1939,7 +1889,7 @@
                     {/if}
                 </div>
             {/if}
-            <UsageNotice onsettings={next => settingsStore.set(next)} onsettled={shown => (usageNoticeShown = shown)} />
+            <UsageNotice onsettled={shown => (usageNoticeShown = shown)} />
             {#if showConsentCard}
                 <div class="consent-card" role="region" aria-label="Community features" bind:this={consentCard}>
                     <div class="consent-body">
@@ -2152,9 +2102,7 @@
                         {rate}
                         {markCaughtUp}
                         {openSeriesPage}
-                        {applyCategories}
-                        {commitCategories}
-                        {removeTag}
+                        {changeTags}
                         {filterByTag}
                         {searchSourcesFor}
                         {discoverSimilarTo}
@@ -2189,7 +2137,6 @@
                 {#if SourcesSection}
                     <SourcesSection
                         bind:sourcesPage
-                        bind:searchDisabledSourceIds
                         library={libraryStore.rows}
                         libraryLoaded={libraryStore.loaded}
                         {remove}
@@ -2288,8 +2235,7 @@
                 {rate}
                 {markCaughtUp}
                 {remove}
-                {addTags}
-                {removeTag}
+                {changeTags}
                 {filterByTag}
                 {discoverSimilarTo}
                 {openInReader}

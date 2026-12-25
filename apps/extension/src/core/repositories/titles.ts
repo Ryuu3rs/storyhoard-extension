@@ -1,5 +1,6 @@
 import type { ChapterRecord, MangaRecord, SourceLinkRecord } from "@amr/contracts"
 import { db, trackTitles, type LibraryManga } from "../db/database"
+import { changedTags, MAX_TAGS, type TagChange } from "../tags"
 import { isNewerStamp, joinNotes, latestRuleSide } from "../../features/account-sync/sync-merge"
 import {
     CAPTURE_KEEPS,
@@ -454,8 +455,19 @@ export async function setNsfw(mangaId: string, nsfw: boolean): Promise<void> {
 
 // Trimmed, without blanks or repeats; none left clears them.
 export async function setCategories(mangaId: string, categories: readonly string[]): Promise<void> {
-    const kept = [...new Set(categories.map(c => c.trim()).filter(Boolean))]
+    const kept = changedTags([], { add: [...categories] })
     await writeTitle(mangaId, edited({ categories: kept.length > 0 ? kept : undefined }))
+}
+
+// Built on the tags stored now, so a change made elsewhere since the page read them stays.
+export async function changeCategories(mangaId: string, change: TagChange): Promise<void> {
+    await db.transaction("rw", db.manga, async () => {
+        const tags = (await db.manga.get(mangaId))?.categories ?? []
+        const next = changedTags(tags, change)
+        if (next.length === tags.length && next.every((tag, i) => tag === tags[i])) return
+        if (change.add && next.length > MAX_TAGS) throw new Error(`A title can have up to ${MAX_TAGS} tags.`)
+        await setCategories(mangaId, next)
+    })
 }
 
 export type ReadingPrefs = {

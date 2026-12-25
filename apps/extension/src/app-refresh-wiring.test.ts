@@ -162,15 +162,7 @@ describe("app section loading", () => {
             expect(app).not.toContain(`type: "${type}"`)
             expect(librarySection).toContain(`type: "${type}"`)
         }
-        for (const fn of [
-            "read",
-            "rate",
-            "remove",
-            "markCaughtUp",
-            "openInBrowser",
-            "openInReader",
-            "commitCategories"
-        ]) {
+        for (const fn of ["read", "rate", "remove", "markCaughtUp", "openInBrowser", "openInReader", "changeTags"]) {
             expect(app).toMatch(new RegExp(`\\n    (async )?function ${fn}\\(`))
         }
         expect(librarySection).toContain("onMount(() => void suggestionsStore.loadNextInSeries())")

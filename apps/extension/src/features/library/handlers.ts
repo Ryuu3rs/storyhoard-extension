@@ -89,6 +89,7 @@ import { isStillSample } from "../../core/sample-rows"
 import { WORK_SOURCE_ID, isWorkId, workRowId, workRowUrl } from "../../core/work-identity"
 import { isChapterLink } from "../../core/chapter-link"
 import {
+    changeCategories,
     dropPlaceholderChapter,
     isOnAnotherSite,
     moveToManualSource,
@@ -1463,8 +1464,8 @@ export const libraryHandlers: HandlerMap = {
 
     "library:numbers": request => setChapterNumbers(request.mangaId, request, request.forwardOnly),
 
-    "library:categories": async request => {
-        await setCategories(request.mangaId, request.categories)
+    "library:categories": async ({ mangaId, categories, add, remove }) => {
+        await (categories ? setCategories(mangaId, categories) : changeCategories(mangaId, { add, remove }))
         return null
     },
 
