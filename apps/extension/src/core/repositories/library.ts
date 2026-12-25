@@ -475,7 +475,7 @@ export async function promoteDetectedManga(
                 onMoved?.(row.id, toId)
             }
         }
-        await retireEmptiedSource(fromSourceId, toSourceId)
+        if (fromSourceId !== toSourceId) await retireEmptiedSource(fromSourceId, toSourceId)
         return moved
     })
 }

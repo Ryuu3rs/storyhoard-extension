@@ -255,6 +255,13 @@ describe("a title of the source itself that gets another id", () => {
         expect(await db.manga.toArray()).toEqual([manga(TO_ID, FOLLOWED)])
         expect(await db.versions.count()).toBe(1)
     })
+
+    it("leaves the name and the place of a source that has no titles yet", async () => {
+        const named = { sourceId: FOLLOWED, position: 3, name: "My Reader", updatedAt: 1 }
+        await db.sourcePrefs.put(named)
+        await promoteDetectedManga(FOLLOWED, FOLLOWED, identify, undefined, { only })
+        expect(await db.sourcePrefs.toArray()).toEqual([named])
+    })
 })
 
 function version(sourceId: string, sourceMangaId: string) {
