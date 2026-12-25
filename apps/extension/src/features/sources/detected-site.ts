@@ -231,6 +231,24 @@ export async function isJoinedOnAccount(title: LibraryManga): Promise<boolean> {
 const volumeOf = (address: string): string | undefined =>
     /\/(?:v|vol|volume)[-_.]?0*(\d{1,4})(?=[-_/])/i.exec(new URL(address).pathname)?.[1]
 
+// Whether a series counts from 1 again in every volume, by the volume and number of the chapters known of it: what is in
+// a volume then does not come after all that is in the ones in front, and chapter 1 is in volume 1. Volume 0 is what a
+// site has in no volume yet.
+export function countsAgain(chapters: Iterable<readonly [volume: number, number: number]>): boolean {
+    const spans = new Map<number, [number, number]>([[1, [1, 1]]])
+    for (const [volume, number] of chapters) {
+        if (!volume || !Number.isFinite(number)) continue
+        const [first, last] = spans.get(volume) ?? [number, number]
+        spans.set(volume, [Math.min(first, number), Math.max(last, number)])
+    }
+    let before = -Infinity
+    for (const [, [first, last]] of [...spans].sort(([a], [b]) => a - b)) {
+        if (first <= before) return true
+        before = last
+    }
+    return false
+}
+
 // The same page under the id its title already has here: releases up to 0.35.3 named a title after the volume or language
 // behind the series, and two ids would split what the reader has read. The title that lists this chapter comes first, then
 // the one whose address holds this one, then one of the same series, then one the reader moved to another site. A series
@@ -245,9 +263,9 @@ export async function detectedPageIn({ url: rawUrl, firstPage }: ShownChapter): 
         db.manga.where("sourceId").equals(sourceId).toArray()
     ])
     const titles = all.flatMap(title => {
-        const { id, sourceMangaId, mangaUrl, lastReadChapterNumber = -1 } = title
+        const { id, sourceMangaId, mangaUrl, lastReadChapterNumber: read = -1, lastReadChapterUrl: last } = title
         if (!sourceMangaId || !mangaUrl) return []
-        return [{ id, sourceMangaId, mangaUrl, read: isReadElsewhere(title) ? -1 : lastReadChapterNumber }]
+        return [{ id, sourceMangaId, mangaUrl, ...(isReadElsewhere(title) ? { read: -1, last: "" } : { read, last }) }]
     })
     const listing = titles.filter(({ id }) => listed.some(row => row.mangaId === id))
     // The address of a title can be the folder of others: of a season of it, or of other series.
@@ -264,27 +282,32 @@ export async function detectedPageIn({ url: rawUrl, firstPage }: ShownChapter): 
     let split = same.length > 1
     let title: { sourceMangaId: string; mangaUrl: string } | undefined =
         (listing.length === 1 ? listing[0] : undefined) ?? holding[0]
-    if (!title && same[0]) {
-        const number = page.numberOf(new URL(rawUrl))
-        const rows = volume === undefined ? [] : (await Promise.all(same.map(({ id }) => chaptersOf(id)))).flat()
-        const isCountedAgain =
-            volume !== undefined &&
-            (same.some(isOwnPiece) ||
-                rows.some(({ sortKey, url }) => sortKey === number && (volumeOf(url) ?? volume) !== volume))
-        split ||= isCountedAgain
-        const own = pieceNameOf(segmentsOf(page.mangaUrl)) ?? written
-        title = isCountedAgain ? { sourceMangaId: own, mangaUrl: page.mangaUrl } : same[0]
-    }
-    if (!title) {
+    if (!title && !same[0]) {
         const id = `${sourceId}:manga:${written}`
         const moved = await db.manga.get(id)
         const isOfSeries = ({ url }: { url: string }) => {
             const from = detectedPageFor(url)
             return from?.sourceId === sourceId && from.sourceMangaId === page.sourceMangaId
         }
-        if (!moved || moved.sourceId === sourceId || !(await chaptersOf(id)).some(isOfSeries)) return page
-        title = { sourceMangaId: written, mangaUrl: page.mangaUrl }
+        if (moved && moved.sourceId !== sourceId && (await chaptersOf(id)).some(isOfSeries))
+            title = { sourceMangaId: written, mangaUrl: page.mangaUrl }
     }
+    if (!title) {
+        const rows = volume === undefined ? [] : (await Promise.all(same.map(({ id }) => chaptersOf(id)))).flat()
+        // A device that has a title from the account has none of its chapters, only the address of the last one read.
+        const known = [
+            rawUrl,
+            ...same.flatMap(({ last = "" }) => (URL.canParse(last) ? last : [])),
+            ...rows.map(({ url }) => url)
+        ]
+        const placeOf = (address: string) =>
+            [Number(volumeOf(address)), page.numberOf(new URL(address)) ?? NaN] as const
+        const isCountedAgain = volume !== undefined && (same.some(isOwnPiece) || countsAgain(known.map(placeOf)))
+        split ||= isCountedAgain
+        const own = pieceNameOf(segmentsOf(page.mangaUrl)) ?? written
+        title = isCountedAgain ? { sourceMangaId: own, mangaUrl: page.mangaUrl } : same[0]
+    }
+    if (!title) return page
     const { sourceMangaId, mangaUrl } = title
     return {
         ...page,

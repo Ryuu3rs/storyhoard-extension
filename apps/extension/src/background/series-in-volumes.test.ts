@@ -137,6 +137,108 @@ const sync = async (worker: WholeWorker) => {
     await worker.ask({ type: "account:sync" })
 }
 
+// On devices that share an account but not their chapters: of a volume read on the other one only its last chapter is
+// known.
+describe("a volume opened on a device that has the ones in front from the account", () => {
+    type Device = "A" | "B"
+    type Run = (worker: WholeWorker) => Promise<unknown>
+    const host = AGAIN.seen
+    const lantern = countingAgain(3)[0]!
+    const reads =
+        (...chapters: number[]): Run =>
+        worker =>
+            read(worker, host, lantern, ...chapters)
+    const devices = (saved: Partial<Record<Device, SavedDevice>> = {}) => {
+        const account = new FakeAccount()
+        const web = { page, api: (url: URL, init: RequestInit | undefined) => accountAnswer(account, url, init) }
+        let at = Math.max(0, ...Object.values(saved).map(device => device.at))
+        const readOn = (device: Device) =>
+            Object.fromEntries(
+                Object.entries(titlesOf(saved[device]!, host)).map(([name, text]) => [
+                    name.replace(/^lantern-keeper-/, ""),
+                    Number(text.split(" ")[0])
+                ])
+            )
+        const on = async (device: Device, ...runs: Run[]) => {
+            const last = saved[device] ?? (at ? { at, databases: [], storage: {} } : undefined)
+            const worker = await startWorker(ENTRY, web, last && { ...last, at })
+            for (const run of runs) await run(worker)
+            saved[device] = await worker.save()
+            at = saved[device]!.at
+        }
+        return { account, readOn, on }
+    }
+
+    it("is a title of its own", async () => {
+        const { on, readOn } = devices()
+        await on("A", reads(101, 102, 103), sync)
+        await on("B", sync, reads(201), sync)
+        await on("A", sync)
+        for (const device of ["A", "B"] as const) expect(readOn(device)).toEqual({ "lantern-keeper": 3, "volume-2": 1 })
+        // Further than the other one was read, and a third volume.
+        await on("B", reads(202, 203, 204, 205, 301), sync)
+        await on("A", sync, reads(104, 206), sync)
+        await on("B", sync)
+        for (const device of ["A", "B"] as const)
+            expect(readOn(device)).toEqual({ "lantern-keeper": 4, "volume-2": 6, "volume-3": 1 })
+    })
+
+    it("is one beside those 0.35.3 has read", async () => {
+        const { account, on, readOn } = devices()
+        account.holds(structuredClone(released.account))
+        await on("B", sync, reads(301), sync)
+        expect(readOn("B")).toEqual({ "volume-1": 8, "volume-2": 2, "volume-3": 1 })
+    })
+
+    it("is one after the titles of both devices were joined, also when their site is added then", async () => {
+        const { on, readOn } = devices({ A: released })
+        await on("B", reads(101, 102, 201))
+        await on("A", sync)
+        await on("B", sync)
+        expect(readOn("B")).toEqual({ "volume-1": 8, "volume-2": 2 })
+        await on("B", reads(304), sync)
+        await on("A", sync)
+        for (const device of ["A", "B"] as const)
+            expect(readOn(device)).toEqual({ "volume-1": 8, "volume-2": 2, "volume-3": 4 })
+        await on("B", worker => add(worker, host, lantern.chapter(203)), sync)
+        await on("A", sync)
+        for (const device of ["A", "B"] as const)
+            expect(readOn(device)).toEqual({ "volume-1": 8, "volume-2": 3, "volume-3": 4 })
+    })
+
+    const steps: [Device, Run][] = [
+        ["A", sync],
+        ["A", reads(101, 102)],
+        ["A", sync],
+        ["A", reads(103)],
+        ["B", sync],
+        ["B", reads(201, 202)],
+        ["B", sync],
+        ["B", reads(301, 203)]
+    ]
+    const shuffled = (seed: number) => {
+        let state = seed
+        const next = () => (state = (state * 48271) % 2147483647) / 2147483647
+        return steps
+            .map(step => [next(), step] as const)
+            .sort((a, b) => a[0] - b[0])
+            .map(([, step]) => step)
+    }
+    it.each([
+        ["one after the other", steps],
+        ["both offline until all is read", [1, 3, 5, 7, 0, 4].map(at => steps[at]!)],
+        ...upTo(8).map((seed): [string, typeof steps] => [`shuffled (${seed})`, shuffled(seed)])
+    ])("has its own place on both devices, %s", async (_, order) => {
+        const { on, readOn } = devices()
+        for (const [device, run] of order) await on(device, run)
+        for (const device of ["A", "B", "A", "B"] as const) await on(device, sync)
+        for (const device of ["A", "B"] as const) {
+            const { "volume-1": first, "lantern-keeper": last = first, ...later } = readOn(device)
+            expect({ last, ...later }).toEqual({ last: 3, "volume-2": 3, "volume-3": 1 })
+        }
+    })
+})
+
 describe("volumes that go on", () => {
     const [lantern] = goingOn(13)
 

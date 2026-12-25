@@ -11,7 +11,7 @@ import {
 } from "@amr/source-engine"
 import { halfNamedBy } from "../../core/chapter-number"
 import { db } from "../../core/db/database"
-import { isOwnPiece } from "./detected-site"
+import { countsAgain, isOwnPiece } from "./detected-site"
 
 // Sites of a release up to 0.35.3 with a series among their folders ("/read/lantern/{slug}"): it took the volume or
 // language behind the series for the name. By site and address of the series, that folder.
@@ -56,30 +56,27 @@ export async function noteOwnVolumes(
     siteReader: () => SiteAdapter | undefined
 ): Promise<void> {
     const keys = await db.manga.where("sourceId").anyOf(sourceIds).primaryKeys()
-    const volumes = await db.manga.bulkGet(keys.filter(key => /(?:v|vol|volume)[-_.]?\d{1,4}$/i.test(key)))
+    if (!keys.some(key => /(?:v|vol|volume)[-_.]?\d{1,4}$/i.test(key))) return
+    const volumes = (await db.manga.bulkGet(keys)).filter(title => volumeFolderIn(title?.mangaUrl))
     const titles = volumes.flatMap(title => (title && !noteOwnVolume(siteId, title) ? [title] : []))
-    const site = titles.length > 1 ? siteReader() : undefined
+    const site = titles.length ? siteReader() : undefined
     if (!site?.seriesAt) return
-    // By series and volume, the first and last number read.
-    const read = new Map<string, Map<number, [number, number]>>()
-    for (const { id, mangaUrl = "", lastReadChapterNumber = NaN } of titles) {
+    // By series, the volume and number of its chapters.
+    const known = new Map<string, [number, number][]>()
+    for (const { id, mangaUrl = "", lastReadChapterUrl, lastReadChapterNumber: sortKey = NaN } of titles) {
         const rows = await db.chapters.where("mangaId").equals(id).toArray()
-        for (const { url, sortKey } of rows.length ? rows : [{ url: mangaUrl, sortKey: lastReadChapterNumber }]) {
+        const last = lastReadChapterUrl ?? (rows.length ? undefined : mangaUrl)
+        for (const { url, sortKey: number } of [...rows, ...(last ? [{ url: last, sortKey }] : [])]) {
             const volume = Number(/\d+$/.exec(volumeFolderIn(url) ?? "")?.[0])
             const series = URL.canParse(url) && site.seriesAt(new URL(url))?.sourceMangaId
-            if (!series || Number.isNaN(volume) || !Number.isFinite(sortKey)) continue
-            const spans = read.get(series) ?? new Map<number, [number, number]>()
-            const [first, last] = spans.get(volume) ?? [sortKey, sortKey]
-            read.set(series, spans.set(volume, [Math.min(first, sortKey), Math.max(last, sortKey)]))
+            // A site 0.35.3 added can take the volume for the series.
+            if (!series || isPieceOfSeries(series)) continue
+            const chapters = known.get(series) ?? []
+            chapters.push([volume, number])
+            known.set(series, chapters)
         }
     }
-    for (const [series, spans] of read) {
-        let read = -Infinity
-        for (const [, [first, last]] of [...spans].sort(([a], [b]) => a - b)) {
-            if (first <= read) noteSeriesInVolumes(siteId, series)
-            read = Math.max(read, last)
-        }
-    }
+    for (const [series, chapters] of known) if (countsAgain(chapters)) noteSeriesInVolumes(siteId, series)
 }
 const segmentsOf = (address: string | undefined): string[] =>
     address && URL.canParse(address) ? new URL(address).pathname.split("/").filter(Boolean) : []

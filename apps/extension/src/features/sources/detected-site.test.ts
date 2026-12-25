@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest"
 import { chaptersFromObservedList } from "../on-page/observed-chapter-list"
-import { detectedPageFor, detectedSourceIdFor, isDetectedSourceId, siteIdForHost } from "./detected-site"
+import { countsAgain, detectedPageFor, detectedSourceIdFor, isDetectedSourceId, siteIdForHost } from "./detected-site"
 
 const SLUG_PAGE = "https://reader.example/manga/demo-title/chapter-4"
 const BARE_PAGE = "https://reader.example/read/demo-title/12"
@@ -321,5 +321,92 @@ describe("a visit and an observed list derive one number from one address", () =
         })
         expect(visit).toBe(expected)
         expect(rows.map(row => row.sortKey)).toEqual([visit])
+    })
+})
+
+describe("whether a series counts from 1 again in every volume", () => {
+    it.each<[string, [volume: number, number: number][], boolean]>([
+        ["nothing known", [], false],
+        [
+            "only chapters in no volume",
+            [
+                [NaN, 5],
+                [NaN, 1]
+            ],
+            false
+        ],
+        [
+            "one volume",
+            [
+                [1, 1],
+                [1, 8]
+            ],
+            false
+        ],
+        [
+            "a second volume that goes on",
+            [
+                [1, 8],
+                [2, 9]
+            ],
+            false
+        ],
+        [
+            "volumes that go on, a chapter of the first one last",
+            [
+                [3, 17],
+                [2, 9],
+                [1, 8]
+            ],
+            false
+        ],
+        ["a later volume opened in the middle", [[4, 25]], false],
+        ["the first chapter in a later volume", [[2, 1]], true],
+        [
+            "a number the volume in front has too",
+            [
+                [1, 8],
+                [2, 8]
+            ],
+            true
+        ],
+        [
+            "a lower number than the volume in front has",
+            [
+                [2, 3],
+                [1, 8]
+            ],
+            true
+        ],
+        [
+            "a lower number after volumes that go on",
+            [
+                [1, 8],
+                [2, 9],
+                [2, 16],
+                [3, 12]
+            ],
+            true
+        ],
+        [
+            "what a site has in no volume yet, beside volumes",
+            [
+                [1, 1],
+                [2, 9],
+                [0, 17]
+            ],
+            false
+        ],
+        [
+            "a chapter without a number",
+            [
+                [1, 8],
+                [2, NaN]
+            ],
+            false
+        ]
+    ])("%s", (_, chapters, again) => {
+        expect(countsAgain(chapters)).toBe(again)
+        expect(countsAgain([...chapters].reverse())).toBe(again)
     })
 })
