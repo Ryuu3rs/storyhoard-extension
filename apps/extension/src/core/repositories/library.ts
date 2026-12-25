@@ -8,8 +8,9 @@ import {
     trackStores
 } from "../db/database"
 import type { SourceLinkRecord, ChapterRecord } from "@amr/contracts"
-import { mergeRelinkedTitle, mergeTitleRows, foldFurtherRead, applyLatest } from "./titles"
+import { mergeRelinkedTitle, mergeTitleRows, applyLatest } from "./titles"
 import { liveShadow, type SyncShadow } from "./shadows"
+import { isDefaultStatus } from "./title-fields"
 import { holdPromotion } from "../promotion-lock"
 import { laterCopyValues, type SyncValues } from "../../features/account-sync/sync-merge"
 import {
@@ -917,22 +918,32 @@ export type ImportMergeOptions = {
 
 const finitePositive = (n: number | undefined): n is number => typeof n === "number" && Number.isFinite(n) && n > 0
 
-// Rows of one file that land on the same id collapse into one, keeping the furthest progress, so a
-// title listed twice never imports as two rows or loses the further read.
+// Two copies of one title in the same file as one row, under the id the first one has. The copy read further leads,
+// and what only the other one holds (its note, status, categories, cover) is kept too.
+function joinCopies(first: LibraryManga, second: LibraryManga): LibraryManga {
+    const readTo = (copy: LibraryManga) => copy.lastReadChapterNumber ?? -1
+    const [lead, other] = readTo(second) > readTo(first) ? [second, first] : [first, second]
+    const { readingStatus, ...joined } = mergeTitleRows(lead, other, { sameSource: true })
+    const coverUrl = lead.coverUrl ?? other.coverUrl
+    const isOver = isDefaultStatus({ ...joined, readingStatus }) && finitePositive(joined.lastReadChapterNumber)
+    return {
+        ...joined,
+        id: first.id,
+        sourceId: first.sourceId,
+        sourceUrl: first.sourceUrl,
+        status: lead.status === "unknown" ? other.status : lead.status,
+        ...(coverUrl !== undefined ? { coverUrl } : {}),
+        // A plan to read that one copy never left is over once the other was read.
+        ...(readingStatus !== undefined && !isOver ? { readingStatus } : {})
+    }
+}
+
+// Rows of one file that land on the same id are one title, so a title listed twice never imports as two rows.
 function collapseImportBatch(candidates: LibraryManga[]): LibraryManga[] {
     const byId = new Map<string, LibraryManga>()
     for (const c of candidates) {
         const prev = byId.get(c.id)
-        if (!prev) {
-            byId.set(c.id, c)
-            continue
-        }
-        const further = (c.lastReadChapterNumber ?? -1) > (prev.lastReadChapterNumber ?? -1) ? c : prev
-        const categories = [...new Set([...(prev.categories ?? []), ...(c.categories ?? [])])]
-        byId.set(c.id, {
-            ...further,
-            ...(categories.length > 0 ? { categories } : {})
-        })
+        byId.set(c.id, prev ? joinCopies(prev, c) : c)
     }
     return [...byId.values()]
 }
@@ -984,18 +995,6 @@ function importPatch(
     return { patch }
 }
 
-// Merge a later copy of a title from the same file into the row about to be written.
-function foldIntoPending(pending: LibraryManga, copy: LibraryManga): void {
-    const read = copy.lastReadChapterNumber
-    if (finitePositive(read) && (pending.lastReadChapterNumber === undefined || read > pending.lastReadChapterNumber)) {
-        foldFurtherRead(pending, copy)
-    }
-    const categories = [...new Set([...(pending.categories ?? []), ...(copy.categories ?? [])])]
-    if (categories.length > 0) pending.categories = categories
-    if (pending.anilistId === undefined && copy.anilistId !== undefined) pending.anilistId = copy.anilistId
-    if (pending.coverUrl === undefined && copy.coverUrl !== undefined) pending.coverUrl = copy.coverUrl
-}
-
 // Plan an import against the live library and, unless dryRun, write it. The preview and the real
 // import run this same code, so what the preview shows is what the import does. Matching: row id,
 // anilistId or workId first, then a distinctive normalized title. A short shared name ("86") is too
@@ -1020,10 +1019,20 @@ export async function mergeImportedManga(
             const key = normalizeTitle(m.title)
             if (!byTitle.has(key)) byTitle.set(key, m)
         }
-        const batchAnilistIds = new Set<number>()
-        const batchWorkIds = new Set<string>()
-        const batchByTitle = new Map<string, LibraryManga>()
-        const toWrite: LibraryManga[] = []
+        const toWrite = new Map<string, LibraryManga>()
+        // The id of the row about to be written, by the ids and the name other copies of the title share with it.
+        const pendingByAnilist = new Map<number, string>()
+        const pendingByWork = new Map<string, string>()
+        const pendingByTitle = new Map<string, string>()
+        const write = (row: LibraryManga) => {
+            toWrite.set(row.id, row)
+            if (row.anilistId !== undefined) pendingByAnilist.set(row.anilistId, row.id)
+            if (row.workId !== undefined) pendingByWork.set(row.workId, row.id)
+        }
+        const joinPending = (pending: LibraryManga, candidate: LibraryManga) => {
+            write(joinCopies(pending, candidate))
+            rows.push({ title: candidate.title, group: "unchanged", mangaId: pending.id })
+        }
         const patches = new Map<string, Partial<LibraryManga>>()
         const rows: ImportPlanRow[] = []
         const now = Date.now()
@@ -1058,11 +1067,11 @@ export async function mergeImportedManga(
                 rows.push({ title: String(raw.title ?? ""), group: "invalid" })
                 continue
             }
-            if (
-                (candidate.anilistId !== undefined && batchAnilistIds.has(candidate.anilistId)) ||
-                (candidate.workId !== undefined && batchWorkIds.has(candidate.workId))
-            ) {
-                rows.push({ title: candidate.title, group: "unchanged" })
+            const sameIdHere =
+                (candidate.anilistId !== undefined ? pendingByAnilist.get(candidate.anilistId) : undefined) ??
+                (candidate.workId !== undefined ? pendingByWork.get(candidate.workId) : undefined)
+            if (sameIdHere !== undefined) {
+                joinPending(toWrite.get(sameIdHere)!, candidate)
                 continue
             }
             const strong =
@@ -1094,19 +1103,15 @@ export async function mergeImportedManga(
             }
             // The same title twice in one file under different ids (one copy tracked, one not) is one
             // title: fold the later copy into the pending row instead of writing two.
-            const pending = batchByTitle.get(titleKey)
+            const pending = toWrite.get(pendingByTitle.get(titleKey) ?? "")
             // Two different works that share a name in one file (a manga and its novel) both import.
             if (pending && isDistinctiveName(candidate.title) && !isDifferentWork(pending, candidate)) {
-                foldIntoPending(pending, candidate)
-                if (pending.anilistId !== undefined) batchAnilistIds.add(pending.anilistId)
-                rows.push({ title: candidate.title, group: "unchanged", mangaId: pending.id })
+                joinPending(pending, candidate)
                 continue
             }
-            toWrite.push(candidate)
-            if (!batchByTitle.has(titleKey)) batchByTitle.set(titleKey, candidate)
+            write(candidate)
+            if (!pendingByTitle.has(titleKey)) pendingByTitle.set(titleKey, candidate.id)
             rows.push({ title: candidate.title, group: "new", mangaId: candidate.id })
-            if (candidate.anilistId !== undefined) batchAnilistIds.add(candidate.anilistId)
-            if (candidate.workId !== undefined) batchWorkIds.add(candidate.workId)
         }
 
         const counts: Record<ImportGroup, number> = {
@@ -1120,7 +1125,7 @@ export async function mergeImportedManga(
         for (const row of rows) counts[row.group]++
         if (dryRun) return { rows, counts }
 
-        return trackTitles([...patches.keys(), ...toWrite.map(row => row.id)], async () => {
+        return trackTitles([...patches.keys(), ...toWrite.keys()], async () => {
             for (const [id, patch] of patches) {
                 const update: Partial<LibraryManga> = { ...patch }
                 // The read number and its chapter id move together: point the id at the furthest cached
@@ -1151,7 +1156,7 @@ export async function mergeImportedManga(
                 }
                 await db.manga.update(id, update)
             }
-            if (toWrite.length > 0) await db.manga.bulkPut(toWrite)
+            if (toWrite.size > 0) await db.manga.bulkPut([...toWrite.values()])
             return { rows, counts }
         })
     })
