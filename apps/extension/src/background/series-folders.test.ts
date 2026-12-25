@@ -166,6 +166,35 @@ describe.each(FOLDED)("a site 0.35.3 added from a chapter with a %s behind the s
         )
         expect(titles).toContainEqual(expect.objectContaining({ id: first!.id, read: 4 }))
     })
+
+    // The first title was all that told that the site has its series in front of that folder.
+    it.each(["read since the update", "not read before"])(
+        "goes on with a series %s once its first title is removed",
+        async when => {
+            const added = siteOf(shape, "added")
+            const harbor = `${added.host}:manga:iron-harbor`
+            const before = await startWorker(ENTRY, web, released)
+            if (when === "read since the update") await read(before, added, HARBOR, 3)
+            const [first] = titlesOn(await before.save(), added).filter(({ id }) => id !== harbor)
+            await before.ask({ type: "library:remove", mangaId: first!.id })
+            let device = await before.save()
+            for (const [last, number] of [
+                [5, 4],
+                [8, 5]
+            ] as const) {
+                out = last
+                const worker = await startWorker(ENTRY, web, device)
+                await read(worker, added, HARBOR, number)
+                const { status, announced } = await worker.check()
+                expect(status).toMatchObject({ failed: 0, emptyLists: {} })
+                if (last === 8) expect(announced.join()).toContain("Iron Harbor")
+                device = await worker.save()
+                expect(titlesOn(device, added)).toMatchObject([
+                    { id: harbor, title: "Iron Harbor", read: number, latest: last }
+                ])
+            }
+        }
+    )
 })
 
 describe("on a site added from a series under its own genre", () => {

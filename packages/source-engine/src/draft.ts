@@ -549,6 +549,8 @@ export function isNamedLikeAFolder(name: string): boolean {
     return isPieceOfSeries(name) || folders.some(kind => kind.test(name))
 }
 
+export const isNameOfSeries = (folder: string): boolean => !isNamedLikeAFolder(folder) && !GENRE_FOLDER.test(folder)
+
 // The folders between a series and its chapter as a pattern: any volume or none, and this language or none.
 function behindPattern(folders: readonly string[]): string {
     return folders

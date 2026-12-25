@@ -29,17 +29,20 @@ const isNamedByFolder = ({ sourceMangaId = "", title }: { sourceMangaId?: string
     isBehindSeries(sourceMangaId) && (isPieceOfSeries(sourceMangaId) || title.toLowerCase() !== sourceMangaId)
 
 // Told from the library: every title it has on such a site is named by a folder of that kind, or was recorded since then
-// at an address of the site as it is read now. With one other title the folder is one of the site, such as a genre.
+// at an address of the site as it is read now, which tells it too once the first title is gone. With one other title the
+// folder is one of the site, such as a genre.
 export async function noteFolderTakenForSeries(site: SiteProfile): Promise<void> {
     foldersTakenForSeries.delete(keyOf(site))
     const folders = foldersOfSite(site)
     if (!folders || isNamedLikeAFolder(folders.at(-1)!)) return
     const titles = await db.manga.where("sourceId").equals(site.id).toArray()
-    const isReadAnew = (address: string | undefined) => {
-        const [last = "", ...front] = segmentsOf(address).reverse()
-        return front.length + 1 === folders.length || (isBehindSeries(last) && front.length === folders.length)
+    const folderOf = (title: (typeof titles)[number]): string | undefined => {
+        if (isNamedByFolder(title)) return title.sourceMangaId
+        const [last = "", ...front] = segmentsOf(title.mangaUrl).reverse()
+        if (front.length + 1 === folders.length) return "volume-1"
+        const isBehind = isBehindSeries(last) && front[0] === title.sourceMangaId
+        return isBehind && front.length === folders.length ? last : undefined
     }
-    const taken = titles.find(isNamedByFolder)?.sourceMangaId
-    const all = titles.every(title => isNamedByFolder(title) || isReadAnew(title.mangaUrl))
-    if (taken && all) foldersTakenForSeries.set(keyOf(site), taken)
+    const taken = titles.map(folderOf)
+    if (taken[0] && taken.every(Boolean)) foldersTakenForSeries.set(keyOf(site), taken[0])
 }
