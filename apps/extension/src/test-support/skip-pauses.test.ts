@@ -35,6 +35,18 @@ describe("skipped pauses", () => {
         expect(ended).toBe(false)
     })
 
+    it("let an interval tick on the way, until it is cleared", async () => {
+        let ticks = 0
+        const interval = setInterval(() => ticks++, HOUR_MS / 2)
+        await pause(HOUR_MS / 4)
+        expect(ticks).toBe(0)
+        for (let quarters = 0; quarters < 4; quarters++) await pause(HOUR_MS / 4)
+        expect(ticks).toBe(2)
+        clearInterval(interval)
+        await pause(HOUR_MS)
+        expect(ticks).toBe(2)
+    })
+
     it("leave a longer timer alone", async () => {
         let ended = false
         const limit = setTimeout(() => (ended = true), HOUR_MS + 1)
