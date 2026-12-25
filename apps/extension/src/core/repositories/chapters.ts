@@ -29,6 +29,7 @@ import {
     VOLATILE_PARAMS,
     EXTERNAL_CHAPTER_TITLE,
     chapterPage,
+    isOtherPageOfSite,
     type SeriesMatchers
 } from "../chapter-urls"
 import { DETECTED_SOURCE_PREFIX } from "../config"
@@ -766,8 +767,8 @@ export function partsAmong(
 }
 
 // Rows an older release filed for this same address under a number it misread (see misreadFrom), moved onto the row
-// just visited with their progress and history. Only the very same address counts, and only a number that came from
-// misreading it: any other number for the address can be the page's own word. `readBySource`: the source's own
+// just visited with their progress and history. Only the very same page counts, and only a number that came from
+// misreading its address: any other number for the address can be the page's own word. `readBySource`: the source's own
 // pattern read the new number, the one that made the old one. A number read from the path alone moves only dates,
 // which nothing reads as decimals any more; for a titled address the source may still disagree with the path, and
 // the row would move back and forth. The title keeps its read number: 6.2024 still means chapter 6 was read and not
@@ -785,13 +786,14 @@ export async function foldMisreadRows(
 ): Promise<string> {
     const half = realHalfOf(visited.url, visited.sortKey, stored)
     if (half) return half.id
-    const address = chapterAddressKey(visited.url)
-    if (address === undefined) return visited.id
     const page = chapterPage(visited.url)
+    if (page === undefined) return visited.id
     const isOtherDecimal = (other: ChapterRecord, sortKey: number) =>
-        Math.trunc(other.sortKey) === visited.sortKey && other.sortKey !== sortKey && chapterPage(other.url) !== page
+        Math.trunc(other.sortKey) === visited.sortKey &&
+        other.sortKey !== sortKey &&
+        isOtherPageOfSite(other.url, visited.url)
     const misreads = stored.filter(row => {
-        if (row.id === visited.id || chapterAddressKey(row.url) !== address) return false
+        if (row.id === visited.id || chapterPage(row.url) !== page) return false
         const misread = misreadFrom(row.url, row.sortKey, visited.sortKey)
         if (misread === "title" && stored.some(other => isOtherDecimal(other, row.sortKey))) return false
         return misread === "date" || (misread !== undefined && readBySource)
@@ -813,11 +815,11 @@ export async function foldMisreadList(
     listed: readonly ChapterRecord[]
 ): Promise<void> {
     await joinHistory(db.historyEvents.where("mangaId").equals(manga.id))
-    const listedAt = new Map(listed.map(chapter => [chapterAddressKey(chapter.url), chapter]))
+    const listedAt = new Map(listed.map(chapter => [chapterPage(chapter.url), chapter]))
     const folded: [string, ChapterRecord][] = []
     for (const { id, url, sortKey } of stored) {
-        const address = chapterAddressKey(url)
-        const chapter = address && listedAt.get(address)
+        const page = chapterPage(url)
+        const chapter = page && listedAt.get(page)
         if (!chapter || chapter.id === id) continue
         if (withoutZeros(chapter.id) === withoutZeros(id) || misreadFrom(url, sortKey, chapter.sortKey))
             folded.push([id, chapter])

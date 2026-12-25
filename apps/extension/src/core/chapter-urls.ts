@@ -90,6 +90,11 @@ export function chapterPage(url: string): string | undefined {
     return `${parsed.hostname.replace(/^www\./, "")}${parsed.pathname.replace(/(?<!\/)\/+$/, "")}${chapterBehindPath(parsed)}`
 }
 
+export function isOtherPageOfSite(url: string, other: string): boolean {
+    const [page, another] = [chapterPage(url), chapterPage(other)]
+    return page !== another && page?.split("/")[0] === another?.split("/")[0]
+}
+
 // A placeholder's address can be the whole site. It names no title, so nothing on the site belongs to it.
 export function isSiteWideUrl(url: string): boolean {
     try {

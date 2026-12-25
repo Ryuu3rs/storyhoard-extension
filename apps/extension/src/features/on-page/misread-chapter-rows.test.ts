@@ -227,6 +227,53 @@ describe("a chapter an older release filed under a number it misread, opened aga
         await expectMovedOnto(`${DETECTED_TITLE}:ext:ch-6`, 6)
     })
 
+    describe.each([
+        ["a page in its hash", `${DATED}#page-2`],
+        ["the old scheme", DATED.replace("https:", "http:")],
+        ["a parameter that says how it is shown", `${DATED}?quality=low`]
+    ])("stored with %s", (_, address) => {
+        const listed = {
+            id: `${DETECTED}:chapter:demo-title:6`,
+            mangaId: DETECTED_TITLE,
+            sourceId: DETECTED,
+            title: "Ch.6",
+            url: DATED,
+            sortKey: 6
+        }
+        const WAYS: Record<string, () => Promise<unknown>> = {
+            visited: () => visitAs(6, DATED),
+            listed: () => recordObservedChapters({ mangaId: DETECTED_TITLE, chapters: [listed] })
+        }
+        it.each(Object.keys(WAYS))("moves it when the chapter is %s", async how => {
+            await readBefore(DETECTED_TITLE, 6.2024, address, { latestChapterNumber: 6.2024 })
+            await db.chapters.put({
+                ...listed,
+                id: `${DETECTED}:chapter:demo-title:13`,
+                url: at("/chapter-13"),
+                sortKey: 13
+            })
+            await WAYS[how]!()
+            const { rows, history, title } = await stored()
+            const [row] = rows.filter(row => row.url !== at("/chapter-13"))
+            expect(rows).toHaveLength(2)
+            expect(row).toMatchObject({ url: DATED, sortKey: 6 })
+            expect(history.map(event => event.chapterId)).toEqual([row!.id, row!.id])
+            expect(unreadChapterCount(title)).toBe(0)
+        })
+    })
+
+    it("is not kept as a half because the site the title was on before has the whole chapter", async () => {
+        await readBefore(DETECTED_TITLE, 14.2, TITLED)
+        const other = { id: "other:chapter:demo-title:14", sourceId: "other", title: "Ch.14", sortKey: 14 }
+        await db.chapters.put({
+            ...other,
+            mangaId: DETECTED_TITLE,
+            url: "https://second.example/manga/demo/chapter-14"
+        })
+        await visitAs(14, TITLED)
+        expect((await stored()).numbers).toEqual([14])
+    })
+
     it("keeps a read number the reader set by hand", async () => {
         await readBefore(DETECTED_TITLE, 6.2024, DATED, { lastReadChapterNumber: 40 })
         await visitDetected(DATED)
