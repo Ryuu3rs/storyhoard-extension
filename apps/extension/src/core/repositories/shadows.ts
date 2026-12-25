@@ -149,7 +149,10 @@ export async function setTimesBack(
                 const untouched = isAsImported(row)
                 const times = setBack([removed[id], imported?.at, ...COMPARED_TIMES.map(time => row[time])])
                 for (const time of COMPARED_TIMES) if (row[time] !== undefined) row[time] = times.get(row[time])!
-                if (removed[id] !== undefined) held[id] = times.get(removed[id])!
+                // The title is here, so it was placed after that removal, also where only the removal was late.
+                const placed = Math.max(row.addedAt, row.placedAt ?? 0)
+                if (isLate(removed[id])) held[id] = Math.min(times.get(removed[id])!, placed - 1)
+                else if (removed[id] !== undefined) held[id] = removed[id]
                 if (imported) {
                     imported.at = times.get(imported.at)!
                     if (untouched) imported.as = readerValues(row)

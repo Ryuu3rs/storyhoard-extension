@@ -164,6 +164,21 @@ describe("a clock that was a day ahead and is right again before the sync", () =
         expect(pushed).toEqual([])
     })
 
+    it("adds a title fresh that was removed then and added again since", async () => {
+        const old = { notes: "old note", readingStatus: "paused" as const, lastReadChapterNumber: 9 }
+        account.holds([pulledRow({ ...old, clientUpdatedAt: NOW - HOUR })])
+        await runAccountSync()
+        await db.manga.delete("t")
+        await recordTombstone("t", undefined, late)
+        vi.setSystemTime(NOW + 1000)
+        await db.manga.put(title({ addedAt: Date.now(), updatedAt: Date.now() }))
+        vi.setSystemTime(NOW + 2000)
+        await runAccountSync()
+
+        for (const row of [(await db.manga.get("t"))!, account.live().get("t")!] as Record<string, unknown>[])
+            for (const field of Object.keys(old)) expect(row[field] ?? null, field).toBeNull()
+    })
+
     it("still lets an import be undone that was made then", async () => {
         vi.setSystemTime(late)
         const { imported } = markImported(title({ lastReadAt: late - HOUR }), 1)
