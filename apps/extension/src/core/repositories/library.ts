@@ -1244,8 +1244,9 @@ export async function switchMangaSource(input: {
 //   * visit rows fold into the list row of the same number, so a chapter stays one row
 //   * the first list a title ever gets is its baseline, not new chapters (see listBaselinePending)
 //   * a list that stops below the known latest never lowers it. Lowering would let the next visit's own
-//     list "advance" it again and announce chapters that are not new, over and over. The caller reports it, unless
-//     the known latest is a number this list's latest was once misread as: that list is complete.
+//     list "advance" it again and announce chapters that are not new, over and over. The caller reports it, and a list
+//     that stops below the chapter the title was read to, unless that number is one this list's latest was once misread
+//     as: that list is complete.
 //   * a row filed under a misread number folds into the list row with its address (see foldMisreadRows)
 //
 // listedFrom: the source link the chapters were read from. A source change (Change source, fix-it "Find
@@ -1296,18 +1297,25 @@ export async function applyUpdateCheckResult(input: {
                     ? current.latestChapterNumber
                     : input.previousLatestChapterNumber
                 const previousId = input.profileListed ? current.latestChapterId : input.previousLatestChapterId
-                const isLower =
+                const { lastReadChapterId, lastReadChapterNumber: read } =
+                    (await db.manga.get(input.mangaId)) ?? current
+                const isBelow = (known: number | undefined): known is number =>
                     input.profileListed === true &&
                     latest !== undefined &&
-                    previousNumber !== undefined &&
-                    latest.sortKey < previousNumber
-                stoppedShort = isLower && misreadFrom(latest.url, previousNumber, latest.sortKey) === undefined
+                    known !== undefined &&
+                    latest.sortKey < known
+                const isLower = isBelow(previousNumber)
+                stoppedShort = [previousNumber, read].some(
+                    known => isBelow(known) && misreadFrom(latest!.url, known, latest!.sortKey) === undefined
+                )
                 if (latest && latest.id !== previousId && !isLower) {
                     const baseline =
                         input.profileListed === true &&
                         (current.listBaselinePending === true ||
                             (previousNumber === undefined && previousId === undefined))
-                    const knownTo = Math.max(previousNumber ?? -1, ...parts.map(part => part.sortKey))
+                    // A chapter below what was read is no news, and with no latest known the title starts at what was read.
+                    const knownTo = Math.max(previousNumber ?? -1, read ?? -1, ...parts.map(part => part.sortKey))
+                    const startsAtRead = previousNumber === undefined && isBelow(read)
                     advanced = !baseline && (!Number.isFinite(latest.sortKey) || latest.sortKey > knownTo)
                     // The source itself may now list a lower latest (a re-slug or a removed chapter), which sync may
                     // then lower too. The new-chapter time is stamped only on a genuine advance, not on a re-slug, so
@@ -1316,14 +1324,16 @@ export async function applyUpdateCheckResult(input: {
                     await db.manga.update(input.mangaId, {
                         ...applyLatest(
                             previousNumber,
-                            {
-                                chapterId: latest.id,
-                                number: Number.isFinite(latest.sortKey) ? latest.sortKey : undefined
-                            },
+                            startsAtRead
+                                ? { chapterId: lastReadChapterId, number: read }
+                                : {
+                                      chapterId: latest.id,
+                                      number: Number.isFinite(latest.sortKey) ? latest.sortKey : undefined
+                                  },
                             now,
                             { isNew: advanced }
                         ),
-                        sourceUrl: latest.url,
+                        ...(startsAtRead ? {} : { sourceUrl: latest.url }),
                         updatedAt: now
                     })
                 }

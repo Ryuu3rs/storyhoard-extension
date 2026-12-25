@@ -120,6 +120,8 @@ export function captureTitle(existing: LibraryManga | undefined, input: CaptureI
             ...(numbered ? { latestChapterNumber: chapter.sortKey } : {})
         })
     }
+    if (existing.sourceId === chapter.sourceId && numbered && isNewRelease(existing, chapter.sortKey))
+        row["latestChapterAt"] = manga.updatedAt
 
     // A chapter page can leak a "<Series> Chapter N" title past the adapter: a clean stored name stays,
     // and a chapter-shaped stored name is replaced by a clean one.
@@ -320,6 +322,11 @@ export function applyLatest(
         ...(isNew ? { latestChapterAt: at } : {})
     } as Partial<LibraryManga>
 }
+
+// Whether a chapter is a release the library learns of now, whatever read found it. What a title's first list holds was
+// there before.
+export const isNewRelease = (title: LibraryManga, number: number): boolean =>
+    title.latestChapterNumber !== undefined && number > title.latestChapterNumber && !title.listBaselinePending
 
 export type RelinkSite = {
     manga: MangaRecord

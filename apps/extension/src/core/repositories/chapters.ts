@@ -9,7 +9,7 @@ import {
 } from "@amr/source-sdk"
 import { trackTitles, db, type LibraryManga, trackKeys, TITLE_STORES } from "../db/database"
 import { rekeyManga } from "./library"
-import { captureTitle, applyLatest, isOnAnotherSite } from "./titles"
+import { captureTitle, applyLatest, isNewRelease, isOnAnotherSite } from "./titles"
 import {
     isVisitRow,
     chapterAddressKey,
@@ -316,7 +316,8 @@ export async function isStillListedFrom(mangaId: string, from: ListedFrom | unde
 // Stores a chapter list a source was asked for outside an update check, by the same rules as applyUpdateCheckResult and
 // under the id the title has here (a moved title keeps the id of its first site, which a source cannot know).
 // Returns the rows as stored, or none when the title is gone or now points somewhere else.
-//   * counted: the listed chapters that may raise the title's latest chapter. They never lower it or announce it.
+//   * counted: the listed chapters that may raise the title's latest chapter. They never lower it or announce it, but a
+//     new one is stamped with the time it was found.
 //   * foldVisits: the list numbers chapters as the visits do, so visit rows move onto their listed rows.
 //   * prune: removes rows the list proves wrong, inside this write.
 //   * keepUnheld: also store the list of a title that was not in the library when the read began (the reader's own
@@ -364,7 +365,9 @@ export async function putChapters(
                 const known = title.latestChapterNumber
                 if (latest && latest.sortKey > (known ?? -1)) {
                     const raised = { chapterId: latest.id, number: latest.sortKey }
-                    await db.manga.update(mangaId, applyLatest(known, raised, Date.now(), { isNew: false }))
+                    const wasPart = partsFiledWhole(stored, listed).some(part => part.sortKey >= latest.sortKey)
+                    const isNew = !wasPart && isNewRelease(title, latest.sortKey)
+                    await db.manga.update(mangaId, applyLatest(known, raised, Date.now(), { isNew }))
                 }
                 return listed
             }),
@@ -1500,7 +1503,8 @@ export async function trackExternalChapter(input: {
                 number > known &&
                 number - known <= MAX_GAP
             ) {
-                const raised = applyLatest(known, { chapterId, number }, now, { isNew: false })
+                const isNew = isNewRelease(manga, number)
+                const raised = applyLatest(known, { chapterId, number }, now, { isNew })
                 const raisedId = manga.id
                 await trackTitles([raisedId], () => db.manga.update(raisedId, raised))
             }

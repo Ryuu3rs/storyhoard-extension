@@ -6619,6 +6619,73 @@ describe("Caught up on a title one device read past the newest listed chapter", 
     )
 })
 
+describe("a site's list that ends below the chapter one device read", () => {
+    const id = "demo:manga:m"
+    const series = "https://demo.example/manga/m"
+    const chapter = (n: number) => ({
+        id: `demo:chapter:m:${n}`,
+        mangaId: id,
+        sourceId: "demo",
+        title: `Ch.${n}`,
+        url: `${series}/chapter-${n}`,
+        sortKey: n
+    })
+    it.each([false, true].flatMap(isNew => SEEDS.map(seed => ({ isNew, seed }))))(
+        "leaves both at what was read, and announces only a chapter after it: $isNew (seed $seed)",
+        async ({ isNew, seed }) => {
+            const [a, b] = await startWith(
+                title(id, { sourceMangaId: "m", mangaUrl: series, lastReadChapterNumber: 10, lastReadAt: 1 })
+            )
+            let end = 3
+            const announced = new Map<Device, number[]>([
+                [a, []],
+                [b, []]
+            ])
+            const check = (device: Device) =>
+                on(device, async () => {
+                    tick()
+                    const result = await applyUpdateCheckResult({
+                        mangaId: id,
+                        chapters: [chapter(end)],
+                        latest: chapter(end),
+                        previousLatestChapterId: undefined,
+                        previousLatestChapterNumber: undefined,
+                        profileListed: true
+                    })
+                    if (result.advanced) announced.get(device)!.push(end)
+                    expect(result.stoppedShort).toBe(end === 3)
+                })
+            const read = () =>
+                on(a, () => {
+                    tick()
+                    const { url } = chapter(12)
+                    return trackExternalChapter({
+                        ...{ url, sourceId: "demo", number: 12, createIfMissing: false },
+                        mangaInfo: { sourceMangaId: "m", mangaUrl: series }
+                    })
+                })
+            const steps = [read, () => check(a), () => check(b), () => sync(a), () => sync(b), () => check(b)]
+            for (const step of shuffle(steps, rng(seed))) await step()
+            await converge(a, b)
+            if (isNew) {
+                end = 13
+                for (const step of shuffle([() => check(a), () => sync(a), () => check(b), () => sync(b)], rng(seed)))
+                    await step()
+                await converge(a, b)
+            }
+            for (const row of [a.manga[0], b.manga[0], account.rows.get(id)]) {
+                expect(row).toMatchObject({ lastReadChapterNumber: 12, latestChapterNumber: isNew ? 13 : 12 })
+                expect(row?.latestResetAt ?? undefined).toBeUndefined()
+                expect(row?.progressResetAt ?? undefined).toBeUndefined()
+            }
+            const told = [...announced.values()]
+            expect(told.every(ends => ends.length <= 1 && ends.every(n => n === 13))).toBe(true)
+            expect(told.flat().length > 0).toBe(isNew)
+            for (const device of [a, b]) await settled(device)
+        }
+    )
+})
+
 describe("the two-device harness", () => {
     // A test that times out leaves its sync running. Under CI load one did, and every test after it found the
     // account sync still busy and pulled nothing.
