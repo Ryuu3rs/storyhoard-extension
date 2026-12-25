@@ -6662,17 +6662,83 @@ describe("a title saved with its site's words around the name", () => {
         expect(a.manga[0]!.lastReadChapterNumber).toBe(9)
     })
 
-    it.each(SEEDS)("never loses the name its reader typed on the account (seed %i)", async seed => {
-        const [a, b] = await startReleased()
-        const rename = async () => {
-            const row = account.rows.get(SLUG)!
-            account.rows.set(SLUG, { ...row, displayTitle: "My Lantern", seq: ++account.seq })
-        }
-        const steps = [() => clean(a), rename, () => sync(a), () => sync(b), () => clean(b)]
+    // The account's own job (weeb-ltd lib/library-titles.ts) gives a title a cleaner name to show, made out of the saved
+    // one. The device's own name for the title stays as it was sent.
+    const showOnAccount = async () => {
+        const { title, displayTitle, ...row } = account.rows.get(SLUG)!
+        const shown = String(title)
+            .replace(/^read\s+manga\s+/i, "")
+            .replace(/\s+-\s+[^-]*scans$/i, "")
+        if (row.deleted || displayTitle || shown === title) return
+        account.rows.set(SLUG, { ...row, title, displayTitle: shown, seq: ++account.seq })
+    }
+    const shownOn = ({ manga: [row] }: Device) => row!.displayTitle ?? row!.title
+    const OF_THE_ACCOUNT = [
+        [`Read Manga ${NAME} Online`, `${NAME} Online`],
+        [`[Manga] ${NAME} - Paper Lamp Scans`, `[Manga] ${NAME}`]
+    ] as const
+
+    describe.each(OF_THE_ACCOUNT)("%s, which the account shows as %s", (name, shown) => {
+        it.each(SEEDS)("gets its real name everywhere, whenever the account names it (seed %i)", async seed => {
+            const [a, b] = await asReleased(() => startWith(saved(named(name))))
+            const steps = [
+                showOnAccount,
+                showOnAccount,
+                () => clean(a),
+                () => clean(b),
+                () => sync(a),
+                () => sync(b),
+                () => on(b, () => readHere(SLUG, 9))
+            ]
+            for (const step of shuffle(steps, rng(seed))) await step()
+            await showOnAccount()
+            await converge(a, b)
+            await showOnAccount()
+            await converge(a, b)
+            expect([shownOn(a), shownOn(b)]).toEqual([NAME, NAME])
+            expect(new Set(names(a, b)).size).toBe(1)
+            for (const device of [a, b]) await settled(device)
+        })
+
+        it("gets it at the update when both devices already show the account's name", async () => {
+            const devices = await asReleased(async () => {
+                const started = await startWith(saved(named(name)))
+                await showOnAccount()
+                await converge(...started)
+                return started
+            })
+            expect(devices.map(shownOn)).toEqual([shown, shown])
+            for (const device of devices) {
+                await clean(device)
+                expect(shownOn(device)).toBe(NAME)
+                expect(device.manga[0]!.displayTitle).toBeUndefined()
+            }
+            await converge(...devices)
+            expect(names(...devices)).toEqual([NAME, NAME, NAME])
+            for (const device of devices) await settled(device)
+        })
+
+        it("does not show the account's name of before once a device has cleaned it", async () => {
+            const [a] = await asReleased(() => startWith(saved(named(name))))
+            await clean(a)
+            const cleaned = shownOn(a)
+            await showOnAccount()
+            await sync(a)
+            expect(shownOn(a)).toBe(NAME)
+            expect(cleaned).toContain(NAME)
+        })
+    })
+
+    it.each(SEEDS)("leaves a name of the account's that says something else (seed %i)", async seed => {
+        const [a, b] = await asReleased(() => startWith(saved()))
+        account.rows.set(SLUG, { ...account.rows.get(SLUG)!, displayTitle: "My Lantern", seq: ++account.seq })
+        const steps = [() => sync(a), () => clean(a), () => sync(b), () => clean(b)]
+        await sync(a)
+        await sync(b)
         for (const step of shuffle(steps, rng(seed))) await step()
         await converge(a, b)
-        for (const { manga } of [a, b]) expect(manga[0]!.displayTitle).toBe("My Lantern")
-        expect(new Set(names(a, b)).size).toBe(1)
+        expect([shownOn(a), shownOn(b)]).toEqual(["My Lantern", "My Lantern"])
+        expect(names(a, b)).toEqual([SAVED, SAVED, SAVED])
         for (const device of [a, b]) await settled(device)
     })
 

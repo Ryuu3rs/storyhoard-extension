@@ -32,11 +32,14 @@ const ADDRESSES: Record<string, (slug: string) => string> = {
     "an id": () => "01HZX4N8Q2W6E9R3T7Y5U1I0PA",
     "another id": () => "3f9c2b71-e4d0-48b6-9a11-0c5d7e8f9a1b",
     "a number in front": slug => `4821-${slug}`,
+    "a number behind": slug => `${slug}-4821`,
+    "with site words": slug => `read-${slug}-online-4821`,
     "a code in front": slug => `7kqz-${slug}`,
     "a second copy": slug => `${slug}-2`,
     "without its last word": slug => slug.split("-").slice(0, -1).join("-"),
     "without its first word": slug => slug.split("-").slice(1).join("-"),
-    "in a folder": slug => `drama/${slug}`
+    "in a folder": slug => `drama/${slug}`,
+    "in a folder of its kind": slug => `manga/${slug}`
 }
 
 const REAL_NAMES = [
@@ -94,6 +97,10 @@ const WITH_SITE_WORDS: ((name: string) => string)[] = [
     name => `Read ${name} Online`,
     name => `Read ${name} Manga Online for Free`,
     name => `${name} Manga Online`,
+    name => `${name} Manga Online for Free`,
+    name => `${name}, Manga Online`,
+    name => `Read Manga ${name}`,
+    name => `${name} Online Manga`,
     name => `${name} Manga`
 ]
 const untagged = (saved: string) => saved.replace(/^[[(]\w+[\])]:?\s*\|?\s*/, "")
@@ -151,6 +158,23 @@ describe("a saved name with a site's words around it", () => {
         expect(wrong).toEqual([])
     })
 
+    it("keeps every such word that is the name's own where the main heading or the address writes it", () => {
+        const cut: string[] = []
+        for (const name of REAL_NAMES.filter(name => !name.startsWith("[")))
+            for (const around of WITH_SITE_WORDS)
+                for (const [address, slug] of Object.entries(ADDRESSES)) {
+                    if (address.startsWith("without")) continue
+                    const saved = around(name)
+                    for (const heading of [name, `${name} Chapter 5`]) {
+                        const got = cleaned(saved, slug(slugOf(name)), pageOf(untagged(saved), heading))
+                        const isWhole = got === undefined || got.includes(name)
+                        if (!isWhole) cut.push(`${saved}, address ${address}, heading ${heading}: ${got}`)
+                    }
+                }
+        expect(cut).toEqual([])
+    })
+
+    // A word the address writes as well is never taken off.
     it("ends as the real name wherever the address spells it or the page's heading does", () => {
         const left: string[] = []
         for (const name of NAMES.filter(name => name !== "Lantern 2"))
@@ -158,6 +182,7 @@ describe("a saved name with a site's words around it", () => {
                 for (const [address, slug] of Object.entries(ADDRESSES)) {
                     if (address.startsWith("without")) continue
                     const saved = around(name)
+                    if (slug(slugOf(name)).includes(slugOf(untagged(saved)))) continue
                     const page = pageOf(untagged(saved), `${name} Chapter 5`)
                     const got = cleaned(saved, slug(slugOf(name)), page)
                     if (got !== name) left.push(`${saved}, address ${address}: ${got}`)
@@ -171,7 +196,11 @@ describe("a saved name with a site's words around it", () => {
         ["[Manga]: Manga Lantern Keeper Read", "4821-lantern-keeper", "Lantern Keeper"],
         ["[Manga]: Manga Lantern Keeper Read", "7kqz-lantern-keeper", "Lantern Keeper"],
         ["[Manga]: Manga Lantern Keeper Read", "drama/lantern-keeper", "Lantern Keeper"],
+        ["[Manga]: Manga Lantern Keeper Read", "lantern-keeper-4821", "Lantern Keeper"],
+        ["[Manga]: Manga Lantern Keeper Read", "manga/lantern-keeper", "Lantern Keeper"],
         ["[Manga]: Manga Lantern Keeper Read", "48213", undefined],
+        ["[Manga]: Manga 100 Lanterns 2 Read", "100-lanterns-2", "100 Lanterns 2"],
+        ["[Manga]: Manga Blade Song Online Read", "blade-song-online-4821", "Blade Song Online"],
         ["[Manga] 100 Lanterns", "100-lanterns", "100 Lanterns"],
         ["[Manga]: Manga 100 Lanterns Read", "100-lanterns", "100 Lanterns"],
         ["[Manga] Lantern Keeper", "manga-lantern-keeper", "Lantern Keeper"],
@@ -182,10 +211,44 @@ describe("a saved name with a site's words around it", () => {
         ["[Manga]: Manga Lantern Keeper (Remake) Read", "lantern-keeper-remake", "Lantern Keeper (Remake)"],
         ["Manga Lantern Keeper Read", "lantern-keeper", "Lantern Keeper"],
         ["Read Lantern Keeper Manga Online", "lantern-keeper", "Lantern Keeper"],
+        ["Silent Harbor Manga Online", "silent-harbor", "Silent Harbor"],
+        ["Silent Harbor Manga Online for Free", "silent-harbor", "Silent Harbor"],
+        ["Read Manga Silent Harbor", "silent-harbor", "Silent Harbor"],
+        ["Silent Harbor Manga Online", "silent-harbor-manga", undefined],
+        ["Silent Harbor Online Manga", "silent-harbor", undefined],
+        ["Silent Harbor Light Novel", "silent-harbor", undefined],
+        ["Read Lantern Keeper, Manga Online", "lantern-keeper", "Lantern Keeper"],
+        ["[Manga] Lantern Keeper, Read Online", "lantern-keeper", "Lantern Keeper"],
+        ["Read Lantern Keeper!, Online", "lantern-keeper", "Lantern Keeper!"],
         ["Lantern Keeper Manga", "lantern-keeper", undefined],
         ["[Manga]", "lantern-keeper", undefined]
     ])("without its page: %s at %s", (saved, slug, name) => {
         expect(cleaned(saved, slug)).toBe(name)
+    })
+
+    // [saved name, address, main heading, name]
+    it.each([
+        ["Blade Song Online Manga", "blade-song-online-4821", "Blade Song Online Chapter 2", "Blade Song Online"],
+        ["Blade Song Online Manga", "read-blade-song-online", "Blade Song Online Chapter 2", "Blade Song Online"],
+        ["[Manga]: Manga Blade Song Online Read", "blade-song-online-manga", "Blade Song Online", "Blade Song Online"],
+        ["Blade Song Online Manga", "48213", "Blade Song Online Chapter 2", "Blade Song Online"],
+        ["Blade Song Online Manga", "blade-song", "Blade Song Online Chapter 2", "Blade Song Online"],
+        ["Dream For Free Manga", "dream-for-free-4821", "Dream For Free Chapter 2", "Dream For Free"],
+        ["Dream For Free Manga", "48213", "Dream For Free Chapter 2", "Dream For Free"],
+        ["Read Me Twice Manga", "read-me-twice-4821", "Read Me Twice Chapter 2", "Read Me Twice"],
+        ["Read Me Twice Manga", "48213", "Read Me Twice Chapter 2", "Read Me Twice"],
+        ["Lantern Keeper, Manga", "lantern-keeper", "Lantern Keeper", "Lantern Keeper"],
+        // The heading has the site's words too, in a site's order, and the address names the series without them.
+        ["Read Lantern Keeper Online Manga", "lantern-keeper-of-7", "Read Lantern Keeper Online", "Lantern Keeper"],
+        ["Read Lantern Keeper Manga Online", "48213", "Lantern Keeper Manga Online", "Lantern Keeper Manga"]
+    ])("on its page: %s at %s, main heading %s", (saved, slug, heading, name) => {
+        expect(cleaned(saved, slug, pageOf(untagged(saved), heading))).toBe(name)
+    })
+
+    it("a name whose words a share title has, but not in a row, is not one of that page", () => {
+        const page = pageOf("Read Blade Song Manga Online Free", "Blade Song")
+        expect(cleaned("Blade Song Online", "blade-song", page)).toBeUndefined()
+        expect(cleaned("Blade Song Manga", "blade-song", page)).toBe("Blade Song")
     })
 
     it("needs a share title of the page that writes the words when only the heading leaves them out", () => {

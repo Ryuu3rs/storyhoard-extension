@@ -1119,7 +1119,7 @@ describe("a title that gets its real name back (takeCleanName)", () => {
         sites: (await db.versions.toArray()).map(row => [row.sourceId, row.workKey]).sort(),
         pins: await db.workOverrides.toArray()
     })
-    const clean = (id = "demo:manga:a", from = SAVED) => intents.takeCleanName(id, from, real)
+    const clean = (id = "demo:manga:a") => intents.takeCleanName(id, { title: SAVED }, real)
 
     beforeEach(() => db.workOverrides.clear())
 
@@ -1154,6 +1154,15 @@ describe("a title that gets its real name back (takeCleanName)", () => {
         })
     })
 
+    it("takes the place of the name the account made out of the old one, and leaves the account's cover", async () => {
+        const shown = { displayTitle: "[Manga] Night Walker" }
+        const cover = { displayCoverUrl: `${HOST}/fixed.jpg` }
+        await db.manga.put(saved(undefined, { ...shown, ...cover }))
+        expect(await intents.takeCleanName("demo:manga:a", { title: SAVED, ...shown }, real)).toBe(true)
+        const row = await db.manga.get("demo:manga:a")
+        expect(row).toEqual({ ...saved(), ...real, ...cover, pageName: "Night Walker" })
+    })
+
     it("does not trade the site already preferred under the real name", async () => {
         await db.manga.bulkPut([saved(), title("demo:manga:b")])
         await db.versions.put(site("second", OLD))
@@ -1173,7 +1182,7 @@ describe("a title that gets its real name back (takeCleanName)", () => {
     })
 
     it.each([
-        ["its reader named", saved(undefined, { displayTitle: "My Walker" })],
+        ["the account has a name for by now", saved(undefined, { displayTitle: "My Walker" })],
         ["that has another name by now", title("demo:manga:a", { title: "Walker of Nights" })],
         ["that is gone", undefined]
     ])("writes nothing for a title %s", async (_, row) => {

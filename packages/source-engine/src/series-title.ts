@@ -17,9 +17,9 @@ const PADDING_WORD = String.raw`(?:${TYPE_WORD}|read|online|for\s+free)`
 // "[Manga]: ", "(Manhwa) - ", "[Webtoon] | ": a type word alone in brackets, and the separator after it.
 const TYPE_TAG = new RegExp(String.raw`^\s*[[(]\s*${TYPE_WORD}\s*[\])]\s*(?:[-:|${DASHES}${MARKS}]{1,2}\s*)?`, "i")
 
-// What sets a padding word off from the name next to it: spaces, or a colon or bar, or a spaced dash.
+// What sets a padding word off from the name next to it: spaces, or a comma, colon or bar, or a spaced dash.
 // "Manga-ka" and "Re:Monster" are one word here.
-const GAP = String.raw`(?:\s*[:|]\s*|\s+[-${DASHES}${MARKS}]{1,2}\s+|\s+)`
+const GAP = String.raw`(?:\s*[,:|]\s*|\s+[-${DASHES}${MARKS}]{1,2}\s+|\s+)`
 const LEADING_PADDING = new RegExp(String.raw`^(?:${TYPE_WORD}|read)${GAP}`, "i")
 const TRAILING_PADDING = new RegExp(String.raw`${GAP}(?:${TYPE_WORD}|read|online|free|for\s+free)$`, "i")
 const PADDING_ONLY = new RegExp(String.raw`(?<![\p{L}\p{N}])${PADDING_WORD}(?![\p{L}\p{N}])`, "giu")
@@ -91,6 +91,9 @@ function paddingVariants(title: string): Array<{ text: string; key: string; stri
     }
     return variants.sort((a, b) => a.strips - b.strips)
 }
+
+// What a title can be once the padding is off, without its type tag: whole first, then with ever more words taken off.
+export const titleForms = (title: string): string[] => paddingVariants(withoutTypeTag(title)).map(({ text }) => text)
 
 // True when a title begins or ends in words that can be a site's: a type tag, a type word or a reading word.
 export function hasTitlePadding(title: string): boolean {

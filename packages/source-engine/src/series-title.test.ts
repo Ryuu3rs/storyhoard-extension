@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest"
-import { hasTitlePadding, isTitlePadding, tidySeriesTitle } from "./series-title"
+import { hasTitlePadding, isTitlePadding, tidySeriesTitle, titleForms } from "./series-title"
 
 describe("tidySeriesTitle", () => {
     it("drops a leading bracketed type tag and the separator after it", () => {
@@ -130,5 +130,26 @@ describe("hasTitlePadding", () => {
         expect(hasTitlePadding("Mangaka of the North")).toBe(false)
         expect(hasTitlePadding("Manga")).toBe(false)
         expect(hasTitlePadding("[Manga]")).toBe(false)
+    })
+})
+
+describe("titleForms", () => {
+    it("gives the name whole first, then with ever more of the words around it taken off", () => {
+        expect(titleForms("[Manga]: Read Blade Song Online Manga")).toEqual([
+            "Read Blade Song Online Manga",
+            "Read Blade Song Online",
+            "Blade Song Online Manga",
+            "Read Blade Song",
+            "Blade Song Online",
+            "Blade Song"
+        ])
+        expect(titleForms("Lantern Keeper")).toEqual(["Lantern Keeper"])
+        expect(titleForms("[Manga]")).toEqual([])
+    })
+
+    it("takes the comma that sets such a word off along with it", () => {
+        expect(titleForms("Lantern Keeper, Manga Online").at(-1)).toBe("Lantern Keeper")
+        expect(tidySeriesTitle("Read Lantern Keeper, Manga Online", { slug: "lantern-keeper" })).toBe("Lantern Keeper")
+        expect(tidySeriesTitle("Eat, Read, Dream Online")).toBe("Eat, Read, Dream Online")
     })
 })

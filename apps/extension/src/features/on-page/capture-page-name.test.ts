@@ -428,6 +428,36 @@ describe("a name saved with the site's words around it", () => {
         expect(executeScript).toHaveBeenCalledTimes(1)
     })
 
+    it.each([
+        ["blade-song-online-4821", "Blade Song Online Manga"],
+        ["read-blade-song-online", "Blade Song Online Manga"],
+        ["blade-song-online-manga", saved("Blade Song Online")],
+        ["48213", "Blade Song Online Manga"],
+        ["blade-song", "Blade Song Online Manga"]
+    ])("keeps the 'Online' its page's main heading writes, at the address %s", async (slug, name) => {
+        await seedTitle(slug, name)
+        await cleanSavedNames()
+        for (const chapter of [2, 3])
+            await visit(slug, chapter, shared(name.replace(/^\[Manga\]: /, ""), `Blade Song Online Chapter ${chapter}`))
+        expect(await nameOf(slug)).toBe("Blade Song Online")
+    })
+
+    it("a name from a catalogue keeps the 'Online' that a site's titles have only among other words", async () => {
+        await seedTitle("blade-song", "Blade Song Online", { anilistId: 555 })
+        await visit("blade-song", 2, shared("Read Blade Song Manga Online Free", "Blade Song"))
+        expect(await nameOf("blade-song")).toBe("Blade Song Online")
+    })
+
+    it("a name the account shows is put right at the visit too, once the page tells its words from the name", async () => {
+        const more = { displayTitle: "Tide Singer Manga" }
+        await seedTitle("tide-singer", "Tide Singer Manga - Paper Lamp Scans", more)
+        await cleanSavedNames()
+        expect(await row("tide-singer")).toMatchObject(more)
+        await visit("tide-singer", 2, shared("Tide Singer Manga", "Tide Singer"))
+        expect(await nameOf("tide-singer")).toBe("Tide Singer")
+        expect(await row("tide-singer")).not.toHaveProperty("displayTitle")
+    })
+
     it("tries again when the page could not be read yet", async () => {
         await seedTitle("ember-road", "Ember Road Manga")
         const { ogTitle, heading } = shared("Ember Road Manga", "Ember Road")
@@ -439,7 +469,7 @@ describe("a name saved with the site's words around it", () => {
     })
 
     it.each([
-        ["a name its reader typed", { displayTitle: "My Keeper" }],
+        ["a title the account has another name for", { displayTitle: "My Keeper" }],
         ["a title from a catalog", { id: "anilist:9", sourceId: "anilist.co" }],
         ["an imported title", { id: "import:9", sourceId: "import" }],
         ["a title found on the account's site", { id: "weeb:9", sourceId: "weeb.ltd" }],
@@ -456,12 +486,10 @@ describe("a name saved with the site's words around it", () => {
         await seedTitle("lantern-keeper", saved("Lantern Keeper"))
         const stale = await db.manga.toArray()
         await db.manga.update(mangaIdOf("lantern-keeper"), { title: "Another Name", normalizedTitle: "another name" })
-        const query = db.manga.where.bind(db.manga)
-        vi.spyOn(db.manga, "where").mockImplementationOnce(((index: string) => {
-            query(index)
-            return { startsWithAnyOf: () => ({ toArray: async () => stale }) }
-        }) as never)
+        const looked = vi.spyOn(db.manga, "filter").mockReturnValueOnce({ toArray: async () => stale } as never)
         await cleanSavedNames()
+        expect(looked).toHaveBeenCalledTimes(1)
         expect(await nameOf("lantern-keeper")).toBe("Another Name")
+        looked.mockRestore()
     })
 })

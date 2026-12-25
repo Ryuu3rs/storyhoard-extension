@@ -1,5 +1,5 @@
 import type { ChapterRecord } from "@amr/contracts"
-import { hasTitlePadding, stripSlugHash } from "@amr/source-engine"
+import { hasTitlePadding, hintedSeriesTitle, stripSlugHash } from "@amr/source-engine"
 import {
     SourceChallengeError,
     SourceRequestError,
@@ -688,36 +688,42 @@ async function readPageName(tabId: number, pageUrl: URL): Promise<PageNameSignal
 
 const asKey = (name: string): string => name.toLocaleLowerCase("en").replace(/\s+/g, " ")
 
-// A title whose saved name can have a site's words around it. A name out of a catalog or typed by the reader has none,
-// and a built-in source gives its own again at every visit. Longer names than any page text is read in stay as they are.
-const canHaveSiteWords = (title: LibraryManga): boolean =>
-    title.title.length <= 400 &&
-    hasTitlePadding(title.title) &&
-    !title.displayTitle &&
-    title.sourceMangaId !== undefined &&
-    !/^(?:anilist|import|weeb):/.test(title.id) &&
-    (isProfileSource(title.sourceId) || getSourceById(title.sourceId) === undefined)
+// A title whose saved name can have a site's words around it, or the name the account shows for it, which the account
+// makes out of the saved one. A name out of a catalog has none, and a built-in source gives its own again at every visit.
+// Longer names than any page text is read in stay as they are.
+function canHaveSiteWords({ id, title, displayTitle = "", sourceId, sourceMangaId }: LibraryManga): boolean {
+    const names = [displayTitle, title]
+    return (
+        names.some(name => hasTitlePadding(name)) &&
+        names.every(name => name.length <= 400) &&
+        sourceMangaId !== undefined &&
+        !/^(?:anilist|import|weeb):/.test(id) &&
+        (isProfileSource(sourceId) || getSourceById(sourceId) === undefined)
+    )
+}
 
 // Gives the title its real name back, as far as its address or the given page shows it. The name it has now, if any.
+// The account's name for it is looked at first: it has fewer words that are not the title's. One without a site's words
+// that says something else is left to the account.
 async function takeOffSiteWords(
     title: LibraryManga,
     page?: { host: string; signals: PageNameSignals }
 ): Promise<string | undefined> {
-    const { sourceMangaId: slug = "", sourceId } = title
-    const name = nameInSiteWords(title.title, { slug, host: page?.host ?? "" }, page?.signals)
-    if (!name || !(await takeCleanName(title.id, title.title, { title: name, normalizedTitle: asKey(name) }))) return
+    const { title: saved, displayTitle = "", sourceMangaId: slug = "", sourceId } = title
+    const cleaned = (name: string) => nameInSiteWords(name, { slug, host: page?.host ?? "" }, page?.signals)
+    // A name given here can meet the one the account made of the old name.
+    const isOutdated = isNameGivenHere(title) && hintedSeriesTitle(displayTitle, { heading: saved }) !== undefined
+    const name = isOutdated ? saved : (cleaned(displayTitle) ?? cleaned(saved))
+    if (!name || (displayTitle && !hasTitlePadding(displayTitle) && asKey(displayTitle) !== asKey(name))) return
+    if (!(await takeCleanName(title.id, title, { title: name, normalizedTitle: asKey(name) }))) return
     diag.info("capture", "Site words taken off a saved name", { source: sourceId, title: name })
     return name
 }
 
-// What a saved name with a site's words in front starts with, as the library's name index has it.
-const SITE_WORDS_IN_FRONT = ["[", "(", "manga", "manhwa", "manhua", "web", "comic", "light novel", "novel", "read"]
-
 // Titles saved before a page's name was read without the site's words, also on a device that still saves them so, get
 // their real name back where their address shows it, without waiting for a visit.
 export async function cleanSavedNames(): Promise<void> {
-    const found = await db.manga.where("normalizedTitle").startsWithAnyOf(SITE_WORDS_IN_FRONT).toArray()
-    for (const title of found.filter(canHaveSiteWords)) await takeOffSiteWords(title)
+    for (const title of await db.manga.filter(canHaveSiteWords).toArray()) await takeOffSiteWords(title)
 }
 
 // The name an older release cut, when the library holds a title under it and none under the whole one but those their
@@ -777,7 +783,7 @@ export async function nameTitleFromPage(input: {
     const stored = await db.manga.get(input.mangaId)
     if (!stored) return { outcome: "kept" }
     const isPlaceholder = isPlaceholderName(stored, input.sourceMangaId)
-    const settledKey = `${input.mangaId}\n${stored.title}`
+    const settledKey = `${input.mangaId}\n${stored.displayTitle ?? stored.title}`
     if (!isPlaceholder) {
         const canClean = canHaveSiteWords(stored)
         const cleaned = canClean ? await takeOffSiteWords(stored) : undefined

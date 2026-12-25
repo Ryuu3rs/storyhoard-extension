@@ -35,6 +35,7 @@ export {
     hintedSeriesTitle,
     isTitlePadding,
     tidySeriesTitle,
+    titleForms,
     type SeriesTitleHints
 } from "./series-title"
 export { probeSource, type ProbeReport, type ProbeStage } from "./probe"

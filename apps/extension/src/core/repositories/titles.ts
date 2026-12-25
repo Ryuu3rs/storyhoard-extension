@@ -731,14 +731,18 @@ async function refile(oldName: string, newName: string): Promise<void> {
     })
 }
 
-// The real name of a title saved as `saved`, with a site's words around it, kept as a name given on this device (see
-// pageName). False, with nothing written, when the title has another name by now, is gone, or shows a name of its
-// reader's own.
-export async function takeCleanName(mangaId: string, saved: string, name: TitleName): Promise<boolean> {
+// The real name of a title saved with a site's words around it, kept as a name given on this device (see pageName). The
+// account's own name for the title was made out of the old one and goes with it, as it does on the account. False, with
+// nothing written, when either name is not the one in `saved` by now or the title is gone.
+export async function takeCleanName(
+    mangaId: string,
+    saved: Pick<LibraryManga, "title" | "displayTitle">,
+    name: TitleName
+): Promise<boolean> {
     return db.transaction("rw", [db.manga, db.versions, db.workOverrides], async () => {
         const row = await db.manga.get(mangaId)
-        if (!row || row.title !== saved || row.displayTitle) return false
-        await writeTitle(mangaId, { ...name, pageName: name.title })
+        if (!row || row.title !== saved.title || row.displayTitle !== saved.displayTitle) return false
+        await writeTitle(mangaId, { ...name, pageName: name.title, displayTitle: undefined })
         await refile(row.title, name.title)
         return true
     })

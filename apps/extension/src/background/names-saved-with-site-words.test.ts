@@ -20,23 +20,35 @@ type Saved = {
     heading: string
     updated: string
     visited: string
+    // The name the account made out of the saved one, which the library shows.
     displayTitle?: string
 }
 const certain = (as: string, name: string): Saved => ({ as, heading: name, updated: name, visited: name })
 const byItsPage = (as: string, name: string): Saved => ({ as, heading: name, updated: as, visited: name })
 const real = (as: string): Saved => ({ as, heading: as, updated: as, visited: as })
+const shownAs = (displayTitle: string, saved: Saved): Saved => ({ ...saved, displayTitle })
 const NAMES: Record<string, Saved> = {
     "plain-added": certain("[Manga]: Manga Plain Added Read", "Plain Added"),
     "plain-seen": certain("[Manga]: Manga Plain Seen Read", "Plain Seen"),
     "file-added": certain("(Manhwa) - FILE Added", "FILE Added"),
     "file-seen": certain("Read File Seen Manga Online for Free", "File Seen"),
-    "plain-beside-bare": byItsPage("Plain Beside Bare Manga", "Plain Beside Bare"),
+    "plain-on-www": certain("Plain On Www Manga Online", "Plain On Www"),
+    "plain-on-bare": shownAs("Plain On Bare Online", certain("Read Manga Plain On Bare Online", "Plain On Bare")),
+    "plain-then-www": shownAs(
+        "[Manga] Plain Then Www",
+        certain("[Manga] Plain Then Www - Paper Lamp Scans", "Plain Then Www")
+    ),
+    "page-added": shownAs("Page Added", certain("Read Manga Page Added", "Page Added")),
+    "plain-beside-bare": shownAs(
+        "Plain Beside Bare Manga",
+        byItsPage("Plain Beside Bare Manga - Paper Lamp Scans", "Plain Beside Bare")
+    ),
     "plain-beside-www": byItsPage("Plain Beside Www Webtoon", "Plain Beside Www"),
     // Its site has the name of the series, so a heading of only that name would be the site's.
     "query-seen": byItsPage("Query Seen Twice Comics", "Query Seen Twice"),
     "dot-added": real("Dot Added Online"),
     "dot-seen": real("Read Dot Seen Twice"),
-    "id-added": { ...real("[Manga]: Manga Id Added Read"), displayTitle: "The Name I Typed" }
+    "id-added": shownAs("The Other Name", real("[Manga]: Manga Id Added Read"))
 }
 const lowercase = (name: string) => name.toLowerCase().replace(/\s+/g, " ")
 
@@ -73,15 +85,15 @@ const namesIn = (device: SavedDevice) => {
 const wanted = (when: "updated" | "visited") =>
     Object.fromEntries(Object.entries(NAMES).map(([slug, name]) => [slug, name[when]]))
 const nameless = (row: LibraryManga) => {
+    const { title: _title, normalizedTitle: _key, pageName: _given, displayTitle: _shown, ...rest } = row
     // The update looks up genres as well.
-    const { title: _title, normalizedTitle: _key, pageName: _given, metadataUpdatedAt: _looked, ...rest } = row
-    return rest
+    return { ...rest, metadataUpdatedAt: undefined }
 }
 
 const openAll = async (worker: Awaited<ReturnType<typeof startWorker>>, chapter: 0 | 1 | 2 | 3) => {
     for (const site of SITES.filter(({ name }) => NAMES[name])) {
         // On the address its site was added from.
-        const www = site.host === "plain-on-www.example"
+        const www = ["plain-on-www.example", "plain-then-www.example"].includes(site.host)
         await worker.visit(site.at(site.before[chapter]![0], { www }))
     }
 }
@@ -96,7 +108,9 @@ describe("titles 0.35.3 saved with their site's words around the name", () => {
         const before = titlesIn(library)
         for (const [slug, row] of titlesIn(device)) {
             expect(row.normalizedTitle, slug).toBe(lowercase(row.title))
-            expect(nameless(row), slug).toEqual(nameless(before.get(slug)!))
+            const old = before.get(slug)!
+            expect(nameless(row), slug).toEqual(nameless(old))
+            expect(row.displayTitle, slug).toBe(row.title === old.title ? old.displayTitle : undefined)
         }
         const [backup] = rowsOf<{ reason: string; envelope: { data: { manga: LibraryManga[] } } }>(device, "backups")
             .filter(({ reason }) => reason === "pre-update")
