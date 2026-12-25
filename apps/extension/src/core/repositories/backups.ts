@@ -24,8 +24,6 @@ import {
     sourceLinkRecordSchema,
     readingProgressSchema
 } from "@amr/contracts"
-import { isNumberedChapter } from "@amr/source-sdk"
-import { chapterPage } from "../chapter-urls"
 import { type SourcePref, sanitizeSourceName } from "../source-labels"
 import { isPublicCoverUrl } from "../cover-url"
 import { normalizeTitle } from "@amr/normalize"
@@ -45,6 +43,7 @@ import {
 import { FIELD_GROUPS, RESET_STAMPS } from "./title-fields"
 import { isOnAnotherSite, mergeTitleRows } from "./titles"
 import { foldRowsOnto } from "./chapters"
+import { matchReadings } from "./history"
 import { incomingArchProfileRow } from "./sources"
 import { restoreSourceLink } from "./shadows"
 import { impliedSourceLink, isLaterMove, onSourceOf, settledCopy } from "./title-site"
@@ -557,6 +556,19 @@ function mergeManga(
     return site ? onSourceOf(site.of, merged, site.list) : merged
 }
 
+const byId = <T extends { id: string }>(rows: readonly (T | undefined)[]): Map<string, T> =>
+    new Map(rows.flatMap(row => (row ? [[row.id, row]] : [])))
+
+// Progress isn't covered by mergeManga's position rules. Take the fresher record by updatedAt, but ratchet `completed`
+// one-way: a chapter marked completed locally must never regress to incomplete from an import (matching saveProgress's
+// own ratchet), even if the imported record is newer.
+function fresherProgress(held: ReadingProgress | undefined, p: ReadingProgress): ReadingProgress {
+    if (!held) return p
+    const base = p.updatedAt >= held.updatedAt ? p : held
+    const completed = held.completed || p.completed
+    return base === held && completed === held.completed ? held : { ...base, completed }
+}
+
 // The chapter list of each title.
 function listsOf(chapters: readonly ChapterRecord[]): Map<string, ChapterRecord[]> {
     const lists = new Map<string, ChapterRecord[]>()
@@ -838,7 +850,7 @@ export async function importDatabase(
         storesWithRows([
             ["sourceLinks", [...sourceLinksToWrite, ...movedByFile]],
             ["chapters", [...chaptersToWrite, ...movedByFile, ...notListed]],
-            ["progress", candidateProgress],
+            ["progress", [...candidateProgress, ...historyToWrite]],
             ["historyEvents", historyToWrite],
             ["pageBookmarks", bookmarksToWrite],
             ["workOverrides", data.workOverrides],
@@ -868,9 +880,17 @@ export async function importDatabase(
                             () => db.manga.bulkPut(mangaToWrite)
                         )
                     }
-                    // Read before the file's rows take the place of the library's.
+                    // Told apart before the file's rows take the place of the library's.
                     const stored = historyToWrite.length > 0 ? await db.historyEvents.toArray() : []
-                    const heldRows = await db.chapters.bulkGet(stored.map(h => h.chapterId))
+                    const readIds = new Set([...stored, ...historyToWrite].map(reading => reading.chapterId))
+                    const rowsHere = byId(await db.chapters.bulkGet([...readIds]))
+                    const rowsInFile = byId(data.chapters)
+                    const { added, renamed, sameAs } = matchReadings(
+                        historyToWrite,
+                        stored,
+                        id => rowsInFile.get(id),
+                        id => rowsHere.get(id)
+                    )
                     if (movedByFile.size > 0) await db.sourceLinks.bulkDelete([...movedByFile])
                     if (sourceLinksToWrite.length > 0) await db.sourceLinks.bulkPut(sourceLinksToWrite)
                     // A record that lost a value never takes the place of a whole one.
@@ -878,55 +898,24 @@ export async function importDatabase(
                     const storedIds = new Set(await db.chapters.where("id").anyOf(damaged).primaryKeys())
                     const wholeChapters = chaptersToWrite.filter(row => !isDamaged(row) || !storedIds.has(row.id))
                     if (wholeChapters.length > 0) await db.chapters.bulkPut(wholeChapters)
-                    if (candidateProgress.length > 0) {
-                        // Progress isn't covered by mergeManga's position rules. Take the fresher
-                        // record by updatedAt, but ratchet `completed` one-way: a chapter marked
-                        // completed locally must never regress to incomplete from an import (matching
-                        // saveProgress's own ratchet), even if the imported record is newer.
-                        const existingProgress = await db.progress.bulkGet(candidateProgress.map(p => p.chapterId))
-                        const progressToWrite: ReadingProgress[] = []
-                        candidateProgress.forEach((p, i) => {
-                            const existing = existingProgress[i]
-                            if (!existing) {
-                                progressToWrite.push(p)
-                                return
-                            }
-                            const base = p.updatedAt >= existing.updatedAt ? p : existing
-                            const completed = existing.completed || p.completed
-                            if (base === existing && completed === existing.completed) return // no change
-                            progressToWrite.push({ ...base, completed })
-                        })
-                        if (progressToWrite.length > 0) await db.progress.bulkPut(progressToWrite)
+                    if (candidateProgress.length > 0 || sameAs.size > 0) {
+                        const ids = [...candidateProgress.map(p => p.chapterId), ...sameAs.keys(), ...sameAs.values()]
+                        const held = (await db.progress.bulkGet([...new Set(ids)])).flatMap(p => p ?? [])
+                        const heldIds = new Map(held.map(p => [p.chapterId, p]))
+                        const merged = new Map<string, ReadingProgress>()
+                        for (const p of [...held, ...candidateProgress]) {
+                            const id = sameAs.get(p.chapterId) ?? p.chapterId
+                            merged.set(id, fresherProgress(merged.get(id), p))
+                        }
+                        await db.progress.bulkDelete([...sameAs.keys()])
+                        await db.progress.bulkPut(
+                            [...merged].flatMap(([chapterId, p]) =>
+                                p === heldIds.get(chapterId) ? [] : { ...p, chapterId }
+                            )
+                        )
                     }
-                    if (historyToWrite.length > 0) {
-                        // History carries no stable natural key, so re-importing the same backup or a
-                        // routine sync:pull (both merge without clearing) would multiply events and
-                        // inflate stats. An event of the file is a stored one of the same title, type and moment
-                        // when it names the same chapter: by its id, or by its page or number, as the library can
-                        // hold that chapter under another id by now. Without a chapter row only the id can tell.
-                        // Two events of the file are the same by id only, so a stored event stands for one of
-                        // them, and for the one with its own id when the file has that.
-                        const namesOf = (h: Omit<HistoryEvent, "id">, row?: ChapterRecord) =>
-                            [h.chapterId]
-                                .concat((row && chapterPage(row.url)) ?? [])
-                                .concat(isNumberedChapter(row?.sortKey) ? String(row!.sortKey) : [])
-                                .map(name => `${h.mangaId}|${h.type}|${h.occurredAt}|${name}`)
-                        const inFile = new Set(historyToWrite.flatMap(h => namesOf(h)))
-                        const known = new Map<string, string[]>()
-                        stored.forEach((h, at) => {
-                            const names = namesOf(h, inFile.has(namesOf(h)[0]!) ? undefined : heldRows[at])
-                            for (const name of names) known.set(name, names)
-                        })
-                        const fileRows = new Map(data.chapters.map(row => [row.id, row]))
-                        const historyDeduped = historyToWrite.filter(h => {
-                            const names = namesOf(h, fileRows.get(h.chapterId))
-                            if (!inFile.delete(names[0]!)) return false
-                            const same = names.map(name => known.get(name)).find(Boolean)
-                            for (const name of same ?? []) known.delete(name)
-                            return !same
-                        })
-                        if (historyDeduped.length > 0) await db.historyEvents.bulkAdd(historyDeduped)
-                    }
+                    if (renamed.length > 0) await db.historyEvents.bulkPut(renamed)
+                    if (added.length > 0) await db.historyEvents.bulkAdd(added)
                     // The rows of the site a title is not on, now that everything read of them is in.
                     const fromFile = new Set(chaptersToWrite.map(row => row.id))
                     for (const title of mangaToWrite) {

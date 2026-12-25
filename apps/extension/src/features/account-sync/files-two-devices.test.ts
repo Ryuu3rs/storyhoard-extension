@@ -33,6 +33,7 @@ const { titleSourcesHandlers } = await import("../titles/handlers")
 const { runAccountSync } = await import("./account-handlers")
 const { importHandlers } = await import("../imports/handlers")
 const { libraryHandlers } = await import("../library/handlers")
+const { saveProgress } = await import("../../core/repositories/progress")
 const { dataSyncSettingsHandlers } = await import("../data-sync/data-sync-settings-handlers")
 const { listChaptersForSource } = await import("../sources/sources")
 const ctx = { sender: {} as never }
@@ -332,6 +333,66 @@ describe("files, moves and adds on two devices of one account", { timeout: 30_00
                     readingStatus: "dropped",
                     notes: "mine",
                     rating: 4
+                })
+            }
+        }
+    )
+
+    // A chapter read before a move has no row left on the device that moved the title, and goes by a chapter of the new
+    // site on a device that took its copy.
+    it.each(Array.from({ length: 24 }, (_, i) => i + 1))(
+        "what was read counts once, however often they take each other's copy (%i)",
+        async seed => {
+            const [a, b] = await twoDevices()
+            const readAt = new Map<number, number>()
+            const copies: unknown[] = []
+            const read = (number: number) => async () => {
+                const { sourceId } = (await db.manga.get(ID))!
+                const updatedAt = Date.now()
+                readAt.set(updatedAt, number)
+                const page = { pageIndex: 0, pageCount: 1, completed: true }
+                await saveProgress({ mangaId: ID, chapterId: `${sourceId}:${number}`, ...page, updatedAt })
+            }
+            const share = async () => {
+                copies.push(
+                    structuredClone(await dataSyncSettingsHandlers["data:export"]!({ type: "data:export" }, ctx))
+                )
+            }
+            const take = async () => {
+                const envelope = copies.at(-1)
+                if (envelope)
+                    await dataSyncSettingsHandlers["data:import"]!({ type: "data:import", envelope } as never, ctx)
+            }
+            const everyone = [share, share, take, take, take]
+            const work = [
+                ...[read(1), read(2), read(3), steps.move, ...everyone].map(step => () => on(a, step)),
+                ...[read(4), read(5), read(6), ...(seed % 2 ? [steps.move] : []), ...everyone].map(
+                    step => () => on(b, step)
+                ),
+                ...[a, b].map(device => () => sync(device))
+            ]
+            for (const act of shuffled<() => Promise<unknown>>(work, seed)) await act()
+            for (const [from, to] of [
+                [a, b],
+                [b, a],
+                [a, b],
+                [b, a]
+            ] as const) {
+                await on(from, share)
+                await on(to, take)
+                await on(to, take)
+            }
+
+            for (const device of [a, b]) {
+                await on(device, async () => {
+                    const numbers = new Map((await db.chapters.toArray()).map(chapter => [chapter.id, chapter.sortKey]))
+                    const events = (await db.historyEvents.toArray()).filter(event => event.type === "completed")
+                    expect(events.map(event => event.occurredAt).sort()).toEqual([...readAt.keys()].sort())
+                    for (const { chapterId, occurredAt } of events) {
+                        expect(numbers.get(chapterId) ?? readAt.get(occurredAt)).toBe(readAt.get(occurredAt))
+                    }
+                    const stats = await libraryHandlers["stats:get"]!({ type: "stats:get" }, ctx)
+                    expect(stats).toMatchObject({ completedChapters: 6 })
                 })
             }
         }
