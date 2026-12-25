@@ -10,7 +10,7 @@ import {
     previewImport,
     restoreBackup
 } from "../../core/repositories/backups"
-import { getSettings, updateSettings } from "../../settings"
+import { getSettings, updateSettings, withSearch } from "../../settings"
 import { exportContentSignature, getSyncConfig, getSyncStatus, pullFromGist, pushToGist, setSyncConfig } from "./sync"
 import { configureBackupAlarm, configureSyncAlarm, configureUpdateAlarm } from "../../background/alarms"
 import { forgetOpened, resyncStoredArchProfiles, runSourceMigrationSeed } from "../sources"
@@ -121,7 +121,8 @@ export const dataSyncSettingsHandlers: HandlerMap = {
         await configureUpdateAlarm()
         await configureBackupAlarm(settings.autoBackup)
         return settings
-    }
+    },
+    "settings:search": ({ ids, on }) => updateSettings(now => withSearch(now, ids, on))
 }
 
 export async function autoPush() {

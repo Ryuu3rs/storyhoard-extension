@@ -30,12 +30,17 @@ const shippedSchemas = {
             status: z.union([z.enum(["paused", "dropped", "planning"]), z.null()])
         }),
     "library:nsfw": () => z.object({ type: z.literal("library:nsfw"), mangaId: z.string().min(1), nsfw: z.boolean() }),
-    "library:categories": () =>
-        z.object({
+    // A page sends the tags to add and to take away. The whole list is still taken from a page that sends it.
+    "library:categories": () => {
+        const tags = z.array(z.string().trim().min(1)).max(20).optional()
+        return z.object({
             type: z.literal("library:categories"),
             mangaId: z.string().min(1),
-            categories: z.array(z.string().trim().min(1)).max(20)
-        }),
+            categories: tags,
+            add: tags,
+            remove: z.array(z.string()).max(20).optional()
+        })
+    },
     "library:numbers": () =>
         z.object({
             type: z.literal("library:numbers"),
@@ -521,6 +526,9 @@ const shippedSchemas = {
                 readerTheme: z.enum(["auto", "light", "dark"]).optional()
             })
         }),
+    // Turns search on or off for these sites, whatever the stored list says about the others by then.
+    "settings:search": () =>
+        z.object({ type: z.literal("settings:search"), ids: z.array(z.string()).max(1000), on: z.boolean() }),
     "import:reader": () =>
         z.object({
             type: z.literal("import:reader"),
@@ -663,6 +671,7 @@ const TYPED_FIELD_LABELS: Record<string, string> = {
     gistId: "Gist ID",
     note: "note",
     categories: "tag",
+    add: "tag",
     term: "search",
     query: "search",
     name: "name",
@@ -741,15 +750,15 @@ export class RuntimeRequestError extends Error {
     }
 }
 
-// Text written for a log rather than a person: a status code, a bracketed address, JSON, an error class name,
-// or the browser's own words for a fetch or a message that never arrived.
+// Text written for a log rather than a person: a status code, a bracketed address, JSON, or the browser's own words
+// for its database, a fetch, or a message that never arrived.
 const TECHNICAL_TEXT = new RegExp(
     [
         String.raw`\[https?:\/\/`,
         String.raw`\brequest (failed|timed out)\b`,
         String.raw`\bstatus \d{3}\b`,
         String.raw`^\s*[[{]`,
-        String.raw`\b(TypeError|SyntaxError|NetworkError|AbortError|ZodError)\b`,
+        String.raw`\b(indexedDB|backing store|full disk|existing version)\b`,
         "Failed to fetch",
         "Could not establish connection",
         "Receiving end does not exist",
@@ -757,6 +766,9 @@ const TECHNICAL_TEXT = new RegExp(
     ].join("|"),
     "i"
 )
+
+// An error's class name ("QuotaExceededError"). Case counts: "Terror" is a word.
+const ERROR_NAME = /[A-Za-z]Error\b/
 
 // The browser's words for a background that heard the request, or may have, and was stopped before it answered
 // (Chromium, then Firefox). A request that changes something may have been carried out, so no page may say that it
@@ -773,7 +785,7 @@ export function readableError(cause: unknown, fallback: string, whenCutOff = MAY
     const raw = cause instanceof Error ? cause.message.trim() : ""
     const cutOff = CUT_OFF.test(raw)
     const answered = cause instanceof RuntimeRequestError
-    if (!raw || cutOff || TECHNICAL_TEXT.test(raw)) {
+    if (!raw || cutOff || TECHNICAL_TEXT.test(raw) || ERROR_NAME.test(raw)) {
         console.warn("[StoryHoard] request failed:", cause, answered ? cause.detail : "")
         return cutOff && !answered ? whenCutOff : fallback
     }
@@ -899,8 +911,10 @@ async function deliver<T>(request: RuntimeRequest): Promise<RuntimeResponse<T>> 
     if (unanswered) reached(false)
     if (early.mayRepeat) await early.firstAnswer
     else {
-        await Promise.race([early.firstAnswer, pause(RESEND_WITHIN_MS)])
-        if (Date.now() - askedAt >= RESEND_WITHIN_MS) throw outcome
+        // Both the pause and the clock count: the pause stands still while the computer sleeps, and the clock can be
+        // set back.
+        const inTime = await Promise.race([early.firstAnswer.then(() => true), pause(RESEND_WITHIN_MS)])
+        if (!inTime || Date.now() - askedAt >= RESEND_WITHIN_MS) throw outcome
     }
     return answered(await sendOnce<T>(request))
 }

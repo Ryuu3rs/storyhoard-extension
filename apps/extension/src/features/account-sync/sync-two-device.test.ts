@@ -4540,6 +4540,40 @@ describe("a title added on a device that has not pulled it yet", () => {
         for (const device of [a, b]) expect(only(device), device.name).toMatchObject(expected)
         await quiet(a, b)
     })
+
+    // A page shows the tags it read a while ago and sends only the change, so what a sync brought since stays.
+    it.each(SHUFFLES)(
+        "tags added and taken away on pages read earlier all count, in any order (seed %i)",
+        async seed => {
+            const random = rng(seed)
+            const [a, b] = await startWith(title("t", { categories: ["old"] }))
+            const tags = ["old"]
+            for (let n = 0; n < 8; n++) {
+                const [device, other] = random() < 0.5 ? [a, b] : [b, a]
+                await sync(device)
+                const gone = random() < 0.3 ? tags[Math.floor(random() * tags.length)] : undefined
+                if (gone) tags.splice(tags.indexOf(gone), 1)
+                else tags.push(`tag ${n}`)
+                tick()
+                await on(device, () =>
+                    libraryHandlers["library:categories"]!(
+                        {
+                            type: "library:categories",
+                            mangaId: "t",
+                            ...(gone ? { remove: [gone] } : { add: [`tag ${n}`] })
+                        },
+                        ctx
+                    )
+                )
+                await sync(device)
+                if (random() < 0.4) await sync(other)
+            }
+            await converge(a, b)
+            const expected = tags.length > 0 ? tags : undefined
+            expect(everywhere("categories", "t", a, b)).toEqual([expected, expected, expected])
+            await quiet(a, b)
+        }
+    )
 })
 
 // Both devices look for covers by themselves, on visits and in the cover pass, and what each finds is synced. A cover

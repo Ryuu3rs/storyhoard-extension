@@ -106,6 +106,8 @@ const ERROR_DETAIL: Record<string, string> = {
 }
 
 export const errorDetail = (row: ErrorRow): string => ERROR_DETAIL[causeOf(row)] ?? row.message
+// The detail as a page says it. A row the reader hid is remembered by the stored one.
+export const plainDetail = (detail: string): string => (/\bstatus \d{3}\b/.test(detail) ? "Site had a problem" : detail)
 export const relinkDetail = (row: RelinkRow): string => RELINK_DETAIL[row.reason ?? "no-link"]
 
 const titleCount = (counts: Record<string, number> | undefined, sourceId: string): number => {

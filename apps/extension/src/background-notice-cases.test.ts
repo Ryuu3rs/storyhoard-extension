@@ -414,10 +414,11 @@ describe("the app when its library read fails", () => {
     const librarySection = read("../entrypoints/app/sections/LibrarySection.svelte")
 
     it("marks the library loaded only from a read that answered", () => {
-        const start = app.indexOf("async function load(")
+        const start = app.indexOf("async function readPage(")
         const body = app.slice(start, app.indexOf("\n    }\n", start))
         expect(body).not.toContain("libraryStore.loaded = true")
         expect(body).toContain("libraryStore.set(")
+        expect(app).toMatch(/async function load\(\): Promise<void> \{\s*await readPage\(\)\s*\}/)
     })
 
     it("words an empty list by the library shelf, so a failed read never reads as an empty library", () => {

@@ -1,7 +1,8 @@
 import { IDBFactory } from "fake-indexeddb"
 import { beforeAll, describe, expect, it, vi } from "vitest"
+import { fakeBrowser } from "wxt/testing"
 import { FORMS, siteOf, webOf } from "../test-support/chapter-sites"
-import { startWorker, type SavedDevice } from "../test-support/whole-worker"
+import { quiet, startWorker, type SavedDevice } from "../test-support/whole-worker"
 
 // The real background, started while the browser cannot open its databases, and asked to try again by the notice.
 
@@ -28,28 +29,47 @@ beforeAll(async () => {
     device = await worker.save()
 }, 60_000)
 
+async function startOnClosedDisk(held: SavedDevice) {
+    let disk: { mockRestore: () => void } | undefined
+    vi.spyOn(console, "error").mockImplementation(() => {})
+    const worker = await startWorker(
+        () => {
+            disk = vi.spyOn(IDBFactory.prototype, "open").mockImplementation(() => {
+                throw new DOMException("Internal error opening backing store", "UnknownError")
+            })
+            return ENTRY()
+        },
+        { page },
+        held
+    )
+    return { worker, openDisk: () => disk!.mockRestore() }
+}
+
 describe("a background that started while its databases would not open", () => {
+    it("syncs the account on time again after Try again, when an update had found the disk closed", async () => {
+        const withAccount = structuredClone(device)
+        withAccount.databases
+            .find(({ name }) => name === "storyhoard-protected")!
+            .stores[0]!.rows.push({ key: "account", value: { token: "kept", autoSync: true, name: "Kai" } })
+        const { worker, openDisk } = await startOnClosedDisk(withAccount)
+        await worker.updated()
+        const alarm = async () => (await fakeBrowser.alarms.get("account-sync"))?.periodInMinutes
+        expect(await alarm()).toBeUndefined()
+
+        openDisk()
+        await worker.ask({ type: "health:ping", reopen: true })
+        await quiet()
+        expect(await alarm()).toBe(30)
+        expect(await worker.ask({ type: "account:status" })).toMatchObject({ autoSync: true })
+    }, 60_000)
+
     it("has the library and the added site back after Try again, without a restart", async () => {
-        const nativeOpen = IDBFactory.prototype.open
-        const disk = vi.spyOn(IDBFactory.prototype, "open")
-        vi.spyOn(console, "error").mockImplementation(() => {})
-        const worker = await startWorker(
-            () => {
-                disk.mockImplementation(() => {
-                    throw new DOMException("Internal error opening backing store", "UnknownError")
-                })
-                return ENTRY()
-            },
-            { page },
-            device
-        )
+        const { worker, openDisk } = await startOnClosedDisk(device)
         const siteState = async () => (await worker.ask({ type: "source:detect", url: chapter, tabId: TAB }))["status"]
         await expect(worker.ask({ type: "library:list" })).rejects.toThrow("backing store")
         await expect(worker.ask({ type: "health:ping", reopen: true })).rejects.toThrow("backing store")
 
-        disk.mockImplementation(function (this: IDBFactory, ...args) {
-            return nativeOpen.apply(this, args)
-        })
+        openDisk()
         await expect(worker.ask({ type: "health:ping" })).rejects.toThrow("backing store")
         await worker.ask({ type: "health:ping", reopen: true })
 

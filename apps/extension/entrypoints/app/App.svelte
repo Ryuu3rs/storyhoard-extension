@@ -3,6 +3,7 @@
     import type { ChangeBatch } from "../../src/core/events"
     import { AMR_KOFI_URL } from "../../src/support"
     import { isStillSample } from "../../src/core/sample-rows"
+    import { withTags, type TagChange } from "../../src/core/tags"
     import { selfUpdateAllowed } from "../../src/features/self-update/self-update"
     import { firefoxUpdateWaiting } from "../../src/features/self-update/firefox-store-update"
     import { catchUp } from "../../src/features/library/catch-up"
@@ -83,8 +84,8 @@
         toggleSidebar
     } from "../../src/ui/sidebar-pref"
     import { nav, sections, type Section } from "../../src/ui/stores/nav.svelte"
-    import { settledOrLate } from "../../src/ui/settled"
     import { settingsStore } from "../../src/ui/stores/settings.svelte"
+    import { saved, tellNotSaved, updateSetting } from "../../src/ui/save-setting"
     import { sources } from "../../src/ui/stores/sources.svelte"
     import { libraryStore } from "../../src/ui/stores/library.svelte"
     import { libraryPage } from "../../src/ui/stores/library-page.svelte"
@@ -145,20 +146,14 @@
 
     const settings = $derived(settingsStore.value)
     const showCommunityLink = $derived((settings?.showCommunity ?? true) && siteReachable)
-    // Local optimistic mirrors of specific settings controls - driven synchronously by
-    // user interaction rather than by the settings:update round trip, so the displayed
-    // value never appears to "go blank" or reset on any timing hiccup while it saves.
-    let updateIntervalSelection = $state<number>(720)
+    const updateIntervalSelection = $derived(settings?.updateIntervalMinutes ?? 720)
     let updateIntervalSaved = $state(false)
     let updateIntervalSavedTimer: ReturnType<typeof setTimeout> | undefined
-    let noGapSelection = $state(false)
-
+    const noGapSelection = $derived(settings?.noGapContinuous ?? false)
     let noGapSelectionSaved = $state(false)
     let noGapSelectionSavedTimer: ReturnType<typeof setTimeout> | undefined
-    // Local mirror of the auto-pause window (days of no reading before a title reads as
-    // paused). 0 disables it. Drives both the settings input and the effective-status
-    // filtering, so keep it in sync with settings on every load/refresh.
-    let autoPauseDays = $state(0)
+    // Days of no reading before a title reads as paused. 0 disables it.
+    const autoPauseDays = $derived(settings?.autoPauseDays ?? 0)
     let loading = $state(true)
     // Deterministic hue (0-359) from a title, so each placeholder cover gets its own colour.
     function coverHue(title: string): number {
@@ -553,10 +548,6 @@
         }, 1500)
     }
 
-    // Sources excluded from aggregate search (Home search + mirror finder). Mirrors
-    // settings.searchDisabledSourceIds and is updated optimistically on toggle.
-    // Undefined until the stored settings are read: a list built on the default would replace the user's.
-    let searchDisabledSourceIds = $state<string[] | undefined>()
     let checkingUpdates = $state(false)
     let detailManga = $state<LibraryManga | null>(null)
     let changeDialog = $state<{ mangaId: string; title: string; candidate: SourceCandidate | null } | null>(null)
@@ -715,20 +706,13 @@
             .then(() => (siteReachable = true))
             .catch(() => {})
         void loadAnnouncements()
-        let loaded = false
-        try {
-            await load()
-            loaded = true
-            if (import.meta.env.PERF_HARNESS) void tick().then(() => markAfterPaint("amr:app-library-painted"))
-        } catch (cause) {
-            console.warn("[StoryHoard] The library page could not be read", cause)
-        } finally {
-            // Also when the load failed: the click that opened this page is answered either way.
-            if (openLink) {
-                if (!(await linkedTitleShown)) showUnlinkedTitle(openLink, loaded)
-                // Cleared so a reload doesn't open the title again.
-                window.history.replaceState(null, "", window.location.pathname)
-            }
+        const loaded = await readPage()
+        if (import.meta.env.PERF_HARNESS && loaded) void tick().then(() => markAfterPaint("amr:app-library-painted"))
+        // Also when the load failed: the click that opened this page is answered either way.
+        if (openLink) {
+            if (!(await linkedTitleShown)) showUnlinkedTitle(openLink, loaded)
+            // Cleared so a reload doesn't open the title again.
+            window.history.replaceState(null, "", window.location.pathname)
         }
         if (!loaded) await recoverLibrary()
         // After the full list, which starts the background's views afresh, so the labels match the rows.
@@ -745,15 +729,8 @@
         } catch {
             // no-op: a malformed URL just skips the deep-link focus
         }
-        hasPermission = await sendRuntimeMessage<boolean>({ type: "source:permission:check" })
-        if (hasPermission) {
-            void maybeBackfillCovers()
-            // Invisible, one-time maintenance: the background heals badges poisoned by
-            // internal chapter ids within a normal app session - no UI, no progress bar.
-            // The sweep guards against re-running via a persisted storage flag, so this
-            // call is safe on every mount.
-            void sendRuntimeMessage({ type: "updates:repair-chapter-numbers" }).catch(() => undefined)
-        }
+        // What comes after does not wait for a check that failed: that one is repeated.
+        await readSiteAccess().catch(() => void recoverSiteAccess())
         try {
             const stored = await browser.storage.local.get("onboardingDismissed")
             onboardingDismissed = Boolean(stored["onboardingDismissed"])
@@ -956,10 +933,6 @@
     async function applyStoredSettings(): Promise<AppSettings> {
         const next = await settingsStore.read()
         settingsStore.set(next)
-        updateIntervalSelection = next.updateIntervalMinutes
-        noGapSelection = next.noGapContinuous
-        autoPauseDays = next.autoPauseDays ?? 0
-        searchDisabledSourceIds = next.searchDisabledSourceIds ?? []
         return next
     }
 
@@ -973,6 +946,20 @@
             return undefined
         }
     }
+
+    async function readSiteAccess(): Promise<true> {
+        hasPermission = await sendRuntimeMessage<boolean>({ type: "source:permission:check" })
+        if (hasPermission) {
+            void maybeBackfillCovers()
+            // Invisible, one-time maintenance: the background heals badges poisoned by
+            // internal chapter ids within a normal app session - no UI, no progress bar.
+            // The sweep guards against re-running via a persisted storage flag, so this
+            // call is safe on every mount.
+            void sendRuntimeMessage({ type: "updates:repair-chapter-numbers" }).catch(() => undefined)
+        }
+        return true
+    }
+    const recoverSiteAccess = backgroundStatus.repeating(readSiteAccess)
 
     // Waits for a full read already on its way instead of starting another.
     const recoverLibrary = backgroundStatus.repeating(async () => {
@@ -1012,7 +999,7 @@
         void loadCachedCovers()
     }
 
-    async function load() {
+    async function readPage(): Promise<boolean> {
         loading = true
         try {
             const ticket = libraryStore.ticket()
@@ -1020,12 +1007,20 @@
             void loadUnresolved()
             statsVersion += 1
             await loadBesideLibrary()
+            return true
         } catch (cause) {
+            console.warn("[StoryHoard] The library page could not be read", cause)
             void recoverLibrary()
-            throw cause
+            return false
         } finally {
             loading = false
         }
+    }
+
+    // Reads the page again after a change. The change is stored whatever becomes of this read, so a failure here is
+    // never told as the change's own: the page goes on reading by itself.
+    async function load(): Promise<void> {
+        await readPage()
     }
 
     // Same data-fetching as load(), but for a tab that's already showing the
@@ -1167,57 +1162,30 @@
         libraryStore.rows = libraryStore.rows.map(m => (m.id === mangaId ? { ...m, manualTracking: true } : m))
     }
 
-    function applyCategories<T extends { id: string; categories?: string[] }>(item: T, id: string, next?: string[]): T {
-        if (item.id !== id) return item
-        const copy = { ...item }
-        if (next && next.length > 0) copy.categories = next
-        else delete copy.categories
-        return copy
-    }
-
-    // Tags == categories. They are saved as a whole list, so changes are made one at a time, each to the list the
-    // one before it left.
-    let tagsSaved: Promise<void> = Promise.resolve()
-    async function commitCategories(manga: LibraryManga, change: (tags: string[]) => string[]) {
-        const turn = tagsSaved
-        const saving = turn.then(async () => {
-            const opened = detailManga?.id === manga.id ? detailManga : manga
-            const row = libraryStore.rows.find(m => m.id === manga.id) ?? opened
-            const categories = [
-                ...new Set(
-                    change(row.categories ?? [])
-                        .map(c => c.trim())
-                        .filter(Boolean)
-                )
-            ]
-            await sendRuntimeMessage({ type: "library:categories", mangaId: manga.id, categories })
-            const next = categories.length > 0 ? categories : undefined
-            libraryStore.rows = libraryStore.rows.map(m => applyCategories(m, manga.id, next))
-            if (detailManga && detailManga.id === manga.id) detailManga = applyCategories(detailManga, manga.id, next)
-        })
-        tagsSaved = turn.then(() => settledOrLate(saving))
-        await saving
-    }
-    async function addTags(manga: LibraryManga, incoming: string[]) {
-        await commitCategories(manga, tags => [...tags, ...incoming])
-    }
-    async function removeTag(manga: LibraryManga, tag: string) {
-        await commitCategories(manga, tags => tags.filter(t => t !== tag))
+    // Tags == categories. The change is sent, never the list: the one on this page may be older than the stored one.
+    async function changeTags(manga: LibraryManga, change: TagChange): Promise<boolean> {
+        const saving = sendRuntimeMessage({ type: "library:categories", mangaId: manga.id, ...change })
+        if (!(await saved(saving))) return false
+        libraryStore.rows = libraryStore.rows.map(m => (m.id === manga.id ? withTags(m, change) : m))
+        if (detailManga && detailManga.id === manga.id) detailManga = withTags(detailManga, change)
+        return true
     }
     async function rate(manga: LibraryManga, value: number) {
         const next = manga.rating === value ? 0 : value
-        await sendRuntimeMessage({ type: "library:rate", mangaId: manga.id, rating: next })
+        if (!(await saved(sendRuntimeMessage({ type: "library:rate", mangaId: manga.id, rating: next })))) return
         const nextRating = next === 0 ? undefined : next
         libraryStore.rows = libraryStore.rows.map(m => (m.id === manga.id ? { ...m, rating: nextRating } : m))
         if (detailManga && detailManga.id === manga.id) detailManga = { ...detailManga, rating: nextRating }
         if (next > 0) {
             void sendRuntimeMessage({ type: "community:rate", mangaTitle: manga.title, rating: next }).catch(() => {})
+        } else {
+            // The community server changes a rating but cannot take one back yet, so nothing is sent there.
+            const community =
+                communityProfile ??
+                (await sendRuntimeMessage<CommunityProfile>({ type: "community:status" }).catch(() => null))
+            if (community?.userId)
+                suggestionsStore.showToast("Cleared here. The community score may still count your earlier rating.")
         }
-    }
-    async function updateSetting(patch: Partial<AppSettings>) {
-        try {
-            await settingsStore.update(patch)
-        } catch {}
     }
 
     // On Firefox the browser's data permission decides too, and asking for it has to happen in the click.
@@ -1376,10 +1344,7 @@
 
     async function changeUpdateInterval(value: string) {
         const next = Number(value) as AppSettings["updateIntervalMinutes"]
-        // Update the local selection synchronously, before the await, so the <select>
-        // never appears to reset/go blank while the round trip is in flight.
-        updateIntervalSelection = next
-        await settingsStore.update({ updateIntervalMinutes: next })
+        if (!(await updateSetting({ updateIntervalMinutes: next }))) return
         updateIntervalSaved = true
         if (updateIntervalSavedTimer) clearTimeout(updateIntervalSavedTimer)
         updateIntervalSavedTimer = setTimeout(() => {
@@ -1388,8 +1353,7 @@
     }
 
     async function changeNoGapContinuous(enabled: boolean) {
-        noGapSelection = enabled
-        await settingsStore.update({ noGapContinuous: enabled })
+        if (!(await updateSetting({ noGapContinuous: enabled }))) return
         noGapSelectionSaved = true
         if (noGapSelectionSavedTimer) clearTimeout(noGapSelectionSavedTimer)
         noGapSelectionSavedTimer = setTimeout(() => {
@@ -1397,9 +1361,9 @@
         }, 1500)
     }
 
-    async function changeAutoPauseDays(raw: string) {
-        const next = Math.max(0, Math.floor(Number(raw) || 0))
-        autoPauseDays = next
+    async function changeAutoPauseDays(input: HTMLInputElement) {
+        const next = Math.max(0, Math.floor(Number(input.value) || 0))
+        input.value = String(next)
         await updateSetting({ autoPauseDays: next })
     }
 
@@ -1434,7 +1398,7 @@
     }
 
     async function markCaughtUp(manga: LibraryManga) {
-        const read = await catchUp(manga)
+        const read = await catchUp(manga).catch(tellNotSaved)
         if (!read) return
         const caughtUp = (m: LibraryManga): LibraryManga => ({ ...m, ...read })
         libraryStore.rows = libraryStore.rows.map(m => (m.id === manga.id ? caughtUp(m) : m))
@@ -1941,7 +1905,7 @@
                     {/if}
                 </div>
             {/if}
-            <UsageNotice onsettings={next => settingsStore.set(next)} onsettled={shown => (usageNoticeShown = shown)} />
+            <UsageNotice onsettled={shown => (usageNoticeShown = shown)} />
             {#if showConsentCard}
                 <div class="consent-card" role="region" aria-label="Community features" bind:this={consentCard}>
                     <div class="consent-body">
@@ -2155,9 +2119,7 @@
                         {rate}
                         {markCaughtUp}
                         {openSeriesPage}
-                        {applyCategories}
-                        {commitCategories}
-                        {removeTag}
+                        {changeTags}
                         {filterByTag}
                         {searchSourcesFor}
                         {discoverSimilarTo}
@@ -2192,7 +2154,6 @@
                 {#if SourcesSection}
                     <SourcesSection
                         bind:sourcesPage
-                        bind:searchDisabledSourceIds
                         library={libraryStore.rows}
                         libraryLoaded={libraryStore.loaded}
                         {remove}
@@ -2291,8 +2252,7 @@
                 {rate}
                 {markCaughtUp}
                 {remove}
-                {addTags}
-                {removeTag}
+                {changeTags}
                 {filterByTag}
                 {discoverSimilarTo}
                 {openInReader}

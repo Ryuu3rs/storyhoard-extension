@@ -1672,15 +1672,10 @@ button:disabled {
     font-size: 0.82rem;
 }
 
-@media (max-width: 560px) {
-    .update-banner > span {
-        flex-basis: 100%;
-    }
-}
-
 .restore-banner {
     display: flex;
     align-items: center;
+    flex-wrap: wrap;
     gap: 10px;
     padding: 10px 14px;
     margin-bottom: 16px;
@@ -1692,6 +1687,13 @@ button:disabled {
 
 .restore-banner span {
     flex: 1;
+}
+
+@media (max-width: 560px) {
+    .update-banner > span,
+    .restore-banner > span {
+        flex-basis: 100%;
+    }
 }
 
 .sidebar-footer {
@@ -2683,6 +2685,18 @@ button:disabled {
 }
 .announce-dismiss:hover {
     color: var(--text);
+}
+
+@media (max-width: 560px) {
+    .announce {
+        flex-wrap: wrap;
+    }
+    .announce-body {
+        flex: 1 1 0;
+    }
+    .announce-actions {
+        flex-basis: 100%;
+    }
 }
 
 .genre-chip {
@@ -5423,6 +5437,13 @@ button.source-menu-btn[aria-expanded="true"] {
     border-top: 1px solid var(--border);
     font-size: 13px;
 }
+/* Whatever stands beside a title's name goes under it before the name gets too narrow to read. */
+.fixit-row {
+    flex-wrap: wrap;
+}
+.fixit-row > :last-child {
+    margin-left: auto;
+}
 .fixit-row-hidden {
     opacity: 0.55;
 }
@@ -5440,7 +5461,6 @@ button.source-menu-btn[aria-expanded="true"] {
     display: inline-flex;
     gap: 4px;
     flex-shrink: 0;
-    margin-left: auto;
 }
 .fixit-icon {
     min-height: 30px;
@@ -5495,7 +5515,7 @@ button.source-menu-btn[aria-expanded="true"] {
     min-width: 0;
 }
 .fixit-title {
-    flex: 1;
+    flex: 1 1 120px;
     min-width: 0;
     display: block;
     justify-content: flex-start;
@@ -5514,6 +5534,11 @@ button.source-menu-btn[aria-expanded="true"] {
     background: none;
     color: var(--accent-h);
     text-decoration: underline;
+}
+@media (max-width: 560px) {
+    .fixit-row > .fixit-title {
+        flex-basis: 100%;
+    }
 }
 .fixit-session {
     display: flex;

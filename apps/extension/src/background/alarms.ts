@@ -95,6 +95,17 @@ export async function configureAccountAlarm(): Promise<void> {
     }
 }
 
+// Those that read the accounts, which cannot be set while the protected store does not open. A healthy one is left as
+// it is.
+export async function configureAccountAlarms(): Promise<void> {
+    await Promise.allSettled([
+        configureSyncAlarm(),
+        configureAniListAlarm(),
+        configureCommunityAlarm(),
+        configureAccountAlarm()
+    ])
+}
+
 export async function configureExtensionUpdateAlarm(): Promise<void> {
     if (selfUpdateAllowed()) {
         await ensureAlarm(extensionUpdateAlarmName, EXTENSION_UPDATE_INTERVAL_HOURS * 60)

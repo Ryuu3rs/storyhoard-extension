@@ -611,6 +611,7 @@ export async function linkAccountWithToken(token: string): Promise<AccountProfil
             ...statusPatch(status),
             invalid: false,
             lastPushAt: 0,
+            lastSyncAt: 0,
             pullCursor: undefined,
             shadowReady: false
         })
@@ -633,7 +634,7 @@ function pushResultOf(raw: Partial<PushResult> | null | undefined): PushResult {
     }
 }
 
-let running = false
+let running: Promise<AccountProfile> | undefined
 
 async function refreshAccountStatus(run: AccountRun, token: string): Promise<void> {
     const status = await apiAccountStatus(token).catch(() => null)
@@ -644,7 +645,10 @@ async function refreshAccountStatus(run: AccountRun, token: string): Promise<voi
 // then parked removals. A revoked token flips `invalid` and stops future runs until the user re-links.
 export async function runAccountSync(): Promise<AccountProfile> {
     if (running) return getAccountProfile()
-    running = true
+    return (running = syncUntilCurrent())
+}
+
+async function syncUntilCurrent(): Promise<AccountProfile> {
     try {
         for (;;) {
             const run = await startAccountRun()
@@ -657,7 +661,7 @@ export async function runAccountSync(): Promise<AccountProfile> {
         }
     } finally {
         beingReAdded.clear()
-        running = false
+        running = undefined
     }
 }
 
@@ -996,7 +1000,11 @@ export const accountHandlers: HandlerMap = {
         return clearAccountProfile()
     },
 
-    "account:sync": async () => runAccountSync(),
+    // A run already on its way may have missed the reader's last change, so this click gets one of its own after it.
+    "account:sync": async () => {
+        while (running) await running.catch(() => undefined)
+        return runAccountSync()
+    },
 
     // Scales balance for the footer indicator. Not linked -> a zero sentinel, no network call.
     // A failed fetch (offline, revoked token) also reports zero rather than throwing at the panel.

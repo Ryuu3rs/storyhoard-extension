@@ -1,5 +1,6 @@
 import { readFileSync } from "node:fs"
 import { fileURLToPath } from "node:url"
+import Dexie from "dexie"
 import { describe, expect, it, vi } from "vitest"
 import { SourceRequestError } from "@amr/source-sdk"
 import { failure } from "./background/handler-types"
@@ -398,6 +399,35 @@ describe("failed request wording", () => {
                 fallback
             )
         ).toBe("The name is too long.")
+    })
+
+    it.each([
+        new Dexie.QuotaExceededError("Encountered full disk while committing transaction."),
+        new Dexie.VersionError("The requested version (10) is less than the existing version (20)."),
+        new Dexie.DatabaseClosedError(
+            new Dexie.UnknownError("Internal error opening backing store for indexedDB.open.")
+        ),
+        new Dexie.BulkError("manga.bulkPut(): 1 of 2 operations failed", [new Error("The key is taken")]),
+        new Dexie.AbortError("Transaction aborted"),
+        new DOMException("The operation was aborted due to timeout", "TimeoutError"),
+        new DOMException(
+            "A mutation operation was attempted on a database that did not allow it.",
+            "InvalidStateError"
+        ),
+        new TypeError("Cannot read properties of undefined (reading 'id')"),
+        new RangeError("Invalid array length")
+    ])("never shows a page what the browser or its database said (%s)", error => {
+        vi.spyOn(console, "warn").mockImplementation(() => {})
+        const answer = failure(error) as { error: RuntimeErrorInfo }
+        expect(answer.error.message).toContain(error.message)
+        const cause = new RuntimeRequestError(answer.error)
+        expect(readableError(cause, "The note could not be saved.")).toBe("The note could not be saved.")
+        expect(readableFailure("Merge failed", cause)).toBe("Merge failed: try again in a moment.")
+    })
+
+    it("still shows a sentence of ours that has the word terror or error in it", () => {
+        for (const words of ["Tower of Terror is already in your library.", "The site answered with an error."])
+            expect(readableError(new Error(words), "fallback")).toBe(words)
     })
 
     it("never says a request failed when the background was stopped half way, as it may have been carried out", () => {

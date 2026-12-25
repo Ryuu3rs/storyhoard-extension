@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest"
 import { changeBus, type ChangeBatch } from "./core/events"
 import { safeParseRuntimeRequest } from "./runtime"
-import { defaultSettings, getSettings, updateSettings } from "./settings"
+import { defaultSettings, getSettings, updateSettings, withSearch } from "./settings"
 
 function stubStorage(initial: Record<string, unknown> = {}) {
     const store = new Map<string, unknown>(Object.entries(initial))
@@ -141,6 +141,16 @@ describe("settings writes", () => {
         expect(stored.autoAdd).toBe(false)
         expect(stored.markReadOnVisit).toBe(false)
         expect(seen.batches).toEqual([[{ table: "settings", fields: ["autoAdd", "markReadOnVisit"] }]])
+    })
+
+    it("turns search on or off for the named sites alone, also when two pages do it at once", async () => {
+        stubStorage()
+        await updateSettings({ searchDisabledSourceIds: ["a", "b"] })
+        await Promise.all([
+            updateSettings(now => withSearch(now, ["c", "a"], false)),
+            updateSettings(now => withSearch(now, ["b"], true))
+        ])
+        expect((await getSettings()).searchDisabledSourceIds).toEqual(["c", "a"])
     })
 
     it("keeps the next write running after one fails", async () => {

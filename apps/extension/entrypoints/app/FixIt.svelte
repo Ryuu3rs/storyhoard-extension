@@ -17,6 +17,7 @@
         retryTitleIds,
         listedWaiting,
         openGroups,
+        plainDetail,
         waitingLine,
         siteProblemCount,
         siteTitleNames,
@@ -46,6 +47,8 @@
         siteSessions: Array<{ origin: string; enabled: boolean }>
         onSetSiteSession: (origin: string, enabled: boolean) => void
         onOpenTitle: (mangaId: string) => void
+        // Opens the title's own page on its site, not its latest chapter.
+        onOpenSeries: (mangaId: string) => void
         onCopyLog: () => void
         copyLabel: string
         // The title's name in the library now; the status keeps the name it had when the check ran.
@@ -63,6 +66,7 @@
         siteSessions,
         onSetSiteSession,
         onOpenTitle,
+        onOpenSeries,
         onCopyLog,
         copyLabel,
         titleOf,
@@ -111,11 +115,13 @@
             })
     })
 
+    // Also the titles a site's own row names: they are listed by themselves once the reader closed that row.
+    const retryRows = $derived([...allGroups.retry, ...(allGroups.inRows ?? []).flatMap(row => row.refused)])
     const currentKeys = $derived(
         new Set([
             ...allGroups.sites.flatMap(site => site.titles.map(rowKey)),
             ...allGroups.visit.map(row => visitKey(row.origin)),
-            ...[...allGroups.lost, ...allGroups.retry, ...allGroups.tooLong, ...allGroups.other].map(rowKey),
+            ...[...allGroups.lost, ...retryRows, ...allGroups.tooLong, ...allGroups.other].map(rowKey),
             ...allGroups.short.map(row => shortKey(row.sourceId)),
             ...allGroups.broken.map(row => brokenKey(row.sourceId)),
             ...allNames.map(name => nameKey(name.mangaId)),
@@ -247,6 +253,7 @@
     function plural(n: number, word: string): string {
         return `${n} ${word}${n === 1 ? "" : "s"}`
     }
+    const titleKey = (list: string, mangaId: string) => `${list}:${mangaId}`
     function setBusy(key: string, text: string) {
         busy = { ...busy, [key]: text }
     }
@@ -257,6 +264,7 @@
             ...allGroups.sites.map(site => site.sourceId),
             ...allGroups.visit.map(row => row.origin),
             ...(open.retry.length + open.waiting.length > 0 ? ["retry"] : []),
+            ...retryRows.map(title => titleKey("retry", title.mangaId)),
             ...(allGroups.tooLong.length > 0 ? ["tooLong"] : []),
             ...["sites", "lost", "names"]
         ])
@@ -361,12 +369,17 @@
         setBusy(key, "Finding…")
         let relinked = 0
         let pick = 0
+        let cutOff = ""
         for (let i = 0; i < pending.length && !stopFinding; i += FIND_BATCH) {
             const batch = pending.slice(i, i + FIND_BATCH)
             const result = await sendRuntimeMessage<{ results: Array<{ mangaId: string; outcome: string }> }>({
                 type: "fixit:find",
                 mangaIds: batch.map(title => title.mangaId)
-            }).catch(() => ({ results: batch.map(title => ({ mangaId: title.mangaId, outcome: "pick" })) }))
+            }).catch(() => undefined)
+            if (!result) {
+                cutOff = "StoryHoard did not answer before every title was looked for. Try again."
+                break
+            }
             const next = { ...outcomes }
             for (const row of result.results) {
                 if (row.outcome === "relinked") {
@@ -380,13 +393,19 @@
             outcomes = next
             findProgress = { done: Math.min(i + batch.length, pending.length), total: pending.length }
         }
+        if (stopFinding && findProgress.done < findProgress.total) cutOff = "Stopped before every title was looked for."
         findProgress = null
         setBusy(key, "")
         notes = {
             ...notes,
-            [key]:
-                (relinked > 0 ? `${plural(relinked, "title")} relinked automatically.` : "No sure matches found.") +
-                (pick > 0 ? ` Pick a site for ${pick === 1 ? "it" : `the other ${pick}`} below.` : "")
+            [key]: [
+                relinked > 0 ? `${plural(relinked, "title")} relinked automatically.` : "",
+                relinked === 0 && (!cutOff || pick > 0) ? "No sure matches found." : "",
+                pick > 0 ? `Pick a site for ${pick === 1 ? "it" : `the other ${pick}`} below.` : "",
+                cutOff
+            ]
+                .filter(Boolean)
+                .join(" ")
         }
     }
 
@@ -429,6 +448,7 @@
     async function fixNames() {
         setBusy("names", "Fixing names…")
         let remaining = names.length
+        let allTried = false
         let after: string | undefined
         for (let round = 0; round < 10; round++) {
             const result = await sendRuntimeMessage<{ tried: number; remaining: number; next?: string }>({
@@ -437,7 +457,8 @@
             }).catch(() => undefined)
             if (!result) break
             remaining = result.remaining
-            if (result.tried === 0 || result.next === undefined) break
+            allTried = result.tried === 0 || result.next === undefined
+            if (allTried) break
             after = result.next
         }
         setBusy("names", "")
@@ -446,7 +467,8 @@
             names:
                 remaining === 0
                     ? "All names fixed."
-                    : `${plural(remaining, "title")} still ${remaining === 1 ? "has" : "have"} no name the site would give.`
+                    : `${plural(remaining, "title")} still ${remaining === 1 ? "has" : "have"} no name` +
+                      (allTried ? " the site would give." : ", and not all of them were tried. Try again.")
         }
         const refreshed = await sendRuntimeMessage<{ names: Array<{ mangaId: string; title: string }> }>({
             type: "fixit:overview",
@@ -510,7 +532,7 @@
         {@const name = displayName(title)}
         {@const hideKey =
             key === "names" ? nameKey(title.mangaId) : key === "stubs" ? stubKey(title.mangaId) : rowKey(title)}
-        {@const menuKey = `${key}:${title.mangaId}`}
+        {@const menuKey = titleKey(key, title.mangaId)}
         <div class="fixit-row" class:fixit-row-hidden={!!hidden[hideKey]}>
             <button type="button" class="fixit-title" onclick={() => onOpenTitle(title.mangaId)}>
                 {name || "Untitled"}
@@ -523,9 +545,25 @@
                     Pick a site
                 </button>
             {:else}
-                <span class="muted">{title.sourceId ? `${sourceName(title.sourceId)} · ` : ""}{title.detail}</span>
+                <span class="muted"
+                    >{title.sourceId ? `${sourceName(title.sourceId)} · ` : ""}{plainDetail(title.detail)}</span>
             {/if}
             <span class="fixit-row-actions">
+                {#if key === "retry"}
+                    <button
+                        type="button"
+                        class="btn-sm btn-outline"
+                        aria-label="Retry {name || 'this title'}"
+                        disabled={!!busy[menuKey] || !!busy["retry"]}
+                        onclick={() => void recheck({ mangaIds: [title.mangaId] }, [menuKey])}>
+                        {busy[menuKey] || "Retry"}
+                    </button>
+                    <button
+                        type="button"
+                        class="btn-sm btn-outline"
+                        aria-label="Open the page of {name || 'this title'} on its site"
+                        onclick={() => onOpenSeries(title.mangaId)}>Open</button>
+                {/if}
                 <button
                     type="button"
                     class="fixit-icon"
@@ -570,6 +608,7 @@
             </span>
         </div>
         {#if rowErrors[menuKey]}<p class="fixit-note" role="alert">{rowErrors[menuKey]}</p>{/if}
+        {#if notes[menuKey]}<p class="muted fixit-note" role="status">{notes[menuKey]}</p>{/if}
     {/each}
     {#if titles.length > LIST_PREVIEW}
         <button
