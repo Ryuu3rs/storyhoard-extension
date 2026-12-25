@@ -84,6 +84,8 @@ export type ListChaptersInput = {
 export type FurtherLists = {
     // Look further although the page's links reach what the caller holds.
     isShort?: boolean
+    // The address this site's pages name goes on where the data in them ends, so it is asked although the data reaches.
+    isPastData?: boolean
     // Whether an address the page names for its list may be asked. Allowed unless told otherwise.
     mayAsk?: boolean
     onRead?: (read: FurtherRead) => void
@@ -94,8 +96,13 @@ export type FurtherRead = {
     links: number
     // Of everything read before the list that went furthest. The same as `links` when none went past them.
     cheaper: number
-    // What the address the page names for its list brought. Missing when none was asked.
-    address?: "more" | "nothing"
+    // Where that list was.
+    step?: "data" | "address"
+    // What the address the page names for its list brought. Undefined when none was asked. "gone" is a 404, "failed" any
+    // other answer without a list: neither tells whether there is more.
+    address?: "more" | "nothing" | "gone" | "failed"
+    // That address is one page of the list, and there are more after it.
+    goesOn?: boolean
 }
 
 export type ResolveChapterInput = {
@@ -122,6 +129,8 @@ export type SourceSearchResult = {
 
 export type SourceRequestOptions = {
     headers?: Readonly<Record<string, string>>
+    // Sent once: what fails is not tried again.
+    once?: boolean
 }
 
 export interface SourceRequestClient {

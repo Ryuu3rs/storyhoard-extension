@@ -224,9 +224,12 @@ describe("a series page that links only a part of its chapters", () => {
         const all = `/manga/${SLUG}/all-chapters`
         const html = some + `<script>${json(chapters(1, 20))}</script><a href="${all}">All</a>`
         const got = await list(plain, html, { known: 64, more: { [all]: page(linksTo(chapters(1, 65))) } })
-        expect([got.numbers.at(-1), got.read]).toEqual([65, { links: 3, cheaper: 20, address: "more" }])
+        expect([got.numbers.at(-1), got.read]).toEqual([
+            65,
+            { links: 3, cheaper: 20, step: "address", address: "more" }
+        ])
         const best = await list(plain, some + `<script>${json(chapters(1, 80))}</script>`, { known: 100 })
-        expect([best.numbers.at(-1), best.read]).toEqual([80, { links: 3, cheaper: 3 }])
+        expect([best.numbers.at(-1), best.read]).toEqual([80, { links: 3, cheaper: 3, step: "data" }])
     })
 
     it("asks for no address when told not to", async () => {
@@ -277,14 +280,49 @@ describe("a series page that links only a part of its chapters", () => {
     })
 
     it.each([
-        ["refused", 403],
-        ["slowed down", 429],
-        ["never answered", null]
-    ])("keeps what it read when the address it names is %s", async (_, answer) => {
+        ["refused", 403, "failed"],
+        ["slowed down", 429, "failed"],
+        ["never answered", null, "failed"],
+        ["not there", 404, "gone"],
+        ["without a chapter", page(""), "nothing"]
+    ])("keeps what it read when the address it names is %s", async (_, answer, address) => {
         const all = `/manga/${SLUG}/all-chapters`
         const html = some + `<script>${json(chapters(1, 5))}</script><a href="${all}">All</a>`
         const got = await list(plain, html, { known: 9, more: { [all]: answer } })
-        expect([got.numbers, got.read]).toEqual([[1, 2, 3, 4, 5], { links: 3, cheaper: 3, address: "nothing" }])
+        expect([got.numbers, got.read]).toEqual([[1, 2, 3, 4, 5], { links: 3, cheaper: 3, step: "data", address }])
+    })
+
+    it.each([
+        ["the first page of three", 1, [2, 3], false],
+        ["the next page, as full as itself", 1, [2], true],
+        ["the next page, which names one after it", 2, [2], true]
+    ])("says whether its list goes on after the page it names: %s", async (_, size, named, goesOn) => {
+        const at = (n: number) => `/manga/${SLUG}?page=${n}`
+        const last = named.at(-1)!
+        const next = size === 2 ? `<a href="${at(last + 1)}">Next</a>` : ""
+        const html = some + named.map(n => `<a href="${at(n)}">${n}</a>`).join("")
+        const more = { [at(last)]: page(linksTo(chapters(10, size === 2 ? 11 : 12)) + next) }
+        const { read } = await list(plain, html, { known: 9, more })
+        expect(read?.goesOn ?? false).toBe(goesOn)
+    })
+
+    it("goes to the address although the data reaches, on a site whose data ends early too", async () => {
+        const all = `/manga/${SLUG}/all-chapters`
+        const html = some + `<script>${json(chapters(1, 20))}</script><a href="${all}">All</a>`
+        const more = { [all]: page(linksTo(chapters(1, 65))) }
+        const further = { isShort: true }
+        expect((await list(plain, html, { known: 12, more, further })).numbers.at(-1)).toBe(20)
+        const got = await list(plain, html, { known: 12, more, further: { ...further, isPastData: true } })
+        expect(got.numbers.at(-1)).toBe(65)
+    })
+
+    it("does not end at a few chapters named by the way when it links none", async () => {
+        const all = `/manga/${SLUG}/all-chapters`
+        const more = { [all]: page(linksTo(chapters(1, 65))) }
+        for (const few of [chapters(1, 1), [chapter(1), chapter(65)], chapters(63, 65)]) {
+            const html = page(`<script>${json(few)}</script><a href="${all}">All</a>`)
+            expect((await list(plain, html, { known: 1, more })).numbers).toHaveLength(65)
+        }
     })
 })
 

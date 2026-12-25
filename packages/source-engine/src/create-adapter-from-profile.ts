@@ -38,7 +38,7 @@ import {
 } from "@amr/source-sdk"
 import { addressNumberText } from "./address-number"
 import { isInAnotherFile, readChapterAddress } from "./draft"
-import { highestOf, namedList, plainData, withoutStrays } from "./further-list"
+import { highestOf, isWholeList, namedList, pageNumberOf, plainData, withoutStrays } from "./further-list"
 import { interpolate } from "./interpolate"
 import { OG_IMAGE_COVER_PATTERN, ogImageFrom } from "./page-cover"
 import { tidySeriesTitle } from "./series-title"
@@ -536,7 +536,8 @@ export function createAdapterFromProfile(
 
     // The links are the list while they reach what the caller holds. When they do not, the page's own data is read, and
     // then the address it names for its list. It ends at the first of them that reaches what is held; when none does,
-    // everything found is kept. `found` holds the links and takes in what the others add.
+    // everything found is kept. A page that links no chapter can name a few by the way, so there only what looks like a
+    // whole list ends the search. `found` holds the links and takes in what the others add.
     async function lookFurther(
         html: string,
         pageUrl: URL,
@@ -556,27 +557,37 @@ export function createAdapterFromProfile(
         }
         let list = readAll()
         const links = highestOf(list)
+        const linked = list.length
         const read: FurtherRead = { links, cheaper: links }
         let top = links
-        const isEnough = () => top >= (known ?? 0) && (top > links || (links >= 0 && !further?.isShort))
-        const takeData = (text: string) => {
+        const isEnough = () => top >= (known ?? 0) && (links < 0 ? isWholeList(list) : top > links || !further?.isShort)
+        const takeData = (text: string, step: "data" | "address") => {
             extractChaptersFromHtml(plainData(text), scope, found, true)
             list = withoutStrays(readAll(), Math.max(known ?? -1, links))
-            if (highestOf(list) > top) read.cheaper = top
+            if (highestOf(list) > top) Object.assign(read, { cheaper: top, step })
             top = highestOf(list)
         }
         if (!isEnough()) {
-            takeData(html)
-            const address = isEnough() || further?.mayAsk === false ? undefined : listAddressIn(html, pageUrl)
+            takeData(html, "data")
+            const isDone = (isEnough() && !further?.isPastData) || further?.mayAsk === false
+            const address = isDone ? undefined : listAddressIn(html, pageUrl)
             if (address) {
                 read.address = "nothing"
                 const before = top
                 try {
-                    const answer = `${await context.request.getText(address, { headers })}</a>`
-                    extractChaptersFromHtml(answer, scope, found)
-                    takeData(answer)
-                    if (top > before) read.address = "more"
+                    const answer = `${await context.request.getText(address, { headers, once: true })}</a>`
+                    const added = extractChaptersFromHtml(answer, scope, found).length
+                    takeData(answer, "address")
+                    if (top > before) {
+                        read.address = "more"
+                        // Where only the next page is named, one as full as the first need not be the last.
+                        const page = pageNumberOf(address)
+                        const next = page && listAddressIn(answer, pageUrl)
+                        if (page && ((page === 2 && added >= linked) || (next && (pageNumberOf(next) ?? 0) > page)))
+                            read.goesOn = true
+                    }
                 } catch (error) {
+                    read.address = error instanceof SourceError && error.code === "not-found" ? "gone" : "failed"
                     context.logger.warn("The rest of a chapter list could not be read", {
                         sourceId: profile.id,
                         error: error instanceof Error ? error.message : String(error)
@@ -585,7 +596,7 @@ export function createAdapterFromProfile(
             }
         }
         further?.onRead?.(read)
-        return list
+        return links < 0 && profile.listSource === "tab" && !isWholeList(list) ? [] : list
     }
 
     function listAddressIn(html: string, pageUrl: URL): URL | undefined {

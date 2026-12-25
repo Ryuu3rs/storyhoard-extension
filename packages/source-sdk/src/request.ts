@@ -87,6 +87,7 @@ type ClientRequest = {
     headers?: Readonly<Record<string, string>>
     body?: string
     expectJson?: boolean
+    once?: boolean | undefined
 }
 
 const defaultSleep = (ms: number): Promise<void> => new Promise(resolve => setTimeout(resolve, ms))
@@ -342,7 +343,7 @@ export function createBoundedRequestClient(options: BoundedRequestClientOptions)
             try {
                 return await attemptOnce(url, init)
             } catch (error) {
-                if (rateLimited || attempt >= maxRetries || !isRetryable(error)) throw error
+                if (rateLimited || init.once || attempt >= maxRetries || !isRetryable(error)) throw error
                 const backoff = retryBaseDelayMs * 2 ** attempt + Math.floor(random() * retryBaseDelayMs)
                 attempt += 1
                 await sleep(backoff)
@@ -435,6 +436,7 @@ export function createBoundedRequestClient(options: BoundedRequestClientOptions)
                 url,
                 {
                     method: "GET",
+                    once: requestOptions?.once,
                     ...(requestOptions?.headers === undefined ? {} : { headers: requestOptions.headers })
                 },
                 true

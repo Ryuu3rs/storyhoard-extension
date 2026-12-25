@@ -16,6 +16,7 @@ import {
     deriveChapterShape,
     draftProfileFromChapterPage,
     isInAnotherFile,
+    isWholeList,
     looksLikeChapterUrl,
     looksLikeReaderPage,
     parseProfile,
@@ -284,8 +285,8 @@ type TierDecision = { ok: true; tier: ListSource; report: ProbeReport } | { ok: 
 
 // Decide where this site's chapter list can be read from, by what the live check manages to read:
 //   * the plain background fetch lists chapters: "fetch". Links written unlike the site's own chapters, all in a page
-//     file, can be left over beside a list a script builds, so then the rendered page is taken if it lists more chapters
-//     and has some written like the site's own
+//     file, can be left over beside a list a script builds, and so can a few addresses that no link of the page has, so
+//     then the rendered page is taken if it lists more chapters and has some written like the site's own
 //   * the fetch comes back empty or refused but the page rendered in a background tab lists them
 //     (a JS/AJAX-built list, or a bot check that a real tab passes): "tab". So is a site whose fetched list ends before
 //     `known`, a chapter the title has, when the rendered page goes further
@@ -316,16 +317,19 @@ export async function probeListTier(
     const topOf = (report: ProbeReport | undefined) => latestNumberedChapter(report?.chapters ?? [])?.sortKey ?? -1
     const fetched = viaFetch.report?.ok ? viaFetch.report : undefined
     const endsEarly = known !== undefined && !!fetched?.chapters?.length && topOf(fetched) < known
-    if (fetched && !inFiles(viaFetch) && !endsEarly) return { ok: true, tier: "fetch", report: fetched }
+    const isUnlinked = fetched?.isUnlinked === true
+    if (fetched && !inFiles(viaFetch) && !endsEarly && !isUnlinked) return { ok: true, tier: "fetch", report: fetched }
     const viaTab =
         onVisit && (await onAndroid())
             ? { report: undefined, error: "not opened on Android" }
             : await attempt(buildTabProbeContext(profile, seriesUrl))
     const inTab = viaTab.report?.ok && !inFiles(viaTab) ? viaTab.report : undefined
-    const isMore = endsEarly
-        ? topOf(inTab) > topOf(fetched)
-        : (inTab?.chapters?.length ?? 0) > (fetched?.chapters?.length ?? 0)
-    if (fetched && !isMore) return { ok: true, tier: "fetch", report: fetched }
+    const isMore =
+        endsEarly && !isUnlinked
+            ? topOf(inTab) > topOf(fetched)
+            : (inTab?.chapters?.length ?? 0) > (fetched?.chapters?.length ?? 0)
+    if (fetched && !isMore && (inTab || !isUnlinked || isWholeList(fetched.chapters!)))
+        return { ok: true, tier: "fetch", report: fetched }
     const summary = (tier: string) =>
         diag.info("add-site", `chapter list route: ${tier}`, {
             origin: profile.origin,
@@ -336,10 +340,12 @@ export async function probeListTier(
         summary("tab")
         return { ok: true, tier: "tab", report: viaTab.report }
     }
-    const openedTitle = [viaFetch.report, viaTab.report].find(report => {
-        const failed = report?.stages.filter(stage => !stage.ok) ?? []
-        return report && failed.length > 0 && failed.every(stage => stage.stage === "chapters")
-    })
+    const openedTitle =
+        fetched ??
+        [viaFetch.report, viaTab.report].find(report => {
+            const failed = report?.stages.filter(stage => !stage.ok) ?? []
+            return report && failed.length > 0 && failed.every(stage => stage.stage === "chapters")
+        })
     if (openedTitle) {
         summary("on-visit")
         return { ok: true, tier: "on-visit", report: openedTitle }
