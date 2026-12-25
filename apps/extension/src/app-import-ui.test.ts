@@ -34,4 +34,9 @@ describe("App import and restore wiring", () => {
         expect(fnBody("applyImport", dataSection)).toMatch(/result\.skipped/)
         expect(fnBody("restoreBackupById", dataSection)).toMatch(/skipped/)
     })
+
+    it("says how many values were left out after an import and a restore", () => {
+        expect(fnBody("applyImport", dataSection)).toContain("leftOutText(result.leftOut)")
+        expect(fnBody("restoreBackupById", dataSection)).toContain("leftOutText(result?.leftOut)")
+    })
 })

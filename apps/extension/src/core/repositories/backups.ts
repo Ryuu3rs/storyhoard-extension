@@ -32,11 +32,15 @@ import { normalizeTitle } from "@amr/normalize"
 import { isDistinctiveName } from "../name-key"
 import { isDifferentWork, titleKey } from "../work-identity"
 import {
+    type ReadRecord,
+    type RecordSchema,
+    isBlank,
     libraryMangaSchema,
     envelopeStructureSchema,
     importChapterSchema,
     historyEventSchema,
-    pageBookmarkSchema
+    pageBookmarkSchema,
+    readRecord
 } from "../validate"
 import { FIELD_GROUPS, RESET_STAMPS } from "./title-fields"
 import { mergeTitleRows } from "./titles"
@@ -277,58 +281,10 @@ function classifyIssue(issue: { code?: string; message: string } | undefined): I
 
 type ParsedRecord<T> = { index: number; value: T }
 
-// Optional (or defaulted) manga fields that can be dropped to rescue a row. Required identity
-// fields are absent on purpose: a row without a valid id/title/sourceId is genuinely unusable.
-const STRIPPABLE_MANGA_FIELDS = new Set([
-    "coverUrl",
-    "description",
-    "rating",
-    "authors",
-    "status",
-    "sourceMangaId",
-    "mangaUrl",
-    "latestChapterId",
-    "lastReadChapterId",
-    "latestChapterNumber",
-    "lastReadChapterNumber",
-    "latestChapterAt",
-    "lastReadAt",
-    "manualTracking",
-    "categories",
-    "nsfw",
-    "notes",
-    "genres",
-    "anilistId",
-    "metadataUpdatedAt",
-    "noGapContinuous",
-    "onHold",
-    "readingStatus",
-    "readingStatusUpdatedAt",
-    "readingDirection",
-    "pageFit",
-    "chapterNumberingUnreliable",
-    "listBaselinePending",
-    "sourceRestoredAt",
-    "autoAddedAt",
-    "placedAt",
-    "restoredAt",
-    "pageName"
-])
-
 // sourceUrl is opened and fetched, so anything other than a web URL or the app's own amr:
 // placeholder (tracking-only rows) is replaced rather than kept as a clickable script/data URL.
 function isSafeSourceUrl(value: string): boolean {
     return value === "" || isHttpUrl(value) || value.startsWith("amr:")
-}
-
-function cleanStringList(row: Record<string, unknown>, key: string, keepEmpty: boolean): void {
-    const value = row[key]
-    if (value === undefined) return
-    const kept = Array.isArray(value)
-        ? value.filter((s): s is string => typeof s === "string" && s.trim().length > 0)
-        : []
-    if (kept.length > 0 || keepEmpty) row[key] = kept
-    else delete row[key]
 }
 
 // A cover a row may keep: a public https address, an inlined image, or a file bundled with the extension.
@@ -337,26 +293,27 @@ function isKeptCover(url: string): boolean {
     return isPublicCoverUrl(url)
 }
 
-// Rows written by another app's importer, an older build, or a hand-edited file can carry one
-// optional field the schema rejects (a file:// cover, a blank category, a fractional AniList id).
-// Rejecting the whole row would lose the title and cascade-drop its progress, so the bad field
-// is dropped instead and the row kept.
-export function sanitizeMangaRow(raw: unknown): unknown {
-    if (!raw || typeof raw !== "object" || Array.isArray(raw)) return raw
+// Rows written by another app's importer, an older build, or a hand-edited file can carry an optional value that
+// cannot be read or must not be kept (a file:// cover, a blank category, a fractional AniList id). That value is
+// left out and the title kept: refusing the title would also drop its progress and history.
+function readMangaRow(raw: unknown): ReadRecord<z.infer<typeof libraryMangaSchema>> {
+    if (!raw || typeof raw !== "object" || Array.isArray(raw)) return readRecord(libraryMangaSchema, raw)
     const row: Record<string, unknown> = { ...(raw as Record<string, unknown>) }
-    cleanStringList(row, "categories", false)
-    cleanStringList(row, "genres", false)
-    cleanStringList(row, "authors", true)
     const now = Date.now()
     for (const key of CLAMPED_MANGA_TIMESTAMPS) {
         const value = row[key]
         if (typeof value === "number" && value > now + CLOCK_SKEW_MS) row[key] = now
     }
-    if (row["mangaUrl"] !== undefined && !(typeof row["mangaUrl"] === "string" && isHttpUrl(row["mangaUrl"]))) {
+    let refused = 0
+    if (!(typeof row["mangaUrl"] === "string" && isHttpUrl(row["mangaUrl"]))) {
+        if (!isBlank(row["mangaUrl"])) refused += 1
         delete row["mangaUrl"]
     }
     // <img> loads a cover on every view, so a backup must not point one at the user's own network.
-    if (typeof row["coverUrl"] === "string" && !isKeptCover(row["coverUrl"])) delete row["coverUrl"]
+    if (typeof row["coverUrl"] === "string" && !isKeptCover(row["coverUrl"])) {
+        if (!isBlank(row["coverUrl"])) refused += 1
+        delete row["coverUrl"]
+    }
     if (typeof row["sourceUrl"] === "string" && !isSafeSourceUrl(row["sourceUrl"])) {
         const normalized =
             typeof row["normalizedTitle"] === "string" && row["normalizedTitle"].trim()
@@ -365,18 +322,18 @@ export function sanitizeMangaRow(raw: unknown): unknown {
                   ? normalizeTitle(row["title"])
                   : ""
         row["sourceUrl"] = `amr:import:${encodeURIComponent(normalized)}`
+        refused += 1
     }
-    for (let attempt = 0; attempt < STRIPPABLE_MANGA_FIELDS.size; attempt++) {
-        const result = libraryMangaSchema.safeParse(row)
-        if (result.success) break
-        const bad = result.error.issues
-            .map(issue => issue.path[0])
-            .filter((key): key is string => typeof key === "string" && STRIPPABLE_MANGA_FIELDS.has(key) && key in row)
-        if (bad.length === 0) break
-        for (const key of bad) delete row[key]
-    }
-    return row
+    const read = readRecord(libraryMangaSchema, row)
+    return { ...read, leftOut: read.leftOut + refused }
 }
+
+export const sanitizeMangaRow = (raw: unknown): unknown => readMangaRow(raw).row
+
+// What was lost while reading a file: whole records, and how many single values were left out of records it kept.
+type Losses = { skipped: ImportSkip[]; leftOut: number }
+
+const itemsOf = (value: unknown): unknown[] => (Array.isArray(value) ? value : [])
 
 // Parses one table's array record-by-record instead of through a single z.array(...)
 // schema, so one malformed row (future schema drift, a hand-edited file, an old
@@ -388,20 +345,20 @@ export function sanitizeMangaRow(raw: unknown): unknown {
 function parseTable<T>(
     table: ImportTable,
     items: unknown,
-    recordSchema: z.ZodType<T>,
+    read: (raw: unknown) => ReadRecord<T>,
     idKeys: string[],
-    skipped: ImportSkip[]
+    losses: Losses
 ): ParsedRecord<T>[] {
-    if (!Array.isArray(items)) return []
     const out: ParsedRecord<T>[] = []
-    items.forEach((raw, index) => {
-        const result = recordSchema.safeParse(raw)
+    itemsOf(items).forEach((raw, index) => {
+        const { result, leftOut } = read(raw)
         if (result.success) {
+            losses.leftOut += leftOut
             out.push({ index, value: result.data })
         } else {
             const issue = result.error.issues[0]
             const id = extractId(raw, ...idKeys)
-            skipped.push({
+            losses.skipped.push({
                 table,
                 index,
                 ...(id ? { id } : {}),
@@ -412,7 +369,6 @@ function parseTable<T>(
     })
     return out
 }
-
 function parseImportData(value: unknown): {
     exportedAt: number | undefined
     manga: LibraryManga[]
@@ -425,42 +381,35 @@ function parseImportData(value: unknown): {
     versions: VersionRecord[]
     workOverrides: WorkOverride[]
     sourcePrefs: SourcePref[]
-    skipped: ImportSkip[]
-} {
+} & Losses {
     // Structure-only check: right format marker, right version, `data` is an object.
     // This is the only thing allowed to hard-fail the whole import - genuinely wrong
     // files (some other tool's export, a future version this build doesn't know about)
     // should still be rejected outright.
-    const structure = envelopeStructureSchema.safeParse(value)
+    const { result: structure, leftOut } = readRecord(envelopeStructureSchema, value)
     if (!structure.success) {
         const issue = structure.error.issues[0]
         const where = issue && issue.path.length > 0 ? ` at ${issue.path.join(".")}` : ""
         throw new Error(`Import file is invalid${where}: ${issue?.message ?? "unrecognized format"}`)
     }
     const data = structure.data.data as Record<string, unknown>
-    const skipped: ImportSkip[] = []
+    const losses: Losses = { skipped: [], leftOut }
+    const { skipped } = losses
+    const table = <T>(name: ImportTable, schema: RecordSchema<T>, ...idKeys: string[]) =>
+        parseTable(name, data[name], raw => readRecord(schema, raw), idKeys, losses)
 
-    const rawManga = Array.isArray(data["manga"])
-        ? (data["manga"] as unknown[]).map(row => sanitizeMangaRow(withoutLocalOnlyFields(row)))
-        : data["manga"]
-    const mangaParsed = parseTable("manga", rawManga, libraryMangaSchema, ["id"], skipped)
-    const sourceLinksParsed = parseTable(
-        "sourceLinks",
-        data["sourceLinks"],
-        sourceLinkRecordSchema,
-        ["mangaId"],
-        skipped
+    const mangaParsed = parseTable(
+        "manga",
+        data["manga"],
+        raw => readMangaRow(withoutLocalOnlyFields(raw)),
+        ["id"],
+        losses
     )
-    const chaptersParsed = parseTable("chapters", data["chapters"], importChapterSchema, ["id"], skipped)
-    const progressParsed = parseTable("progress", data["progress"], readingProgressSchema, ["chapterId"], skipped)
-    const historyEventsParsed = parseTable(
-        "historyEvents",
-        data["historyEvents"],
-        historyEventSchema,
-        ["chapterId"],
-        skipped
-    )
-    const pageBookmarksParsed = parseTable("pageBookmarks", data["pageBookmarks"], pageBookmarkSchema, ["id"], skipped)
+    const sourceLinksParsed = table("sourceLinks", sourceLinkRecordSchema, "mangaId")
+    const chaptersParsed = table("chapters", importChapterSchema, "id")
+    const progressParsed = table("progress", readingProgressSchema, "chapterId")
+    const historyEventsParsed = table("historyEvents", historyEventSchema, "chapterId")
+    const pageBookmarksParsed = table("pageBookmarks", pageBookmarkSchema, "id")
 
     // Referential integrity: a manga record that failed validation can still have
     // dependent chapters/sourceLinks/progress/history/bookmarks elsewhere in the
@@ -496,8 +445,7 @@ function parseImportData(value: unknown): {
     // ARCH TRACK A (experimental): imported source profiles are opaque {id, profile, importedAt}
     // records with no manga foreign key, so they skip the orphan logic. Kept leniently; each is
     // re-validated against the engine schema when re-registered.
-    const archProfilesRaw = Array.isArray(data["archProfiles"]) ? (data["archProfiles"] as unknown[]) : []
-    const archProfilesParsed = archProfilesRaw
+    const archProfilesParsed = itemsOf(data["archProfiles"])
         .filter(
             (p): p is StoredArchProfile =>
                 !!p && typeof p === "object" && typeof (p as { id?: unknown }).id === "string"
@@ -512,31 +460,21 @@ function parseImportData(value: unknown): {
     // lastSeenAt (NaN sorts/merges), or a non-http url (the panel's "Open best" navigates to it, so
     // a javascript: url would execute on click). A hard count cap bounds a bloated file; invalid
     // rows are dropped (the pool is a rebuildable cache).
-    const MAX_VERSIONS = 50_000
-    const MAX_OVERRIDES = 50_000
-    const MAX_SOURCE_PREFS = 5_000
-    const versionsRaw = Array.isArray(data["versions"]) ? (data["versions"] as unknown[]).slice(0, MAX_VERSIONS) : []
-    const versionsParsed = versionsRaw
-        .map(v => versionRecordImportSchema.safeParse(v))
-        .filter((r): r is { success: true; data: VersionRecord } => r.success)
-        .map(r => r.data)
-    const overridesRaw = Array.isArray(data["workOverrides"])
-        ? (data["workOverrides"] as unknown[]).slice(0, MAX_OVERRIDES)
-        : []
-    const overridesParsed = overridesRaw
-        .map(o => workOverrideImportSchema.safeParse(o))
-        .filter((r): r is { success: true; data: WorkOverride } => r.success)
-        .map(r => r.data)
-
-    const sourcePrefsRaw = Array.isArray(data["sourcePrefs"])
-        ? (data["sourcePrefs"] as unknown[]).slice(0, MAX_SOURCE_PREFS)
-        : []
+    const capped = <T>(items: unknown, max: number, schema: RecordSchema<T>): T[] =>
+        itemsOf(items)
+            .slice(0, max)
+            .flatMap(raw => {
+                const { result, leftOut } = readRecord(schema, raw)
+                if (!result.success) return []
+                losses.leftOut += leftOut
+                return [result.data]
+            })
+    const versionsParsed = capped(data["versions"], 50_000, versionRecordImportSchema) as VersionRecord[]
+    const overridesParsed = capped(data["workOverrides"], 50_000, workOverrideImportSchema) as WorkOverride[]
     const sourcePrefsById = new Map<string, SourcePref>()
-    for (const raw of sourcePrefsRaw) {
-        const parsed = sourcePrefImportSchema.safeParse(raw)
-        if (!parsed.success) continue
-        const { sourceId, position, ranked, updatedAt } = parsed.data
-        const name = sanitizeSourceName(parsed.data.name)
+    for (const pref of capped(data["sourcePrefs"], 5_000, sourcePrefImportSchema)) {
+        const { sourceId, position, ranked, updatedAt } = pref
+        const name = sanitizeSourceName(pref.name)
         sourcePrefsById.set(sourceId, {
             sourceId,
             position,
@@ -563,7 +501,7 @@ function parseImportData(value: unknown): {
         versions: versionsParsed,
         workOverrides: overridesParsed,
         sourcePrefs: [...sourcePrefsById.values()],
-        skipped
+        ...losses
     }
 }
 
@@ -610,6 +548,8 @@ type ImportResult = {
     manga: number
     chapters: number
     skipped: ImportSkip[]
+    // How many single values could not be read and were left out of records that were kept.
+    leftOut: number
     // Removals waiting to go to the account that this undid, so they must not be sent.
     undone: string[]
     // The titles put back here for good, which no longer count as moved to another id.
@@ -924,6 +864,7 @@ export async function importDatabase(
         manga: mangaToWrite.length,
         chapters: chaptersToWrite.length,
         skipped: data.skipped,
+        leftOut: data.leftOut,
         undone: [...undone],
         placed
     }

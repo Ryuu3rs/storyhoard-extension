@@ -135,6 +135,7 @@
     import { needsLiveSource } from "../../../src/features/titles/source-issues"
     import { encryptBackup, decryptBackup } from "../../../src/features/data-sync/backup-crypto"
     import { dataSafety, whenText } from "../../../src/features/data-sync/data-safety"
+    import { leftOutText } from "../../../src/features/data-sync/left-out"
     import { requestSyncData } from "../../../src/features/account-sync/sync-data-permission"
     import { copyText } from "../../../src/ui/copy-text"
     import { account, type AniListStatus, type SyncStatus } from "../../../src/ui/stores/account.svelte"
@@ -265,9 +266,14 @@
     async function restoreBackupById(id: number): Promise<boolean> {
         backupRestoring = true
         try {
-            const result = await sendRuntimeMessage<{ skipped?: unknown[] }>({ type: "data:backup:restore", id })
+            const result = await sendRuntimeMessage<{ skipped?: unknown[]; leftOut?: number }>({
+                type: "data:backup:restore",
+                id
+            })
             const skipped = result?.skipped?.length ?? 0
-            backupMessage = skipped > 0 ? `Backup restored. ${skipped} skipped (invalid records).` : "Backup restored."
+            backupMessage =
+                (skipped > 0 ? `Backup restored. ${skipped} skipped (invalid records).` : "Backup restored.") +
+                leftOutText(result?.leftOut)
             backupRestoreConfirm = null
             await load()
             await loadBackups()
@@ -636,7 +642,12 @@
         resolutions: Record<string, ImportResolution>,
         meta: { migrated: boolean; converted: number; skipped: number; needsAttention: string[] }
     ) {
-        const result = await sendRuntimeMessage<{ manga: number; chapters: number; skipped?: unknown[] }>({
+        const result = await sendRuntimeMessage<{
+            manga: number
+            chapters: number
+            skipped?: unknown[]
+            leftOut?: number
+        }>({
             type: "data:import",
             // envelope/resolutions can be $state proxies (importEnvelope/importResolutions) when
             // called from confirmImport() - extension messaging structurally clones the payload,
@@ -651,7 +662,8 @@
         await load()
         await loadBackups()
         const invalidSkipped = result.skipped?.length ?? 0
-        const invalidNote = invalidSkipped > 0 ? ` ${invalidSkipped} skipped (invalid records).` : ""
+        const invalidNote =
+            (invalidSkipped > 0 ? ` ${invalidSkipped} skipped (invalid records).` : "") + leftOutText(result.leftOut)
         if (meta.migrated) {
             reconcileIds = meta.needsAttention
             dataMessage =
