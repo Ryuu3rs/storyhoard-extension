@@ -6,7 +6,7 @@ import { db, type LibraryManga } from "../../core/db/database"
 import { isReadOnSeries } from "../../core/repositories/chapters"
 import { isProfileSource, isTabListSource } from "../sources"
 import { listChaptersViaRenderedTab } from "./chapter-cache"
-import { changeState, hasRested, readState, titleKey, type State } from "./page-budget"
+import { changeState, hasRested, isWaiting, readState, STEPS, titleKey, type State } from "./page-budget"
 
 // A page can link only a part of its title's chapters. The links are the list while they reach what the title has. When
 // they do not, or when another title showed that this site's links end early, the check looks further: in the page's own
@@ -23,10 +23,14 @@ export type FurtherLook = {
     seen: boolean
     // The address its page names brought nothing the last time.
     hasMissedAddress: boolean
-    // When the links of its site were last found to end early.
-    shortSince: number
-    // Its page was opened and read, whatever it showed.
-    hasPage?: boolean
+    // That address is not asked now, although it last did not answer.
+    leavesAddress: boolean
+    // It asked for a page and has not had one since.
+    isWaiting: boolean
+    // When each step was last the one that led furthest past the links of its site.
+    short: State["short"][string]
+    // What its page showed once it was opened and read.
+    page?: "more" | "nothing"
     read?: FurtherRead
 }
 
@@ -45,64 +49,82 @@ const keyOf = (link: SourceLinkRecord): string => titleKey(link.sourceId, series
 
 export const titlesSharing = (links: SourceLinkRecord[]): Set<string> => new Set(links.map(keyOf))
 
-// What is known about a title before its list is read. Only for a site read through a profile.
-export async function lookFurther(item: LibraryManga, link: SourceLinkRecord): Promise<FurtherLook | undefined> {
+export const waitsForPage = async (link: SourceLinkRecord): Promise<boolean> =>
+    isWaiting((await readState().catch(() => undefined))?.looks[keyOf(link)])
+
+// What is known about a title before its list is read. Only for a site read through a profile. `silent`: the sites whose
+// address for a list did not answer in this check, which are not asked for another one.
+export async function lookFurther(
+    item: LibraryManga,
+    link: SourceLinkRecord,
+    silent: Set<string>
+): Promise<FurtherLook | undefined> {
     const source = isProfileSource(link.sourceId) ? sourceRegistry.get(link.sourceId) : undefined
     if (!source) return undefined
     const row = item.lastReadChapterId ? await db.chapters.get(item.lastReadChapterId) : undefined
     const read = row && isReadOnSeries(item, row, seriesMatchers(source)) ? row.sortKey : undefined
     const known = Math.max(item.latestChapterNumber ?? -1, read ?? -1)
-    const { looks, short } = await readState().catch((): Pick<State, "looks" | "short"> => ({ looks: {}, short: {} }))
-    const shortSince = short[link.sourceId] ?? -Infinity
-    const { page, address, seen = false } = looks[keyOf(link)] ?? {}
+    const state = await readState().catch((): Pick<State, "looks" | "short"> => ({ looks: {}, short: {} }))
+    const short = state.short[link.sourceId] ?? {}
+    const own = state.looks[keyOf(link)]
+    const { page, address, seen = false } = own ?? {}
+    const isSilent = silent.has(link.sourceId)
+    const mayAsk = !isSilent && (!address || hasRested(address))
     const look: FurtherLook = {
         known: known < 0 ? undefined : known,
         further: {
-            isShort: shortSince > 0,
-            mayAsk: !address || hasRested(address),
-            onRead: read => (look.read = read)
+            isShort: STEPS.some(step => short[step]),
+            isPastData: short.address !== undefined,
+            mayAsk,
+            onRead: read => {
+                look.read = read
+                if (read.address === "failed") silent.add(link.sourceId)
+            }
         },
         hasMissed: (page?.misses ?? 0) > 0,
         seen,
         hasMissedAddress: address !== undefined,
-        shortSince
+        leavesAddress: isSilent || (!mayAsk && address?.failed === true),
+        isWaiting: isWaiting(own),
+        short
     }
     return look
 }
 
 // Whether the chapters read so far leave something that only an opened page can show.
 export function wantsPage(link: SourceLinkRecord, look: FurtherLook | undefined, chapters: SourceChapter[]): boolean {
-    if (!isTabListSource(link.sourceId) || look?.hasPage) return false
+    if (!isTabListSource(link.sourceId) || look?.page) return false
     if (chapters.length === 0) return true
     const top = topOf(chapters)
-    const isPart = look?.further.isShort === true && top <= (look.read?.links ?? -1)
-    return isPart || top < (look?.known ?? -1)
+    const links = look?.read?.links ?? -1
+    const isPart = look?.further.isShort === true && links >= 0 && (top <= links || look.short.page !== undefined)
+    return isPart || look?.read?.goesOn === true || top < (look?.known ?? -1)
 }
 
 // The chapters with those of the title's page rendered in a background tab, when that shows more of them. Undefined when
-// the title's turn for a page has not come.
+// the title's turn for a page has not come. `isBlocked`: the site answered with a bot check.
 export async function listRenderedChapters(
     item: LibraryManga,
     link: SourceLinkRecord,
     chapters: SourceChapter[],
     look: FurtherLook | undefined,
-    sharing: ReadonlySet<string>
+    { sharing, isBlocked }: { sharing: ReadonlySet<string>; isBlocked: boolean }
 ): Promise<SourceChapter[] | undefined> {
     const source = sourceRegistry.get(link.sourceId)
     if (!source) return undefined
     const sourceMangaId = seriesIdOf(link)
     if (!sourceMangaId) return chapters
     const above = topOf(chapters)
-    const rendered = await listChaptersViaRenderedTab(item, source, sourceMangaId, link.url, { above, sharing }).catch(
-        error => {
-            // A page that stays on a bot check is the reader's to open only when there is no list at all.
-            if (chapters.length === 0) throw error
-            return []
-        }
-    )
-    if (look && rendered && rendered.length > 0) look.hasPage = true
+    const turn = { above, sharing, isBlocked }
+    const rendered = await listChaptersViaRenderedTab(item, source, sourceMangaId, link.url, turn).catch(error => {
+        // A page that stays on a bot check is the reader's to open only when there is no list at all.
+        if (chapters.length === 0) throw error
+        return []
+    })
+    if (look && rendered && rendered.length > 0) look.page = "nothing"
     if (!rendered || (chapters.length > 0 && topOf(rendered) <= above)) return rendered && chapters
-    if (look?.read) look.read.cheaper = above
+    if (look) look.page = "more"
+    if (look?.read) Object.assign(look.read, { cheaper: above, goesOn: false })
     return rendered
 }
 
@@ -113,23 +135,40 @@ export function linksEndAt(look: FurtherLook | undefined, chapters: SourceChapte
     return end >= 0 && topOf(chapters) > end ? end : undefined
 }
 
+// Whether a title's list was looked for as far as it goes, so that a chapter found past the links from now on is new. An
+// address that did not answer, or a page that showed no more than the links for the first time, does not say so.
+function isLooked(link: SourceLinkRecord, look: FurtherLook, read: FurtherRead, chapters: SourceChapter[]): boolean {
+    if (wantsPage(link, look, chapters) || read.goesOn) return false
+    if (look.page === "more" || (topOf(chapters) > read.links && !look.further.isPastData)) return true
+    const isUnanswered = read.address === "failed" || read.address === "gone" || (!read.address && look.leavesAddress)
+    return !isUnanswered && (look.page === undefined || look.hasMissed)
+}
+
 // Keeps what the reading of a list showed, once the list is stored.
 export async function noteLook(link: SourceLinkRecord, look: FurtherLook | undefined, chapters: SourceChapter[]) {
     if (!look?.read) return
-    const { known = 0, read, further, seen, shortSince } = look
+    const { known = 0, read, further, seen, short, page } = look
     const now = Date.now()
     const reached = topOf(chapters) >= known
-    const isPart = read.links >= 0 && read.links < known && reached && now - shortSince > DAY
-    const isLooked =
-        !seen && reached && !wantsPage(link, look, chapters) && (read.links < known || further.isShort === true)
-    const isAddressNews = read.address === "nothing" || (read.address === "more" && look.hasMissedAddress)
-    if (!isPart && !isLooked && !isAddressNews) return
-    await changeState(({ looks, short }) => {
-        const own = (looks[keyOf(link)] ??= {})
-        if (isPart) short[link.sourceId] = now
-        if (isLooked) own.seen = true
-        if (read.address === "nothing") own.address = { at: now, misses: (own.address?.misses ?? 0) + 1 }
-        else if (isAddressNews) delete own.address
+    const step = page === "more" ? "page" : read.step
+    const partAt = step && reached && read.links >= 0 && read.links < known && now - (short[step] ?? 0) > DAY && step
+    const isNew = !seen && reached && (read.links < known || !!further.isShort) && isLooked(link, look, read, chapters)
+    const isMissed = read.address !== undefined && read.address !== "more"
+    const isAnswered = read.address === "more" && look.hasMissedAddress
+    const isDone = look.isWaiting && !page && !wantsPage(link, look, chapters)
+    if (!partAt && !isNew && !isMissed && !isAnswered && !isDone) return
+    await changeState(state => {
+        const own = (state.looks[keyOf(link)] ??= {})
+        if (partAt) (state.short[link.sourceId] ??= {})[partAt] = now
+        if (isNew) own.seen = true
+        if (isDone) delete own.asked
+        if (isMissed)
+            own.address = {
+                at: now,
+                misses: (own.address?.misses ?? 0) + 1,
+                failed: read.address !== "nothing"
+            }
+        else if (isAnswered) delete own.address
         return true
     }).catch(() => {})
 }

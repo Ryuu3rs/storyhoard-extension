@@ -72,7 +72,12 @@ async function run(all: string[], days: number, brought: (key: string) => PageBr
         const times = [START, ...opened.get(key)!, end]
         return Math.max(...times.slice(1).map((at, i) => at - times[i]!)) / DAY
     }
-    return { most, mostOfASite, wait: (keys: string[]) => Math.max(...keys.map(longestWait)) }
+    return {
+        most,
+        mostOfASite,
+        opened: (within: number) => pages.filter(({ at }) => at < START + within).length,
+        wait: (keys: string[]) => Math.max(...keys.map(longestWait))
+    }
 }
 
 describe("the budget of pages opened in the background", () => {
@@ -104,13 +109,91 @@ describe("the budget of pages opened in the background", () => {
         expect(wait(good)).toBeLessThanOrEqual(days)
     })
 
-    it("counts only the titles the library still has", async () => {
-        const five = titles("one", 5)
-        const at = now
-        stored = { [KEY]: Object.fromEntries(titles("one", 500).map(key => [key, at])) }
-        now += 6 * HOUR
-        expect(await open(five[0]!, { sharing: new Set(titles("one", 500)) })).toBe(false)
-        expect(await open(five[0]!, { sharing: new Set(five) })).toBe(true)
+    it("counts only the titles that are checked and asked for a page in the last two days", async () => {
+        const mine = titleKey("one", "mine")
+        const others = titles("one", 24)
+        const askedAt = async (asked: number) => {
+            stored = { [KEY]: { ...Object.fromEntries(others.map(key => [key, now - DAY])), [mine]: now - 5 * HOUR } }
+            await changeState(({ looks }) => {
+                for (const key of others) looks[key]!.asked = asked
+                return true
+            })
+        }
+        await askedAt(now - HOUR)
+        expect(await open(mine, { sharing: new Set([...others, mine]) })).toBe(false)
+        expect(await open(mine, { sharing: new Set([mine]) })).toBe(true)
+        await askedAt(now - 2 * DAY)
+        expect(await open(mine, { sharing: new Set([...others, mine]) })).toBe(true)
+    })
+
+    it.each([
+        [12, 1],
+        [60, 3],
+        [100, 5]
+    ])(
+        "uses the whole budget from the first day after the update, for %i titles read before it",
+        async (count, days) => {
+            const all = titles("one", count)
+            stored = { [KEY]: Object.fromEntries(all.map(key => [key, now - 2 * HOUR])) }
+            const { wait, opened } = await run(all, 14)
+            expect(opened(DAY)).toBe(PAGES_PER_SITE)
+            expect(wait(all)).toBeLessThanOrEqual(days)
+        }
+    )
+
+    it("does not let 5 titles of a site wait for 100 of another one", async () => {
+        const [big, small] = [titles("big", 100), titles("small", 5)]
+        const { most, wait } = await run([...big, ...small], 6)
+        expect(most).toBeLessThanOrEqual(PAGES_PER_DAY)
+        expect(wait(small)).toBeLessThanOrEqual(0.5)
+    })
+
+    it.each([
+        [12, 0.1],
+        [24, 0.1],
+        [12, 0.2]
+    ])("goes on reading %i titles of which %d of the pages do not load, whichever", async (count, part) => {
+        let seed = 11
+        const fails = () => (seed = (seed * 16807) % 2147483647) / 2147483647 < part
+        const all = titles("one", count)
+        const { wait } = await run(all, 60, () => (fails() ? "failed" : "more"))
+        expect(wait(all)).toBeLessThanOrEqual(5)
+    })
+
+    it("tries a title that worked again after four hours, and then once a day", async () => {
+        const [key] = titles("one", 1) as [string]
+        expect(await open(key, {})).toBe(true)
+        const opened: number[] = []
+        for (now += 4 * HOUR; now < START + 4 * DAY; now += HOUR) if (await open(key, {}, "failed")) opened.push(now)
+        expect(opened.map(at => (at - START) / HOUR)).toEqual([4, 8, 31, 54, 77])
+        expect((await readState()).pages.every(({ cost }) => cost === 1)).toBe(true)
+    })
+
+    it("gives a page back that the browser did not open", async () => {
+        const [key] = titles("one", 1) as [string]
+        await open(key, {})
+        now += 5 * HOUR
+        const before = await readState()
+        expect(await open(key, {}, "unopened")).toBe(true)
+        const { looks, pages } = await readState()
+        expect([looks[key]!.page, pages]).toEqual([before.looks[key]!.page, before.pages])
+        expect(await open(key, {})).toBe(true)
+    })
+
+    it("opens one page every four hours on a site that shows a bot check, but none past the 48 of a day", async () => {
+        const all = titles("one", 30)
+        const sharing = new Set([...all, ...titles("two", 24)])
+        for (const key of all) await open(key, { sharing })
+        now += 4 * HOUR
+        const blocked = async () => {
+            const opened = []
+            for (const key of all) if (await open(key, { sharing, isBlocked: true }, "blocked")) opened.push(key)
+            return opened.length
+        }
+        expect([await blocked(), await blocked()]).toEqual([1, 0])
+        for (const key of titles("two", 24)) await open(key, { sharing })
+        now += 4 * HOUR
+        expect(await blocked()).toBe(0)
     })
 
     it("lets nobody wait for a time written while the clock was a month ahead", async () => {
@@ -121,7 +204,7 @@ describe("the budget of pages opened in the background", () => {
         expect(await open(titles("one", 25)[24]!, { sharing })).toBe(false)
         await changeState(({ looks, short }) => {
             looks[third]!.address = { at: now, misses: 4 }
-            short["one"] = now
+            short["one"] = { page: now }
             return true
         })
         now -= 30 * DAY
@@ -157,15 +240,16 @@ describe("the budget of pages opened in the background", () => {
         const [key] = titles("one", 1) as [string]
         const opened: number[] = []
         for (; now < START + 50 * DAY; now += HOUR) if (await open(key, {}, "nothing")) opened.push(now)
-        expect(opened.slice(1).map((at, i) => (at - opened[i]!) / DAY)).toEqual([1, 2, 4, 8, 16, 16])
+        const waits = opened.slice(1).map((at, i) => (at - opened[i]! + HOUR) / DAY)
+        expect(waits).toEqual([1, 2, 4, 8, 16, 16])
     })
 
-    it("lets a title without a list ask again the same day when a bot check stood in the way", async () => {
+    it("lets a title ask again half an hour after a bot check stood in the way", async () => {
         const [key] = titles("one", 1) as [string]
         expect(await open(key, {}, "blocked")).toBe(true)
-        now += 3 * HOUR
+        now += HOUR / 3
         expect(await open(key, {}, "blocked")).toBe(false)
-        now += HOUR
+        now += HOUR / 3
         expect(await open(key, {}, "nothing")).toBe(true)
         now += 4 * HOUR
         expect(await open(key, {})).toBe(false)

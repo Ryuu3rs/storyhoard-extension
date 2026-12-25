@@ -83,8 +83,9 @@ function renderListPage(source: SourceAdapter, sourceMangaId: string, mangaUrl: 
 }
 
 // Read one title's chapter list by rendering its page in a background tab. Returns undefined when the title's turn has
-// not come and nothing was done; otherwise the chapters the rendered page lists (empty when the render or the parse
-// found none). `above`: the highest chapter read without the page, so one that shows no more counts as a miss.
+// not come, or the browser opened no tab, and nothing was done; otherwise the chapters the rendered page lists (empty
+// when the render or the parse found none). `above`: the highest chapter read without the page, so one that shows no more
+// counts as a miss.
 // Throws SourceChallengeError when the tab was still on a challenge page after waiting for it to clear,
 // because that needs the user, and an empty list would read as "the site changed".
 export async function listChaptersViaRenderedTab(
@@ -99,7 +100,11 @@ export async function listChaptersViaRenderedTab(
     let html: string | undefined
     try {
         html = await renderListPage(source, sourceMangaId, mangaUrl)
-    } catch {
+    } catch (error) {
+        if (error instanceof Error && error.name === "NO_TAB") {
+            await came("unopened")
+            return undefined
+        }
         // The page did not load in time.
     }
     const isChallenged = html !== undefined && isChallengePage(html)

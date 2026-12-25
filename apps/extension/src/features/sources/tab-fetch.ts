@@ -252,6 +252,7 @@ function waitForTabComplete(tabId: number, timeoutMs: number): Promise<void> {
 // for the whole load, or the fetch fails. The untrusted probe of a user-added site passes its own
 // origins. Omitted, a redirect anywhere is tolerated: a bundled source may legitimately hop between
 // the domains it rotates through.
+// An error named NO_TAB says that the browser opened no tab at all (it has no window, say).
 export async function fetchChapterHtmlViaTab(url: string, allowedOrigins?: string[]): Promise<string> {
     // Mark the URL internal before creating the tab: onUpdated can fire the tab's first
     // url event before tabs.create resolves and we learn its tabId, and without this
@@ -259,9 +260,8 @@ export async function fetchChapterHtmlViaTab(url: string, allowedOrigins?: strin
     internalUrls.add(url)
     let tabId: number | undefined
     try {
-        const tab = await browser.tabs.create({ url, active: false })
-        tabId = tab.id
-        if (!tabId) throw new Error("Tab creation failed")
+        tabId = (await browser.tabs.create({ url, active: false }).catch(() => undefined))?.id
+        if (!tabId) throw Object.assign(new Error("Tab creation failed"), { name: "NO_TAB" })
         internalTabIds.add(tabId)
         const opened = tabId
         await updateOpenTabRecord(ids => [...ids.filter(id => id !== opened), opened])

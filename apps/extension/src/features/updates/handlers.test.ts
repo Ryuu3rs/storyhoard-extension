@@ -2902,7 +2902,7 @@ describe("checkUpdates scheduled tab-render sources", () => {
         expect((await db.manga.get("m-tab"))?.latestChapterNumber).toBe(4)
     })
 
-    it("skips a title the render is rate-limiting, without calling it a failure or an empty list", async () => {
+    it("leaves a title that waits for its render out of what is done, without calling it a failure or an empty list", async () => {
         const { checkUpdates } = await import("./handlers")
         await trackedTabTitle()
         listMangaChaptersMock.mockResolvedValue([])
@@ -2918,7 +2918,7 @@ describe("checkUpdates scheduled tab-render sources", () => {
             emptyLists: object
         }
         expect(status).toMatchObject({ checked: 0, failed: 0, updated: 0, emptyLists: {} })
-        expect((storageLocal.store.get("updateProgress") as { done: number }).done).toBe(1)
+        expect(storageLocal.store.get("updateProgress")).toMatchObject({ done: 0, total: 1 })
         expect((await db.manga.get("m-tab"))?.latestChapterNumber).toBe(3)
     })
 

@@ -24,7 +24,8 @@ const storage = new Map<string, unknown>()
 const SOURCE_ID = "reader.example"
 const MANGA_URL = "https://reader.example/manga/demo-title"
 const WAIT_AFTER_A_LIST = 4 * 60 * 60 * 1000
-const WAIT_AFTER_NOTHING = 24 * 60 * 60 * 1000
+const WAIT_AFTER_NOTHING = 23 * 60 * 60 * 1000
+const WAIT_AFTER_A_BOT_CHECK = 30 * 60 * 1000
 
 const source = {
     manifest: { id: SOURCE_ID },
@@ -167,7 +168,7 @@ describe("listChaptersViaRenderedTab", () => {
         expect(retried).toHaveLength(2)
     })
 
-    it("reports a page still on a challenge instead of an empty list, and retries the same day", async () => {
+    it("reports a page still on a challenge instead of an empty list, and retries soon", async () => {
         fetchChapterHtmlViaTabMock.mockResolvedValue("<html><head><title>Just a moment...</title></head></html>")
         const error = await cache
             .listChaptersViaRenderedTab(manga("demo-title"), source, "demo-title", MANGA_URL)
@@ -177,7 +178,7 @@ describe("listChaptersViaRenderedTab", () => {
         expect((error as SourceChallengeError).origin).toBe("https://reader.example")
         expect(listChaptersFromSourceHtmlMock).not.toHaveBeenCalled()
 
-        now += WAIT_AFTER_A_LIST + 1
+        now += WAIT_AFTER_A_BOT_CHECK + 1
         fetchChapterHtmlViaTabMock.mockResolvedValue("<html>rendered</html>")
         const retried = await cache.listChaptersViaRenderedTab(manga("demo-title"), source, "demo-title", MANGA_URL)
         expect(retried).toHaveLength(2)

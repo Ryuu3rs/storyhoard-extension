@@ -316,12 +316,12 @@ export async function startWorker(
             await quiet()
             return answer
         },
-        // A full check for new chapters, what it says of itself, the titles it found one for and how many of them the
-        // browser told the reader of.
-        async check(): Promise<{ status: Record<string, unknown>; announced: string[]; told: number }> {
+        // A full check for new chapters some time later, what it says of itself, the titles it found one for and how
+        // many of them the browser told the reader of.
+        async check(minutes = 360): Promise<{ status: Record<string, unknown>; announced: string[]; told: number }> {
             announced = []
             const before = notices.length
-            moveClockTo(Date.now() + 360 * MINUTE)
+            moveClockTo(Date.now() + minutes * MINUTE)
             await ask({ type: "updates:check" })
             for (;;) {
                 await quiet()

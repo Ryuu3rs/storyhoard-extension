@@ -2,83 +2,28 @@ import { readFileSync } from "node:fs"
 import { afterEach, describe, expect, it, vi } from "vitest"
 import { accountAnswer, FakeAccount } from "../test-support/fake-account"
 import { keptOf, page as releasedPage, SITES } from "../test-support/released-library"
-import { quiet, rowsOf, startWorker, type SavedDevice, type Web, type WholeWorker } from "../test-support/whole-worker"
+import {
+    addedFrom,
+    chapterUrl,
+    DAY,
+    inData,
+    latestOf,
+    linksOf,
+    range,
+    seriesUrl,
+    siteOf,
+    tierOf,
+    withTitlesLike,
+    type Rest,
+    type Shelf,
+    type Title
+} from "../test-support/script-lists"
+import { quiet, rowsOf, startWorker, type SavedDevice, type Web } from "../test-support/whole-worker"
 
 // The real background on sites whose pages link only a part of a title's chapters. The rest is in the page's own data,
 // at an address the page names, or only on the page once its scripts have run.
 
 const ENTRY = () => import("../../entrypoints/background")
-const SITE = "https://reader.example"
-const HOUR = 60 * 60_000
-const DAY = 24 * HOUR
-const seriesUrl = (name: string) => `${SITE}/manga/${name}`
-const chapterUrl = (name: string, n: number) => `${seriesUrl(name)}/chapter-${n}`
-
-type Rest = "data" | "address" | "page" | "nowhere"
-type Shown = { out: number; linked: number; rest?: Rest; answers?: number }
-type Shelf = Record<string, Shown>
-
-const linksTo = (name: string, to: number) =>
-    Array.from({ length: to }, (_, i) => ({ href: chapterUrl(name, i + 1), text: `Chapter ${i + 1}` })).reverse()
-const inData = (name: string, to: number) =>
-    `<script>window.chapters=${JSON.stringify(linksTo(name, to).map(({ href }) => href)).replaceAll("/", "\\/")}</script>`
-
-// Serves the titles of a shelf and writes down every address asked for.
-function siteOf(shelf: Shelf) {
-    const asked: string[] = []
-    const listAt = (name: string) => `/manga/${name}/ajax/chapters`
-    const web: Web = {
-        page: url => {
-            asked.push(url)
-            const [, name = "", rest = ""] = /\/manga\/([a-z0-9-]+)\/?(.*)$/.exec(url) ?? []
-            const shown = shelf[name]
-            if (!shown) return undefined
-            if (rest.startsWith("chapter-")) return { title: `${name} ${rest}`, links: [], reader: true }
-            if (rest) {
-                if (shown.answers) return { title: "", links: [], status: shown.answers }
-                return shown.rest === "address" ? { title: "", links: linksTo(name, shown.out) } : undefined
-            }
-            const script =
-                shown.rest === "data"
-                    ? inData(name, shown.out)
-                    : shown.rest === "address"
-                      ? `<div data-list="${listAt(name)}"></div>`
-                      : ""
-            return { title: name, links: linksTo(name, shown.linked), script }
-        },
-        rendered: url => {
-            const name = url.split("/").at(-1)!
-            const shown = shelf[name]!
-            return { title: name, links: linksTo(name, shown.rest === "page" ? shown.out : shown.linked) }
-        }
-    }
-    return { web, asked }
-}
-
-type Title = { id: string; sourceMangaId: string; latestChapterNumber?: number; listBaselinePending?: boolean }
-const latestOf = (device: SavedDevice) =>
-    Object.fromEntries(
-        rowsOf<Title>(device, "manga").map(title => [title.sourceMangaId, title.latestChapterNumber] as const)
-    )
-const addedFrom = async (worker: WholeWorker, name: string, n: number) => {
-    await worker.visit(chapterUrl(name, n))
-    expect(await worker.add(chapterUrl(name, n))).toMatchObject({ ok: true })
-}
-const tierOf = (device: SavedDevice) =>
-    rowsOf<{ profile: { listSource?: string } }>(device, "archProfiles")[0]?.profile.listSource ?? "fetch"
-
-// The library with more titles like one it holds, as a reader has who follows many on the same site.
-function withTitlesLike(device: SavedDevice, name: string, more: string[]): SavedDevice {
-    const copy = structuredClone(device)
-    for (const { stores } of copy.databases) {
-        for (const store of stores) {
-            const own = store.rows.filter(row => JSON.stringify(row).includes(name))
-            if (store.name === "archProfiles") continue
-            for (const next of more) store.rows.push(...JSON.parse(JSON.stringify(own).replaceAll(name, next)))
-        }
-    }
-    return copy
-}
 
 afterEach(() => vi.restoreAllMocks())
 
@@ -194,6 +139,108 @@ describe("an address for the rest of the list that does not answer", () => {
         },
         60_000
     )
+})
+
+describe("a page that links no chapter and names a few by the way, while a script builds the list", () => {
+    const button = (name: string, n: number) =>
+        `<button onclick="location='${new URL(chapterUrl(name, n)).pathname}'">Read</button>`
+    const chaptersOf = (device: SavedDevice, name: string) => {
+        const { id } = rowsOf<Title>(device, "manga").find(title => title.sourceMangaId === name)!
+        return rowsOf<{ mangaId: string; sortKey: number }>(device, "chapters").filter(row => row.mangaId === id).length
+    }
+
+    it.each<[string, number, (name: string, out: number) => string]>([
+        ["a button to start reading", 1, name => button(name, 1)],
+        ["buttons to the first and the newest", 5, (name, out) => button(name, 1) + button(name, out)],
+        ["the last three in its data", 5, (name, out) => inData(name, range(out - 2, out))],
+        ["always the same one in its data", 5, name => inData(name, [64])]
+    ])(
+        "is read in an opened page, and every chapter kept: %s",
+        async (_, from, script) => {
+            const shelf: Shelf = {}
+            const goesTo = (out: number) => {
+                for (const name of ["alpha", "beta"])
+                    shelf[name] = { out, linked: 0, rest: "page", script: script(name, out) }
+            }
+            goesTo(64)
+            const worker = await startWorker(ENTRY, siteOf(shelf).web)
+            await addedFrom(worker, "alpha", from)
+            expect(tierOf(await worker.save())).toBe("tab")
+            await worker.visit(chapterUrl("beta", from))
+            await worker.check()
+            goesTo(69)
+            const { status, told } = await worker.check()
+            const device = await worker.save()
+            expect([told, latestOf(device), status["listTitles"]]).toEqual([2, { alpha: 69, beta: 69 }, []])
+            expect([chaptersOf(device, "alpha"), chaptersOf(device, "beta")]).toEqual([69, 69])
+        },
+        60_000
+    )
+})
+
+describe("a first look for the rest of the list that does not get there", () => {
+    it.each<[string, Rest, number | undefined]>([
+        ["the address refuses", "address", 403],
+        ["the address asks for a pause", "address", 429],
+        ["the address is not there", "address", 404],
+        ["the address is down", "address", 500],
+        ["the page is read before its script has run", "page", undefined]
+    ])(
+        "is not the one that says what is new: %s",
+        async (_, rest, answers) => {
+            const shelf: Shelf = {
+                alpha: { out: 100, linked: 63, rest },
+                beta: { out: 100, linked: 63, rest: answers ? rest : "nowhere", ...(answers ? { answers } : {}) }
+            }
+            const worker = await startWorker(ENTRY, siteOf(shelf).web)
+            await addedFrom(worker, "alpha", 70)
+            await worker.check()
+            await worker.visit(chapterUrl("beta", 12))
+            await worker.check()
+            await worker.check()
+            shelf["beta"] = { out: 100, linked: 63, rest }
+            for (let check = 0; check < 12; check++) await worker.check()
+            expect([latestOf(await worker.save()), worker.notices]).toEqual([{ alpha: 100, beta: 100 }, []])
+            shelf["beta"]!.out = 101
+            const told = []
+            for (let check = 0; check < 4; check++) told.push((await worker.check()).told)
+            expect(told.filter(Boolean)).toEqual([1])
+        },
+        120_000
+    )
+})
+
+describe("a further list that is itself only a part", () => {
+    it("is said to end early when it is the second page of more", async () => {
+        const second = { title: "alpha", links: linksOf("alpha", range(21, 40)) }
+        const shelf: Shelf = { alpha: { out: 100, linked: 20, script: '<a rel="next" href="?page=2">Next</a>' } }
+        const { web } = siteOf(shelf)
+        const page: Web["page"] = url => (url.endsWith("?page=2") ? second : web.page(url))
+        const worker = await startWorker(ENTRY, { ...web, page })
+        await addedFrom(worker, "alpha", 12)
+        await worker.visit(chapterUrl("alpha", 30))
+        await worker.check()
+        const { status } = await worker.check()
+        expect(latestOf(await worker.save())).toEqual({ alpha: 40 })
+        expect(status).toMatchObject({ listTitles: [{ kind: "short", listed: 40 }] })
+    }, 60_000)
+
+    it("does not end the search on a site where another title went further", async () => {
+        const upTo = (out: number, name: string) => ({
+            out,
+            linked: 63,
+            rest: "address" as const,
+            script: inData(name, range(1, 80))
+        })
+        const shelf: Shelf = { alpha: upTo(100, "alpha"), beta: upTo(100, "beta") }
+        const worker = await startWorker(ENTRY, siteOf(shelf).web)
+        await addedFrom(worker, "alpha", 90)
+        await worker.visit(chapterUrl("beta", 12))
+        for (let check = 0; check < 3; check++) await worker.check()
+        for (const name of ["alpha", "beta"]) shelf[name] = upTo(101, name)
+        const { status } = await worker.check()
+        expect([latestOf(await worker.save()), status["listTitles"]]).toEqual([{ alpha: 101, beta: 101 }, []])
+    }, 60_000)
 })
 
 describe("a site whose list only an opened page shows", () => {

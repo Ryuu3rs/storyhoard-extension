@@ -95,7 +95,15 @@ import {
 } from "../../background/alarms"
 import { isBotBlocked } from "../on-page"
 import { ID_SIZED_CHAPTER_MIN, purgeStaleMangahubChapterRows } from "./chapter-cache"
-import { linksEndAt, listRenderedChapters, lookFurther, noteLook, titlesSharing, wantsPage } from "./further-lists"
+import {
+    linksEndAt,
+    listRenderedChapters,
+    lookFurther,
+    noteLook,
+    titlesSharing,
+    waitsForPage,
+    wantsPage
+} from "./further-lists"
 import { delay, type HandlerMap } from "../../background/handler-types"
 import { userSourcesReady } from "../../background/user-sources-ready"
 import { KeyedView, ViewSummary, titleKeys } from "../../core/views/keyed-view"
@@ -580,6 +588,7 @@ async function runUpdateCheck(
     const localIds = new Set<string>()
     const siteIsOff = siteOffCheck()
     let sharing: ReadonlySet<string> | undefined
+    const silent = new Set<string>()
     // What this run actually looked at, so a scheduled run only replaces those titles' part of the status.
     const checkedIds = new Set<string>()
     const reachedSources = new Set<string>()
@@ -600,9 +609,15 @@ async function runUpdateCheck(
     let library: LibraryManga[] = []
     let checkedBefore: LastChecked = {}
     let siteFor = sourceOf
-    const linksOf = async (titles: LibraryManga[]) => {
+    // The links of the library's titles that can be checked now.
+    const checkedLinks = async () => {
         const rows = await linkRows.read().catch(() => links)
-        return titles.flatMap(({ id }) => detected.get(id) ?? rows.get(id) ?? [])
+        const checked: SourceLinkRecord[] = []
+        for (const { id } of library.filter(isCheckable)) {
+            const link = detected.get(id) ?? rows.get(id)
+            if (link && !(await siteIsOff(link.sourceId))) checked.push(link)
+        }
+        return checked
     }
     const readSites = async () => {
         const rows = await linkRows.read().catch(() => links)
@@ -844,6 +859,9 @@ async function runUpdateCheck(
         const challengedSources = new Map<string, SourceChallengeError>()
         // The same for a source refusing with 403/502/503: one refusal stands for the rest of the run.
         const botBlockedSources = new Map<string, unknown>()
+        // A bot check on the page of a title that waits for an opened one. The site's others are not asked for either:
+        // the next page that opens lists chapters or shows the bot check to the reader.
+        const checkedByBots = new Map<string, SourceChallengeError>()
         const highWater = await readChapterHighWater()
         // sourceId -> cause -> titles, covering every title that did not get a usable chapter list, so
         // the exported log answers "what failed and why" past the 20 sampled error rows.
@@ -960,6 +978,8 @@ async function runUpdateCheck(
                 await delay(TITLE_PAUSE_MS - Math.max(0, sinceSourceMs))
                 if (updateCheckAborted) break
             }
+            // Its turn for a page in a background tab has not come, so it is not checked yet.
+            let isWaiting = false
             {
                 await writeProgress(item.title)
                 const host = hostOf(link.url) ?? pulled.host
@@ -982,7 +1002,7 @@ async function runUpdateCheck(
                         if (backoff[key] === held[key]) recordHostSuccess(backoff, key)
                 }
                 // Set by the request client even when an adapter catches the error and returns nothing.
-                let seenChallenge: SourceChallengeError | undefined
+                let seenChallenge = checkedByBots.get(link.sourceId)
                 let seenLimit: SourceRequestError | undefined
                 const onRateLimit = (error: SourceRequestError) => {
                     seenLimit = error
@@ -991,8 +1011,9 @@ async function runUpdateCheck(
                     const listedLink = link
                     const isDetected = detected.has(item.id)
                     const storedLink = isDetected ? await db.sourceLinks.get(item.id) : undefined
-                    let look = await lookFurther(item, listedLink)
-                    let chapters = await listMangaChapters(item, listedLink, language, {
+                    let look = await lookFurther(item, listedLink, silent)
+                    const listPlainly: typeof listMangaChapters = seenChallenge ? async () => [] : listMangaChapters
+                    let chapters = await listPlainly(item, listedLink, language, {
                         onChallenge: error => {
                             seenChallenge = error
                         },
@@ -1025,9 +1046,11 @@ async function runUpdateCheck(
                     // A list the site builds in the browser comes back empty or short from a plain fetch. Such a
                     // source is read by rendering its page in a background tab, which is expensive, so it comes
                     // out of a budget (undefined: the turn of this title has not come).
-                    let isWaiting = false
-                    if (wantsPage(link, look, chapters)) {
-                        const isLeftToVisits = scheduled && (await onAndroid())
+                    if (seenLimit) isWaiting = wantsPage(link, look, chapters)
+                    else if (wantsPage(link, look, chapters)) {
+                        // On Android a page is opened when the reader asks for a title, not for a whole library.
+                        const isLeftToVisits =
+                            (scheduled || (chapters.length > 0 && wanted.length > 1)) && (await onAndroid())
                         if (isLeftToVisits && chapters.length === 0) {
                             if (seenChallenge) throw seenChallenge
                             await noteAnswered()
@@ -1037,14 +1060,17 @@ async function runUpdateCheck(
                             continue
                         }
                         if (!isLeftToVisits) {
-                            sharing ??= titlesSharing(await linksOf(library))
-                            const rendered = await listRenderedChapters(item, link, chapters, look, sharing)
+                            sharing ??= titlesSharing(await checkedLinks())
+                            const isBlocked = seenChallenge !== undefined
+                            const turn = { sharing, isBlocked }
+                            const rendered = await listRenderedChapters(item, link, chapters, look, turn)
+                            isWaiting = rendered === undefined && !look?.hasMissed
                             if (rendered === undefined && chapters.length === 0) {
+                                if (seenChallenge) checkedByBots.set(link.sourceId, seenChallenge)
                                 checkedIds.delete(item.id)
-                                done += 1
+                                if (!isWaiting) done += 1
                                 continue
                             }
-                            isWaiting = rendered === undefined && look?.hasMissed === false
                             chapters = rendered ?? chapters
                         }
                     }
@@ -1109,7 +1135,7 @@ async function runUpdateCheck(
                                 read: item.lastReadChapterNumber
                             }
                         })
-                    const { advanced, stoppedShort, superseded } = await applyUpdateCheckResult({
+                    const { advanced, superseded, ...applied } = await applyUpdateCheckResult({
                         mangaId: item.id,
                         ...(listedFrom ? { listedFrom } : {}),
                         ...(source ? { matchers: seriesMatchers(source) } : {}),
@@ -1127,12 +1153,13 @@ async function runUpdateCheck(
                     if (superseded) {
                         // The title moved to another source while its old one was being read. Nothing from
                         // the old list was kept, so the title is due again and will be read from the new one.
-                        stampChecked = false
+                        stampChecked = isWaiting = false
                         checkedIds.delete(item.id)
                         done += 1
                         continue
                     }
                     await noteLook(link, look, chapters)
+                    const stoppedShort = applied.stoppedShort || look?.read?.goesOn === true
                     if (!profileListed) await noteChapterHighWater(highWater, item, latest)
                     else if (!isWaiting) noteProfileRun(link.sourceId, stoppedShort ? "short" : "ok")
                     if (stoppedShort && isWaiting) {
@@ -1168,6 +1195,7 @@ async function runUpdateCheck(
                     if (!(stoppedShort && isWaiting)) readIds.add(item.id)
                     if (!seenLimit) await noteAnswered()
                 } catch (error) {
+                    isWaiting = false
                     const challenge = error instanceof SourceChallengeError ? error : seenChallenge
                     const limit = error instanceof SourceRequestError && error.status === 429 ? error : undefined
                     // A scheduled run drops the other titles of the host without asking for them. They were stopped too.
@@ -1224,6 +1252,9 @@ async function runUpdateCheck(
                         diag.warn("update-check", `failed for ${item.sourceId}`, { mangaId: item.id, message })
                     }
                 } finally {
+                    // The next check the reader starts asks for it first, one on the schedule in its usual turn.
+                    if (isWaiting && scheduled) total -= 1
+                    else if (isWaiting) stampChecked = false
                     if (stampChecked && !updateCheckAborted) {
                         schedule.lastChecked[item.id] = Date.now()
                         delete schedule.refused[item.id]
@@ -1244,7 +1275,7 @@ async function runUpdateCheck(
                     }
                 }
             }
-            done += 1
+            if (!isWaiting) done += 1
         }
 
         await writeSchedule(schedule).catch(() => {})
@@ -1957,6 +1988,8 @@ export const updatesSourcesHandlers: HandlerMap = {
     "updates:last-checked": async request => {
         const title = await db.manga.get(request.mangaId)
         if (isDetectedSourceId(title?.sourceId ?? "") && !(await readDetectedLinks()).has(request.mangaId)) return null
+        const link = await db.sourceLinks.get(request.mangaId)
+        if (link && (await waitsForPage(link))) return null
         const at = (await readSchedule()).lastChecked[request.mangaId]
         return at !== undefined && at <= Date.now() ? at : null
     },
