@@ -138,7 +138,12 @@ describe("Update now", { timeout: 60_000 }, () => {
         ["a sync an alarm began", holdPages, worker => worker.tell("alarms.onAlarm", { name: "account-sync" })]
     ]
     it.each(work)("waits for %s", async (_name, holdBack, begin) => {
-        const worker = await start()
+        // The first thing a visit asks for, before anything records it.
+        const getBadgeText = async () => {
+            await held
+            return ""
+        }
+        const worker = await start(undefined, { "action.getBadgeText": getBadgeText })
         await worker.visit(url)
         await worker.add(url)
         await worker.ask({ type: "account:link", token: "made-up-token" })
