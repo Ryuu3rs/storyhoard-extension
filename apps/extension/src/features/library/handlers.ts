@@ -684,10 +684,10 @@ type LibrarySwitchRequest = Extract<RuntimeRequest, { type: "library:switch" }>
 // position where the numbering allows. Other features change a title's source through this. A switch nobody
 // chose gives `onlyIf`, asked of the title as it is when the switch is written: a title it refuses stays where it
 // is and this throws. So does one whose new series another title is already on: that would put one series in the
-// library twice, and only the user can say the two are one title.
+// library twice, and only the user can say the two are one title. `found` for a source the user did not pick.
 export async function switchSource(
     request: LibrarySwitchRequest,
-    { onlyIf }: { onlyIf?: (manga: LibraryManga) => boolean } = {}
+    { onlyIf, found }: { onlyIf?: (manga: LibraryManga) => boolean; found?: true } = {}
 ): Promise<{ sourceId: string; latest: number | null }> {
     const existing = await db.manga.get(request.mangaId)
     if (!existing) throw new SourceError("not-found", "That title is not in your library")
@@ -778,6 +778,7 @@ export async function switchSource(
         mangaId: request.mangaId,
         sourceId: request.sourceId,
         ...(onlyIf ? { onlyIf } : {}),
+        ...(found ? { found } : {}),
         chapters,
         mangaPatch: {
             sourceId: request.sourceId,

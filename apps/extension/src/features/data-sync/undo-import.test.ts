@@ -10,7 +10,7 @@ const { db } = await import("../../core/db/database")
 const { exportDatabase } = await import("../../core/repositories/backups")
 const { saveProgress } = await import("../../core/repositories/progress")
 const { setRating } = await import("../../core/repositories/titles")
-const { mergeMangaRecords, setMangaNote } = await import("../../core/repositories/library")
+const { mergeMangaRecords, setMangaNote, switchMangaSource } = await import("../../core/repositories/library")
 const { importHandlers } = await import("../imports/handlers")
 const { dataSyncSettingsHandlers } = await import("./data-sync-settings-handlers")
 
@@ -98,6 +98,26 @@ describe("undoing an import", () => {
         await mergeMangaRecords("one", ["two"])
         await undo(point)
         expect(await ids()).toEqual(["before", "one"])
+    })
+
+    it("takes out one that a site was found for since, and keeps one the reader picked a site for", async () => {
+        const nowhere = { sourceId: "import", sourceUrl: "amr:import", manualTracking: true }
+        const point = await importTitles(title("found", nowhere), title("picked", nowhere), title("both", nowhere))
+        await setRating("both", 4)
+        for (const mangaId of ["found", "picked", "both"]) {
+            const url = `${HOST}/series/${mangaId}`
+            await switchMangaSource({
+                mangaId,
+                sourceId: "reader-one",
+                chapters: [],
+                mangaPatch: { sourceId: "reader-one", mangaUrl: url, updatedAt: Date.now() },
+                numberingUnreliable: false,
+                sourceLink: { mangaId, sourceId: "reader-one", url, addedAt: 1, updatedAt: 1 },
+                found: mangaId !== "picked"
+            })
+        }
+        await undo(point)
+        expect(await ids()).toEqual(["before", "both", "picked"])
     })
 
     it("brings a title that got another id since back under its old one alone", async () => {

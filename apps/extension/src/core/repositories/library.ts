@@ -34,7 +34,7 @@ import { libraryMangaSchema } from "../validate"
 import { isDistinctiveName } from "../name-key"
 import { hasNoSite, isDifferentWork } from "../work-identity"
 import { matchReadChapterId, misreadFrom } from "../chapter-number"
-import { markImported } from "./title-fields"
+import { markImported, readerValues } from "./title-fields"
 
 // Merges two optional numbers, keeping the larger; returns undefined only when
 // BOTH are undefined. Replaces the `Math.max(a ?? 0, b ?? 0) || undefined` idiom,
@@ -1206,6 +1206,8 @@ export async function switchMangaSource(input: {
     numberingUnreliable: boolean
     sourceLink: SourceLinkRecord
     onlyIf?: (manga: LibraryManga) => boolean
+    // The site was found, not picked, so undoing the import that added the title still takes it out.
+    found?: boolean
 }): Promise<boolean> {
     let written = false
     await trackTitles(
@@ -1232,6 +1234,11 @@ export async function switchMangaSource(input: {
                     chapterNumberingUnreliable: input.numberingUnreliable ? true : undefined
                 } as Partial<LibraryManga>)
                 await db.sourceLinks.put(input.sourceLink)
+                const { imported } = current
+                if (input.found && imported?.as === readerValues(current)) {
+                    const as = readerValues((await db.manga.get(input.mangaId))!)
+                    await db.manga.update(input.mangaId, { imported: { ...imported, as } })
+                }
                 written = true
             }),
         ["chapters", "sourceLinks"]

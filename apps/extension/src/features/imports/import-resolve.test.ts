@@ -78,7 +78,8 @@ describe("import:resolve (auto-resolve on import)", () => {
                 sourceId: "mangadex",
                 sourceMangaId: "md-1",
                 allowTabFallback: false
-            })
+            }),
+            { found: true }
         )
     })
 
