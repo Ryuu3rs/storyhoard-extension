@@ -295,7 +295,8 @@ function decideStatus(
     const now = Date.now()
     const status = entry?.status
     const since = status ? statusSince(manga, entry, status, before) : 0
-    const there = status ? { status, at: since } : undefined
+    const sent = before && before.status === status ? before.sent : undefined
+    const there = status ? { status, at: since, ...(sent ? { sent } : {}) } : undefined
     if (kind === "unread") return { action: "none", since, leaves: there }
     const setAt = Math.min(manga.readingStatusUpdatedAt ?? 0, now)
     const readAt = Math.min(manga.lastReadAt ?? 0, now)
@@ -310,8 +311,16 @@ function decideStatus(
     // A series can end long after its last chapter was read, and no time here says so. Reading or Planning on AniList
     // is then only out of date, unless the reader put it there in place of another status than Planning.
     const chosenThere =
-        (before && before.status !== status && before.status !== "PLANNING") || (setAt > 0 && setAt === since)
+        (before && before.status !== status && before.status !== "PLANNING") || (setAt > 0 && setAt === since && !sent)
     const outOfDate = kind === "completed" && status !== undefined && isUnchosen(status) && !chosenThere
+    // Another device can take over what AniList had just before this one sent its status, and stamp that later than the
+    // reader set the one that was sent. Heard of here, it looks like the reader's last change. Were it sent back, the
+    // other device would take over what was sent first, and so on for ever. So it is left alone until that device has
+    // taken over what was sent. Only what was set, or read, after the sending is new for certain.
+    const isHere = (s: string | undefined) =>
+        s !== undefined && aniListStatusToLocal(s).readingStatus === (manga.readingStatus ?? null)
+    const isOld = sent && since < at && at <= sent.at && isHere(sent.over) && !isHere(status)
+    if (isOld && !outOfDate && config.statusPush) return { action: "none", since, leaves: there }
     const decision: StatusSyncDecision = !outOfDate
         ? resolveStatusSync({
               local: { kind, ts: at, explicit, clearedAt: manga.readingStatus ? undefined : setAt },
@@ -322,7 +331,10 @@ function decideStatus(
         : config.statusPush
           ? { action: "push", status: "COMPLETED" }
           : { action: "none" }
-    if (decision.action === "push") return { ...decision, since, leaves: { status: decision.status, at } }
+    if (decision.action === "push") {
+        const over = since < at ? status : undefined
+        return { ...decision, since, leaves: { status: decision.status, at, sent: { at: now, over } } }
+    }
     // The same on both sides, but first seen with a number this device has not heard of yet. Whether its time is that of
     // the number can only be told once the chapter is known here.
     const early =

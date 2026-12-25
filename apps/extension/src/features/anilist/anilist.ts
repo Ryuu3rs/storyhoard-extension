@@ -50,7 +50,8 @@ export type AniListConfig = {
     statuses?: Record<number, StatusThere> | undefined
 }
 
-export type StatusThere = { status: string; at: number }
+// `sent`: this device put it there, when, and over which other one, if that was older.
+export type StatusThere = { status: string; at: number; sent?: { at: number; over?: string | undefined } }
 
 const defaultConfig: AniListConfig = { autoSync: false, syncMembership: false }
 

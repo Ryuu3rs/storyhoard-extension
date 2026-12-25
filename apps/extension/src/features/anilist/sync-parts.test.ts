@@ -1335,6 +1335,40 @@ describe("with statuses going both ways, the side changed last wins and stays", 
         expect(list.get(1)?.status).toBe("COMPLETED")
     })
 
+    describe.each([
+        ["both ways", BOTH],
+        ["sent only", { statusPush: true }]
+    ])("a series that ends after it was taken up again in one step becomes completed there (%s)", (_ways, ways) => {
+        const RESUME = {
+            "with Caught up": (b: Background) => b.titles.setChapterNumbers(ID, { lastReadChapterNumber: 50 }, true),
+            "with Reading, after its last chapter": async (b: Background) => {
+                await b.db.manga.update(ID, { lastReadChapterNumber: 50, lastReadAt: Date.now() })
+                pass(MINUTE)
+                await b.ask("library:status", { mangaId: ID, status: null })
+            }
+        }
+        const holds = ["paused", "dropped"] as const
+        it.each(holds.flatMap(hold => Object.entries(RESUME).map(([how, resume]) => ({ hold, how, resume }))))(
+            "$hold, $how",
+            async ({ hold, resume }) => {
+                const row = title(1, { lastReadChapterNumber: 49, latestChapterNumber: 50 })
+                const { background, list, nextSync } = await given(ways, [row], [[1, 49]])
+                await background.ask("library:status", { mangaId: ID, status: hold })
+                await nextSync()
+                expect(list.get(1)?.status).toBe(hold.toUpperCase())
+                pass(20 * HOUR)
+                await resume(background)
+                for (let i = 0; i < 2; i++) await nextSync()
+                expect(list.get(1)).toMatchObject({ progress: 50, status: "CURRENT" })
+
+                await background.db.manga.update(ID, { status: "completed" })
+                for (let i = 0; i < 2; i++) await nextSync()
+                expect(list.get(1)?.status).toBe("COMPLETED")
+                expect((await background.db.manga.get(ID))?.readingStatus).toBeUndefined()
+            }
+        )
+    })
+
     it("a clock that is ten minutes slow does not make it ask for the same title over and over", async () => {
         const { background, list } = await given(BOTH, [finished], [[1, 50, "COMPLETED"]])
         aniList.totals.set(1, 50)
