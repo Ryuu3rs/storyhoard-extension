@@ -301,23 +301,27 @@ async function readSchedule(): Promise<Schedule> {
     return { lastChecked: read(LAST_CHECKED_KEY), backoff: read(HOST_BACKOFF_KEY), refused: read(REFUSED_KEY) }
 }
 
-// The titles a check stored a new chapter of and the reader was not told about yet. Kept as each one is found, because
-// the browser can stop the background at any time.
+// The titles a check found a new chapter of and the reader was not told about yet, with the latest chapter and the read
+// number each had before. Kept from just before the chapter is stored, because the browser can stop the background at
+// any time.
 const TO_ANNOUNCE_KEY = "updateToAnnounce"
+type FoundTitles = Record<string, { latest?: string | undefined; read?: number | undefined }>
 
 const titlesToAnnounce = async () =>
-    ((await browser.storage.local.get(TO_ANNOUNCE_KEY))[TO_ANNOUNCE_KEY] as string[] | undefined) ?? []
+    ((await browser.storage.local.get(TO_ANNOUNCE_KEY))[TO_ANNOUNCE_KEY] as FoundTitles | undefined) ?? {}
 
-// Tells the reader once, and only of what is still unread by then. A check that is under way does it at its end.
+// Tells the reader once, and not of a chapter that was read by then or never stored. A read number that was past the
+// chapter before it came out follows another count, so it does not say that the chapter was read. A check that is under
+// way does this at its end.
 async function announceFound(): Promise<void> {
-    const ids = await titlesToAnnounce()
-    if (ids.length === 0) return
-    const titles = await db.manga.bulkGet(ids)
-    if (updateCheckRunning) return
-    await browser.storage.local.set({ [TO_ANNOUNCE_KEY]: [] })
-    const isUnread = (title: LibraryManga) =>
-        (title.latestChapterNumber ?? Infinity) > (title.lastReadChapterNumber ?? -1)
-    await notifyNewChapters(titles.flatMap(title => (title && isUnread(title) ? [title.title] : [])))
+    const found = await titlesToAnnounce()
+    const titles = await db.manga.bulkGet(Object.keys(found))
+    if (updateCheckRunning || titles.length === 0) return
+    await browser.storage.local.set({ [TO_ANNOUNCE_KEY]: {} })
+    const isNews = ({ id, latestChapterId, latestChapterNumber = Infinity, lastReadChapterNumber }: LibraryManga) =>
+        latestChapterId !== found[id]!.latest &&
+        (lastReadChapterNumber === found[id]!.read || latestChapterNumber > (lastReadChapterNumber ?? -1))
+    await notifyNewChapters(titles.flatMap(title => (title && isNews(title) ? [title.title] : [])))
 }
 
 async function writeSchedule({ lastChecked, backoff, refused }: Schedule): Promise<void> {
@@ -1106,6 +1110,19 @@ async function runUpdateCheck(sourceIds: string[] | undefined, scheduled: boolea
                     // compared, so they keep the old id-change-means-updated behavior.
                     const mark = profileListed ? undefined : highWater.marks[item.id]
                     const listedFrom = isDetected ? storedLink : link
+                    // Not in a check of one site: the reader who asked for it is looking at it.
+                    const mayBeNews = !sourceIds && latest?.id !== item.latestChapterId
+                    const told = mayBeNews ? await titlesToAnnounce() : undefined
+                    const note = (titles: FoundTitles) =>
+                        browser.storage.local.set({ [TO_ANNOUNCE_KEY]: titles }).catch(() => {})
+                    if (told)
+                        await note({
+                            ...told,
+                            [item.id]: told[item.id] ?? {
+                                latest: item.latestChapterId,
+                                read: item.lastReadChapterNumber
+                            }
+                        })
                     const { advanced, stoppedShort, superseded } = await applyUpdateCheckResult({
                         mangaId: item.id,
                         ...(listedFrom ? { listedFrom } : {}),
@@ -1119,6 +1136,7 @@ async function runUpdateCheck(sourceIds: string[] | undefined, scheduled: boolea
                             ? { purgeStaleMangahub: (ids: Set<string>) => purgeStaleMangahubChapterRows(item.id, ids) }
                             : {})
                     })
+                    if (told && !advanced) await note(told)
                     if (superseded) {
                         // The title moved to another source while its old one was being read. Nothing from
                         // the old list was kept, so the title is due again and will be read from the new one.
@@ -1148,11 +1166,7 @@ async function runUpdateCheck(sourceIds: string[] | undefined, scheduled: boolea
                     if (advanced) {
                         updated += 1
                         updatedTitles.push(item.title)
-                        // Not after a check of one site: the reader who asked for it is looking at it.
-                        if (!sourceIds) {
-                            const found = new Set(await titlesToAnnounce()).add(item.id)
-                            await browser.storage.local.set({ [TO_ANNOUNCE_KEY]: [...found] }).catch(() => {})
-                        }
+
                         diag.info("update-check", `new chapter: ${item.title}`, {
                             sourceId: item.sourceId,
                             prev: item.latestChapterNumber ?? null,

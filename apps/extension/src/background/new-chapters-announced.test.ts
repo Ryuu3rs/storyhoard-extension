@@ -1,4 +1,5 @@
 import { beforeAll, describe, expect, it } from "vitest"
+import { fakeBrowser } from "wxt/testing"
 import { siteOf, webOf } from "../test-support/chapter-sites"
 import { quiet, rowsOf, startWorker, type SavedDevice, type Web, type WholeWorker } from "../test-support/whole-worker"
 
@@ -69,6 +70,42 @@ describe("new chapters found by a check that the browser stopped", () => {
         expect(worker.notices).toEqual([])
     }, 60_000)
 })
+
+it("a check stopped before any one of its writes tells every new chapter once in all", async () => {
+    const first = await startWorker(ENTRY, web, before)
+    const moments: { device: SavedDevice; toldBy: string[] }[] = []
+    const { local } = fakeBrowser.storage
+    const set = local.set
+    local.set = async (items: Record<string, unknown>) => {
+        moments.push({ device: await first.copy(), toldBy: told(first) })
+        await set.call(local, items)
+    }
+    await first.check()
+    local.set = set
+    expect(told(first)).toEqual(TITLES)
+    expect(moments.length).toBeGreaterThan(2 * SITES.length)
+    for (const [at, { device, toldBy }] of moments.entries()) {
+        const next = await startWorker(ENTRY, web, device)
+        await next.check()
+        expect([...toldBy, ...told(next)].toSorted(), `stopped at write ${at}`).toEqual(TITLES)
+    }
+}, 120_000)
+
+// A number the reader typed can be past what the site has out. It says nothing of what comes out next.
+it("a title whose reader typed a number past its list is told of after a check that was cut off", async () => {
+    const device = structuredClone(before)
+    for (const title of titlesOf(device)) title.lastReadChapterNumber = 45
+    answers = 2
+    const first = await startWorker(ENTRY, web, device)
+    await first.ask({ type: "updates:check" })
+    const cut = await first.save()
+    answers = Infinity
+    expect(first.notices).toEqual([])
+    const next = await startWorker(ENTRY, web, cut)
+    expect(told(next)).toEqual(withNews(cut).toSorted())
+    await next.check()
+    expect(told(next)).toEqual(TITLES)
+}, 60_000)
 
 it("new chapters found by a check that ends are announced once", async () => {
     let worker = await startWorker(ENTRY, web, before)

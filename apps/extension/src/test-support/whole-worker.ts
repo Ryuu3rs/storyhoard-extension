@@ -213,8 +213,16 @@ export async function startWorker(load: () => Promise<unknown>, web: Web, device
         await ask({ type: "chapter:siblings", url }, sender)
     }
 
+    // What is stored at this moment, whatever is still under way.
+    const copy = async (): Promise<SavedDevice> => ({
+        at: Date.now(),
+        storage: structuredClone(await fakeBrowser.storage.local.get()),
+        databases: await saveDatabases(factory)
+    })
+
     return {
         ask,
+        copy,
         // What the browser showed the reader.
         notices,
         // The browser tells a new version that it replaced an older one.
@@ -249,9 +257,11 @@ export async function startWorker(load: () => Promise<unknown>, web: Web, device
             await quiet()
             return answer
         },
-        // A full check for new chapters, what it says of itself and the titles it announces.
-        async check(): Promise<{ status: Record<string, unknown>; announced: string[] }> {
+        // A full check for new chapters, what it says of itself, the titles it found one for and how many of them the
+        // browser told the reader of.
+        async check(): Promise<{ status: Record<string, unknown>; announced: string[]; told: number }> {
             announced = []
+            const before = notices.length
             moveClockTo(Date.now() + 360 * MINUTE)
             await ask({ type: "updates:check" })
             for (;;) {
@@ -260,16 +270,17 @@ export async function startWorker(load: () => Promise<unknown>, web: Web, device
                     updateProgress?: { running: boolean }
                     updateStatus?: Record<string, unknown>
                 }
-                if (!stored.updateProgress?.running) return { status: stored.updateStatus ?? {}, announced }
+                if (stored.updateProgress?.running) continue
+                const told = notices.slice(before).map(notice => {
+                    const [names, more] = notice.split(/, and (?=\d+ more$)/)
+                    return names!.split(", ").length + Number.parseInt(more ?? "0")
+                })
+                return { status: stored.updateStatus ?? {}, announced, told: told.reduce((a, b) => a + b, 0) }
             }
         },
         async save(): Promise<SavedDevice> {
             await quiet()
-            return {
-                at: Date.now(),
-                databases: await saveDatabases(factory),
-                storage: structuredClone(await fakeBrowser.storage.local.get())
-            }
+            return copy()
         }
     }
 }
