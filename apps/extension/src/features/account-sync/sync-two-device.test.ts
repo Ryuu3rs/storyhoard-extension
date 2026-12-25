@@ -6532,6 +6532,24 @@ describe("one series on two sites, on a device with this version and one that st
             expect(manga.find(row => row.id === "here")!.title).toBe("Sword World Online")
         }
     })
+
+    it.each(["A", "B"])("nor when both devices had it from the page, given back on %s", async on_ => {
+        const [a, b] = await startWith(unnamed())
+        for (const device of [a, b]) await on(device, () => nameHere())
+        await converge(a, b)
+        await on(a, cutThere)
+        await converge(a, b)
+        for (const device of [a, b]) expect(names(device)).toEqual(["Sword World", "Sword World"])
+        await on(on_ === "A" ? a : b, () => {
+            tick()
+            const name = { title: "Sword World Online", normalizedTitle: "sword world online" }
+            return titles.setSeriesDetails("here", { name })
+        })
+        await converge(a, b)
+        for (const { manga } of [a, b]) {
+            expect(manga.find(row => row.id === "here")!.title).toBe("Sword World Online")
+        }
+    })
 })
 
 describe("Caught up on a title one device read past the newest listed chapter", () => {
