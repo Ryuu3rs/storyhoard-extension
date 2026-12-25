@@ -495,7 +495,9 @@ describe("halvesByEnding on a page of long links", () => {
         ["digits", "1".repeat(1900)],
         ["letters", "a".repeat(1900)],
         ["slashes", `${"/".repeat(1900)}a`],
-        ["chapters", "chapter-1".repeat(205)]
+        ["chapters", "chapter-1".repeat(205)],
+        ["halves", "a1-5-".repeat(380)],
+        ["numbers", "1-5-".repeat(475)]
     ])(
         "is quick with %s",
         (_, long) => {

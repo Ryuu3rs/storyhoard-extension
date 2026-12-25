@@ -7,6 +7,8 @@ import {
     readThrough,
     realHalfOf
 } from "./chapter-number"
+import { chapterAddressKey, chapterPage } from "./chapter-urls"
+import { cpuMs } from "../test-support/cpu-time"
 
 describe("chapterNumberInPath", () => {
     it("reads the chapter keyword after a series name that starts with a number", () => {
@@ -116,6 +118,28 @@ describe("misreadFrom", () => {
 
     it("does not read an address that is not one", () => {
         expect(misreadFrom("chapter-6-2024-01-05", 6.2024, 6)).toBeUndefined()
+    })
+})
+
+// The reader's own page can list 2,000 links with an address of 2,048 characters each.
+describe("addresses full of numbers and slashes", () => {
+    it.each(["a1-5-", "1-5-", "ch-1-5-", "/ch-1-5", "1-part-1-", "1,1", "/"])("are read quickly: %s", text => {
+        const addresses = Array.from(
+            { length: 500 },
+            (_, at) => `https://reader.example/manga/demo/${text.repeat(1900 / text.length)}chapter-1-5-t${at}`
+        )
+        const readers: [string, (address: string) => unknown][] = [
+            ["misreadFrom", address => misreadFrom(address, 1.5, 1)],
+            ["halfNamedBy", address => halfNamedBy("Chapter 1.5", address, 1)],
+            ["chapterNumberInPath", chapterNumberInPath],
+            ["chapterPage", chapterPage],
+            ["chapterAddressKey", chapterAddressKey]
+        ]
+        for (const [name, read] of readers) {
+            const started = cpuMs()
+            addresses.forEach(address => read(address))
+            expect(cpuMs() - started, name).toBeLessThan(500)
+        }
     })
 })
 

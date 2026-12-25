@@ -89,6 +89,8 @@ export function isPlainerAddress(address: string, other: string, chapterNumber: 
 }
 
 const MAX_ADDRESS_LENGTH = 2000
+// More numbers than an address of a chapter ever has. Each of them would have to be looked at with all that is around it.
+const MAX_ADDRESS_NUMBERS = 20
 const NUMBER_HERE = new RegExp(`^\\d+${ADDRESS_DECIMAL}`, "i")
 const PAGE_BEHIND_CHAPTER = new RegExp(`/\\d{1,3}$(?<=(?<![a-z])(?:${CHAPTER_WORDS})[-_]?\\d[^/]*/\\d+)`, "i")
 
@@ -99,7 +101,7 @@ export const ADDRESS_DATE = /(?<!\d)(?:19|20)\d\d([-_])\d\d\1\d\d(?!\d)/g
 // ("/chapter-12-vf/3"). Without the word in front of the number, "/2-5-demo/3" can be a series and its chapter. Each
 // expression looks for the end first and starts once in a row of slashes: a page can list thousands of long addresses.
 const chapterPathOf = (address: string) =>
-    address.length > MAX_ADDRESS_LENGTH
+    address.length > MAX_ADDRESS_LENGTH || (address.match(/\d+/g) ?? []).length > MAX_ADDRESS_NUMBERS
         ? ""
         : address
               .split(/[?#]/)[0]!

@@ -79,15 +79,17 @@ export function chapterNumberInAddress({ pathname, search }: URL): number | unde
 // Only the part of the address that names the chapter can have been misread: a series can have such numbers in its own
 // name ("/2-5-dimensional-demo/chapter-2").
 const NUMBER_IN_ADDRESS = new RegExp(
-    String.raw`(?<![\p{L}\d])(${CHAPTER_WORDS}|c)?[-_]?(\d{1,6})(?![\p{L}\d]|\.\d)(?:(?=[-_](\d{1,6})(?![\p{L}\d])([^/]*))|)`,
+    String.raw`(?<![\p{L}\d])(${CHAPTER_WORDS}|c)?[-_]?(\d{1,6})(?![\p{L}\d]|\.\d)(?:(?=[-_](\d{1,6})(?![\p{L}\d]))|)`,
     "giu"
 )
 const DATE_AFTER_NUMBER = /^(?:19|20)\d\d[-_]\d\d?[-_]\d\d?(?!\d)/
 
 export function misreadFrom(address: string, wrong: number, right: number): "date" | "digits" | "title" | undefined {
     if (Math.trunc(wrong) !== right || wrong === right || !URL.canParse(address)) return undefined
-    const [, , number, after = "", rest = ""] = whereChapterIsNamed(new URL(address), right) ?? []
-    if (Number(`${number}.${after}`) !== wrong) return undefined
+    const named = whereChapterIsNamed(new URL(address), right)
+    const [read = "", , number, after = ""] = named ?? []
+    if (!named || Number(`${number}.${after}`) !== wrong) return undefined
+    const rest = named.input.slice(named.index + read.length + 1 + after.length)
     if (DATE_AFTER_NUMBER.test(after + rest)) return "date"
     if (after.length > 2) return "digits"
     return /^[-_]./.test(rest) ? "title" : undefined

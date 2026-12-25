@@ -49,7 +49,7 @@ export function chapterAddressKey(url: string): string | undefined {
         const parsed = new URL(url)
         const host = parsed.hostname.replace(/^www\./, "")
         const port = parsed.port ? `:${parsed.port}` : ""
-        const path = parsed.pathname.replace(/\/+$/, "")
+        const path = parsed.pathname.replace(/(?<!\/)\/+$/, "")
         // Sorted by name only: the order of a repeated parameter's values can be what tells chapters apart.
         const params = [...parsed.searchParams]
             .filter(([name]) => !TRACKING_PARAMS.test(name))
