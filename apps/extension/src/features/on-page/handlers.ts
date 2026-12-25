@@ -6,7 +6,7 @@ import { chapterUrlWithoutPage, humanizeSlug, isVisitRow, seriesMatchers } from 
 import { listVersionsByWork } from "../../core/repositories/versions"
 import { listWorkOverrides } from "../../core/repositories/sources"
 import { recordAnalyticsEvent } from "../../core/repositories/analytics"
-import { chapterNumberInPath } from "../../core/chapter-number"
+import { chapterNumberInPath, halfNamedBy } from "../../core/chapter-number"
 import { diag } from "../../core/log"
 import { OPAQUE_ID_MIN, parseChapterLabel } from "@amr/source-sdk"
 import { workKeyOf } from "../../core/work-identity"
@@ -556,8 +556,10 @@ export const readerHandlers: HandlerMap = {
         }
         // The address's own number is read by the matcher that recognised the chapter, because the keywords
         // it accepts (episode, ep, ch, issue, a dotted separator) are more than trackExternalChapter's own
-        // parse knows, and a visit it cannot number would be recorded as an unnumbered row.
-        const number = labelNumber ?? page.numberOf(parsedUrl)
+        // parse knows, and a visit it cannot number would be recorded as an unnumbered row. One that can be read
+        // both ways is the half chapter when the page calls it that.
+        const read = labelNumber ?? page.numberOf(parsedUrl)
+        const number = halfNamedBy(request.label, request.url, read) ?? read
         const tabId = ctx.sender?.tab?.id
         const mayCreate = await visitMayAdd(tabId, request.url)
         // The site may have been followed while settings were read. The write runs while holding this site's

@@ -29,8 +29,11 @@ vi.mock("../updates/notifications", () => ({
     notifyNewChapters: (...args: unknown[]) => notifyNewChaptersMock(...args)
 }))
 let rendered: string[] | undefined
-const rowsOf = (endings: string[]) =>
-    `<title>Demo Title</title>${endings.map(ending => `<a href="/manga/demo-title/${ending}">read</a>`).join("")}`
+// The words of a link, where they are more than "read", or of each link to the same chapter.
+let texts: Record<string, string | string[]> = {}
+const linksTo = (ending: string) =>
+    [texts[ending] ?? "read"].flat().map(words => `<a href="/manga/demo-title/${ending}">${words}</a>`)
+const rowsOf = (endings: string[]) => `<title>Demo Title</title>${endings.flatMap(linksTo).join("")}`
 vi.mock("./tab-fetch", () => ({
     fetchChapterHtmlViaTab: async () => (rendered ? rowsOf(rendered) : Promise.reject(new Error("no tab")))
 }))
@@ -152,6 +155,7 @@ beforeEach(async () => {
         db.sourceLinks.clear()
     ])
     rendered = undefined
+    texts = {}
     published = ["chapter-1", "chapter-2", "chapter-2-5", "chapter-3-the-storm", "chapter-4-part-2", "chapter-5"]
     vi.stubGlobal(
         "fetch",
@@ -170,6 +174,12 @@ afterEach(() => {
 })
 
 const LISTED = [1, 2, 2.5, 3, 4.2, 5]
+// Every stored chapter, and whether it was read.
+const chapters = async () => {
+    const marks = new Set((await db.progress.toArray()).flatMap(row => (row.completed ? [row.chapterId] : [])))
+    const rows = (await db.chapters.toArray()).sort((a, b) => a.sortKey - b.sortKey)
+    return rows.map(({ id, url, sortKey }) => [sortKey, url.split("/").pop(), marks.has(id)])
+}
 
 describe("a site added from any form of chapter", () => {
     it.each(["chapter-2", "chapter-2-5", "chapter-3-the-storm", "chapter-4-part-2"])(
@@ -413,6 +423,291 @@ describe("a site 0.35.3 added", () => {
             await stored("chapter-12-part-2")
             await resyncStoredArchProfiles()
             expect(reads("chapter-13")).toBe(true)
+        })
+    })
+})
+
+describe("a site that writes chapter 3 as 003 and ends every address in the same words", () => {
+    const ALL = ["001", "002", "003", "003-5", "004", "005"].map(number => `chapter-${number}-vf`)
+    const right = (read: string[], listed = ALL) =>
+        ALL.flatMap((ending, i) =>
+            listed.includes(ending) ? [[[1, 2, 3, 3.5, 4, 5][i], ending, read.includes(ending)]] : []
+        )
+
+    it.each(["with", "without"])("reads a half chapter as itself, %s a list on its series page", async list => {
+        published = list === "with" ? ALL : []
+        await add(at(ALL[0]!))
+        const opened = ALL.slice(0, 4)
+        for (const ending of opened) await captureChapter(at(ending))
+        expect(await title()).toMatchObject({ lastReadChapterNumber: 3.5 })
+        expect(await chapters()).toEqual(right(opened, opened))
+        await check()
+        expect(await chapters()).toEqual(right(opened, list === "with" ? ALL : opened))
+    })
+
+    it("files a half chapter opened too early under its own number once two others show the ending", async () => {
+        published = []
+        await add(at("chapter-3-vf"))
+        await captureChapter(at("chapter-3-vf"))
+        await captureChapter(at("chapter-4-5-vf"))
+        await captureChapter(at("chapter-2-vf"))
+        const read = [
+            [2, "chapter-2-vf", true],
+            [3, "chapter-3-vf", true],
+            [4.5, "chapter-4-5-vf", true]
+        ]
+        expect(await chapters()).toEqual(read)
+        expect(await title()).toMatchObject({ lastReadChapterNumber: 4.5 })
+        const half = (await db.chapters.toArray()).find(row => row.sortKey === 4.5)!
+        expect((await title())!.lastReadChapterId).toBe(half.id)
+        expect(await db.historyEvents.where("chapterId").equals(half.id).count()).toBeGreaterThan(0)
+        await check()
+        expect(await chapters()).toEqual(read)
+    })
+
+    it("keeps chapter 4 when what follows it is only its title", async () => {
+        published = []
+        await add(at("chapter-3-the-storm"))
+        for (const ending of ["3-the-storm", "4-2-years-later", "5-home", "6"])
+            await captureChapter(at(`chapter-${ending}`))
+        expect((await chapters()).map(([number]) => number)).toEqual([3, 4, 5, 6])
+    })
+
+    // 0.35.3 wrote the half as "003.5" in its id. The first check after the update wrote "3.5" beside it.
+    it.each([
+        ["0.35.3", ["003.5"]],
+        ["0.35.3 and checked since", ["003.5", "3.5"]]
+    ])("keeps one row for a half read before the first list by %s", async (_, texts) => {
+        await addedIn0353("-vf")
+        published = ALL
+        await resyncStoredArchProfiles()
+        await captureChapter(at(ALL[0]!))
+        const [row, mark] = [(await db.chapters.toArray())[0]!, (await db.progress.toArray())[0]!]
+        await Promise.all([db.chapters.clear(), db.progress.clear(), db.historyEvents.clear()])
+        const idOf = (text: string) => `${HOST}:chapter:demo-title:${text}`
+        await db.chapters.bulkPut(
+            texts.map(text => ({
+                ...row,
+                id: idOf(text),
+                title: `Ch.${text}`,
+                url: at("chapter-003-5-vf"),
+                sortKey: 3.5
+            }))
+        )
+        await db.progress.put({ ...mark, chapterId: idOf("003.5") })
+        const half = { lastReadChapterId: idOf("003.5"), lastReadChapterNumber: 3.5 }
+        await db.manga.update(TITLE, { ...half, latestChapterId: idOf(texts.at(-1)!), latestChapterNumber: 3.5 })
+
+        storage.clear()
+        await resyncStoredArchProfiles()
+        for (let round = 0; round < 2; round++) {
+            await check()
+            expect(await chapters()).toEqual(right(["chapter-003-5-vf"]))
+        }
+        const { lastReadChapterId, lastReadChapterNumber } = (await title())!
+        expect(lastReadChapterNumber).toBe(3.5)
+        expect(await db.chapters.get(lastReadChapterId!)).toMatchObject({ sortKey: 3.5 })
+        await captureChapter(at("chapter-003-5-vf"))
+        expect(await chapters()).toEqual(right(["chapter-003-5-vf"]))
+    })
+})
+
+describe("a site whose list names its chapters, with titles in their addresses", () => {
+    const HALF = "chapter-6-5-last-light"
+    const NAMES = {
+        "chapter-5-end-of-days": "Chapter 5 - End of Days",
+        "chapter-6-homecoming": "Chapter 6 - Homecoming",
+        [HALF]: `<span class="name">Chapter 6.5</span> - Last Light`,
+        "chapter-14-2-years-later": "Chapter 14 - 2 Years Later"
+    }
+    const ALL = Object.keys(NAMES)
+    const listed = (read: string[]) => ALL.map((ending, i) => [[5, 6, 6.5, 14][i], ending, read.includes(ending)])
+    beforeEach(() => {
+        texts = NAMES
+        published = ALL
+    })
+    // One chapter as an older release or build stored and read it.
+    async function filedAs(number: number, ending: string): Promise<void> {
+        const id = `${HOST}:chapter:demo-title:${number}`
+        const [row, mark, event] = [
+            await db.chapters.toArray(),
+            await db.progress.toArray(),
+            await db.historyEvents.toArray()
+        ]
+        await Promise.all([db.chapters.clear(), db.progress.clear(), db.historyEvents.clear()])
+        await db.chapters.put({ ...row[0]!, id, title: `Ch.${number}`, url: at(ending), sortKey: number })
+        await db.progress.put({ ...mark[0]!, chapterId: id })
+        await db.historyEvents.put({ ...event[0]!, chapterId: id })
+        const known = { chapterId: id, chapterNumber: number }
+        await db.manga.update(TITLE, {
+            lastReadChapterId: known.chapterId,
+            lastReadChapterNumber: known.chapterNumber,
+            latestChapterId: known.chapterId,
+            latestChapterNumber: known.chapterNumber
+        })
+    }
+
+    it.each([HALF, ALL[0]!, ALL[3]!])("added from %s, takes the half the list names", async from => {
+        await add(at(from))
+        await captureChapter(at(from))
+        await check()
+        expect(await chapters()).toEqual(listed([from]))
+        await captureChapter(at(HALF))
+        await check()
+        expect(await chapters()).toEqual(listed([from, HALF]))
+    })
+
+    it.each([
+        ["Capítulo 6.5 - Last Light", 6.5],
+        ["Kapitel 6,5: Last Light", 6.5],
+        [`<b title="new">Cap&#237;tulo</b>&nbsp;<i>6.5</i>`, 6.5],
+        ["Chapter 6 - 5 Last Lights", 6],
+        ["read", 6]
+    ])("a link that says '%s' is chapter %s", async (text, number) => {
+        texts = { [HALF]: text }
+        published = [ALL[0]!, HALF]
+        await add(at(ALL[0]!))
+        await captureChapter(at(ALL[0]!))
+        await check()
+        expect(await chapters()).toContainEqual([number, HALF, false])
+    })
+
+    it("keeps the half 0.35.3 filed on a visit before the first check", async () => {
+        await addedIn0353("-last-light")
+        await resyncStoredArchProfiles()
+        await captureChapter(at(HALF))
+        await filedAs(6.5, HALF)
+        for (let i = 0; i < 2; i++) {
+            await captureChapter(at(HALF))
+            expect(await chapters()).toEqual([[6.5, HALF, true]])
+        }
+        await check()
+        expect(await chapters()).toEqual(listed([HALF]))
+        expect(await title()).toMatchObject({ lastReadChapterNumber: 6.5 })
+    })
+
+    it("still takes a title that starts with a number out of the number 0.35.3 gave it, on a visit", async () => {
+        await addedIn0353("-years-later")
+        await resyncStoredArchProfiles()
+        await captureChapter(at(ALL[3]!))
+        await filedAs(14.2, ALL[3]!)
+        await captureChapter(at(ALL[3]!))
+        expect(await chapters()).toEqual([[14, ALL[3], true]])
+        await check()
+        expect(await chapters()).toEqual(listed([ALL[3]!]))
+    })
+
+    it.each([HALF, `${HALF}/3`])("a check puts right a half filed as the whole chapter at %s", async ending => {
+        await add(at(ALL[0]!))
+        await captureChapter(at(ALL[0]!))
+        await filedAs(6, ending)
+        await check()
+        expect(await chapters()).toEqual(listed([HALF]))
+        const half = (await db.chapters.toArray()).find(row => row.sortKey === 6.5)!
+        expect(await title()).toMatchObject({ lastReadChapterId: half.id, lastReadChapterNumber: 6.5 })
+        expect((await db.historyEvents.toArray()).map(event => event.chapterId)).toEqual([half.id])
+    })
+
+    // A picture and a name can each link to a chapter, and "Latest" above the list links to it once more.
+    describe("and link to a part more than once", () => {
+        const [BEFORE, PART, AFTER, WHOLE] = [
+            "chapter-12-the-calm",
+            "chapter-13-1-the-gate",
+            "chapter-14-the-sea",
+            "chapter-13-homecoming"
+        ]
+        const WORDS = { [BEFORE]: "Chapter 12", [WHOLE]: "Chapter 13 - Homecoming", [AFTER]: "Chapter 14" }
+        const PICTURE = `<img src="/thumb.webp" alt="">`
+        const NAME = "Chapter 13.1 - The Gate"
+        const LINKS = [
+            [PICTURE, NAME],
+            [NAME, PICTURE],
+            ["Latest", PICTURE, NAME]
+        ]
+        const links = LINKS.flatMap(words => [false, true].map(newestFirst => [words, newestFirst] as const))
+        const list = (words: string[], newestFirst: boolean, ...endings: string[]) => {
+            texts = { ...WORDS, [PART]: words }
+            published = newestFirst ? endings.toReversed() : endings
+        }
+
+        it.each(links)("%j, newest first %s: is one new chapter", async (words, newestFirst) => {
+            list(words, newestFirst, BEFORE)
+            await add(at(BEFORE))
+            await captureChapter(at(BEFORE))
+            await check()
+            notifyNewChaptersMock.mockClear()
+            list(words, newestFirst, BEFORE, PART)
+            for (let i = 0; i < 2; i++) {
+                await check()
+                expect(await chapters()).toEqual([
+                    [12, BEFORE, true],
+                    [13.1, PART, false]
+                ])
+                expect(await title()).toMatchObject({ latestChapterNumber: 13.1 })
+                expect(announced()).toBe(1)
+            }
+            await captureChapter(at(PART))
+            await check()
+            expect(await chapters()).toEqual([
+                [12, BEFORE, true],
+                [13.1, PART, true]
+            ])
+            expect(await title()).toMatchObject({ lastReadChapterNumber: 13.1, latestChapterNumber: 13.1 })
+            expect(announced()).toBe(1)
+        })
+
+        it.each(links)("%j, newest first %s: chapter 13 at its own address stays", async (words, newestFirst) => {
+            const four = [BEFORE, WHOLE, PART, AFTER] as const
+            list(words, newestFirst, ...four)
+            await add(at(BEFORE))
+            await captureChapter(at(BEFORE))
+            await check()
+            const right = (...read: string[]) =>
+                four.map((ending, i) => [[12, 13, 13.1, 14][i], ending, read.includes(ending)])
+            expect(await chapters()).toEqual(right(BEFORE))
+            for (const ending of newestFirst ? [PART, WHOLE] : [WHOLE, PART]) await captureChapter(at(ending))
+            await check()
+            expect(await chapters()).toEqual(right(BEFORE, WHOLE, PART))
+        })
+
+        // What a check stored for the page before: 13 alone, or 13 and 13.1, with either of them read or none.
+        it.each([
+            ["13", [13], undefined],
+            ["13, read", [13], 13],
+            ["13 and 13.1", [13, 13.1], undefined],
+            ["13 and 13.1, the first read", [13, 13.1], 13],
+            ["13 and 13.1, the last read", [13, 13.1], 13.1]
+        ])("stored as %s: a check leaves one, and it is no new chapter", async (_, stored, read) => {
+            list([PICTURE, NAME], true, BEFORE)
+            await add(at(BEFORE))
+            await captureChapter(at(BEFORE))
+            await check()
+            const [row, mark] = [(await db.chapters.toArray())[0]!, (await db.progress.toArray())[0]!]
+            const idOf = (number: number) => `${HOST}:chapter:demo-title:${number}`
+            await db.chapters.bulkPut(
+                stored.map(n => ({ ...row, id: idOf(n), title: `Ch.${n}`, url: at(PART), sortKey: n }))
+            )
+            if (read) await db.progress.put({ ...mark, chapterId: idOf(read) })
+            const latest = stored.at(-1)!
+            await db.manga.update(TITLE, {
+                latestChapterId: idOf(latest),
+                latestChapterNumber: latest,
+                ...(read && { lastReadChapterId: idOf(read), lastReadChapterNumber: read })
+            })
+            notifyNewChaptersMock.mockClear()
+            list([PICTURE, NAME], true, BEFORE, PART)
+            for (let i = 0; i < 2; i++) {
+                await check()
+                expect(await chapters()).toEqual([
+                    [12, BEFORE, true],
+                    [13.1, PART, read !== undefined]
+                ])
+                expect(await title()).toMatchObject({
+                    lastReadChapterNumber: read ? 13.1 : 12,
+                    latestChapterNumber: 13.1
+                })
+                expect(announced()).toBe(0)
+            }
         })
     })
 })
