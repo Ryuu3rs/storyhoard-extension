@@ -1,6 +1,6 @@
-gate="npm run check"
+gate="npm run check:short"
 echo "verify-gate: running '$gate' before push"
-echo "  (format:check + lint + typecheck + build chrome + build firefox + test - the same gate CI runs)"
+echo "  (format + lint + types + the tests of what changed; GitHub runs the full check on the pull request)"
 if ! $gate; then
   echo ""
   echo "=================================================================="

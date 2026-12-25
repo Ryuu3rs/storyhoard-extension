@@ -1,7 +1,7 @@
 {
 "format": "all-mangas-reader",
 "version": 1,
-"exportedAt": 1796182803055,
+"exportedAt": 1796187133824,
 "data": {
 "manga": [
 {
@@ -14,12 +14,12 @@
 "sourceMangaId": "date-added",
 "authors": [],
 "status": "unknown",
-"addedAt": 1796118513743,
-"updatedAt": 1796161185715,
+"addedAt": 1796118514014,
+"updatedAt": 1796165515668,
 "lastReadChapterId": "date-added.example:chapter:date-added:12.2024",
 "lastReadChapterNumber": 12.2024,
 "lastReadChapterUrl": "https://date-added.example/manga/date-added/chapter-12-2024-01-12",
-"lastReadAt": 1796119437765,
+"lastReadAt": 1796119438042,
 "latestChapterId": "date-added.example:chapter:date-added:12.2024",
 "latestChapterNumber": 12.2024,
 "rating": 4,
@@ -36,12 +36,12 @@
 "sourceMangaId": "date-seen",
 "authors": [],
 "status": "unknown",
-"addedAt": 1796140500105,
-"updatedAt": 1796161185717,
+"addedAt": 1796142981928,
+"updatedAt": 1796165515670,
 "lastReadChapterId": "detected:date-seen.example:manga:date-seen:ext:ch-12.2024",
 "lastReadChapterNumber": 12.2024,
 "lastReadChapterUrl": "https://date-seen.example/manga/date-seen/chapter-12-2024-01-12",
-"lastReadAt": 1796141116113,
+"lastReadAt": 1796143597941,
 "rating": 4,
 "categories": ["Kept"],
 "notes": "About date-seen"
@@ -56,12 +56,12 @@
 "sourceMangaId": "dot-seen",
 "authors": [],
 "status": "unknown",
-"addedAt": 1796136804051,
-"updatedAt": 1796161185718,
+"addedAt": 1796139285863,
+"updatedAt": 1796165515671,
 "lastReadChapterId": "detected:dot-seen.example:manga:dot-seen:ext:ch-11.5",
 "lastReadChapterNumber": 11.5,
 "lastReadChapterUrl": "https://dot-seen.example/manga/dot-seen/chapter-11.5",
-"lastReadAt": 1796137420062,
+"lastReadAt": 1796139901876,
 "rating": 4,
 "categories": ["Kept"],
 "notes": "About dot-seen"
@@ -76,12 +76,12 @@
 "sourceMangaId": "ending-in-words-seen",
 "authors": [],
 "status": "unknown",
-"addedAt": 1796138652081,
-"updatedAt": 1796161185719,
+"addedAt": 1796141133895,
+"updatedAt": 1796165515672,
 "lastReadChapterId": "detected:ending-in-words-seen.example:manga:ending-in-words-seen:ext:ch-11.5",
 "lastReadChapterNumber": 11.5,
 "lastReadChapterUrl": "https://ending-in-words-seen.example/manga/ending-in-words-seen/chapter-11-5-read-online",
-"lastReadAt": 1796139268089,
+"lastReadAt": 1796141749907,
 "rating": 4,
 "categories": ["Kept"],
 "notes": "About ending-in-words-seen"
@@ -96,12 +96,12 @@
 "sourceMangaId": "ending-seen",
 "authors": [],
 "status": "unknown",
-"addedAt": 1796137728066,
-"updatedAt": 1796161185720,
+"addedAt": 1796140209881,
+"updatedAt": 1796165515674,
 "lastReadChapterId": "detected:ending-seen.example:manga:ending-seen:ext:ch-11.5",
 "lastReadChapterNumber": 11.5,
 "lastReadChapterUrl": "https://ending-seen.example/manga/ending-seen/chapter-11-5-vf",
-"lastReadAt": 1796138344077,
+"lastReadAt": 1796140825892,
 "rating": 4,
 "categories": ["Kept"],
 "notes": "About ending-seen"
@@ -116,12 +116,12 @@
 "sourceMangaId": "episode-seen",
 "authors": [],
 "status": "unknown",
-"addedAt": 1796146968187,
-"updatedAt": 1796161185721,
+"addedAt": 1796149450288,
+"updatedAt": 1796165515676,
 "lastReadChapterId": "detected:episode-seen.example:manga:episode-seen:ext:ch-11.5",
 "lastReadChapterNumber": 11.5,
 "lastReadChapterUrl": "https://episode-seen.example/webtoon/episode-seen/episode_11-5",
-"lastReadAt": 1796147584198,
+"lastReadAt": 1796150066300,
 "rating": 4,
 "categories": ["Kept"],
 "notes": "About episode-seen"
@@ -136,12 +136,12 @@
 "sourceMangaId": "file-seen",
 "authors": [],
 "status": "unknown",
-"addedAt": 1796144812154,
-"updatedAt": 1796161185723,
+"addedAt": 1796147294247,
+"updatedAt": 1796165515677,
 "lastReadChapterId": "detected:file-seen.example:manga:file-seen:ext:ch-11",
 "lastReadChapterNumber": 11,
 "lastReadChapterUrl": "https://file-seen.example/manga/file-seen/chapter-11-5.html",
-"lastReadAt": 1796144812154,
+"lastReadAt": 1796147294247,
 "rating": 4,
 "categories": ["Kept"],
 "notes": "About file-seen"
@@ -156,12 +156,12 @@
 "sourceMangaId": "flat-ending-seen",
 "authors": [],
 "status": "unknown",
-"addedAt": 1796150664489,
-"updatedAt": 1796161185725,
+"addedAt": 1796153146350,
+"updatedAt": 1796165515679,
 "lastReadChapterId": "detected:flat-ending-seen.example:manga:flat-ending-seen:ext:ch-11.5",
 "lastReadChapterNumber": 11.5,
 "lastReadChapterUrl": "https://flat-ending-seen.example/flat-ending-seen-chapter-11-5-vf",
-"lastReadAt": 1796151280496,
+"lastReadAt": 1796153762363,
 "rating": 4,
 "categories": ["Kept"],
 "notes": "About flat-ending-seen"
@@ -176,12 +176,12 @@
 "sourceMangaId": "flat-seen",
 "authors": [],
 "status": "unknown",
-"addedAt": 1796149740478,
-"updatedAt": 1796161185726,
+"addedAt": 1796152222337,
+"updatedAt": 1796165515680,
 "lastReadChapterId": "detected:flat-seen.example:manga:flat-seen:ext:ch-11.5",
 "lastReadChapterNumber": 11.5,
 "lastReadChapterUrl": "https://flat-seen.example/flat-seen-chapter-11-5",
-"lastReadAt": 1796150356486,
+"lastReadAt": 1796152838346,
 "rating": 4,
 "categories": ["Kept"],
 "notes": "About flat-seen"
@@ -196,12 +196,12 @@
 "sourceMangaId": "id-seen",
 "authors": [],
 "status": "unknown",
-"addedAt": 1796139576092,
-"updatedAt": 1796161185727,
+"addedAt": 1796142057912,
+"updatedAt": 1796165515681,
 "lastReadChapterId": "detected:id-seen.example:manga:id-seen:ext:ch-12.98125",
 "lastReadChapterNumber": 12.98125,
 "lastReadChapterUrl": "https://id-seen.example/manga/id-seen/chapter-12-98125",
-"lastReadAt": 1796140192101,
+"lastReadAt": 1796142673924,
 "rating": 4,
 "categories": ["Kept"],
 "notes": "About id-seen"
@@ -216,15 +216,55 @@
 "sourceMangaId": "only-a-number-seen",
 "authors": [],
 "status": "unknown",
-"addedAt": 1796148816466,
-"updatedAt": 1796161185728,
+"addedAt": 1796151298322,
+"updatedAt": 1796165515684,
 "lastReadChapterId": "detected:only-a-number-seen.example:manga:only-a-number-seen:ext:ch-11.5",
 "lastReadChapterNumber": 11.5,
 "lastReadChapterUrl": "https://only-a-number-seen.example/manga/only-a-number-seen/11-5",
-"lastReadAt": 1796149432475,
+"lastReadAt": 1796151914332,
 "rating": 4,
 "categories": ["Kept"],
 "notes": "About only-a-number-seen"
+},
+{
+"id": "detected:padded-ending-seen.example:manga:padded-ending-seen",
+"title": "Padded Ending Seen",
+"normalizedTitle": "padded ending seen",
+"sourceId": "detected:padded-ending-seen.example",
+"sourceUrl": "https://padded-ending-seen.example/manga/padded-ending-seen/chapter-010-vf",
+"mangaUrl": "https://padded-ending-seen.example/manga/padded-ending-seen",
+"sourceMangaId": "padded-ending-seen",
+"authors": [],
+"status": "unknown",
+"addedAt": 1796156842414,
+"updatedAt": 1796165515685,
+"lastReadChapterId": "detected:padded-ending-seen.example:manga:padded-ending-seen:ext:ch-11.5",
+"lastReadChapterNumber": 11.5,
+"lastReadChapterUrl": "https://padded-ending-seen.example/manga/padded-ending-seen/chapter-011-5-vf",
+"lastReadAt": 1796157458425,
+"rating": 4,
+"categories": ["Kept"],
+"notes": "About padded-ending-seen"
+},
+{
+"id": "detected:padded-seen.example:manga:padded-seen",
+"title": "Padded Seen",
+"normalizedTitle": "padded seen",
+"sourceId": "detected:padded-seen.example",
+"sourceUrl": "https://padded-seen.example/manga/padded-seen/chapter-010",
+"mangaUrl": "https://padded-seen.example/manga/padded-seen",
+"sourceMangaId": "padded-seen",
+"authors": [],
+"status": "unknown",
+"addedAt": 1796155918398,
+"updatedAt": 1796165515688,
+"lastReadChapterId": "detected:padded-seen.example:manga:padded-seen:ext:ch-11.5",
+"lastReadChapterNumber": 11.5,
+"lastReadChapterUrl": "https://padded-seen.example/manga/padded-seen/chapter-011-5",
+"lastReadAt": 1796156534411,
+"rating": 4,
+"categories": ["Kept"],
+"notes": "About padded-seen"
 },
 {
 "id": "detected:page-seen.example:manga:page-seen",
@@ -236,12 +276,12 @@
 "sourceMangaId": "page-seen",
 "authors": [],
 "status": "unknown",
-"addedAt": 1796145120160,
-"updatedAt": 1796161185730,
+"addedAt": 1796147602252,
+"updatedAt": 1796165515690,
 "lastReadChapterId": "detected:page-seen.example:manga:page-seen:ext:ch-11.5",
 "lastReadChapterNumber": 11.5,
 "lastReadChapterUrl": "https://page-seen.example/manga/page-seen/chapter-11-5/1",
-"lastReadAt": 1796145736168,
+"lastReadAt": 1796148218261,
 "rating": 4,
 "categories": ["Kept"],
 "notes": "About page-seen"
@@ -256,12 +296,12 @@
 "sourceMangaId": "part-of-a-title-seen",
 "authors": [],
 "status": "unknown",
-"addedAt": 1796143272142,
-"updatedAt": 1796161185731,
+"addedAt": 1796145753980,
+"updatedAt": 1796165515691,
 "lastReadChapterId": "detected:part-of-a-title-seen.example:manga:part-of-a-title-seen:ext:ch-13.1",
 "lastReadChapterNumber": 13.1,
 "lastReadChapterUrl": "https://part-of-a-title-seen.example/manga/part-of-a-title-seen/chapter-13-1-the-gate",
-"lastReadAt": 1796143888151,
+"lastReadAt": 1796146370241,
 "rating": 4,
 "categories": ["Kept"],
 "notes": "About part-of-a-title-seen"
@@ -276,12 +316,12 @@
 "sourceMangaId": "part-seen",
 "authors": [],
 "status": "unknown",
-"addedAt": 1796142348129,
-"updatedAt": 1796161185733,
+"addedAt": 1796144829964,
+"updatedAt": 1796165515693,
 "lastReadChapterId": "detected:part-seen.example:manga:part-seen:ext:ch-11",
 "lastReadChapterNumber": 11,
 "lastReadChapterUrl": "https://part-seen.example/manga/part-seen/chapter-11-part-2",
-"lastReadAt": 1796142964137,
+"lastReadAt": 1796145445976,
 "rating": 4,
 "categories": ["Kept"],
 "notes": "About part-seen"
@@ -296,12 +336,12 @@
 "sourceMangaId": "plain-beside-www",
 "authors": [],
 "status": "unknown",
-"addedAt": 1796155913081,
-"updatedAt": 1796161185735,
+"addedAt": 1796160243007,
+"updatedAt": 1796165515695,
 "lastReadChapterId": "detected:plain-on-www.example:manga:plain-beside-www:ext:ch-11.5",
 "lastReadChapterNumber": 11.5,
 "lastReadChapterUrl": "https://plain-on-www.example/manga/plain-beside-www/chapter-11-5",
-"lastReadAt": 1796156529090,
+"lastReadAt": 1796160859020,
 "rating": 4,
 "categories": ["Kept"],
 "notes": "About plain-beside-www"
@@ -316,12 +356,12 @@
 "sourceMangaId": "plain-seen",
 "authors": [],
 "status": "unknown",
-"addedAt": 1796135880036,
-"updatedAt": 1796161185736,
+"addedAt": 1796138361848,
+"updatedAt": 1796165515696,
 "lastReadChapterId": "detected:plain-seen.example:manga:plain-seen:ext:ch-11.5",
 "lastReadChapterNumber": 11.5,
 "lastReadChapterUrl": "https://plain-seen.example/manga/plain-seen/chapter-11-5",
-"lastReadAt": 1796136496048,
+"lastReadAt": 1796138977859,
 "rating": 4,
 "categories": ["Kept"],
 "notes": "About plain-seen"
@@ -336,12 +376,12 @@
 "sourceMangaId": "plain-then-all-seen",
 "authors": [],
 "status": "unknown",
-"addedAt": 1796151588501,
-"updatedAt": 1796161185739,
+"addedAt": 1796154070366,
+"updatedAt": 1796165515699,
 "lastReadChapterId": "detected:plain-then-all-seen.example:manga:plain-then-all-seen:ext:ch-12",
 "lastReadChapterNumber": 12,
 "lastReadChapterUrl": "https://plain-then-all-seen.example/manga/plain-then-all-seen/chapter-12",
-"lastReadAt": 1796152204510,
+"lastReadAt": 1796154686379,
 "rating": 4,
 "categories": ["Kept"],
 "notes": "About plain-then-all-seen"
@@ -356,12 +396,12 @@
 "sourceMangaId": "query-seen",
 "authors": [],
 "status": "unknown",
-"addedAt": 1796146044171,
-"updatedAt": 1796161185742,
+"addedAt": 1796148526267,
+"updatedAt": 1796165515700,
 "lastReadChapterId": "detected:query-seen.example:manga:query-seen:ext:ch-11.5",
 "lastReadChapterNumber": 11.5,
 "lastReadChapterUrl": "https://query-seen.example/manga/query-seen/chapter-11-5?style=list",
-"lastReadAt": 1796146660183,
+"lastReadAt": 1796149142283,
 "rating": 4,
 "categories": ["Kept"],
 "notes": "About query-seen"
@@ -376,12 +416,12 @@
 "sourceMangaId": "title-seen",
 "authors": [],
 "status": "unknown",
-"addedAt": 1796141424116,
-"updatedAt": 1796161185743,
+"addedAt": 1796143905946,
+"updatedAt": 1796165515701,
 "lastReadChapterId": "detected:title-seen.example:manga:title-seen:ext:ch-12",
 "lastReadChapterNumber": 12,
 "lastReadChapterUrl": "https://title-seen.example/manga/title-seen/chapter-12-the-storm",
-"lastReadAt": 1796142040125,
+"lastReadAt": 1796144521958,
 "rating": 4,
 "categories": ["Kept"],
 "notes": "About title-seen"
@@ -396,12 +436,12 @@
 "sourceMangaId": "title-then-plain-seen",
 "authors": [],
 "status": "unknown",
-"addedAt": 1796152512514,
-"updatedAt": 1796161185744,
+"addedAt": 1796154994382,
+"updatedAt": 1796165515703,
 "lastReadChapterId": "detected:title-then-plain-seen.example:manga:title-then-plain-seen:ext:ch-12",
 "lastReadChapterNumber": 12,
 "lastReadChapterUrl": "https://title-then-plain-seen.example/manga/title-then-plain-seen/chapter-12-the-storm",
-"lastReadAt": 1796153128523,
+"lastReadAt": 1796155610393,
 "rating": 4,
 "categories": ["Kept"],
 "notes": "About title-then-plain-seen"
@@ -416,12 +456,12 @@
 "sourceMangaId": "word-as-folder-seen",
 "authors": [],
 "status": "unknown",
-"addedAt": 1796147892202,
-"updatedAt": 1796161185746,
+"addedAt": 1796150374305,
+"updatedAt": 1796165515704,
 "lastReadChapterId": "detected:word-as-folder-seen.example:manga:word-as-folder-seen:ext:ch-11.5",
 "lastReadChapterNumber": 11.5,
 "lastReadChapterUrl": "https://word-as-folder-seen.example/manga/word-as-folder-seen/chapter/11-5",
-"lastReadAt": 1796148508462,
+"lastReadAt": 1796150990317,
 "rating": 4,
 "categories": ["Kept"],
 "notes": "About word-as-folder-seen"
@@ -436,12 +476,12 @@
 "sourceMangaId": "dot-added",
 "authors": [],
 "status": "unknown",
-"addedAt": 1796113551248,
-"updatedAt": 1796161185747,
+"addedAt": 1796113551521,
+"updatedAt": 1796165515705,
 "lastReadChapterId": "dot-added.example:chapter:dot-added:11.5",
 "lastReadChapterNumber": 11.5,
 "lastReadChapterUrl": "https://dot-added.example/manga/dot-added/chapter-11.5",
-"lastReadAt": 1796114478313,
+"lastReadAt": 1796114478579,
 "latestChapterId": "dot-added.example:chapter:dot-added:12",
 "latestChapterNumber": 12,
 "rating": 4,
@@ -458,12 +498,12 @@
 "sourceMangaId": "ending-added",
 "authors": [],
 "status": "unknown",
-"addedAt": 1796114791825,
-"updatedAt": 1796161185748,
+"addedAt": 1796114792089,
+"updatedAt": 1796165515706,
 "lastReadChapterId": "ending-added.example:chapter:ending-added:11.5",
 "lastReadChapterNumber": 11.5,
 "lastReadChapterUrl": "https://ending-added.example/manga/ending-added/chapter-11-5-vf",
-"lastReadAt": 1796115718880,
+"lastReadAt": 1796115719141,
 "latestChapterId": "ending-added.example:chapter:ending-added:12",
 "latestChapterNumber": 12,
 "rating": 4,
@@ -480,12 +520,12 @@
 "sourceMangaId": "ending-in-words-added",
 "authors": [],
 "status": "unknown",
-"addedAt": 1796116032387,
-"updatedAt": 1796161185749,
+"addedAt": 1796116032649,
+"updatedAt": 1796165515708,
 "lastReadChapterId": "ending-in-words-added.example:chapter:ending-in-words-added:11.5",
 "lastReadChapterNumber": 11.5,
 "lastReadChapterUrl": "https://ending-in-words-added.example/manga/ending-in-words-added/chapter-11-5-read-online",
-"lastReadAt": 1796116959668,
+"lastReadAt": 1796116959939,
 "latestChapterId": "ending-in-words-added.example:chapter:ending-in-words-added:12",
 "latestChapterNumber": 12,
 "rating": 4,
@@ -502,12 +542,12 @@
 "sourceMangaId": "episode-added",
 "authors": [],
 "status": "unknown",
-"addedAt": 1796127199258,
-"updatedAt": 1796161185750,
+"addedAt": 1796127199985,
+"updatedAt": 1796165515709,
 "lastReadChapterId": "episode-added.example:chapter:episode-added:11.5",
 "lastReadChapterNumber": 11.5,
 "lastReadChapterUrl": "https://episode-added.example/webtoon/episode-added/episode_11-5",
-"lastReadAt": 1796128126295,
+"lastReadAt": 1796128127023,
 "latestChapterId": "episode-added.example:chapter:episode-added:12",
 "latestChapterNumber": 12,
 "rating": 4,
@@ -524,12 +564,12 @@
 "sourceMangaId": "file-added",
 "authors": [],
 "status": "unknown",
-"addedAt": 1796123464127,
-"updatedAt": 1796161185752,
+"addedAt": 1796123464871,
+"updatedAt": 1796165515710,
 "lastReadChapterId": "file-added.example:chapter:file-added:11",
 "lastReadChapterNumber": 11,
 "lastReadChapterUrl": "https://file-added.example/manga/file-added/chapter-11-5.html",
-"lastReadAt": 1796124388151,
+"lastReadAt": 1796124388891,
 "latestChapterId": "file-added.example:chapter:file-added:11",
 "latestChapterNumber": 11,
 "rating": 4,
@@ -546,12 +586,12 @@
 "sourceMangaId": "flat-added",
 "authors": [],
 "status": "unknown",
-"addedAt": 1796130920880,
-"updatedAt": 1796161185753,
+"addedAt": 1796130921612,
+"updatedAt": 1796165515712,
 "lastReadChapterId": "flat-added.example:chapter:flat-added:11.5",
 "lastReadChapterNumber": 11.5,
 "lastReadChapterUrl": "https://flat-added.example/flat-added-chapter-11-5",
-"lastReadAt": 1796131847913,
+"lastReadAt": 1796131848647,
 "latestChapterId": "flat-added.example:chapter:flat-added:12",
 "latestChapterNumber": 12,
 "rating": 4,
@@ -568,12 +608,12 @@
 "sourceMangaId": "flat-ending-added",
 "authors": [],
 "status": "unknown",
-"addedAt": 1796132161419,
-"updatedAt": 1796161185754,
+"addedAt": 1796132162154,
+"updatedAt": 1796165515714,
 "lastReadChapterId": "flat-ending-added.example:chapter:flat-ending-added:11.5",
 "lastReadChapterNumber": 11.5,
 "lastReadChapterUrl": "https://flat-ending-added.example/flat-ending-added-chapter-11-5-vf",
-"lastReadAt": 1796133088460,
+"lastReadAt": 1796133089187,
 "latestChapterId": "flat-ending-added.example:chapter:flat-ending-added:12",
 "latestChapterNumber": 12,
 "rating": 4,
@@ -590,12 +630,12 @@
 "sourceMangaId": "id-added",
 "authors": [],
 "status": "unknown",
-"addedAt": 1796117273177,
-"updatedAt": 1796161185755,
+"addedAt": 1796117273450,
+"updatedAt": 1796165515715,
 "lastReadChapterId": "id-added.example:chapter:id-added:12.98125",
 "lastReadChapterNumber": 12.98125,
 "lastReadChapterUrl": "https://id-added.example/manga/id-added/chapter-12-98125",
-"lastReadAt": 1796118200233,
+"lastReadAt": 1796118200505,
 "latestChapterId": "id-added.example:chapter:id-added:13.98135",
 "latestChapterNumber": 13.98135,
 "rating": 4,
@@ -612,17 +652,61 @@
 "sourceMangaId": "only-a-number-added",
 "authors": [],
 "status": "unknown",
-"addedAt": 1796129680338,
-"updatedAt": 1796161185756,
+"addedAt": 1796129681069,
+"updatedAt": 1796165515717,
 "lastReadChapterId": "only-a-number-added.example:chapter:only-a-number-added:11.5",
 "lastReadChapterNumber": 11.5,
 "lastReadChapterUrl": "https://only-a-number-added.example/manga/only-a-number-added/11-5",
-"lastReadAt": 1796130607373,
+"lastReadAt": 1796130608102,
 "latestChapterId": "only-a-number-added.example:chapter:only-a-number-added:12",
 "latestChapterNumber": 12,
 "rating": 4,
 "categories": ["Kept"],
 "notes": "About only-a-number-added"
+},
+{
+"id": "padded-added.example:manga:padded-added",
+"title": "Padded Added",
+"normalizedTitle": "padded added",
+"sourceId": "padded-added.example",
+"sourceUrl": "https://padded-added.example/manga/padded-added/chapter-011-5",
+"mangaUrl": "https://padded-added.example/manga/padded-added",
+"sourceMangaId": "padded-added",
+"authors": [],
+"status": "unknown",
+"addedAt": 1796135880752,
+"updatedAt": 1796165515718,
+"lastReadChapterId": "padded-added.example:chapter:padded-added:011.5",
+"lastReadChapterNumber": 11.5,
+"lastReadChapterUrl": "https://padded-added.example/manga/padded-added/chapter-011-5",
+"lastReadAt": 1796136807792,
+"latestChapterId": "padded-added.example:chapter:padded-added:012",
+"latestChapterNumber": 12,
+"rating": 4,
+"categories": ["Kept"],
+"notes": "About padded-added"
+},
+{
+"id": "padded-ending-added.example:manga:padded-ending-added",
+"title": "Padded Ending Added",
+"normalizedTitle": "padded ending added",
+"sourceId": "padded-ending-added.example",
+"sourceUrl": "https://padded-ending-added.example/manga/padded-ending-added/chapter-011-5-vf",
+"mangaUrl": "https://padded-ending-added.example/manga/padded-ending-added",
+"sourceMangaId": "padded-ending-added",
+"authors": [],
+"status": "unknown",
+"addedAt": 1796137121299,
+"updatedAt": 1796165515719,
+"lastReadChapterId": "padded-ending-added.example:chapter:padded-ending-added:011.5",
+"lastReadChapterNumber": 11.5,
+"lastReadChapterUrl": "https://padded-ending-added.example/manga/padded-ending-added/chapter-011-5-vf",
+"lastReadAt": 1796138048340,
+"latestChapterId": "padded-ending-added.example:chapter:padded-ending-added:012",
+"latestChapterNumber": 12,
+"rating": 4,
+"categories": ["Kept"],
+"notes": "About padded-ending-added"
 },
 {
 "id": "page-added-late.example:manga:page-added-late",
@@ -634,12 +718,12 @@
 "sourceMangaId": "page-added-late",
 "authors": [],
 "status": "unknown",
-"addedAt": 1796153436527,
-"updatedAt": 1796161185758,
+"addedAt": 1796157766432,
+"updatedAt": 1796165515723,
 "lastReadChapterId": "detected:page-added-late.example:manga:page-added-late:ext:ch-11.5",
 "lastReadChapterNumber": 11.5,
 "lastReadChapterUrl": "https://page-added-late.example/manga/page-added-late/chapter-11-5/3",
-"lastReadAt": 1796153436527,
+"lastReadAt": 1796157766432,
 "listBaselinePending": true,
 "rating": 4,
 "categories": ["Kept"],
@@ -655,12 +739,12 @@
 "sourceMangaId": "page-added",
 "authors": [],
 "status": "unknown",
-"addedAt": 1796124701900,
-"updatedAt": 1796161185760,
+"addedAt": 1796124702645,
+"updatedAt": 1796165515725,
 "lastReadChapterId": "page-added.example:chapter:page-added:11.5",
 "lastReadChapterNumber": 11.5,
 "lastReadChapterUrl": "https://page-added.example/manga/page-added/chapter-11-5/1",
-"lastReadAt": 1796125629212,
+"lastReadAt": 1796125629932,
 "latestChapterId": "page-added.example:chapter:page-added:12",
 "latestChapterNumber": 12,
 "rating": 4,
@@ -677,12 +761,12 @@
 "sourceMangaId": "part-added",
 "authors": [],
 "status": "unknown",
-"addedAt": 1796120989057,
-"updatedAt": 1796161185762,
+"addedAt": 1796120989326,
+"updatedAt": 1796165515727,
 "lastReadChapterId": "part-added.example:chapter:part-added:11",
 "lastReadChapterNumber": 11,
 "lastReadChapterUrl": "https://part-added.example/manga/part-added/chapter-11-part-2",
-"lastReadAt": 1796121913079,
+"lastReadAt": 1796121913349,
 "latestChapterId": "part-added.example:chapter:part-added:11",
 "latestChapterNumber": 11,
 "rating": 4,
@@ -699,12 +783,12 @@
 "sourceMangaId": "part-of-a-title-added",
 "authors": [],
 "status": "unknown",
-"addedAt": 1796122226586,
-"updatedAt": 1796161185763,
+"addedAt": 1796122227099,
+"updatedAt": 1796165515728,
 "lastReadChapterId": "part-of-a-title-added.example:chapter:part-of-a-title-added:13.1",
 "lastReadChapterNumber": 13.1,
 "lastReadChapterUrl": "https://part-of-a-title-added.example/manga/part-of-a-title-added/chapter-13-1-the-gate",
-"lastReadAt": 1796123150618,
+"lastReadAt": 1796123151122,
 "latestChapterId": "part-of-a-title-added.example:chapter:part-of-a-title-added:13.1",
 "latestChapterNumber": 13.1,
 "rating": 4,
@@ -721,10 +805,10 @@
 "sourceMangaId": "plain-added",
 "authors": [],
 "status": "unknown",
-"addedAt": 1796112310614,
-"updatedAt": 1796161185784,
+"addedAt": 1796112310885,
+"updatedAt": 1796165515748,
 "lastReadChapterNumber": 45,
-"lastReadAt": 1796161185784,
+"lastReadAt": 1796165515748,
 "latestChapterId": "plain-added.example:chapter:plain-added:12",
 "latestChapterNumber": 12,
 "rating": 4,
@@ -737,8 +821,8 @@
 "normalizedTitle": "plain beside bare",
 "authors": [],
 "status": "unknown",
-"addedAt": 1796158073632,
-"updatedAt": 1796161185766,
+"addedAt": 1796162403577,
+"updatedAt": 1796165515732,
 "sourceId": "plain-on-bare.example",
 "sourceUrl": "https://www.plain-on-bare.example/manga/plain-beside-bare/chapter-11-5",
 "sourceMangaId": "plain-beside-bare",
@@ -748,7 +832,7 @@
 "lastReadChapterId": "plain-on-bare.example:chapter:plain-beside-bare:11.5",
 "lastReadChapterNumber": 11.5,
 "lastReadChapterUrl": "https://www.plain-on-bare.example/manga/plain-beside-bare/chapter-11-5",
-"lastReadAt": 1796158697642,
+"lastReadAt": 1796163027590,
 "rating": 4,
 "categories": ["Kept"],
 "notes": "About plain-beside-bare"
@@ -763,12 +847,12 @@
 "sourceMangaId": "plain-on-bare",
 "authors": [],
 "status": "unknown",
-"addedAt": 1796156837095,
-"updatedAt": 1796161185768,
+"addedAt": 1796161167025,
+"updatedAt": 1796165515734,
 "lastReadChapterId": "plain-on-bare.example:chapter:plain-on-bare:11.5",
 "lastReadChapterNumber": 11.5,
 "lastReadChapterUrl": "https://plain-on-bare.example/manga/plain-on-bare/chapter-11-5",
-"lastReadAt": 1796157764128,
+"lastReadAt": 1796162094070,
 "latestChapterId": "plain-on-bare.example:chapter:plain-on-bare:12",
 "latestChapterNumber": 12,
 "rating": 4,
@@ -785,12 +869,12 @@
 "sourceMangaId": "plain-on-www",
 "authors": [],
 "status": "unknown",
-"addedAt": 1796154672546,
-"updatedAt": 1796161185769,
+"addedAt": 1796159002455,
+"updatedAt": 1796165515736,
 "lastReadChapterId": "plain-on-www.example:chapter:plain-on-www:11.5",
 "lastReadChapterNumber": 11.5,
 "lastReadChapterUrl": "https://www.plain-on-www.example/manga/plain-on-www/chapter-11-5",
-"lastReadAt": 1796155599576,
+"lastReadAt": 1796159929500,
 "latestChapterId": "plain-on-www.example:chapter:plain-on-www:12",
 "latestChapterNumber": 12,
 "rating": 4,
@@ -807,12 +891,12 @@
 "sourceMangaId": "plain-then-all-added",
 "authors": [],
 "status": "unknown",
-"addedAt": 1796133401964,
-"updatedAt": 1796161185771,
+"addedAt": 1796133402693,
+"updatedAt": 1796165515738,
 "lastReadChapterId": "plain-then-all-added.example:chapter:plain-then-all-added:12",
 "lastReadChapterNumber": 12,
 "lastReadChapterUrl": "https://plain-then-all-added.example/manga/plain-then-all-added/chapter-12",
-"lastReadAt": 1796134329003,
+"lastReadAt": 1796134329723,
 "latestChapterId": "plain-then-all-added.example:chapter:plain-then-all-added:13",
 "latestChapterNumber": 13,
 "rating": 4,
@@ -829,12 +913,12 @@
 "sourceMangaId": "plain-then-bare",
 "authors": [],
 "status": "unknown",
-"addedAt": 1796160249677,
-"updatedAt": 1796182793031,
+"addedAt": 1796164579628,
+"updatedAt": 1796187123802,
 "lastReadChapterId": "plain-then-bare.example:chapter:plain-then-bare:11.5",
 "lastReadChapterNumber": 11.5,
 "lastReadChapterUrl": "https://plain-then-bare.example/manga/plain-then-bare/chapter-11-5",
-"lastReadAt": 1796161173691,
+"lastReadAt": 1796165503643,
 "rating": 4,
 "categories": ["Kept"],
 "notes": "About plain-then-bare",
@@ -851,12 +935,12 @@
 "sourceMangaId": "plain-then-www",
 "authors": [],
 "status": "unknown",
-"addedAt": 1796159013649,
-"updatedAt": 1796182793437,
+"addedAt": 1796163343594,
+"updatedAt": 1796187124209,
 "lastReadChapterId": "plain-then-www.example:chapter:plain-then-www:11.5",
 "lastReadChapterNumber": 11.5,
 "lastReadChapterUrl": "https://www.plain-then-www.example/manga/plain-then-www/chapter-11-5",
-"lastReadAt": 1796159937661,
+"lastReadAt": 1796164267610,
 "rating": 4,
 "categories": ["Kept"],
 "notes": "About plain-then-www",
@@ -873,12 +957,12 @@
 "sourceMangaId": "query-added",
 "authors": [],
 "status": "unknown",
-"addedAt": 1796125942720,
-"updatedAt": 1796161185777,
+"addedAt": 1796125943439,
+"updatedAt": 1796165515743,
 "lastReadChapterId": "query-added.example:chapter:query-added:11.5",
 "lastReadChapterNumber": 11.5,
 "lastReadChapterUrl": "https://query-added.example/manga/query-added/chapter-11-5?style=list",
-"lastReadAt": 1796126881752,
+"lastReadAt": 1796126882479,
 "listBaselinePending": true,
 "latestChapterId": "query-added.example:chapter:query-added:11.5",
 "latestChapterNumber": 11.5,
@@ -896,12 +980,12 @@
 "sourceMangaId": "title-added",
 "authors": [],
 "status": "unknown",
-"addedAt": 1796119751518,
-"updatedAt": 1796161185779,
+"addedAt": 1796119751548,
+"updatedAt": 1796165515744,
 "lastReadChapterId": "title-added.example:chapter:title-added:12",
 "lastReadChapterNumber": 12,
 "lastReadChapterUrl": "https://title-added.example/manga/title-added/chapter-12-the-storm",
-"lastReadAt": 1796120675550,
+"lastReadAt": 1796120675573,
 "latestChapterId": "title-added.example:chapter:title-added:12",
 "latestChapterNumber": 12,
 "rating": 4,
@@ -918,12 +1002,12 @@
 "sourceMangaId": "title-then-plain-added",
 "authors": [],
 "status": "unknown",
-"addedAt": 1796134642511,
-"updatedAt": 1796161185780,
+"addedAt": 1796134643228,
+"updatedAt": 1796165515746,
 "lastReadChapterId": "title-then-plain-added.example:chapter:title-then-plain-added:12",
 "lastReadChapterNumber": 12,
 "lastReadChapterUrl": "https://title-then-plain-added.example/manga/title-then-plain-added/chapter-12-the-storm",
-"lastReadAt": 1796135566530,
+"lastReadAt": 1796135567246,
 "latestChapterId": "title-then-plain-added.example:chapter:title-then-plain-added:12",
 "latestChapterNumber": 12,
 "rating": 4,
@@ -940,12 +1024,12 @@
 "sourceMangaId": "word-as-folder-added",
 "authors": [],
 "status": "unknown",
-"addedAt": 1796128439801,
-"updatedAt": 1796161185782,
+"addedAt": 1796128440529,
+"updatedAt": 1796165515747,
 "lastReadChapterId": "word-as-folder-added.example:chapter:word-as-folder-added:11.5",
 "lastReadChapterNumber": 11.5,
 "lastReadChapterUrl": "https://word-as-folder-added.example/manga/word-as-folder-added/chapter/11-5",
-"lastReadAt": 1796129366831,
+"lastReadAt": 1796129367562,
 "latestChapterId": "word-as-folder-added.example:chapter:word-as-folder-added:12",
 "latestChapterNumber": 12,
 "rating": 4,
@@ -960,8 +1044,8 @@
 "sourceMangaId": "date-added",
 "url": "https://date-added.example/manga/date-added",
 "title": "Date Added",
-"addedAt": 1796119437762,
-"updatedAt": 1796119437762
+"addedAt": 1796119438037,
+"updatedAt": 1796119438037
 },
 {
 "mangaId": "detected:date-seen.example:manga:date-seen",
@@ -969,8 +1053,8 @@
 "url": "https://date-seen.example/manga/date-seen",
 "sourceMangaId": "date-seen",
 "title": "Date Seen",
-"addedAt": 1796140500105,
-"updatedAt": 1796140500105
+"addedAt": 1796142981928,
+"updatedAt": 1796142981928
 },
 {
 "mangaId": "detected:dot-seen.example:manga:dot-seen",
@@ -978,8 +1062,8 @@
 "url": "https://dot-seen.example/manga/dot-seen",
 "sourceMangaId": "dot-seen",
 "title": "Dot Seen",
-"addedAt": 1796136804051,
-"updatedAt": 1796136804051
+"addedAt": 1796139285863,
+"updatedAt": 1796139285863
 },
 {
 "mangaId": "detected:ending-in-words-seen.example:manga:ending-in-words-seen",
@@ -987,8 +1071,8 @@
 "url": "https://ending-in-words-seen.example/manga/ending-in-words-seen",
 "sourceMangaId": "ending-in-words-seen",
 "title": "Ending In Words Seen",
-"addedAt": 1796138652081,
-"updatedAt": 1796138652081
+"addedAt": 1796141133895,
+"updatedAt": 1796141133895
 },
 {
 "mangaId": "detected:ending-seen.example:manga:ending-seen",
@@ -996,8 +1080,8 @@
 "url": "https://ending-seen.example/manga/ending-seen",
 "sourceMangaId": "ending-seen",
 "title": "Ending Seen",
-"addedAt": 1796137728066,
-"updatedAt": 1796137728066
+"addedAt": 1796140209881,
+"updatedAt": 1796140209881
 },
 {
 "mangaId": "detected:episode-seen.example:manga:episode-seen",
@@ -1005,8 +1089,8 @@
 "url": "https://episode-seen.example/webtoon/episode-seen",
 "sourceMangaId": "episode-seen",
 "title": "Webtoon",
-"addedAt": 1796146968187,
-"updatedAt": 1796146968187
+"addedAt": 1796149450288,
+"updatedAt": 1796149450288
 },
 {
 "mangaId": "detected:file-seen.example:manga:file-seen",
@@ -1014,8 +1098,8 @@
 "url": "https://file-seen.example/manga/file-seen",
 "sourceMangaId": "file-seen",
 "title": "File Seen",
-"addedAt": 1796144812154,
-"updatedAt": 1796144812154
+"addedAt": 1796147294247,
+"updatedAt": 1796147294247
 },
 {
 "mangaId": "detected:flat-ending-seen.example:manga:flat-ending-seen",
@@ -1023,8 +1107,8 @@
 "url": "https://flat-ending-seen.example/flat-ending-seen",
 "sourceMangaId": "flat-ending-seen",
 "title": "Flat Ending Seen",
-"addedAt": 1796150664489,
-"updatedAt": 1796150664489
+"addedAt": 1796153146350,
+"updatedAt": 1796153146350
 },
 {
 "mangaId": "detected:flat-seen.example:manga:flat-seen",
@@ -1032,8 +1116,8 @@
 "url": "https://flat-seen.example/flat-seen",
 "sourceMangaId": "flat-seen",
 "title": "Flat Seen",
-"addedAt": 1796149740478,
-"updatedAt": 1796149740478
+"addedAt": 1796152222337,
+"updatedAt": 1796152222337
 },
 {
 "mangaId": "detected:id-seen.example:manga:id-seen",
@@ -1041,8 +1125,8 @@
 "url": "https://id-seen.example/manga/id-seen",
 "sourceMangaId": "id-seen",
 "title": "Id Seen",
-"addedAt": 1796139576092,
-"updatedAt": 1796139576092
+"addedAt": 1796142057912,
+"updatedAt": 1796142057912
 },
 {
 "mangaId": "detected:only-a-number-seen.example:manga:only-a-number-seen",
@@ -1050,8 +1134,26 @@
 "url": "https://only-a-number-seen.example/manga/only-a-number-seen",
 "sourceMangaId": "only-a-number-seen",
 "title": "Only A Number Seen",
-"addedAt": 1796148816466,
-"updatedAt": 1796148816466
+"addedAt": 1796151298322,
+"updatedAt": 1796151298322
+},
+{
+"mangaId": "detected:padded-ending-seen.example:manga:padded-ending-seen",
+"sourceId": "detected:padded-ending-seen.example",
+"url": "https://padded-ending-seen.example/manga/padded-ending-seen",
+"sourceMangaId": "padded-ending-seen",
+"title": "Padded Ending Seen",
+"addedAt": 1796156842414,
+"updatedAt": 1796156842414
+},
+{
+"mangaId": "detected:padded-seen.example:manga:padded-seen",
+"sourceId": "detected:padded-seen.example",
+"url": "https://padded-seen.example/manga/padded-seen",
+"sourceMangaId": "padded-seen",
+"title": "Padded Seen",
+"addedAt": 1796155918398,
+"updatedAt": 1796155918398
 },
 {
 "mangaId": "detected:page-seen.example:manga:page-seen",
@@ -1059,8 +1161,8 @@
 "url": "https://page-seen.example/manga/page-seen",
 "sourceMangaId": "page-seen",
 "title": "Page Seen",
-"addedAt": 1796145120160,
-"updatedAt": 1796145120160
+"addedAt": 1796147602252,
+"updatedAt": 1796147602252
 },
 {
 "mangaId": "detected:part-of-a-title-seen.example:manga:part-of-a-title-seen",
@@ -1068,8 +1170,8 @@
 "url": "https://part-of-a-title-seen.example/manga/part-of-a-title-seen",
 "sourceMangaId": "part-of-a-title-seen",
 "title": "Part Of A Title Seen",
-"addedAt": 1796143272142,
-"updatedAt": 1796143272142
+"addedAt": 1796145753980,
+"updatedAt": 1796145753980
 },
 {
 "mangaId": "detected:part-seen.example:manga:part-seen",
@@ -1077,8 +1179,8 @@
 "url": "https://part-seen.example/manga/part-seen",
 "sourceMangaId": "part-seen",
 "title": "Part Seen",
-"addedAt": 1796142348129,
-"updatedAt": 1796142348129
+"addedAt": 1796144829964,
+"updatedAt": 1796144829964
 },
 {
 "mangaId": "detected:plain-on-www.example:manga:plain-beside-www",
@@ -1086,8 +1188,8 @@
 "url": "https://plain-on-www.example/manga/plain-beside-www",
 "sourceMangaId": "plain-beside-www",
 "title": "Plain Beside Www",
-"addedAt": 1796155913081,
-"updatedAt": 1796155913081
+"addedAt": 1796160243007,
+"updatedAt": 1796160243007
 },
 {
 "mangaId": "detected:plain-seen.example:manga:plain-seen",
@@ -1095,8 +1197,8 @@
 "url": "https://plain-seen.example/manga/plain-seen",
 "sourceMangaId": "plain-seen",
 "title": "Plain Seen",
-"addedAt": 1796135880036,
-"updatedAt": 1796135880036
+"addedAt": 1796138361848,
+"updatedAt": 1796138361848
 },
 {
 "mangaId": "detected:plain-then-all-seen.example:manga:plain-then-all-seen",
@@ -1104,8 +1206,8 @@
 "url": "https://plain-then-all-seen.example/manga/plain-then-all-seen",
 "sourceMangaId": "plain-then-all-seen",
 "title": "Plain Then All Seen",
-"addedAt": 1796151588501,
-"updatedAt": 1796151588501
+"addedAt": 1796154070366,
+"updatedAt": 1796154070366
 },
 {
 "mangaId": "detected:query-seen.example:manga:query-seen",
@@ -1113,8 +1215,8 @@
 "url": "https://query-seen.example/manga/query-seen",
 "sourceMangaId": "query-seen",
 "title": "Query Seen",
-"addedAt": 1796146044171,
-"updatedAt": 1796146044171
+"addedAt": 1796148526267,
+"updatedAt": 1796148526267
 },
 {
 "mangaId": "detected:title-seen.example:manga:title-seen",
@@ -1122,8 +1224,8 @@
 "url": "https://title-seen.example/manga/title-seen",
 "sourceMangaId": "title-seen",
 "title": "Title Seen",
-"addedAt": 1796141424116,
-"updatedAt": 1796141424116
+"addedAt": 1796143905946,
+"updatedAt": 1796143905946
 },
 {
 "mangaId": "detected:title-then-plain-seen.example:manga:title-then-plain-seen",
@@ -1131,8 +1233,8 @@
 "url": "https://title-then-plain-seen.example/manga/title-then-plain-seen",
 "sourceMangaId": "title-then-plain-seen",
 "title": "Title Then Plain Seen",
-"addedAt": 1796152512514,
-"updatedAt": 1796152512514
+"addedAt": 1796154994382,
+"updatedAt": 1796154994382
 },
 {
 "mangaId": "detected:word-as-folder-seen.example:manga:word-as-folder-seen",
@@ -1140,8 +1242,8 @@
 "url": "https://word-as-folder-seen.example/manga/word-as-folder-seen",
 "sourceMangaId": "word-as-folder-seen",
 "title": "Word As Folder Seen",
-"addedAt": 1796147892202,
-"updatedAt": 1796147892202
+"addedAt": 1796150374305,
+"updatedAt": 1796150374305
 },
 {
 "mangaId": "dot-added.example:manga:dot-added",
@@ -1149,8 +1251,8 @@
 "sourceMangaId": "dot-added",
 "url": "https://dot-added.example/manga/dot-added",
 "title": "Dot Added",
-"addedAt": 1796114478306,
-"updatedAt": 1796114478306
+"addedAt": 1796114478575,
+"updatedAt": 1796114478575
 },
 {
 "mangaId": "ending-added.example:manga:ending-added",
@@ -1158,8 +1260,8 @@
 "sourceMangaId": "ending-added",
 "url": "https://ending-added.example/manga/ending-added",
 "title": "Ending Added",
-"addedAt": 1796115718875,
-"updatedAt": 1796115718875
+"addedAt": 1796115719136,
+"updatedAt": 1796115719136
 },
 {
 "mangaId": "ending-in-words-added.example:manga:ending-in-words-added",
@@ -1167,8 +1269,8 @@
 "sourceMangaId": "ending-in-words-added",
 "url": "https://ending-in-words-added.example/manga/ending-in-words-added",
 "title": "Ending In Words Added",
-"addedAt": 1796116959665,
-"updatedAt": 1796116959665
+"addedAt": 1796116959934,
+"updatedAt": 1796116959934
 },
 {
 "mangaId": "episode-added.example:manga:episode-added",
@@ -1176,8 +1278,8 @@
 "sourceMangaId": "episode-added",
 "url": "https://episode-added.example/webtoon/episode-added",
 "title": "Episode Added",
-"addedAt": 1796128126292,
-"updatedAt": 1796128126292
+"addedAt": 1796128127020,
+"updatedAt": 1796128127020
 },
 {
 "mangaId": "file-added.example:manga:file-added",
@@ -1185,8 +1287,8 @@
 "sourceMangaId": "file-added",
 "url": "https://file-added.example/manga/file-added",
 "title": "File Added",
-"addedAt": 1796124388144,
-"updatedAt": 1796124388144
+"addedAt": 1796124388886,
+"updatedAt": 1796124388886
 },
 {
 "mangaId": "flat-added.example:manga:flat-added",
@@ -1194,8 +1296,8 @@
 "sourceMangaId": "flat-added",
 "url": "https://flat-added.example/flat-added",
 "title": "Flat Added",
-"addedAt": 1796131847910,
-"updatedAt": 1796131847910
+"addedAt": 1796131848643,
+"updatedAt": 1796131848643
 },
 {
 "mangaId": "flat-ending-added.example:manga:flat-ending-added",
@@ -1203,8 +1305,8 @@
 "sourceMangaId": "flat-ending-added",
 "url": "https://flat-ending-added.example/flat-ending-added",
 "title": "Flat Ending Added",
-"addedAt": 1796133088457,
-"updatedAt": 1796133088457
+"addedAt": 1796133089184,
+"updatedAt": 1796133089184
 },
 {
 "mangaId": "id-added.example:manga:id-added",
@@ -1212,8 +1314,8 @@
 "sourceMangaId": "id-added",
 "url": "https://id-added.example/manga/id-added",
 "title": "Id Added",
-"addedAt": 1796118200228,
-"updatedAt": 1796118200228
+"addedAt": 1796118200499,
+"updatedAt": 1796118200499
 },
 {
 "mangaId": "only-a-number-added.example:manga:only-a-number-added",
@@ -1221,8 +1323,26 @@
 "sourceMangaId": "only-a-number-added",
 "url": "https://only-a-number-added.example/manga/only-a-number-added",
 "title": "Only A Number Added",
-"addedAt": 1796130607370,
-"updatedAt": 1796130607370
+"addedAt": 1796130608098,
+"updatedAt": 1796130608098
+},
+{
+"mangaId": "padded-added.example:manga:padded-added",
+"sourceId": "padded-added.example",
+"sourceMangaId": "padded-added",
+"url": "https://padded-added.example/manga/padded-added",
+"title": "Padded Added",
+"addedAt": 1796136807788,
+"updatedAt": 1796136807788
+},
+{
+"mangaId": "padded-ending-added.example:manga:padded-ending-added",
+"sourceId": "padded-ending-added.example",
+"sourceMangaId": "padded-ending-added",
+"url": "https://padded-ending-added.example/manga/padded-ending-added",
+"title": "Padded Ending Added",
+"addedAt": 1796138048336,
+"updatedAt": 1796138048336
 },
 {
 "mangaId": "page-added-late.example:manga:page-added-late",
@@ -1230,8 +1350,8 @@
 "url": "https://page-added-late.example/manga/page-added-late",
 "sourceMangaId": "page-added-late",
 "title": "Page Added Late",
-"addedAt": 1796153436527,
-"updatedAt": 1796153440540
+"addedAt": 1796157766432,
+"updatedAt": 1796157770445
 },
 {
 "mangaId": "page-added.example:manga:page-added",
@@ -1239,8 +1359,8 @@
 "sourceMangaId": "page-added",
 "url": "https://page-added.example/manga/page-added",
 "title": "Page Added",
-"addedAt": 1796125629209,
-"updatedAt": 1796125629209
+"addedAt": 1796125629928,
+"updatedAt": 1796125629928
 },
 {
 "mangaId": "part-added.example:manga:part-added",
@@ -1248,8 +1368,8 @@
 "sourceMangaId": "part-added",
 "url": "https://part-added.example/manga/part-added",
 "title": "Part Added",
-"addedAt": 1796121913075,
-"updatedAt": 1796121913075
+"addedAt": 1796121913345,
+"updatedAt": 1796121913345
 },
 {
 "mangaId": "part-of-a-title-added.example:manga:part-of-a-title-added",
@@ -1257,8 +1377,8 @@
 "sourceMangaId": "part-of-a-title-added",
 "url": "https://part-of-a-title-added.example/manga/part-of-a-title-added",
 "title": "Part Of A Title Added",
-"addedAt": 1796123150613,
-"updatedAt": 1796123150613
+"addedAt": 1796123151117,
+"updatedAt": 1796123151117
 },
 {
 "mangaId": "plain-added.example:manga:plain-added",
@@ -1266,8 +1386,8 @@
 "sourceMangaId": "plain-added",
 "url": "https://plain-added.example/manga/plain-added",
 "title": "Plain Added",
-"addedAt": 1796113237726,
-"updatedAt": 1796113237726
+"addedAt": 1796113237999,
+"updatedAt": 1796113237999
 },
 {
 "mangaId": "plain-on-bare.example:manga:plain-beside-bare",
@@ -1275,8 +1395,8 @@
 "sourceMangaId": "plain-beside-bare",
 "url": "https://plain-on-bare.example/manga/plain-beside-bare",
 "title": "Plain Beside Bare",
-"addedAt": 1796158697641,
-"updatedAt": 1796158697641
+"addedAt": 1796163027588,
+"updatedAt": 1796163027588
 },
 {
 "mangaId": "plain-on-bare.example:manga:plain-on-bare",
@@ -1284,8 +1404,8 @@
 "sourceMangaId": "plain-on-bare",
 "url": "https://plain-on-bare.example/manga/plain-on-bare",
 "title": "Plain On Bare",
-"addedAt": 1796157764123,
-"updatedAt": 1796157764123
+"addedAt": 1796162094066,
+"updatedAt": 1796162094066
 },
 {
 "mangaId": "plain-on-www.example:manga:plain-on-www",
@@ -1293,8 +1413,8 @@
 "sourceMangaId": "plain-on-www",
 "url": "https://www.plain-on-www.example/manga/plain-on-www",
 "title": "Plain On Www",
-"addedAt": 1796155599573,
-"updatedAt": 1796155599573
+"addedAt": 1796159929495,
+"updatedAt": 1796159929495
 },
 {
 "mangaId": "plain-then-all-added.example:manga:plain-then-all-added",
@@ -1302,8 +1422,8 @@
 "sourceMangaId": "plain-then-all-added",
 "url": "https://plain-then-all-added.example/manga/plain-then-all-added",
 "title": "Plain Then All Added",
-"addedAt": 1796134328998,
-"updatedAt": 1796134328998
+"addedAt": 1796134329720,
+"updatedAt": 1796134329720
 },
 {
 "mangaId": "plain-then-bare.example:manga:plain-then-bare",
@@ -1311,8 +1431,8 @@
 "url": "https://plain-then-bare.example/manga/plain-then-bare",
 "sourceMangaId": "plain-then-bare",
 "title": "Plain Then Bare",
-"addedAt": 1796160249677,
-"updatedAt": 1796161177701
+"addedAt": 1796164579628,
+"updatedAt": 1796165507654
 },
 {
 "mangaId": "plain-then-www.example:manga:plain-then-www",
@@ -1320,8 +1440,8 @@
 "url": "https://www.plain-then-www.example/manga/plain-then-www",
 "sourceMangaId": "plain-then-www",
 "title": "Plain Then Www",
-"addedAt": 1796159013649,
-"updatedAt": 1796159941669
+"addedAt": 1796163343594,
+"updatedAt": 1796164271620
 },
 {
 "mangaId": "query-added.example:manga:query-added",
@@ -1329,8 +1449,8 @@
 "sourceMangaId": "query-added",
 "url": "https://query-added.example/manga/query-added",
 "title": "Query Added",
-"addedAt": 1796126881749,
-"updatedAt": 1796126881749
+"addedAt": 1796126882475,
+"updatedAt": 1796126882475
 },
 {
 "mangaId": "title-added.example:manga:title-added",
@@ -1338,8 +1458,8 @@
 "sourceMangaId": "title-added",
 "url": "https://title-added.example/manga/title-added",
 "title": "Title Added",
-"addedAt": 1796120675543,
-"updatedAt": 1796120675543
+"addedAt": 1796120675564,
+"updatedAt": 1796120675564
 },
 {
 "mangaId": "title-then-plain-added.example:manga:title-then-plain-added",
@@ -1347,8 +1467,8 @@
 "sourceMangaId": "title-then-plain-added",
 "url": "https://title-then-plain-added.example/manga/title-then-plain-added",
 "title": "Title Then Plain Added",
-"addedAt": 1796135566525,
-"updatedAt": 1796135566525
+"addedAt": 1796135567243,
+"updatedAt": 1796135567243
 },
 {
 "mangaId": "word-as-folder-added.example:manga:word-as-folder-added",
@@ -1356,8 +1476,8 @@
 "sourceMangaId": "word-as-folder-added",
 "url": "https://word-as-folder-added.example/manga/word-as-folder-added",
 "title": "Word As Folder Added",
-"addedAt": 1796129366827,
-"updatedAt": 1796129366827
+"addedAt": 1796129367559,
+"updatedAt": 1796129367559
 }
 ],
 "chapters": [
@@ -1593,6 +1713,54 @@
 "sourceId": "detected:only-a-number-seen.example",
 "title": "Chapter 11.5",
 "url": "https://only-a-number-seen.example/manga/only-a-number-seen/11-5",
+"sortKey": 11.5
+},
+{
+"id": "detected:padded-ending-seen.example:manga:padded-ending-seen:ext:ch-10",
+"mangaId": "detected:padded-ending-seen.example:manga:padded-ending-seen",
+"sourceId": "detected:padded-ending-seen.example",
+"title": "Chapter 10",
+"url": "https://padded-ending-seen.example/manga/padded-ending-seen/chapter-010-vf",
+"sortKey": 10
+},
+{
+"id": "detected:padded-ending-seen.example:manga:padded-ending-seen:ext:ch-11",
+"mangaId": "detected:padded-ending-seen.example:manga:padded-ending-seen",
+"sourceId": "detected:padded-ending-seen.example",
+"title": "Chapter 11",
+"url": "https://padded-ending-seen.example/manga/padded-ending-seen/chapter-011-vf",
+"sortKey": 11
+},
+{
+"id": "detected:padded-ending-seen.example:manga:padded-ending-seen:ext:ch-11.5",
+"mangaId": "detected:padded-ending-seen.example:manga:padded-ending-seen",
+"sourceId": "detected:padded-ending-seen.example",
+"title": "Chapter 11.5",
+"url": "https://padded-ending-seen.example/manga/padded-ending-seen/chapter-011-5-vf",
+"sortKey": 11.5
+},
+{
+"id": "detected:padded-seen.example:manga:padded-seen:ext:ch-10",
+"mangaId": "detected:padded-seen.example:manga:padded-seen",
+"sourceId": "detected:padded-seen.example",
+"title": "Chapter 10",
+"url": "https://padded-seen.example/manga/padded-seen/chapter-010",
+"sortKey": 10
+},
+{
+"id": "detected:padded-seen.example:manga:padded-seen:ext:ch-11",
+"mangaId": "detected:padded-seen.example:manga:padded-seen",
+"sourceId": "detected:padded-seen.example",
+"title": "Chapter 11",
+"url": "https://padded-seen.example/manga/padded-seen/chapter-011",
+"sortKey": 11
+},
+{
+"id": "detected:padded-seen.example:manga:padded-seen:ext:ch-11.5",
+"mangaId": "detected:padded-seen.example:manga:padded-seen",
+"sourceId": "detected:padded-seen.example",
+"title": "Chapter 11.5",
+"url": "https://padded-seen.example/manga/padded-seen/chapter-011-5",
 "sortKey": 11.5
 },
 {
@@ -2166,6 +2334,86 @@
 "language": "en"
 },
 {
+"id": "padded-added.example:chapter:padded-added:010",
+"mangaId": "padded-added.example:manga:padded-added",
+"sourceId": "padded-added.example",
+"sourceChapterId": "010",
+"title": "Ch.010",
+"url": "https://padded-added.example/manga/padded-added/chapter-010",
+"sortKey": 10,
+"language": "en"
+},
+{
+"id": "padded-added.example:chapter:padded-added:011",
+"mangaId": "padded-added.example:manga:padded-added",
+"sourceId": "padded-added.example",
+"sourceChapterId": "011",
+"title": "Ch.011",
+"url": "https://padded-added.example/manga/padded-added/chapter-011",
+"sortKey": 11,
+"language": "en"
+},
+{
+"id": "padded-added.example:chapter:padded-added:011.5",
+"mangaId": "padded-added.example:manga:padded-added",
+"sourceId": "padded-added.example",
+"sourceChapterId": "011.5",
+"title": "Ch.011.5",
+"url": "https://padded-added.example/manga/padded-added/chapter-011-5",
+"sortKey": 11.5,
+"language": "en"
+},
+{
+"id": "padded-added.example:chapter:padded-added:012",
+"mangaId": "padded-added.example:manga:padded-added",
+"sourceId": "padded-added.example",
+"sourceChapterId": "012",
+"title": "Ch.012",
+"url": "https://padded-added.example/manga/padded-added/chapter-012",
+"sortKey": 12,
+"language": "en"
+},
+{
+"id": "padded-ending-added.example:chapter:padded-ending-added:010",
+"mangaId": "padded-ending-added.example:manga:padded-ending-added",
+"sourceId": "padded-ending-added.example",
+"sourceChapterId": "010",
+"title": "Ch.010",
+"url": "https://padded-ending-added.example/manga/padded-ending-added/chapter-010-vf",
+"sortKey": 10,
+"language": "en"
+},
+{
+"id": "padded-ending-added.example:chapter:padded-ending-added:011",
+"mangaId": "padded-ending-added.example:manga:padded-ending-added",
+"sourceId": "padded-ending-added.example",
+"sourceChapterId": "011",
+"title": "Ch.011",
+"url": "https://padded-ending-added.example/manga/padded-ending-added/chapter-011-vf",
+"sortKey": 11,
+"language": "en"
+},
+{
+"id": "padded-ending-added.example:chapter:padded-ending-added:011.5",
+"mangaId": "padded-ending-added.example:manga:padded-ending-added",
+"sourceId": "padded-ending-added.example",
+"sourceChapterId": "011.5",
+"title": "Ch.011.5",
+"url": "https://padded-ending-added.example/manga/padded-ending-added/chapter-011-5-vf",
+"sortKey": 11.5,
+"language": "en"
+},
+{
+"id": "padded-ending-added.example:chapter:padded-ending-added:012",
+"mangaId": "padded-ending-added.example:manga:padded-ending-added",
+"sourceId": "padded-ending-added.example",
+"sourceChapterId": "012",
+"title": "Ch.012",
+"url": "https://padded-ending-added.example/manga/padded-ending-added/chapter-012-vf",
+"sortKey": 12,
+"language": "en"
+},
+{
 "id": "page-added.example:chapter:page-added:10",
 "mangaId": "page-added.example:manga:page-added",
 "sourceId": "page-added.example",
@@ -2603,7 +2851,7 @@
 "pageIndex": 0,
 "pageCount": 1,
 "completed": true,
-"updatedAt": 1796119437765
+"updatedAt": 1796119438042
 },
 {
 "mangaId": "detected:date-seen.example:manga:date-seen",
@@ -2611,7 +2859,7 @@
 "pageIndex": 0,
 "pageCount": 1,
 "completed": true,
-"updatedAt": 1796140500105
+"updatedAt": 1796142981928
 },
 {
 "mangaId": "detected:date-seen.example:manga:date-seen",
@@ -2619,7 +2867,7 @@
 "pageIndex": 0,
 "pageCount": 1,
 "completed": true,
-"updatedAt": 1796140808110
+"updatedAt": 1796143289937
 },
 {
 "mangaId": "detected:date-seen.example:manga:date-seen",
@@ -2627,7 +2875,7 @@
 "pageIndex": 0,
 "pageCount": 1,
 "completed": true,
-"updatedAt": 1796141116113
+"updatedAt": 1796143597941
 },
 {
 "mangaId": "detected:dot-seen.example:manga:dot-seen",
@@ -2635,7 +2883,7 @@
 "pageIndex": 0,
 "pageCount": 1,
 "completed": true,
-"updatedAt": 1796136804051
+"updatedAt": 1796139285863
 },
 {
 "mangaId": "detected:dot-seen.example:manga:dot-seen",
@@ -2643,7 +2891,7 @@
 "pageIndex": 0,
 "pageCount": 1,
 "completed": true,
-"updatedAt": 1796137112056
+"updatedAt": 1796139593870
 },
 {
 "mangaId": "detected:dot-seen.example:manga:dot-seen",
@@ -2651,7 +2899,7 @@
 "pageIndex": 0,
 "pageCount": 1,
 "completed": true,
-"updatedAt": 1796137420062
+"updatedAt": 1796139901876
 },
 {
 "mangaId": "detected:ending-in-words-seen.example:manga:ending-in-words-seen",
@@ -2659,7 +2907,7 @@
 "pageIndex": 0,
 "pageCount": 1,
 "completed": true,
-"updatedAt": 1796138652081
+"updatedAt": 1796141133895
 },
 {
 "mangaId": "detected:ending-in-words-seen.example:manga:ending-in-words-seen",
@@ -2667,7 +2915,7 @@
 "pageIndex": 0,
 "pageCount": 1,
 "completed": true,
-"updatedAt": 1796138960086
+"updatedAt": 1796141441901
 },
 {
 "mangaId": "detected:ending-in-words-seen.example:manga:ending-in-words-seen",
@@ -2675,7 +2923,7 @@
 "pageIndex": 0,
 "pageCount": 1,
 "completed": true,
-"updatedAt": 1796139268089
+"updatedAt": 1796141749907
 },
 {
 "mangaId": "detected:ending-seen.example:manga:ending-seen",
@@ -2683,7 +2931,7 @@
 "pageIndex": 0,
 "pageCount": 1,
 "completed": true,
-"updatedAt": 1796137728066
+"updatedAt": 1796140209881
 },
 {
 "mangaId": "detected:ending-seen.example:manga:ending-seen",
@@ -2691,7 +2939,7 @@
 "pageIndex": 0,
 "pageCount": 1,
 "completed": true,
-"updatedAt": 1796138036073
+"updatedAt": 1796140517888
 },
 {
 "mangaId": "detected:ending-seen.example:manga:ending-seen",
@@ -2699,7 +2947,7 @@
 "pageIndex": 0,
 "pageCount": 1,
 "completed": true,
-"updatedAt": 1796138344077
+"updatedAt": 1796140825892
 },
 {
 "mangaId": "detected:episode-seen.example:manga:episode-seen",
@@ -2707,7 +2955,7 @@
 "pageIndex": 0,
 "pageCount": 1,
 "completed": true,
-"updatedAt": 1796146968187
+"updatedAt": 1796149450288
 },
 {
 "mangaId": "detected:episode-seen.example:manga:episode-seen",
@@ -2715,7 +2963,7 @@
 "pageIndex": 0,
 "pageCount": 1,
 "completed": true,
-"updatedAt": 1796147276194
+"updatedAt": 1796149758294
 },
 {
 "mangaId": "detected:episode-seen.example:manga:episode-seen",
@@ -2723,7 +2971,7 @@
 "pageIndex": 0,
 "pageCount": 1,
 "completed": true,
-"updatedAt": 1796147584198
+"updatedAt": 1796150066300
 },
 {
 "mangaId": "detected:file-seen.example:manga:file-seen",
@@ -2731,7 +2979,7 @@
 "pageIndex": 0,
 "pageCount": 1,
 "completed": true,
-"updatedAt": 1796144812154
+"updatedAt": 1796147294247
 },
 {
 "mangaId": "detected:flat-ending-seen.example:manga:flat-ending-seen",
@@ -2739,7 +2987,7 @@
 "pageIndex": 0,
 "pageCount": 1,
 "completed": true,
-"updatedAt": 1796150664489
+"updatedAt": 1796153146350
 },
 {
 "mangaId": "detected:flat-ending-seen.example:manga:flat-ending-seen",
@@ -2747,7 +2995,7 @@
 "pageIndex": 0,
 "pageCount": 1,
 "completed": true,
-"updatedAt": 1796150972493
+"updatedAt": 1796153454358
 },
 {
 "mangaId": "detected:flat-ending-seen.example:manga:flat-ending-seen",
@@ -2755,7 +3003,7 @@
 "pageIndex": 0,
 "pageCount": 1,
 "completed": true,
-"updatedAt": 1796151280496
+"updatedAt": 1796153762363
 },
 {
 "mangaId": "detected:flat-seen.example:manga:flat-seen",
@@ -2763,7 +3011,7 @@
 "pageIndex": 0,
 "pageCount": 1,
 "completed": true,
-"updatedAt": 1796149740478
+"updatedAt": 1796152222337
 },
 {
 "mangaId": "detected:flat-seen.example:manga:flat-seen",
@@ -2771,7 +3019,7 @@
 "pageIndex": 0,
 "pageCount": 1,
 "completed": true,
-"updatedAt": 1796150048482
+"updatedAt": 1796152530341
 },
 {
 "mangaId": "detected:flat-seen.example:manga:flat-seen",
@@ -2779,7 +3027,7 @@
 "pageIndex": 0,
 "pageCount": 1,
 "completed": true,
-"updatedAt": 1796150356486
+"updatedAt": 1796152838346
 },
 {
 "mangaId": "detected:id-seen.example:manga:id-seen",
@@ -2787,7 +3035,7 @@
 "pageIndex": 0,
 "pageCount": 1,
 "completed": true,
-"updatedAt": 1796139576092
+"updatedAt": 1796142057912
 },
 {
 "mangaId": "detected:id-seen.example:manga:id-seen",
@@ -2795,7 +3043,7 @@
 "pageIndex": 0,
 "pageCount": 1,
 "completed": true,
-"updatedAt": 1796139884098
+"updatedAt": 1796142365918
 },
 {
 "mangaId": "detected:id-seen.example:manga:id-seen",
@@ -2803,7 +3051,7 @@
 "pageIndex": 0,
 "pageCount": 1,
 "completed": true,
-"updatedAt": 1796140192101
+"updatedAt": 1796142673924
 },
 {
 "mangaId": "detected:only-a-number-seen.example:manga:only-a-number-seen",
@@ -2811,7 +3059,7 @@
 "pageIndex": 0,
 "pageCount": 1,
 "completed": true,
-"updatedAt": 1796148816466
+"updatedAt": 1796151298322
 },
 {
 "mangaId": "detected:only-a-number-seen.example:manga:only-a-number-seen",
@@ -2819,7 +3067,7 @@
 "pageIndex": 0,
 "pageCount": 1,
 "completed": true,
-"updatedAt": 1796149124470
+"updatedAt": 1796151606327
 },
 {
 "mangaId": "detected:only-a-number-seen.example:manga:only-a-number-seen",
@@ -2827,7 +3075,55 @@
 "pageIndex": 0,
 "pageCount": 1,
 "completed": true,
-"updatedAt": 1796149432475
+"updatedAt": 1796151914332
+},
+{
+"mangaId": "detected:padded-ending-seen.example:manga:padded-ending-seen",
+"chapterId": "detected:padded-ending-seen.example:manga:padded-ending-seen:ext:ch-10",
+"pageIndex": 0,
+"pageCount": 1,
+"completed": true,
+"updatedAt": 1796156842414
+},
+{
+"mangaId": "detected:padded-ending-seen.example:manga:padded-ending-seen",
+"chapterId": "detected:padded-ending-seen.example:manga:padded-ending-seen:ext:ch-11",
+"pageIndex": 0,
+"pageCount": 1,
+"completed": true,
+"updatedAt": 1796157150421
+},
+{
+"mangaId": "detected:padded-ending-seen.example:manga:padded-ending-seen",
+"chapterId": "detected:padded-ending-seen.example:manga:padded-ending-seen:ext:ch-11.5",
+"pageIndex": 0,
+"pageCount": 1,
+"completed": true,
+"updatedAt": 1796157458425
+},
+{
+"mangaId": "detected:padded-seen.example:manga:padded-seen",
+"chapterId": "detected:padded-seen.example:manga:padded-seen:ext:ch-10",
+"pageIndex": 0,
+"pageCount": 1,
+"completed": true,
+"updatedAt": 1796155918398
+},
+{
+"mangaId": "detected:padded-seen.example:manga:padded-seen",
+"chapterId": "detected:padded-seen.example:manga:padded-seen:ext:ch-11",
+"pageIndex": 0,
+"pageCount": 1,
+"completed": true,
+"updatedAt": 1796156226403
+},
+{
+"mangaId": "detected:padded-seen.example:manga:padded-seen",
+"chapterId": "detected:padded-seen.example:manga:padded-seen:ext:ch-11.5",
+"pageIndex": 0,
+"pageCount": 1,
+"completed": true,
+"updatedAt": 1796156534411
 },
 {
 "mangaId": "page-added-late.example:manga:page-added-late",
@@ -2835,7 +3131,7 @@
 "pageIndex": 0,
 "pageCount": 1,
 "completed": true,
-"updatedAt": 1796153436527
+"updatedAt": 1796157766432
 },
 {
 "mangaId": "detected:page-seen.example:manga:page-seen",
@@ -2843,7 +3139,7 @@
 "pageIndex": 0,
 "pageCount": 1,
 "completed": true,
-"updatedAt": 1796145120160
+"updatedAt": 1796147602252
 },
 {
 "mangaId": "detected:page-seen.example:manga:page-seen",
@@ -2851,7 +3147,7 @@
 "pageIndex": 0,
 "pageCount": 1,
 "completed": true,
-"updatedAt": 1796145428165
+"updatedAt": 1796147910256
 },
 {
 "mangaId": "detected:page-seen.example:manga:page-seen",
@@ -2859,7 +3155,7 @@
 "pageIndex": 0,
 "pageCount": 1,
 "completed": true,
-"updatedAt": 1796145736168
+"updatedAt": 1796148218261
 },
 {
 "mangaId": "detected:part-of-a-title-seen.example:manga:part-of-a-title-seen",
@@ -2867,7 +3163,7 @@
 "pageIndex": 0,
 "pageCount": 1,
 "completed": true,
-"updatedAt": 1796143272142
+"updatedAt": 1796145753980
 },
 {
 "mangaId": "detected:part-of-a-title-seen.example:manga:part-of-a-title-seen",
@@ -2875,7 +3171,7 @@
 "pageIndex": 0,
 "pageCount": 1,
 "completed": true,
-"updatedAt": 1796143580146
+"updatedAt": 1796146062237
 },
 {
 "mangaId": "detected:part-of-a-title-seen.example:manga:part-of-a-title-seen",
@@ -2883,7 +3179,7 @@
 "pageIndex": 0,
 "pageCount": 1,
 "completed": true,
-"updatedAt": 1796143888151
+"updatedAt": 1796146370241
 },
 {
 "mangaId": "detected:part-seen.example:manga:part-seen",
@@ -2891,7 +3187,7 @@
 "pageIndex": 0,
 "pageCount": 1,
 "completed": true,
-"updatedAt": 1796142348129
+"updatedAt": 1796144829964
 },
 {
 "mangaId": "detected:part-seen.example:manga:part-seen",
@@ -2899,7 +3195,7 @@
 "pageIndex": 0,
 "pageCount": 1,
 "completed": true,
-"updatedAt": 1796142964137
+"updatedAt": 1796145445976
 },
 {
 "mangaId": "detected:plain-on-www.example:manga:plain-beside-www",
@@ -2907,7 +3203,7 @@
 "pageIndex": 0,
 "pageCount": 1,
 "completed": true,
-"updatedAt": 1796155913081
+"updatedAt": 1796160243007
 },
 {
 "mangaId": "detected:plain-on-www.example:manga:plain-beside-www",
@@ -2915,7 +3211,7 @@
 "pageIndex": 0,
 "pageCount": 1,
 "completed": true,
-"updatedAt": 1796156221087
+"updatedAt": 1796160551013
 },
 {
 "mangaId": "detected:plain-on-www.example:manga:plain-beside-www",
@@ -2923,7 +3219,7 @@
 "pageIndex": 0,
 "pageCount": 1,
 "completed": true,
-"updatedAt": 1796156529090
+"updatedAt": 1796160859020
 },
 {
 "mangaId": "detected:plain-seen.example:manga:plain-seen",
@@ -2931,7 +3227,7 @@
 "pageIndex": 0,
 "pageCount": 1,
 "completed": true,
-"updatedAt": 1796135880036
+"updatedAt": 1796138361848
 },
 {
 "mangaId": "detected:plain-seen.example:manga:plain-seen",
@@ -2939,7 +3235,7 @@
 "pageIndex": 0,
 "pageCount": 1,
 "completed": true,
-"updatedAt": 1796136188043
+"updatedAt": 1796138669855
 },
 {
 "mangaId": "detected:plain-seen.example:manga:plain-seen",
@@ -2947,7 +3243,7 @@
 "pageIndex": 0,
 "pageCount": 1,
 "completed": true,
-"updatedAt": 1796136496048
+"updatedAt": 1796138977859
 },
 {
 "mangaId": "detected:plain-then-all-seen.example:manga:plain-then-all-seen",
@@ -2955,7 +3251,7 @@
 "pageIndex": 0,
 "pageCount": 1,
 "completed": true,
-"updatedAt": 1796151588501
+"updatedAt": 1796154070366
 },
 {
 "mangaId": "detected:plain-then-all-seen.example:manga:plain-then-all-seen",
@@ -2963,7 +3259,7 @@
 "pageIndex": 0,
 "pageCount": 1,
 "completed": true,
-"updatedAt": 1796151896506
+"updatedAt": 1796154378372
 },
 {
 "mangaId": "detected:plain-then-all-seen.example:manga:plain-then-all-seen",
@@ -2971,7 +3267,7 @@
 "pageIndex": 0,
 "pageCount": 1,
 "completed": true,
-"updatedAt": 1796152204510
+"updatedAt": 1796154686379
 },
 {
 "mangaId": "detected:query-seen.example:manga:query-seen",
@@ -2979,7 +3275,7 @@
 "pageIndex": 0,
 "pageCount": 1,
 "completed": true,
-"updatedAt": 1796146044171
+"updatedAt": 1796148526267
 },
 {
 "mangaId": "detected:query-seen.example:manga:query-seen",
@@ -2987,7 +3283,7 @@
 "pageIndex": 0,
 "pageCount": 1,
 "completed": true,
-"updatedAt": 1796146352177
+"updatedAt": 1796148834276
 },
 {
 "mangaId": "detected:query-seen.example:manga:query-seen",
@@ -2995,7 +3291,7 @@
 "pageIndex": 0,
 "pageCount": 1,
 "completed": true,
-"updatedAt": 1796146660183
+"updatedAt": 1796149142283
 },
 {
 "mangaId": "detected:title-seen.example:manga:title-seen",
@@ -3003,7 +3299,7 @@
 "pageIndex": 0,
 "pageCount": 1,
 "completed": true,
-"updatedAt": 1796141424116
+"updatedAt": 1796143905946
 },
 {
 "mangaId": "detected:title-seen.example:manga:title-seen",
@@ -3011,7 +3307,7 @@
 "pageIndex": 0,
 "pageCount": 1,
 "completed": true,
-"updatedAt": 1796141732121
+"updatedAt": 1796144213953
 },
 {
 "mangaId": "detected:title-seen.example:manga:title-seen",
@@ -3019,7 +3315,7 @@
 "pageIndex": 0,
 "pageCount": 1,
 "completed": true,
-"updatedAt": 1796142040125
+"updatedAt": 1796144521958
 },
 {
 "mangaId": "detected:title-then-plain-seen.example:manga:title-then-plain-seen",
@@ -3027,7 +3323,7 @@
 "pageIndex": 0,
 "pageCount": 1,
 "completed": true,
-"updatedAt": 1796152512514
+"updatedAt": 1796154994382
 },
 {
 "mangaId": "detected:title-then-plain-seen.example:manga:title-then-plain-seen",
@@ -3035,7 +3331,7 @@
 "pageIndex": 0,
 "pageCount": 1,
 "completed": true,
-"updatedAt": 1796152820520
+"updatedAt": 1796155302389
 },
 {
 "mangaId": "detected:title-then-plain-seen.example:manga:title-then-plain-seen",
@@ -3043,7 +3339,7 @@
 "pageIndex": 0,
 "pageCount": 1,
 "completed": true,
-"updatedAt": 1796153128523
+"updatedAt": 1796155610393
 },
 {
 "mangaId": "detected:word-as-folder-seen.example:manga:word-as-folder-seen",
@@ -3051,7 +3347,7 @@
 "pageIndex": 0,
 "pageCount": 1,
 "completed": true,
-"updatedAt": 1796147892202
+"updatedAt": 1796150374305
 },
 {
 "mangaId": "detected:word-as-folder-seen.example:manga:word-as-folder-seen",
@@ -3059,7 +3355,7 @@
 "pageIndex": 0,
 "pageCount": 1,
 "completed": true,
-"updatedAt": 1796148200458
+"updatedAt": 1796150682312
 },
 {
 "mangaId": "detected:word-as-folder-seen.example:manga:word-as-folder-seen",
@@ -3067,7 +3363,7 @@
 "pageIndex": 0,
 "pageCount": 1,
 "completed": true,
-"updatedAt": 1796148508462
+"updatedAt": 1796150990317
 },
 {
 "mangaId": "dot-added.example:manga:dot-added",
@@ -3075,7 +3371,7 @@
 "pageIndex": 0,
 "pageCount": 1,
 "completed": true,
-"updatedAt": 1796113859278
+"updatedAt": 1796113859550
 },
 {
 "mangaId": "dot-added.example:manga:dot-added",
@@ -3083,7 +3379,7 @@
 "pageIndex": 0,
 "pageCount": 1,
 "completed": true,
-"updatedAt": 1796114168798
+"updatedAt": 1796114169067
 },
 {
 "mangaId": "dot-added.example:manga:dot-added",
@@ -3091,7 +3387,7 @@
 "pageIndex": 0,
 "pageCount": 1,
 "completed": true,
-"updatedAt": 1796114478313
+"updatedAt": 1796114478579
 },
 {
 "mangaId": "ending-added.example:manga:ending-added",
@@ -3099,7 +3395,7 @@
 "pageIndex": 0,
 "pageCount": 1,
 "completed": true,
-"updatedAt": 1796115099850
+"updatedAt": 1796115100113
 },
 {
 "mangaId": "ending-added.example:manga:ending-added",
@@ -3107,7 +3403,7 @@
 "pageIndex": 0,
 "pageCount": 1,
 "completed": true,
-"updatedAt": 1796115409367
+"updatedAt": 1796115409627
 },
 {
 "mangaId": "ending-added.example:manga:ending-added",
@@ -3115,7 +3411,7 @@
 "pageIndex": 0,
 "pageCount": 1,
 "completed": true,
-"updatedAt": 1796115718880
+"updatedAt": 1796115719141
 },
 {
 "mangaId": "ending-in-words-added.example:manga:ending-in-words-added",
@@ -3123,7 +3419,7 @@
 "pageIndex": 0,
 "pageCount": 1,
 "completed": true,
-"updatedAt": 1796116340410
+"updatedAt": 1796116340672
 },
 {
 "mangaId": "ending-in-words-added.example:manga:ending-in-words-added",
@@ -3131,7 +3427,7 @@
 "pageIndex": 0,
 "pageCount": 1,
 "completed": true,
-"updatedAt": 1796116650160
+"updatedAt": 1796116650427
 },
 {
 "mangaId": "ending-in-words-added.example:manga:ending-in-words-added",
@@ -3139,7 +3435,7 @@
 "pageIndex": 0,
 "pageCount": 1,
 "completed": true,
-"updatedAt": 1796116959668
+"updatedAt": 1796116959939
 },
 {
 "mangaId": "episode-added.example:manga:episode-added",
@@ -3147,7 +3443,7 @@
 "pageIndex": 0,
 "pageCount": 1,
 "completed": true,
-"updatedAt": 1796127507276
+"updatedAt": 1796127508004
 },
 {
 "mangaId": "episode-added.example:manga:episode-added",
@@ -3155,7 +3451,7 @@
 "pageIndex": 0,
 "pageCount": 1,
 "completed": true,
-"updatedAt": 1796127816787
+"updatedAt": 1796127817513
 },
 {
 "mangaId": "episode-added.example:manga:episode-added",
@@ -3163,7 +3459,7 @@
 "pageIndex": 0,
 "pageCount": 1,
 "completed": true,
-"updatedAt": 1796128126295
+"updatedAt": 1796128127023
 },
 {
 "mangaId": "file-added.example:manga:file-added",
@@ -3171,7 +3467,7 @@
 "pageIndex": 0,
 "pageCount": 1,
 "completed": true,
-"updatedAt": 1796124388151
+"updatedAt": 1796124388891
 },
 {
 "mangaId": "flat-added.example:manga:flat-added",
@@ -3179,7 +3475,7 @@
 "pageIndex": 0,
 "pageCount": 1,
 "completed": true,
-"updatedAt": 1796131228897
+"updatedAt": 1796131229629
 },
 {
 "mangaId": "flat-added.example:manga:flat-added",
@@ -3187,7 +3483,7 @@
 "pageIndex": 0,
 "pageCount": 1,
 "completed": true,
-"updatedAt": 1796131538405
+"updatedAt": 1796131539137
 },
 {
 "mangaId": "flat-added.example:manga:flat-added",
@@ -3195,7 +3491,7 @@
 "pageIndex": 0,
 "pageCount": 1,
 "completed": true,
-"updatedAt": 1796131847913
+"updatedAt": 1796131848647
 },
 {
 "mangaId": "flat-ending-added.example:manga:flat-ending-added",
@@ -3203,7 +3499,7 @@
 "pageIndex": 0,
 "pageCount": 1,
 "completed": true,
-"updatedAt": 1796132469438
+"updatedAt": 1796132470171
 },
 {
 "mangaId": "flat-ending-added.example:manga:flat-ending-added",
@@ -3211,7 +3507,7 @@
 "pageIndex": 0,
 "pageCount": 1,
 "completed": true,
-"updatedAt": 1796132778949
+"updatedAt": 1796132779679
 },
 {
 "mangaId": "flat-ending-added.example:manga:flat-ending-added",
@@ -3219,7 +3515,7 @@
 "pageIndex": 0,
 "pageCount": 1,
 "completed": true,
-"updatedAt": 1796133088460
+"updatedAt": 1796133089187
 },
 {
 "mangaId": "id-added.example:manga:id-added",
@@ -3227,7 +3523,7 @@
 "pageIndex": 0,
 "pageCount": 1,
 "completed": true,
-"updatedAt": 1796117581209
+"updatedAt": 1796117581481
 },
 {
 "mangaId": "id-added.example:manga:id-added",
@@ -3235,7 +3531,7 @@
 "pageIndex": 0,
 "pageCount": 1,
 "completed": true,
-"updatedAt": 1796117890720
+"updatedAt": 1796117890993
 },
 {
 "mangaId": "id-added.example:manga:id-added",
@@ -3243,7 +3539,7 @@
 "pageIndex": 0,
 "pageCount": 1,
 "completed": true,
-"updatedAt": 1796118200233
+"updatedAt": 1796118200505
 },
 {
 "mangaId": "only-a-number-added.example:manga:only-a-number-added",
@@ -3251,7 +3547,7 @@
 "pageIndex": 0,
 "pageCount": 1,
 "completed": true,
-"updatedAt": 1796129988358
+"updatedAt": 1796129989085
 },
 {
 "mangaId": "only-a-number-added.example:manga:only-a-number-added",
@@ -3259,7 +3555,7 @@
 "pageIndex": 0,
 "pageCount": 1,
 "completed": true,
-"updatedAt": 1796130297866
+"updatedAt": 1796130298593
 },
 {
 "mangaId": "only-a-number-added.example:manga:only-a-number-added",
@@ -3267,7 +3563,55 @@
 "pageIndex": 0,
 "pageCount": 1,
 "completed": true,
-"updatedAt": 1796130607373
+"updatedAt": 1796130608102
+},
+{
+"mangaId": "padded-added.example:manga:padded-added",
+"chapterId": "padded-added.example:chapter:padded-added:010",
+"pageIndex": 0,
+"pageCount": 1,
+"completed": true,
+"updatedAt": 1796136188770
+},
+{
+"mangaId": "padded-added.example:manga:padded-added",
+"chapterId": "padded-added.example:chapter:padded-added:011",
+"pageIndex": 0,
+"pageCount": 1,
+"completed": true,
+"updatedAt": 1796136498282
+},
+{
+"mangaId": "padded-added.example:manga:padded-added",
+"chapterId": "padded-added.example:chapter:padded-added:011.5",
+"pageIndex": 0,
+"pageCount": 1,
+"completed": true,
+"updatedAt": 1796136807792
+},
+{
+"mangaId": "padded-ending-added.example:manga:padded-ending-added",
+"chapterId": "padded-ending-added.example:chapter:padded-ending-added:010",
+"pageIndex": 0,
+"pageCount": 1,
+"completed": true,
+"updatedAt": 1796137429319
+},
+{
+"mangaId": "padded-ending-added.example:manga:padded-ending-added",
+"chapterId": "padded-ending-added.example:chapter:padded-ending-added:011",
+"pageIndex": 0,
+"pageCount": 1,
+"completed": true,
+"updatedAt": 1796137738829
+},
+{
+"mangaId": "padded-ending-added.example:manga:padded-ending-added",
+"chapterId": "padded-ending-added.example:chapter:padded-ending-added:011.5",
+"pageIndex": 0,
+"pageCount": 1,
+"completed": true,
+"updatedAt": 1796138048340
 },
 {
 "mangaId": "page-added.example:manga:page-added",
@@ -3275,7 +3619,7 @@
 "pageIndex": 0,
 "pageCount": 1,
 "completed": true,
-"updatedAt": 1796125009919
+"updatedAt": 1796125010666
 },
 {
 "mangaId": "page-added.example:manga:page-added",
@@ -3283,7 +3627,7 @@
 "pageIndex": 0,
 "pageCount": 1,
 "completed": true,
-"updatedAt": 1796125319679
+"updatedAt": 1796125320423
 },
 {
 "mangaId": "page-added.example:manga:page-added",
@@ -3291,7 +3635,7 @@
 "pageIndex": 0,
 "pageCount": 1,
 "completed": true,
-"updatedAt": 1796125629212
+"updatedAt": 1796125629932
 },
 {
 "mangaId": "part-added.example:manga:part-added",
@@ -3299,7 +3643,7 @@
 "pageIndex": 0,
 "pageCount": 1,
 "completed": true,
-"updatedAt": 1796121913079
+"updatedAt": 1796121913349
 },
 {
 "mangaId": "part-of-a-title-added.example:manga:part-of-a-title-added",
@@ -3307,7 +3651,7 @@
 "pageIndex": 0,
 "pageCount": 1,
 "completed": true,
-"updatedAt": 1796123150618
+"updatedAt": 1796123151122
 },
 {
 "mangaId": "plain-added.example:manga:plain-added",
@@ -3315,7 +3659,7 @@
 "pageIndex": 0,
 "pageCount": 1,
 "completed": true,
-"updatedAt": 1796112618691
+"updatedAt": 1796112618972
 },
 {
 "mangaId": "plain-added.example:manga:plain-added",
@@ -3323,7 +3667,7 @@
 "pageIndex": 0,
 "pageCount": 1,
 "completed": true,
-"updatedAt": 1796112928213
+"updatedAt": 1796112928488
 },
 {
 "mangaId": "plain-added.example:manga:plain-added",
@@ -3331,7 +3675,7 @@
 "pageIndex": 0,
 "pageCount": 1,
 "completed": true,
-"updatedAt": 1796113237735
+"updatedAt": 1796113238008
 },
 {
 "mangaId": "plain-on-bare.example:manga:plain-beside-bare",
@@ -3339,7 +3683,7 @@
 "pageIndex": 0,
 "pageCount": 1,
 "completed": true,
-"updatedAt": 1796158073634
+"updatedAt": 1796162403580
 },
 {
 "mangaId": "plain-on-bare.example:manga:plain-beside-bare",
@@ -3347,7 +3691,7 @@
 "pageIndex": 0,
 "pageCount": 1,
 "completed": true,
-"updatedAt": 1796158385639
+"updatedAt": 1796162715585
 },
 {
 "mangaId": "plain-on-bare.example:manga:plain-beside-bare",
@@ -3355,7 +3699,7 @@
 "pageIndex": 0,
 "pageCount": 1,
 "completed": true,
-"updatedAt": 1796158697642
+"updatedAt": 1796163027590
 },
 {
 "mangaId": "plain-on-bare.example:manga:plain-on-bare",
@@ -3363,7 +3707,7 @@
 "pageIndex": 0,
 "pageCount": 1,
 "completed": true,
-"updatedAt": 1796157145110
+"updatedAt": 1796161475048
 },
 {
 "mangaId": "plain-on-bare.example:manga:plain-on-bare",
@@ -3371,7 +3715,7 @@
 "pageIndex": 0,
 "pageCount": 1,
 "completed": true,
-"updatedAt": 1796157454618
+"updatedAt": 1796161784562
 },
 {
 "mangaId": "plain-on-bare.example:manga:plain-on-bare",
@@ -3379,7 +3723,7 @@
 "pageIndex": 0,
 "pageCount": 1,
 "completed": true,
-"updatedAt": 1796157764128
+"updatedAt": 1796162094070
 },
 {
 "mangaId": "plain-on-www.example:manga:plain-on-www",
@@ -3387,7 +3731,7 @@
 "pageIndex": 0,
 "pageCount": 1,
 "completed": true,
-"updatedAt": 1796154980561
+"updatedAt": 1796159310477
 },
 {
 "mangaId": "plain-on-www.example:manga:plain-on-www",
@@ -3395,7 +3739,7 @@
 "pageIndex": 0,
 "pageCount": 1,
 "completed": true,
-"updatedAt": 1796155290069
+"updatedAt": 1796159619989
 },
 {
 "mangaId": "plain-on-www.example:manga:plain-on-www",
@@ -3403,7 +3747,7 @@
 "pageIndex": 0,
 "pageCount": 1,
 "completed": true,
-"updatedAt": 1796155599576
+"updatedAt": 1796159929500
 },
 {
 "mangaId": "plain-then-all-added.example:manga:plain-then-all-added",
@@ -3411,7 +3755,7 @@
 "pageIndex": 0,
 "pageCount": 1,
 "completed": true,
-"updatedAt": 1796133709979
+"updatedAt": 1796133710708
 },
 {
 "mangaId": "plain-then-all-added.example:manga:plain-then-all-added",
@@ -3419,7 +3763,7 @@
 "pageIndex": 0,
 "pageCount": 1,
 "completed": true,
-"updatedAt": 1796134019492
+"updatedAt": 1796134020215
 },
 {
 "mangaId": "plain-then-all-added.example:manga:plain-then-all-added",
@@ -3427,7 +3771,7 @@
 "pageIndex": 0,
 "pageCount": 1,
 "completed": true,
-"updatedAt": 1796134329003
+"updatedAt": 1796134329723
 },
 {
 "mangaId": "plain-then-bare.example:manga:plain-then-bare",
@@ -3435,7 +3779,7 @@
 "pageIndex": 0,
 "pageCount": 1,
 "completed": true,
-"updatedAt": 1796160249677
+"updatedAt": 1796164579628
 },
 {
 "mangaId": "plain-then-bare.example:manga:plain-then-bare",
@@ -3443,7 +3787,7 @@
 "pageIndex": 0,
 "pageCount": 1,
 "completed": true,
-"updatedAt": 1796160557683
+"updatedAt": 1796164887635
 },
 {
 "mangaId": "plain-then-bare.example:manga:plain-then-bare",
@@ -3451,7 +3795,7 @@
 "pageIndex": 0,
 "pageCount": 1,
 "completed": true,
-"updatedAt": 1796161173691
+"updatedAt": 1796165503643
 },
 {
 "mangaId": "plain-then-www.example:manga:plain-then-www",
@@ -3459,7 +3803,7 @@
 "pageIndex": 0,
 "pageCount": 1,
 "completed": true,
-"updatedAt": 1796159013649
+"updatedAt": 1796163343594
 },
 {
 "mangaId": "plain-then-www.example:manga:plain-then-www",
@@ -3467,7 +3811,7 @@
 "pageIndex": 0,
 "pageCount": 1,
 "completed": true,
-"updatedAt": 1796159321653
+"updatedAt": 1796163651599
 },
 {
 "mangaId": "plain-then-www.example:manga:plain-then-www",
@@ -3475,7 +3819,7 @@
 "pageIndex": 0,
 "pageCount": 1,
 "completed": true,
-"updatedAt": 1796159937661
+"updatedAt": 1796164267610
 },
 {
 "mangaId": "query-added.example:manga:query-added",
@@ -3483,7 +3827,7 @@
 "pageIndex": 0,
 "pageCount": 1,
 "completed": true,
-"updatedAt": 1796126250739
+"updatedAt": 1796126251466
 },
 {
 "mangaId": "query-added.example:manga:query-added",
@@ -3491,7 +3835,7 @@
 "pageIndex": 0,
 "pageCount": 1,
 "completed": true,
-"updatedAt": 1796126568246
+"updatedAt": 1796126568972
 },
 {
 "mangaId": "query-added.example:manga:query-added",
@@ -3499,7 +3843,7 @@
 "pageIndex": 0,
 "pageCount": 1,
 "completed": true,
-"updatedAt": 1796126881752
+"updatedAt": 1796126882479
 },
 {
 "mangaId": "title-added.example:manga:title-added",
@@ -3507,7 +3851,7 @@
 "pageIndex": 0,
 "pageCount": 1,
 "completed": true,
-"updatedAt": 1796120675550
+"updatedAt": 1796120675573
 },
 {
 "mangaId": "title-then-plain-added.example:manga:title-then-plain-added",
@@ -3515,7 +3859,7 @@
 "pageIndex": 0,
 "pageCount": 1,
 "completed": true,
-"updatedAt": 1796135566530
+"updatedAt": 1796135567246
 },
 {
 "mangaId": "word-as-folder-added.example:manga:word-as-folder-added",
@@ -3523,7 +3867,7 @@
 "pageIndex": 0,
 "pageCount": 1,
 "completed": true,
-"updatedAt": 1796128747816
+"updatedAt": 1796128748546
 },
 {
 "mangaId": "word-as-folder-added.example:manga:word-as-folder-added",
@@ -3531,7 +3875,7 @@
 "pageIndex": 0,
 "pageCount": 1,
 "completed": true,
-"updatedAt": 1796129057322
+"updatedAt": 1796129058054
 },
 {
 "mangaId": "word-as-folder-added.example:manga:word-as-folder-added",
@@ -3539,7 +3883,7 @@
 "pageIndex": 0,
 "pageCount": 1,
 "completed": true,
-"updatedAt": 1796129366831
+"updatedAt": 1796129367562
 }
 ],
 "historyEvents": [
@@ -3547,1653 +3891,1821 @@
 "mangaId": "plain-added.example:manga:plain-added",
 "chapterId": "plain-added.example:chapter:plain-added:11.5",
 "type": "started",
-"occurredAt": 1796112310614,
+"occurredAt": 1796112310885,
 "id": 1
 },
 {
 "mangaId": "plain-added.example:manga:plain-added",
 "chapterId": "plain-added.example:chapter:plain-added:11.5",
 "type": "completed",
-"occurredAt": 1796112310614,
+"occurredAt": 1796112310885,
 "id": 2
 },
 {
 "mangaId": "plain-added.example:manga:plain-added",
 "chapterId": "plain-added.example:chapter:plain-added:10",
 "type": "started",
-"occurredAt": 1796112618691,
+"occurredAt": 1796112618972,
 "id": 3
 },
 {
 "mangaId": "plain-added.example:manga:plain-added",
 "chapterId": "plain-added.example:chapter:plain-added:10",
 "type": "completed",
-"occurredAt": 1796112618691,
+"occurredAt": 1796112618972,
 "id": 4
 },
 {
 "mangaId": "plain-added.example:manga:plain-added",
 "chapterId": "plain-added.example:chapter:plain-added:11",
 "type": "started",
-"occurredAt": 1796112928213,
+"occurredAt": 1796112928488,
 "id": 5
 },
 {
 "mangaId": "plain-added.example:manga:plain-added",
 "chapterId": "plain-added.example:chapter:plain-added:11",
 "type": "completed",
-"occurredAt": 1796112928213,
+"occurredAt": 1796112928488,
 "id": 6
 },
 {
 "mangaId": "dot-added.example:manga:dot-added",
 "chapterId": "dot-added.example:chapter:dot-added:11.5",
 "type": "started",
-"occurredAt": 1796113551248,
+"occurredAt": 1796113551521,
 "id": 7
 },
 {
 "mangaId": "dot-added.example:manga:dot-added",
 "chapterId": "dot-added.example:chapter:dot-added:11.5",
 "type": "completed",
-"occurredAt": 1796113551248,
+"occurredAt": 1796113551521,
 "id": 8
 },
 {
 "mangaId": "dot-added.example:manga:dot-added",
 "chapterId": "dot-added.example:chapter:dot-added:10",
 "type": "started",
-"occurredAt": 1796113859278,
+"occurredAt": 1796113859550,
 "id": 9
 },
 {
 "mangaId": "dot-added.example:manga:dot-added",
 "chapterId": "dot-added.example:chapter:dot-added:10",
 "type": "completed",
-"occurredAt": 1796113859278,
+"occurredAt": 1796113859550,
 "id": 10
 },
 {
 "mangaId": "dot-added.example:manga:dot-added",
 "chapterId": "dot-added.example:chapter:dot-added:11",
 "type": "started",
-"occurredAt": 1796114168798,
+"occurredAt": 1796114169067,
 "id": 11
 },
 {
 "mangaId": "dot-added.example:manga:dot-added",
 "chapterId": "dot-added.example:chapter:dot-added:11",
 "type": "completed",
-"occurredAt": 1796114168798,
+"occurredAt": 1796114169067,
 "id": 12
 },
 {
 "mangaId": "ending-added.example:manga:ending-added",
 "chapterId": "ending-added.example:chapter:ending-added:11.5",
 "type": "started",
-"occurredAt": 1796114791825,
+"occurredAt": 1796114792089,
 "id": 13
 },
 {
 "mangaId": "ending-added.example:manga:ending-added",
 "chapterId": "ending-added.example:chapter:ending-added:11.5",
 "type": "completed",
-"occurredAt": 1796114791825,
+"occurredAt": 1796114792089,
 "id": 14
 },
 {
 "mangaId": "ending-added.example:manga:ending-added",
 "chapterId": "ending-added.example:chapter:ending-added:10",
 "type": "started",
-"occurredAt": 1796115099850,
+"occurredAt": 1796115100113,
 "id": 15
 },
 {
 "mangaId": "ending-added.example:manga:ending-added",
 "chapterId": "ending-added.example:chapter:ending-added:10",
 "type": "completed",
-"occurredAt": 1796115099850,
+"occurredAt": 1796115100113,
 "id": 16
 },
 {
 "mangaId": "ending-added.example:manga:ending-added",
 "chapterId": "ending-added.example:chapter:ending-added:11",
 "type": "started",
-"occurredAt": 1796115409367,
+"occurredAt": 1796115409627,
 "id": 17
 },
 {
 "mangaId": "ending-added.example:manga:ending-added",
 "chapterId": "ending-added.example:chapter:ending-added:11",
 "type": "completed",
-"occurredAt": 1796115409367,
+"occurredAt": 1796115409627,
 "id": 18
 },
 {
 "mangaId": "ending-in-words-added.example:manga:ending-in-words-added",
 "chapterId": "ending-in-words-added.example:chapter:ending-in-words-added:11.5",
 "type": "started",
-"occurredAt": 1796116032387,
+"occurredAt": 1796116032649,
 "id": 19
 },
 {
 "mangaId": "ending-in-words-added.example:manga:ending-in-words-added",
 "chapterId": "ending-in-words-added.example:chapter:ending-in-words-added:11.5",
 "type": "completed",
-"occurredAt": 1796116032387,
+"occurredAt": 1796116032649,
 "id": 20
 },
 {
 "mangaId": "ending-in-words-added.example:manga:ending-in-words-added",
 "chapterId": "ending-in-words-added.example:chapter:ending-in-words-added:10",
 "type": "started",
-"occurredAt": 1796116340410,
+"occurredAt": 1796116340672,
 "id": 21
 },
 {
 "mangaId": "ending-in-words-added.example:manga:ending-in-words-added",
 "chapterId": "ending-in-words-added.example:chapter:ending-in-words-added:10",
 "type": "completed",
-"occurredAt": 1796116340410,
+"occurredAt": 1796116340672,
 "id": 22
 },
 {
 "mangaId": "ending-in-words-added.example:manga:ending-in-words-added",
 "chapterId": "ending-in-words-added.example:chapter:ending-in-words-added:11",
 "type": "started",
-"occurredAt": 1796116650160,
+"occurredAt": 1796116650427,
 "id": 23
 },
 {
 "mangaId": "ending-in-words-added.example:manga:ending-in-words-added",
 "chapterId": "ending-in-words-added.example:chapter:ending-in-words-added:11",
 "type": "completed",
-"occurredAt": 1796116650160,
+"occurredAt": 1796116650427,
 "id": 24
 },
 {
 "mangaId": "id-added.example:manga:id-added",
 "chapterId": "id-added.example:chapter:id-added:12.98125",
 "type": "started",
-"occurredAt": 1796117273177,
+"occurredAt": 1796117273450,
 "id": 25
 },
 {
 "mangaId": "id-added.example:manga:id-added",
 "chapterId": "id-added.example:chapter:id-added:12.98125",
 "type": "completed",
-"occurredAt": 1796117273177,
+"occurredAt": 1796117273450,
 "id": 26
 },
 {
 "mangaId": "id-added.example:manga:id-added",
 "chapterId": "id-added.example:chapter:id-added:10.98105",
 "type": "started",
-"occurredAt": 1796117581209,
+"occurredAt": 1796117581481,
 "id": 27
 },
 {
 "mangaId": "id-added.example:manga:id-added",
 "chapterId": "id-added.example:chapter:id-added:10.98105",
 "type": "completed",
-"occurredAt": 1796117581209,
+"occurredAt": 1796117581481,
 "id": 28
 },
 {
 "mangaId": "id-added.example:manga:id-added",
 "chapterId": "id-added.example:chapter:id-added:11.98115",
 "type": "started",
-"occurredAt": 1796117890720,
+"occurredAt": 1796117890993,
 "id": 29
 },
 {
 "mangaId": "id-added.example:manga:id-added",
 "chapterId": "id-added.example:chapter:id-added:11.98115",
 "type": "completed",
-"occurredAt": 1796117890720,
+"occurredAt": 1796117890993,
 "id": 30
 },
 {
 "mangaId": "date-added.example:manga:date-added",
 "chapterId": "date-added.example:chapter:date-added:12.2024",
 "type": "started",
-"occurredAt": 1796118513743,
+"occurredAt": 1796118514014,
 "id": 31
 },
 {
 "mangaId": "date-added.example:manga:date-added",
 "chapterId": "date-added.example:chapter:date-added:12.2024",
 "type": "completed",
-"occurredAt": 1796118513743,
+"occurredAt": 1796118514014,
 "id": 32
 },
 {
 "mangaId": "title-added.example:manga:title-added",
 "chapterId": "title-added.example:chapter:title-added:12",
 "type": "started",
-"occurredAt": 1796119751518,
+"occurredAt": 1796119751548,
 "id": 33
 },
 {
 "mangaId": "title-added.example:manga:title-added",
 "chapterId": "title-added.example:chapter:title-added:12",
 "type": "completed",
-"occurredAt": 1796119751518,
+"occurredAt": 1796119751548,
 "id": 34
 },
 {
 "mangaId": "part-added.example:manga:part-added",
 "chapterId": "part-added.example:chapter:part-added:11",
 "type": "started",
-"occurredAt": 1796120989057,
+"occurredAt": 1796120989326,
 "id": 35
 },
 {
 "mangaId": "part-added.example:manga:part-added",
 "chapterId": "part-added.example:chapter:part-added:11",
 "type": "completed",
-"occurredAt": 1796120989057,
+"occurredAt": 1796120989326,
 "id": 36
 },
 {
 "mangaId": "part-of-a-title-added.example:manga:part-of-a-title-added",
 "chapterId": "part-of-a-title-added.example:chapter:part-of-a-title-added:13.1",
 "type": "started",
-"occurredAt": 1796122226586,
+"occurredAt": 1796122227099,
 "id": 37
 },
 {
 "mangaId": "part-of-a-title-added.example:manga:part-of-a-title-added",
 "chapterId": "part-of-a-title-added.example:chapter:part-of-a-title-added:13.1",
 "type": "completed",
-"occurredAt": 1796122226586,
+"occurredAt": 1796122227099,
 "id": 38
 },
 {
 "mangaId": "file-added.example:manga:file-added",
 "chapterId": "file-added.example:chapter:file-added:11",
 "type": "started",
-"occurredAt": 1796123464127,
+"occurredAt": 1796123464871,
 "id": 39
 },
 {
 "mangaId": "file-added.example:manga:file-added",
 "chapterId": "file-added.example:chapter:file-added:11",
 "type": "completed",
-"occurredAt": 1796123464127,
+"occurredAt": 1796123464871,
 "id": 40
 },
 {
 "mangaId": "page-added.example:manga:page-added",
 "chapterId": "page-added.example:chapter:page-added:11.5",
 "type": "started",
-"occurredAt": 1796124701900,
+"occurredAt": 1796124702645,
 "id": 41
 },
 {
 "mangaId": "page-added.example:manga:page-added",
 "chapterId": "page-added.example:chapter:page-added:11.5",
 "type": "completed",
-"occurredAt": 1796124701900,
+"occurredAt": 1796124702645,
 "id": 42
 },
 {
 "mangaId": "page-added.example:manga:page-added",
 "chapterId": "page-added.example:chapter:page-added:10",
 "type": "started",
-"occurredAt": 1796125009919,
+"occurredAt": 1796125010666,
 "id": 43
 },
 {
 "mangaId": "page-added.example:manga:page-added",
 "chapterId": "page-added.example:chapter:page-added:10",
 "type": "completed",
-"occurredAt": 1796125009919,
+"occurredAt": 1796125010666,
 "id": 44
 },
 {
 "mangaId": "page-added.example:manga:page-added",
 "chapterId": "page-added.example:chapter:page-added:11",
 "type": "started",
-"occurredAt": 1796125319679,
+"occurredAt": 1796125320423,
 "id": 45
 },
 {
 "mangaId": "page-added.example:manga:page-added",
 "chapterId": "page-added.example:chapter:page-added:11",
 "type": "completed",
-"occurredAt": 1796125319679,
+"occurredAt": 1796125320423,
 "id": 46
 },
 {
 "mangaId": "query-added.example:manga:query-added",
 "chapterId": "query-added.example:chapter:query-added:11.5",
 "type": "started",
-"occurredAt": 1796125942720,
+"occurredAt": 1796125943439,
 "id": 47
 },
 {
 "mangaId": "query-added.example:manga:query-added",
 "chapterId": "query-added.example:chapter:query-added:11.5",
 "type": "completed",
-"occurredAt": 1796125942720,
+"occurredAt": 1796125943439,
 "id": 48
 },
 {
 "mangaId": "query-added.example:manga:query-added",
 "chapterId": "query-added.example:chapter:query-added:10",
 "type": "started",
-"occurredAt": 1796126250739,
+"occurredAt": 1796126251466,
 "id": 49
 },
 {
 "mangaId": "query-added.example:manga:query-added",
 "chapterId": "query-added.example:chapter:query-added:10",
 "type": "completed",
-"occurredAt": 1796126250739,
+"occurredAt": 1796126251466,
 "id": 50
 },
 {
 "mangaId": "query-added.example:manga:query-added",
 "chapterId": "query-added.example:chapter:query-added:11",
 "type": "started",
-"occurredAt": 1796126568246,
+"occurredAt": 1796126568972,
 "id": 51
 },
 {
 "mangaId": "query-added.example:manga:query-added",
 "chapterId": "query-added.example:chapter:query-added:11",
 "type": "completed",
-"occurredAt": 1796126568246,
+"occurredAt": 1796126568972,
 "id": 52
 },
 {
 "mangaId": "episode-added.example:manga:episode-added",
 "chapterId": "episode-added.example:chapter:episode-added:11.5",
 "type": "started",
-"occurredAt": 1796127199258,
+"occurredAt": 1796127199985,
 "id": 53
 },
 {
 "mangaId": "episode-added.example:manga:episode-added",
 "chapterId": "episode-added.example:chapter:episode-added:11.5",
 "type": "completed",
-"occurredAt": 1796127199258,
+"occurredAt": 1796127199985,
 "id": 54
 },
 {
 "mangaId": "episode-added.example:manga:episode-added",
 "chapterId": "episode-added.example:chapter:episode-added:10",
 "type": "started",
-"occurredAt": 1796127507276,
+"occurredAt": 1796127508004,
 "id": 55
 },
 {
 "mangaId": "episode-added.example:manga:episode-added",
 "chapterId": "episode-added.example:chapter:episode-added:10",
 "type": "completed",
-"occurredAt": 1796127507276,
+"occurredAt": 1796127508004,
 "id": 56
 },
 {
 "mangaId": "episode-added.example:manga:episode-added",
 "chapterId": "episode-added.example:chapter:episode-added:11",
 "type": "started",
-"occurredAt": 1796127816787,
+"occurredAt": 1796127817513,
 "id": 57
 },
 {
 "mangaId": "episode-added.example:manga:episode-added",
 "chapterId": "episode-added.example:chapter:episode-added:11",
 "type": "completed",
-"occurredAt": 1796127816787,
+"occurredAt": 1796127817513,
 "id": 58
 },
 {
 "mangaId": "word-as-folder-added.example:manga:word-as-folder-added",
 "chapterId": "word-as-folder-added.example:chapter:word-as-folder-added:11.5",
 "type": "started",
-"occurredAt": 1796128439801,
+"occurredAt": 1796128440529,
 "id": 59
 },
 {
 "mangaId": "word-as-folder-added.example:manga:word-as-folder-added",
 "chapterId": "word-as-folder-added.example:chapter:word-as-folder-added:11.5",
 "type": "completed",
-"occurredAt": 1796128439801,
+"occurredAt": 1796128440529,
 "id": 60
 },
 {
 "mangaId": "word-as-folder-added.example:manga:word-as-folder-added",
 "chapterId": "word-as-folder-added.example:chapter:word-as-folder-added:10",
 "type": "started",
-"occurredAt": 1796128747816,
+"occurredAt": 1796128748546,
 "id": 61
 },
 {
 "mangaId": "word-as-folder-added.example:manga:word-as-folder-added",
 "chapterId": "word-as-folder-added.example:chapter:word-as-folder-added:10",
 "type": "completed",
-"occurredAt": 1796128747816,
+"occurredAt": 1796128748546,
 "id": 62
 },
 {
 "mangaId": "word-as-folder-added.example:manga:word-as-folder-added",
 "chapterId": "word-as-folder-added.example:chapter:word-as-folder-added:11",
 "type": "started",
-"occurredAt": 1796129057322,
+"occurredAt": 1796129058054,
 "id": 63
 },
 {
 "mangaId": "word-as-folder-added.example:manga:word-as-folder-added",
 "chapterId": "word-as-folder-added.example:chapter:word-as-folder-added:11",
 "type": "completed",
-"occurredAt": 1796129057322,
+"occurredAt": 1796129058054,
 "id": 64
 },
 {
 "mangaId": "only-a-number-added.example:manga:only-a-number-added",
 "chapterId": "only-a-number-added.example:chapter:only-a-number-added:11.5",
 "type": "started",
-"occurredAt": 1796129680338,
+"occurredAt": 1796129681069,
 "id": 65
 },
 {
 "mangaId": "only-a-number-added.example:manga:only-a-number-added",
 "chapterId": "only-a-number-added.example:chapter:only-a-number-added:11.5",
 "type": "completed",
-"occurredAt": 1796129680338,
+"occurredAt": 1796129681069,
 "id": 66
 },
 {
 "mangaId": "only-a-number-added.example:manga:only-a-number-added",
 "chapterId": "only-a-number-added.example:chapter:only-a-number-added:10",
 "type": "started",
-"occurredAt": 1796129988358,
+"occurredAt": 1796129989085,
 "id": 67
 },
 {
 "mangaId": "only-a-number-added.example:manga:only-a-number-added",
 "chapterId": "only-a-number-added.example:chapter:only-a-number-added:10",
 "type": "completed",
-"occurredAt": 1796129988358,
+"occurredAt": 1796129989085,
 "id": 68
 },
 {
 "mangaId": "only-a-number-added.example:manga:only-a-number-added",
 "chapterId": "only-a-number-added.example:chapter:only-a-number-added:11",
 "type": "started",
-"occurredAt": 1796130297866,
+"occurredAt": 1796130298593,
 "id": 69
 },
 {
 "mangaId": "only-a-number-added.example:manga:only-a-number-added",
 "chapterId": "only-a-number-added.example:chapter:only-a-number-added:11",
 "type": "completed",
-"occurredAt": 1796130297866,
+"occurredAt": 1796130298593,
 "id": 70
 },
 {
 "mangaId": "flat-added.example:manga:flat-added",
 "chapterId": "flat-added.example:chapter:flat-added:11.5",
 "type": "started",
-"occurredAt": 1796130920880,
+"occurredAt": 1796130921612,
 "id": 71
 },
 {
 "mangaId": "flat-added.example:manga:flat-added",
 "chapterId": "flat-added.example:chapter:flat-added:11.5",
 "type": "completed",
-"occurredAt": 1796130920880,
+"occurredAt": 1796130921612,
 "id": 72
 },
 {
 "mangaId": "flat-added.example:manga:flat-added",
 "chapterId": "flat-added.example:chapter:flat-added:10",
 "type": "started",
-"occurredAt": 1796131228897,
+"occurredAt": 1796131229629,
 "id": 73
 },
 {
 "mangaId": "flat-added.example:manga:flat-added",
 "chapterId": "flat-added.example:chapter:flat-added:10",
 "type": "completed",
-"occurredAt": 1796131228897,
+"occurredAt": 1796131229629,
 "id": 74
 },
 {
 "mangaId": "flat-added.example:manga:flat-added",
 "chapterId": "flat-added.example:chapter:flat-added:11",
 "type": "started",
-"occurredAt": 1796131538405,
+"occurredAt": 1796131539137,
 "id": 75
 },
 {
 "mangaId": "flat-added.example:manga:flat-added",
 "chapterId": "flat-added.example:chapter:flat-added:11",
 "type": "completed",
-"occurredAt": 1796131538405,
+"occurredAt": 1796131539137,
 "id": 76
 },
 {
 "mangaId": "flat-ending-added.example:manga:flat-ending-added",
 "chapterId": "flat-ending-added.example:chapter:flat-ending-added:11.5",
 "type": "started",
-"occurredAt": 1796132161419,
+"occurredAt": 1796132162154,
 "id": 77
 },
 {
 "mangaId": "flat-ending-added.example:manga:flat-ending-added",
 "chapterId": "flat-ending-added.example:chapter:flat-ending-added:11.5",
 "type": "completed",
-"occurredAt": 1796132161419,
+"occurredAt": 1796132162154,
 "id": 78
 },
 {
 "mangaId": "flat-ending-added.example:manga:flat-ending-added",
 "chapterId": "flat-ending-added.example:chapter:flat-ending-added:10",
 "type": "started",
-"occurredAt": 1796132469438,
+"occurredAt": 1796132470171,
 "id": 79
 },
 {
 "mangaId": "flat-ending-added.example:manga:flat-ending-added",
 "chapterId": "flat-ending-added.example:chapter:flat-ending-added:10",
 "type": "completed",
-"occurredAt": 1796132469438,
+"occurredAt": 1796132470171,
 "id": 80
 },
 {
 "mangaId": "flat-ending-added.example:manga:flat-ending-added",
 "chapterId": "flat-ending-added.example:chapter:flat-ending-added:11",
 "type": "started",
-"occurredAt": 1796132778949,
+"occurredAt": 1796132779679,
 "id": 81
 },
 {
 "mangaId": "flat-ending-added.example:manga:flat-ending-added",
 "chapterId": "flat-ending-added.example:chapter:flat-ending-added:11",
 "type": "completed",
-"occurredAt": 1796132778949,
+"occurredAt": 1796132779679,
 "id": 82
 },
 {
 "mangaId": "plain-then-all-added.example:manga:plain-then-all-added",
 "chapterId": "plain-then-all-added.example:chapter:plain-then-all-added:12",
 "type": "started",
-"occurredAt": 1796133401964,
+"occurredAt": 1796133402693,
 "id": 83
 },
 {
 "mangaId": "plain-then-all-added.example:manga:plain-then-all-added",
 "chapterId": "plain-then-all-added.example:chapter:plain-then-all-added:12",
 "type": "completed",
-"occurredAt": 1796133401964,
+"occurredAt": 1796133402693,
 "id": 84
 },
 {
 "mangaId": "plain-then-all-added.example:manga:plain-then-all-added",
 "chapterId": "plain-then-all-added.example:chapter:plain-then-all-added:10",
 "type": "started",
-"occurredAt": 1796133709979,
+"occurredAt": 1796133710708,
 "id": 85
 },
 {
 "mangaId": "plain-then-all-added.example:manga:plain-then-all-added",
 "chapterId": "plain-then-all-added.example:chapter:plain-then-all-added:10",
 "type": "completed",
-"occurredAt": 1796133709979,
+"occurredAt": 1796133710708,
 "id": 86
 },
 {
 "mangaId": "plain-then-all-added.example:manga:plain-then-all-added",
 "chapterId": "plain-then-all-added.example:chapter:plain-then-all-added:11",
 "type": "started",
-"occurredAt": 1796134019492,
+"occurredAt": 1796134020215,
 "id": 87
 },
 {
 "mangaId": "plain-then-all-added.example:manga:plain-then-all-added",
 "chapterId": "plain-then-all-added.example:chapter:plain-then-all-added:11",
 "type": "completed",
-"occurredAt": 1796134019492,
+"occurredAt": 1796134020215,
 "id": 88
 },
 {
 "mangaId": "title-then-plain-added.example:manga:title-then-plain-added",
 "chapterId": "title-then-plain-added.example:chapter:title-then-plain-added:12",
 "type": "started",
-"occurredAt": 1796134642511,
+"occurredAt": 1796134643228,
 "id": 89
 },
 {
 "mangaId": "title-then-plain-added.example:manga:title-then-plain-added",
 "chapterId": "title-then-plain-added.example:chapter:title-then-plain-added:12",
 "type": "completed",
-"occurredAt": 1796134642511,
+"occurredAt": 1796134643228,
 "id": 90
 },
 {
-"mangaId": "detected:plain-seen.example:manga:plain-seen",
-"chapterId": "detected:plain-seen.example:manga:plain-seen:ext:ch-10",
+"mangaId": "padded-added.example:manga:padded-added",
+"chapterId": "padded-added.example:chapter:padded-added:011.5",
 "type": "started",
-"occurredAt": 1796135880036,
+"occurredAt": 1796135880752,
 "id": 91
 },
 {
-"mangaId": "detected:plain-seen.example:manga:plain-seen",
-"chapterId": "detected:plain-seen.example:manga:plain-seen:ext:ch-10",
+"mangaId": "padded-added.example:manga:padded-added",
+"chapterId": "padded-added.example:chapter:padded-added:011.5",
 "type": "completed",
-"occurredAt": 1796135880036,
+"occurredAt": 1796135880752,
 "id": 92
 },
 {
-"mangaId": "detected:plain-seen.example:manga:plain-seen",
-"chapterId": "detected:plain-seen.example:manga:plain-seen:ext:ch-11",
+"mangaId": "padded-added.example:manga:padded-added",
+"chapterId": "padded-added.example:chapter:padded-added:010",
 "type": "started",
-"occurredAt": 1796136188043,
+"occurredAt": 1796136188770,
 "id": 93
 },
 {
-"mangaId": "detected:plain-seen.example:manga:plain-seen",
-"chapterId": "detected:plain-seen.example:manga:plain-seen:ext:ch-11",
+"mangaId": "padded-added.example:manga:padded-added",
+"chapterId": "padded-added.example:chapter:padded-added:010",
 "type": "completed",
-"occurredAt": 1796136188043,
+"occurredAt": 1796136188770,
 "id": 94
 },
 {
-"mangaId": "detected:plain-seen.example:manga:plain-seen",
-"chapterId": "detected:plain-seen.example:manga:plain-seen:ext:ch-11.5",
+"mangaId": "padded-added.example:manga:padded-added",
+"chapterId": "padded-added.example:chapter:padded-added:011",
 "type": "started",
-"occurredAt": 1796136496048,
+"occurredAt": 1796136498282,
 "id": 95
 },
 {
-"mangaId": "detected:plain-seen.example:manga:plain-seen",
-"chapterId": "detected:plain-seen.example:manga:plain-seen:ext:ch-11.5",
+"mangaId": "padded-added.example:manga:padded-added",
+"chapterId": "padded-added.example:chapter:padded-added:011",
 "type": "completed",
-"occurredAt": 1796136496048,
+"occurredAt": 1796136498282,
 "id": 96
 },
 {
-"mangaId": "detected:dot-seen.example:manga:dot-seen",
-"chapterId": "detected:dot-seen.example:manga:dot-seen:ext:ch-10",
+"mangaId": "padded-ending-added.example:manga:padded-ending-added",
+"chapterId": "padded-ending-added.example:chapter:padded-ending-added:011.5",
 "type": "started",
-"occurredAt": 1796136804051,
+"occurredAt": 1796137121299,
 "id": 97
 },
 {
-"mangaId": "detected:dot-seen.example:manga:dot-seen",
-"chapterId": "detected:dot-seen.example:manga:dot-seen:ext:ch-10",
+"mangaId": "padded-ending-added.example:manga:padded-ending-added",
+"chapterId": "padded-ending-added.example:chapter:padded-ending-added:011.5",
 "type": "completed",
-"occurredAt": 1796136804051,
+"occurredAt": 1796137121299,
 "id": 98
 },
 {
-"mangaId": "detected:dot-seen.example:manga:dot-seen",
-"chapterId": "detected:dot-seen.example:manga:dot-seen:ext:ch-11",
+"mangaId": "padded-ending-added.example:manga:padded-ending-added",
+"chapterId": "padded-ending-added.example:chapter:padded-ending-added:010",
 "type": "started",
-"occurredAt": 1796137112056,
+"occurredAt": 1796137429319,
 "id": 99
 },
 {
-"mangaId": "detected:dot-seen.example:manga:dot-seen",
-"chapterId": "detected:dot-seen.example:manga:dot-seen:ext:ch-11",
+"mangaId": "padded-ending-added.example:manga:padded-ending-added",
+"chapterId": "padded-ending-added.example:chapter:padded-ending-added:010",
 "type": "completed",
-"occurredAt": 1796137112056,
+"occurredAt": 1796137429319,
 "id": 100
 },
 {
-"mangaId": "detected:dot-seen.example:manga:dot-seen",
-"chapterId": "detected:dot-seen.example:manga:dot-seen:ext:ch-11.5",
+"mangaId": "padded-ending-added.example:manga:padded-ending-added",
+"chapterId": "padded-ending-added.example:chapter:padded-ending-added:011",
 "type": "started",
-"occurredAt": 1796137420062,
+"occurredAt": 1796137738829,
 "id": 101
 },
 {
-"mangaId": "detected:dot-seen.example:manga:dot-seen",
-"chapterId": "detected:dot-seen.example:manga:dot-seen:ext:ch-11.5",
+"mangaId": "padded-ending-added.example:manga:padded-ending-added",
+"chapterId": "padded-ending-added.example:chapter:padded-ending-added:011",
 "type": "completed",
-"occurredAt": 1796137420062,
+"occurredAt": 1796137738829,
 "id": 102
 },
 {
-"mangaId": "detected:ending-seen.example:manga:ending-seen",
-"chapterId": "detected:ending-seen.example:manga:ending-seen:ext:ch-10",
+"mangaId": "detected:plain-seen.example:manga:plain-seen",
+"chapterId": "detected:plain-seen.example:manga:plain-seen:ext:ch-10",
 "type": "started",
-"occurredAt": 1796137728066,
+"occurredAt": 1796138361848,
 "id": 103
 },
 {
-"mangaId": "detected:ending-seen.example:manga:ending-seen",
-"chapterId": "detected:ending-seen.example:manga:ending-seen:ext:ch-10",
+"mangaId": "detected:plain-seen.example:manga:plain-seen",
+"chapterId": "detected:plain-seen.example:manga:plain-seen:ext:ch-10",
 "type": "completed",
-"occurredAt": 1796137728066,
+"occurredAt": 1796138361848,
 "id": 104
 },
 {
-"mangaId": "detected:ending-seen.example:manga:ending-seen",
-"chapterId": "detected:ending-seen.example:manga:ending-seen:ext:ch-11",
+"mangaId": "detected:plain-seen.example:manga:plain-seen",
+"chapterId": "detected:plain-seen.example:manga:plain-seen:ext:ch-11",
 "type": "started",
-"occurredAt": 1796138036073,
+"occurredAt": 1796138669855,
 "id": 105
 },
 {
-"mangaId": "detected:ending-seen.example:manga:ending-seen",
-"chapterId": "detected:ending-seen.example:manga:ending-seen:ext:ch-11",
+"mangaId": "detected:plain-seen.example:manga:plain-seen",
+"chapterId": "detected:plain-seen.example:manga:plain-seen:ext:ch-11",
 "type": "completed",
-"occurredAt": 1796138036073,
+"occurredAt": 1796138669855,
 "id": 106
 },
 {
-"mangaId": "detected:ending-seen.example:manga:ending-seen",
-"chapterId": "detected:ending-seen.example:manga:ending-seen:ext:ch-11.5",
+"mangaId": "detected:plain-seen.example:manga:plain-seen",
+"chapterId": "detected:plain-seen.example:manga:plain-seen:ext:ch-11.5",
 "type": "started",
-"occurredAt": 1796138344077,
+"occurredAt": 1796138977859,
 "id": 107
 },
 {
-"mangaId": "detected:ending-seen.example:manga:ending-seen",
-"chapterId": "detected:ending-seen.example:manga:ending-seen:ext:ch-11.5",
+"mangaId": "detected:plain-seen.example:manga:plain-seen",
+"chapterId": "detected:plain-seen.example:manga:plain-seen:ext:ch-11.5",
 "type": "completed",
-"occurredAt": 1796138344077,
+"occurredAt": 1796138977859,
 "id": 108
 },
 {
-"mangaId": "detected:ending-in-words-seen.example:manga:ending-in-words-seen",
-"chapterId": "detected:ending-in-words-seen.example:manga:ending-in-words-seen:ext:ch-10",
+"mangaId": "detected:dot-seen.example:manga:dot-seen",
+"chapterId": "detected:dot-seen.example:manga:dot-seen:ext:ch-10",
 "type": "started",
-"occurredAt": 1796138652081,
+"occurredAt": 1796139285863,
 "id": 109
 },
 {
-"mangaId": "detected:ending-in-words-seen.example:manga:ending-in-words-seen",
-"chapterId": "detected:ending-in-words-seen.example:manga:ending-in-words-seen:ext:ch-10",
+"mangaId": "detected:dot-seen.example:manga:dot-seen",
+"chapterId": "detected:dot-seen.example:manga:dot-seen:ext:ch-10",
 "type": "completed",
-"occurredAt": 1796138652081,
+"occurredAt": 1796139285863,
 "id": 110
 },
 {
-"mangaId": "detected:ending-in-words-seen.example:manga:ending-in-words-seen",
-"chapterId": "detected:ending-in-words-seen.example:manga:ending-in-words-seen:ext:ch-11",
+"mangaId": "detected:dot-seen.example:manga:dot-seen",
+"chapterId": "detected:dot-seen.example:manga:dot-seen:ext:ch-11",
 "type": "started",
-"occurredAt": 1796138960086,
+"occurredAt": 1796139593870,
 "id": 111
 },
 {
-"mangaId": "detected:ending-in-words-seen.example:manga:ending-in-words-seen",
-"chapterId": "detected:ending-in-words-seen.example:manga:ending-in-words-seen:ext:ch-11",
+"mangaId": "detected:dot-seen.example:manga:dot-seen",
+"chapterId": "detected:dot-seen.example:manga:dot-seen:ext:ch-11",
 "type": "completed",
-"occurredAt": 1796138960086,
+"occurredAt": 1796139593870,
 "id": 112
 },
 {
-"mangaId": "detected:ending-in-words-seen.example:manga:ending-in-words-seen",
-"chapterId": "detected:ending-in-words-seen.example:manga:ending-in-words-seen:ext:ch-11.5",
+"mangaId": "detected:dot-seen.example:manga:dot-seen",
+"chapterId": "detected:dot-seen.example:manga:dot-seen:ext:ch-11.5",
 "type": "started",
-"occurredAt": 1796139268089,
+"occurredAt": 1796139901876,
 "id": 113
 },
 {
-"mangaId": "detected:ending-in-words-seen.example:manga:ending-in-words-seen",
-"chapterId": "detected:ending-in-words-seen.example:manga:ending-in-words-seen:ext:ch-11.5",
+"mangaId": "detected:dot-seen.example:manga:dot-seen",
+"chapterId": "detected:dot-seen.example:manga:dot-seen:ext:ch-11.5",
 "type": "completed",
-"occurredAt": 1796139268089,
+"occurredAt": 1796139901876,
 "id": 114
 },
 {
-"mangaId": "detected:id-seen.example:manga:id-seen",
-"chapterId": "detected:id-seen.example:manga:id-seen:ext:ch-10.98105",
+"mangaId": "detected:ending-seen.example:manga:ending-seen",
+"chapterId": "detected:ending-seen.example:manga:ending-seen:ext:ch-10",
 "type": "started",
-"occurredAt": 1796139576092,
+"occurredAt": 1796140209881,
 "id": 115
 },
 {
-"mangaId": "detected:id-seen.example:manga:id-seen",
-"chapterId": "detected:id-seen.example:manga:id-seen:ext:ch-10.98105",
+"mangaId": "detected:ending-seen.example:manga:ending-seen",
+"chapterId": "detected:ending-seen.example:manga:ending-seen:ext:ch-10",
 "type": "completed",
-"occurredAt": 1796139576092,
+"occurredAt": 1796140209881,
 "id": 116
 },
 {
-"mangaId": "detected:id-seen.example:manga:id-seen",
-"chapterId": "detected:id-seen.example:manga:id-seen:ext:ch-11.98115",
+"mangaId": "detected:ending-seen.example:manga:ending-seen",
+"chapterId": "detected:ending-seen.example:manga:ending-seen:ext:ch-11",
 "type": "started",
-"occurredAt": 1796139884098,
+"occurredAt": 1796140517888,
 "id": 117
 },
 {
-"mangaId": "detected:id-seen.example:manga:id-seen",
-"chapterId": "detected:id-seen.example:manga:id-seen:ext:ch-11.98115",
+"mangaId": "detected:ending-seen.example:manga:ending-seen",
+"chapterId": "detected:ending-seen.example:manga:ending-seen:ext:ch-11",
 "type": "completed",
-"occurredAt": 1796139884098,
+"occurredAt": 1796140517888,
 "id": 118
 },
 {
-"mangaId": "detected:id-seen.example:manga:id-seen",
-"chapterId": "detected:id-seen.example:manga:id-seen:ext:ch-12.98125",
+"mangaId": "detected:ending-seen.example:manga:ending-seen",
+"chapterId": "detected:ending-seen.example:manga:ending-seen:ext:ch-11.5",
 "type": "started",
-"occurredAt": 1796140192101,
+"occurredAt": 1796140825892,
 "id": 119
 },
 {
-"mangaId": "detected:id-seen.example:manga:id-seen",
-"chapterId": "detected:id-seen.example:manga:id-seen:ext:ch-12.98125",
+"mangaId": "detected:ending-seen.example:manga:ending-seen",
+"chapterId": "detected:ending-seen.example:manga:ending-seen:ext:ch-11.5",
 "type": "completed",
-"occurredAt": 1796140192101,
+"occurredAt": 1796140825892,
 "id": 120
 },
 {
-"mangaId": "detected:date-seen.example:manga:date-seen",
-"chapterId": "detected:date-seen.example:manga:date-seen:ext:ch-10.2024",
+"mangaId": "detected:ending-in-words-seen.example:manga:ending-in-words-seen",
+"chapterId": "detected:ending-in-words-seen.example:manga:ending-in-words-seen:ext:ch-10",
 "type": "started",
-"occurredAt": 1796140500105,
+"occurredAt": 1796141133895,
 "id": 121
 },
 {
-"mangaId": "detected:date-seen.example:manga:date-seen",
-"chapterId": "detected:date-seen.example:manga:date-seen:ext:ch-10.2024",
+"mangaId": "detected:ending-in-words-seen.example:manga:ending-in-words-seen",
+"chapterId": "detected:ending-in-words-seen.example:manga:ending-in-words-seen:ext:ch-10",
 "type": "completed",
-"occurredAt": 1796140500105,
+"occurredAt": 1796141133895,
 "id": 122
 },
 {
-"mangaId": "detected:date-seen.example:manga:date-seen",
-"chapterId": "detected:date-seen.example:manga:date-seen:ext:ch-11.2024",
+"mangaId": "detected:ending-in-words-seen.example:manga:ending-in-words-seen",
+"chapterId": "detected:ending-in-words-seen.example:manga:ending-in-words-seen:ext:ch-11",
 "type": "started",
-"occurredAt": 1796140808110,
+"occurredAt": 1796141441901,
 "id": 123
 },
 {
-"mangaId": "detected:date-seen.example:manga:date-seen",
-"chapterId": "detected:date-seen.example:manga:date-seen:ext:ch-11.2024",
+"mangaId": "detected:ending-in-words-seen.example:manga:ending-in-words-seen",
+"chapterId": "detected:ending-in-words-seen.example:manga:ending-in-words-seen:ext:ch-11",
 "type": "completed",
-"occurredAt": 1796140808110,
+"occurredAt": 1796141441901,
 "id": 124
 },
 {
-"mangaId": "detected:date-seen.example:manga:date-seen",
-"chapterId": "detected:date-seen.example:manga:date-seen:ext:ch-12.2024",
+"mangaId": "detected:ending-in-words-seen.example:manga:ending-in-words-seen",
+"chapterId": "detected:ending-in-words-seen.example:manga:ending-in-words-seen:ext:ch-11.5",
 "type": "started",
-"occurredAt": 1796141116113,
+"occurredAt": 1796141749907,
 "id": 125
 },
 {
-"mangaId": "detected:date-seen.example:manga:date-seen",
-"chapterId": "detected:date-seen.example:manga:date-seen:ext:ch-12.2024",
+"mangaId": "detected:ending-in-words-seen.example:manga:ending-in-words-seen",
+"chapterId": "detected:ending-in-words-seen.example:manga:ending-in-words-seen:ext:ch-11.5",
 "type": "completed",
-"occurredAt": 1796141116113,
+"occurredAt": 1796141749907,
 "id": 126
 },
 {
-"mangaId": "detected:title-seen.example:manga:title-seen",
-"chapterId": "detected:title-seen.example:manga:title-seen:ext:ch-10",
+"mangaId": "detected:id-seen.example:manga:id-seen",
+"chapterId": "detected:id-seen.example:manga:id-seen:ext:ch-10.98105",
 "type": "started",
-"occurredAt": 1796141424116,
+"occurredAt": 1796142057912,
 "id": 127
 },
 {
-"mangaId": "detected:title-seen.example:manga:title-seen",
-"chapterId": "detected:title-seen.example:manga:title-seen:ext:ch-10",
+"mangaId": "detected:id-seen.example:manga:id-seen",
+"chapterId": "detected:id-seen.example:manga:id-seen:ext:ch-10.98105",
 "type": "completed",
-"occurredAt": 1796141424116,
+"occurredAt": 1796142057912,
 "id": 128
 },
 {
-"mangaId": "detected:title-seen.example:manga:title-seen",
-"chapterId": "detected:title-seen.example:manga:title-seen:ext:ch-11.2",
+"mangaId": "detected:id-seen.example:manga:id-seen",
+"chapterId": "detected:id-seen.example:manga:id-seen:ext:ch-11.98115",
 "type": "started",
-"occurredAt": 1796141732121,
+"occurredAt": 1796142365918,
 "id": 129
 },
 {
-"mangaId": "detected:title-seen.example:manga:title-seen",
-"chapterId": "detected:title-seen.example:manga:title-seen:ext:ch-11.2",
+"mangaId": "detected:id-seen.example:manga:id-seen",
+"chapterId": "detected:id-seen.example:manga:id-seen:ext:ch-11.98115",
 "type": "completed",
-"occurredAt": 1796141732121,
+"occurredAt": 1796142365918,
 "id": 130
 },
 {
-"mangaId": "detected:title-seen.example:manga:title-seen",
-"chapterId": "detected:title-seen.example:manga:title-seen:ext:ch-12",
+"mangaId": "detected:id-seen.example:manga:id-seen",
+"chapterId": "detected:id-seen.example:manga:id-seen:ext:ch-12.98125",
 "type": "started",
-"occurredAt": 1796142040125,
+"occurredAt": 1796142673924,
 "id": 131
 },
 {
-"mangaId": "detected:title-seen.example:manga:title-seen",
-"chapterId": "detected:title-seen.example:manga:title-seen:ext:ch-12",
+"mangaId": "detected:id-seen.example:manga:id-seen",
+"chapterId": "detected:id-seen.example:manga:id-seen:ext:ch-12.98125",
 "type": "completed",
-"occurredAt": 1796142040125,
+"occurredAt": 1796142673924,
 "id": 132
 },
 {
-"mangaId": "detected:part-seen.example:manga:part-seen",
-"chapterId": "detected:part-seen.example:manga:part-seen:ext:ch-10",
+"mangaId": "detected:date-seen.example:manga:date-seen",
+"chapterId": "detected:date-seen.example:manga:date-seen:ext:ch-10.2024",
 "type": "started",
-"occurredAt": 1796142348129,
+"occurredAt": 1796142981928,
 "id": 133
 },
 {
-"mangaId": "detected:part-seen.example:manga:part-seen",
-"chapterId": "detected:part-seen.example:manga:part-seen:ext:ch-10",
+"mangaId": "detected:date-seen.example:manga:date-seen",
+"chapterId": "detected:date-seen.example:manga:date-seen:ext:ch-10.2024",
 "type": "completed",
-"occurredAt": 1796142348129,
+"occurredAt": 1796142981928,
 "id": 134
 },
 {
-"mangaId": "detected:part-seen.example:manga:part-seen",
-"chapterId": "detected:part-seen.example:manga:part-seen:ext:ch-11",
+"mangaId": "detected:date-seen.example:manga:date-seen",
+"chapterId": "detected:date-seen.example:manga:date-seen:ext:ch-11.2024",
 "type": "started",
-"occurredAt": 1796142656134,
+"occurredAt": 1796143289937,
 "id": 135
 },
 {
-"mangaId": "detected:part-seen.example:manga:part-seen",
-"chapterId": "detected:part-seen.example:manga:part-seen:ext:ch-11",
+"mangaId": "detected:date-seen.example:manga:date-seen",
+"chapterId": "detected:date-seen.example:manga:date-seen:ext:ch-11.2024",
 "type": "completed",
-"occurredAt": 1796142656134,
+"occurredAt": 1796143289937,
 "id": 136
 },
 {
-"mangaId": "detected:part-of-a-title-seen.example:manga:part-of-a-title-seen",
-"chapterId": "detected:part-of-a-title-seen.example:manga:part-of-a-title-seen:ext:ch-11",
+"mangaId": "detected:date-seen.example:manga:date-seen",
+"chapterId": "detected:date-seen.example:manga:date-seen:ext:ch-12.2024",
 "type": "started",
-"occurredAt": 1796143272142,
+"occurredAt": 1796143597941,
 "id": 137
 },
 {
-"mangaId": "detected:part-of-a-title-seen.example:manga:part-of-a-title-seen",
-"chapterId": "detected:part-of-a-title-seen.example:manga:part-of-a-title-seen:ext:ch-11",
+"mangaId": "detected:date-seen.example:manga:date-seen",
+"chapterId": "detected:date-seen.example:manga:date-seen:ext:ch-12.2024",
 "type": "completed",
-"occurredAt": 1796143272142,
+"occurredAt": 1796143597941,
 "id": 138
 },
 {
-"mangaId": "detected:part-of-a-title-seen.example:manga:part-of-a-title-seen",
-"chapterId": "detected:part-of-a-title-seen.example:manga:part-of-a-title-seen:ext:ch-12",
+"mangaId": "detected:title-seen.example:manga:title-seen",
+"chapterId": "detected:title-seen.example:manga:title-seen:ext:ch-10",
 "type": "started",
-"occurredAt": 1796143580146,
+"occurredAt": 1796143905946,
 "id": 139
 },
 {
-"mangaId": "detected:part-of-a-title-seen.example:manga:part-of-a-title-seen",
-"chapterId": "detected:part-of-a-title-seen.example:manga:part-of-a-title-seen:ext:ch-12",
+"mangaId": "detected:title-seen.example:manga:title-seen",
+"chapterId": "detected:title-seen.example:manga:title-seen:ext:ch-10",
 "type": "completed",
-"occurredAt": 1796143580146,
+"occurredAt": 1796143905946,
 "id": 140
 },
 {
-"mangaId": "detected:part-of-a-title-seen.example:manga:part-of-a-title-seen",
-"chapterId": "detected:part-of-a-title-seen.example:manga:part-of-a-title-seen:ext:ch-13.1",
+"mangaId": "detected:title-seen.example:manga:title-seen",
+"chapterId": "detected:title-seen.example:manga:title-seen:ext:ch-11.2",
 "type": "started",
-"occurredAt": 1796143888151,
+"occurredAt": 1796144213953,
 "id": 141
 },
 {
-"mangaId": "detected:part-of-a-title-seen.example:manga:part-of-a-title-seen",
-"chapterId": "detected:part-of-a-title-seen.example:manga:part-of-a-title-seen:ext:ch-13.1",
+"mangaId": "detected:title-seen.example:manga:title-seen",
+"chapterId": "detected:title-seen.example:manga:title-seen:ext:ch-11.2",
 "type": "completed",
-"occurredAt": 1796143888151,
+"occurredAt": 1796144213953,
 "id": 142
 },
 {
-"mangaId": "detected:file-seen.example:manga:file-seen",
-"chapterId": "detected:file-seen.example:manga:file-seen:ext:ch-11",
+"mangaId": "detected:title-seen.example:manga:title-seen",
+"chapterId": "detected:title-seen.example:manga:title-seen:ext:ch-12",
 "type": "started",
-"occurredAt": 1796144812154,
+"occurredAt": 1796144521958,
 "id": 143
 },
 {
-"mangaId": "detected:file-seen.example:manga:file-seen",
-"chapterId": "detected:file-seen.example:manga:file-seen:ext:ch-11",
+"mangaId": "detected:title-seen.example:manga:title-seen",
+"chapterId": "detected:title-seen.example:manga:title-seen:ext:ch-12",
 "type": "completed",
-"occurredAt": 1796144812154,
+"occurredAt": 1796144521958,
 "id": 144
 },
 {
-"mangaId": "detected:page-seen.example:manga:page-seen",
-"chapterId": "detected:page-seen.example:manga:page-seen:ext:ch-10",
+"mangaId": "detected:part-seen.example:manga:part-seen",
+"chapterId": "detected:part-seen.example:manga:part-seen:ext:ch-10",
 "type": "started",
-"occurredAt": 1796145120160,
+"occurredAt": 1796144829964,
 "id": 145
 },
 {
-"mangaId": "detected:page-seen.example:manga:page-seen",
-"chapterId": "detected:page-seen.example:manga:page-seen:ext:ch-10",
+"mangaId": "detected:part-seen.example:manga:part-seen",
+"chapterId": "detected:part-seen.example:manga:part-seen:ext:ch-10",
 "type": "completed",
-"occurredAt": 1796145120160,
+"occurredAt": 1796144829964,
 "id": 146
 },
 {
-"mangaId": "detected:page-seen.example:manga:page-seen",
-"chapterId": "detected:page-seen.example:manga:page-seen:ext:ch-11",
+"mangaId": "detected:part-seen.example:manga:part-seen",
+"chapterId": "detected:part-seen.example:manga:part-seen:ext:ch-11",
 "type": "started",
-"occurredAt": 1796145428165,
+"occurredAt": 1796145137972,
 "id": 147
 },
 {
-"mangaId": "detected:page-seen.example:manga:page-seen",
-"chapterId": "detected:page-seen.example:manga:page-seen:ext:ch-11",
+"mangaId": "detected:part-seen.example:manga:part-seen",
+"chapterId": "detected:part-seen.example:manga:part-seen:ext:ch-11",
 "type": "completed",
-"occurredAt": 1796145428165,
+"occurredAt": 1796145137972,
 "id": 148
 },
 {
-"mangaId": "detected:page-seen.example:manga:page-seen",
-"chapterId": "detected:page-seen.example:manga:page-seen:ext:ch-11.5",
+"mangaId": "detected:part-of-a-title-seen.example:manga:part-of-a-title-seen",
+"chapterId": "detected:part-of-a-title-seen.example:manga:part-of-a-title-seen:ext:ch-11",
 "type": "started",
-"occurredAt": 1796145736168,
+"occurredAt": 1796145753980,
 "id": 149
 },
 {
-"mangaId": "detected:page-seen.example:manga:page-seen",
-"chapterId": "detected:page-seen.example:manga:page-seen:ext:ch-11.5",
+"mangaId": "detected:part-of-a-title-seen.example:manga:part-of-a-title-seen",
+"chapterId": "detected:part-of-a-title-seen.example:manga:part-of-a-title-seen:ext:ch-11",
 "type": "completed",
-"occurredAt": 1796145736168,
+"occurredAt": 1796145753980,
 "id": 150
 },
 {
-"mangaId": "detected:query-seen.example:manga:query-seen",
-"chapterId": "detected:query-seen.example:manga:query-seen:ext:ch-10",
+"mangaId": "detected:part-of-a-title-seen.example:manga:part-of-a-title-seen",
+"chapterId": "detected:part-of-a-title-seen.example:manga:part-of-a-title-seen:ext:ch-12",
 "type": "started",
-"occurredAt": 1796146044171,
+"occurredAt": 1796146062237,
 "id": 151
 },
 {
-"mangaId": "detected:query-seen.example:manga:query-seen",
-"chapterId": "detected:query-seen.example:manga:query-seen:ext:ch-10",
+"mangaId": "detected:part-of-a-title-seen.example:manga:part-of-a-title-seen",
+"chapterId": "detected:part-of-a-title-seen.example:manga:part-of-a-title-seen:ext:ch-12",
 "type": "completed",
-"occurredAt": 1796146044171,
+"occurredAt": 1796146062237,
 "id": 152
 },
 {
-"mangaId": "detected:query-seen.example:manga:query-seen",
-"chapterId": "detected:query-seen.example:manga:query-seen:ext:ch-11",
+"mangaId": "detected:part-of-a-title-seen.example:manga:part-of-a-title-seen",
+"chapterId": "detected:part-of-a-title-seen.example:manga:part-of-a-title-seen:ext:ch-13.1",
 "type": "started",
-"occurredAt": 1796146352177,
+"occurredAt": 1796146370241,
 "id": 153
 },
 {
-"mangaId": "detected:query-seen.example:manga:query-seen",
-"chapterId": "detected:query-seen.example:manga:query-seen:ext:ch-11",
+"mangaId": "detected:part-of-a-title-seen.example:manga:part-of-a-title-seen",
+"chapterId": "detected:part-of-a-title-seen.example:manga:part-of-a-title-seen:ext:ch-13.1",
 "type": "completed",
-"occurredAt": 1796146352177,
+"occurredAt": 1796146370241,
 "id": 154
 },
 {
-"mangaId": "detected:query-seen.example:manga:query-seen",
-"chapterId": "detected:query-seen.example:manga:query-seen:ext:ch-11.5",
+"mangaId": "detected:file-seen.example:manga:file-seen",
+"chapterId": "detected:file-seen.example:manga:file-seen:ext:ch-11",
 "type": "started",
-"occurredAt": 1796146660183,
+"occurredAt": 1796147294247,
 "id": 155
 },
 {
-"mangaId": "detected:query-seen.example:manga:query-seen",
-"chapterId": "detected:query-seen.example:manga:query-seen:ext:ch-11.5",
+"mangaId": "detected:file-seen.example:manga:file-seen",
+"chapterId": "detected:file-seen.example:manga:file-seen:ext:ch-11",
 "type": "completed",
-"occurredAt": 1796146660183,
+"occurredAt": 1796147294247,
 "id": 156
 },
 {
-"mangaId": "detected:episode-seen.example:manga:episode-seen",
-"chapterId": "detected:episode-seen.example:manga:episode-seen:ext:ch-10",
+"mangaId": "detected:page-seen.example:manga:page-seen",
+"chapterId": "detected:page-seen.example:manga:page-seen:ext:ch-10",
 "type": "started",
-"occurredAt": 1796146968187,
+"occurredAt": 1796147602252,
 "id": 157
 },
 {
-"mangaId": "detected:episode-seen.example:manga:episode-seen",
-"chapterId": "detected:episode-seen.example:manga:episode-seen:ext:ch-10",
+"mangaId": "detected:page-seen.example:manga:page-seen",
+"chapterId": "detected:page-seen.example:manga:page-seen:ext:ch-10",
 "type": "completed",
-"occurredAt": 1796146968187,
+"occurredAt": 1796147602252,
 "id": 158
 },
 {
-"mangaId": "detected:episode-seen.example:manga:episode-seen",
-"chapterId": "detected:episode-seen.example:manga:episode-seen:ext:ch-11",
+"mangaId": "detected:page-seen.example:manga:page-seen",
+"chapterId": "detected:page-seen.example:manga:page-seen:ext:ch-11",
 "type": "started",
-"occurredAt": 1796147276194,
+"occurredAt": 1796147910256,
 "id": 159
 },
 {
-"mangaId": "detected:episode-seen.example:manga:episode-seen",
-"chapterId": "detected:episode-seen.example:manga:episode-seen:ext:ch-11",
+"mangaId": "detected:page-seen.example:manga:page-seen",
+"chapterId": "detected:page-seen.example:manga:page-seen:ext:ch-11",
 "type": "completed",
-"occurredAt": 1796147276194,
+"occurredAt": 1796147910256,
 "id": 160
 },
 {
-"mangaId": "detected:episode-seen.example:manga:episode-seen",
-"chapterId": "detected:episode-seen.example:manga:episode-seen:ext:ch-11.5",
+"mangaId": "detected:page-seen.example:manga:page-seen",
+"chapterId": "detected:page-seen.example:manga:page-seen:ext:ch-11.5",
 "type": "started",
-"occurredAt": 1796147584198,
+"occurredAt": 1796148218261,
 "id": 161
 },
 {
-"mangaId": "detected:episode-seen.example:manga:episode-seen",
-"chapterId": "detected:episode-seen.example:manga:episode-seen:ext:ch-11.5",
+"mangaId": "detected:page-seen.example:manga:page-seen",
+"chapterId": "detected:page-seen.example:manga:page-seen:ext:ch-11.5",
 "type": "completed",
-"occurredAt": 1796147584198,
+"occurredAt": 1796148218261,
 "id": 162
 },
 {
-"mangaId": "detected:word-as-folder-seen.example:manga:word-as-folder-seen",
-"chapterId": "detected:word-as-folder-seen.example:manga:word-as-folder-seen:ext:ch-10",
+"mangaId": "detected:query-seen.example:manga:query-seen",
+"chapterId": "detected:query-seen.example:manga:query-seen:ext:ch-10",
 "type": "started",
-"occurredAt": 1796147892202,
+"occurredAt": 1796148526267,
 "id": 163
 },
 {
-"mangaId": "detected:word-as-folder-seen.example:manga:word-as-folder-seen",
-"chapterId": "detected:word-as-folder-seen.example:manga:word-as-folder-seen:ext:ch-10",
+"mangaId": "detected:query-seen.example:manga:query-seen",
+"chapterId": "detected:query-seen.example:manga:query-seen:ext:ch-10",
 "type": "completed",
-"occurredAt": 1796147892202,
+"occurredAt": 1796148526267,
 "id": 164
 },
 {
-"mangaId": "detected:word-as-folder-seen.example:manga:word-as-folder-seen",
-"chapterId": "detected:word-as-folder-seen.example:manga:word-as-folder-seen:ext:ch-11",
+"mangaId": "detected:query-seen.example:manga:query-seen",
+"chapterId": "detected:query-seen.example:manga:query-seen:ext:ch-11",
 "type": "started",
-"occurredAt": 1796148200458,
+"occurredAt": 1796148834276,
 "id": 165
 },
 {
-"mangaId": "detected:word-as-folder-seen.example:manga:word-as-folder-seen",
-"chapterId": "detected:word-as-folder-seen.example:manga:word-as-folder-seen:ext:ch-11",
+"mangaId": "detected:query-seen.example:manga:query-seen",
+"chapterId": "detected:query-seen.example:manga:query-seen:ext:ch-11",
 "type": "completed",
-"occurredAt": 1796148200458,
+"occurredAt": 1796148834276,
 "id": 166
 },
 {
-"mangaId": "detected:word-as-folder-seen.example:manga:word-as-folder-seen",
-"chapterId": "detected:word-as-folder-seen.example:manga:word-as-folder-seen:ext:ch-11.5",
+"mangaId": "detected:query-seen.example:manga:query-seen",
+"chapterId": "detected:query-seen.example:manga:query-seen:ext:ch-11.5",
 "type": "started",
-"occurredAt": 1796148508462,
+"occurredAt": 1796149142283,
 "id": 167
 },
 {
-"mangaId": "detected:word-as-folder-seen.example:manga:word-as-folder-seen",
-"chapterId": "detected:word-as-folder-seen.example:manga:word-as-folder-seen:ext:ch-11.5",
+"mangaId": "detected:query-seen.example:manga:query-seen",
+"chapterId": "detected:query-seen.example:manga:query-seen:ext:ch-11.5",
 "type": "completed",
-"occurredAt": 1796148508462,
+"occurredAt": 1796149142283,
 "id": 168
 },
 {
-"mangaId": "detected:only-a-number-seen.example:manga:only-a-number-seen",
-"chapterId": "detected:only-a-number-seen.example:manga:only-a-number-seen:ext:ch-10",
+"mangaId": "detected:episode-seen.example:manga:episode-seen",
+"chapterId": "detected:episode-seen.example:manga:episode-seen:ext:ch-10",
 "type": "started",
-"occurredAt": 1796148816466,
+"occurredAt": 1796149450288,
 "id": 169
 },
 {
-"mangaId": "detected:only-a-number-seen.example:manga:only-a-number-seen",
-"chapterId": "detected:only-a-number-seen.example:manga:only-a-number-seen:ext:ch-10",
+"mangaId": "detected:episode-seen.example:manga:episode-seen",
+"chapterId": "detected:episode-seen.example:manga:episode-seen:ext:ch-10",
 "type": "completed",
-"occurredAt": 1796148816466,
+"occurredAt": 1796149450288,
 "id": 170
 },
 {
-"mangaId": "detected:only-a-number-seen.example:manga:only-a-number-seen",
-"chapterId": "detected:only-a-number-seen.example:manga:only-a-number-seen:ext:ch-11",
+"mangaId": "detected:episode-seen.example:manga:episode-seen",
+"chapterId": "detected:episode-seen.example:manga:episode-seen:ext:ch-11",
 "type": "started",
-"occurredAt": 1796149124470,
+"occurredAt": 1796149758294,
 "id": 171
 },
 {
-"mangaId": "detected:only-a-number-seen.example:manga:only-a-number-seen",
-"chapterId": "detected:only-a-number-seen.example:manga:only-a-number-seen:ext:ch-11",
+"mangaId": "detected:episode-seen.example:manga:episode-seen",
+"chapterId": "detected:episode-seen.example:manga:episode-seen:ext:ch-11",
 "type": "completed",
-"occurredAt": 1796149124470,
+"occurredAt": 1796149758294,
 "id": 172
 },
 {
-"mangaId": "detected:only-a-number-seen.example:manga:only-a-number-seen",
-"chapterId": "detected:only-a-number-seen.example:manga:only-a-number-seen:ext:ch-11.5",
+"mangaId": "detected:episode-seen.example:manga:episode-seen",
+"chapterId": "detected:episode-seen.example:manga:episode-seen:ext:ch-11.5",
 "type": "started",
-"occurredAt": 1796149432475,
+"occurredAt": 1796150066300,
 "id": 173
 },
 {
-"mangaId": "detected:only-a-number-seen.example:manga:only-a-number-seen",
-"chapterId": "detected:only-a-number-seen.example:manga:only-a-number-seen:ext:ch-11.5",
+"mangaId": "detected:episode-seen.example:manga:episode-seen",
+"chapterId": "detected:episode-seen.example:manga:episode-seen:ext:ch-11.5",
 "type": "completed",
-"occurredAt": 1796149432475,
+"occurredAt": 1796150066300,
 "id": 174
 },
 {
-"mangaId": "detected:flat-seen.example:manga:flat-seen",
-"chapterId": "detected:flat-seen.example:manga:flat-seen:ext:ch-10",
+"mangaId": "detected:word-as-folder-seen.example:manga:word-as-folder-seen",
+"chapterId": "detected:word-as-folder-seen.example:manga:word-as-folder-seen:ext:ch-10",
 "type": "started",
-"occurredAt": 1796149740478,
+"occurredAt": 1796150374305,
 "id": 175
 },
 {
-"mangaId": "detected:flat-seen.example:manga:flat-seen",
-"chapterId": "detected:flat-seen.example:manga:flat-seen:ext:ch-10",
+"mangaId": "detected:word-as-folder-seen.example:manga:word-as-folder-seen",
+"chapterId": "detected:word-as-folder-seen.example:manga:word-as-folder-seen:ext:ch-10",
 "type": "completed",
-"occurredAt": 1796149740478,
+"occurredAt": 1796150374305,
 "id": 176
 },
 {
-"mangaId": "detected:flat-seen.example:manga:flat-seen",
-"chapterId": "detected:flat-seen.example:manga:flat-seen:ext:ch-11",
+"mangaId": "detected:word-as-folder-seen.example:manga:word-as-folder-seen",
+"chapterId": "detected:word-as-folder-seen.example:manga:word-as-folder-seen:ext:ch-11",
 "type": "started",
-"occurredAt": 1796150048482,
+"occurredAt": 1796150682312,
 "id": 177
 },
 {
-"mangaId": "detected:flat-seen.example:manga:flat-seen",
-"chapterId": "detected:flat-seen.example:manga:flat-seen:ext:ch-11",
+"mangaId": "detected:word-as-folder-seen.example:manga:word-as-folder-seen",
+"chapterId": "detected:word-as-folder-seen.example:manga:word-as-folder-seen:ext:ch-11",
 "type": "completed",
-"occurredAt": 1796150048482,
+"occurredAt": 1796150682312,
 "id": 178
 },
 {
-"mangaId": "detected:flat-seen.example:manga:flat-seen",
-"chapterId": "detected:flat-seen.example:manga:flat-seen:ext:ch-11.5",
+"mangaId": "detected:word-as-folder-seen.example:manga:word-as-folder-seen",
+"chapterId": "detected:word-as-folder-seen.example:manga:word-as-folder-seen:ext:ch-11.5",
 "type": "started",
-"occurredAt": 1796150356486,
+"occurredAt": 1796150990317,
 "id": 179
 },
 {
-"mangaId": "detected:flat-seen.example:manga:flat-seen",
-"chapterId": "detected:flat-seen.example:manga:flat-seen:ext:ch-11.5",
+"mangaId": "detected:word-as-folder-seen.example:manga:word-as-folder-seen",
+"chapterId": "detected:word-as-folder-seen.example:manga:word-as-folder-seen:ext:ch-11.5",
 "type": "completed",
-"occurredAt": 1796150356486,
+"occurredAt": 1796150990317,
 "id": 180
 },
 {
-"mangaId": "detected:flat-ending-seen.example:manga:flat-ending-seen",
-"chapterId": "detected:flat-ending-seen.example:manga:flat-ending-seen:ext:ch-10",
+"mangaId": "detected:only-a-number-seen.example:manga:only-a-number-seen",
+"chapterId": "detected:only-a-number-seen.example:manga:only-a-number-seen:ext:ch-10",
 "type": "started",
-"occurredAt": 1796150664489,
+"occurredAt": 1796151298322,
 "id": 181
 },
 {
-"mangaId": "detected:flat-ending-seen.example:manga:flat-ending-seen",
-"chapterId": "detected:flat-ending-seen.example:manga:flat-ending-seen:ext:ch-10",
+"mangaId": "detected:only-a-number-seen.example:manga:only-a-number-seen",
+"chapterId": "detected:only-a-number-seen.example:manga:only-a-number-seen:ext:ch-10",
 "type": "completed",
-"occurredAt": 1796150664489,
+"occurredAt": 1796151298322,
 "id": 182
 },
 {
-"mangaId": "detected:flat-ending-seen.example:manga:flat-ending-seen",
-"chapterId": "detected:flat-ending-seen.example:manga:flat-ending-seen:ext:ch-11",
+"mangaId": "detected:only-a-number-seen.example:manga:only-a-number-seen",
+"chapterId": "detected:only-a-number-seen.example:manga:only-a-number-seen:ext:ch-11",
 "type": "started",
-"occurredAt": 1796150972493,
+"occurredAt": 1796151606327,
 "id": 183
 },
 {
-"mangaId": "detected:flat-ending-seen.example:manga:flat-ending-seen",
-"chapterId": "detected:flat-ending-seen.example:manga:flat-ending-seen:ext:ch-11",
+"mangaId": "detected:only-a-number-seen.example:manga:only-a-number-seen",
+"chapterId": "detected:only-a-number-seen.example:manga:only-a-number-seen:ext:ch-11",
 "type": "completed",
-"occurredAt": 1796150972493,
+"occurredAt": 1796151606327,
 "id": 184
 },
 {
-"mangaId": "detected:flat-ending-seen.example:manga:flat-ending-seen",
-"chapterId": "detected:flat-ending-seen.example:manga:flat-ending-seen:ext:ch-11.5",
+"mangaId": "detected:only-a-number-seen.example:manga:only-a-number-seen",
+"chapterId": "detected:only-a-number-seen.example:manga:only-a-number-seen:ext:ch-11.5",
 "type": "started",
-"occurredAt": 1796151280496,
+"occurredAt": 1796151914332,
 "id": 185
 },
 {
-"mangaId": "detected:flat-ending-seen.example:manga:flat-ending-seen",
-"chapterId": "detected:flat-ending-seen.example:manga:flat-ending-seen:ext:ch-11.5",
+"mangaId": "detected:only-a-number-seen.example:manga:only-a-number-seen",
+"chapterId": "detected:only-a-number-seen.example:manga:only-a-number-seen:ext:ch-11.5",
 "type": "completed",
-"occurredAt": 1796151280496,
+"occurredAt": 1796151914332,
 "id": 186
 },
 {
-"mangaId": "detected:plain-then-all-seen.example:manga:plain-then-all-seen",
-"chapterId": "detected:plain-then-all-seen.example:manga:plain-then-all-seen:ext:ch-10",
+"mangaId": "detected:flat-seen.example:manga:flat-seen",
+"chapterId": "detected:flat-seen.example:manga:flat-seen:ext:ch-10",
 "type": "started",
-"occurredAt": 1796151588501,
+"occurredAt": 1796152222337,
 "id": 187
 },
 {
-"mangaId": "detected:plain-then-all-seen.example:manga:plain-then-all-seen",
-"chapterId": "detected:plain-then-all-seen.example:manga:plain-then-all-seen:ext:ch-10",
+"mangaId": "detected:flat-seen.example:manga:flat-seen",
+"chapterId": "detected:flat-seen.example:manga:flat-seen:ext:ch-10",
 "type": "completed",
-"occurredAt": 1796151588501,
+"occurredAt": 1796152222337,
 "id": 188
 },
 {
-"mangaId": "detected:plain-then-all-seen.example:manga:plain-then-all-seen",
-"chapterId": "detected:plain-then-all-seen.example:manga:plain-then-all-seen:ext:ch-11",
+"mangaId": "detected:flat-seen.example:manga:flat-seen",
+"chapterId": "detected:flat-seen.example:manga:flat-seen:ext:ch-11",
 "type": "started",
-"occurredAt": 1796151896506,
+"occurredAt": 1796152530341,
 "id": 189
 },
 {
-"mangaId": "detected:plain-then-all-seen.example:manga:plain-then-all-seen",
-"chapterId": "detected:plain-then-all-seen.example:manga:plain-then-all-seen:ext:ch-11",
+"mangaId": "detected:flat-seen.example:manga:flat-seen",
+"chapterId": "detected:flat-seen.example:manga:flat-seen:ext:ch-11",
 "type": "completed",
-"occurredAt": 1796151896506,
+"occurredAt": 1796152530341,
 "id": 190
 },
 {
-"mangaId": "detected:plain-then-all-seen.example:manga:plain-then-all-seen",
-"chapterId": "detected:plain-then-all-seen.example:manga:plain-then-all-seen:ext:ch-12",
+"mangaId": "detected:flat-seen.example:manga:flat-seen",
+"chapterId": "detected:flat-seen.example:manga:flat-seen:ext:ch-11.5",
 "type": "started",
-"occurredAt": 1796152204510,
+"occurredAt": 1796152838346,
 "id": 191
 },
 {
-"mangaId": "detected:plain-then-all-seen.example:manga:plain-then-all-seen",
-"chapterId": "detected:plain-then-all-seen.example:manga:plain-then-all-seen:ext:ch-12",
+"mangaId": "detected:flat-seen.example:manga:flat-seen",
+"chapterId": "detected:flat-seen.example:manga:flat-seen:ext:ch-11.5",
 "type": "completed",
-"occurredAt": 1796152204510,
+"occurredAt": 1796152838346,
 "id": 192
 },
 {
-"mangaId": "detected:title-then-plain-seen.example:manga:title-then-plain-seen",
-"chapterId": "detected:title-then-plain-seen.example:manga:title-then-plain-seen:ext:ch-10",
+"mangaId": "detected:flat-ending-seen.example:manga:flat-ending-seen",
+"chapterId": "detected:flat-ending-seen.example:manga:flat-ending-seen:ext:ch-10",
 "type": "started",
-"occurredAt": 1796152512514,
+"occurredAt": 1796153146350,
 "id": 193
 },
 {
-"mangaId": "detected:title-then-plain-seen.example:manga:title-then-plain-seen",
-"chapterId": "detected:title-then-plain-seen.example:manga:title-then-plain-seen:ext:ch-10",
+"mangaId": "detected:flat-ending-seen.example:manga:flat-ending-seen",
+"chapterId": "detected:flat-ending-seen.example:manga:flat-ending-seen:ext:ch-10",
 "type": "completed",
-"occurredAt": 1796152512514,
+"occurredAt": 1796153146350,
 "id": 194
 },
 {
-"mangaId": "detected:title-then-plain-seen.example:manga:title-then-plain-seen",
-"chapterId": "detected:title-then-plain-seen.example:manga:title-then-plain-seen:ext:ch-11",
+"mangaId": "detected:flat-ending-seen.example:manga:flat-ending-seen",
+"chapterId": "detected:flat-ending-seen.example:manga:flat-ending-seen:ext:ch-11",
 "type": "started",
-"occurredAt": 1796152820520,
+"occurredAt": 1796153454358,
 "id": 195
 },
 {
-"mangaId": "detected:title-then-plain-seen.example:manga:title-then-plain-seen",
-"chapterId": "detected:title-then-plain-seen.example:manga:title-then-plain-seen:ext:ch-11",
+"mangaId": "detected:flat-ending-seen.example:manga:flat-ending-seen",
+"chapterId": "detected:flat-ending-seen.example:manga:flat-ending-seen:ext:ch-11",
 "type": "completed",
-"occurredAt": 1796152820520,
+"occurredAt": 1796153454358,
 "id": 196
 },
 {
-"mangaId": "detected:title-then-plain-seen.example:manga:title-then-plain-seen",
-"chapterId": "detected:title-then-plain-seen.example:manga:title-then-plain-seen:ext:ch-12",
+"mangaId": "detected:flat-ending-seen.example:manga:flat-ending-seen",
+"chapterId": "detected:flat-ending-seen.example:manga:flat-ending-seen:ext:ch-11.5",
 "type": "started",
-"occurredAt": 1796153128523,
+"occurredAt": 1796153762363,
 "id": 197
 },
 {
-"mangaId": "detected:title-then-plain-seen.example:manga:title-then-plain-seen",
-"chapterId": "detected:title-then-plain-seen.example:manga:title-then-plain-seen:ext:ch-12",
+"mangaId": "detected:flat-ending-seen.example:manga:flat-ending-seen",
+"chapterId": "detected:flat-ending-seen.example:manga:flat-ending-seen:ext:ch-11.5",
 "type": "completed",
-"occurredAt": 1796153128523,
+"occurredAt": 1796153762363,
 "id": 198
 },
 {
-"mangaId": "page-added-late.example:manga:page-added-late",
-"chapterId": "detected:page-added-late.example:manga:page-added-late:ext:ch-11.5",
+"mangaId": "detected:plain-then-all-seen.example:manga:plain-then-all-seen",
+"chapterId": "detected:plain-then-all-seen.example:manga:plain-then-all-seen:ext:ch-10",
 "type": "started",
-"occurredAt": 1796153436527,
+"occurredAt": 1796154070366,
 "id": 199
 },
 {
-"mangaId": "page-added-late.example:manga:page-added-late",
-"chapterId": "detected:page-added-late.example:manga:page-added-late:ext:ch-11.5",
+"mangaId": "detected:plain-then-all-seen.example:manga:plain-then-all-seen",
+"chapterId": "detected:plain-then-all-seen.example:manga:plain-then-all-seen:ext:ch-10",
 "type": "completed",
-"occurredAt": 1796153436527,
+"occurredAt": 1796154070366,
 "id": 200
 },
 {
-"mangaId": "plain-on-www.example:manga:plain-on-www",
-"chapterId": "plain-on-www.example:chapter:plain-on-www:11.5",
+"mangaId": "detected:plain-then-all-seen.example:manga:plain-then-all-seen",
+"chapterId": "detected:plain-then-all-seen.example:manga:plain-then-all-seen:ext:ch-11",
 "type": "started",
-"occurredAt": 1796154672546,
+"occurredAt": 1796154378372,
 "id": 201
 },
 {
-"mangaId": "plain-on-www.example:manga:plain-on-www",
-"chapterId": "plain-on-www.example:chapter:plain-on-www:11.5",
+"mangaId": "detected:plain-then-all-seen.example:manga:plain-then-all-seen",
+"chapterId": "detected:plain-then-all-seen.example:manga:plain-then-all-seen:ext:ch-11",
 "type": "completed",
-"occurredAt": 1796154672546,
+"occurredAt": 1796154378372,
 "id": 202
 },
 {
-"mangaId": "plain-on-www.example:manga:plain-on-www",
-"chapterId": "plain-on-www.example:chapter:plain-on-www:10",
+"mangaId": "detected:plain-then-all-seen.example:manga:plain-then-all-seen",
+"chapterId": "detected:plain-then-all-seen.example:manga:plain-then-all-seen:ext:ch-12",
 "type": "started",
-"occurredAt": 1796154980561,
+"occurredAt": 1796154686379,
 "id": 203
 },
 {
-"mangaId": "plain-on-www.example:manga:plain-on-www",
-"chapterId": "plain-on-www.example:chapter:plain-on-www:10",
+"mangaId": "detected:plain-then-all-seen.example:manga:plain-then-all-seen",
+"chapterId": "detected:plain-then-all-seen.example:manga:plain-then-all-seen:ext:ch-12",
 "type": "completed",
-"occurredAt": 1796154980561,
+"occurredAt": 1796154686379,
 "id": 204
 },
 {
-"mangaId": "plain-on-www.example:manga:plain-on-www",
-"chapterId": "plain-on-www.example:chapter:plain-on-www:11",
+"mangaId": "detected:title-then-plain-seen.example:manga:title-then-plain-seen",
+"chapterId": "detected:title-then-plain-seen.example:manga:title-then-plain-seen:ext:ch-10",
 "type": "started",
-"occurredAt": 1796155290069,
+"occurredAt": 1796154994382,
 "id": 205
 },
 {
-"mangaId": "plain-on-www.example:manga:plain-on-www",
-"chapterId": "plain-on-www.example:chapter:plain-on-www:11",
+"mangaId": "detected:title-then-plain-seen.example:manga:title-then-plain-seen",
+"chapterId": "detected:title-then-plain-seen.example:manga:title-then-plain-seen:ext:ch-10",
 "type": "completed",
-"occurredAt": 1796155290069,
+"occurredAt": 1796154994382,
 "id": 206
 },
 {
-"mangaId": "detected:plain-on-www.example:manga:plain-beside-www",
-"chapterId": "detected:plain-on-www.example:manga:plain-beside-www:ext:ch-10",
+"mangaId": "detected:title-then-plain-seen.example:manga:title-then-plain-seen",
+"chapterId": "detected:title-then-plain-seen.example:manga:title-then-plain-seen:ext:ch-11",
 "type": "started",
-"occurredAt": 1796155913081,
+"occurredAt": 1796155302389,
 "id": 207
 },
 {
-"mangaId": "detected:plain-on-www.example:manga:plain-beside-www",
-"chapterId": "detected:plain-on-www.example:manga:plain-beside-www:ext:ch-10",
+"mangaId": "detected:title-then-plain-seen.example:manga:title-then-plain-seen",
+"chapterId": "detected:title-then-plain-seen.example:manga:title-then-plain-seen:ext:ch-11",
 "type": "completed",
-"occurredAt": 1796155913081,
+"occurredAt": 1796155302389,
 "id": 208
 },
 {
-"mangaId": "detected:plain-on-www.example:manga:plain-beside-www",
-"chapterId": "detected:plain-on-www.example:manga:plain-beside-www:ext:ch-11",
+"mangaId": "detected:title-then-plain-seen.example:manga:title-then-plain-seen",
+"chapterId": "detected:title-then-plain-seen.example:manga:title-then-plain-seen:ext:ch-12",
 "type": "started",
-"occurredAt": 1796156221087,
+"occurredAt": 1796155610393,
 "id": 209
 },
 {
-"mangaId": "detected:plain-on-www.example:manga:plain-beside-www",
-"chapterId": "detected:plain-on-www.example:manga:plain-beside-www:ext:ch-11",
+"mangaId": "detected:title-then-plain-seen.example:manga:title-then-plain-seen",
+"chapterId": "detected:title-then-plain-seen.example:manga:title-then-plain-seen:ext:ch-12",
 "type": "completed",
-"occurredAt": 1796156221087,
+"occurredAt": 1796155610393,
 "id": 210
 },
 {
-"mangaId": "detected:plain-on-www.example:manga:plain-beside-www",
-"chapterId": "detected:plain-on-www.example:manga:plain-beside-www:ext:ch-11.5",
+"mangaId": "detected:padded-seen.example:manga:padded-seen",
+"chapterId": "detected:padded-seen.example:manga:padded-seen:ext:ch-10",
 "type": "started",
-"occurredAt": 1796156529090,
+"occurredAt": 1796155918398,
 "id": 211
 },
 {
-"mangaId": "detected:plain-on-www.example:manga:plain-beside-www",
-"chapterId": "detected:plain-on-www.example:manga:plain-beside-www:ext:ch-11.5",
+"mangaId": "detected:padded-seen.example:manga:padded-seen",
+"chapterId": "detected:padded-seen.example:manga:padded-seen:ext:ch-10",
 "type": "completed",
-"occurredAt": 1796156529090,
+"occurredAt": 1796155918398,
 "id": 212
 },
 {
-"mangaId": "plain-on-bare.example:manga:plain-on-bare",
-"chapterId": "plain-on-bare.example:chapter:plain-on-bare:11.5",
+"mangaId": "detected:padded-seen.example:manga:padded-seen",
+"chapterId": "detected:padded-seen.example:manga:padded-seen:ext:ch-11",
 "type": "started",
-"occurredAt": 1796156837095,
+"occurredAt": 1796156226403,
 "id": 213
 },
 {
-"mangaId": "plain-on-bare.example:manga:plain-on-bare",
-"chapterId": "plain-on-bare.example:chapter:plain-on-bare:11.5",
+"mangaId": "detected:padded-seen.example:manga:padded-seen",
+"chapterId": "detected:padded-seen.example:manga:padded-seen:ext:ch-11",
 "type": "completed",
-"occurredAt": 1796156837095,
+"occurredAt": 1796156226403,
 "id": 214
 },
 {
-"mangaId": "plain-on-bare.example:manga:plain-on-bare",
-"chapterId": "plain-on-bare.example:chapter:plain-on-bare:10",
+"mangaId": "detected:padded-seen.example:manga:padded-seen",
+"chapterId": "detected:padded-seen.example:manga:padded-seen:ext:ch-11.5",
 "type": "started",
-"occurredAt": 1796157145110,
+"occurredAt": 1796156534411,
 "id": 215
 },
 {
-"mangaId": "plain-on-bare.example:manga:plain-on-bare",
-"chapterId": "plain-on-bare.example:chapter:plain-on-bare:10",
+"mangaId": "detected:padded-seen.example:manga:padded-seen",
+"chapterId": "detected:padded-seen.example:manga:padded-seen:ext:ch-11.5",
 "type": "completed",
-"occurredAt": 1796157145110,
+"occurredAt": 1796156534411,
 "id": 216
 },
 {
-"mangaId": "plain-on-bare.example:manga:plain-on-bare",
-"chapterId": "plain-on-bare.example:chapter:plain-on-bare:11",
+"mangaId": "detected:padded-ending-seen.example:manga:padded-ending-seen",
+"chapterId": "detected:padded-ending-seen.example:manga:padded-ending-seen:ext:ch-10",
 "type": "started",
-"occurredAt": 1796157454618,
+"occurredAt": 1796156842414,
 "id": 217
 },
 {
-"mangaId": "plain-on-bare.example:manga:plain-on-bare",
-"chapterId": "plain-on-bare.example:chapter:plain-on-bare:11",
+"mangaId": "detected:padded-ending-seen.example:manga:padded-ending-seen",
+"chapterId": "detected:padded-ending-seen.example:manga:padded-ending-seen:ext:ch-10",
 "type": "completed",
-"occurredAt": 1796157454618,
+"occurredAt": 1796156842414,
 "id": 218
 },
 {
-"mangaId": "plain-on-bare.example:manga:plain-beside-bare",
-"chapterId": "plain-on-bare.example:chapter:plain-beside-bare:10",
+"mangaId": "detected:padded-ending-seen.example:manga:padded-ending-seen",
+"chapterId": "detected:padded-ending-seen.example:manga:padded-ending-seen:ext:ch-11",
 "type": "started",
-"occurredAt": 1796158073634,
+"occurredAt": 1796157150421,
 "id": 219
 },
 {
-"mangaId": "plain-on-bare.example:manga:plain-beside-bare",
-"chapterId": "plain-on-bare.example:chapter:plain-beside-bare:10",
+"mangaId": "detected:padded-ending-seen.example:manga:padded-ending-seen",
+"chapterId": "detected:padded-ending-seen.example:manga:padded-ending-seen:ext:ch-11",
 "type": "completed",
-"occurredAt": 1796158073634,
+"occurredAt": 1796157150421,
 "id": 220
 },
 {
-"mangaId": "plain-on-bare.example:manga:plain-beside-bare",
-"chapterId": "plain-on-bare.example:chapter:plain-beside-bare:11",
+"mangaId": "detected:padded-ending-seen.example:manga:padded-ending-seen",
+"chapterId": "detected:padded-ending-seen.example:manga:padded-ending-seen:ext:ch-11.5",
 "type": "started",
-"occurredAt": 1796158385639,
+"occurredAt": 1796157458425,
 "id": 221
 },
 {
-"mangaId": "plain-on-bare.example:manga:plain-beside-bare",
-"chapterId": "plain-on-bare.example:chapter:plain-beside-bare:11",
+"mangaId": "detected:padded-ending-seen.example:manga:padded-ending-seen",
+"chapterId": "detected:padded-ending-seen.example:manga:padded-ending-seen:ext:ch-11.5",
 "type": "completed",
-"occurredAt": 1796158385639,
+"occurredAt": 1796157458425,
 "id": 222
 },
 {
-"mangaId": "plain-on-bare.example:manga:plain-beside-bare",
-"chapterId": "plain-on-bare.example:chapter:plain-beside-bare:11.5",
+"mangaId": "page-added-late.example:manga:page-added-late",
+"chapterId": "detected:page-added-late.example:manga:page-added-late:ext:ch-11.5",
 "type": "started",
-"occurredAt": 1796158697642,
+"occurredAt": 1796157766432,
 "id": 223
 },
 {
-"mangaId": "plain-on-bare.example:manga:plain-beside-bare",
-"chapterId": "plain-on-bare.example:chapter:plain-beside-bare:11.5",
+"mangaId": "page-added-late.example:manga:page-added-late",
+"chapterId": "detected:page-added-late.example:manga:page-added-late:ext:ch-11.5",
 "type": "completed",
-"occurredAt": 1796158697642,
+"occurredAt": 1796157766432,
 "id": 224
 },
 {
-"mangaId": "plain-then-www.example:manga:plain-then-www",
-"chapterId": "plain-then-www.example:chapter:plain-then-www:10",
+"mangaId": "plain-on-www.example:manga:plain-on-www",
+"chapterId": "plain-on-www.example:chapter:plain-on-www:11.5",
 "type": "started",
-"occurredAt": 1796159013649,
+"occurredAt": 1796159002455,
 "id": 225
 },
 {
-"mangaId": "plain-then-www.example:manga:plain-then-www",
-"chapterId": "plain-then-www.example:chapter:plain-then-www:10",
+"mangaId": "plain-on-www.example:manga:plain-on-www",
+"chapterId": "plain-on-www.example:chapter:plain-on-www:11.5",
 "type": "completed",
-"occurredAt": 1796159013649,
+"occurredAt": 1796159002455,
 "id": 226
 },
 {
-"mangaId": "plain-then-www.example:manga:plain-then-www",
-"chapterId": "plain-then-www.example:chapter:plain-then-www:11",
+"mangaId": "plain-on-www.example:manga:plain-on-www",
+"chapterId": "plain-on-www.example:chapter:plain-on-www:10",
 "type": "started",
-"occurredAt": 1796159321653,
+"occurredAt": 1796159310477,
 "id": 227
 },
 {
-"mangaId": "plain-then-www.example:manga:plain-then-www",
-"chapterId": "plain-then-www.example:chapter:plain-then-www:11",
+"mangaId": "plain-on-www.example:manga:plain-on-www",
+"chapterId": "plain-on-www.example:chapter:plain-on-www:10",
 "type": "completed",
-"occurredAt": 1796159321653,
+"occurredAt": 1796159310477,
 "id": 228
 },
 {
-"mangaId": "plain-then-www.example:manga:plain-then-www",
-"chapterId": "plain-then-www.example:chapter:plain-then-www:11.5",
+"mangaId": "plain-on-www.example:manga:plain-on-www",
+"chapterId": "plain-on-www.example:chapter:plain-on-www:11",
 "type": "started",
-"occurredAt": 1796159629658,
+"occurredAt": 1796159619989,
 "id": 229
 },
 {
-"mangaId": "plain-then-www.example:manga:plain-then-www",
-"chapterId": "plain-then-www.example:chapter:plain-then-www:11.5",
+"mangaId": "plain-on-www.example:manga:plain-on-www",
+"chapterId": "plain-on-www.example:chapter:plain-on-www:11",
 "type": "completed",
-"occurredAt": 1796159629658,
+"occurredAt": 1796159619989,
 "id": 230
 },
 {
-"mangaId": "plain-then-bare.example:manga:plain-then-bare",
-"chapterId": "plain-then-bare.example:chapter:plain-then-bare:10",
+"mangaId": "detected:plain-on-www.example:manga:plain-beside-www",
+"chapterId": "detected:plain-on-www.example:manga:plain-beside-www:ext:ch-10",
 "type": "started",
-"occurredAt": 1796160249677,
+"occurredAt": 1796160243007,
 "id": 231
 },
 {
-"mangaId": "plain-then-bare.example:manga:plain-then-bare",
-"chapterId": "plain-then-bare.example:chapter:plain-then-bare:10",
+"mangaId": "detected:plain-on-www.example:manga:plain-beside-www",
+"chapterId": "detected:plain-on-www.example:manga:plain-beside-www:ext:ch-10",
 "type": "completed",
-"occurredAt": 1796160249677,
+"occurredAt": 1796160243007,
 "id": 232
 },
 {
-"mangaId": "plain-then-bare.example:manga:plain-then-bare",
-"chapterId": "plain-then-bare.example:chapter:plain-then-bare:11",
+"mangaId": "detected:plain-on-www.example:manga:plain-beside-www",
+"chapterId": "detected:plain-on-www.example:manga:plain-beside-www:ext:ch-11",
 "type": "started",
-"occurredAt": 1796160557683,
+"occurredAt": 1796160551013,
 "id": 233
 },
 {
+"mangaId": "detected:plain-on-www.example:manga:plain-beside-www",
+"chapterId": "detected:plain-on-www.example:manga:plain-beside-www:ext:ch-11",
+"type": "completed",
+"occurredAt": 1796160551013,
+"id": 234
+},
+{
+"mangaId": "detected:plain-on-www.example:manga:plain-beside-www",
+"chapterId": "detected:plain-on-www.example:manga:plain-beside-www:ext:ch-11.5",
+"type": "started",
+"occurredAt": 1796160859020,
+"id": 235
+},
+{
+"mangaId": "detected:plain-on-www.example:manga:plain-beside-www",
+"chapterId": "detected:plain-on-www.example:manga:plain-beside-www:ext:ch-11.5",
+"type": "completed",
+"occurredAt": 1796160859020,
+"id": 236
+},
+{
+"mangaId": "plain-on-bare.example:manga:plain-on-bare",
+"chapterId": "plain-on-bare.example:chapter:plain-on-bare:11.5",
+"type": "started",
+"occurredAt": 1796161167025,
+"id": 237
+},
+{
+"mangaId": "plain-on-bare.example:manga:plain-on-bare",
+"chapterId": "plain-on-bare.example:chapter:plain-on-bare:11.5",
+"type": "completed",
+"occurredAt": 1796161167025,
+"id": 238
+},
+{
+"mangaId": "plain-on-bare.example:manga:plain-on-bare",
+"chapterId": "plain-on-bare.example:chapter:plain-on-bare:10",
+"type": "started",
+"occurredAt": 1796161475048,
+"id": 239
+},
+{
+"mangaId": "plain-on-bare.example:manga:plain-on-bare",
+"chapterId": "plain-on-bare.example:chapter:plain-on-bare:10",
+"type": "completed",
+"occurredAt": 1796161475048,
+"id": 240
+},
+{
+"mangaId": "plain-on-bare.example:manga:plain-on-bare",
+"chapterId": "plain-on-bare.example:chapter:plain-on-bare:11",
+"type": "started",
+"occurredAt": 1796161784562,
+"id": 241
+},
+{
+"mangaId": "plain-on-bare.example:manga:plain-on-bare",
+"chapterId": "plain-on-bare.example:chapter:plain-on-bare:11",
+"type": "completed",
+"occurredAt": 1796161784562,
+"id": 242
+},
+{
+"mangaId": "plain-on-bare.example:manga:plain-beside-bare",
+"chapterId": "plain-on-bare.example:chapter:plain-beside-bare:10",
+"type": "started",
+"occurredAt": 1796162403580,
+"id": 243
+},
+{
+"mangaId": "plain-on-bare.example:manga:plain-beside-bare",
+"chapterId": "plain-on-bare.example:chapter:plain-beside-bare:10",
+"type": "completed",
+"occurredAt": 1796162403580,
+"id": 244
+},
+{
+"mangaId": "plain-on-bare.example:manga:plain-beside-bare",
+"chapterId": "plain-on-bare.example:chapter:plain-beside-bare:11",
+"type": "started",
+"occurredAt": 1796162715585,
+"id": 245
+},
+{
+"mangaId": "plain-on-bare.example:manga:plain-beside-bare",
+"chapterId": "plain-on-bare.example:chapter:plain-beside-bare:11",
+"type": "completed",
+"occurredAt": 1796162715585,
+"id": 246
+},
+{
+"mangaId": "plain-on-bare.example:manga:plain-beside-bare",
+"chapterId": "plain-on-bare.example:chapter:plain-beside-bare:11.5",
+"type": "started",
+"occurredAt": 1796163027590,
+"id": 247
+},
+{
+"mangaId": "plain-on-bare.example:manga:plain-beside-bare",
+"chapterId": "plain-on-bare.example:chapter:plain-beside-bare:11.5",
+"type": "completed",
+"occurredAt": 1796163027590,
+"id": 248
+},
+{
+"mangaId": "plain-then-www.example:manga:plain-then-www",
+"chapterId": "plain-then-www.example:chapter:plain-then-www:10",
+"type": "started",
+"occurredAt": 1796163343594,
+"id": 249
+},
+{
+"mangaId": "plain-then-www.example:manga:plain-then-www",
+"chapterId": "plain-then-www.example:chapter:plain-then-www:10",
+"type": "completed",
+"occurredAt": 1796163343594,
+"id": 250
+},
+{
+"mangaId": "plain-then-www.example:manga:plain-then-www",
+"chapterId": "plain-then-www.example:chapter:plain-then-www:11",
+"type": "started",
+"occurredAt": 1796163651599,
+"id": 251
+},
+{
+"mangaId": "plain-then-www.example:manga:plain-then-www",
+"chapterId": "plain-then-www.example:chapter:plain-then-www:11",
+"type": "completed",
+"occurredAt": 1796163651599,
+"id": 252
+},
+{
+"mangaId": "plain-then-www.example:manga:plain-then-www",
+"chapterId": "plain-then-www.example:chapter:plain-then-www:11.5",
+"type": "started",
+"occurredAt": 1796163959604,
+"id": 253
+},
+{
+"mangaId": "plain-then-www.example:manga:plain-then-www",
+"chapterId": "plain-then-www.example:chapter:plain-then-www:11.5",
+"type": "completed",
+"occurredAt": 1796163959604,
+"id": 254
+},
+{
+"mangaId": "plain-then-bare.example:manga:plain-then-bare",
+"chapterId": "plain-then-bare.example:chapter:plain-then-bare:10",
+"type": "started",
+"occurredAt": 1796164579628,
+"id": 255
+},
+{
+"mangaId": "plain-then-bare.example:manga:plain-then-bare",
+"chapterId": "plain-then-bare.example:chapter:plain-then-bare:10",
+"type": "completed",
+"occurredAt": 1796164579628,
+"id": 256
+},
+{
+"mangaId": "plain-then-bare.example:manga:plain-then-bare",
+"chapterId": "plain-then-bare.example:chapter:plain-then-bare:11",
+"type": "started",
+"occurredAt": 1796164887635,
+"id": 257
+},
+{
 "mangaId": "plain-then-bare.example:manga:plain-then-bare",
 "chapterId": "plain-then-bare.example:chapter:plain-then-bare:11",
 "type": "completed",
-"occurredAt": 1796160557683,
-"id": 234
+"occurredAt": 1796164887635,
+"id": 258
 },
 {
 "mangaId": "plain-then-bare.example:manga:plain-then-bare",
 "chapterId": "plain-then-bare.example:chapter:plain-then-bare:11.5",
 "type": "started",
-"occurredAt": 1796160865686,
-"id": 235
+"occurredAt": 1796165195640,
+"id": 259
 },
 {
 "mangaId": "plain-then-bare.example:manga:plain-then-bare",
 "chapterId": "plain-then-bare.example:chapter:plain-then-bare:11.5",
 "type": "completed",
-"occurredAt": 1796160865686,
-"id": 236
+"occurredAt": 1796165195640,
+"id": 260
 }
 ],
 "pageBookmarks": [],
@@ -5201,145 +5713,157 @@
 {
 "id": "date-added.example",
 "profile": {"profileFormat":2,"id":"date-added.example","name":"Date Added","engine":"generic","numberingKind":"chapter","origin":"https://date-added.example","domains":["date-added.example","www.date-added.example"],"languages":["en"],"capabilities":["chapters","manga"],"requestRateLimit":{"requests":3,"intervalMs":1000},"origins":["https://date-added.example/*","https://www.date-added.example/*"],"match":{"manga":"^/manga/([^/]+)/?$","chapter":"^/manga/([^/]+)/(?:[vV](?:ol|olume)?[-_.]?[0-9]{1,4}/)?chapter-([0-9]{1,6}(?:[._-][0-9]{1,6})?)-01-12/?$"},"series":{"urlTemplate":"/manga/{slug}","titlePattern":"property=\"og:title\" content=\"(?<title>[^\"]+)\"","coverPattern":"property=\"og:image\" content=\"(?<cover>[^\"]+)\""},"list":{"itemPattern":"href=[\"'](?<chapterUrl>(?:(?:https?:)?//[^\"'/]+)?/manga/{slug}/(?:[vV](?:ol|olume)?[-_.]?[0-9]{1,4}/)?chapter-(?<chapterNumber>[0-9]{1,6}(?:[._-][0-9]{1,6})?)-01-12/?)[\"']"}},
-"importedAt": 1796118517751,
+"importedAt": 1796118518023,
 "origin": "user"
 },
 {
 "id": "dot-added.example",
 "profile": {"profileFormat":2,"id":"dot-added.example","name":"Dot Added","engine":"generic","numberingKind":"chapter","origin":"https://dot-added.example","domains":["dot-added.example","www.dot-added.example"],"languages":["en"],"capabilities":["chapters","manga"],"requestRateLimit":{"requests":3,"intervalMs":1000},"origins":["https://dot-added.example/*","https://www.dot-added.example/*"],"match":{"manga":"^/manga/([^/]+)/?$","chapter":"^/manga/([^/]+)/(?:[vV](?:ol|olume)?[-_.]?[0-9]{1,4}/)?chapter-([0-9]{1,6}(?:[._-][0-9]{1,6})?)/?$"},"series":{"urlTemplate":"/manga/{slug}","titlePattern":"property=\"og:title\" content=\"(?<title>[^\"]+)\"","coverPattern":"property=\"og:image\" content=\"(?<cover>[^\"]+)\""},"list":{"itemPattern":"href=[\"'](?<chapterUrl>(?:(?:https?:)?//[^\"'/]+)?/manga/{slug}/(?:[vV](?:ol|olume)?[-_.]?[0-9]{1,4}/)?chapter-(?<chapterNumber>[0-9]{1,6}(?:[._-][0-9]{1,6})?)/?)[\"']"}},
-"importedAt": 1796113555263,
+"importedAt": 1796113555536,
 "origin": "user"
 },
 {
 "id": "ending-added.example",
 "profile": {"profileFormat":2,"id":"ending-added.example","name":"Ending Added","engine":"generic","numberingKind":"chapter","origin":"https://ending-added.example","domains":["ending-added.example","www.ending-added.example"],"languages":["en"],"capabilities":["chapters","manga"],"requestRateLimit":{"requests":3,"intervalMs":1000},"origins":["https://ending-added.example/*","https://www.ending-added.example/*"],"match":{"manga":"^/manga/([^/]+)/?$","chapter":"^/manga/([^/]+)/(?:[vV](?:ol|olume)?[-_.]?[0-9]{1,4}/)?chapter-([0-9]{1,6}(?:[._-][0-9]{1,6})?)-vf/?$"},"series":{"urlTemplate":"/manga/{slug}","titlePattern":"property=\"og:title\" content=\"(?<title>[^\"]+)\"","coverPattern":"property=\"og:image\" content=\"(?<cover>[^\"]+)\""},"list":{"itemPattern":"href=[\"'](?<chapterUrl>(?:(?:https?:)?//[^\"'/]+)?/manga/{slug}/(?:[vV](?:ol|olume)?[-_.]?[0-9]{1,4}/)?chapter-(?<chapterNumber>[0-9]{1,6}(?:[._-][0-9]{1,6})?)-vf/?)[\"']"}},
-"importedAt": 1796114795836,
+"importedAt": 1796114796100,
 "origin": "user"
 },
 {
 "id": "ending-in-words-added.example",
 "profile": {"profileFormat":2,"id":"ending-in-words-added.example","name":"Ending In Words Added","engine":"generic","numberingKind":"chapter","origin":"https://ending-in-words-added.example","domains":["ending-in-words-added.example","www.ending-in-words-added.example"],"languages":["en"],"capabilities":["chapters","manga"],"requestRateLimit":{"requests":3,"intervalMs":1000},"origins":["https://ending-in-words-added.example/*","https://www.ending-in-words-added.example/*"],"match":{"manga":"^/manga/([^/]+)/?$","chapter":"^/manga/([^/]+)/(?:[vV](?:ol|olume)?[-_.]?[0-9]{1,4}/)?chapter-([0-9]{1,6}(?:[._-][0-9]{1,6})?)-read-online/?$"},"series":{"urlTemplate":"/manga/{slug}","titlePattern":"property=\"og:title\" content=\"(?<title>[^\"]+)\"","coverPattern":"property=\"og:image\" content=\"(?<cover>[^\"]+)\""},"list":{"itemPattern":"href=[\"'](?<chapterUrl>(?:(?:https?:)?//[^\"'/]+)?/manga/{slug}/(?:[vV](?:ol|olume)?[-_.]?[0-9]{1,4}/)?chapter-(?<chapterNumber>[0-9]{1,6}(?:[._-][0-9]{1,6})?)-read-online/?)[\"']"}},
-"importedAt": 1796116036396,
+"importedAt": 1796116036660,
 "origin": "user"
 },
 {
 "id": "episode-added.example",
 "profile": {"profileFormat":2,"id":"episode-added.example","name":"Episode Added","engine":"generic","numberingKind":"chapter","origin":"https://episode-added.example","domains":["episode-added.example","www.episode-added.example"],"languages":["en"],"capabilities":["chapters","manga"],"requestRateLimit":{"requests":3,"intervalMs":1000},"origins":["https://episode-added.example/*","https://www.episode-added.example/*"],"match":{"manga":"^/webtoon/([^/]+)/?$","chapter":"^/webtoon/([^/]+)/(?:[vV](?:ol|olume)?[-_.]?[0-9]{1,4}/)?episode_([0-9]{1,6}(?:[._-][0-9]{1,6})?)/?$"},"series":{"urlTemplate":"/webtoon/{slug}","titlePattern":"property=\"og:title\" content=\"(?<title>[^\"]+)\"","coverPattern":"property=\"og:image\" content=\"(?<cover>[^\"]+)\""},"list":{"itemPattern":"href=[\"'](?<chapterUrl>(?:(?:https?:)?//[^\"'/]+)?/webtoon/{slug}/(?:[vV](?:ol|olume)?[-_.]?[0-9]{1,4}/)?episode_(?<chapterNumber>[0-9]{1,6}(?:[._-][0-9]{1,6})?)/?)[\"']"}},
-"importedAt": 1796127203266,
+"importedAt": 1796127203994,
 "origin": "user"
 },
 {
 "id": "file-added.example",
 "profile": {"profileFormat":2,"id":"file-added.example","name":"File Added","engine":"generic","numberingKind":"chapter","origin":"https://file-added.example","domains":["file-added.example","www.file-added.example"],"languages":["en"],"capabilities":["chapters","manga"],"requestRateLimit":{"requests":3,"intervalMs":1000},"origins":["https://file-added.example/*","https://www.file-added.example/*"],"match":{"manga":"^/manga/([^/]+)/?$","chapter":"^/manga/([^/]+)/(?:[vV](?:ol|olume)?[-_.]?[0-9]{1,4}/)?chapter-([0-9]{1,6}(?:[._-][0-9]{1,6})?)-5\\.html/?$"},"series":{"urlTemplate":"/manga/{slug}","titlePattern":"property=\"og:title\" content=\"(?<title>[^\"]+)\"","coverPattern":"property=\"og:image\" content=\"(?<cover>[^\"]+)\""},"list":{"itemPattern":"href=[\"'](?<chapterUrl>(?:(?:https?:)?//[^\"'/]+)?/manga/{slug}/(?:[vV](?:ol|olume)?[-_.]?[0-9]{1,4}/)?chapter-(?<chapterNumber>[0-9]{1,6}(?:[._-][0-9]{1,6})?)-5\\.html/?)[\"']"}},
-"importedAt": 1796123468135,
+"importedAt": 1796123468880,
 "origin": "user"
 },
 {
 "id": "flat-added.example",
 "profile": {"profileFormat":2,"id":"flat-added.example","name":"Flat Added","engine":"generic","numberingKind":"chapter","origin":"https://flat-added.example","domains":["flat-added.example","www.flat-added.example"],"languages":["en"],"capabilities":["chapters","manga"],"requestRateLimit":{"requests":3,"intervalMs":1000},"origins":["https://flat-added.example/*","https://www.flat-added.example/*"],"match":{"manga":"^/([^/]+)/?$","chapter":"^/([^/\"'<>]+?)[-_]chapter-([0-9]{1,6}(?:[._-][0-9]{1,6})?)/?$"},"series":{"urlTemplate":"/{slug}","titlePattern":"property=\"og:title\" content=\"(?<title>[^\"]+)\"","coverPattern":"property=\"og:image\" content=\"(?<cover>[^\"]+)\""},"list":{"itemPattern":"href=[\"'](?<chapterUrl>(?:(?:https?:)?//[^\"'/]+)?/{slug}[-_]chapter-(?<chapterNumber>[0-9]{1,6}(?:[._-][0-9]{1,6})?)/?)[\"']"}},
-"importedAt": 1796130924889,
+"importedAt": 1796130925621,
 "origin": "user"
 },
 {
 "id": "flat-ending-added.example",
 "profile": {"profileFormat":2,"id":"flat-ending-added.example","name":"Flat Ending Added","engine":"generic","numberingKind":"chapter","origin":"https://flat-ending-added.example","domains":["flat-ending-added.example","www.flat-ending-added.example"],"languages":["en"],"capabilities":["chapters","manga"],"requestRateLimit":{"requests":3,"intervalMs":1000},"origins":["https://flat-ending-added.example/*","https://www.flat-ending-added.example/*"],"match":{"manga":"^/([^/]+)/?$","chapter":"^/([^/\"'<>]+?)[-_]chapter-([0-9]{1,6}(?:[._-][0-9]{1,6})?)-vf/?$"},"series":{"urlTemplate":"/{slug}","titlePattern":"property=\"og:title\" content=\"(?<title>[^\"]+)\"","coverPattern":"property=\"og:image\" content=\"(?<cover>[^\"]+)\""},"list":{"itemPattern":"href=[\"'](?<chapterUrl>(?:(?:https?:)?//[^\"'/]+)?/{slug}[-_]chapter-(?<chapterNumber>[0-9]{1,6}(?:[._-][0-9]{1,6})?)-vf/?)[\"']"}},
-"importedAt": 1796132165428,
+"importedAt": 1796132166163,
 "origin": "user"
 },
 {
 "id": "id-added.example",
 "profile": {"profileFormat":2,"id":"id-added.example","name":"Id Added","engine":"generic","numberingKind":"chapter","origin":"https://id-added.example","domains":["id-added.example","www.id-added.example"],"languages":["en"],"capabilities":["chapters","manga"],"requestRateLimit":{"requests":3,"intervalMs":1000},"origins":["https://id-added.example/*","https://www.id-added.example/*"],"match":{"manga":"^/manga/([^/]+)/?$","chapter":"^/manga/([^/]+)/(?:[vV](?:ol|olume)?[-_.]?[0-9]{1,4}/)?chapter-([0-9]{1,6}(?:[._-][0-9]{1,6})?)/?$"},"series":{"urlTemplate":"/manga/{slug}","titlePattern":"property=\"og:title\" content=\"(?<title>[^\"]+)\"","coverPattern":"property=\"og:image\" content=\"(?<cover>[^\"]+)\""},"list":{"itemPattern":"href=[\"'](?<chapterUrl>(?:(?:https?:)?//[^\"'/]+)?/manga/{slug}/(?:[vV](?:ol|olume)?[-_.]?[0-9]{1,4}/)?chapter-(?<chapterNumber>[0-9]{1,6}(?:[._-][0-9]{1,6})?)/?)[\"']"}},
-"importedAt": 1796117277188,
+"importedAt": 1796117277462,
 "origin": "user"
 },
 {
 "id": "only-a-number-added.example",
 "profile": {"profileFormat":2,"id":"only-a-number-added.example","name":"Only A Number Added","engine":"generic","numberingKind":"chapter","origin":"https://only-a-number-added.example","domains":["only-a-number-added.example","www.only-a-number-added.example"],"languages":["en"],"capabilities":["chapters","manga"],"requestRateLimit":{"requests":3,"intervalMs":1000},"origins":["https://only-a-number-added.example/*","https://www.only-a-number-added.example/*"],"match":{"manga":"^/manga/([^/]+)/?$","chapter":"^/manga/([^/]+)/([0-9]{1,6}(?:[._-][0-9]{1,6})?)/?$"},"series":{"urlTemplate":"/manga/{slug}","titlePattern":"property=\"og:title\" content=\"(?<title>[^\"]+)\"","coverPattern":"property=\"og:image\" content=\"(?<cover>[^\"]+)\""},"list":{"itemPattern":"href=[\"'](?<chapterUrl>(?:(?:https?:)?//[^\"'/]+)?/manga/{slug}/(?<chapterNumber>[0-9]{1,6}(?:[._-][0-9]{1,6})?)/?)[\"']"}},
-"importedAt": 1796129684349,
+"importedAt": 1796129685078,
+"origin": "user"
+},
+{
+"id": "padded-added.example",
+"profile": {"profileFormat":2,"id":"padded-added.example","name":"Padded Added","engine":"generic","numberingKind":"chapter","origin":"https://padded-added.example","domains":["padded-added.example","www.padded-added.example"],"languages":["en"],"capabilities":["chapters","manga"],"requestRateLimit":{"requests":3,"intervalMs":1000},"origins":["https://padded-added.example/*","https://www.padded-added.example/*"],"match":{"manga":"^/manga/([^/]+)/?$","chapter":"^/manga/([^/]+)/(?:[vV](?:ol|olume)?[-_.]?[0-9]{1,4}/)?chapter-([0-9]{1,6}(?:[._-][0-9]{1,6})?)/?$"},"series":{"urlTemplate":"/manga/{slug}","titlePattern":"property=\"og:title\" content=\"(?<title>[^\"]+)\"","coverPattern":"property=\"og:image\" content=\"(?<cover>[^\"]+)\""},"list":{"itemPattern":"href=[\"'](?<chapterUrl>(?:(?:https?:)?//[^\"'/]+)?/manga/{slug}/(?:[vV](?:ol|olume)?[-_.]?[0-9]{1,4}/)?chapter-(?<chapterNumber>[0-9]{1,6}(?:[._-][0-9]{1,6})?)/?)[\"']"}},
+"importedAt": 1796135884762,
+"origin": "user"
+},
+{
+"id": "padded-ending-added.example",
+"profile": {"profileFormat":2,"id":"padded-ending-added.example","name":"Padded Ending Added","engine":"generic","numberingKind":"chapter","origin":"https://padded-ending-added.example","domains":["padded-ending-added.example","www.padded-ending-added.example"],"languages":["en"],"capabilities":["chapters","manga"],"requestRateLimit":{"requests":3,"intervalMs":1000},"origins":["https://padded-ending-added.example/*","https://www.padded-ending-added.example/*"],"match":{"manga":"^/manga/([^/]+)/?$","chapter":"^/manga/([^/]+)/(?:[vV](?:ol|olume)?[-_.]?[0-9]{1,4}/)?chapter-([0-9]{1,6}(?:[._-][0-9]{1,6})?)-vf/?$"},"series":{"urlTemplate":"/manga/{slug}","titlePattern":"property=\"og:title\" content=\"(?<title>[^\"]+)\"","coverPattern":"property=\"og:image\" content=\"(?<cover>[^\"]+)\""},"list":{"itemPattern":"href=[\"'](?<chapterUrl>(?:(?:https?:)?//[^\"'/]+)?/manga/{slug}/(?:[vV](?:ol|olume)?[-_.]?[0-9]{1,4}/)?chapter-(?<chapterNumber>[0-9]{1,6}(?:[._-][0-9]{1,6})?)-vf/?)[\"']"}},
+"importedAt": 1796137125308,
 "origin": "user"
 },
 {
 "id": "page-added-late.example",
 "profile": {"profileFormat":2,"id":"page-added-late.example","name":"Page Added Late","engine":"generic","numberingKind":"chapter","origin":"https://page-added-late.example","domains":["page-added-late.example","www.page-added-late.example"],"languages":["en"],"capabilities":["chapters","manga"],"requestRateLimit":{"requests":3,"intervalMs":1000},"origins":["https://page-added-late.example/*","https://www.page-added-late.example/*"],"match":{"manga":"^/manga/([^/]+)/?$","chapter":"^/manga/([^/]+)/(?:[vV](?:ol|olume)?[-_.]?[0-9]{1,4}/)?chapter-([0-9]{1,6}(?:[._-][0-9]{1,6})?)/3/?$"},"series":{"urlTemplate":"/manga/{slug}","titlePattern":"property=\"og:title\" content=\"(?<title>[^\"]+)\"","coverPattern":"property=\"og:image\" content=\"(?<cover>[^\"]+)\""},"list":{"itemPattern":"href=[\"'](?<chapterUrl>(?:(?:https?:)?//[^\"'/]+)?/manga/{slug}/(?:[vV](?:ol|olume)?[-_.]?[0-9]{1,4}/)?chapter-(?<chapterNumber>[0-9]{1,6}(?:[._-][0-9]{1,6})?)/3/?)[\"']"},"listSource":"on-visit"},
-"importedAt": 1796153440537,
+"importedAt": 1796157770443,
 "origin": "user"
 },
 {
 "id": "page-added.example",
 "profile": {"profileFormat":2,"id":"page-added.example","name":"Page Added","engine":"generic","numberingKind":"chapter","origin":"https://page-added.example","domains":["page-added.example","www.page-added.example"],"languages":["en"],"capabilities":["chapters","manga"],"requestRateLimit":{"requests":3,"intervalMs":1000},"origins":["https://page-added.example/*","https://www.page-added.example/*"],"match":{"manga":"^/manga/([^/]+)/?$","chapter":"^/manga/([^/]+)/(?:[vV](?:ol|olume)?[-_.]?[0-9]{1,4}/)?chapter-([0-9]{1,6}(?:[._-][0-9]{1,6})?)/1/?$"},"series":{"urlTemplate":"/manga/{slug}","titlePattern":"property=\"og:title\" content=\"(?<title>[^\"]+)\"","coverPattern":"property=\"og:image\" content=\"(?<cover>[^\"]+)\""},"list":{"itemPattern":"href=[\"'](?<chapterUrl>(?:(?:https?:)?//[^\"'/]+)?/manga/{slug}/(?:[vV](?:ol|olume)?[-_.]?[0-9]{1,4}/)?chapter-(?<chapterNumber>[0-9]{1,6}(?:[._-][0-9]{1,6})?)/1/?)[\"']"}},
-"importedAt": 1796124705909,
+"importedAt": 1796124706655,
 "origin": "user"
 },
 {
 "id": "part-added.example",
 "profile": {"profileFormat":2,"id":"part-added.example","name":"Part Added","engine":"generic","numberingKind":"chapter","origin":"https://part-added.example","domains":["part-added.example","www.part-added.example"],"languages":["en"],"capabilities":["chapters","manga"],"requestRateLimit":{"requests":3,"intervalMs":1000},"origins":["https://part-added.example/*","https://www.part-added.example/*"],"match":{"manga":"^/manga/([^/]+)/?$","chapter":"^/manga/([^/]+)/(?:[vV](?:ol|olume)?[-_.]?[0-9]{1,4}/)?chapter-([0-9]{1,6}(?:[._-][0-9]{1,6})?)-part-2/?$"},"series":{"urlTemplate":"/manga/{slug}","titlePattern":"property=\"og:title\" content=\"(?<title>[^\"]+)\"","coverPattern":"property=\"og:image\" content=\"(?<cover>[^\"]+)\""},"list":{"itemPattern":"href=[\"'](?<chapterUrl>(?:(?:https?:)?//[^\"'/]+)?/manga/{slug}/(?:[vV](?:ol|olume)?[-_.]?[0-9]{1,4}/)?chapter-(?<chapterNumber>[0-9]{1,6}(?:[._-][0-9]{1,6})?)-part-2/?)[\"']"}},
-"importedAt": 1796120993067,
+"importedAt": 1796120993337,
 "origin": "user"
 },
 {
 "id": "part-of-a-title-added.example",
 "profile": {"profileFormat":2,"id":"part-of-a-title-added.example","name":"Part Of A Title Added","engine":"generic","numberingKind":"chapter","origin":"https://part-of-a-title-added.example","domains":["part-of-a-title-added.example","www.part-of-a-title-added.example"],"languages":["en"],"capabilities":["chapters","manga"],"requestRateLimit":{"requests":3,"intervalMs":1000},"origins":["https://part-of-a-title-added.example/*","https://www.part-of-a-title-added.example/*"],"match":{"manga":"^/manga/([^/]+)/?$","chapter":"^/manga/([^/]+)/(?:[vV](?:ol|olume)?[-_.]?[0-9]{1,4}/)?chapter-([0-9]{1,6}(?:[._-][0-9]{1,6})?)-the-gate/?$"},"series":{"urlTemplate":"/manga/{slug}","titlePattern":"property=\"og:title\" content=\"(?<title>[^\"]+)\"","coverPattern":"property=\"og:image\" content=\"(?<cover>[^\"]+)\""},"list":{"itemPattern":"href=[\"'](?<chapterUrl>(?:(?:https?:)?//[^\"'/]+)?/manga/{slug}/(?:[vV](?:ol|olume)?[-_.]?[0-9]{1,4}/)?chapter-(?<chapterNumber>[0-9]{1,6}(?:[._-][0-9]{1,6})?)-the-gate/?)[\"']"}},
-"importedAt": 1796122230600,
+"importedAt": 1796122231109,
 "origin": "user"
 },
 {
 "id": "plain-added.example",
 "profile": {"profileFormat":2,"id":"plain-added.example","name":"Plain Added","engine":"generic","numberingKind":"chapter","origin":"https://plain-added.example","domains":["plain-added.example","www.plain-added.example"],"languages":["en"],"capabilities":["chapters","manga"],"requestRateLimit":{"requests":3,"intervalMs":1000},"origins":["https://plain-added.example/*","https://www.plain-added.example/*"],"match":{"manga":"^/manga/([^/]+)/?$","chapter":"^/manga/([^/]+)/(?:[vV](?:ol|olume)?[-_.]?[0-9]{1,4}/)?chapter-([0-9]{1,6}(?:[._-][0-9]{1,6})?)/?$"},"series":{"urlTemplate":"/manga/{slug}","titlePattern":"property=\"og:title\" content=\"(?<title>[^\"]+)\"","coverPattern":"property=\"og:image\" content=\"(?<cover>[^\"]+)\""},"list":{"itemPattern":"href=[\"'](?<chapterUrl>(?:(?:https?:)?//[^\"'/]+)?/manga/{slug}/(?:[vV](?:ol|olume)?[-_.]?[0-9]{1,4}/)?chapter-(?<chapterNumber>[0-9]{1,6}(?:[._-][0-9]{1,6})?)/?)[\"']"}},
-"importedAt": 1796112314666,
+"importedAt": 1796112314950,
 "origin": "user"
 },
 {
 "id": "plain-on-bare.example",
 "profile": {"profileFormat":2,"id":"plain-on-bare.example","name":"Plain On Bare","engine":"generic","numberingKind":"chapter","origin":"https://plain-on-bare.example","domains":["plain-on-bare.example","www.plain-on-bare.example"],"languages":["en"],"capabilities":["chapters","manga"],"requestRateLimit":{"requests":3,"intervalMs":1000},"origins":["https://plain-on-bare.example/*","https://www.plain-on-bare.example/*"],"match":{"manga":"^/manga/([^/]+)/?$","chapter":"^/manga/([^/]+)/(?:[vV](?:ol|olume)?[-_.]?[0-9]{1,4}/)?chapter-([0-9]{1,6}(?:[._-][0-9]{1,6})?)/?$"},"series":{"urlTemplate":"/manga/{slug}","titlePattern":"property=\"og:title\" content=\"(?<title>[^\"]+)\"","coverPattern":"property=\"og:image\" content=\"(?<cover>[^\"]+)\""},"list":{"itemPattern":"href=[\"'](?<chapterUrl>(?:(?:https?:)?//[^\"'/]+)?/manga/{slug}/(?:[vV](?:ol|olume)?[-_.]?[0-9]{1,4}/)?chapter-(?<chapterNumber>[0-9]{1,6}(?:[._-][0-9]{1,6})?)/?)[\"']"}},
-"importedAt": 1796156841103,
+"importedAt": 1796161171039,
 "origin": "user"
 },
 {
 "id": "plain-on-www.example",
 "profile": {"profileFormat":2,"id":"plain-on-www.example","name":"Plain On Www","engine":"generic","numberingKind":"chapter","origin":"https://www.plain-on-www.example","domains":["www.plain-on-www.example"],"languages":["en"],"capabilities":["chapters","manga"],"requestRateLimit":{"requests":3,"intervalMs":1000},"origins":["https://www.plain-on-www.example/*"],"match":{"manga":"^/manga/([^/]+)/?$","chapter":"^/manga/([^/]+)/(?:[vV](?:ol|olume)?[-_.]?[0-9]{1,4}/)?chapter-([0-9]{1,6}(?:[._-][0-9]{1,6})?)/?$"},"series":{"urlTemplate":"/manga/{slug}","titlePattern":"property=\"og:title\" content=\"(?<title>[^\"]+)\"","coverPattern":"property=\"og:image\" content=\"(?<cover>[^\"]+)\""},"list":{"itemPattern":"href=[\"'](?<chapterUrl>(?:(?:https?:)?//[^\"'/]+)?/manga/{slug}/(?:[vV](?:ol|olume)?[-_.]?[0-9]{1,4}/)?chapter-(?<chapterNumber>[0-9]{1,6}(?:[._-][0-9]{1,6})?)/?)[\"']"}},
-"importedAt": 1796154676554,
+"importedAt": 1796159006466,
 "origin": "user"
 },
 {
 "id": "plain-then-all-added.example",
 "profile": {"profileFormat":2,"id":"plain-then-all-added.example","name":"Plain Then All Added","engine":"generic","numberingKind":"chapter","origin":"https://plain-then-all-added.example","domains":["plain-then-all-added.example","www.plain-then-all-added.example"],"languages":["en"],"capabilities":["chapters","manga"],"requestRateLimit":{"requests":3,"intervalMs":1000},"origins":["https://plain-then-all-added.example/*","https://www.plain-then-all-added.example/*"],"match":{"manga":"^/manga/([^/]+)/?$","chapter":"^/manga/([^/]+)/(?:[vV](?:ol|olume)?[-_.]?[0-9]{1,4}/)?chapter-([0-9]{1,6}(?:[._-][0-9]{1,6})?)/?$"},"series":{"urlTemplate":"/manga/{slug}","titlePattern":"property=\"og:title\" content=\"(?<title>[^\"]+)\"","coverPattern":"property=\"og:image\" content=\"(?<cover>[^\"]+)\""},"list":{"itemPattern":"href=[\"'](?<chapterUrl>(?:(?:https?:)?//[^\"'/]+)?/manga/{slug}/(?:[vV](?:ol|olume)?[-_.]?[0-9]{1,4}/)?chapter-(?<chapterNumber>[0-9]{1,6}(?:[._-][0-9]{1,6})?)/?)[\"']"}},
-"importedAt": 1796133405972,
+"importedAt": 1796133406700,
 "origin": "user"
 },
 {
 "id": "plain-then-bare.example",
 "profile": {"profileFormat":2,"id":"plain-then-bare.example","name":"Plain Then Bare","engine":"generic","numberingKind":"chapter","origin":"https://plain-then-bare.example","domains":["plain-then-bare.example","www.plain-then-bare.example"],"languages":["en"],"capabilities":["chapters","manga"],"requestRateLimit":{"requests":3,"intervalMs":1000},"origins":["https://plain-then-bare.example/*","https://www.plain-then-bare.example/*"],"match":{"manga":"^/manga/([^/]+)/?$","chapter":"^/manga/([^/]+)/(?:[vV](?:ol|olume)?[-_.]?[0-9]{1,4}/)?chapter-([0-9]{1,6}(?:[._-][0-9]{1,6})?)/?$"},"series":{"urlTemplate":"/manga/{slug}","titlePattern":"property=\"og:title\" content=\"(?<title>[^\"]+)\"","coverPattern":"property=\"og:image\" content=\"(?<cover>[^\"]+)\""},"list":{"itemPattern":"href=[\"'](?<chapterUrl>(?:(?:https?:)?//[^\"'/]+)?/manga/{slug}/(?:[vV](?:ol|olume)?[-_.]?[0-9]{1,4}/)?chapter-(?<chapterNumber>[0-9]{1,6}(?:[._-][0-9]{1,6})?)/?)[\"']"}},
-"importedAt": 1796161177700,
+"importedAt": 1796165507651,
 "origin": "user"
 },
 {
 "id": "plain-then-www.example",
 "profile": {"profileFormat":2,"id":"plain-then-www.example","name":"Plain Then Www","engine":"generic","numberingKind":"chapter","origin":"https://www.plain-then-www.example","domains":["www.plain-then-www.example"],"languages":["en"],"capabilities":["chapters","manga"],"requestRateLimit":{"requests":3,"intervalMs":1000},"origins":["https://www.plain-then-www.example/*"],"match":{"manga":"^/manga/([^/]+)/?$","chapter":"^/manga/([^/]+)/(?:[vV](?:ol|olume)?[-_.]?[0-9]{1,4}/)?chapter-([0-9]{1,6}(?:[._-][0-9]{1,6})?)/?$"},"series":{"urlTemplate":"/manga/{slug}","titlePattern":"property=\"og:title\" content=\"(?<title>[^\"]+)\"","coverPattern":"property=\"og:image\" content=\"(?<cover>[^\"]+)\""},"list":{"itemPattern":"href=[\"'](?<chapterUrl>(?:(?:https?:)?//[^\"'/]+)?/manga/{slug}/(?:[vV](?:ol|olume)?[-_.]?[0-9]{1,4}/)?chapter-(?<chapterNumber>[0-9]{1,6}(?:[._-][0-9]{1,6})?)/?)[\"']"}},
-"importedAt": 1796159941666,
+"importedAt": 1796164271617,
 "origin": "user"
 },
 {
 "id": "query-added.example",
 "profile": {"profileFormat":2,"id":"query-added.example","name":"Query Added","engine":"generic","numberingKind":"chapter","origin":"https://query-added.example","domains":["query-added.example","www.query-added.example"],"languages":["en"],"capabilities":["chapters","manga"],"requestRateLimit":{"requests":3,"intervalMs":1000},"origins":["https://query-added.example/*","https://www.query-added.example/*"],"match":{"manga":"^/manga/([^/]+)/?$","chapter":"^/manga/([^/]+)/(?:[vV](?:ol|olume)?[-_.]?[0-9]{1,4}/)?chapter-([0-9]{1,6}(?:[._-][0-9]{1,6})?)/?$"},"series":{"urlTemplate":"/manga/{slug}","titlePattern":"property=\"og:title\" content=\"(?<title>[^\"]+)\"","coverPattern":"property=\"og:image\" content=\"(?<cover>[^\"]+)\""},"list":{"itemPattern":"href=[\"'](?<chapterUrl>(?:(?:https?:)?//[^\"'/]+)?/manga/{slug}/(?:[vV](?:ol|olume)?[-_.]?[0-9]{1,4}/)?chapter-(?<chapterNumber>[0-9]{1,6}(?:[._-][0-9]{1,6})?)/?)[\"']"},"listSource":"on-visit"},
-"importedAt": 1796125946729,
+"importedAt": 1796125947453,
 "origin": "user"
 },
 {
 "id": "title-added.example",
 "profile": {"profileFormat":2,"id":"title-added.example","name":"Title Added","engine":"generic","numberingKind":"chapter","origin":"https://title-added.example","domains":["title-added.example","www.title-added.example"],"languages":["en"],"capabilities":["chapters","manga"],"requestRateLimit":{"requests":3,"intervalMs":1000},"origins":["https://title-added.example/*","https://www.title-added.example/*"],"match":{"manga":"^/manga/([^/]+)/?$","chapter":"^/manga/([^/]+)/(?:[vV](?:ol|olume)?[-_.]?[0-9]{1,4}/)?chapter-([0-9]{1,6}(?:[._-][0-9]{1,6})?)-the-storm/?$"},"series":{"urlTemplate":"/manga/{slug}","titlePattern":"property=\"og:title\" content=\"(?<title>[^\"]+)\"","coverPattern":"property=\"og:image\" content=\"(?<cover>[^\"]+)\""},"list":{"itemPattern":"href=[\"'](?<chapterUrl>(?:(?:https?:)?//[^\"'/]+)?/manga/{slug}/(?:[vV](?:ol|olume)?[-_.]?[0-9]{1,4}/)?chapter-(?<chapterNumber>[0-9]{1,6}(?:[._-][0-9]{1,6})?)-the-storm/?)[\"']"}},
-"importedAt": 1796119755526,
+"importedAt": 1796119755556,
 "origin": "user"
 },
 {
 "id": "title-then-plain-added.example",
 "profile": {"profileFormat":2,"id":"title-then-plain-added.example","name":"Title Then Plain Added","engine":"generic","numberingKind":"chapter","origin":"https://title-then-plain-added.example","domains":["title-then-plain-added.example","www.title-then-plain-added.example"],"languages":["en"],"capabilities":["chapters","manga"],"requestRateLimit":{"requests":3,"intervalMs":1000},"origins":["https://title-then-plain-added.example/*","https://www.title-then-plain-added.example/*"],"match":{"manga":"^/manga/([^/]+)/?$","chapter":"^/manga/([^/]+)/(?:[vV](?:ol|olume)?[-_.]?[0-9]{1,4}/)?chapter-([0-9]{1,6}(?:[._-][0-9]{1,6})?)-the-storm/?$"},"series":{"urlTemplate":"/manga/{slug}","titlePattern":"property=\"og:title\" content=\"(?<title>[^\"]+)\"","coverPattern":"property=\"og:image\" content=\"(?<cover>[^\"]+)\""},"list":{"itemPattern":"href=[\"'](?<chapterUrl>(?:(?:https?:)?//[^\"'/]+)?/manga/{slug}/(?:[vV](?:ol|olume)?[-_.]?[0-9]{1,4}/)?chapter-(?<chapterNumber>[0-9]{1,6}(?:[._-][0-9]{1,6})?)-the-storm/?)[\"']"}},
-"importedAt": 1796134646518,
+"importedAt": 1796134647235,
 "origin": "user"
 },
 {
 "id": "word-as-folder-added.example",
 "profile": {"profileFormat":2,"id":"word-as-folder-added.example","name":"Word As Folder Added","engine":"generic","numberingKind":"chapter","origin":"https://word-as-folder-added.example","domains":["word-as-folder-added.example","www.word-as-folder-added.example"],"languages":["en"],"capabilities":["chapters","manga"],"requestRateLimit":{"requests":3,"intervalMs":1000},"origins":["https://word-as-folder-added.example/*","https://www.word-as-folder-added.example/*"],"match":{"manga":"^/manga/([^/]+)/?$","chapter":"^/manga/([^/]+)/chapter/([0-9]{1,6}(?:[._-][0-9]{1,6})?)/?$"},"series":{"urlTemplate":"/manga/{slug}","titlePattern":"property=\"og:title\" content=\"(?<title>[^\"]+)\"","coverPattern":"property=\"og:image\" content=\"(?<cover>[^\"]+)\""},"list":{"itemPattern":"href=[\"'](?<chapterUrl>(?:(?:https?:)?//[^\"'/]+)?/manga/{slug}/chapter/(?<chapterNumber>[0-9]{1,6}(?:[._-][0-9]{1,6})?)/?)[\"']"}},
-"importedAt": 1796128443808,
+"importedAt": 1796128444538,
 "origin": "user"
 }
 ],

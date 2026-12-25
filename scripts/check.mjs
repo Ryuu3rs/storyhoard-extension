@@ -2,15 +2,30 @@
 // runs side by side. The tests run after that on their own, because some have time limits. All steps finish even when
 // one fails, so one run shows every problem. On a CI runner, which has few processors, they run one by one and
 // without caches.
+// With --short it is the check before a push: no builds, and only the tests that the branch's changes can reach. The
+// full check of every pull request runs on GitHub.
 import { spawn } from "node:child_process"
 
 const onCi = Boolean(process.env.CI)
+const short = process.argv.includes("--short")
 const cache = name => (onCi ? "" : `--cache --cache-strategy content --cache-location node_modules/.cache/${name}`)
 const steps = {
     format: `npx prettier --check . ${cache("prettier-check")}`,
     lint: `npx eslint . ${cache("eslint-check")}`,
-    "types and builds": "npm run typecheck && npm run build && npm run build:firefox && npm run check:bundle-budget"
+    ...(short
+        ? { types: "npm run typecheck" }
+        : {
+              "types and builds":
+                  "npm run typecheck && npm run build && npm run build:firefox && npm run check:bundle-budget"
+          })
 }
+// The packages that vitest tests. The two servers have a few quick tests of another kind, which GitHub runs.
+const tested = ["apps/extension", "contracts", "normalize", "source-engine", "source-sdk", "sources", "test-fixtures"]
+    .map(name => `--workspace ${name.includes("/") ? name : `packages/${name}`}`)
+    .join(" ")
+const tests = short
+    ? ["tests of what changed", `npm exec ${tested} -- vitest run --changed origin/main --passWithNoTests`]
+    : ["tests", "npm run test"]
 
 function run(command) {
     return new Promise(resolve => {
@@ -32,7 +47,7 @@ async function step([name, command]) {
 }
 if (onCi) for (const entry of Object.entries(steps)) await step(entry)
 else await Promise.all(Object.entries(steps).map(step))
-await step(["tests", "npm run test"])
+await step(tests)
 for (const { name, output } of failed) console.log(`\n===== ${name} =====\n${output.trimEnd()}`)
 if (failed.length > 0) console.log(`\ncheck failed: ${failed.map(step => step.name).join(", ")}`)
 process.exit(failed.length > 0 ? 1 : 0)

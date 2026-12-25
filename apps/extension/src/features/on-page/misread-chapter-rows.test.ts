@@ -174,7 +174,7 @@ describe("a chapter an older release filed under a number it misread, opened aga
 
     it.each([
         [14.2, 14, "/chapter-14-2-years-later"],
-        [12.5, 12, "/chapter-12-5-the-title"],
+        [12.2, 12, "/chapter-12-2-the-title"],
         [12.105, 12, "/chapter-12-105"],
         [12.2024, 12, "/chapter-12-2024-01-05"]
     ])("moves the row filed as %d onto chapter %d (%s), once", async (wrong, right, path) => {
@@ -646,21 +646,23 @@ describe("a half chapter with a title in its address", () => {
     })
 
     it("stays, and is the one read, when a list brings the whole one while the visit is being saved", async () => {
-        await keptBefore("added", [[12.5, HALF]], { latestChapterNumber: 12.5, lastReadChapterNumber: 11 })
+        // A half (12.5) is known by its own row, any other part by the whole chapter beside it.
+        const PART = at("/chapter-12-2-the-extra")
+        await keptBefore("added", [[12.2, PART]], { latestChapterNumber: 12.2, lastReadChapterNumber: 11 })
         await db.progress.clear()
         onceVisitSaved = async () => {
             const [saved] = await db.chapters.where("sortKey").equals(12).toArray()
-            expect(saved).toMatchObject({ url: HALF })
+            expect(saved).toMatchObject({ url: PART })
             await recordObservedChapters({ mangaId: ids.added, chapters: [{ ...saved!, url: WHOLE }] })
         }
-        await captureChapter(HALF)
+        await captureChapter(PART)
         const { progress, history } = await stored()
         expect(await addresses()).toEqual([
             [12, WHOLE],
-            [12.5, HALF]
+            [12.2, PART]
         ])
-        expect(progress.map(row => row.chapterId)).toEqual([rowId("added", 12.5)])
-        expect(history.filter(event => event.occurredAt <= 5 && event.chapterId === rowId("added", 12.5))).toHaveLength(
+        expect(progress.map(row => row.chapterId)).toEqual([rowId("added", 12.2)])
+        expect(history.filter(event => event.occurredAt <= 5 && event.chapterId === rowId("added", 12.2))).toHaveLength(
             2
         )
     })
@@ -798,14 +800,27 @@ describe("a half chapter with a title in its address", () => {
         expect([title.lastReadChapterNumber, unreadChapterCount(title)]).toEqual([14.9, 0])
     })
 
-    it("counts as the whole chapter when that one is only seen after it was opened", async () => {
+    it.each(EVERY_WAY)("stays when nothing else tells it is one, on every visit (%s, %s)", async (site, how) => {
+        await keptBefore(site, [[12.5, HALF]], { latestChapterNumber: 12.5, lastReadChapterNumber: 12.5 })
+        for (let i = 0; i < 3; i++) {
+            await visits[site][how]!(HALF)
+            expect(await addresses()).toEqual([[12.5, HALF]])
+        }
+        const { title, progress } = await stored()
+        expect(progress.map(row => row.chapterId)).toEqual([rowId(site, 12.5)])
+        expect(title).toMatchObject({ latestChapterNumber: 12.5, lastReadChapterNumber: 12.5 })
+    })
+
+    it("stays when the whole one is only seen after it was opened", async () => {
         await keptBefore("detected", [[12.5, HALF]], { latestChapterNumber: 12.5, lastReadChapterNumber: 12.5 })
         await visitDetected(HALF)
-        expect(await addresses()).toEqual([[12, HALF]])
         await showList(HALF, [WHOLE, HALF])
         await visitDetected(HALF)
         const { title, progress, history } = await stored()
-        expect(await addresses()).toEqual([[12, WHOLE]])
+        expect(await addresses()).toEqual([
+            [12, WHOLE],
+            [12.5, HALF]
+        ])
         expect(progress).toMatchObject([{ completed: true }])
         expect(history.filter(event => event.occurredAt === 5)).toHaveLength(1)
         expect([title.lastReadChapterNumber, unreadChapterCount(title)]).toEqual([12.5, 0])

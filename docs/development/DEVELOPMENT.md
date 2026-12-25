@@ -37,6 +37,7 @@ npm run build:firefox
 
 ```powershell
 npm run check        # format:check + lint + typecheck + both builds + tests (the CI gate)
+npm run check:short  # before a push: format, lint, types and the tests of what changed
 npm run typecheck
 npm run test
 ```

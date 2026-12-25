@@ -3,8 +3,8 @@
 // a reader site the user has not followed (a detected page, which has no registered source at all).
 // The page is untrusted, so nothing it reports is stored as given: every link must be a chapter of this
 // site on one of its own origins, the number is the one its address spells out (the link's visible text
-// only when the address names none), one address is one chapter, the batch is bounded, and a lone link
-// far past everything else cannot move the latest chapter.
+// only when the address names none, or can be read both ways, see halfNamedBy), one address is one chapter,
+// the batch is bounded, and a lone link far past everything else cannot move the latest chapter.
 
 import type { ChapterRecord } from "@amr/contracts"
 import {
@@ -22,6 +22,7 @@ import {
 } from "@amr/source-sdk"
 import { db, trackTitles } from "../../core/db/database"
 import { dropRenumberedRows, foldVisitRows, partsFiledWhole, underTheirHalves } from "../../core/repositories/chapters"
+import { halfNamedBy } from "../../core/chapter-number"
 import { MAX_GAP, isVisitRow } from "../../core/chapter-urls"
 import { notifyNewChapters } from "../updates"
 import { sanitizePageText } from "../../core/page-text"
@@ -123,11 +124,11 @@ export function chaptersFromObservedList(
         seenUrls.add(address)
         const label = sanitizePageText(sanitizeScrapedText(item.text), MAX_TITLE_LENGTH)
         const read = input.numberFromUrl ? (input.numberOf ? input.numberOf(url) : numberInUrl(url)) : undefined
-        const half = usableNumber(read) ? halfOf(address, read) : undefined
+        const half = usableNumber(read) ? (halfOf(address, read) ?? halfNamedBy(label, address, read)) : undefined
         const fromUrl = half === undefined ? read : Number(half)
         const number = usableNumber(fromUrl) ? fromUrl : parseChapterLabel(label).number
         if (!usableNumber(number)) continue
-        const numStr = half ?? String(number)
+        const numStr = String(half ?? number)
         const listed = byNumber.get(numStr)
         if (listed && !(number === fromUrl && isPlainerAddress(address, listed.url, number))) continue
         byNumber.set(numStr, {

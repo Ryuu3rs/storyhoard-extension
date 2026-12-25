@@ -5,7 +5,8 @@ export default defineConfig({
     testMatch: "*.test.js",
     // Four browsers at a time on a busy PC can take 20 s to start, which is not a hang.
     timeout: process.env.CI ? 30_000 : 60_000,
-    retries: process.env.CI ? 1 : 0,
+    // A test that fails once in a while is a fault to find, not one to try again.
+    retries: 0,
     // Every test has its own profile, extension copy and port. CI splits the files over machines instead.
     workers: process.env.CI ? 1 : 4,
     reporter: process.env.CI

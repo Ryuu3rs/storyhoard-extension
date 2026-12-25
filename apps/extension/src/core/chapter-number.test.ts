@@ -171,13 +171,23 @@ describe("realHalfOf", () => {
         expect(realHalfOf(`${half.url}/`, 12, [half, row(12, "chapter-12")])).toBe(half)
     })
 
+    it("is the row that says 12.5 with nothing beside it", () => {
+        expect(realHalfOf(half.url, 12, [row(11, "chapter-11"), half])).toBe(half)
+    })
+
+    const part = row(12.2, "chapter-12-2-years-later")
     it.each([
-        ["no row is the whole chapter", [row(11, "chapter-11"), half]],
-        ["the whole one is at the same address", [row(12, "chapter-12-5-the-extra"), half]],
+        ["no row is the whole chapter", [row(11, "chapter-11"), part]],
+        ["the whole one is at the same address", [row(12, "chapter-12-2-years-later"), part]],
         [
             "the whole one is the same page shown another way",
-            [row(12, "chapter-12-5-the-extra/?style=list#page-2"), half]
-        ],
+            [row(12, "chapter-12-2-years-later/?style=list#page-2"), part]
+        ]
+    ])("is not a part when %s", (_why, rows) => {
+        expect(realHalfOf(part.url, 12, rows)).toBeUndefined()
+    })
+
+    it.each([
         ["no row has the half number", [row(12, "chapter-12")]],
         ["another address has the half number", [row(12, "chapter-12"), row(12.5, "chapter-12-5-another")]],
         ["the row has another part", [row(12, "chapter-12"), row(12.6, "chapter-12-5-the-extra")]]

@@ -162,20 +162,20 @@ jobs:
     browser-smoke-builds:
         name: Browser smoke (${{ matrix.label }})
         needs: build
-        # Pinned to 24.04 LTS: ubuntu-latest moved to 26.04, which Playwright's
-        # `install --with-deps` does not support yet ("does not support chromium on
-        # ubuntu26.04-x64"). Revisit when the bundled Playwright gains 26.04 support.
+        # Pinned to 24.04 LTS: the bundled Playwright has no browsers for 26.04 yet. The image comes with Chrome and
+        # Firefox, so the libraries they need are there. `--with-deps` fetched them again from a package server that
+        # was at times so slow that a job ran into its time limit before its first test.
         runs-on: ubuntu-24.04
         timeout-minutes: 20
         strategy:
             fail-fast: false
             matrix:
                 include:
-                    - { label: chromium 1 of 4, id: chromium-1, run: test:chromium -- --shard=1/4 }
-                    - { label: chromium 2 of 4, id: chromium-2, run: test:chromium -- --shard=2/4 }
-                    - { label: chromium 3 of 4, id: chromium-3, run: test:chromium -- --shard=3/4 }
-                    - { label: chromium 4 of 4, id: chromium-4, run: test:chromium -- --shard=4/4 }
-                    - { label: firefox, id: firefox, run: test:firefox }
+                    - { label: chromium 1 of 4, id: chromium-1, browser: chromium, run: test:chromium -- --shard=1/4 }
+                    - { label: chromium 2 of 4, id: chromium-2, browser: chromium, run: test:chromium -- --shard=2/4 }
+                    - { label: chromium 3 of 4, id: chromium-3, browser: chromium, run: test:chromium -- --shard=3/4 }
+                    - { label: chromium 4 of 4, id: chromium-4, browser: chromium, run: test:chromium -- --shard=4/4 }
+                    - { label: firefox, id: firefox, browser: firefox, run: test:firefox }
         env:
             AMR_EXPECT_BUILD: neutral
 
@@ -203,9 +203,10 @@ jobs:
               working-directory: tooling/browser-tests/runner
               run: npm ci --workspaces=false
 
-            - name: Install browsers
+            - name: Install browser
+              timeout-minutes: 5
               working-directory: tooling/browser-tests/runner
-              run: npx playwright install --with-deps chromium firefox
+              run: npx playwright install ${{ matrix.browser }}
 
             - name: Manifest policy
               run: npm run test:manifest --workspace @amr/browser-tests

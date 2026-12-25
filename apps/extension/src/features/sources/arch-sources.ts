@@ -55,6 +55,7 @@ import {
 import { scheduleChapterListRefresh } from "../updates"
 import { fetchChapterHtmlViaTab } from "./tab-fetch"
 import { detectedTitleLinks, titleAt } from "./title-on-site"
+import { halfNamedBy } from "../../core/chapter-number"
 import { diag } from "../../core/log"
 import { seriesAddressesOf, seriesKeyOfChapterAddress, seriesKeyOfSeriesAddress } from "./chapter-address"
 import { withChapterShapes } from "./chapter-shapes"
@@ -152,7 +153,7 @@ export function registerProfile(stored: SiteProfile, learnedShapes: readonly str
     const base = isArchBuild() ? profile : withoutImageExtraction(profile)
     const effective = { ...base, origin: bareOrigin(base.origin) }
     const adapter = withChapterShapes(
-        createAdapterFromProfile(effective),
+        createAdapterFromProfile(effective, halfNamedBy),
         otherChapterShapes.map(chapter =>
             createAdapterFromProfile({ ...effective, match: { ...effective.match, chapter } })
         )
