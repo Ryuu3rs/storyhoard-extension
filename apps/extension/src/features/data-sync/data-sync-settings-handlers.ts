@@ -62,8 +62,8 @@ export const dataSyncSettingsHandlers: HandlerMap = {
     "data:import": async request => {
         // Pre-import safety net: snapshot the current library before applying any
         // mutation, so a bad import/merge can always be undone via data:backup:restore.
-        await createBackup("pre-import")
-        return rewriteLibrary(account => importDatabase(request.envelope, request.resolutions, { account }))
+        const point = await createBackup("pre-import", true)
+        return rewriteLibrary(account => importDatabase(request.envelope, request.resolutions, { account, point }))
     },
     ...(LAB_BUILD ? { "data:seed": () => seedDatabase(sampleEntries(Date.now())) } : {}),
     // Response: BackupSummary[] = { id, createdAt, reason }[] - small and safe to

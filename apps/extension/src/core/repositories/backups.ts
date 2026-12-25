@@ -38,7 +38,7 @@ import {
     historyEventSchema,
     pageBookmarkSchema
 } from "../validate"
-import { FIELD_GROUPS, RESET_STAMPS } from "./title-fields"
+import { FIELD_GROUPS, RESET_STAMPS, markImported, readerValues } from "./title-fields"
 import { mergeTitleRows } from "./titles"
 import { incomingArchProfileRow } from "./sources"
 import { sanitizeVersion } from "./versions"
@@ -194,7 +194,7 @@ export async function exportDatabase(): Promise<LibraryExportEnvelope> {
     } as const
 }
 
-const LOCAL_ONLY_FIELDS = ["autoAddedAt", "placedAt", "restoredAt", "pageName"] as const
+const LOCAL_ONLY_FIELDS = ["autoAddedAt", "placedAt", "restoredAt", "imported", "pageName"] as const
 
 function withoutLocalOnlyFields<T>(row: T): T {
     if (!row || typeof row !== "object" || !LOCAL_ONLY_FIELDS.some(field => field in row)) return row
@@ -711,11 +711,12 @@ async function followedElsewhere(
 }
 
 // `before` is the library a restore emptied before this. A title that was not in the library is marked as placed
-// here now, or an earlier removal the account holds would take it away again.
+// here now, or an earlier removal the account holds would take it away again. `point` is the restore point made before
+// this import.
 export async function importDatabase(
     value: unknown,
     resolutions: Record<string, ImportResolution> = {},
-    { before, account = NO_ACCOUNT }: { before?: LibraryBefore; account?: AccountSide } = {}
+    { before, account = NO_ACCOUNT, point }: { before?: LibraryBefore; account?: AccountSide; point?: number } = {}
 ): Promise<ImportResult> {
     const data = parseImportData(value)
     const placed: string[] = []
@@ -759,10 +760,13 @@ export async function importDatabase(
             } else {
                 const was = held.get(im.id)
                 if (was) mangaToWrite.push(keepPlacement(im, was))
-                else if (isFollowedElsewhere(im)) mangaToWrite.push(im)
                 else {
-                    placed.push(im.id)
-                    mangaToWrite.push({ ...im, placedAt: now, restoredAt: now })
+                    const row = markImported(im, point)
+                    if (isFollowedElsewhere(im)) mangaToWrite.push(row)
+                    else {
+                        placed.push(im.id)
+                        mangaToWrite.push({ ...row, placedAt: now, restoredAt: now })
+                    }
                 }
             }
         }
@@ -941,9 +945,9 @@ const SAFETY_MAX = 5
 // (see the data:import and sync:pull handlers in features/data-sync/data-sync-settings-handlers.ts) and,
 // with reason "auto", once a day by the daily backup alarm. No user prompt - zero
 // friction by design.
-export async function createBackup(reason: LibraryBackup["reason"]): Promise<number> {
+export async function createBackup(reason: LibraryBackup["reason"], marksAdded = false): Promise<number> {
     const envelope = await exportDatabase()
-    const id = await db.backups.add({ createdAt: Date.now(), reason, envelope })
+    const id = await db.backups.add({ createdAt: Date.now(), reason, envelope, ...(marksAdded ? { marksAdded } : {}) })
     await pruneBackups()
     return id!
 }
@@ -1141,14 +1145,69 @@ export async function restoreTitleFromBackup(backupId: number, mangaId: string):
     )
 }
 
+// Undoing an import takes out what it added and nobody touched since. Every other title that is not in the restore
+// point, one the import added that was read or changed since and one that came another way, stays with all it holds. Not
+// one that a title of the restore point became under another id: that one comes back under its old id. The account is not
+// told: another device may have read or changed the title since, and the account cannot say so yet, so a title it holds
+// comes back with the next sync.
+async function withOtherTitles(
+    { envelope }: LibraryBackup,
+    point: number,
+    held: readonly LibraryManga[]
+): Promise<LibraryBackup["envelope"]> {
+    const { data } = envelope
+    const inPoint = new Set(data.manga.map(title => title.id))
+    const others = held.filter(title => !inPoint.has(title.id))
+    const ids = others.map(title => title.id)
+    const here = new Set(held.map(title => title.id))
+    const comingBack = new Set(data.manga.filter(title => !here.has(title.id)).flatMap(nameKeysOf))
+    const rows = {
+        sourceLinks: await db.sourceLinks.bulkGet(ids).then(links => links.filter(link => link !== undefined)),
+        chapters: await db.chapters.where("mangaId").anyOf(ids).toArray(),
+        progress: await db.progress.where("mangaId").anyOf(ids).toArray(),
+        historyEvents: await db.historyEvents.where("mangaId").anyOf(ids).toArray(),
+        pageBookmarks: await db.pageBookmarks.filter(({ mangaId }) => !inPoint.has(mangaId)).toArray()
+    }
+    const lastUsed = new Map<string, number>()
+    const used = (mangaId: string, at: number) => lastUsed.set(mangaId, Math.max(at, lastUsed.get(mangaId) ?? 0))
+    for (const { mangaId, updatedAt } of rows.progress) used(mangaId, updatedAt)
+    for (const { mangaId, occurredAt } of rows.historyEvents) used(mangaId, occurredAt)
+    for (const { mangaId, addedAt } of rows.pageBookmarks) used(mangaId, addedAt)
+    const isUntouched = ({ imported, ...title }: LibraryManga) =>
+        imported !== undefined &&
+        imported.point >= point &&
+        imported.as === readerValues(title) &&
+        (lastUsed.get(title.id) ?? 0) <= imported.at
+    const manga = others
+        .filter(title => !isUntouched(title) && !nameKeysOf(title).some(key => comingBack.has(key)))
+        .map(({ imported: _imported, ...title }) => title)
+    const kept = new Set(manga.map(title => title.id))
+    const stays = <T extends { mangaId: string }>(list: readonly T[]) => list.filter(row => kept.has(row.mangaId))
+    const profiles = new Set((data.archProfiles ?? []).map(profile => profile.id))
+    const sites = (await db.archProfiles.bulkGet([...new Set(manga.map(title => title.sourceId))])).filter(
+        site => site !== undefined && !profiles.has(site.id)
+    ) as StoredArchProfile[]
+    return {
+        ...envelope,
+        data: {
+            ...data,
+            manga: [...data.manga, ...manga],
+            sourceLinks: [...data.sourceLinks, ...stays(rows.sourceLinks)],
+            chapters: [...data.chapters, ...stays(rows.chapters)],
+            progress: [...data.progress, ...stays(rows.progress)],
+            historyEvents: [...data.historyEvents, ...stays(rows.historyEvents)],
+            pageBookmarks: [...data.pageBookmarks, ...stays(rows.pageBookmarks)],
+            archProfiles: [...(data.archProfiles ?? []), ...sites]
+        }
+    }
+}
+
 export async function restoreBackup(id: number, account: AccountSide = NO_ACCOUNT): Promise<ImportResult> {
     const backup = await db.backups.get(id)
     if (!backup) throw new Error(`No backup found with id ${id}`)
-    // Read the envelope out into a local variable before taking the pre-restore
-    // snapshot below. createBackup() prunes to MAX_BACKUPS, which could delete this
+    // The row is read before taking the pre-restore snapshot below. createBackup() prunes to MAX_BACKUPS, which could delete this
     // very backup row (if the user has done 3+ restore cycles) - reading it first
     // means that pruning can never invalidate the data we're about to restore.
-    const envelope = backup.envelope
     // Restoring must actually undo, not merge - snapshot current state first (so the
     // restore itself is undoable), then replace current state with the backup's
     // snapshot wholesale instead of importDatabase's default merge-mode resolution
@@ -1187,6 +1246,7 @@ export async function restoreBackup(id: number, account: AccountSide = NO_ACCOUN
         () =>
             trackAllTitles(async () => {
                 const before = { titles: await db.manga.toArray(), since: backup.createdAt }
+                const envelope = backup.marksAdded ? await withOtherTitles(backup, id, before.titles) : backup.envelope
                 await clearImportableTables()
                 const result = await importDatabase(envelope, {}, { before, account })
                 // Covers/downloads are deliberately outside the backup envelope (see

@@ -531,7 +531,8 @@ function withoutFlags(row: SyncItem): SyncValues {
 
 // A restore, import or backup pull rewrites rows without the account seeing it, so the copy of what the
 // account showed no longer tells local edits apart. The next sync pulls everything again and the newer
-// value wins, as on a first sync, instead of every restored value going out as a fresh edit. A sync running at that
+// value wins, as on a first sync, instead of every restored value going out as a fresh edit. A field the rewrite left as
+// it was still tells: a change of the reader's in it that was not sent yet goes out. A sync running at that
 // moment ends and starts over: its answers are about the library as it was, and it must not push the restored values
 // before it has pulled. `rewrite` runs inside this, so no sync write falls between it and the reset, and only once the
 // next sync is sure to start over, so a write that fails later leaves nothing to be sent as an edit. It must not wait
@@ -542,6 +543,8 @@ export function resetSyncBaseline<T extends { undone: readonly string[]; placed:
     return changeAccount(async () => {
         const { shadowReady, pullCursor } = await getAccountProfile()
         const shadows = await readSyncShadows()
+        const rowsNow = async () => new Map((await db.manga.toArray()).map(row => [row.id, toSyncItem(row)]))
+        const before = await rowsNow()
         if (shadowReady) await updateAccountProfile({ shadowReady: false, pullCursor: undefined })
         await outdateSyncShadows("rewritten")
         let rewritten: T
@@ -556,7 +559,15 @@ export function resetSyncBaseline<T extends { undone: readonly string[]; placed:
             if (shadowReady) await updateAccountProfile({ shadowReady, pullCursor })
             throw error
         }
-        await outdateRewrittenShadows()
+        const after = await rowsNow()
+        const known = new Map(shadows.map(shadow => [shadow.clientId, shadow]))
+        await outdateRewrittenShadows(mangaId => {
+            const [was, is, shadow] = [before.get(mangaId), after.get(mangaId), known.get(mangaId)]
+            if (!was || !is || !shadow || shadow.gone) return {}
+            const told = shadow.outdated === "rewritten" ? (shadow.intact ?? []) : MERGED_FIELDS
+            const relinked = shadow.relinked || shadow.outdated === "relinked" || (!shadowReady && !shadow.outdated)
+            return { intact: told.filter(field => same(was[field], is[field])), ...(relinked ? { relinked } : {}) }
+        })
         // The account may have taken the removal of a title being added again, and the rewritten row no longer says it
         // was placed here after it. Saying so now lets the next sync add it again instead of removing it here.
         const placedAt = Date.now()

@@ -118,6 +118,7 @@ export const TITLE_FIELD_KIND = {
     autoAddedAt: "row-state",
     placedAt: "row-state",
     restoredAt: "row-state",
+    imported: "row-state",
     pageName: "row-state",
     chapterNumberingUnreliable: "row-state"
 } as const satisfies Record<TitleField, FieldKind>
@@ -148,6 +149,25 @@ export function hasReaderValues(row: Partial<LibraryManga>): boolean {
         return !Array.isArray(value) || value.length > 0
     })
 }
+
+// Fields that change without the reader: found, checked or paired with another.
+const NOT_BY_READER: readonly TitleField[] = ["manualTracking", "lastReadChapterId", "lastReadChapterUrl"]
+const TOUCHED_FIELDS = [...fieldsOf("read", "status", "user"), "progressResetAt", "sourceId", "mangaUrl"].filter(
+    field => !NOT_BY_READER.includes(field as TitleField)
+) as TitleField[]
+
+// What the reader has on a title, and where they read it, to tell later whether they did anything to it since.
+export const readerValues = (row: Partial<LibraryManga>): string =>
+    JSON.stringify(
+        TOUCHED_FIELDS.map(field => [field, row[field]] as const).filter(
+            ([, value]) =>
+                value !== undefined && value !== null && value !== "" && !(Array.isArray(value) && !value.length)
+        )
+    )
+
+// A title an import adds, marked with the restore point made before it. Without one the import cannot be undone.
+export const markImported = (row: LibraryManga, point: number | undefined): LibraryManga =>
+    point === undefined ? row : { ...row, imported: { point, at: Date.now(), as: readerValues(row) } }
 
 // What a chapter capture must keep from the stored row: everything except what the site says about the
 // series and the newest chapter, which follows its own rule (it only rises within one source).

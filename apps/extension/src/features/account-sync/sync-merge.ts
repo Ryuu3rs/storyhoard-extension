@@ -189,8 +189,14 @@ export type PullMerge = {
 // answered, which it may or may not have taken. `outdated` until the account shows the title again, and why:
 // "relinked" when the link is new, so the title may be gone from the account; "rewritten" when the library here was
 // replaced since (a restore or import), or the title has only been sent, so the values no longer say what was
-// changed here, only what the account held.
-export type KnownAccount = SyncValues & { sent?: SyncValues; outdated?: "relinked" | "rewritten" }
+// changed here, only what the account held. They still do for the `intact` fields, which the rewrite left as they were.
+// `relinked` when the link is new as well.
+export type KnownAccount = SyncValues & {
+    sent?: SyncValues
+    outdated?: "relinked" | "rewritten"
+    intact?: readonly MergedField[]
+    relinked?: true
+}
 
 // Whether a difference in a field is this device's edit rather than the account's. The side that still holds what
 // the account is known to hold did not change, so the other one's value stands: an account showing what was last
@@ -206,10 +212,10 @@ function isLocalEdit(
     remoteIsNewer: boolean
 ): boolean {
     if (known?.sent && field in known.sent && same(remote[field], known.sent[field])) return true
-    if (known && known.outdated !== "rewritten") {
+    if (known && (known.outdated !== "rewritten" || known.intact?.includes(field))) {
         const editedHere = !same(local[field], known[field])
         // Edits made while signed out are pushed late, so one made since on another device may be the newer.
-        const editedThere = known.outdated === "relinked" && !same(remote[field], known[field])
+        const editedThere = (known.relinked || known.outdated === "relinked") && !same(remote[field], known[field])
         return editedHere && !(editedThere && remoteIsNewer)
     }
     // A row put back from before the account last showed the title was not edited since: what differs is the old

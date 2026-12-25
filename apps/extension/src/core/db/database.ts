@@ -123,6 +123,9 @@ export type LibraryManga = MangaRecord & {
     // The same time when it was a restore or import that put the title back: it goes on from what it held, while one
     // the user placed here starts over. Local to this device too.
     restoredAt?: number
+    // On a title an import added: the restore point made before it, when it was added, and what the reader had on it
+    // then (see readerValues). Undoing the import takes it out while that still stands. Local to this device.
+    imported?: { point: number; at: number; as: string }
     // The name this title's own page gave it where version 0.35.3 would have cut "Read" or "Online" from it. While it is
     // still the title, a title of the same series that arrives under the cut name takes this one along (see
     // joinCutNames). Local to this device too.
@@ -205,6 +208,8 @@ export type LibraryBackup = {
         | "pre-source-change"
         | "pre-update"
         | "auto"
+    // Made before an import that marks the titles it adds, so restoring it can leave every other title alone.
+    marksAdded?: true
     envelope: Awaited<ReturnType<typeof exportDatabase>>
 }
 

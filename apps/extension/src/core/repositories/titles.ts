@@ -282,6 +282,7 @@ export function mergeTitleRows(
         primary.notes && other.notes ? joinNotes(primary.notes, other.notes) : (primary.notes ?? other.notes)
     )
     row["addedAt"] = firstAdded([primary, other])
+    delete row["imported"]
     return row as LibraryManga
 }
 

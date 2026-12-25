@@ -362,6 +362,18 @@ describe("mergePulled when what the account holds is not known for sure", () => 
         expect(kept).toEqual(["notes"])
     })
 
+    it("still counts a change in a field a restore or import left alone as an edit here", () => {
+        const known = { ...base, outdated: "rewritten" as const, intact: ["rating" as const] }
+        const mine = { ...base, rating: 5, notes: "from the file" }
+        const { changes, kept } = mergePulled(mine, known, account({ clientUpdatedAt: 9000 }), 6000)
+        expect(kept).toEqual(["rating"])
+        expect(changes).toMatchObject({ notes: "note" })
+        const theirs = account({ rating: 4, clientUpdatedAt: 9000 })
+        expect(mergePulled(mine, known, theirs, 6000).kept).toEqual(["rating"])
+        // Made while signed out, it may be the older of the two.
+        expect(mergePulled(mine, { ...known, relinked: true }, theirs, 6000).changes.rating).toBe(4)
+    })
+
     it("lets the newer row decide between two values when nothing is known", () => {
         const other = { ...base, rating: 5 }
         expect(mergePulled(base, undefined, other, 6000).kept).toEqual(["rating"])

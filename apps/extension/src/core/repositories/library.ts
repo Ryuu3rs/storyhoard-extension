@@ -34,6 +34,7 @@ import { libraryMangaSchema } from "../validate"
 import { isDistinctiveName } from "../name-key"
 import { hasNoSite, isDifferentWork } from "../work-identity"
 import { matchReadChapterId, misreadFrom } from "../chapter-number"
+import { markImported } from "./title-fields"
 
 // Merges two optional numbers, keeping the larger; returns undefined only when
 // BOTH are undefined. Replaces the `Math.max(a ?? 0, b ?? 0) || undefined` idiom,
@@ -919,6 +920,8 @@ export type ImportMergeOptions = {
     mergeMatches?: boolean
     // A match also takes the file's read progress when the file is ahead. Never lowers.
     raiseProgress?: boolean
+    // The restore point made before this import.
+    point?: number | undefined
 }
 
 const finitePositive = (n: number | undefined): n is number => typeof n === "number" && Number.isFinite(n) && n > 0
@@ -1010,7 +1013,7 @@ export async function mergeImportedManga(
     candidates: LibraryManga[],
     options: ImportMergeOptions = {}
 ): Promise<ImportPlan> {
-    const { dryRun = false, mergeMatches = false, raiseProgress = false } = options
+    const { dryRun = false, mergeMatches = false, raiseProgress = false, point } = options
     return db.transaction("rw", [db.manga, db.chapters], async () => {
         const all = await db.manga.toArray()
         const byId = new Map(all.map(m => [m.id, m]))
@@ -1157,7 +1160,7 @@ export async function mergeImportedManga(
                 }
                 await db.manga.update(id, update)
             }
-            if (toWrite.length > 0) await db.manga.bulkPut(toWrite)
+            if (toWrite.length > 0) await db.manga.bulkPut(toWrite.map(row => markImported(row, point)))
             return { rows, counts }
         })
     })

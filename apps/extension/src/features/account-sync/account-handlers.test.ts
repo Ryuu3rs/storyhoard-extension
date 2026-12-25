@@ -1940,10 +1940,13 @@ describe("restores and failures after the pull", () => {
     it("a restored older row takes the account's newer value instead of pushing its own", async () => {
         const { resetSyncBaseline } = await import("./account-handlers")
         const restored = manga({ id: "r1", title: "R1", updatedAt: 100, notes: "older" })
-        await db.manga.put(restored)
+        await db.manga.put({ ...restored, notes: "newer", updatedAt: 500 })
         await db.syncShadow.put({ ...toSyncItem(restored), notes: "newer", clientUpdatedAt: 500 })
         await linkedShadow({ pullCursor: "c9" })
-        await resetSyncBaseline(async () => ({ undone: [], placed: [] }))
+        await resetSyncBaseline(async () => {
+            await db.manga.put(restored)
+            return { undone: [], placed: [] }
+        })
         const pullUrls: string[] = []
         fetchMock.mockImplementation(async (input, init) => {
             const url = String(input)

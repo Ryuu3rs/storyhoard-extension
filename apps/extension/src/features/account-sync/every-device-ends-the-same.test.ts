@@ -857,6 +857,9 @@ describe("a library file imported on A", () => {
     }
     const importFile = (device: Device, envelope: unknown) =>
         on(device, () => (tick(), send(dataSyncSettingsHandlers, { type: "data:import", envelope, resolutions: {} })))
+    // One the undo takes out here comes back from the account as long as WEEB-104 is open.
+    const withoutUntouched = (...devices: Device[]) =>
+        titlesEverywhere(...devices).map(ids => ids.filter(id => id !== "untouched"))
     const undoImport = (device: Device) =>
         on(device, async () => {
             tick()
@@ -864,20 +867,16 @@ describe("a library file imported on A", () => {
             await send(dataSyncSettingsHandlers, { type: "data:backup:restore", id: point.id })
         })
 
-    scenario(
-        "keeps a rating that was not sent yet",
-        async random => {
-            const [a, b] = (await sharing(["A", "B"], title("x", { rating: 2 }), title("y"))) as [Device, Device]
-            const file = await fileWith(b, title("imported"))
-            for (const step of shuffled([() => rate(a, "x", 5), () => note(b, "x", "from B")], random)) await step()
-            await sync(b)
-            await importFile(a, file)
-            await syncTimes(2, a, b)
-            const values = [everywhere("x", "rating", a, b), everywhere("x", "notes", a, b)]
-            return { right: all(values[0]!, 5) && all(values[1]!, "from B"), ended: values }
-        },
-        { open: "WEEB-101" }
-    )
+    scenario("keeps a rating that was not sent yet", async random => {
+        const [a, b] = (await sharing(["A", "B"], title("x", { rating: 2 }), title("y"))) as [Device, Device]
+        const file = await fileWith(b, title("imported"))
+        for (const step of shuffled([() => rate(a, "x", 5), () => note(b, "x", "from B")], random)) await step()
+        await sync(b)
+        await importFile(a, file)
+        await syncTimes(2, a, b)
+        const values = [everywhere("x", "rating", a, b), everywhere("x", "notes", a, b)]
+        return { right: all(values[0]!, 5) && all(values[1]!, "from B"), ended: values }
+    })
     scenario(
         "and undone after it synced is gone everywhere",
         async random => {
@@ -892,6 +891,71 @@ describe("a library file imported on A", () => {
         },
         { open: "WEEB-104" }
     )
+    scenario("and read or rated since, on any device, stays when it is undone", async random => {
+        const [a, b] = (await sharing(["A", "B"], title("t"))) as [Device, Device]
+        await importFile(a, await fileWith(a, title("read"), title("rated"), title("untouched"), title("elsewhere")))
+        await syncTimes(1, a, b)
+        const acts = shuffled(
+            [() => readTo(a, "read", 5), () => rate(a, "rated", 4), () => rate(b, "elsewhere", 3)],
+            random
+        )
+        for (const act of acts) {
+            await act()
+            if (random() < 0.3) await sync(random() < 0.5 ? a : b)
+        }
+        await undoImport(a)
+        const left = titlesOf(a).map(({ id }) => id)
+        await syncTimes(1, ...shuffled([a, b], random))
+        await syncTimes(2, a, b)
+        const ended = [
+            withoutUntouched(a, b),
+            everywhere("read", "lastReadChapterNumber", a, b),
+            everywhere("rated", "rating", a, b),
+            everywhere("elsewhere", "rating", a, b)
+        ]
+        return {
+            right:
+                left.includes("read") &&
+                left.includes("rated") &&
+                !left.includes("untouched") &&
+                all(ended[0]!, ["elsewhere", "rated", "read", "t"]) &&
+                all(ended[1]!, 5) &&
+                all(ended[2]!, 4) &&
+                all(ended[3]!, 3),
+            ended: [left, ...ended]
+        }
+    })
+    scenario("and rated on B, which sends that only after the undo, stays", async random => {
+        const [a, b] = (await sharing(["A", "B"], title("t"))) as [Device, Device]
+        await importFile(a, await fileWith(a, title("imported")))
+        await syncTimes(1, a, b)
+        await rate(b, "imported", 3)
+        await undoImport(a)
+        await syncTimes(1, ...shuffled([a, b], random))
+        await syncTimes(2, a, b)
+        return ends(everywhere("imported", "rating", a, b), 3)
+    })
+    scenario("that the account already had stays when it is undone", async random => {
+        const [a, b] = (await sharing(["A", "B"], title("t"))) as [Device, Device]
+        await on(b, () => (tick(), db.manga.put(title("shared"))))
+        const file = await fileWith(a, title("shared"), title("untouched"))
+        for (const step of shuffled([() => sync(b), () => importFile(a, file)], random)) await step()
+        await sync(b)
+        await syncTimes(1, a, b)
+        await undoImport(a)
+        await syncTimes(2, ...shuffled([a, b], random))
+        return ends(withoutUntouched(a, b), ["shared", "t"])
+    })
+    scenario("undone and put back is everywhere again", async random => {
+        const [a, b] = (await sharing(["A", "B"], title("t"))) as [Device, Device]
+        await importFile(a, await fileWith(a, title("imported")))
+        await syncTimes(1, ...shuffled([a, b], random))
+        await undoImport(a)
+        if (random() < 0.5) await syncTimes(1, ...shuffled([a, b], random))
+        await undoImport(a)
+        await syncTimes(2, ...shuffled([a, b], random))
+        return ends(titlesEverywhere(a, b), ["imported", "t"])
+    })
 })
 
 it("no order of a scenario broke off", () => {

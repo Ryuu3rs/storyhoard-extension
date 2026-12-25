@@ -43,17 +43,27 @@ export async function outdateSyncShadows(since: NonNullable<KnownAccount["outdat
     await markShadows(since, true)
 }
 
-// The same after a restore or import wrote the library: a title it put back is the copy the account showed.
-export async function outdateRewrittenShadows(): Promise<void> {
-    await markShadows("rewritten", false)
+type StillTold = Pick<KnownAccount, "intact" | "relinked">
+
+// The same after a restore or import wrote the library: a title it put back is the copy the account showed. `told`
+// answers what the shadow of a title still tells.
+export async function outdateRewrittenShadows(told: (mangaId: string) => StillTold): Promise<void> {
+    await markShadows("rewritten", false, told)
 }
 
-async function markShadows(since: NonNullable<KnownAccount["outdated"]>, addedSince: boolean): Promise<void> {
+async function markShadows(
+    since: NonNullable<KnownAccount["outdated"]>,
+    addedSince: boolean,
+    told?: (mangaId: string) => StillTold
+): Promise<void> {
     await db.transaction("rw", db.manga, db.syncShadow, async () => {
         const here = new Set(await db.manga.toCollection().primaryKeys())
         if (addedSince) await db.syncShadow.filter(shadow => Boolean(shadow.gone) && here.has(shadow.clientId)).delete()
         await db.syncShadow.toCollection().modify(shadow => {
-            if (since === "rewritten") delete shadow.sent
+            if (since === "rewritten") {
+                for (const field of ["sent", "intact", "relinked"] as const) delete shadow[field]
+                Object.assign(shadow, told?.(shadow.clientId))
+            }
             if (shadow.outdated !== "rewritten") shadow.outdated = since
             if (here.has(shadow.clientId)) delete shadow.gone
             else shadow.gone = true
