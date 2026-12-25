@@ -35,9 +35,10 @@ export function parseChapterNumber(raw: string | null | undefined): number | und
     return Number.isFinite(parsed) ? parsed : undefined
 }
 
-// One text for a chapter number however it is written: "010" and "10.0" are 10. Part 10 ("13.10") is not part 1.
+// One text for a chapter number however it is written: "010" and "10.0" are 10. Part 10 ("13.10") is not part 1, and a
+// site that has "00" beside "0" has two chapters there.
 export function chapterNumberKey(written: string): string {
-    return written.replace(/^0+(?=\d)/, "").replace(/\.0+$/, "")
+    return written.replace(/\.0+$/, "").replace(/^0+(?=[1-9]|0\.)/, "")
 }
 
 // A bare integer at or above this is an internal database id, never a chapter number: no real series

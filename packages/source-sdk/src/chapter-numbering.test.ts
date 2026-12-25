@@ -199,10 +199,10 @@ describe("parseChapterNumber", () => {
     })
 })
 
-it("chapterNumberKey writes one chapter one way, and keeps part 10 beside part 1", () => {
+it("chapterNumberKey writes one chapter one way, and keeps part 10 beside part 1 and 00 beside 0", () => {
     const keys = ["10", "010", "10.0", "0010.00", "100", "0", "0.0", "00", "0.5", "00.5", "13.1", "13.10", "13.01"]
     expect(keys.map(chapterNumberKey)).toEqual([
-        ...["10", "10", "10", "10", "100", "0", "0", "0", "0.5", "0.5"],
+        ...["10", "10", "10", "10", "100", "0", "0", "00", "0.5", "0.5"],
         ...["13.1", "13.10", "13.01"]
     ])
 })
