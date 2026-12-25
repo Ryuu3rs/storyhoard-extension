@@ -49,7 +49,7 @@ export class FakeAniList {
         return entry
     }
 
-    async fetch(init: RequestInit | undefined): Promise<Response> {
+    async answer(init: RequestInit | undefined): Promise<Response> {
         const token = new Headers(init?.headers).get("Authorization")?.replace("Bearer ", "") ?? ""
         const { query, variables } = JSON.parse(String(init?.body)) as {
             query: string

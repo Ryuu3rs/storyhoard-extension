@@ -50,7 +50,7 @@ beforeEach(async () => {
             lookups.push(search)
             return lookup?.(search) ?? new Response(JSON.stringify({ data: { Page: { media: [] } } }), { status: 200 })
         }
-        return aniList.fetch(init)
+        return aniList.answer(init)
     })
     const { _resetProtectedStoreForTests } = await import("../../core/protected-store")
     await _resetProtectedStoreForTests()
@@ -308,9 +308,9 @@ describe("a sync decides from the title as it is when AniList has answered", () 
     it("nor when the background is stopped before AniList has answered", async () => {
         const background = await startBackground()
         const list = await settle(background, { statusPush: true, statusPull: true })
-        const answer = aniList.fetch.bind(aniList)
+        const answer = aniList.answer.bind(aniList)
         await new Promise<void>(stopped => {
-            aniList.fetch = async init => {
+            aniList.answer = async init => {
                 const response = await answer(init)
                 if (aniList.saved.at(-1) !== 2) return response
                 // AniList took the change, and nobody is left to hear it.
@@ -319,7 +319,7 @@ describe("a sync decides from the title as it is when AniList has answered", () 
             }
             void background.runAniListSync()
         })
-        aniList.fetch = answer
+        aniList.answer = answer
 
         await (await startBackground()).runAniListSync()
 

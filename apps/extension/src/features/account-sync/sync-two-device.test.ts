@@ -3231,7 +3231,7 @@ describe("AniList syncs that are cut off, on two devices of one AniList account"
         kept = new Map()
         const other = fetchMock.getMockImplementation()!
         fetchMock.mockImplementation(async (input, init) =>
-            String(input).startsWith("https://graphql.anilist.co") ? server.fetch(init) : other(input, init)
+            String(input).startsWith("https://graphql.anilist.co") ? server.answer(init) : other(input, init)
         )
         vi.stubGlobal("setTimeout", (run: () => void) => {
             run()
