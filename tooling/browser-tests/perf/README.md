@@ -29,7 +29,7 @@ bench below; Firefox runs `sw`, `app`, `refresh`, `keys` and `popup` (see [Firef
 | `sw`      | Service worker cold start in a fresh profile copy: `amr:sw-eval-end` ms, gate ms (`amr:gate-open` minus eval end), extension API calls up to the gate |
 | `app`     | `app.html` to `amr:app-library-painted`, long-task ms before it, and the worker's messages, handler ms, IndexedDB ms and bytes during the open        |
 | `refresh` | One title change (`library:rate`) with the app open: messages, handler ms, IndexedDB ms and rows, response bytes of the refresh it causes             |
-| `hidden`  | App tab behind another tab while 20 chapters are read (`reader:progress`): refreshes while hidden, and on return                                      |
+| `hidden`  | App tab behind another tab while 20 titles move forward (`library:numbers`): refreshes while hidden, and on return                                    |
 | `keys`    | Typing into library search: keydown to the frame after it, plus Event Timing entries over 16 ms                                                       |
 | `popup`   | `popup.html` to `amr:popup-interactive` (list rendered, then 200 ms with no long task), DOM nodes, object URLs, long-task ms                          |
 

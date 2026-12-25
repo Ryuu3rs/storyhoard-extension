@@ -17,16 +17,16 @@ type Form = {
 const inFolder = (series: string, ending: string) => `/manga/${series}/chapter-${ending}`
 const wholes = (ending: (number: number) => string, ...numbers: number[]) =>
     numbers.map((number): Chapter => [ending(number), number])
-const withHalves = (ending = ""): Pick<Form, "before" | "after"> => ({
+const withHalves = (ending = "", zeros = ""): Pick<Form, "before" | "after"> => ({
     before: [
-        [`10${ending}`, 10],
-        [`11${ending}`, 11],
-        [`11-5${ending}`, 11.5],
-        [`12${ending}`, 12]
+        [`${zeros}10${ending}`, 10],
+        [`${zeros}11${ending}`, 11],
+        [`${zeros}11-5${ending}`, 11.5],
+        [`${zeros}12${ending}`, 12]
     ],
     after: [
-        [`12-5${ending}`, 12.5],
-        [`13${ending}`, 13]
+        [`${zeros}12-5${ending}`, 12.5],
+        [`${zeros}13${ending}`, 13]
     ]
 })
 const written = (ending: (number: number) => string) => ({
@@ -111,7 +111,9 @@ export const FORMS = {
             ["13-5", 13.5],
             ["14", 14]
         ]
-    }
+    },
+    padded: withHalves("", "0"),
+    "padded-ending": withHalves("-vf", "0")
 } satisfies Record<string, Form> as Record<string, Form>
 
 export type ReaderSite = {

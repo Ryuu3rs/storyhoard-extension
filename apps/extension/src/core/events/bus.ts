@@ -75,7 +75,7 @@ export function createChangeBus(windowMs = CHANGE_WINDOW_MS): ChangeBus {
             try {
                 listener(wanted)
             } catch (error) {
-                console.error("[AMR] A change listener failed", error)
+                console.error("[StoryHoard] A change listener failed", error)
             }
         }
     }

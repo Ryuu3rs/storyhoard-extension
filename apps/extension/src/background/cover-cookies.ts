@@ -51,6 +51,6 @@ export async function applyCoverCookieRules(): Promise<void> {
             addRules: coverCookieRules(extensionInitiatorHost())
         })
     } catch (error) {
-        console.error("[AMR] Cover cookie rules failed", error)
+        console.error("[StoryHoard] Cover cookie rules failed", error)
     }
 }

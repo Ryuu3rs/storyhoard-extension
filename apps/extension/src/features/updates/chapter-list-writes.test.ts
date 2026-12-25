@@ -72,6 +72,7 @@ const { registerProfile, chapterListForUrl } = await import("../sources/arch-sou
 const { beginUserSourcesInit } = await import("../../background/user-sources-ready")
 const { switchSource, libraryHandlers } = await import("../library/handlers")
 const { readerHandlers } = await import("../on-page/handlers")
+const { readerPageHandlers } = await import("../on-page/reader-page-handlers")
 const { checkUpdates } = await import("./handlers")
 const { removeManga } = await import("../../core/repositories/library")
 const { linkMangaToUrl, saveLinkedChapters, startListReading } = await import("../../core/repositories/chapters")
@@ -215,7 +216,7 @@ const paths: Path[] = [
         name: "the reader's chapter list",
         list: series,
         read: async (host, mangaId) =>
-            readerHandlers["reader:chapters"]!(
+            readerPageHandlers["reader:chapters"]!(
                 { type: "reader:chapters", sourceId: host, sourceMangaId: SLUG, mangaUrl: series(host), mangaId },
                 {} as never
             )

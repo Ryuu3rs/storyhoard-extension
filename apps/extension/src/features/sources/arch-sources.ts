@@ -55,6 +55,7 @@ import {
 import { scheduleChapterListRefresh } from "../updates"
 import { fetchChapterHtmlViaTab } from "./tab-fetch"
 import { detectedTitleLinks, titleAt } from "./title-on-site"
+import { halfNamedBy } from "../../core/chapter-number"
 import { diag } from "../../core/log"
 import { seriesAddressesOf, seriesKeyOfChapterAddress, seriesKeyOfSeriesAddress } from "./chapter-address"
 import { withChapterShapes } from "./chapter-shapes"
@@ -146,13 +147,13 @@ export function registerProfile(stored: SiteProfile, learnedShapes: readonly str
     const drafted = profile === stored ? undefined : stored.match.chapter
     const otherChapterShapes = drafted === undefined ? learnedShapes : [...learnedShapes, drafted]
     if (resolvesToBundledAdapter(profile.id)) {
-        console.warn(`[AMR] Not registering profile "${profile.id}": it collides with a bundled source`)
+        console.warn(`[StoryHoard] Not registering profile "${profile.id}": it collides with a bundled source`)
         return false
     }
     const base = isArchBuild() ? profile : withoutImageExtraction(profile)
     const effective = { ...base, origin: bareOrigin(base.origin) }
     const adapter = withChapterShapes(
-        createAdapterFromProfile(effective),
+        createAdapterFromProfile(effective, halfNamedBy),
         otherChapterShapes.map(chapter =>
             createAdapterFromProfile({ ...effective, match: { ...effective.match, chapter } })
         )
@@ -363,7 +364,7 @@ async function seedRowProfile(seed: SiteProfile, row: StoredArchProfile): Promis
     if (row.derivedList === undefined) return seed
     const merged = withDerivedList(seed, row.derivedList)
     if (!merged) {
-        console.warn(`[AMR] Ignoring the derived chapter list stored for "${row.id}": it failed validation`)
+        console.warn(`[StoryHoard] Ignoring the derived chapter list stored for "${row.id}": it failed validation`)
         return seed
     }
     return (await holdsChosenAccess([`${bareOrigin(seed.origin)}/*`])) ? merged : seed
@@ -432,7 +433,7 @@ async function registerStoredRows(options: {
         const parsed = parseProfile(row.profile)
         if (!parsed.ok) continue
         if (row.id !== parsed.profile.id) {
-            console.warn(`[AMR] Skipping stored profile "${row.id}": row id does not match profile id`)
+            console.warn(`[StoryHoard] Skipping stored profile "${row.id}": row id does not match profile id`)
             continue
         }
         if (options.onlyUnresolved && resolvesToBundledAdapter(row.id)) continue
@@ -440,8 +441,8 @@ async function registerStoredRows(options: {
         if (!profile) {
             console.warn(
                 vouchedBySeed(row)
-                    ? `[AMR] Skipping stored profile "${row.id}": it no longer matches the migration seed`
-                    : `[AMR] Skipping stored profile "${row.id}": its origins are outside the allowed scope`
+                    ? `[StoryHoard] Skipping stored profile "${row.id}": it no longer matches the migration seed`
+                    : `[StoryHoard] Skipping stored profile "${row.id}": its origins are outside the allowed scope`
             )
             continue
         }
@@ -450,7 +451,9 @@ async function registerStoredRows(options: {
             continue
         }
         if (!(await holdsHostAccess(profile, options.isChosen))) {
-            console.warn(`[AMR] Skipping stored profile "${row.id}": host access for its origins was never granted`)
+            console.warn(
+                `[StoryHoard] Skipping stored profile "${row.id}": host access for its origins was never granted`
+            )
             continue
         }
         await noteFixedEnding(profile)

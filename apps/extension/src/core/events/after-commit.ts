@@ -7,7 +7,7 @@ export type RecordChange = (event: ChangeEvent) => void
 // Runs a write and emits what it recorded once the write has committed. A write that throws (its
 // transaction rolled back) emits nothing, and so does one that recorded nothing. Called inside an
 // outer transaction, it waits for the outermost one to commit, so a later rollback also emits nothing.
-// No Dexie hooks: a second subscriber on a table hook gets null in the minified build.
+// No Dexie hooks: a table hook gets one subscriber only (see core/db/database.ts).
 // Chained on Dexie's promise, not an async function: inside a transaction, a write that awaits a nested
 // afterCommit and then touches the database again would otherwise find its transaction committed.
 export function afterCommit<T>(run: (record: RecordChange) => Promise<T>, bus: ChangeBus = changeBus): Promise<T> {

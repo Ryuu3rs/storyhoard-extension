@@ -356,69 +356,22 @@ export class AmrDatabase extends Dexie {
 
     constructor() {
         super("all-mangas-reader")
+        // A version names only the tables it adds or gives other indexes; Dexie carries the rest forward.
         this.version(1).stores({
             manga: "id, normalizedTitle, sourceId, addedAt, updatedAt",
             chapters: "id, mangaId, sourceId, sortKey",
             progress: "chapterId, mangaId, updatedAt, completed"
         })
         this.version(2).stores({
-            manga: "id, normalizedTitle, sourceId, addedAt, updatedAt",
             sourceLinks: "mangaId, sourceId, sourceMangaId, updatedAt",
-            chapters: "id, mangaId, sourceId, sortKey",
-            progress: "chapterId, mangaId, updatedAt, completed",
             historyEvents: "++id, mangaId, chapterId, type, occurredAt"
         })
-        this.version(3).stores({
-            manga: "id, normalizedTitle, sourceId, addedAt, updatedAt",
-            sourceLinks: "mangaId, sourceId, sourceMangaId, updatedAt",
-            chapters: "id, mangaId, sourceId, sortKey",
-            progress: "chapterId, mangaId, updatedAt, completed",
-            historyEvents: "++id, mangaId, chapterId, type, occurredAt",
-            downloads: "chapterId, mangaId, downloadedAt"
-        })
-        this.version(4).stores({
-            manga: "id, normalizedTitle, sourceId, addedAt, updatedAt",
-            sourceLinks: "mangaId, sourceId, sourceMangaId, updatedAt",
-            chapters: "id, mangaId, sourceId, sortKey",
-            progress: "chapterId, mangaId, updatedAt, completed",
-            historyEvents: "++id, mangaId, chapterId, type, occurredAt",
-            downloads: "chapterId, mangaId, downloadedAt",
-            covers: "mangaId"
-        })
-        this.version(5).stores({
-            manga: "id, normalizedTitle, sourceId, addedAt, updatedAt",
-            sourceLinks: "mangaId, sourceId, sourceMangaId, updatedAt",
-            chapters: "id, mangaId, sourceId, sortKey",
-            progress: "chapterId, mangaId, updatedAt, completed",
-            historyEvents: "++id, mangaId, chapterId, type, occurredAt",
-            downloads: "chapterId, mangaId, downloadedAt",
-            covers: "mangaId",
-            pageBookmarks: "id, mangaId, chapterId, addedAt"
-        })
-        this.version(6).stores({
-            manga: "id, normalizedTitle, sourceId, addedAt, updatedAt",
-            sourceLinks: "mangaId, sourceId, sourceMangaId, updatedAt",
-            chapters: "id, mangaId, sourceId, sortKey",
-            progress: "chapterId, mangaId, updatedAt, completed",
-            historyEvents: "++id, mangaId, chapterId, type, occurredAt",
-            downloads: "chapterId, mangaId, downloadedAt",
-            covers: "mangaId",
-            pageBookmarks: "id, mangaId, chapterId, addedAt",
-            analyticsEvents: "++id, event, ts, sourceId"
-        })
-        this.version(7).stores({
-            manga: "id, normalizedTitle, sourceId, addedAt, updatedAt",
-            sourceLinks: "mangaId, sourceId, sourceMangaId, updatedAt",
-            chapters: "id, mangaId, sourceId, sortKey",
-            progress: "chapterId, mangaId, updatedAt, completed",
-            historyEvents: "++id, mangaId, chapterId, type, occurredAt",
-            downloads: "chapterId, mangaId, downloadedAt",
-            covers: "mangaId",
-            pageBookmarks: "id, mangaId, chapterId, addedAt",
-            analyticsEvents: "++id, event, ts, sourceId",
-            // Pre-import/pre-sync-pull safety-net snapshots - see LibraryBackup.
-            backups: "++id, createdAt, reason"
-        })
+        this.version(3).stores({ downloads: "chapterId, mangaId, downloadedAt" })
+        this.version(4).stores({ covers: "mangaId" })
+        this.version(5).stores({ pageBookmarks: "id, mangaId, chapterId, addedAt" })
+        this.version(6).stores({ analyticsEvents: "++id, event, ts, sourceId" })
+        // Pre-import/pre-sync-pull safety-net snapshots - see LibraryBackup.
+        this.version(7).stores({ backups: "++id, createdAt, reason" })
         // Covers used to be inlined as base64 data: URIs directly into
         // LibraryManga.coverUrl, which bloats every library:list response, every
         // export, and every retained backup (see MAX_BACKUPS). This migration moves
@@ -428,18 +381,7 @@ export class AmrDatabase extends Dexie {
         // coverUrl at every render site. Also adds an index on chapters.url so
         // chapter:siblings can do an indexed lookup instead of a full table scan.
         this.version(8)
-            .stores({
-                manga: "id, normalizedTitle, sourceId, addedAt, updatedAt",
-                sourceLinks: "mangaId, sourceId, sourceMangaId, updatedAt",
-                chapters: "id, mangaId, sourceId, sortKey, url",
-                progress: "chapterId, mangaId, updatedAt, completed",
-                historyEvents: "++id, mangaId, chapterId, type, occurredAt",
-                downloads: "chapterId, mangaId, downloadedAt",
-                covers: "mangaId",
-                pageBookmarks: "id, mangaId, chapterId, addedAt",
-                analyticsEvents: "++id, event, ts, sourceId",
-                backups: "++id, createdAt, reason"
-            })
+            .stores({ chapters: "id, mangaId, sourceId, sortKey, url" })
             .upgrade(async tx => {
                 // Decode every cover BEFORE touching IndexedDB again. Firefox auto-commits
                 // (inactivates) a versionchange transaction the moment the microtask queue
@@ -480,44 +422,19 @@ export class AmrDatabase extends Dexie {
         // restore - the title silently vanishes from a restored library. Delete the
         // poisoned field entirely (never zero it - 0 is a genuine Chapter 0) so it
         // self-heals via the next real update check instead of staying corrupt forever.
-        this.version(9)
-            .stores({
-                manga: "id, normalizedTitle, sourceId, addedAt, updatedAt",
-                sourceLinks: "mangaId, sourceId, sourceMangaId, updatedAt",
-                chapters: "id, mangaId, sourceId, sortKey, url",
-                progress: "chapterId, mangaId, updatedAt, completed",
-                historyEvents: "++id, mangaId, chapterId, type, occurredAt",
-                downloads: "chapterId, mangaId, downloadedAt",
-                covers: "mangaId",
-                pageBookmarks: "id, mangaId, chapterId, addedAt",
-                analyticsEvents: "++id, event, ts, sourceId",
-                backups: "++id, createdAt, reason"
-            })
-            .upgrade(async tx => {
-                await tx
-                    .table("manga")
-                    .toCollection()
-                    .modify(m => {
-                        if (m.latestChapterNumber !== undefined && !Number.isFinite(m.latestChapterNumber)) {
-                            delete m.latestChapterNumber
-                        }
-                    })
-            })
+        this.version(9).upgrade(async tx => {
+            await tx
+                .table("manga")
+                .toCollection()
+                .modify(m => {
+                    if (m.latestChapterNumber !== undefined && !Number.isFinite(m.latestChapterNumber)) {
+                        delete m.latestChapterNumber
+                    }
+                })
+        })
         // v10: diagnostic log ring buffer (bounded, count-trimmed by recordLog) backing
         // the user-exportable diagnostic log. New table only - no data migration.
-        this.version(10).stores({
-            manga: "id, normalizedTitle, sourceId, addedAt, updatedAt",
-            sourceLinks: "mangaId, sourceId, sourceMangaId, updatedAt",
-            chapters: "id, mangaId, sourceId, sortKey, url",
-            progress: "chapterId, mangaId, updatedAt, completed",
-            historyEvents: "++id, mangaId, chapterId, type, occurredAt",
-            downloads: "chapterId, mangaId, downloadedAt",
-            covers: "mangaId",
-            pageBookmarks: "id, mangaId, chapterId, addedAt",
-            analyticsEvents: "++id, event, ts, sourceId",
-            backups: "++id, createdAt, reason",
-            logs: "++id, ts, level"
-        })
+        this.version(10).stores({ logs: "++id, ts, level" })
         // v11: extend the v9 repair sweep to lastReadChapterNumber. v9 only deleted a
         // non-finite latestChapterNumber; a row that had persisted Infinity in
         // lastReadChapterNumber (from a pre-guard cross-source merge or a bad import)
@@ -527,33 +444,19 @@ export class AmrDatabase extends Dexie {
         // Delete the poisoned field entirely (never zero it - 0 is a genuine Chapter 0)
         // so the next real read re-establishes a finite position. Re-sweep
         // latestChapterNumber too, defensively, in case a row slipped past v9.
-        this.version(11)
-            .stores({
-                manga: "id, normalizedTitle, sourceId, addedAt, updatedAt",
-                sourceLinks: "mangaId, sourceId, sourceMangaId, updatedAt",
-                chapters: "id, mangaId, sourceId, sortKey, url",
-                progress: "chapterId, mangaId, updatedAt, completed",
-                historyEvents: "++id, mangaId, chapterId, type, occurredAt",
-                downloads: "chapterId, mangaId, downloadedAt",
-                covers: "mangaId",
-                pageBookmarks: "id, mangaId, chapterId, addedAt",
-                analyticsEvents: "++id, event, ts, sourceId",
-                backups: "++id, createdAt, reason",
-                logs: "++id, ts, level"
-            })
-            .upgrade(async tx => {
-                await tx
-                    .table("manga")
-                    .toCollection()
-                    .modify(m => {
-                        if (m.lastReadChapterNumber !== undefined && !Number.isFinite(m.lastReadChapterNumber)) {
-                            delete m.lastReadChapterNumber
-                        }
-                        if (m.latestChapterNumber !== undefined && !Number.isFinite(m.latestChapterNumber)) {
-                            delete m.latestChapterNumber
-                        }
-                    })
-            })
+        this.version(11).upgrade(async tx => {
+            await tx
+                .table("manga")
+                .toCollection()
+                .modify(m => {
+                    if (m.lastReadChapterNumber !== undefined && !Number.isFinite(m.lastReadChapterNumber)) {
+                        delete m.lastReadChapterNumber
+                    }
+                    if (m.latestChapterNumber !== undefined && !Number.isFinite(m.latestChapterNumber)) {
+                        delete m.latestChapterNumber
+                    }
+                })
+        })
         // ARCH TRACK A (experimental): additive store for user-imported source profiles. No
         // upgrade callback (pure additive, per the migration-safety review); existing stores
         // carry forward unchanged. Frozen DB name is untouched.
@@ -581,9 +484,9 @@ export class AmrDatabase extends Dexie {
         // persisting a sentinel that corrupts backups. Deleting the field (undefined)
         // to heal a record - as the migration above and the repair sweep do - is still
         // allowed; only a genuinely non-finite VALUE is rejected.
-        // One subscriber per hook: with two, Dexie chains them through a sloppy-mode function whose
-        // minified form reuses the modifications parameter, so in the built extension the second hook
-        // receives null (arguments aliasing). Both guards live in these two functions instead.
+        // One subscriber per hook, so both guards live in these two functions. Dexie's minified file for old
+        // browsers hands the second of two null instead of the change. The file in use (src/build/modern-dexie.ts)
+        // does not, but only a built extension would show it if a later one did again.
         this.manga.hook("creating", guardMangaOnCreate)
         this.manga.hook("updating", guardMangaOnUpdate)
     }
@@ -665,7 +568,7 @@ function assertFiniteLatestChapterNumber(candidate: Partial<LibraryManga>): void
         const value = candidate[field]
         if (value !== undefined && !Number.isFinite(value)) {
             throw new Error(
-                `[AMR] Refusing to persist a non-finite ${field} (${value}) on db.manga - filter to a finite chapter (isNumberedChapter/latestNumberedChapter) before writing.`
+                `[StoryHoard] Refusing to persist a non-finite ${field} (${value}) on db.manga - filter to a finite chapter (isNumberedChapter/latestNumberedChapter) before writing.`
             )
         }
     }

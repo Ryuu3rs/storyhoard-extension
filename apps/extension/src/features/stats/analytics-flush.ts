@@ -77,7 +77,7 @@ async function pruneAndStamp(now: number): Promise<void> {
         await pruneAnalyticsEvents(now)
         await browser.storage.local.set({ [PRUNED_AT_KEY]: now })
     } catch (error) {
-        console.warn("[AMR] Analytics prune failed", error)
+        console.warn("[StoryHoard] Analytics prune failed", error)
     }
 }
 

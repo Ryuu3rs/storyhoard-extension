@@ -80,16 +80,19 @@ function addSiteFrom(path: string, storedChapterPattern?: string, otherChapterSh
     expect(parsed.ok && registerProfile(parsed.profile, otherChapterShapes)).toBeTruthy()
 }
 const visit = (path: string) => captureChapter(ORIGIN + path)
-const visitUnaddedSite = (path: string) =>
-    readerHandlers["work:track-detected"]!({ type: "work:track-detected", url: ORIGIN + path }, senderAt(path))
+const visitUnaddedSite = (path: string, label?: string) =>
+    readerHandlers["work:track-detected"]!(
+        { type: "work:track-detected", url: ORIGIN + path, ...(label && { label }) },
+        senderAt(path)
+    )
 const markRead = (path: string) =>
     readerHandlers["chapter:track"]!({ type: "chapter:track", url: ORIGIN + path }, senderAt(path))
-const recordPageList = (path: string, paths: string[]) =>
+const recordPageList = (path: string, paths: string[], labels: string[] = []) =>
     readerHandlers["work:record-chapter-list"]!(
         {
             type: "work:record-chapter-list",
             url: ORIGIN + path,
-            items: paths.map(p => ({ url: ORIGIN + p, text: "Read" }))
+            items: paths.map((p, i) => ({ url: ORIGIN + p, text: labels[i] ?? "Read" }))
         },
         senderAt(path)
     )
@@ -162,6 +165,76 @@ describe.each(["/manga/demo-title/chapter-", "/demo-title-chapter-"])("a site th
         await visitUnaddedSite(stem + ending)
         await recordPageList(stem + ending, [stem + ending])
         expect(await numbers()).toEqual([number])
+    })
+})
+
+describe("a titled half chapter on a site that is not added, which the page calls Chapter 6.5", () => {
+    const LABELS = ["Chapter 5 - End of Days", "Chapter 6 - Homecoming", "Chapter 6.5 - Last Light"]
+    const ENDINGS = ["5-end-of-days", "6-homecoming", "6-5-last-light"]
+    const PATHS = ENDINGS.map(ending => `/manga/demo-title/chapter-${ending}`)
+    const right = PATHS.map((path, i) => [[5, 6, 6.5][i], path, true])
+    const read = async () => {
+        const marks = new Set((await db.progress.toArray()).flatMap(row => (row.completed ? [row.chapterId] : [])))
+        const found = (await db.chapters.toArray()).sort((a, b) => a.sortKey - b.sortKey)
+        return found.map(({ id, url, sortKey }) => [sortKey, new URL(url).pathname, marks.has(id)])
+    }
+    const ORDERS = [
+        [0, 1, 2],
+        [2, 1, 0],
+        [1, 2, 0],
+        [2, 0, 1]
+    ]
+
+    it.each(ORDERS)("is read as itself where a list names it, opened in the order %i %i %i", async (...order) => {
+        for (const i of order) {
+            await visitUnaddedSite(PATHS[i]!)
+            await recordPageList(PATHS[i]!, PATHS, LABELS)
+        }
+        expect(await read()).toEqual(right)
+        expect((await db.manga.toArray())[0]!.lastReadChapterNumber).toBe(6.5)
+    })
+
+    it.each(ORDERS)("is read as itself where only its own page names it, in the order %i %i %i", async (...order) => {
+        for (const i of order) await visitUnaddedSite(PATHS[i]!, `Demo Title ${LABELS[i]!}`)
+        expect(await read()).toEqual(right)
+        expect((await db.manga.toArray())[0]!.lastReadChapterNumber).toBe(6.5)
+    })
+
+    it.each(ORDERS)("is read as itself without a series folder, in the order %i %i %i", async (...order) => {
+        const flat = ENDINGS.map(ending => `/demo-title-chapter-${ending}`)
+        for (const i of order) await visitUnaddedSite(flat[i]!, `Demo Title ${LABELS[i]!}`)
+        expect(await read()).toEqual(flat.map((path, i) => [[5, 6, 6.5][i], path, true]))
+    })
+
+    it.each([
+        ["14-2-years-later", "Chapter 14 - 2 Years Later"],
+        ["14-2-years-later", "Chapter 14.5"],
+        ["14-2-years-later", "Chapter 2.5"],
+        ["14-2024-01-05", "Chapter 14.2024"],
+        ["14-105", "Chapter 14.105"]
+    ])("%s stays the whole chapter under the label %s", async (ending, label) => {
+        const path = `/manga/demo-title/chapter-${ending}`
+        await visitUnaddedSite(path, label)
+        await recordPageList(path, [path], [label])
+        expect(await read()).toEqual([[14, path, true]])
+    })
+})
+
+describe("the latest chapter of a title on a site that is not added", () => {
+    const at = (ending: string) => `/manga/demo-title/chapter-${ending}`
+    // Only the next chapter opened shows that the first was a part or a half, so that one moves on its visit.
+    it.each([
+        ["12-the-calm", ["13-2-the-gate", "13-1-the-gate"], 13.2],
+        ["12-the-calm", ["13-1-the-gate", "13-2-the-gate"], 13.2],
+        ["12-the-calm", ["13-3-the-gate", "13-2-the-gate", "13-1-the-gate"], 13.3],
+        ["2-vf", ["4-5-vf", "3-vf"], 4.5]
+    ])("%s listed, then %j opened: is the last of them, as is the one read", async (listed, opened, last) => {
+        await visitUnaddedSite(at(listed))
+        await recordPageList(at(listed), [at(listed)])
+        for (const ending of opened) await visitUnaddedSite(at(ending))
+        const [title] = await db.manga.toArray()
+        expect(title).toMatchObject({ lastReadChapterNumber: last, latestChapterNumber: last })
+        expect(await db.chapters.get(title!.latestChapterId!)).toMatchObject({ sortKey: last })
     })
 })
 

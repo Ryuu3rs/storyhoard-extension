@@ -1,13 +1,8 @@
 import { SourceError } from "@amr/source-sdk"
 import { OFFLINE_DOWNLOADS_ENABLED } from "../../core/config"
 import { db } from "../../core/db/database"
-import { getDownload, listDownloads, removeDownload, saveDownload } from "../../core/repositories/downloads"
-import {
-    bookmarkedPagesForChapter,
-    listBookmarks,
-    removeBookmark,
-    toggleBookmark
-} from "../../core/repositories/bookmarks"
+import { getDownload, removeDownload, saveDownload } from "../../core/repositories/downloads"
+import { bookmarkedPagesForChapter, toggleBookmark } from "../../core/repositories/bookmarks"
 import { getLogs } from "../../core/repositories/logs"
 import { getAnalyticsSummary, recordAnalyticsEvent } from "../../core/repositories/analytics"
 import { resolveChapterUrl } from "../sources"
@@ -200,7 +195,8 @@ async function runChapterDownload(url: string): Promise<{ chapterId: string; pag
     return { chapterId: resolved.chapter.id, pageCount: pageBlobs.length }
 }
 
-export const downloadsBookmarksAnalyticsHandlers: HandlerMap = {
+// Sent by the development reader page (entrypoints/reader) only, so a shipped build leaves them out: see dispatch.ts.
+export const downloadsBookmarksHandlers: HandlerMap = {
     "chapter:download": async request => {
         if (!OFFLINE_DOWNLOADS_ENABLED) {
             throw new SourceError("invalid-input", "Saving chapters for offline reading is turned off for now.")
@@ -221,10 +217,6 @@ export const downloadsBookmarksAnalyticsHandlers: HandlerMap = {
         return null
     },
 
-    "downloads:list": async () => {
-        return listDownloads()
-    },
-
     "bookmark:toggle": async request => {
         return toggleBookmark({
             mangaId: request.mangaId,
@@ -238,17 +230,10 @@ export const downloadsBookmarksAnalyticsHandlers: HandlerMap = {
 
     "bookmark:pages": async request => {
         return bookmarkedPagesForChapter(request.chapterId)
-    },
+    }
+}
 
-    "bookmark:list": async () => {
-        return listBookmarks()
-    },
-
-    "bookmark:remove": async request => {
-        await removeBookmark(request.id)
-        return null
-    },
-
+export const analyticsHandlers: HandlerMap = {
     "analytics:record": async (request, ctx) => {
         if (fromContentScript(ctx)) {
             const now = Date.now()

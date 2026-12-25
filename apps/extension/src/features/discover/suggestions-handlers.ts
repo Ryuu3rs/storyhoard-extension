@@ -70,7 +70,7 @@ async function setRecCache(cache: RecCache): Promise<void> {
     try {
         await browser.storage.local.set({ [REC_CACHE_KEY]: toStore })
     } catch (error) {
-        console.warn("[AMR] AniList rec cache write failed", error)
+        console.warn("[StoryHoard] AniList rec cache write failed", error)
     }
 }
 
@@ -97,7 +97,7 @@ async function setGenreFillCache(cache: GenreFillCache): Promise<void> {
     try {
         await browser.storage.local.set({ [GENRE_FILL_CACHE_KEY]: cache })
     } catch (error) {
-        console.warn("[AMR] Genre-fill cache write failed", error)
+        console.warn("[StoryHoard] Genre-fill cache write failed", error)
     }
 }
 
@@ -191,7 +191,7 @@ async function setSequelCache(cache: SequelCache): Promise<void> {
     try {
         await browser.storage.local.set({ [SEQUEL_CACHE_KEY]: toStore })
     } catch (error) {
-        console.warn("[AMR] AniList sequel cache write failed", error)
+        console.warn("[StoryHoard] AniList sequel cache write failed", error)
     }
 }
 
@@ -401,7 +401,7 @@ async function computeAndCache(prevCache: SuggestionsCache | null): Promise<Sugg
         await setSuggestionsCache({ suggestions, updatedAt: Date.now() })
     } catch (error) {
         // A persist failure (quota/IO) must not throw away a good in-hand result.
-        console.warn("[AMR] Suggestions cache write failed", error)
+        console.warn("[StoryHoard] Suggestions cache write failed", error)
     }
     return suggestions
 }
@@ -467,7 +467,7 @@ export const suggestionsHandlers: HandlerMap = {
             }
             return await present(await inflightCompute)
         } catch (error) {
-            console.warn("[AMR] Suggestions computation failed", error)
+            console.warn("[StoryHoard] Suggestions computation failed", error)
             return cache ? await present(cache.suggestions).catch(() => cache!.suggestions) : []
         }
     },
@@ -518,7 +518,7 @@ export const suggestionsHandlers: HandlerMap = {
                     try {
                         await browser.storage.local.set({ [NEXT_KEY]: { suggestions, updatedAt: Date.now() } })
                     } catch (error) {
-                        console.warn("[AMR] Continue-series cache write failed", error)
+                        console.warn("[StoryHoard] Continue-series cache write failed", error)
                     }
                     return suggestions
                 })
@@ -529,7 +529,7 @@ export const suggestionsHandlers: HandlerMap = {
             }
             return filterHidden(await compute)
         } catch (error) {
-            console.warn("[AMR] Continue-series computation failed", error)
+            console.warn("[StoryHoard] Continue-series computation failed", error)
             return cache?.suggestions ?? []
         }
     }

@@ -25,11 +25,3 @@ export async function bookmarkedPagesForChapter(chapterId: string): Promise<numb
     const records = await db.pageBookmarks.where("chapterId").equals(chapterId).toArray()
     return records.map(r => r.pageIndex)
 }
-
-export async function listBookmarks(): Promise<PageBookmark[]> {
-    return db.pageBookmarks.orderBy("addedAt").reverse().toArray()
-}
-
-export async function removeBookmark(id: string): Promise<void> {
-    await trackKeys("pageBookmarks", [id], () => db.pageBookmarks.delete(id))
-}
