@@ -101,12 +101,23 @@ async function grantOrigin(driver) {
 // minute with the page the first one saw.
 async function restartBackground(driver) {
     await driver.setContext(firefox.Context.CHROME)
-    await driver.executeAsyncScript(
+    // Firefox takes a stop back when an open page asks for something in that moment.
+    const stopped = await driver.executeAsyncScript(
         `const [id, done] = arguments
-        Promise.resolve(WebExtensionPolicy.getByID(id).extension.terminateBackground()).then(() => done())`,
+        const { extension } = WebExtensionPolicy.getByID(id)
+        const stop = async () => {
+            for (const end = Date.now() + 15000; Date.now() < end; ) {
+                await extension.terminateBackground()
+                if (extension.backgroundState === "stopped") return true
+                await new Promise(resolve => setTimeout(resolve, 50))
+            }
+            return false
+        }
+        stop().then(done, error => done(String(error)))`,
         extensionId
     )
     await driver.setContext(firefox.Context.CONTENT)
+    assert.equal(stopped, true)
 }
 
 async function readLibrary(driver) {
