@@ -339,6 +339,55 @@ describe("a turn-on that fails after access was given", () => {
         expect(await archSources.lacksSiteAccess(HOST)).toBe(false)
     })
 
+    // The library turns the site on just before, or just after, one of the reads the failing popup makes until its access
+    // goes back.
+    it.each(["before", "after"] as const)(
+        "leaves the site its access when the library turns it on %s any read of the popup that fails",
+        async when => {
+            const read = {
+                sites: db.archProfiles.toArray.bind(db.archProfiles),
+                access: permissions.contains.getMockImplementation()!
+            }
+            let steps = 0
+            for (let at = 1; at === steps + 1; at++) {
+                await storeSwitchedOffSite([BARE])
+                const { granted } = await clickTurnOn(CHAPTER)
+                const { reached, fail } = holdNextSiteRead()
+                const failing = turnOn(CHAPTER, granted).catch(() => ({ ok: false }))
+                await reached
+
+                let calls = 0
+                let fromLibrary: unknown
+                const step = async <T>(answer: () => Promise<T>): Promise<T> => {
+                    // What the library's own turn-on reads is not a step.
+                    if (fromLibrary !== undefined || ++calls !== at) return answer()
+                    steps = at
+                    fromLibrary = "running"
+                    const early = when === "after" ? await answer() : undefined
+                    fromLibrary = await fixItHandlers["fixit:enable-site"]!(
+                        { type: "fixit:enable-site", sourceId: HOST },
+                        fromPopup
+                    )
+                    return early ?? answer()
+                }
+                const sites = vi
+                    .spyOn(db.archProfiles, "toArray")
+                    .mockImplementation((() => step(read.sites)) as unknown as typeof db.archProfiles.toArray)
+                permissions.contains.mockImplementation(asked => step(() => read.access(asked)))
+                fail()
+                expect((await failing).ok).toBe(false)
+                sites.mockRestore()
+                permissions.contains.mockImplementation(read.access)
+
+                if (steps < at) break
+                const { enabled } = fromLibrary as { enabled: boolean }
+                expect({ at, enabled, held: [...held] }).toEqual({ at, enabled: true, held: [BARE] })
+                expect(await archSources.lacksSiteAccess(HOST)).toBe(false)
+            }
+            expect(steps).toBeGreaterThan(1)
+        }
+    )
+
     it("gives the access back again when the site was turned off since it last worked", async () => {
         await storeSwitchedOffSite([BARE])
         const first = await clickTurnOn(CHAPTER)

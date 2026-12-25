@@ -609,8 +609,9 @@ export async function detectSource(request: { url: string; tabId?: number | unde
     const known = knownSourceFor(url)
     const upgrade = known ? await findUpgradeableSeed(url) : undefined
     const off = upgrade ? undefined : await offSiteFor(url, known)
+    const notOn = upgrade ?? off
+    if (notOn) turnedOnSites.delete(notOn.id)
     if (off) {
-        turnedOnSites.delete(off.id)
         return { status: "off", name: await labelForSource(off.id), permissionOrigins: off.patterns }
     }
     const mode = known ? updateModeOf(known.manifest.id) : undefined
@@ -684,7 +685,8 @@ export async function addSourceFromTab(request: {
 
 // Access an add or turn-on of the site obtained and no longer needs goes back, unless another one of the same site
 // is still running: it passes to that one, which gives it back when it ends. One that starts while the stored
-// sites are read still gets it, because the check is made again right before anything is revoked.
+// sites are read still gets it, because the check is made again right before anything is revoked. So does the site
+// itself (exceptId, which does not count as using the access) when it was turned on from somewhere else by then.
 async function giveBackSiteAccess(siteId: string, patterns: string[], exceptId: string): Promise<void> {
     if (patterns.length === 0) return
     const passedToRunningAdd = (): boolean => {
@@ -695,7 +697,11 @@ async function giveBackSiteAccess(siteId: string, patterns: string[], exceptId: 
     }
     await holdSiteAdd(siteId, async () => {
         if (passedToRunningAdd()) return
-        await revokeOriginsNotUsedByOthers(patterns, exceptId, passedToRunningAdd)
+        await revokeOriginsNotUsedByOthers(
+            patterns,
+            id => id === exceptId && !turnedOnSites.has(id),
+            passedToRunningAdd
+        )
     })
 }
 
@@ -767,6 +773,7 @@ async function addFromPage({
     if (upgrade) {
         const derived = await deriveSeedList(upgrade, url, signals)
         if (!derived.ok) return abort(derived)
+        turnedOnSites.add(upgrade.id)
         await approveSiteOrigins([pattern]).catch(() => undefined)
         await clearAddAvailableBadge(tab.id).catch(() => undefined)
         await injectPanelForTab(tab.id, request.url).catch(() => false)
@@ -889,8 +896,8 @@ async function addFromPage({
     }
 }
 
-// Sites a turn-on worked for since they were last seen off. Another turn-on of one that fails afterwards, from a
-// second popup, leaves the site its access.
+// Sites a turn-on worked for, or that were given their chapter list, since they were last seen without it. Another try
+// that fails afterwards, from a second popup, leaves the site its access.
 export const turnedOnSites = new Set<string>()
 
 const NOT_OFF: SourceTurnOnResult = { ok: false, reason: "not-off", message: "This site is not turned off." }
@@ -921,8 +928,7 @@ export async function turnOnSiteFromTab(request: {
     } finally {
         const site = turnedOn ? undefined : await storedSiteFor(url).catch(() => undefined)
         settle()
-        const failed = site && !turnedOnSites.has(site.id) ? site.id : ""
-        await giveBackSiteAccess(siteId, grantedNow, failed).catch(() => undefined)
+        await giveBackSiteAccess(siteId, grantedNow, site?.id ?? "").catch(() => undefined)
     }
 }
 
