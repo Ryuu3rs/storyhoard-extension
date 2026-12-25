@@ -19,7 +19,7 @@ const LOCAL_ONLY = ["autoAddedAt", "placedAt", "restoredAt", "pageName"]
 
 type Row = Record<string, unknown>
 type Tables = Record<string, Row[]>
-type Result = { manga: number; chapters: number; leftOut: number; skipped: { table: string }[] }
+type Answer = { manga: number; chapters: number; leftOut?: number; skipped: { table: string }[] }
 
 const file = (change: (tables: Tables) => void = () => {}) => {
     const data: Tables = {
@@ -61,8 +61,10 @@ const file = (change: (tables: Tables) => void = () => {}) => {
     change(data)
     return { format: "all-mangas-reader", version: 1, exportedAt: 4, data }
 }
-const imported = (envelope: unknown) =>
-    dataSyncSettingsHandlers["data:import"]!({ type: "data:import", envelope } as never, ctx) as Promise<Result>
+const imported = async (envelope: unknown) => ({
+    leftOut: 0,
+    ...((await dataSyncSettingsHandlers["data:import"]!({ type: "data:import", envelope } as never, ctx)) as Answer)
+})
 const kept = async () =>
     Promise.all(
         [db.manga, db.sourceLinks, db.chapters, db.progress, db.historyEvents, db.pageBookmarks].map(t => t.count())
@@ -176,7 +178,7 @@ describe("what the reader is told", () => {
         const result = (await dataSyncSettingsHandlers["data:backup:restore"]!(
             { type: "data:backup:restore", id: id! },
             ctx
-        )) as Result
+        )) as Answer
         expect(await kept()).toEqual([1, 1, 1, 1, 1, 1])
         expect(result).toMatchObject({ manga: 1, skipped: [], leftOut: 2 })
     })

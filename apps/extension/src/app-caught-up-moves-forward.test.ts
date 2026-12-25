@@ -1,5 +1,5 @@
 import "fake-indexeddb/auto"
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest"
 import { defaultSettings } from "./settings"
 import { press, stubDocument } from "./test-support/mounted-page"
 
@@ -89,6 +89,12 @@ async function untilWritten() {
 }
 
 // Opens the Library on the shown rows; the stored ones may be newer.
+async function loadPages() {
+    await import("../entrypoints/app/sections/LibrarySection.svelte")
+    await import("../entrypoints/app/sections/TitleDrawer.svelte")
+    return (await import("../entrypoints/app/App.svelte")).default
+}
+
 async function openLibrary(shown: Record<string, Numbers>, stored: Record<string, Numbers>, failing: string[] = []) {
     const { mount } = await import("svelte")
     const { db } = await import("./core/db/database")
@@ -118,9 +124,7 @@ async function openLibrary(shown: Record<string, Numbers>, stored: Record<string
         return { ok: true, data: [] }
     })
     // Loaded up front, so a page's own lazy import does not outlive the fake clock.
-    await import("../entrypoints/app/sections/LibrarySection.svelte")
-    await import("../entrypoints/app/sections/TitleDrawer.svelte")
-    const { default: App } = await import("../entrypoints/app/App.svelte")
+    const App = await loadPages()
     nav.section = "Library"
     const target = document.createElement("div")
     document.body.append(target)
@@ -171,6 +175,8 @@ async function openLibrary(shown: Record<string, Numbers>, stored: Record<string
     }
 }
 
+// The first load compiles every page, which on a busy computer takes longer than one test may.
+beforeAll(async () => void (await loadPages()), 180_000)
 beforeEach(() => {
     vi.resetModules()
     // The database runs on setImmediate, which stays real.

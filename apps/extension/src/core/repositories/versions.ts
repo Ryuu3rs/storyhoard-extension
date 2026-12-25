@@ -24,8 +24,8 @@ export async function putVersions(versions: VersionRecord[]): Promise<void> {
     )
 }
 
-export async function listVersionsByWork(workKey: string): Promise<VersionRecord[]> {
-    return db.versions.where("workKey").equals(workKey).toArray()
+export async function listVersionsByWork(workKeys: readonly string[]): Promise<VersionRecord[]> {
+    return db.versions.where("workKey").anyOf(workKeys).toArray()
 }
 
 export async function listAllVersions(): Promise<VersionRecord[]> {

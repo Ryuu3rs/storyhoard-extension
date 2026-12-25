@@ -38,7 +38,7 @@ async function rewriteLibrary(rewrite: (account: AccountSide) => ReturnType<type
         return result
     })
     await sources
-    return { manga, chapters, skipped, leftOut }
+    return { manga, chapters, skipped, ...(leftOut > 0 ? { leftOut } : {}) }
 }
 
 function reapplyStoredSources(): Promise<void> {

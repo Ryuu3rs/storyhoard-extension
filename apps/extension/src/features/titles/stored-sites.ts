@@ -1,6 +1,7 @@
 import { db, type LibraryManga, type VersionRecord, type WorkOverride } from "../../core/db/database"
 import { isDistinctiveName } from "../../core/name-key"
 import { listWorkOverrides } from "../../core/repositories/sources"
+import { listVersionsByWork } from "../../core/repositories/versions"
 import { workKeyOf, workKeysOf } from "../../core/work-identity"
 
 // A title's other sites and its preferred one are stored under its work key, and that key changes when the title's
@@ -45,10 +46,7 @@ export function holdersOfFormerKeys(library: readonly LibraryManga[]): Map<strin
 // The sites stored for a title, and the pins of its preferred site, the one that counts first.
 export async function storedSitesOf(title: LibraryManga): Promise<{ versions: VersionRecord[]; pins: WorkOverride[] }> {
     const known = workKeysOf(title, title.id)
-    const [versions, overrides] = await Promise.all([
-        db.versions.where("workKey").anyOf(known).toArray(),
-        listWorkOverrides()
-    ])
+    const [versions, overrides] = await Promise.all([listVersionsByWork(known), listWorkOverrides()])
     const pinned = overrides.filter(override => override.preferredSourceId)
     const name = known.at(-1)!
     // Another title's word only matters when something is stored under the name.
