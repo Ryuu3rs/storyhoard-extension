@@ -375,6 +375,15 @@ async function syncPart(result: AniListSyncResult): Promise<void> {
     // From here on the browser may stop the background at any moment.
     await configureAniListAlarm()
 
+    if (!config.viewerName) {
+        try {
+            const viewerName = await getViewerName(token)
+            if (viewerName) await setAniListConfig({ viewerName }, token)
+        } catch {
+            // Asked again by the next part.
+        }
+    }
+
     // The reader's list, read before the first push so that a title taken off it is seen as absent although a push
     // re-creates it, and again when the round is resumed much later. An EMPTY remote is indistinguishable from a soft
     // failure, so like a failed one it says nothing: never drop anything on it.
@@ -451,6 +460,10 @@ export async function runAniListSync(): Promise<AniListSyncResult> {
 const withPermission = async (status: AniListStatus): Promise<AniListStatus> =>
     status.hasToken && !(await syncDataAllowed()) ? { ...status, problem: "permission" } : status
 
+// What is known of the linked account is only true for that account: the known list of another one would mark the
+// whole library dropped, as nothing on it is on the new one's list.
+const ANOTHER_ACCOUNT = { knownMembership: undefined, lastSyncAt: undefined, missed: undefined, round: undefined }
+
 export const anilistHandlers: HandlerMap = {
     "anilist:status": async () => {
         return await withPermission(await getAniListStatus())
@@ -463,8 +476,9 @@ export const anilistHandlers: HandlerMap = {
         // bad paste fails fast; on a transient error (5xx / 429 / network - AniList down) save
         // the token anyway rather than rejecting a good token during an outage.
         if (patch.token) {
+            let viewerName: string | undefined
             try {
-                await getViewerName(patch.token)
+                viewerName = await getViewerName(patch.token)
             } catch (cause) {
                 const status = answerStatus(cause)
                 if (status !== undefined && status >= 400 && status < 500 && status !== 429) {
@@ -472,8 +486,10 @@ export const anilistHandlers: HandlerMap = {
                 }
                 // transient - fall through and save the (presumably valid) token unverified
             }
-            const { round } = await getAniListConfig()
-            if (round) patch.round = { ...round, problem: undefined, waitUntil: undefined }
+            const held = await getAniListConfig()
+            const same = patch.token === held.token || (viewerName !== undefined && viewerName === held.viewerName)
+            if (!same) Object.assign(patch, ANOTHER_ACCOUNT, { viewerName })
+            else if (held.round) patch.round = { ...held.round, problem: undefined, waitUntil: undefined }
         }
         const next = await setAniListConfig(patch)
         await configureAniListAlarm()

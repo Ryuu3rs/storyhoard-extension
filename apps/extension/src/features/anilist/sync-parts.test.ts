@@ -556,6 +556,7 @@ describe("a sync that is cut off goes on where it stopped", () => {
             const connected = await config(background, { token: "new token" })
             expect(connected).toMatchObject({
                 round: { done: 3, total: 6 },
+                viewerName: "reader",
                 lastSyncAt: LONG_AGO
             })
             expect(connected["problem"]).toBeUndefined()
@@ -605,5 +606,87 @@ describe("a sync that is cut off goes on where it stopped", () => {
         expect(lookups).toEqual(["Title 1"])
         expect((await status(background))["missed"]).toBeUndefined()
         expect((await status(background))["lastSyncAt"]).toBeGreaterThan(START)
+    })
+})
+
+describe("linking another AniList account", () => {
+    const library = [1, 2, 3].map(n => title(n))
+    const statuses = async (background: Background) => (await background.db.manga.toArray()).map(m => m.readingStatus)
+    const start = async (settings: object = { syncMembership: true, statusPush: true, statusPull: true }) => {
+        const background = await startBackground()
+        const first = aniList.account("first")
+        for (const n of [1, 2, 3]) aniList.change(first, n, { progress: 5, status: "CURRENT" })
+        const second = aniList.account("second")
+        aniList.change(second, 99, { progress: 5, status: "CURRENT" })
+        await background.db.manga.bulkPut(library)
+        await config(background, { token: "first", ...settings })
+        return { background, first, second }
+    }
+
+    it("does not mark the library dropped because the new account has an empty list", async () => {
+        const { background, second } = await start()
+        await background.runAniListSync()
+        await config(background, { token: "" })
+        const connected = await config(background, { token: "second" })
+        expect(connected["lastSyncAt"], "the new account was never synced").toBeUndefined()
+
+        await background.runAniListSync()
+
+        expect(await statuses(background)).toEqual([undefined, undefined, undefined])
+        expect([1, 2, 3].map(n => second.get(n)?.progress)).toEqual([11, 12, 13])
+    })
+
+    it("does not drop either when AniList could not say whose token it is", async () => {
+        const { background } = await start()
+        await background.runAniListSync()
+        aniList.before = request => (request.kind === "viewer" ? refused(503, "Service Unavailable") : undefined)
+        await config(background, { token: "second" })
+        aniList.before = undefined
+        await background.runAniListSync()
+        expect(await statuses(background)).toEqual([undefined, undefined, undefined])
+    })
+
+    it("connecting the same account again keeps what is known of it", async () => {
+        const { background, first } = await start()
+        await background.runAniListSync()
+        const { lastSyncAt } = await background.ask("anilist:status")
+        await config(background, { token: "" })
+        first.delete(2)
+        aniList.account("first again", "first")
+        expect(await config(background, { token: "first again" })).toMatchObject({ lastSyncAt, viewerName: "first" })
+        await background.runAniListSync()
+        expect(await statuses(background)).toEqual([undefined, "dropped", undefined])
+    })
+
+    it.each(["progress", "entry", "save"] as const)(
+        "a sync that runs while the account changes (at a %s request) ends there",
+        async kind => {
+            const { background, first, second } = await start()
+            aniList.change(first, 2, { progress: 5, status: "DROPPED" })
+            let changed = false
+            aniList.before = async request => {
+                if (changed || request.kind !== kind || request.mediaId !== 2) return
+                changed = true
+                await config(background, { token: "second" })
+            }
+            await background.runAniListSync()
+            const later = aniList.requests.slice(aniList.requests.findIndex(r => r.token === "second"))
+            expect(changed).toBe(true)
+            expect(later.filter(r => r.token === "first" && r.kind === "save")).toEqual([])
+            expect(first.get(3)?.progress).toBe(5)
+            const { round, lastSyncAt } = await background.ask("anilist:status")
+            expect({ round, lastSyncAt }).toEqual({ round: undefined, lastSyncAt: undefined })
+            expect((await background.getAniListConfig()).token).toBe("second")
+
+            await background.runAniListSync()
+            expect(await statuses(background)).toEqual([undefined, kind === "save" ? "dropped" : undefined, undefined])
+            expect([1, 2, 3].map(n => second.get(n)?.progress)).toEqual([11, 12, 13])
+        }
+    )
+
+    it("a token AniList is too busy to check is saved, not called wrong", async () => {
+        const background = await startBackground()
+        aniList.before = () => refused(429, "Too Many Requests.")
+        expect(await config(background, { token: "first" })).toMatchObject({ hasToken: true })
     })
 })
