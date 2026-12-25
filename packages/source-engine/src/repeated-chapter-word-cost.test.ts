@@ -57,6 +57,27 @@ describe.each(HOSTILE)("an address made of %s", (_, unit) => {
     })
 })
 
+const TEXTS = ["<", "< ", " ", "<style>", "1,", "<b>x</b>"]
+it.each(TEXTS)("the words of a link made of %j cost time in step with their length to read", unit => {
+    const draft = draftProfileFromChapterPage({
+        url: "https://reader.example/manga/demo/demo-chapter-4-the-fight",
+        links: [],
+        images: []
+    })
+    const parsed = parseProfile(draft?.profile)
+    if (!parsed.ok) throw new Error("no profile")
+    const site = createAdapterFromProfile(parsed.profile, label => void label.length)
+    const url = "https://reader.example/manga/demo"
+    const manga = { sourceMangaId: "demo", url, manga: { id: "demo" } }
+    const cost = (length: number) => {
+        const words = unit.repeat(length / unit.length)
+        const links = Array.from({ length: 50 }, (_, i) => `<a href="/manga/demo/demo-chapter-${i}-5-x">${words}</a>`)
+        return quickest(() => void site.listChaptersFromHtml!({ manga } as ListChaptersInput, links.join("")))
+    }
+    cost(200)
+    expect(cost(200 * GROWTH) / cost(200)).toBeLessThan(IN_STEP)
+})
+
 describe("the last chapter word of an address", () => {
     const read = (segment: string) => new RegExp(shape.chapterMatch).exec(`/manga/demo/${segment}`)?.[2]
 
