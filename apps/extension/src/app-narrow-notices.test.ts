@@ -115,6 +115,16 @@ describe.each(NOTICES)("%s", (_name, row, text, buttons) => {
     })
 })
 
+it("gives the name of a title that could not be updated a line of its own at 360 px", () => {
+    const beside = [
+        { names: [], width: 170 },
+        { names: [".fixit-row-actions"], width: 190 }
+    ]
+    const row = (width: number) => layout(width, ".fixit-row", [".fixit-title", ".fixit-row > .fixit-title"], beside)
+    expect(row(360)).toEqual({ inner: 332, text: 332, beside: 0 })
+    expect(row(1280).beside).toBe(2)
+})
+
 it("keeps the close button of an announcement beside its text at 360 px", () => {
     const close = [{ names: [".announce-dismiss"], width: 26 }]
     expect(layout(360, ".announce", [".announce-body"], close).beside).toBe(1)

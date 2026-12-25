@@ -73,6 +73,7 @@ async function openFixIt(
         siteSessions,
         onSetSiteSession: () => undefined,
         onOpenTitle: () => undefined,
+        onOpenSeries: () => undefined,
         onCopyLog: () => undefined,
         copyLabel: "Copy",
         titleOf: () => "Demo Title",
@@ -251,6 +252,29 @@ it("says which titles wait for their site, and retries only those and the failed
         type: "updates:check",
         mangaIds: ["n1", "n2", "f1", "f2"]
     })
+    await page.close()
+}, 30_000)
+
+it("retries one title by itself, and says on its row how that ended", async () => {
+    const busy = (mangaId: string) => ({ mangaId, title: mangaId, message: "", sourceId: SITE, cause: "http-429" })
+    const status = { ...stopsShort(1), errors: [busy("f1"), busy("f2")], failedTitleIds: { [SITE]: ["f1", "f2"] } }
+    const page = await openFixIt(status)
+    await page.click("Retry")
+    expect(sent.filter(request => request.type === "updates:check")).toEqual([
+        { type: "updates:check", mangaIds: ["f1"] }
+    ])
+    expect(page.text().match(/Re-checking…/g)).toHaveLength(1)
+
+    await page.store({ running: false, done: 1, total: 1, startedAt: 2_000, checked: 1 }, { ...status, checkedAt: 2 })
+    expect(page.text()).not.toContain("Re-checking…")
+    expect(page.text().match(/Checked again at [^.]+, but this is not fixed yet\./g)).toHaveLength(1)
+
+    const [, other] = status.errors
+    await page.store(
+        { running: false, done: 1, total: 1, startedAt: 3_000, checked: 1 },
+        { ...status, errors: [other!] }
+    )
+    expect(page.text()).not.toContain("not fixed yet")
     await page.close()
 }, 30_000)
 

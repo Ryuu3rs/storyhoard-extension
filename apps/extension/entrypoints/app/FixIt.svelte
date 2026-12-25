@@ -46,6 +46,8 @@
         siteSessions: Array<{ origin: string; enabled: boolean }>
         onSetSiteSession: (origin: string, enabled: boolean) => void
         onOpenTitle: (mangaId: string) => void
+        // Opens the title's own page on its site, not its latest chapter.
+        onOpenSeries: (mangaId: string) => void
         onCopyLog: () => void
         copyLabel: string
         // The title's name in the library now; the status keeps the name it had when the check ran.
@@ -63,6 +65,7 @@
         siteSessions,
         onSetSiteSession,
         onOpenTitle,
+        onOpenSeries,
         onCopyLog,
         copyLabel,
         titleOf,
@@ -247,6 +250,7 @@
     function plural(n: number, word: string): string {
         return `${n} ${word}${n === 1 ? "" : "s"}`
     }
+    const titleKey = (list: string, mangaId: string) => `${list}:${mangaId}`
     function setBusy(key: string, text: string) {
         busy = { ...busy, [key]: text }
     }
@@ -257,6 +261,7 @@
             ...allGroups.sites.map(site => site.sourceId),
             ...allGroups.visit.map(row => row.origin),
             ...(open.retry.length + open.waiting.length > 0 ? ["retry"] : []),
+            ...allGroups.retry.map(title => titleKey("retry", title.mangaId)),
             ...(allGroups.tooLong.length > 0 ? ["tooLong"] : []),
             ...["sites", "lost", "names"]
         ])
@@ -525,7 +530,7 @@
         {@const name = displayName(title)}
         {@const hideKey =
             key === "names" ? nameKey(title.mangaId) : key === "stubs" ? stubKey(title.mangaId) : rowKey(title)}
-        {@const menuKey = `${key}:${title.mangaId}`}
+        {@const menuKey = titleKey(key, title.mangaId)}
         <div class="fixit-row" class:fixit-row-hidden={!!hidden[hideKey]}>
             <button type="button" class="fixit-title" onclick={() => onOpenTitle(title.mangaId)}>
                 {name || "Untitled"}
@@ -541,6 +546,21 @@
                 <span class="muted">{title.sourceId ? `${sourceName(title.sourceId)} · ` : ""}{title.detail}</span>
             {/if}
             <span class="fixit-row-actions">
+                {#if key === "retry"}
+                    <button
+                        type="button"
+                        class="btn-sm btn-outline"
+                        aria-label="Retry {name || 'this title'}"
+                        disabled={!!busy[menuKey] || !!busy["retry"]}
+                        onclick={() => void recheck({ mangaIds: [title.mangaId] }, [menuKey])}>
+                        {busy[menuKey] || "Retry"}
+                    </button>
+                    <button
+                        type="button"
+                        class="btn-sm btn-outline"
+                        aria-label="Open the page of {name || 'this title'} on its site"
+                        onclick={() => onOpenSeries(title.mangaId)}>Open</button>
+                {/if}
                 <button
                     type="button"
                     class="fixit-icon"
@@ -585,6 +605,7 @@
             </span>
         </div>
         {#if rowErrors[menuKey]}<p class="fixit-note" role="alert">{rowErrors[menuKey]}</p>{/if}
+        {#if notes[menuKey]}<p class="muted fixit-note" role="status">{notes[menuKey]}</p>{/if}
     {/each}
     {#if titles.length > LIST_PREVIEW}
         <button

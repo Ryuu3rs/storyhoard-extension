@@ -426,6 +426,12 @@
         return counts
     })
 
+    function openSeriesPage(mangaId: string) {
+        const row = library.find(({ id }) => id === mangaId)
+        // The title's page here says why nothing opened, and where to find the title a site.
+        if (!openExternal(row?.mangaUrl) && !openExternal(row?.sourceUrl)) nav.openTitle(mangaId)
+    }
+
     function openSourceSite(src: { homepage?: string; domains: string[] }) {
         openExternal(src.homepage ?? (src.domains[0] ? `https://${src.domains[0]}` : undefined))
     }
@@ -549,6 +555,7 @@
                         {siteSessions}
                         onSetSiteSession={(origin, enabled) => void setSiteSession(origin, enabled)}
                         onOpenTitle={id => nav.openTitle(id)}
+                        onOpenSeries={openSeriesPage}
                         onCopyLog={() => void copyUpdateFailureLog()}
                         copyLabel={updateLogCopyState === "ok"
                             ? "Copied ✓"

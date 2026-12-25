@@ -5529,6 +5529,14 @@ button.source-menu-btn[aria-expanded="true"] {
     color: var(--accent-h);
     text-decoration: underline;
 }
+@media (max-width: 560px) {
+    .fixit-row {
+        flex-wrap: wrap;
+    }
+    .fixit-row > .fixit-title {
+        flex-basis: 100%;
+    }
+}
 .fixit-session {
     display: flex;
     align-items: center;
