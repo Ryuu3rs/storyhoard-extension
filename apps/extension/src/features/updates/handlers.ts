@@ -697,7 +697,7 @@ async function runUpdateCheck(sourceIds: string[] | undefined, scheduled: boolea
             // (which the old request/response contract would also have surfaced badly)
             // and a progress indicator stuck showing "running" forever.
             const message = error instanceof Error ? error.message : "Update check failed to start"
-            console.error("[AMR] Update check failed to start", error)
+            console.error("[StoryHoard] Update check failed to start", error)
             const failure: Record<string, unknown> = {
                 updateProgress: { running: false, done: 0, total: 0, startedAt } satisfies UpdateProgress
             }
@@ -1121,7 +1121,7 @@ async function runUpdateCheck(sourceIds: string[] | undefined, scheduled: boolea
                             noteTitle(botBlockedIds, title.sourceId, title.id)
                             bumpCause(title.sourceId, updateCheckCause(error))
                         }
-                        console.debug("[AMR] Update check skipped (bot-blocked)", {
+                        console.debug("[StoryHoard] Update check skipped (bot-blocked)", {
                             mangaId: item.id,
                             sourceId: item.sourceId
                         })
@@ -1328,7 +1328,7 @@ async function runUpdateCheck(sourceIds: string[] | undefined, scheduled: boolea
         // stale timeout. Persist a terminal not-running record on this exit path too, and
         // swallow the error so an alarm-driven `void checkUpdates()` is not an unhandled
         // rejection (Bug 8).
-        console.error("[AMR] Update check aborted by an unexpected error", error)
+        console.error("[StoryHoard] Update check aborted by an unexpected error", error)
         if (scheduleLoaded) await writeSchedule(schedule).catch(() => {})
         await browser.storage.local
             .set({ updateProgress: { running: false, done, total, startedAt } satisfies UpdateProgress })
@@ -1385,7 +1385,7 @@ export async function repairMangahubChapterNumbers(): Promise<void> {
             )
             .toArray()
     } catch (error) {
-        console.error("[AMR] MangaHub chapter repair sweep failed to run", error)
+        console.error("[StoryHoard] MangaHub chapter repair sweep failed to run", error)
         return
     }
 
@@ -1428,7 +1428,7 @@ export async function repairMangahubChapterNumbers(): Promise<void> {
                     purgeStaleMangahub: (ids: Set<string>) => purgeStaleMangahubChapterRows(manga.id, ids)
                 })
             } catch (error) {
-                console.warn("[AMR] MangaHub chapter repair failed for one title", { mangaId: manga.id, error })
+                console.warn("[StoryHoard] MangaHub chapter repair failed for one title", { mangaId: manga.id, error })
             }
         }
     } finally {
@@ -1848,7 +1848,7 @@ export const updatesSourcesHandlers: HandlerMap = {
             if (!isCheckDead(storedProgress, Date.now())) {
                 return { started: false, alreadyRunning: true }
             }
-            console.warn("[AMR] Clearing stale updateProgress from a crashed check", storedProgress)
+            console.warn("[StoryHoard] Clearing stale updateProgress from a crashed check", storedProgress)
             await browser.storage.local.set({
                 updateProgress: { ...storedProgress, running: false } satisfies UpdateProgress
             })
@@ -1857,7 +1857,7 @@ export const updatesSourcesHandlers: HandlerMap = {
         if (updateCheckRunning) return { started: false, alreadyRunning: true }
         const sourceIds = request.sourceIds ?? (request.sourceId ? [request.sourceId] : undefined)
         void checkUpdates(sourceIds, request.mangaIds).catch(error => {
-            console.error("[AMR] Update check crashed unexpectedly", error)
+            console.error("[StoryHoard] Update check crashed unexpectedly", error)
         })
         return { started: true }
     },
@@ -1936,20 +1936,10 @@ export const updatesSourcesHandlers: HandlerMap = {
             const origin = target.origin ?? (target.domains[0] ? `https://${target.domains[0]}` : undefined)
             targets.set(target.id, { origin, domains: target.domains })
         }
-        const checks = await mapLimited([...targets], PING_CONCURRENCY, async ([id, target]) => ({
+        return await mapLimited([...targets], PING_CONCURRENCY, async ([id, target]) => ({
             id,
             ...(await checkSourceReachable(target))
         }))
-        await browser.storage.local.set({
-            sourceHealth: Object.fromEntries(
-                checks.filter(c => c.status !== "unknown").map(c => [c.id, { alive: c.alive, at: Date.now() }])
-            )
-        })
-        return checks
-    },
-    "sources:health": async () => {
-        const stored = await browser.storage.local.get("sourceHealth")
-        return stored["sourceHealth"] ?? {}
     },
     "source:permission:check": async () => {
         return await checkSourcePermission()

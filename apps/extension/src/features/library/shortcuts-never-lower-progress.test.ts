@@ -30,6 +30,7 @@ const { mergeImportedManga } = await import("../../core/repositories/library")
 const { markCompletedFromAniList } = await import("../../core/repositories/titles")
 const { safeParseRuntimeRequest } = await import("../../runtime")
 const { readerHandlers } = await import("../on-page/handlers")
+const { readerPageHandlers } = await import("../on-page/reader-page-handlers")
 const { captureChapter } = await import("../on-page/capture")
 const { registerProfile } = await import("../sources/arch-sources")
 const { libraryHandlers } = await import("./handlers")
@@ -71,7 +72,7 @@ const SHORTCUTS: Record<string, Shortcut> = {
     "opening the chapter": { run: () => captureChapter(URL_40) },
     "finishing the chapter in the reader": {
         run: row =>
-            readerHandlers["reader:progress"]!(
+            readerPageHandlers["reader:progress"]!(
                 {
                     ...{ type: "reader:progress", mangaId: row.id, chapterId: row.latestChapterId! },
                     ...{ pageIndex: 9, pageCount: 10, completed: true }

@@ -23,7 +23,7 @@ export function beginUserSourcesInit(run: () => Promise<unknown>): Promise<void>
         .then(
             result => result !== false,
             error => {
-                console.error("[AMR] User-source registration failed", error)
+                console.error("[StoryHoard] User-source registration failed", error)
                 return false
             }
         )

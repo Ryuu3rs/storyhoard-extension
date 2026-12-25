@@ -1018,7 +1018,7 @@
 
     function handleImageError(e: Event, pageIndex: number) {
         const img = e.currentTarget as HTMLImageElement
-        console.warn("[AMR reader] Image error:", img.src)
+        console.warn("[StoryHoard reader] Image error:", img.src)
         const isMangaDex = chapterUrl?.includes("mangadex.org") ?? false
         if (!img.dataset.didFallback && isMangaDex) {
             const match = img.src.match(/\/data\/([a-fA-F0-9]+)\/(.+?)(?:\?.*)?$/)
@@ -1046,7 +1046,7 @@
             )
             return
         }
-        console.warn("[AMR reader] Image load failed:", img.src)
+        console.warn("[StoryHoard reader] Image load failed:", img.src)
         if (!failedPages.has(pageIndex)) {
             const next = new Set(failedPages)
             next.add(pageIndex)

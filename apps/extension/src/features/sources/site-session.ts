@@ -48,7 +48,7 @@ export async function loadSiteSessions(): Promise<void> {
         enabledOrigins = activeOrigins(await readStore())
     } catch (error) {
         enabledOrigins = []
-        console.error("[AMR] Could not read site session choices", error)
+        console.error("[StoryHoard] Could not read site session choices", error)
     }
 }
 
@@ -65,7 +65,7 @@ export async function recordChallengedSites(sites: readonly ChallengedSite[]): P
         }
         await writeStore(store)
     } catch (error) {
-        console.error("[AMR] Could not record challenged sites", error)
+        console.error("[StoryHoard] Could not record challenged sites", error)
     }
 }
 
@@ -93,7 +93,7 @@ export async function revokeSiteSessions(origins: readonly string[]): Promise<vo
         await writeStore(store)
         enabledOrigins = activeOrigins(store)
     } catch (error) {
-        console.error("[AMR] Could not revoke site session choices", error)
+        console.error("[StoryHoard] Could not revoke site session choices", error)
     }
 }
 

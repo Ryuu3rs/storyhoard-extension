@@ -5,7 +5,7 @@ import { WORK_ID } from "./core/work-identity"
 
 // One schema builder per request type. A worker wakes for every alarm and navigation, and building all
 // of them up front was work most wakes never use; each is built the first time its type arrives.
-const requestSchemas = {
+const shippedSchemas = {
     "library:list": () => z.object({ type: z.literal("library:list") }),
     "library:rows": () => z.object({ type: z.literal("library:rows"), ids: z.array(z.string().min(1)).max(5000) }),
     "library:overview": () => z.object({ type: z.literal("library:overview") }),
@@ -186,7 +186,6 @@ const requestSchemas = {
     "source:permission:check": () => z.object({ type: z.literal("source:permission:check") }),
     "sources:list": () => z.object({ type: z.literal("sources:list") }),
     "sources:ping": () => z.object({ type: z.literal("sources:ping") }),
-    "sources:health": () => z.object({ type: z.literal("sources:health") }),
     "updates:check": () =>
         z.object({
             type: z.literal("updates:check"),
@@ -207,7 +206,6 @@ const requestSchemas = {
     "updates:new-chapters": () => z.object({ type: z.literal("updates:new-chapters"), mangaId: z.string().min(1) }),
     "page:current": () => z.object({ type: z.literal("page:current") }),
     "page:capture": () => z.object({ type: z.literal("page:capture"), url: z.url() }),
-    "reader:resolve": () => z.object({ type: z.literal("reader:resolve"), url: z.url() }),
     "chapter:siblings": () => z.object({ type: z.literal("chapter:siblings"), url: z.url() }),
     "analytics:record": () =>
         z.object({
@@ -230,38 +228,6 @@ const requestSchemas = {
         }),
     "analytics:summary": () =>
         z.object({ type: z.literal("analytics:summary"), days: z.number().int().positive().optional() }),
-    "reader:chapters": () =>
-        z.object({
-            type: z.literal("reader:chapters"),
-            sourceId: z.string().min(1),
-            sourceMangaId: z.string().min(1),
-            mangaUrl: z.url(),
-            mangaId: z.string().min(1)
-        }),
-    "reader:progress:get": () => z.object({ type: z.literal("reader:progress:get"), chapterId: z.string().min(1) }),
-    "reader:progress": () =>
-        z.object({
-            type: z.literal("reader:progress"),
-            mangaId: z.string().min(1),
-            chapterId: z.string().min(1),
-            pageIndex: z.number().int().nonnegative(),
-            pageCount: z.number().int().positive(),
-            completed: z.boolean()
-        }),
-    "bookmark:toggle": () =>
-        z.object({
-            type: z.literal("bookmark:toggle"),
-            mangaId: z.string().min(1),
-            chapterId: z.string().min(1),
-            pageIndex: z.number().int().nonnegative(),
-            mangaTitle: z.string(),
-            chapterTitle: z.string(),
-            chapterUrl: z.url()
-        }),
-    "bookmark:pages": () => z.object({ type: z.literal("bookmark:pages"), chapterId: z.string().min(1) }),
-    "bookmark:list": () => z.object({ type: z.literal("bookmark:list") }),
-    "bookmark:remove": () => z.object({ type: z.literal("bookmark:remove"), id: z.string().min(1) }),
-    "chapter:download": () => z.object({ type: z.literal("chapter:download"), url: z.url() }),
     "chapter:track": () =>
         z.object({
             type: z.literal("chapter:track"),
@@ -282,11 +248,7 @@ const requestSchemas = {
             label: z.string().max(200).optional(),
             markRead: z.boolean().optional()
         }),
-    "chapter:open-in-reader": () => z.object({ type: z.literal("chapter:open-in-reader"), url: z.url() }),
-    // ARCH TRACK A: best-version surfacing. open-best ranks a work's versions and opens the best
-    // source's own page in a tab (the on-site destination that replaces the in-app reader).
-    // best-for-url backs the on-site panel's quiet "a more complete version is available" hint.
-    "work:open-best": () => z.object({ type: z.literal("work:open-best"), mangaId: z.string().min(1) }),
+    // The on-site panel's quiet "a more complete version is available" hint.
     "work:best-for-url": () => z.object({ type: z.literal("work:best-for-url"), url: z.url() }),
     // The on-site panel's chapter dropdown. Typed (not an arch-only raw message) because the panel
     // ships to every user, so the handler must too.
@@ -320,10 +282,6 @@ const requestSchemas = {
                 )
                 .max(200)
         }),
-    "chapter:download:get": () => z.object({ type: z.literal("chapter:download:get"), chapterId: z.string().min(1) }),
-    "chapter:download:remove": () =>
-        z.object({ type: z.literal("chapter:download:remove"), chapterId: z.string().min(1) }),
-    "downloads:list": () => z.object({ type: z.literal("downloads:list") }),
     "community:status": () => z.object({ type: z.literal("community:status") }),
     "community:register": () =>
         z.object({
@@ -365,7 +323,6 @@ const requestSchemas = {
     // The account name the confirm screen showed, so a staging that replaced it meanwhile is not linked.
     "handoff:confirm": () => z.object({ type: z.literal("handoff:confirm"), handle: z.string().max(200).optional() }),
     "handoff:cancel": () => z.object({ type: z.literal("handoff:cancel") }),
-    "source:info": () => z.object({ type: z.literal("source:info"), sourceId: z.string().min(1).max(64) }),
     // "Add site": detect a reader page the extension does not recognise, add it as a source from
     // the user's click, and manage the sources added that way. `url` must still be the tab's page.
     "source:detect": () =>
@@ -586,7 +543,50 @@ const requestSchemas = {
         })
 }
 
-type RequestSchemas = typeof requestSchemas
+// Sent by the development reader page (entrypoints/reader) only. A build without that page (wxt.config.ts) does not
+// know these requests.
+const readerPageSchemas = {
+    "source:info": () => z.object({ type: z.literal("source:info"), sourceId: z.string().min(1).max(64) }),
+    "reader:resolve": () => z.object({ type: z.literal("reader:resolve"), url: z.url() }),
+    "reader:chapters": () =>
+        z.object({
+            type: z.literal("reader:chapters"),
+            sourceId: z.string().min(1),
+            sourceMangaId: z.string().min(1),
+            mangaUrl: z.url(),
+            mangaId: z.string().min(1)
+        }),
+    "reader:progress:get": () => z.object({ type: z.literal("reader:progress:get"), chapterId: z.string().min(1) }),
+    "reader:progress": () =>
+        z.object({
+            type: z.literal("reader:progress"),
+            mangaId: z.string().min(1),
+            chapterId: z.string().min(1),
+            pageIndex: z.number().int().nonnegative(),
+            pageCount: z.number().int().positive(),
+            completed: z.boolean()
+        }),
+    "chapter:download": () => z.object({ type: z.literal("chapter:download"), url: z.url() }),
+    "chapter:download:get": () => z.object({ type: z.literal("chapter:download:get"), chapterId: z.string().min(1) }),
+    "chapter:download:remove": () =>
+        z.object({ type: z.literal("chapter:download:remove"), chapterId: z.string().min(1) }),
+    "bookmark:toggle": () =>
+        z.object({
+            type: z.literal("bookmark:toggle"),
+            mangaId: z.string().min(1),
+            chapterId: z.string().min(1),
+            pageIndex: z.number().int().nonnegative(),
+            mangaTitle: z.string(),
+            chapterTitle: z.string(),
+            chapterUrl: z.url()
+        }),
+    "bookmark:pages": () => z.object({ type: z.literal("bookmark:pages"), chapterId: z.string().min(1) })
+}
+
+type RequestSchemas = typeof shippedSchemas & typeof readerPageSchemas
+const requestSchemas = (
+    import.meta.env.VITE_ARCH_TRACK === "A" ? { ...shippedSchemas, ...readerPageSchemas } : shippedSchemas
+) as RequestSchemas
 
 export type RuntimeRequest = {
     [K in keyof RequestSchemas]: z.infer<ReturnType<RequestSchemas[K]>>

@@ -176,7 +176,7 @@ function acceptSearchPort(port: Port): void {
             })
             .catch((error: unknown) => {
                 // Without an answer the search page would wait forever, so it is told the search is over.
-                console.warn("[AMR] Search could not start", error)
+                console.warn("[StoryHoard] Search could not start", error)
                 post(controller, { type: "done" })
             })
     })
@@ -351,7 +351,7 @@ export default defineBackground(() => {
             // try) would otherwise surface as an unhandled promise rejection. Wrap each uniformly
             // so one flaky read is logged, not thrown into the SW's global handler.
             const guard = (name: string, run: () => Promise<unknown>) =>
-                void run().catch(error => console.error(`[AMR] Scheduled ${name} crashed`, error))
+                void run().catch(error => console.error(`[StoryHoard] Scheduled ${name} crashed`, error))
             if (alarm.name === updateAlarmName || alarm.name === updateContinueAlarmName)
                 guard("update check", checkScheduledUpdates)
             if (alarm.name === communityAlarmName) guard("community sync", runCommunitySync)
@@ -399,7 +399,7 @@ export default defineBackground(() => {
     void startStep("tab update listener", () =>
         listenForTabUpdates((tabId, changeInfo, tab) => {
             void handleTabUpdated(tabId, changeInfo, tab).catch(error => {
-                console.warn("[AMR] Tab update handling failed", error)
+                console.warn("[StoryHoard] Tab update handling failed", error)
             })
         })
     )

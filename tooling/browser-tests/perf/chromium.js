@@ -132,12 +132,9 @@ async function benchHidden(context, app, worker, extensionId) {
         for (let read = 0; read < HIDDEN_READS; read += 1) {
             const id = mangaId(100 + read)
             await front.evaluate(message => globalThis.__amrPerfSend(message), {
-                type: "reader:progress",
+                type: "library:numbers",
                 mangaId: id,
-                chapterId: `${id}/chapter-1`,
-                pageIndex: 19,
-                pageCount: 20,
-                completed: true
+                lastReadChapterNumber: 100
             })
             await sleep(HIDDEN_READ_GAP_MS)
         }
@@ -148,7 +145,7 @@ async function benchHidden(context, app, worker, extensionId) {
         await sleep(600)
         await settle(worker)
         const back = await snapshot(worker)
-        const whileHidden = workerDelta(before, hidden, ["reader:progress"])
+        const whileHidden = workerDelta(before, hidden, ["library:numbers"])
         const onReturn = workerDelta(hidden, back)
         return {
             refreshesWhileHidden: whileHidden.detail.byType["library:list"]?.count ?? 0,

@@ -44,8 +44,10 @@ async function rewriteLibrary(rewrite: (account: AccountSide) => ReturnType<type
 function reapplyStoredSources(): Promise<void> {
     const sources = (async () => {
         await forgetOpened()
-        await removeReturnedSamples().catch(error => console.error("[AMR] Removing returned samples failed", error))
-        await runSourceMigrationSeed().catch(error => console.error("[AMR] Source migration seed failed", error))
+        await removeReturnedSamples().catch(error =>
+            console.error("[StoryHoard] Removing returned samples failed", error)
+        )
+        await runSourceMigrationSeed().catch(error => console.error("[StoryHoard] Source migration seed failed", error))
         await resyncStoredArchProfiles()
     })()
     void beginUserSourcesInit(() => sources)
@@ -136,7 +138,7 @@ export async function autoPush() {
         }
         await pushToGist(envelope)
     } catch (error) {
-        console.warn("[AMR] Auto sync push failed", error)
+        console.warn("[StoryHoard] Auto sync push failed", error)
     }
 }
 
@@ -155,6 +157,6 @@ export async function runAutoBackup() {
         await createBackup("auto")
         await browser.storage.local.set({ [autoBackupSigKey]: signature })
     } catch (error) {
-        console.warn("[AMR] Auto backup failed", error)
+        console.warn("[StoryHoard] Auto backup failed", error)
     }
 }
