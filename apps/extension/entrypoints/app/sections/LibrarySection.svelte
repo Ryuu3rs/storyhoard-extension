@@ -9,6 +9,7 @@
         readChapterLabel,
         effectiveReadingStatus
     } from "../../../src/features/library/reading-status"
+    import { statusRequests, type StatusChoice } from "../../../src/features/library/status-choice"
     import { onDestroy, onMount, tick, type Snippet } from "svelte"
     import type { Suggestion } from "../../../src/features/discover/suggestions"
     import { blursCover } from "../../../src/ui/cover-view"
@@ -417,9 +418,11 @@
 
     // Bulk-set a reading status (or On Hold, or clear both) across the selection - the multi-
     // select equivalent of the detail modal's status buttons.
-    async function bulkStatus(kind: "on-hold" | "planning" | "dropped" | "clear") {
+    async function bulkStatus(choice: StatusChoice) {
         const selected = selectedVisibleIds()
-        const started = new Set(kind === "planning" ? libraryStore.rows.filter(m => !neverRead(m)).map(m => m.id) : [])
+        const started = new Set(
+            choice === "planning" ? libraryStore.rows.filter(m => !neverRead(m)).map(m => m.id) : []
+        )
         const ids = selected.filter(id => !started.has(id))
         const skipped = selected.length - ids.length
         libraryPage.bulkMessage = ""
@@ -428,15 +431,7 @@
         let failed: string[] = []
         try {
             ;({ succeeded, failed } = await runSettled(ids, async id => {
-                if (kind === "on-hold") {
-                    await sendRuntimeMessage({ type: "library:hold", mangaId: id, onHold: true })
-                } else if (kind === "clear") {
-                    await sendRuntimeMessage({ type: "library:status", mangaId: id, status: null })
-                    await sendRuntimeMessage({ type: "library:hold", mangaId: id, onHold: false })
-                } else {
-                    await sendRuntimeMessage({ type: "library:hold", mangaId: id, onHold: false })
-                    await sendRuntimeMessage({ type: "library:status", mangaId: id, status: kind })
-                }
+                for (const request of statusRequests(id, choice)) await sendRuntimeMessage(request)
             }))
         } finally {
             bulkWorking = false
@@ -444,12 +439,9 @@
         const done = new Set(succeeded)
         libraryStore.rows = libraryStore.rows.map(m => {
             if (!done.has(m.id)) return m
-            if (kind === "on-hold") return { ...m, onHold: true }
-            if (kind === "clear") {
-                const { readingStatus: _drop, ...rest } = m
-                return { ...rest, onHold: false }
-            }
-            return { ...m, readingStatus: kind, onHold: false }
+            const { readingStatus: _former, ...rest } = m
+            const picked = choice === "planning" || choice === "dropped" ? { readingStatus: choice } : {}
+            return { ...rest, ...picked, onHold: choice === "on-hold" }
         })
         if (failed.length > 0) {
             libraryPage.selectedIds = new Set([...libraryPage.selectedIds].filter(id => !done.has(id)))
@@ -1149,13 +1141,13 @@
             onchange={e => {
                 const v = e.currentTarget.value
                 e.currentTarget.value = ""
-                if (v) void bulkStatus(v as "on-hold" | "planning" | "dropped" | "clear")
+                if (v) void bulkStatus(v as StatusChoice)
             }}>
             <option value="">Set status…</option>
             <option value="on-hold">On Hold</option>
             <option value="planning">Plan to read</option>
             <option value="dropped">Dropped</option>
-            <option value="clear">Clear status</option>
+            <option value="reading">Clear status</option>
         </select>
         <button
             type="button"
