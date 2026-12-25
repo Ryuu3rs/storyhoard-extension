@@ -16,8 +16,9 @@ export async function waitingUpdate(): Promise<string | undefined> {
 // the idle background: what still runs then ends in the same second anyway. A reload would close an open StoryHoard page
 // and lose what is typed there, so with one open, or when that cannot be told, the next sleep tries again. So it does
 // while a hidden tab of ours is open: a reload forgets which tabs are ours, and nothing would close that one.
-export async function installBeforeSleep(hiddenTabOpen: () => boolean): Promise<void> {
+export async function installBeforeSleep(hiddenTabOpen: () => boolean, keepNotice: () => Promise<void>): Promise<void> {
     if (!(await waitingUpdate())) return
+    await keepNotice()
     const open = await browser.runtime.getContexts({})
     if (hiddenTabOpen() || open.some(({ contextType }) => contextType !== "BACKGROUND")) return
     browser.runtime.reload()
@@ -42,13 +43,16 @@ export async function whileAnswering<T>(run: () => Promise<T>): Promise<T> {
 
 // The app's "Update now". The reload would cut off what still runs, so it waits for that, and gives up after half a
 // minute. `stopLongWork` asks the work that can go on later to stop, and says whether any of it still runs.
-export async function installNow(stopLongWork: () => boolean): Promise<{ started: boolean }> {
+export async function installNow(
+    stopLongWork: () => boolean,
+    keepNotice: () => Promise<void>
+): Promise<{ started: boolean }> {
     if (!(await waitingUpdate())) return { started: false }
     for (let looks = 1; stopLongWork() || answering > 0; looks++) {
         if (looks > LOOKS) return { started: false }
         await new Promise(resolve => setTimeout(resolve, LOOK_AGAIN_MS))
     }
-    await browser.storage.local.set({ [REOPEN_KEY]: Date.now() })
+    await Promise.all([keepNotice(), browser.storage.local.set({ [REOPEN_KEY]: Date.now() })])
     browser.runtime.reload()
     return { started: true }
 }

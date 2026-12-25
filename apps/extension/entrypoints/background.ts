@@ -23,7 +23,7 @@ import { applyClientIdentityRule } from "../src/background/client-identity"
 import { applyImageRefererRule } from "../src/background/image-referer"
 import { applyCoverCookieRules } from "../src/background/cover-cookies"
 import { beginUserSourcesInit, userSourcesReady, userSourcesRegistered } from "../src/background/user-sources-ready"
-import { NEW_CHAPTERS_NOTIFICATION_ID } from "../src/features/updates/notifications"
+import { keepNotice, NEW_CHAPTERS_NOTIFICATION_ID, showKeptNotice } from "../src/features/updates/notifications"
 import { db } from "../src/core/db/database"
 import { createBackup } from "../src/core/repositories/backups"
 import { recordAnalyticsEvent } from "../src/core/repositories/analytics"
@@ -259,7 +259,7 @@ export default defineBackground(() => {
     if (import.meta.env.BROWSER === "firefox")
         void startStep("suspend listener", () =>
             browser.runtime.onSuspend.addListener(() =>
-                startStep("install before sleep", () => installBeforeSleep(hiddenTabOpen))
+                startStep("install before sleep", () => installBeforeSleep(hiddenTabOpen, keepNotice))
             )
         )
 
@@ -282,6 +282,7 @@ export default defineBackground(() => {
                 void startStep("usage window restart", restartUsageWindowOnUpdate)
                 void startStep("open chapter panels", renewOpenPanels)
                 void startStep("app after the update", reopenAfterUpdate)
+                void startStep("notice after the update", showKeptNotice)
                 // Snapshot the library the first time a new version runs, so a bad update (or
                 // a migration/sync that goes wrong afterwards) is always recoverable from
                 // Data -> Restore. The browser can't run our code BEFORE it swaps in the new

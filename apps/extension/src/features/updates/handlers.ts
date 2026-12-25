@@ -98,7 +98,7 @@ import { KeyedView, ViewSummary, titleKeys } from "../../core/views/keyed-view"
 import { titleRows } from "../../core/views/title-rows"
 import { changeBus } from "../../core/events"
 import { UNLISTED_SOURCE_LABEL } from "../../core/source-labels"
-import { notifyNewChapters } from "./notifications"
+import { keepNotice, notifyNewChapters } from "./notifications"
 
 // Failed titles kept in the stored status, enough for the fix-it page to list each one.
 const ERROR_ROWS_CAP = 200
@@ -1890,7 +1890,10 @@ export const updatesSourcesHandlers: HandlerMap = {
         )
     },
     "extension-update:install": async () =>
-        await installNow(() => [abortLongRunningTasks(), abortAniListSync(), hiddenTabOpen()].some(Boolean)),
+        await installNow(
+            () => [abortLongRunningTasks(), abortAniListSync(), hiddenTabOpen()].some(Boolean),
+            keepNotice
+        ),
     "extension-update:download": async () => {
         // Download the release zip (resolved during the update check) into the user's Downloads
         // folder. This is the closest MV3 gets to a self-update: an extension cannot install a
