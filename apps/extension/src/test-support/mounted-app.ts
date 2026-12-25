@@ -178,11 +178,16 @@ async function startBackground({ rows = [], settings = {}, answers = {} }: Setup
     return { db, sent, answers }
 }
 
-async function show(page: Component) {
+const mounts = (page: Component) => async (target: HTMLElement) => {
     const { mount } = await import("svelte")
-    const target = document.createElement("div")
-    document.body.append(target)
     mount(page, { target })
+}
+
+async function show(start: (target: HTMLElement) => Promise<unknown>) {
+    const target = document.createElement("div")
+    target.id = "app"
+    document.body.append(target)
+    await start(target)
     await wait(1_000)
     await vi.dynamicImportSettled()
     await wait(0)
@@ -213,15 +218,22 @@ async function show(page: Component) {
     }
 }
 
-export async function openApp({ section = "Library", ...setup }: Setup & { section?: Section } = {}) {
+// `address` opens the page as the browser does with one, on the section that address and the settings ask for.
+export async function openApp({
+    section = "Library",
+    address,
+    ...setup
+}: Setup & { section?: Section; address?: URL } = {}) {
     const { db, sent, answers } = await startBackground(setup)
     const { nav } = await import("../ui/stores/nav.svelte")
     // Loaded up front, so a page's own lazy import does not outlive the fake clock.
     await import("../../entrypoints/app/sections/LibrarySection.svelte")
     await import("../../entrypoints/app/sections/TitleDrawer.svelte")
-    nav.section = section
+    if (!address) nav.section = section
+    window.location.search = address?.search ?? ""
+    const { default: App } = await import("../../entrypoints/app/App.svelte")
     return {
-        ...(await show((await import("../../entrypoints/app/App.svelte")).default)),
+        ...(await show(address ? () => import("../../entrypoints/app/main") : mounts(App))),
         db,
         nav,
         // Every request the page sent so far, oldest first.
@@ -247,5 +259,6 @@ export type OpenApp = Awaited<ReturnType<typeof openApp>>
 // The toolbar popup, opened over a reader page.
 export async function openPopup(setup: Setup = {}) {
     const { db, sent, answers } = await startBackground(setup)
-    return { ...(await show((await import("../../entrypoints/popup/App.svelte")).default)), db, sent, answers }
+    const { default: Popup } = await import("../../entrypoints/popup/App.svelte")
+    return { ...(await show(mounts(Popup))), db, sent, answers }
 }
