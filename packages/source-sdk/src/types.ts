@@ -77,6 +77,8 @@ export type ListChaptersInput = {
     limit?: number
     // The highest chapter sortKey the caller already holds. A paginated list may stop once it reaches it.
     knownLatestSortKey?: number
+    // The chapter last read, whose language an added site lists the title in.
+    lastReadUrl?: string | undefined
 }
 
 export type ResolveChapterInput = {

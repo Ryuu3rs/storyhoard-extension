@@ -1,5 +1,6 @@
 import {
     chapterOfPage,
+    isLanguageFolder,
     isNonReaderSeries,
     labelledChapter,
     looksLikeReaderPage,
@@ -23,6 +24,9 @@ export const isReadSource = (sourceId: string): boolean => sourceRegistry.get(so
 const linkedSeries = new Set<string>()
 
 const pathOf = (address: string): string => new URL(address).pathname.replace(/\/+$/, "")
+// Without the language of the series in it.
+const seriesPathOf = (address: string): string =>
+    pathOf(address).replace(/\/([^/]+)$/, (last, folder) => (isLanguageFolder(folder) ? "" : last))
 
 // Whether this chapter address of a site the user added is of no series the site is followed for: a post in a news, blog
 // or forum area at the root of the site, which has the address of a chapter when the site keeps its series at the root
@@ -37,7 +41,7 @@ export async function isPostOutsideSeries(source: SourceAdapter, url: URL, asked
     if (!info || !(elsewhere || isNonReaderSeries(info.sourceMangaId, url.pathname))) return false
     const title = await titleAt(source, url.toString(), info)
     if (!title) return elsewhere !== "sure" && !(elsewhere && asked) && !linkedSeries.has(info.mangaUrl)
-    if (!elsewhere || !title.mangaUrl || pathOf(title.mangaUrl) === pathOf(info.mangaUrl)) return false
+    if (!elsewhere || !title.mangaUrl || seriesPathOf(title.mangaUrl) === seriesPathOf(info.mangaUrl)) return false
     if (source.parseMangaUrl!(new URL(title.mangaUrl))?.mangaUrl === info.mangaUrl) return false
     const listed = await db.chapters.where("url").equals(url.toString()).toArray()
     return !listed.some(chapter => chapter.mangaId === title.id)

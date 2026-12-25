@@ -8,6 +8,7 @@ import { listWorkOverrides } from "../../core/repositories/sources"
 import { recordAnalyticsEvent } from "../../core/repositories/analytics"
 import { chapterNumberInPath, halfNamedBy } from "../../core/chapter-number"
 import { diag } from "../../core/log"
+import type { SiteAdapter } from "@amr/source-engine"
 import { OPAQUE_ID_MIN, parseChapterLabel } from "@amr/source-sdk"
 import { workKeyOf } from "../../core/work-identity"
 import {
@@ -675,9 +676,14 @@ export const readerHandlers: HandlerMap = {
         const pageUrl = new URL(url)
         const source = findSource(pageUrl)
         if (!source) return recordDetectedList(request)
-        // On the www twin, links to the page's own host are read as the site's own addresses.
-        const items =
-            url === request.url ? request.items : request.items.map(item => ({ ...item, url: siteAddressOf(item.url) }))
+        // On the www twin, links to the page's own host are read as the site's own addresses. One to the same chapter
+        // in another language is not in this list.
+        const { languageAt } = source as SiteAdapter
+        const isInItsLanguage = ({ url }: { url: string }) =>
+            !URL.canParse(url) || languageAt?.(new URL(url)) === languageAt?.(pageUrl)
+        const items = request.items
+            .map(item => (url === request.url ? item : { ...item, url: siteAddressOf(item.url) }))
+            .filter(isInItsLanguage)
         // A profile source carries its granted tab origins; an official source's are its manifest domains.
         const origins = tabOriginsForSource(source.manifest.id) ?? source.manifest.domains.map(d => `https://${d}/*`)
         if (origins.length === 0) return none

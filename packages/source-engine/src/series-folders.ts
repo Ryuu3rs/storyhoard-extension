@@ -7,6 +7,7 @@ import {
     isLanguageFolder,
     isNamedLikeAFolder,
     isPieceOfSeries,
+    languageBehindSeries,
     seriesFolderKind
 } from "./draft"
 import type { SiteProfile } from "./profile-schema"
@@ -42,14 +43,45 @@ const patternInFolders = (source: string, site: readonly string[], own: readonly
     source.replace(inPath(site.map(escaped)), () => inPath(own.map(escaped)))
 
 // The same site as if it had been added from a series in these folders.
-function inFolders(profile: SiteProfile, site: readonly string[], own: readonly string[]): SiteProfile {
-    const pattern = (source: string) => patternInFolders(source, site, own)
-    const address = (template: string) => template.replace(inPath(site), () => inPath(own))
+const inFolders = (profile: SiteProfile, site: readonly string[], own: readonly string[]): SiteProfile =>
+    rewritten(
+        profile,
+        source => patternInFolders(source, site, own),
+        template => template.replace(inPath(site), () => inPath(own))
+    )
+
+// The language folder a site was added with behind the name of its series, by its chapter address.
+const languageOfSite = ({ match }: SiteProfile): string | undefined =>
+    /\(\?:([\w-]+)\/\)\?/.exec(match.chapter ?? "")?.[1]
+
+// The same site as if it had been added from a chapter in this language.
+function inLanguage(profile: SiteProfile, own: string | undefined, language: string): SiteProfile {
+    if (own === undefined)
+        return rewritten(
+            profile,
+            source =>
+                source
+                    .replace(/(?:\(\[\^\/\]\+\)|\{slug\})\//, name => `${name}(?:${language}/)?`)
+                    .replace("([^/]+)/?$", `([^/]+)(?:/${language})?/?$`),
+            template => template
+        )
+    return rewritten(
+        profile,
+        source => source.replaceAll(`(?:${own}/)?`, `(?:${language}/)?`).replace(`(?:/${own})?`, `(?:/${language})?`),
+        template => template.replace(`{slug}/${own}`, `{slug}/${language}`)
+    )
+}
+
+function rewritten(
+    profile: SiteProfile,
+    pattern: (source: string) => string,
+    address: (template: string) => string
+): SiteProfile {
     const { match, series, list } = profile
     return {
         ...profile,
         match: { manga: pattern(match.manga), ...(match.chapter ? { chapter: pattern(match.chapter) } : {}) },
-        series: { ...series, urlTemplate: address(series.urlTemplate!) },
+        series: { ...series, ...(series.urlTemplate ? { urlTemplate: address(series.urlTemplate) } : {}) },
         ...(list
             ? {
                   list: {
@@ -102,10 +134,15 @@ export type SiteAdapter = SourceAdapter & {
     // Set for an address in other folders than the site was added from: whether it says by itself that it names a
     // series, or its page has to show that ("/comics/drama/red-group/chapter-3").
     elsewhere?: (url: URL) => "sure" | "unsure" | undefined
+    // The language folder behind the series of an address, when the site was not added with it.
+    languageAt?: (url: URL) => string | undefined
 }
 
-// The adapter of a stored site, which also reads the series that are in other folders than the one it was added from:
-// under their own number, code or genre. What the stored site reads by itself is read as before. `behind` is the folder
+// Where an address is read: by `reader` at `url`, after the folders and the language of the series are taken off.
+type Place = { reader: SiteAdapter; url: URL; own?: string[]; sure?: boolean; language?: string }
+
+// The adapter of a stored site, which also reads the series that are in other folders than the one it was added from,
+// under their own number, code or genre, and in other languages. What the stored site reads by itself is read as before. `behind` is the folder
 // an earlier release took for the series, on a site where it did. `others` are the other chapter patterns of the site.
 export function createSiteAdapter(
     profile: SiteProfile,
@@ -128,31 +165,52 @@ export function createSiteAdapter(
     const named = behind === undefined ? undefined : namedByItsSeries(profile, behind)
     const newer = named && createSiteAdapter(named, { halfNamedBy })
     const site = newer ? undefined : foldersOfSite(profile)
-    const readerOf = (url: URL): SiteAdapter | undefined =>
-        plain.match(url) !== "none" ? plain : newer && newer.match(url) !== "none" ? newer : undefined
+    const siteLanguage = languageOfSite(profile)
 
     // The page of another series, put into the folders of the site.
-    const moved = (url: URL) => {
-        if (!site || !matchesSourceDomain(url.hostname, profile.domains)) return undefined
+    const moved = (url: URL): Place | undefined => {
         const segments = segmentsOf(url.pathname)
-        const own = foldersAt(site, segments)
+        const own = site && foldersAt(site, segments)
         const name = own && segments[own.length]!
         if (!name || isPieceOfSeries(name)) return undefined
         const at = new URL(url)
-        at.pathname = `/${[...site, ...segments.slice(own.length)].join("/")}`
+        at.pathname = `/${[...site!, ...segments.slice(own.length)].join("/")}`
         const kind = plain.match(at)
         // A chapter of a series that is in no folder looks like a series in one.
         if (kind === "none" || (kind === "manga" && deriveChapterShape(url.pathname))) return undefined
-        const isWord = own.some((folder, i) => folder !== site[i] && seriesFolderKind(own, i) === "word")
-        return { kind, own, url: at, sure: !isWord && !isNamedLikeAFolder(name) && !/^\d+$/.test(name) }
+        const isWord = own.some((folder, i) => folder !== site![i] && seriesFolderKind(own, i) === "word")
+        return { reader: plain, url: at, own, sure: !isWord && !isNamedLikeAFolder(name) && !/^\d+$/.test(name) }
     }
-    const match = (url: URL): SourcePageMatch => readerOf(url)?.match(url) ?? moved(url)?.kind ?? "none"
+    const inSiteLanguage = (url: URL): Place | undefined => {
+        const reader = [plain, newer].find(reader => reader && reader.match(url) !== "none")
+        return reader ? { reader, url } : moved(url)
+    }
+    const placeOf = (url: URL): Place | undefined => {
+        if (!matchesSourceDomain(url.hostname, profile.domains)) return undefined
+        const place = inSiteLanguage(url)
+        const segments = place ? [] : segmentsOf(url.pathname)
+        const at = languageBehindSeries(segments)
+        if (place || at < 0) return place
+        const without = new URL(url)
+        without.pathname = `/${segments.toSpliced(at, 1).join("/")}`
+        const read = inSiteLanguage(without)
+        const isItsName = read?.reader.parseMangaUrl!(read.url)?.sourceMangaId === segments[at - 1]
+        return isItsName ? { ...read!, language: segments[at]! } : undefined
+    }
+    const match = (url: URL): SourcePageMatch => {
+        const place = placeOf(url)
+        return place ? place.reader.match(place.url) : "none"
+    }
+    const languageAt = (url: URL): string | undefined => placeOf(url)?.language
     const parse = (url: URL): { sourceMangaId: string; mangaUrl: string } | null => {
-        const reader = readerOf(url)
-        if (reader) return reader.parseMangaUrl!(url)
-        const other = moved(url)
-        const read = other && plain.parseMangaUrl!(other.url)
-        if (read) return { ...read, mangaUrl: read.mangaUrl.replace(inPath(site!), () => inPath(other.own)) }
+        const place = placeOf(url)
+        const read = place?.reader.parseMangaUrl!(place.url)
+        if (read) {
+            const { own, language } = place!
+            const mangaUrl = own ? read.mangaUrl.replace(inPath(site!), () => inPath(own)) : read.mangaUrl
+            const isInAddress = language && profile.series.urlTemplate?.endsWith(`{slug}/${siteLanguage}`)
+            return { ...read, mangaUrl: isInAddress ? mangaUrl.replace(/[^/]+$/, language) : mangaUrl }
+        }
         // An address an earlier release stored, with the volume or language it took for the series.
         const segments = segmentsOf(url.pathname)
         if (segments.length < 2 || !isBehindSeries(segments.at(-1)!)) return null
@@ -160,11 +218,19 @@ export function createSiteAdapter(
         series.pathname = `/${segments.slice(0, -1).join("/")}`
         return match(series) === "manga" ? parse(series) : null
     }
+    const readerIn = (language: string): SiteAdapter => {
+        const site = (chapter: string) => ({ ...profile, match: { ...profile.match, chapter } })
+        return createSiteAdapter(inLanguage(profile, siteLanguage, language), {
+            others: others.map(chapter => inLanguage(site(chapter), siteLanguage, language).match.chapter!),
+            halfNamedBy
+        })
+    }
     // The reader of a page the library knows, by the place of its folders alone.
     const readerOfKnown = (url: URL | undefined): SourceAdapter => {
-        const reader = url && readerOf(url)
-        const own = url && site && !reader ? foldersAt(site, segmentsOf(url.pathname)) : undefined
-        if (!own) return reader ?? plain
+        const place = url && placeOf(url)
+        if (place?.language) return readerIn(place.language)
+        const own = url && site && (!place || place.own) ? foldersAt(site, segmentsOf(url.pathname)) : undefined
+        if (!own) return place?.reader ?? plain
         return adapterOf(
             inFolders(profile, site!, own),
             others.map(chapter => patternInFolders(chapter, site!, own))
@@ -173,6 +239,14 @@ export function createSiteAdapter(
     // A title named after a volume or language has the list of its series.
     const listOf = <T extends ListChaptersInput>(input: T): [SourceAdapter, T] => {
         const url = URL.canParse(input.manga.url) ? new URL(input.manga.url) : undefined
+        // A title has the list of the language it was last read in.
+        const last = URL.canParse(input.lastReadUrl ?? "") ? new URL(input.lastReadUrl!) : undefined
+        const language = last && languageAt(last)
+        const own = last && url && language !== languageAt(url) ? parse(last) : null
+        if (own && own.sourceMangaId === parse(url!)?.sourceMangaId) {
+            const reader = language ? readerIn(language) : readerOfKnown(new URL(own.mangaUrl))
+            return [reader, { ...input, manga: { ...input.manga, url: own.mangaUrl } }]
+        }
         const read = url && isBehindSeries(input.manga.sourceMangaId) ? parse(url) : null
         if (!read) return [readerOfKnown(url), input]
         const manga = { ...input.manga, sourceMangaId: read.sourceMangaId, url: read.mangaUrl }
@@ -181,14 +255,19 @@ export function createSiteAdapter(
     return {
         ...plain,
         match,
+        languageAt: url => {
+            const place = placeOf(url)
+            return place?.language ?? place?.reader.languageAt?.(place.url)
+        },
         elsewhere: url => {
-            const reader = readerOf(url)
-            const other = reader ? undefined : moved(url)
-            return reader ? reader.elsewhere?.(url) : other && (other.sure ? "sure" : "unsure")
+            const place = placeOf(url)
+            return place?.own ? (place.sure ? "sure" : "unsure") : place?.reader.elsewhere?.(place.url)
         },
         parseMangaUrl: parse,
-        chapterNumberOf: url =>
-            (readerOf(url) ?? plain).chapterNumberOf!(readerOf(url) ? url : (moved(url)?.url ?? url)),
+        chapterNumberOf: url => {
+            const { reader, url: at } = placeOf(url) ?? { reader: plain, url }
+            return reader.chapterNumberOf!(at)
+        },
         resolveManga: (input, context) => readerOfKnown(input.url).resolveManga(input, context),
         resolveCover: (input, context) => readerOfKnown(input.url).resolveCover!(input, context),
         resolveChapter: (input, context) => readerOfKnown(input.url).resolveChapter(input, context),

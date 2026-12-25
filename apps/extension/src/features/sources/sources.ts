@@ -380,7 +380,7 @@ export async function listChaptersFromSourceHtml(
     // series page's address, and nothing is fetched.
     if (source.listChaptersFromHtml) {
         const sourceManga: SourceManga = { manga, sourceId, sourceMangaId, url: mangaUrl }
-        return source.listChaptersFromHtml({ manga: sourceManga, limit: 500 }, html)
+        return source.listChaptersFromHtml({ manga: sourceManga, limit: 500, lastReadUrl: lastReadOf(manga) }, html)
     }
 
     const fallbackClient = createBoundedRequestClient({
@@ -623,6 +623,9 @@ async function languagesToList(languages?: string[]): Promise<string[] | undefin
     }
 }
 
+const lastReadOf = ({ lastReadChapterUrl, sourceUrl }: LibraryManga): string | undefined =>
+    lastReadChapterUrl ?? sourceUrl
+
 // List chapters from an arbitrary source/mirror for a manga already in the
 // library - used to switch a title to a different mirror (G8). `overrides` lets
 // the library:switch handler bound this specific fetch's timeout/retry budget
@@ -641,7 +644,7 @@ export async function listChaptersForSource(
     const sourceManga: SourceManga = { manga, sourceId, sourceMangaId, url: mangaUrl }
     const wanted = await languagesToList(languages)
     const chapters = await source.listChapters(
-        { manga: sourceManga, limit: 500, ...(wanted ? { languages: wanted } : {}) },
+        { manga: sourceManga, limit: 500, lastReadUrl: lastReadOf(manga), ...(wanted ? { languages: wanted } : {}) },
         createSourceContext(source.manifest.id, source.manifest.requestRateLimit, overrides)
     )
     diag.info("chapters", `listed ${chapters.length} chapters for ${sourceId}`, { sourceMangaId })
@@ -669,7 +672,8 @@ export async function listChaptersBySource(
     sourceId: string,
     sourceMangaId: string,
     mangaUrl: string,
-    languages?: string[]
+    languages?: string[],
+    lastReadUrl?: string
 ) {
     const source = sourceRegistry.get(sourceId)
     if (!source) throw new Error("That source is not supported")
@@ -685,7 +689,7 @@ export async function listChaptersBySource(
     const sourceManga: SourceManga = { manga: stub, sourceId, sourceMangaId, url: mangaUrl }
     const wanted = await languagesToList(languages)
     const chapters = await source.listChapters(
-        { manga: sourceManga, limit: 500, ...(wanted ? { languages: wanted } : {}) },
+        { manga: sourceManga, limit: 500, lastReadUrl, ...(wanted ? { languages: wanted } : {}) },
         createSourceContext(source.manifest.id, source.manifest.requestRateLimit)
     )
     diag.info("chapters", `listed ${chapters.length} chapters for ${sourceId}`, { sourceMangaId })
@@ -739,6 +743,7 @@ export async function listMangaChapters(
             manga: sourceManga,
             languages: link.language ? [link.language] : [language],
             limit: 500,
+            lastReadUrl: lastReadOf(manga),
             ...(typeof known === "number" && Number.isFinite(known) ? { knownLatestSortKey: known } : {})
         },
         createSourceContext(source.manifest.id, source.manifest.requestRateLimit, undefined, check)

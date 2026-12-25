@@ -500,6 +500,10 @@ function seriesAt(segs: readonly string[], chapterAt: number): number {
     return at
 }
 
+// Where the language behind the name of a series is in an address, or -1.
+export const languageBehindSeries = (segs: readonly string[]): number =>
+    segs.findLastIndex((folder, at) => at >= 1 && isLanguageFolder(folder) && isLanguageBehind(segs, at))
+
 // Whether the folder in front of a language can be a series, or a volume of one.
 function isLanguageBehind(segs: readonly string[], at: number): boolean {
     const before = segs[at - 1]!

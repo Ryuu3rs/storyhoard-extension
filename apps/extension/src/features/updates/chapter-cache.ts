@@ -382,11 +382,15 @@ export async function listChaptersWithTabFallback(
     }
 
     // Standard path: SW-fetch the chapter list then persist + update latest count.
-    let chapters = await listChaptersBySource(source!.manifest.id, sourceMangaId, mangaUrl).catch(error => {
-        // A tab may clear a challenge the plain fetch cannot, so the tab tier below still gets its turn.
-        if (error instanceof SourceChallengeError && source!.chapterListViaMangaPageTab) return []
-        throw error
-    })
+    const title = await db.manga.get(mangaId)
+    const lastRead = title?.lastReadChapterUrl ?? title?.sourceUrl
+    let chapters = await listChaptersBySource(source!.manifest.id, sourceMangaId, mangaUrl, undefined, lastRead).catch(
+        error => {
+            // A tab may clear a challenge the plain fetch cannot, so the tab tier below still gets its turn.
+            if (error instanceof SourceChallengeError && source!.chapterListViaMangaPageTab) return []
+            throw error
+        }
+    )
     // Bot-walled manga page (e.g. Comix behind Cloudflare): the SW fetch 403s so the list
     // comes back empty. Tab-render the manga page with the user's real session and re-run
     // the adapter's own listChapters against that HTML, which the source parses normally.
