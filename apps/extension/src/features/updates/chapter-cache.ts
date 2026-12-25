@@ -1,5 +1,11 @@
 import type { ChapterRecord } from "@amr/contracts"
-import { isChallengePage, SourceChallengeError, type SourceAdapter, type SourceChapter } from "@amr/source-sdk"
+import {
+    isChallengePage,
+    latestNumberedChapter,
+    SourceChallengeError,
+    type SourceAdapter,
+    type SourceChapter
+} from "@amr/source-sdk"
 import { db, trackKeys, type LibraryManga } from "../../core/db/database"
 import {
     chaptersForUpdateCheck,
@@ -19,6 +25,7 @@ import {
     listPageOf,
     tabOriginsForSource
 } from "../sources"
+import { takePage, titleKey, type PageTurn } from "./page-budget"
 
 // Manga IDs currently having their chapter list refreshed, mapped to the in-flight
 // refresh promise - dedupes concurrent calls for the same manga (e.g. capturing
@@ -47,17 +54,9 @@ const REFRESH_COOLDOWN_MS = 10 * 60 * 1000
 const FAILED_REFRESH_RETRY_MS = 60 * 1000
 const lastRefreshStartedAt = new Map<string, number>()
 
-// A scheduled (background) read of a JS-built chapter list renders its page in a real tab, which costs
-// far more than a fetch, so it is held to a much longer per-title cooldown than the on-demand refresh
-// above, and at most MAX_CONCURRENT_TAB_RENDERS run at once across every path. The stamps live in
-// storage.local, not module scope: the worker is evicted between alarm-driven checks, and a cooldown
-// that dies with it would never gate the one caller it exists for. A render that listed nothing holds
-// only the short retry window.
-export const TAB_LIST_COOLDOWN_MS = 4 * 60 * 60 * 1000
-export const TAB_LIST_RETRY_MS = 30 * 60 * 1000
+// A JS-built chapter list is read by rendering its page in a real tab, which costs far more than a fetch. Every one
+// comes out of a budget (see page-budget.ts), and at most this many run at once across every path.
 export const MAX_CONCURRENT_TAB_RENDERS = 2
-const TAB_RENDER_STAMPS_KEY = "tabListRenderedAt"
-const MAX_TAB_RENDER_STAMPS = 500
 let activeTabRenders = 0
 const tabRenderWaiters: Array<() => void> = []
 
@@ -83,59 +82,37 @@ function renderListPage(source: SourceAdapter, sourceMangaId: string, mangaUrl: 
     return withTabRenderSlot(() => fetchChapterHtmlViaTab(url, tabOriginsForSource(source.manifest.id)))
 }
 
-async function readTabRenderStamps(): Promise<Record<string, number>> {
-    try {
-        const stored = (await browser.storage.local.get(TAB_RENDER_STAMPS_KEY))[TAB_RENDER_STAMPS_KEY]
-        const stamps = stored !== null && typeof stored === "object" ? (stored as Record<string, number>) : {}
-        // A stamp in the future was written while the device clock ran ahead and says nothing.
-        return Object.fromEntries(Object.entries(stamps).filter(([, at]) => at <= Date.now()))
-    } catch {
-        return {}
-    }
-}
-
-async function writeTabRenderStamp(key: string, stampedAt: number): Promise<void> {
-    try {
-        const stamps = await readTabRenderStamps()
-        stamps[key] = stampedAt
-        const newest = Object.entries(stamps)
-            .sort((a, b) => b[1] - a[1])
-            .slice(0, MAX_TAB_RENDER_STAMPS)
-        await browser.storage.local.set({ [TAB_RENDER_STAMPS_KEY]: Object.fromEntries(newest) })
-    } catch {
-        // a lost stamp only means one extra render later
-    }
-}
-
-// Read one title's chapter list by rendering its page in a background tab, for the scheduled update
-// check. Returns undefined when the title was rendered recently (inside the cooldown) and nothing was
-// done; otherwise the chapters the rendered page lists (empty when the render or the parse found none).
+// Read one title's chapter list by rendering its page in a background tab. Returns undefined when the title's turn has
+// not come and nothing was done; otherwise the chapters the rendered page lists (empty when the render or the parse
+// found none). `above`: the highest chapter read without the page, so one that shows no more counts as a miss.
 // Throws SourceChallengeError when the tab was still on a challenge page after waiting for it to clear,
 // because that needs the user, and an empty list would read as "the site changed".
 export async function listChaptersViaRenderedTab(
     manga: LibraryManga,
     source: SourceAdapter,
     sourceMangaId: string,
-    mangaUrl: string
+    mangaUrl: string,
+    { above = -1, ...pageTurn }: PageTurn & { above?: number } = {}
 ): Promise<SourceChapter[] | undefined> {
-    const key = `${source.manifest.id}:${sourceMangaId}`
-    const stamps = await readTabRenderStamps()
-    const last = stamps[key]
-    if (last !== undefined && Date.now() - last < TAB_LIST_COOLDOWN_MS) return undefined
-    await writeTabRenderStamp(key, Date.now())
-    let chapters: SourceChapter[] = []
-    let stillChallenged = false
+    const came = await takePage(titleKey(source.manifest.id, sourceMangaId), pageTurn)
+    if (!came) return undefined
+    let html: string | undefined
     try {
-        const html = await renderListPage(source, sourceMangaId, mangaUrl)
-        stillChallenged = isChallengePage(html)
-        if (!stillChallenged) {
-            chapters = await listChaptersFromSourceHtml(manga, source.manifest.id, sourceMangaId, mangaUrl, html)
-        }
+        html = await renderListPage(source, sourceMangaId, mangaUrl)
     } catch {
-        // Tab load timed out: retry soon, not after the full window.
+        // The page did not load in time.
     }
-    if (chapters.length === 0) await writeTabRenderStamp(key, Date.now() - (TAB_LIST_COOLDOWN_MS - TAB_LIST_RETRY_MS))
-    if (stillChallenged) {
+    const isChallenged = html !== undefined && isChallengePage(html)
+    let chapters: SourceChapter[] = []
+    if (html !== undefined && !isChallenged) {
+        chapters = await listChaptersFromSourceHtml(manga, source.manifest.id, sourceMangaId, mangaUrl, html).catch(
+            () => []
+        )
+    }
+    const isMore = chapters.length > 0 && (latestNumberedChapter(chapters)?.sortKey ?? Infinity) > above
+    if (isChallenged) await came(above < 0 ? "blocked" : "failed")
+    else await came(isMore ? "more" : html === undefined ? "failed" : "nothing")
+    if (isChallenged) {
         const url = listPageOf(source, sourceMangaId, mangaUrl)
         throw new SourceChallengeError(new URL(url).origin, undefined, { url })
     }
@@ -391,15 +368,13 @@ export async function listChaptersWithTabFallback(
     // comes back empty. Tab-render the manga page with the user's real session and re-run
     // the adapter's own listChapters against that HTML, which the source parses normally.
     if (chapters.length === 0 && source!.chapterListViaMangaPageTab && !(await onAndroid())) {
-        try {
-            const manga = await db.manga.get(mangaId)
-            if (manga) {
-                const html = await renderListPage(source!, sourceMangaId, mangaUrl)
-                chapters = await listChaptersFromSourceHtml(manga, source!.manifest.id, sourceMangaId, mangaUrl, html)
-            }
-        } catch {
-            // Tab load timed out / still challenged - leave the list empty for the next visit.
-        }
+        const manga = await db.manga.get(mangaId)
+        const isFirstList = (await db.chapters.where("mangaId").equals(mangaId).count()) === 0
+        // Still challenged, not loaded or not its turn: the list stays empty for a later visit.
+        const rendered =
+            manga &&
+            (await listChaptersViaRenderedTab(manga, source!, sourceMangaId, mangaUrl, { isFirstList }).catch(() => []))
+        chapters = rendered ?? []
     }
     if (chapters.length === 0) return 0
     // Like mineAndCacheEpisodesFromHtml, a no-op re-fetch reports nothing, so the reader's sibling reload cannot
