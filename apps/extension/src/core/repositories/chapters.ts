@@ -31,7 +31,7 @@ import {
     type SeriesMatchers
 } from "../chapter-urls"
 import { DETECTED_SOURCE_PREFIX } from "../config"
-import { chapterNumberInPath, misreadFrom, realHalfOf } from "../chapter-number"
+import { chapterNumberInAddress, chapterNumberInPath, misreadFrom, realHalfOf } from "../chapter-number"
 import { saveProgress } from "./progress"
 import { recordFirstTitleAdded } from "./analytics"
 
@@ -709,7 +709,7 @@ export function partsFiledWhole(stored: readonly ChapterRecord[], listed: readon
 
 // The parts of a chapter an address names (see partNumbersIn) and the half chapter a page file is named after, which
 // an older release read as the whole number too ("chapter-12-5.html" as 12). The day of a date is no half chapter.
-const HALF_IN_FILE = /(?<![\d.]|\d[-_])(\d+)[-_](\d\d?)\.[a-z]{3,5}(?=$|[?#])/gi
+const HALF_IN_FILE = /(?<![\d.]|\d[-_])(\d+)[-_](\d\d?)\.[a-z]{3,5}(?=\/?(?:$|[?#]))/gi
 
 function halvesInFiles(address: string, whole: number): string[] {
     return [...address.matchAll(HALF_IN_FILE)].flatMap(([, number, half]) =>
@@ -1210,19 +1210,7 @@ export async function trackExternalChapter(input: {
             const now = Date.now()
             const url = chapterUrlWithoutPage(input.url)
             const u = new URL(url)
-            const addressForNumber = `${u.pathname
-                .split("/")
-                .filter(segment => !OPAQUE_ID.test(segment))
-                .join("/")}${u.search}`
-            // Some sites (e.g. Webtoons) never put the literal word "chapter" in the URL -
-            // they use an episode_no query param instead - so also match that generic shape.
-            // Also accepts a bare ch/chapter/ep/episode param with no "no=" suffix (e.g.
-            // ?ch=7), routing that case into the well-supported ch-N key shape below instead
-            // of the fallback path.
-            const queryMatch = addressForNumber.match(/[?&](?:episode|chapter|ep|ch)(?:[-_]?no)?=(\d+(?:\.\d+)?)/i)
-            const parsedNumber =
-                chapterNumberInPath(addressForNumber) ??
-                (queryMatch?.[1] !== undefined ? Number(queryMatch[1]) : undefined)
+            const parsedNumber = chapterNumberInAddress(u)
             // MangaHub chapter URLs are /chapter/{slug}/chapter-{N} where N is frequently an
             // internal id (>= 100_000), not the real chapter number. Parsing it verbatim here
             // poisoned the chapter row's title/sortKey AND (via saveProgress) lastReadChapterNumber -

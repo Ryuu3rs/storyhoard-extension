@@ -8,6 +8,7 @@
 
 import {
     ADDRESS_DECIMAL,
+    CHAPTER_WORDS,
     LANGUAGE_WORD,
     OPAQUE_ID_MIN,
     RELEASE_WORD,
@@ -283,7 +284,7 @@ const NOT_A_DATE = "(?![12]\\d{3}[-_]\\d\\d?[-_]\\d\\d?(?!\\d))"
 const NUMBER = `\\d{1,6}(?:[._-]${NOT_A_DATE}\\d{1,6})?`
 const NUMBER_AND_PART = `${NUMBER}(?:[-_][pP][aA][rR][tT][-_][1-9](?!\\d))?`
 const WHOLE_NUMBER = new RegExp(`^\\d+${ADDRESS_DECIMAL}`, "i")
-const CHAPTER_WORD = "(?:chapter|chap|ch|episode|ep|issue)"
+const CHAPTER_WORD = `(?:${CHAPTER_WORDS})`
 const CHAPTER_SEGMENT = new RegExp(
     `^(?<lead>(?:[^/]*[-_])?)(?<kw>${CHAPTER_WORD}[-_.]*)(?<num>${NUMBER})(?<post>(?:[-_][^/]*)?)$`,
     "i"
@@ -392,7 +393,7 @@ function tailPattern(tail: string[], everyForm: boolean): string {
 export function isChapterPost(afterNumber: string): boolean {
     return OPEN_POST.test(afterNumber) || isFirstPageMarker(afterNumber) || BARE_FILE_EXTENSION.test(afterNumber)
 }
-const CHAPTER_KEYWORD_SEGMENT = /^(?:chapter|chap|ch|episode|ep)$/i
+const CHAPTER_KEYWORD_SEGMENT = new RegExp(`^${CHAPTER_WORD}$`, "i")
 // Path directories that mark a series/reader area, so a bare numeric segment under one
 // ("/manga/<slug>/42", "/comic/<slug>/105") can be read as the chapter number even with no
 // "chapter" keyword in the URL. Deliberately narrow: a bare number under a non-reader directory

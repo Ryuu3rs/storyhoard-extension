@@ -434,6 +434,23 @@ describe("a chapter published in parts", () => {
             expect(await numbers()).toEqual([4, 5, 5.5, 6])
         })
 
+        const WORDS = ["chap", "ch", "episode", "ep", "issue"]
+        it.each(["", "/"].flatMap(slash => WORDS.map(word => [word, slash] as const)))(
+            "the whole chapter opened leaves the half its mark where a site writes %s and ends in .html%s",
+            async (word, slash) => {
+                const [half, whole] = ["5-5.html", "5.html"].map(end => `/manga/lantern-keeper/${word}-${end}`)
+                const chapters: [string, number][] = [[half! + slash, 5]]
+                await stored("lantern-keeper", { name: "Lantern Keeper", series: "/manga/lantern-keeper", chapters })
+                await visitUnadded(whole!)
+                expect(await rows()).toEqual([
+                    [5, whole],
+                    [5.5, half! + slash]
+                ])
+                expect(await read()).toEqual([half! + slash, whole].sort())
+                expect(await titles()).toEqual(["lantern-keeper read 5.5"])
+            }
+        )
+
         const SEEDS = [1, 2, 3, 4, 5, 6, 7, 8]
         it.each(SEEDS.flatMap(seed => ["listed", "visited", "added"].map(kind => [kind, seed] as const)))(
             "keeps the mark, the history and the position in any order (%s row, seed %i)",

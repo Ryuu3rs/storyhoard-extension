@@ -8,8 +8,6 @@
 
 import type { ChapterRecord } from "@amr/contracts"
 import {
-    ADDRESS_DECIMAL,
-    addressDecimalText,
     OPAQUE_ID_MIN,
     createOriginAllowlist,
     halvesByEnding,
@@ -22,7 +20,7 @@ import {
 } from "@amr/source-sdk"
 import { db, trackTitles } from "../../core/db/database"
 import { dropRenumberedRows, foldVisitRows, partsFiledWhole, underTheirHalves } from "../../core/repositories/chapters"
-import { halfNamedBy } from "../../core/chapter-number"
+import { chapterNumberInAddress, halfNamedBy } from "../../core/chapter-number"
 import { MAX_GAP, chapterPage, isVisitRow } from "../../core/chapter-urls"
 import { notifyNewChapters } from "../updates"
 import { sanitizePageText } from "../../core/page-text"
@@ -34,29 +32,6 @@ const MAX_TITLE_LENGTH = 120
 export const MIN_SUPPORTING_RUN = 3
 
 export type ObservedItem = { url: string; text: string }
-
-// "/chapter-12", "/ch/12.5", "/chapter-10-5", "/issue-9", "?chapter=7": a number the URL itself spells out.
-// It wins over the visible text, which the page can set to anything, and agrees with how a visit to the
-// same address is numbered. It reads what the detected matcher reads (the same keywords and the same decimal
-// rule), so a visit and a list give one chapter the same number.
-// The scan takes the LAST keyword match, because the chapter segment sits at the end of the address while a
-// slug ("catch-22") or an ancestor directory ("/ch-5/..") can carry an earlier keyword-plus-digit that is
-// not the chapter number. A detected page threads its own position-anchored reader instead (see numberOf).
-const URL_NUMBER = new RegExp(
-    String.raw`(?:chapter|chap|ch|episode|ep|issue)[-_./=]*(\d{1,6}${ADDRESS_DECIMAL})(?:[/?#&_.-]|$)`,
-    "gi"
-)
-
-function numberInUrl(url: URL): number | undefined {
-    const haystack = url.pathname + url.search
-    let last: string | undefined
-    URL_NUMBER.lastIndex = 0
-    for (let matched = URL_NUMBER.exec(haystack); matched !== null; matched = URL_NUMBER.exec(haystack)) {
-        last = matched[1]
-        if (matched.index === URL_NUMBER.lastIndex) URL_NUMBER.lastIndex += 1
-    }
-    return last === undefined ? undefined : Number(addressDecimalText(last))
-}
 
 function usableNumber(value: number | undefined): value is number {
     return value !== undefined && Number.isFinite(value) && value >= 0 && value < OPAQUE_ID_MIN
@@ -70,8 +45,8 @@ export type ObservedListTarget = {
     language?: string | undefined
     match: (url: URL) => SourcePageMatch
     ownerOf?: ((url: URL) => string | undefined) | undefined
-    // A position-anchored number reader, when the target has one (the source itself, or a detected page derived from
-    // the chapter URL shape). Preferred over the generic last-keyword scan, so the list agrees with the visit exactly.
+    // The number an address spells out as the source itself or the shape of the detected page reads it, else as a visit
+    // does. It wins over the visible text, which the page can set to anything.
     numberOf?: ((url: URL) => number | undefined) | undefined
     allowedOrigins: readonly string[]
 }
@@ -82,7 +57,7 @@ export function observedTargetOf(source: SourceAdapter, allowedOrigins: readonly
         language: source.manifest.languages[0],
         match: url => source.match(url),
         ownerOf: url => source.parseMangaUrl?.(url)?.sourceMangaId,
-        numberOf: url => source.chapterNumberOf?.(url) ?? numberInUrl(url),
+        numberOf: url => source.chapterNumberOf?.(url) ?? chapterNumberInAddress(url),
         allowedOrigins
     }
 }
@@ -119,7 +94,7 @@ export function chaptersFromObservedList(
         if (owner !== undefined && owner !== sourceMangaId) return []
         const address = url.toString()
         const label = sanitizePageText(sanitizeScrapedText(item.text), MAX_TITLE_LENGTH)
-        const read = input.numberFromUrl ? (input.numberOf ? input.numberOf(url) : numberInUrl(url)) : undefined
+        const read = input.numberFromUrl ? (input.numberOf ?? chapterNumberInAddress)(url) : undefined
         const page = chapterPage(address)
         const half = usableNumber(read) ? halfNamedBy(label, address, read) : undefined
         if (half !== undefined && !named.has(page)) named.set(page, { half: String(half), name: label })

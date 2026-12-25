@@ -1,5 +1,5 @@
 import { seriesNameFromSlug } from "@amr/source-engine"
-import type { SourceAdapter } from "@amr/source-sdk"
+import { CHAPTER_WORDS, type SourceAdapter } from "@amr/source-sdk"
 import { DETECTED_SOURCE_PREFIX } from "./config"
 
 const MANGA_PATH_MARKERS = ["manga", "comic", "comics", "series", "manhwa", "manhua", "title", "read"]
@@ -67,9 +67,9 @@ export function chapterAddressKey(url: string): string | undefined {
 }
 
 const VIEW_PARAM = /^(?:img|image|quality|from|_|\w*sess(?:ion)?[-_]?id)$/i
-const ID_PARAM = /(?:id|chapter|episode|ch|ep)(?:[-_]?no)?$/i
+const ID_PARAM = new RegExp(`(?:id|${CHAPTER_WORDS})(?:[-_]?no)?$`, "i")
 const PAGE_HASH = /^#[!/]*(?:page|pg|p|img|image)[-_/=]?\d*$/i
-const CHAPTER_HASH = /^#(?:[!/]+[^!/]|(?:v\d+)?(?:chapter|chap|ch|c|episode|ep)[-_/=]?\d)/i
+const CHAPTER_HASH = new RegExp(String.raw`^#(?:[!/]+[^!/]|(?:v\d+)?(?:${CHAPTER_WORDS}|c)[-_/=]?\d)`, "i")
 
 // What an address says behind its path that can tell one chapter from another: parameters and a hash route. The page
 // number, how the page is shown, what changes with every visit and an anchor do not. A parameter nobody knows counts:

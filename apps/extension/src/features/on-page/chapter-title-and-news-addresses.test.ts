@@ -402,6 +402,21 @@ describe("an address that does not use the word chapter", () => {
         expect(await numbers()).toEqual([13.5])
     })
 
+    const WORDS = ["chapter", "chap", "ch", "episode", "ep", "issue"]
+    it.each(WORDS.flatMap(word => ["", "-the-gate"].map(ending => [word, ending] as const)))(
+        "gives Mark read its number far past the known chapters: /%s-150%s",
+        async (word, ending) => {
+            const at = (number: number) => `/manga/demo-title/${word}-${number}${ending}`
+            addSiteFrom(at(12))
+            await visit(at(12))
+            await markRead(at(150))
+            expect(await rows()).toEqual([
+                [12, at(12)],
+                [150, at(150)]
+            ])
+        }
+    )
+
     it("finds the open chapter by that number when its address is not the listed one", async () => {
         addSiteFrom(at("12-the-start"))
         await visit(at("12"))

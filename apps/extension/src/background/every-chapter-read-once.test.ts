@@ -6,7 +6,7 @@ import { startWorker, type SavedDevice, type WholeWorker } from "../test-support
 
 // Every opened chapter is read once and under its own number, whichever page the site was added from and in whatever
 // order the chapters are opened. The table is every way to write the number (zeros in front, the sign before a half) with
-// everything that can follow it, each on a made-up site of its own.
+// everything that can follow it, and every word that can stand in front of it, each on a made-up site of its own.
 
 const ENTRY = () => import("../../entrypoints/background")
 const ZEROS = ["", "00"]
@@ -16,28 +16,37 @@ const ENDINGS: Record<string, (at: number) => string> = {
     nothing: () => "",
     vf: () => "-vf",
     "read-online": () => "-read-online",
-    title: at => `-${TITLES[at]}`
+    title: at => `-${TITLES[at]}`,
+    file: () => ".html"
 }
 const NUMBERS = [1, 2, 3, 3.5, 4, 5]
+const WORDS = ["chap", "ch", "episode", "ep", "issue"]
 
-const shapes = ZEROS.flatMap(zeros =>
-    DECIMALS.flatMap((decimal, sign) =>
-        Object.entries(ENDINGS).map(([name, ending]) => ({
-            name: `${zeros && "zeros-"}${["dash", "underscore", "dot"][sign]}-${name}`,
-            chapters: NUMBERS.map(
-                (number, at): Chapter => [zeros + String(number).replace(".", decimal) + ending(at), number]
-            ),
-            // Only a label tells such a half from a title that starts with a number.
-            needsLabel: decimal !== "." && name === "title"
-        }))
-    )
-)
-type Shape = (typeof shapes)[number]
-const siteFor = ({ name, chapters }: Shape, use: string): ReaderSite => ({
-    ...siteOf("plain", `${name}-${use}`),
-    before: chapters,
-    after: []
+const shapeOf = (word: string, zeros: string, sign: number, ending: string) => ({
+    word,
+    name: [word, zeros && "zeros", ["dash", "underscore", "dot"][sign], ending].filter(Boolean).join("-"),
+    chapters: NUMBERS.map(
+        (number, at): Chapter => [zeros + String(number).replace(".", DECIMALS[sign]!) + ENDINGS[ending]!(at), number]
+    ),
+    // Only a label tells such a half from a title that starts with a number.
+    needsLabel: DECIMALS[sign] !== "." && ending === "title"
 })
+const shapes = [
+    ...ZEROS.flatMap(zeros =>
+        DECIMALS.flatMap((_, sign) => Object.keys(ENDINGS).map(ending => shapeOf("chapter", zeros, sign, ending)))
+    ),
+    ...WORDS.flatMap(word => ["nothing", "vf", "file"].map(ending => shapeOf(word, "", 0, ending)))
+]
+type Shape = (typeof shapes)[number]
+const siteFor = ({ word, name, chapters }: Shape, use: string): ReaderSite => {
+    const site = siteOf("plain", `${name}-${use}`)
+    return {
+        ...site,
+        at: (ending, where) => site.at(ending, where).replace(/chapter-(?=[^/]*$)/, `${word}-`),
+        before: chapters,
+        after: []
+    }
+}
 
 const needsLabel = (address: string) =>
     shapes.some(shape => shape.needsLabel && new URL(address).hostname.startsWith(`plain-${shape.name}-`))

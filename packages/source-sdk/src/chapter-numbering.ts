@@ -39,6 +39,9 @@ export function parseChapterNumber(raw: string | null | undefined): number | und
 // reaches 100_000 chapters. Mirrors the MangaHub internal-id floor used when tracking external chapters.
 export const OPAQUE_ID_MIN = 100_000
 
+// The words that stand in front of a chapter's number in an address, as regex source for a pattern that ignores case.
+export const CHAPTER_WORDS = "chapter|chap|ch|episode|ep|issue"
+
 // The words that can end a chapter address without being its title, as regex source for a pattern that ignores case.
 // A half chapter can carry a number of its own ("omake-2").
 const HALF_CHAPTER_WORD = String.raw`(?:(?:extra|special|bonus|side)[-_](?:chapter|episode|story|stories|edition)|extras?|specials?|bonus|omakes?|sidestor(?:y|ies)|gaiden|spin-?off|interludes?|intermission|epilogue|prologue|afterword|foreword|one-?shot|author-?s?-notes?|teaser|preview)(?:[-_]\d\d?)?`
@@ -86,6 +89,7 @@ export function isPlainerAddress(address: string, other: string, chapterNumber: 
 
 const MAX_ADDRESS_LENGTH = 2000
 const NUMBER_HERE = new RegExp(`^\\d+${ADDRESS_DECIMAL}`, "i")
+const PAGE_BEHIND_CHAPTER = new RegExp(`/\\d{1,3}$(?<=(?<![a-z])(?:${CHAPTER_WORDS})[-_]?\\d[^/]*/\\d+)`, "i")
 
 // The path of an address without what follows the chapter in it: a slash, or the page it is open at
 // ("/chapter-12-vf/3"). Without the word in front of the number, "/2-5-demo/3" can be a series and its chapter. Each
@@ -96,7 +100,7 @@ const chapterPathOf = (address: string) =>
         : address
               .split(/[?#]/)[0]!
               .replace(/(?<!\/)\/+$/, "")
-              .replace(/\/\d{1,3}$(?<=(?:chapter|episode)[-_]?\d[^/]*\/\d+)/i, "")
+              .replace(PAGE_BEHIND_CHAPTER, "")
 
 // Reads the half chapters of a site that puts the same words after every number ("chapter-12-vf", "chapter-12-5-vf"),
 // given the addresses known of one title. Two whole chapters with the same words around the number show that those words
