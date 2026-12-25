@@ -669,6 +669,35 @@ describe("a detected title moves under its site", () => {
         { orders }
     )
 
+    scenario("a note taken over from the old id leaves the later of two ratings", async (random, seed) => {
+        const [before, text] = noteChanges[seed % 5]!
+        const [a, b] = await withNote(before)
+        await rate(b, HARBOR_DETECTED, 4)
+        await addSite(b)
+        for (const step of shuffled([() => rate(a, HARBOR_DETECTED, 2), () => writeNote(a, text)], random)) await step()
+        await sync(a)
+        for (const device of [b, a, b]) await withSiteAdded(() => sync(device))
+        const ratings = everywhere(HARBOR, "rating", a, b)
+        const { right, ended } = endsWithNote([a, b], text)
+        return { right: right && all(ratings, 2), ended: [ratings, ended] }
+    })
+
+    // B moved the title too, but the removal of the old id did not go out. C wrote its note there after B rated.
+    scenario("a note C wrote under the old id does not make an older rating of A the later one", async random => {
+        const [a] = (await sharing(["A"], title("y"), harbor(DETECTED, 5))) as [Device]
+        await addSite(a)
+        await rate(a, HARBOR, 2)
+        const { seq: _seq, ...held } = account.rows.get(HARBOR_DETECTED)!
+        tick()
+        const byB = { ...held, clientId: HARBOR, sourceId: SITE, rating: 5, clientUpdatedAt: Date.now() }
+        tick()
+        const byC = { clientId: HARBOR_DETECTED, patch: true, notes: "from C", clientUpdatedAt: Date.now() }
+        for (const row of shuffled([byB, byC], random)) account.apply([row] as never)
+        for (let i = 0; i < 3; i++) await withSiteAdded(() => sync(a))
+        const ended = [everywhere(HARBOR, "rating", a), everywhere(HARBOR, "notes", a), titlesEverywhere(a)]
+        return { right: ended.every((held, i) => all(held, [5, "from C", [HARBOR]][i])), ended }
+    })
+
     scenario(
         "a note A changes after it added the site stands when B adds the site later",
         async (random, seed) => {

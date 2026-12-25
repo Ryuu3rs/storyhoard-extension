@@ -401,7 +401,9 @@ async function takeForMoved(item: SyncItem): Promise<boolean> {
         if (!fromFile && same(notes, local.notes)) delete taken["notes"]
         else if (!fromFile) taken["notes"] = notes
         const patch = { ...toLocalPatch(taken), ...serverValues(local, item) }
-        if (Object.keys(taken).length > 0) patch["updatedAt"] = Math.max(local.updatedAt, item.clientUpdatedAt)
+        // With the time of a note alone, an older value here would count as the later one.
+        const isLater = Object.keys(taken).some(field => field !== "notes")
+        if (isLater) patch["updatedAt"] = Math.max(local.updatedAt, item.clientUpdatedAt)
         return patch
     })
     if ((await getTombstones())[item.clientId]! <= item.clientUpdatedAt) await recordTombstone(item.clientId, own.id)
@@ -490,7 +492,7 @@ async function takeNoteOfMoved(item: SyncItem, values: SyncValues, site: string 
     const changed = await mergeSyncedManga(there.id, withEarlierNotes(shown, was), local => {
         notes = noteAfterMove(local.notes, was?.notes, values.notes)
         if (same(notes, local.notes)) return {}
-        return { notes: notes ?? undefined, updatedAt: Math.max(local.updatedAt, item.clientUpdatedAt) }
+        return { notes: notes ?? undefined }
     })
     return { changed, notes }
 }
