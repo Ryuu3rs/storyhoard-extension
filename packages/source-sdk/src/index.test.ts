@@ -625,6 +625,40 @@ describe("createBoundedRequestClient shared cache option", () => {
         expect(calls).toBe(1)
     })
 
+    it("serves no body read under another session or with other headers, on its way or stored", async () => {
+        const asks = [
+            { session: false, headers: undefined },
+            { session: true, headers: undefined },
+            { session: false, headers: { Accept: "text/plain" } },
+            { session: false, headers: { Accept: "text/html" } },
+            { session: true, headers: { Accept: "text/html" } }
+        ]
+        const cache = new Map<string, { body: string; expiresAt: number }>()
+        let calls = 0
+        const ask = ({ session, headers }: (typeof asks)[number]) =>
+            createBoundedRequestClient({
+                fetch: async (_url, init) => {
+                    calls += 1
+                    const body = JSON.stringify([init.credentials, init.headers?.Accept])
+                    return { ok: true, status: 200, text: async () => body }
+                },
+                allowedOrigins: ["https://api.example.test"],
+                maxRequests: 1,
+                maxResponseBytes: 100,
+                timeoutMs: 100,
+                cacheTtlMs: 60_000,
+                cache,
+                sessionOrigins: session ? ["https://api.example.test"] : []
+            }).getText(new URL("https://api.example.test/item"), headers && { headers })
+        const own = asks.map(({ session, headers }) => JSON.stringify([session ? "include" : "omit", headers?.Accept]))
+
+        const inOrder: string[] = []
+        for (const request of asks) inOrder.push(await ask(request))
+        expect(inOrder).toEqual(own)
+        expect(await Promise.all(asks.map(ask))).toEqual(own)
+        expect(calls).toBe(asks.length)
+    })
+
     it("keeps requestCount/maxRequests fully independent per client even when the cache Map is shared", async () => {
         const sharedCache = new Map<string, { body: string; expiresAt: number }>()
         const fetch = async () => ({ ok: true, status: 200, text: async () => "body" })

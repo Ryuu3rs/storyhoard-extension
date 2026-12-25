@@ -217,8 +217,9 @@ export function createBoundedRequestClient(options: BoundedRequestClientOptions)
     let nextAllowedAt = 0
     let rateLimited: SourceRequestError | undefined
 
-    // Dedupe concurrent identical GETs. Keyed by URL string; the entry lives only
-    // while the underlying fetch is in flight (no time-based caching).
+    // Dedupe concurrent identical GETs. Like the cache below, keyed by everything the site can answer to: the
+    // address, the user's session and the headers. The entry lives only while the underlying fetch is in flight
+    // (no time-based caching).
     const inFlight = new Map<string, Promise<string>>()
     // Short-TTL success cache for coalescable GETs. Entries expire after cacheTtlMs.
     // Uses the caller-supplied shared cache when provided (options.cache), otherwise
@@ -359,7 +360,9 @@ export function createBoundedRequestClient(options: BoundedRequestClientOptions)
         if (!coalescable) {
             return attemptWithRetries(url, init)
         }
-        const key = url.toString()
+        const key = [url, sessionOrigins.has(url.origin) && "session", JSON.stringify(init.headers)]
+            .filter(Boolean)
+            .join(" ")
         if (cacheTtlMs > 0) {
             const cached = responseCache.get(key)
             if (cached !== undefined) {
