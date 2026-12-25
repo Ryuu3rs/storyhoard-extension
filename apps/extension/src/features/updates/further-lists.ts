@@ -14,6 +14,19 @@ import { changeState, hasRested, isWaiting, readState, STEPS, titleKey, type Pag
 
 const DAY = 24 * 60 * 60 * 1000
 
+// The addresses the pages of one site name for their lists, in one check. One bad answer is ordinary. After two in a row
+// the site is not asked for another one. Those of titles that failed before may be the titles' own fault, so six of them
+// count for two, and a few that never answer do not stand in the way of the others.
+const BAD_ANSWERS = 6
+export type ListAddresses = {
+    // What those in a row that did not answer count for.
+    failed: number
+    // One of them did.
+    isUp?: boolean
+    // The titles whose list ends early because of one that did not.
+    short: number
+}
+
 export type FurtherLook = {
     // The furthest chapter the title has here, listed or read.
     known: number | undefined
@@ -23,8 +36,10 @@ export type FurtherLook = {
     seen: boolean
     // The address its page names brought nothing the last time.
     hasMissedAddress: boolean
-    // That address is not asked now, although it last did not answer.
-    leavesAddress: boolean
+    // That address is left alone in this check: "new" because those of other titles just did not answer, "old" because it
+    // did not answer itself, more than once.
+    silence?: Silence | undefined
+    site: ListAddresses
     // It asked for a page and has not had one since.
     isWaiting: boolean
     // When each step was last the one that led furthest past the links of its site.
@@ -33,6 +48,8 @@ export type FurtherLook = {
     page?: "more" | "nothing"
     read?: FurtherRead
 }
+
+type Silence = "new" | "old"
 
 const topOf = (chapters: SourceChapter[]): number => latestNumberedChapter(chapters)?.sortKey ?? -1
 
@@ -52,12 +69,11 @@ export const titlesSharing = (links: SourceLinkRecord[]): Set<string> => new Set
 export const waitsForPage = async (link: SourceLinkRecord): Promise<boolean> =>
     isWaiting((await readState().catch(() => undefined))?.looks[keyOf(link)])
 
-// What is known about a title before its list is read. Only for a site read through a profile. `silent`: the sites whose
-// address for a list did not answer in this check, which are not asked for another one.
+// What is known about a title before its list is read. Only for a site read through a profile. `addresses`: by site.
 export async function lookFurther(
     item: LibraryManga,
     link: SourceLinkRecord,
-    silent: Set<string>
+    addresses: Map<string, ListAddresses>
 ): Promise<FurtherLook | undefined> {
     const source = isProfileSource(link.sourceId) ? sourceRegistry.get(link.sourceId) : undefined
     if (!source) return undefined
@@ -68,23 +84,27 @@ export async function lookFurther(
     const short = state.short[link.sourceId] ?? {}
     const own = state.looks[keyOf(link)]
     const { page, address, seen = false } = own ?? {}
-    const isSilent = silent.has(link.sourceId)
-    const mayAsk = !isSilent && (!address || hasRested(address))
+    const site = addresses.get(link.sourceId) ?? { failed: 0, short: 0 }
+    addresses.set(link.sourceId, site)
+    const isSilent = site.failed >= BAD_ANSWERS
+    const isResting = address !== undefined && !hasRested(address)
     const look: FurtherLook = {
         known: known < 0 ? undefined : known,
         further: {
             isShort: STEPS.some(step => short[step]),
             isPastData: short.address !== undefined,
-            mayAsk,
+            mayAsk: !isSilent && !isResting,
             onRead: read => {
                 look.read = read
-                if (read.address === "failed") silent.add(link.sourceId)
+                if (read.address === "failed") site.failed += address ? 1 : BAD_ANSWERS / 2
+                else if (read.address && read.address !== "unasked") Object.assign(site, { failed: 0, isUp: true })
             }
         },
         hasMissed: (page?.misses ?? 0) > 0,
         seen,
         hasMissedAddress: address !== undefined,
-        leavesAddress: isSilent || (!mayAsk && address?.failed === true),
+        silence: isResting ? (address.failed ? "old" : undefined) : isSilent ? "new" : undefined,
+        site,
         isWaiting: isWaiting(own),
         short
     }
@@ -102,7 +122,7 @@ export function wantsPage(link: SourceLinkRecord, look: FurtherLook | undefined,
 }
 
 // The chapters with those of the title's page rendered in a background tab, when that shows more of them. Undefined when
-// the title's turn for a page has not come. `isBlocked`: the site answered with a bot check.
+// the title's turn for a page has not come.
 export async function listRenderedChapters(
     item: LibraryManga,
     link: SourceLinkRecord,
@@ -136,13 +156,19 @@ export function linksEndAt(look: FurtherLook | undefined, chapters: SourceChapte
     return end >= 0 && topOf(chapters) > end ? end : undefined
 }
 
+// Whether the address a title's page names for its list did not answer, or was left alone because of that. "new" when it
+// did the time before, or when nobody asked it: that says nothing of the title.
+export function silenceOf({ read, silence, hasMissedAddress }: FurtherLook): Silence | undefined {
+    if (read?.address === "failed") return hasMissedAddress ? "old" : "new"
+    return read?.address === "unasked" ? silence : undefined
+}
+
 // Whether a title's list was looked for as far as it goes, so that a chapter found past the links from now on is new. An
 // address that did not answer, or a page that showed no more than the links for the first time, does not say so.
 function isLooked(link: SourceLinkRecord, look: FurtherLook, read: FurtherRead, chapters: SourceChapter[]): boolean {
     if (wantsPage(link, look, chapters) || read.goesOn) return false
     if (look.page === "more" || (topOf(chapters) > read.links && !look.further.isPastData)) return true
-    const isUnanswered = read.address === "failed" || read.address === "gone" || (!read.address && look.leavesAddress)
-    return !isUnanswered && (look.page === undefined || look.hasMissed)
+    return read.address !== "gone" && !silenceOf(look) && (look.page === undefined || look.hasMissed)
 }
 
 // Keeps what the reading of a list showed, once the list is stored.
@@ -154,7 +180,8 @@ export async function noteLook(link: SourceLinkRecord, look: FurtherLook | undef
     const step = page === "more" ? "page" : read.step
     const partAt = step && reached && read.links >= 0 && read.links < known && now - (short[step] ?? 0) > DAY && step
     const isNew = !seen && reached && (read.links < known || !!further.isShort) && isLooked(link, look, read, chapters)
-    const isMissed = read.address !== undefined && read.address !== "more"
+    const hasFailed = read.address === "failed"
+    const isMissed = hasFailed || read.address === "gone" || read.address === "nothing"
     const isAnswered = read.address === "more" && look.hasMissedAddress
     const isDone = look.isWaiting && !page && !wantsPage(link, look, chapters)
     if (!partAt && !isNew && !isMissed && !isAnswered && !isDone) return
@@ -166,7 +193,8 @@ export async function noteLook(link: SourceLinkRecord, look: FurtherLook | undef
         if (isMissed)
             own.address = {
                 at: now,
-                misses: (own.address?.misses ?? 0) + 1,
+                // The first that did not answer is no miss yet, so it is asked again in the next check.
+                misses: (own.address?.misses ?? (hasFailed ? -1 : 0)) + 1,
                 failed: read.address !== "nothing"
             }
         else if (isAnswered) delete own.address

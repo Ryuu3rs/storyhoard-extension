@@ -100,9 +100,11 @@ import {
     listRenderedChapters,
     lookFurther,
     noteLook,
+    silenceOf,
     titlesSharing,
     waitsForPage,
-    wantsPage
+    wantsPage,
+    type ListAddresses
 } from "./further-lists"
 import { delay, type HandlerMap } from "../../background/handler-types"
 import { userSourcesReady } from "../../background/user-sources-ready"
@@ -588,7 +590,7 @@ async function runUpdateCheck(
     const localIds = new Set<string>()
     const siteIsOff = siteOffCheck()
     let sharing: ReadonlySet<string> | undefined
-    const silent = new Set<string>()
+    const addresses = new Map<string, ListAddresses>()
     // What this run actually looked at, so a scheduled run only replaces those titles' part of the status.
     const checkedIds = new Set<string>()
     const reachedSources = new Set<string>()
@@ -978,7 +980,8 @@ async function runUpdateCheck(
                 await delay(TITLE_PAUSE_MS - Math.max(0, sinceSourceMs))
                 if (updateCheckAborted) break
             }
-            // Its turn for a page in a background tab has not come, so it is not checked yet.
+            // Its turn for a page in a background tab has not come, or the address of its list did not answer, so it is
+            // not checked yet.
             let isWaiting = false
             {
                 await writeProgress(item.title)
@@ -1011,7 +1014,7 @@ async function runUpdateCheck(
                     const listedLink = link
                     const isDetected = detected.has(item.id)
                     const storedLink = isDetected ? await db.sourceLinks.get(item.id) : undefined
-                    let look = await lookFurther(item, listedLink, silent)
+                    let look = await lookFurther(item, listedLink, addresses)
                     const listPlainly: typeof listMangaChapters = seenChallenge ? async () => [] : listMangaChapters
                     let chapters = await listPlainly(item, listedLink, language, {
                         onChallenge: error => {
@@ -1160,10 +1163,17 @@ async function runUpdateCheck(
                     }
                     await noteLook(link, look, chapters)
                     const stoppedShort = applied.stoppedShort || look?.read?.goesOn === true
+                    const silence = look && !look.page && !isWaiting ? silenceOf(look) : undefined
+                    if (silence && stoppedShort && !seenLimit) look!.site.short += 1
+                    // As good as not checked, so it is asked for first in the next check, whoever starts that.
+                    if (silence === "new") {
+                        isWaiting = true
+                        stampChecked = false
+                    }
                     if (!profileListed) await noteChapterHighWater(highWater, item, latest)
-                    else if (!isWaiting) noteProfileRun(link.sourceId, stoppedShort ? "short" : "ok")
+                    else if (!isWaiting && !silence) noteProfileRun(link.sourceId, stoppedShort ? "short" : "ok")
                     if (stoppedShort && isWaiting) {
-                        // Its list ends early until its turn for a page comes: what was said of it before stays.
+                        // Its list ends early until it is read whole: what was said of it before stays.
                         checkedIds.delete(item.id)
                     } else if (stoppedShort) {
                         shortListCounts.set(item.sourceId, (shortListCounts.get(item.sourceId) ?? 0) + 1)
@@ -1396,6 +1406,9 @@ async function runUpdateCheck(
             for (const id of moved) movedTitles.delete(id)
         }
         await browser.storage.local.set(finalWrite)
+        // Lists that end early because an address did not answer say something of the site only when none did.
+        for (const [id, { isUp, short }] of addresses)
+            for (let left = isUp ? 0 : short; left > 0; left--) noteProfileRun(id, "short")
         await recordProfileRuns(profileRuns, Date.now(), rollBackHealedRecipe).catch(error =>
             diag.warn("update-check", "recording source health failed", { error })
         )

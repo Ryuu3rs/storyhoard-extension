@@ -37,10 +37,16 @@ export const namesAddress = (name: string) => `<div data-list="/manga/${name}/aj
 const BOT_CHECK: WebPage = { title: "Just a moment...", links: [], status: 403 }
 
 // Serves the titles of a shelf and writes down every address asked for. While `site.isGuarded` every title page is a bot
-// check, and while `site.isSlow` an opened one stays empty.
+// check, and while `site.isSlow` an opened one stays empty. `site.isBad` says which requests to the addresses of lists
+// are answered with an error, by their number since `site.requests` was last set to 0.
 export function siteOf(shelf: Shelf) {
     const asked: string[] = []
-    const site = { isGuarded: false, isSlow: false }
+    const site = {
+        isGuarded: false,
+        isSlow: false,
+        requests: 0,
+        isBad: (() => false) as (request: number) => boolean
+    }
     const web: Web = {
         page: url => {
             asked.push(url)
@@ -51,7 +57,9 @@ export function siteOf(shelf: Shelf) {
             if (site.isGuarded) return BOT_CHECK
             if (rest && shown.more?.[rest]) return shown.more[rest]
             if (rest) {
-                if (shown.answers) return { title: "", links: [], status: shown.answers }
+                site.requests += 1
+                if (shown.answers || site.isBad(site.requests))
+                    return { title: "", links: [], status: shown.answers ?? 500 }
                 return shown.rest === "address" ? { title: "", links: linksTo(name, shown.out) } : undefined
             }
             const script =

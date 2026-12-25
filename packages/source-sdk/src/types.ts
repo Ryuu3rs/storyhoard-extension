@@ -98,9 +98,9 @@ export type FurtherRead = {
     cheaper: number
     // Where that list was.
     step?: "data" | "address"
-    // What the address the page names for its list brought. Undefined when none was asked. "gone" is a 404, "failed" any
-    // other answer without a list: neither tells whether there is more.
-    address?: "more" | "nothing" | "gone" | "failed"
+    // What the address the page names for its list brought. Undefined when none was wanted. "gone" is a 404, "failed" any
+    // other answer without a list: neither tells whether there is more. "unasked": `mayAsk` did not allow it.
+    address?: "more" | "nothing" | "gone" | "failed" | "unasked"
     // That address is one page of the list, and there are more after it.
     goesOn?: boolean
 }

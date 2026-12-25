@@ -235,7 +235,16 @@ describe("a series page that links only a part of its chapters", () => {
     it("asks for no address when told not to", async () => {
         const all = `/manga/${SLUG}/all-chapters`
         const got = await list(plain, some + `<a href="${all}">All</a>`, { known: 9, further: { mayAsk: false } })
-        expect([got.numbers, got.asked.length, got.read]).toEqual([[1, 2, 3], 1, { links: 3, cheaper: 3 }])
+        expect([got.numbers, got.asked.length, got.read]).toEqual([
+            [1, 2, 3],
+            1,
+            { links: 3, cheaper: 3, address: "unasked" }
+        ])
+        // Nor says so where the page names none.
+        expect((await list(plain, some, { known: 9, further: { mayAsk: false } })).read).toEqual({
+            links: 3,
+            cheaper: 3
+        })
     })
 
     it("takes no id, no chapter of another series and none of another site for its own", async () => {

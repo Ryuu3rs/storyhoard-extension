@@ -569,9 +569,10 @@ export function createAdapterFromProfile(
         }
         if (!isEnough()) {
             takeData(html, "data")
-            const isDone = (isEnough() && !further?.isPastData) || further?.mayAsk === false
+            const isDone = isEnough() && !further?.isPastData
             const address = isDone ? undefined : listAddressIn(html, pageUrl)
-            if (address) {
+            if (address && further?.mayAsk === false) read.address = "unasked"
+            else if (address) {
                 read.address = "nothing"
                 const before = top
                 try {

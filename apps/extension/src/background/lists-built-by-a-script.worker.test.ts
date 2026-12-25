@@ -132,10 +132,14 @@ describe("an address for the rest of the list that does not answer", () => {
             expect(status).toMatchObject({ failed: 0 })
             expect([told, latestOf(device), rowsOf(device, "chapters").length]).toEqual([0, { alpha: 63 }, before])
             expect(asked.filter(url => url.includes("/ajax/")).length).toBeGreaterThan(0)
-            // It waits a day before it is asked again.
-            asked.length = 0
-            await worker.check()
-            expect(asked.filter(url => url.includes("/ajax/"))).toEqual([])
+            // One that is not there waits a day before it is asked again, one that did not answer from the second time on.
+            const again = []
+            for (let check = 0; check < 3; check++) {
+                asked.length = 0
+                await worker.check()
+                again.push(asked.filter(url => url.includes("/ajax/")).length)
+            }
+            expect(again).toEqual(answers === 404 ? [0, 0, 0] : [1, 0, 0])
         },
         60_000
     )

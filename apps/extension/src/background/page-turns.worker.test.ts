@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest"
 import {
     addedFrom,
+    chapterUrl,
     DAY,
     HOUR,
     latestOf,
@@ -15,7 +16,7 @@ import {
 import { rowsOf, startWorker, type SavedDevice } from "../test-support/whole-worker"
 
 // The real background on sites whose chapters only an opened page shows, and who gets one of the few pages a day. Every
-// title has ten chapters and gets the eleventh in the test.
+// title has ten chapters and gets the eleventh in the test. At the end, sites that name an address for their lists.
 
 const ENTRY = () => import("../../entrypoints/background")
 const SITE = "reader.example"
@@ -230,14 +231,117 @@ describe("a site that names an address for the rest of its list", () => {
         expect(worker.openedPages).toEqual([])
     }, 60_000)
 
-    it("is asked once in a check when the address is down, for all its titles", async () => {
+    it("is asked twice in a check when the address is down, for all its titles", async () => {
         const { web, device, asked, all } = await reading(10, refuses(500))
         const worker = await startWorker(ENTRY, web, device)
         asked.length = 0
         await worker.check()
-        expect(asked.filter(url => url.includes("/ajax/"))).toHaveLength(1)
-        expect(asked).toHaveLength(all.length + 1)
+        expect(asked.filter(url => url.includes("/ajax/"))).toHaveLength(2)
+        expect(asked).toHaveLength(all.length + 2)
     }, 60_000)
+})
+
+describe("a site whose address for the rest of its lists does not always answer", () => {
+    // Twelve titles that were read past their links before, so whatever comes out now is news.
+    async function known() {
+        const made = await library({ big: 12 }, { out: 100, linked: 63, rest: "address" }, 70)
+        delete made.device.storage["tabListRenderedAt"]
+        const worker = await startWorker(ENTRY, made.web, made.device)
+        for (let check = 0; check < 2; check++) await worker.check(24 * 60)
+        expect(new Set(Object.values(latestOf(await worker.save())))).toEqual(new Set([100]))
+        const health = async () =>
+            ((await worker.save()).storage["profileHealth"] as Record<string, { state: string }>)[SITE]!.state
+        const out = async (chapter: number) => {
+            for (const shown of Object.values(made.shelf)) shown.out = chapter
+            made.site.requests = 0
+            made.asked.length = 0
+        }
+        const askedLists = () => made.asked.filter(url => url.includes("/ajax/")).map(url => url.split("/").at(-3)!)
+        return { ...made, worker, health, out, askedLists }
+    }
+
+    it.each<[string, (request: number) => boolean]>([
+        ["the first", request => request === 1],
+        ["one of them", request => request === 6],
+        ["two in a row", request => request === 1 || request === 2],
+        ["two with others between", request => request === 3 || request === 9],
+        ["every third", request => request % 3 === 0],
+        ["every second", request => request % 2 === 0]
+    ])(
+        "tells every new chapter, and says of no title or site that its list ends early: %s bad",
+        async (_, isBad) => {
+            const { worker, site, all, health, out } = await known()
+            for (const chapter of [101, 102, 103]) {
+                await out(chapter)
+                site.isBad = isBad
+                const { status, told } = await worker.check(24 * 60)
+                expect([status["listTitles"], status["shortLists"], await health()]).toEqual([[], {}, "healthy"])
+                // The reader reads on there, which repairs a site that is taken for broken.
+                await worker.visit(chapterUrl(all[0]!, 71))
+                site.isBad = () => false
+                expect(told + (await worker.check(24 * 60)).told).toBe(12)
+                expect(new Set(Object.values(latestOf(await worker.save())))).toEqual(new Set([chapter]))
+            }
+        },
+        240_000
+    )
+
+    it.each(["the reader", "the schedule"])(
+        "asks first for the titles it left out, in the next check by %s",
+        async by => {
+            const { worker, site, all, out, askedLists } = await known()
+            const check = async (hours: number) => {
+                if (by === "the reader") await worker.check(hours * 60)
+                else await worker.checkOnSchedule(Date.now() + hours * HOUR)
+                return askedLists()
+            }
+            await out(101)
+            site.isBad = request => request === 5 || request === 6
+            const first = await check(24)
+            expect(first).toHaveLength(6)
+            const progress = (await worker.save()).storage["updateProgress"]
+            expect(progress).toMatchObject({ done: 4, total: by === "the reader" ? 12 : 4 })
+            await out(101)
+            site.isBad = () => false
+            const left = all.filter(name => !first.slice(0, 4).includes(name))
+            // On the schedule the four that were read are not due again yet.
+            expect(new Set((await check(6)).slice(0, 8))).toEqual(new Set(left))
+            expect(new Set(Object.values(latestOf(await worker.save())))).toEqual(new Set([101]))
+        },
+        120_000
+    )
+
+    it("does not keep its other titles waiting for four that never get an answer", async () => {
+        const { worker, shelf, all, out } = await known()
+        const [never, others] = [all.slice(0, 4), all.slice(4)]
+        for (const name of never) shelf[name]!.answers = 500
+        const behind = []
+        for (let chapter = 101; chapter < 111; chapter++) {
+            await out(chapter)
+            await worker.check(24 * 60)
+            const latest = latestOf(await worker.save())
+            behind.push(others.filter(name => latest[name] !== chapter).length)
+        }
+        // Two checks show which ones they are.
+        expect(behind.slice(2)).toEqual([0, 0, 0, 0, 0, 0, 0, 0])
+    }, 120_000)
+
+    it("says so of the site when nobody was answered in two checks, and not after one", async () => {
+        const { worker, site, health, out } = await known()
+        await out(101)
+        site.isBad = () => true
+        const { status } = await worker.check(24 * 60)
+        expect([status["listTitles"], await health()]).toEqual([[], "healthy"])
+        expect((await worker.save()).storage["updateProgress"]).toMatchObject({ done: 0, total: 12 })
+        // The two that were asked again are told by name.
+        const again = await worker.check(24 * 60)
+        expect([(again.status["listTitles"] as unknown[]).length, await health()]).toEqual([2, "degraded"])
+        site.isBad = () => false
+        await worker.check(24 * 60)
+        const { status: after, told } = await worker.check(24 * 60)
+        expect([after["listTitles"], await health(), told]).toEqual([[], "healthy", 0])
+        expect(new Set(Object.values(latestOf(await worker.save())))).toEqual(new Set([101]))
+    }, 120_000)
 })
 
 describe("on Android", () => {
