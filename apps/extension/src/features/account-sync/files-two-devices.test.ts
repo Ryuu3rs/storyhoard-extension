@@ -1,0 +1,243 @@
+import "fake-indexeddb/auto"
+import { fakeBrowser } from "wxt/testing"
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
+import type { ChapterRecord } from "@amr/contracts"
+import type { LibraryManga } from "../../core/db/database"
+import { accountAnswer, FakeAccount } from "../../test-support/fake-account"
+import { storageReturnsCopies } from "../../test-support/fake-storage"
+
+// Two devices of one account that import files, restore, move titles and add from Discover, in shuffled orders.
+
+vi.mock("../sources/sources", async importOriginal => ({
+    ...(await importOriginal<typeof import("../sources/sources")>()),
+    listChaptersForSource: vi.fn(),
+    listChaptersBySource: vi.fn(async () => [])
+}))
+vi.stubGlobal("browser", fakeBrowser)
+storageReturnsCopies()
+
+let account: FakeAccount
+vi.stubGlobal(
+    "fetch",
+    vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        const answer = accountAnswer(account, new URL(input instanceof Request ? input.url : String(input)), init)
+        return answer === undefined ? new Response("", { status: 404 }) : Response.json(answer)
+    })
+)
+
+const { _resetProtectedStoreForTests, getProtected, setProtected } = await import("../../core/protected-store")
+const { db } = await import("../../core/db/database")
+const { recordMetadataLookup } = await import("../../core/repositories/titles")
+const { recordMirrorVersions } = await import("../titles/work-versions")
+const { titleSourcesHandlers } = await import("../titles/handlers")
+const { runAccountSync } = await import("./account-handlers")
+const { importHandlers } = await import("../imports/handlers")
+const { libraryHandlers } = await import("../library/handlers")
+const { dataSyncSettingsHandlers } = await import("../data-sync/data-sync-settings-handlers")
+const { listChaptersForSource } = await import("../sources/sources")
+const ctx = { sender: {} as never }
+
+type Device = { tables: Record<string, unknown[]>; storage: Record<string, unknown>; profile: unknown }
+const newDevice = (): Device => ({
+    tables: {},
+    storage: {},
+    profile: {
+        token: "weeb_test_token_1234567890",
+        userId: "u1",
+        invalid: false,
+        lastPushAt: 0,
+        lastSyncAt: 0,
+        autoSync: true
+    }
+})
+const later = () => vi.setSystemTime(Date.now() + 1000)
+
+async function on<T>(device: Device, act: () => Promise<T>): Promise<T> {
+    for (const table of db.tables) {
+        await table.clear()
+        await table.bulkPut(device.tables[table.name] ?? [])
+    }
+    await setProtected("account", device.profile)
+    await fakeBrowser.storage.local.clear()
+    await fakeBrowser.storage.local.set(device.storage)
+    later()
+    try {
+        return await act()
+    } finally {
+        for (const table of db.tables) device.tables[table.name] = await table.toArray()
+        device.storage = await fakeBrowser.storage.local.get()
+        device.profile = await getProtected("account")
+    }
+}
+const sync = (device: Device) =>
+    on(device, async () => {
+        expect((await runAccountSync()).syncProblem).toBeUndefined()
+    })
+
+const ID = "old:manga:moon"
+const NUMBER = 77
+const at = (site: string, page = "") => `https://${site}.example/moon${page}`
+const title: LibraryManga = {
+    id: ID,
+    title: "Moon Garden",
+    normalizedTitle: "moon garden",
+    authors: [],
+    status: "ongoing",
+    addedAt: 1000,
+    updatedAt: 1000,
+    sourceId: "old",
+    sourceMangaId: "moon",
+    sourceUrl: at("old", "/10"),
+    mangaUrl: at("old"),
+    latestChapterId: "old:10",
+    latestChapterNumber: 10,
+    lastReadChapterId: "old:5",
+    lastReadChapterNumber: 5,
+    lastReadChapterUrl: at("old", "/5"),
+    lastReadAt: 1500,
+    notes: "mine",
+    rating: 4
+}
+const chapters = (site: string, last: number): ChapterRecord[] =>
+    Array.from({ length: last }, (_, i) => ({
+        id: `${site}:${i + 1}`,
+        mangaId: ID,
+        sourceId: site,
+        title: `Chapter ${i + 1}`,
+        url: at(site, `/${i + 1}`),
+        sortKey: i + 1
+    }))
+
+// Another reader's file with the title from two sites, the note and the tag on the copy read less far.
+const readerFile = btoa(
+    JSON.stringify({
+        version: 2,
+        mangas: [
+            { manga: ["/a", "Moon Garden", 1, 0, 0], track: [{ s: 2, r: NUMBER, l: 7 }] },
+            { manga: ["/b", "Moon Garden", 1, 0, 0], categories: ["Lent out"] }
+        ]
+    })
+)
+let backup: unknown
+
+const steps = {
+    move: async () => {
+        vi.mocked(listChaptersForSource).mockResolvedValue(chapters("new", 12) as never)
+        await libraryHandlers["library:switch"]!(
+            {
+                type: "library:switch",
+                mangaId: ID,
+                sourceId: "new",
+                sourceMangaId: "moon",
+                mangaUrl: at("new")
+            } as never,
+            ctx
+        )
+    },
+    restore: () => dataSyncSettingsHandlers["data:import"]!({ type: "data:import", envelope: backup } as never, ctx),
+    importReader: () =>
+        importHandlers["import:reader"]!(
+            { type: "import:reader", format: "tachiyomi-json", dataB64: readerFile, preview: false },
+            ctx
+        ),
+    lookUp: () => recordMetadataLookup(ID, { anilistId: NUMBER }, Date.now()),
+    // The site the title is on here, as Discover shows it.
+    addAgain: async () => {
+        const { sourceId, mangaUrl } = (await db.manga.get(ID))!
+        const added = await libraryHandlers["library:add"]!(
+            { type: "library:add", sourceId, sourceMangaId: "moon", mangaUrl: mangaUrl!, title: "Moon Garden" },
+            ctx
+        )
+        expect(added).toEqual({ added: false, mangaId: ID })
+    }
+}
+
+function shuffled<T>(list: readonly T[], seed: number): T[] {
+    let state = seed * 2_654_435_761
+    const next = () => (state = (state * 48_271 + 11) % 2_147_483_647) / 2_147_483_647
+    return list
+        .map(item => ({ item, place: next() }))
+        .sort((a, b) => a.place - b.place)
+        .map(({ item }) => item)
+}
+
+beforeEach(async () => {
+    vi.useFakeTimers({ toFake: ["Date"] })
+    vi.setSystemTime(1_800_000_000_000)
+    await db.delete()
+    await db.open()
+    await _resetProtectedStoreForTests()
+    fakeBrowser.reset()
+    account = new FakeAccount()
+})
+afterEach(() => {
+    vi.useRealTimers()
+})
+
+async function twoDevices(): Promise<[Device, Device]> {
+    const a = newDevice()
+    const b = newDevice()
+    await on(a, async () => {
+        await db.manga.put(title)
+        await db.sourceLinks.put({
+            mangaId: ID,
+            sourceId: "old",
+            sourceMangaId: "moon",
+            url: at("old"),
+            addedAt: 1000,
+            updatedAt: 1000
+        })
+        await db.chapters.bulkPut(chapters("old", 10))
+        backup = structuredClone(await dataSyncSettingsHandlers["data:export"]!({ type: "data:export" }, ctx))
+    })
+    await sync(a)
+    await sync(b)
+    for (const device of [a, b]) {
+        await on(device, async () => {
+            await recordMirrorVersions(ID, [{ sourceId: "third", sourceMangaId: "moon", url: at("third") }])
+            await titleSourcesHandlers["title:source-prefer"]!(
+                { type: "title:source-prefer", mangaId: ID, sourceId: "third" },
+                ctx
+            )
+        })
+    }
+    return [a, b]
+}
+
+describe("files, moves and adds on two devices of one account", { timeout: 30_000 }, () => {
+    it.each(Array.from({ length: 12 }, (_, i) => i + 1))("lose nothing in shuffled order %i", async seed => {
+        const [a, b] = await twoDevices()
+        const work = [a, b].flatMap(device => [
+            ...Object.values(steps).map(step => () => on(device, async () => void (await step()))),
+            () => sync(device),
+            () => sync(device)
+        ])
+        for (const act of shuffled(work, seed)) await act()
+        for (const device of [a, b, a, b]) await sync(device)
+
+        for (const device of [a, b]) {
+            await on(device, async () => {
+                const rows = await db.manga.toArray()
+                expect(rows.map(row => row.id)).toEqual([ID])
+                const [row] = rows
+                expect(row).toMatchObject({
+                    sourceId: "new",
+                    mangaUrl: at("new"),
+                    anilistId: NUMBER,
+                    notes: "mine",
+                    rating: 4,
+                    categories: ["Lent out"],
+                    lastReadChapterNumber: 7
+                })
+                expect(await db.sourceLinks.get(ID)).toMatchObject({ sourceId: "new", url: at("new") })
+                const listed = new Set((await db.chapters.toArray()).map(chapter => chapter.sourceId))
+                expect([...listed]).toEqual(["new"])
+                const sources = await titleSourcesHandlers["title:sources"]!(
+                    { type: "title:sources", mangaId: ID },
+                    ctx
+                )
+                expect(sources).toMatchObject({ preferredSourceId: "third" })
+            })
+        }
+    })
+})
