@@ -124,10 +124,8 @@ async function removeFromLibraryAndAccount<T>(
     const { removed, value } = await removeEverywhere(
         async () => {
             const leaving = await ids()
-            if (replacedBy === undefined) {
-                const titles = (await db.manga.bulkGet([...leaving])).flatMap(row => row ?? [])
-                await noteTitlesRemoved(titles).catch(() => undefined)
-            }
+            const titles = (await db.manga.bulkGet([...leaving])).flatMap(row => row ?? [])
+            await noteTitlesRemoved(titles).catch(() => undefined)
             return leaving
         },
         replacedBy,

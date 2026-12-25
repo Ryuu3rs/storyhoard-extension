@@ -98,29 +98,31 @@ describe("what outlasts the worker", () => {
         expect((await worker.takeVisit(2, OTHER))?.()).toBe(true)
     })
 
-    it("is when the page was opened, against a removal another device made earlier", async () => {
-        await (await freshWorker()).noteVisit(1, PAGE, false)
-        await (await freshWorker()).noteTitlesRemoved([TITLE], Date.now() - 60_000)
-        expect((await (await freshWorker()).takeVisit(1, PAGE))?.()).toBe(true)
+    it("comes before every removal a later worker hears of", async () => {
+        const first = await freshWorker()
+        for (const id of [2, 3, 4]) await first.noteVisit(id, OTHER, false)
+        await first.noteVisit(1, PAGE, false)
+        await (await freshWorker()).noteTitlesRemoved([TITLE])
+        expect((await (await freshWorker()).takeVisit(1, PAGE))?.()).toBe(false)
     })
 
-    it("is the tab, page, time and two flags, without query or fragment, until the tab leaves or closes", async () => {
-        const { forgetVisit, noteTitlesRemoved, noteVisit, tabChange } = await freshWorker()
-        const changedAt = (at: number) => ({ ...tabChange(1, PAGE), at })
-        await noteVisit(1, `${PAGE}?token=abc&ch=9#/route?key=def`, false, changedAt(1000))
-        await noteVisit(2, OTHER, true, changedAt(2000))
-        await noteTitlesRemoved([TITLE], 3000)
+    it("is the tab, page, order and two flags, without query or fragment, until the tab leaves or closes", async () => {
+        const { forgetVisit, noteTitlesRemoved, noteVisit } = await freshWorker()
+        const order = expect.any(Number)
+        await noteVisit(1, `${PAGE}?token=abc&ch=9#/route?key=def`, false)
+        await noteVisit(2, OTHER, true)
+        await noteTitlesRemoved([TITLE])
         expect(await stored()).toEqual({
             openChapterPages: [
-                [1, { page: PAGE, at: 1000, recorded: false, titleRemoved: true }],
-                [2, { page: OTHER, at: 2000, recorded: true }]
+                [1, { page: PAGE, order, recorded: false, titleRemoved: true }],
+                [2, { page: OTHER, order, recorded: true }]
             ]
         })
-        await noteVisit(1, NEXT, false, changedAt(4000))
+        await noteVisit(1, NEXT, false)
         expect(await stored()).toEqual({
             openChapterPages: [
-                [1, { page: NEXT, at: 4000, recorded: false }],
-                [2, { page: OTHER, at: 2000, recorded: true }]
+                [1, { page: NEXT, order, recorded: false }],
+                [2, { page: OTHER, order, recorded: true }]
             ]
         })
         await forgetVisit(1)
@@ -192,7 +194,7 @@ describe("what outlasts the worker", () => {
 })
 
 describe("a tab that changes while a removal looks its title up", () => {
-    async function removedWhile(change: (worker: Worker) => Promise<void>, noted = true): Promise<Worker> {
+    async function removedWhile(change: (worker: Worker) => Promise<unknown>, noted = true): Promise<Worker> {
         const worker = await freshWorker()
         const { db } = await import("../../core/db/database")
         openTabs = [{ id: 1, url: PAGE }]
@@ -234,7 +236,7 @@ describe("removals that share one listing of the open tabs", () => {
         vi.mocked(fakeBrowser.tabs.query).mockClear()
         const set = vi.spyOn(fakeBrowser.storage.session, "set")
         const listing = tabListing()
-        for (const title of [...others, TITLE]) await noteTitlesRemoved([title], undefined, listing)
+        for (const title of [...others, TITLE]) await noteTitlesRemoved([title], listing)
         expect(fakeBrowser.tabs.query).toHaveBeenCalledTimes(1)
         expect(set).toHaveBeenCalledTimes(1)
         set.mockRestore()
@@ -248,9 +250,9 @@ describe("removals that share one listing of the open tabs", () => {
         openTabs = [{ id: 1, url: OTHER }]
         const first = await freshWorker()
         const listing = first.tabListing()
-        await first.noteTitlesRemoved([others[0]!], undefined, listing)
+        await first.noteTitlesRemoved([others[0]!], listing)
         const opened = first.tabChange(tabId, `${PAGE}#p2`)
-        await first.noteTitlesRemoved([TITLE], undefined, listing)
+        await first.noteTitlesRemoved([TITLE], listing)
         expect(await stored()).toMatchObject({ openChapterPages: [[tabId, { page: PAGE, titleRemoved: true }]] })
         await first.noteVisit(tabId, `${PAGE}#p2`, false, opened)
         const next = await freshWorker()
@@ -265,9 +267,9 @@ describe("removals that share one listing of the open tabs", () => {
         openTabs = [{ id: 1, url: PAGE }]
         const { noteTitlesRemoved, tabChange, tabListing } = await freshWorker()
         const listing = tabListing()
-        await noteTitlesRemoved([others[0]!], undefined, listing)
+        await noteTitlesRemoved([others[0]!], listing)
         tabChange(1, url)
-        await noteTitlesRemoved([TITLE], undefined, listing)
+        await noteTitlesRemoved([TITLE], listing)
         expect(await stored()).toEqual({})
     })
 
@@ -276,9 +278,62 @@ describe("removals that share one listing of the open tabs", () => {
         const { noteTitlesRemoved, tabListing } = await freshWorker()
         vi.mocked(fakeBrowser.tabs.query).mockRejectedValueOnce(new Error("busy"))
         const listing = tabListing()
-        await noteTitlesRemoved([others[0]!], undefined, listing)
-        await noteTitlesRemoved([TITLE], undefined, listing)
+        await noteTitlesRemoved([others[0]!], listing)
+        await noteTitlesRemoved([TITLE], listing)
         expect(await stored()).toMatchObject({ openChapterPages: [[1, { titleRemoved: true }]] })
+    })
+})
+
+describe("a browser that starts with its tabs restored", () => {
+    async function browserStarts() {
+        await fakeBrowser.storage.session.clear()
+        const worker = await freshWorker()
+        return { worker, started: worker.startVisits() }
+    }
+
+    it("has no page in them that may add a title, in a later worker either, until the tab goes on", async () => {
+        openTabs = [
+            { id: 1, url: `${PAGE}?ch=9#p3` },
+            { id: 2, url: "https://news.example/today" },
+            { id: 3, url: NEXT, incognito: true }
+        ]
+        const { worker, started } = await browserStarts()
+        expect((await worker.noteVisit(1, PAGE, true))()).toBe(false)
+        await started
+        expect(await stored()).toEqual({
+            openChapterPages: [[1, { page: PAGE, order: 0, recorded: true, titleRemoved: true }]]
+        })
+        const next = await freshWorker()
+        await next.startVisits()
+        expect((await next.visitMayAdd(1, PAGE))()).toBe(false)
+        expect((await next.noteVisit(1, NEXT, true))()).toBe(true)
+    })
+
+    it("tells them from a chapter opened while a later worker starts", async () => {
+        const { started } = await browserStarts()
+        await started
+        await (await freshWorker()).noteVisit(1, PAGE, false)
+        const next = await freshWorker()
+        openTabs = [
+            { id: 1, url: PAGE },
+            { id: 2, url: OTHER }
+        ]
+        await next.startVisits()
+        expect((await next.takeVisit(1, PAGE))?.()).toBe(true)
+        expect((await next.noteVisit(2, OTHER, true))()).toBe(true)
+    })
+
+    it.each([
+        ["its tabs", () => vi.mocked(fakeBrowser.tabs.query).mockRejectedValue(new Error("no tabs"))],
+        [
+            "its session storage",
+            () => vi.spyOn(fakeBrowser.storage.session, "get").mockRejectedValueOnce(new Error("no storage"))
+        ]
+    ])("goes on when it does not give %s", async (_what, fail) => {
+        const worker = await freshWorker()
+        fail()
+        await worker.startVisits()
+        expect((await worker.noteVisit(1, PAGE, true))()).toBe(true)
     })
 })
 
@@ -351,10 +406,18 @@ describe("a removed title and a page opened before", () => {
         expect((await takeVisit(1, PAGE))?.()).toBe(mayAdd)
     })
 
-    it("counts only a removal made after the page was opened", async () => {
+    it.each([
+        ["not listed yet", []],
+        ["listed already", [{ id: 1, url: PAGE }]]
+    ])("count by which was heard first, not by which is handled first, the tab %s", async (_how, tabs) => {
+        openTabs = tabs
         const { noteTitlesRemoved, noteVisit, takeVisit } = await freshWorker()
-        await noteVisit(1, PAGE, false)
-        await noteTitlesRemoved([TITLE], Date.now() - 60_000)
-        expect((await takeVisit(1, PAGE))?.()).toBe(true)
+        const removing = noteTitlesRemoved([TITLE])
+        const noting = noteVisit(1, PAGE, false)
+        await removing
+        expect((await noting)()).toBe(true)
+        await noteVisit(1, `${PAGE}#p2`, false)
+        await noteTitlesRemoved([TITLE])
+        expect((await takeVisit(1, PAGE))?.()).toBe(false)
     })
 })

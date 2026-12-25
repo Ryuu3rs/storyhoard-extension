@@ -3,7 +3,6 @@ import {
     addSourceFromTab,
     captureTabSignals,
     deriveSeedListOnVisit,
-    detectedPageFor,
     findSource,
     findUpgradeableSeed,
     getSourceById,
@@ -19,7 +18,7 @@ import { chapterUrlWithoutPage } from "../../core/chapter-urls"
 import { getSettings } from "../../settings"
 import { captureChapter, clearAddAvailableBadge, nameTitleFromTab, setAddAvailableBadge } from "./capture"
 import { injectPanelForTab } from "./panel-injection"
-import { forgetVisit, noteVisit, tabChange, takeVisit } from "./unrecorded-visits"
+import { chapterSourceOf, forgetVisit, isChapterPage, noteVisit, tabChange, takeVisit } from "./unrecorded-visits"
 import { userSourcesReady } from "../../background/user-sources-ready"
 
 // A single-page reader changes its address without a page load: tabs.onUpdated reports the new url
@@ -165,20 +164,8 @@ async function offerAfterSettle(tabId: number, rawUrl: string): Promise<void> {
     await offerAddIfReader(tabId, rawUrl)
 }
 
-// The source that records this page as a chapter, on its own address or its www twin.
-function chapterSourceOf(rawUrl: string): ReturnType<typeof readingSourceFor> {
-    try {
-        const url = new URL(rawUrl)
-        const source = findSource(url)
-        if (!source) return readingSourceFor(new URL(chapterUrlWithoutPage(rawUrl)))
-        return source.match(url) === "chapter" ? source : undefined
-    } catch {
-        return undefined
-    }
-}
-
-function captureVisit(...visit: Parameters<typeof captureChapter>): void {
-    void captureChapter(...visit).catch(error => {
+async function captureVisit(...visit: Parameters<typeof captureChapter>): Promise<void> {
+    await captureChapter(...visit).catch(error => {
         console.warn("[StoryHoard] Automatic chapter capture failed", error)
     })
 }
@@ -188,7 +175,7 @@ function captureVisit(...visit: Parameters<typeof captureChapter>): void {
 async function showFollowedPage(tabId: number, rawUrl: string): Promise<void> {
     const mayAdd = await takeVisit(tabId, rawUrl)
     // On the chapter's own address: the wait between page turns began when nothing read the site.
-    if (mayAdd) captureVisit(chapterUrlWithoutPage(rawUrl), mayAdd)
+    if (mayAdd) void captureVisit(chapterUrlWithoutPage(rawUrl), mayAdd)
     await injectPanelForTab(tabId, rawUrl)
 }
 
@@ -235,7 +222,9 @@ export async function handleTabUpdated(
     changeInfo: { url?: string | undefined; status?: string | undefined },
     tab: { url?: string | undefined; incognito?: boolean }
 ): Promise<void> {
-    const change = changeInfo.url ? tabChange(tabId, tab.incognito ? undefined : changeInfo.url) : undefined
+    // A tab the browser wakes can pass an empty page on the way back to its own.
+    const isPage = changeInfo.url && changeInfo.url !== "about:blank"
+    const change = isPage ? tabChange(tabId, tab.incognito ? undefined : changeInfo.url) : undefined
     // Leaving a page drops its "Add available" badge. Awaited so a hint set for the new page below
     // can never be wiped by this clear landing late.
     // A reload keeps the address, so a loading event also forgets the offer; otherwise the same url
@@ -264,10 +253,13 @@ export async function handleTabUpdated(
         await learnChapterAddressOf(visited)
     }
 
-    if (changeInfo.url && !internal && !isInternalUrl(changeInfo.url)) {
-        captureVisit(changeInfo.url)
-        if (tab.incognito || !detectedPageFor(changeInfo.url)) await forgetVisit(tabId, change)
-        else await noteVisit(tabId, changeInfo.url, chapterSourceOf(changeInfo.url) !== undefined, change)
+    if (change && changeInfo.url && !internal && !isInternalUrl(changeInfo.url)) {
+        const { url } = changeInfo
+        const mayAdd =
+            tab.incognito || !isChapterPage(url)
+                ? await forgetVisit(tabId, change)
+                : await noteVisit(tabId, url, chapterSourceOf(url) !== undefined, change)
+        void captureVisit(url, mayAdd)
     }
 
     if (changeInfo.status === "complete" && tab.url && !internal && !isInternalUrl(tab.url)) {

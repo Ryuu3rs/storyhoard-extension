@@ -1658,6 +1658,72 @@ describe("a site added on one device with its chapters open in other tabs", () =
         }
     )
 
+    // Minutes B's clock is off by.
+    const clocks = { "is right": 0, "is a minute slow": -1, "is an hour slow": -60, "is an hour fast": 60 }
+    it.each(cases(Object.keys(clocks) as (keyof typeof clocks)[]))(
+        "removed on the other device, whose clock $timing: a page heard of before stays without it, one opened later adds it (seed $seed)",
+        async ({ timing, seed }) => {
+            const [a, b] = await startWith(title("y"))
+            let isOpen = false
+            let isRemoved = false
+            let heardFirst: "page" | "removal" | undefined
+            const open = async () => {
+                isOpen = true
+                heardFirst ??= "page"
+                await on(a, () => openTab(8, chapterOf("harbor", 6)))
+            }
+            const syncA = async () => {
+                await sync(a)
+                if (isRemoved) heardFirst ??= "removal"
+            }
+            const thenB = (act: () => Promise<unknown>) => async () => {
+                const now = Date.now()
+                vi.setSystemTime(now + clocks[timing] * 60_000)
+                await act()
+                vi.setSystemTime(now + 5000)
+                // Both devices share this worker, so what B does to A's open tab is undone.
+                const { closeTab } = await import("../on-page/tab-updated")
+                closeTab(8)
+                if (isOpen) await on(a, () => openTab(8, chapterOf("harbor", 6)))
+            }
+            const random = rng(seed)
+            const steps = [
+                thenB(() => on(b, () => db.manga.put(siteTitle(SITE, "harbor", 5)))),
+                thenB(() => sync(b)),
+                thenB(() => on(b, () => removeHere(HARBOR))),
+                thenB(async () => {
+                    await sync(b)
+                    isRemoved = true
+                }),
+                syncA
+            ]
+            for (const step of [open, syncA, syncA]) steps.splice(Math.floor(random() * (steps.length + 1)), 0, step)
+            for (const step of steps) await step()
+            expect(account.rows.get(HARBOR)?.deleted).toBe(true)
+
+            await on(a, () => siteIsOn(joinTabs))
+            expect(a.manga.map(m => m.id).sort()).toEqual(heardFirst === "page" ? ["y"] : [HARBOR, "y"])
+            if (heardFirst !== "page") return
+            await converge(a, b)
+            expect([a.manga.map(m => m.id), b.manga.map(m => m.id)]).toEqual([["y"], ["y"]])
+        }
+    )
+
+    it.each(SEEDS)("a removal made here does not count again when the account tells of it (seed %i)", async seed => {
+        const [a, b] = await startWith(siteTitle(SITE, "harbor", 5), title("y"))
+        await on(a, () => removeHere(HARBOR))
+        tick()
+        const steps = [() => sync(a), () => sync(a), () => on(a, () => rateHere("y", 4))]
+        const open = () => on(a, () => openTab(8, chapterOf("harbor", 6)))
+        for (const step of [open, ...shuffle(steps, rng(seed))]) await step()
+        await on(a, () => siteIsOn(joinTabs))
+        await converge(a, b)
+        expect([a.manga.map(m => m.id).sort(), b.manga.map(m => m.id).sort()]).toEqual([
+            [HARBOR, "y"],
+            [HARBOR, "y"]
+        ])
+    })
+
     it.each(["elsewhere.example", "detected:elsewhere.example"])(
         "removing the title of the same name on %s does not count against the one open here, after a sync either",
         async sourceId => {

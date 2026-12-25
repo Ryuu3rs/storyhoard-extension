@@ -113,7 +113,7 @@ describe("cold start: added sources are registered before any decision", () => {
         release()
         await pending
 
-        expect(mocks.captureChapter).toHaveBeenCalledWith(READER_URL)
+        expect(mocks.captureChapter).toHaveBeenCalledWith(READER_URL, expect.any(Function))
         expect(mocks.findSource).toHaveBeenCalled()
         expect(mocks.injectPanelForTab).toHaveBeenCalledWith(1, READER_URL)
         expect(mocks.setAddAvailableBadge).not.toHaveBeenCalled()
@@ -179,7 +179,7 @@ describe("changes that are neither a status nor an address", () => {
         await handleTabUpdated(1, { url: READER_URL }, { url: READER_URL })
         expect(mocks.clearAddAvailableBadge).toHaveBeenCalledWith(1)
         expect(mocks.userSourcesReady).toHaveBeenCalledTimes(1)
-        expect(mocks.captureChapter).toHaveBeenCalledWith(READER_URL)
+        expect(mocks.captureChapter).toHaveBeenCalledWith(READER_URL, expect.any(Function))
     })
 })
 

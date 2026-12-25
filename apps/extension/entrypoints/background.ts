@@ -15,6 +15,7 @@ import { searchMangaStreaming } from "../src/features/sources/sources"
 import { success, failure, type HandlerContext } from "../src/background/handler-types"
 import { clearAddedBadge, ADD_BADGE_ALARM_NAME, repairSiteWideStubs } from "../src/features/on-page/capture"
 import { closeTab, handleTabUpdated, listenForTabUpdates } from "../src/features/on-page/tab-updated"
+import { startVisits } from "../src/features/on-page/unrecorded-visits"
 import { onPermissionsAdded } from "../src/features/on-page/follow-all"
 import { noteSiteAccess } from "../src/features/sources/site-approvals"
 import { onSiteGrantAdded } from "../src/features/sources/site-grant"
@@ -410,5 +411,6 @@ export default defineBackground(() => {
         })
     )
     void startStep("tab close listener", () => browser.tabs.onRemoved.addListener(closeTab))
+    void startStep("open chapter pages", startVisits)
     if (import.meta.env.PERF_HARNESS) perfMark("amr:sw-eval-end")
 })

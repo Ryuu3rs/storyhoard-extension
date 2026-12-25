@@ -59,7 +59,7 @@ import {
     nameTitleFromPage,
     refreshExternalMangaMetadata
 } from "./capture"
-import { takeVisit } from "./unrecorded-visits"
+import { takeVisit, visitMayAdd } from "./unrecorded-visits"
 import {
     contentScriptPage,
     fromContentScript,
@@ -331,13 +331,16 @@ async function trackChapterOnSite(
     const number = labelNumber ?? pageNumber
     // A page can draw over its panel, so a Mark read from the page adds a new title only when auto-add
     // would have added it on the visit anyway.
-    const createIfMissing = !fromContentScript(ctx) || (await getSettings()).autoAdd
+    const onPage = fromContentScript(ctx)
+    const createIfMissing = !onPage || (await getSettings()).autoAdd
+    const mayCreate = await visitMayAdd(onPage ? ctx.sender?.tab?.id : undefined, request.url)
     // The site may have been removed or switched off while the chapter page or the settings were read.
     if (findSource(parsedUrl)?.manifest.id !== source.manifest.id) return { supported: false as const }
     const tracked = await trackExternalChapter({
         ...visitTo(source, url),
         ...(completed !== undefined ? { completed } : {}),
         ...(createIfMissing ? {} : { createIfMissing: false }),
+        mayCreate,
         ...(number !== undefined ? { number } : {}),
         ...(mangaInfo ? { mangaInfo } : {}),
         matchers: seriesMatchers(source)
@@ -555,6 +558,8 @@ export const readerHandlers: HandlerMap = {
         // it accepts (episode, ep, ch, issue, a dotted separator) are more than trackExternalChapter's own
         // parse knows, and a visit it cannot number would be recorded as an unnumbered row.
         const number = labelNumber ?? page.numberOf(parsedUrl)
+        const tabId = ctx.sender?.tab?.id
+        const mayCreate = await visitMayAdd(tabId, request.url)
         // The site may have been followed while settings were read. The write runs while holding this site's
         // promotion lock, so a move of its titles either finished first (the source is then registered and owns
         // the visit) or starts after the write and carries the new row with it. Either way a visit never
@@ -570,6 +575,7 @@ export const readerHandlers: HandlerMap = {
                     isSource: isReadSource,
                     completed: countsAsRead,
                     createIfMissing: mayAdd,
+                    mayCreate,
                     ...(mayAdd ? { autoAdded: true } : {}),
                     mangaInfo: { sourceMangaId: page.sourceMangaId, mangaUrl: page.mangaUrl },
                     ...(number !== undefined ? { number } : {})
@@ -587,7 +593,6 @@ export const readerHandlers: HandlerMap = {
                 })
                 result.title = title
             }
-            const tabId = ctx.sender?.tab?.id
             if (result.tracked && tabId !== undefined) await takeVisit(tabId, request.url)
             return result
         })
@@ -595,7 +600,6 @@ export const readerHandlers: HandlerMap = {
         const onSite = await recordOnTwinSite()
         if (!tracked.tracked && onSite) return onSite
         // The page the visit came from names its series better than its address does.
-        const tabId = ctx.sender?.tab?.id
         if (
             tracked.tracked &&
             !tracked.onAnotherSite &&

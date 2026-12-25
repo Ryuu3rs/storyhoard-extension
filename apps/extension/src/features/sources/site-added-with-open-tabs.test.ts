@@ -1,4 +1,5 @@
 import "fake-indexeddb/auto"
+import type { SourceAdapter } from "@amr/source-sdk"
 import type { CaptureSignals, SiteProfile } from "@amr/source-engine"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { fakeBrowser } from "wxt/testing"
@@ -26,7 +27,7 @@ vi.mock("../updates/chapter-cache", async importOriginal => ({
     ...(await importOriginal<typeof import("../updates/chapter-cache")>()),
     scheduleChapterListRefresh: vi.fn()
 }))
-const settings = vi.hoisted(() => ({ language: "en", autoAdd: true, markReadOnVisit: true }))
+const settings = vi.hoisted(() => ({ language: "en", autoAdd: true, markReadOnVisit: true, autoFollowDetected: false }))
 const settingsGate = vi.hoisted(() => ({ wait: undefined as Promise<void> | undefined }))
 vi.mock("wxt/browser", () => ({
     get browser() {
@@ -80,6 +81,7 @@ const loadBackground = async () => ({
     ...(await import("./fix-it-handlers")),
     ...(await import("../library/handlers")),
     ...(await import("../on-page/tab-updated")),
+    ...(await import("../on-page/unrecorded-visits")),
     ...(await import("../on-page/capture")),
     ...(await import("../account-sync/account-handlers")),
     ...(await import("../data-sync/data-sync-settings-handlers")),
@@ -95,6 +97,7 @@ let fixItHandlers: Background["fixItHandlers"]
 let libraryHandlers: Background["libraryHandlers"]
 let dataSyncSettingsHandlers: Background["dataSyncSettingsHandlers"]
 let closeTab: Background["closeTab"]
+let startVisits: Background["startVisits"]
 let handleTabUpdated: Background["handleTabUpdated"]
 let backgroundWorkSettled: Background["backgroundWorkSettled"]
 let captureChapter: Background["captureChapter"]
@@ -112,6 +115,7 @@ const run = (background: Background) =>
         libraryHandlers,
         dataSyncSettingsHandlers,
         closeTab,
+        startVisits,
         handleTabUpdated,
         backgroundWorkSettled,
         captureChapter,
@@ -261,6 +265,7 @@ beforeEach(async () => {
     vi.clearAllMocks()
     settings.autoAdd = true
     settings.markReadOnVisit = true
+    settings.autoFollowDetected = false
     settingsGate.wait = undefined
     badges.clear()
     fakeBrowser.reset()
@@ -807,6 +812,236 @@ describe("a title removed while a chapter of it stays open", () => {
     })
 })
 
+// The rule for every visit: what the reader takes out of the library stays out for as long as the tab stays on the
+// page, whatever the page or the browser does with it, and a chapter opened after that adds the title again.
+describe("a title that left the library while its chapter is on screen", () => {
+    const ELSEWHERE = "elsewhere.example:manga:another-name"
+    const DETECTED = `detected:${HOST}:manga:other-title`
+    const NEXT_URL = `https://${HOST}/manga/other-title/chapter-10`
+
+    const removedElsewhere = (clientId: string) =>
+        applyRemoteItem({ clientId, title: "x", normalizedTitle: "x", deleted: true, clientUpdatedAt: Date.now() })
+    async function mergedAway(id: string): Promise<void> {
+        const other = {
+            sourceId: "elsewhere.example",
+            sourceMangaId: "another-name",
+            sourceUrl: "https://elsewhere.example/manga/another-name",
+            mangaUrl: "https://elsewhere.example/manga/another-name"
+        }
+        await db.manga.put({ ...(await db.manga.get(id))!, ...other, id: ELSEWHERE, title: "Another Name" })
+        await libraryHandlers["library:merge"]!(
+            { type: "library:merge", primaryId: ELSEWHERE, loserIds: [id] },
+            fromPopup
+        )
+    }
+    async function restoredAway(): Promise<void> {
+        const { listBackups } = await import("../../core/repositories/backups")
+        const [backup] = await listBackups()
+        const type = "data:backup:restore" as const
+        await dataSyncSettingsHandlers[type]!({ type, id: backup!.id }, fromPopup)
+    }
+    const LEAVES: Record<string, (id: string) => Promise<unknown>> = {
+        "was removed": id => remove(id),
+        "was cleared with the library": () => libraryHandlers["library:clear"]!({ type: "library:clear" }, fromPopup),
+        "was merged into another title": mergedAway,
+        "was taken out by a restore": restoredAway,
+        "was removed on another device": removedElsewhere
+    }
+
+    const reload = async () => {
+        await open()
+        await loaded()
+    }
+    const markRead = () =>
+        readerHandlers["chapter:track"]!({ type: "chapter:track", url: SECOND_URL }, fromPage(SECOND_TAB, SECOND_URL))
+    const SPEAKS: Record<string, () => Promise<unknown>> = {
+        "rewrites its fragment": () => scrollTo("#p4"),
+        "turns a page": () => scrollTo("?page=4"),
+        "is loaded again": reload,
+        "is loaded again with only its status told": () => loaded(),
+        "reaches its end and is marked read": markRead,
+        "still shows its old panel, which reports it": () => panelReport(),
+        "is told of again after the worker stopped": async () => {
+            await restartWorker()
+            await scrollTo("#p5")
+        },
+        "is there when the site is turned off and on": async () => {
+            await switchOff()
+            await turnOnFromFirstTab()
+        }
+    }
+    const pairs = (speaks: string[]) =>
+        Object.keys(LEAVES).flatMap(how => speaks.map(what => ({ how, what, leave: LEAVES[how]! })))
+
+    it.each(pairs(Object.keys(SPEAKS)))("on an added site: it $how, then the page $what", async at => {
+        const { createBackup } = await import("../../core/repositories/backups")
+        await addFromFirstTab()
+        await createBackup("auto")
+        await open()
+        await loaded()
+        await settle()
+        expect(await siteTitles()).toEqual([SECOND_TITLE])
+        // The wait between page turns is over by the time a reader does this.
+        await restartWorker()
+
+        await at.leave(SECOND_TITLE)
+        const kept = await db.manga.toCollection().primaryKeys()
+        await SPEAKS[at.what]!()
+        await settle()
+        expect(await db.manga.toCollection().primaryKeys()).toEqual(kept)
+
+        await openIn(THIRD_TAB, NEXT_URL)
+        await settle()
+        expect(await siteTitles()).toEqual([SECOND_TITLE])
+    })
+
+    it.each(
+        pairs([
+            "is loaded again",
+            "still shows its old panel, which reports it",
+            "is told of again after the worker stopped"
+        ])
+    )("on a site never added: it $how, then the page $what", async at => {
+        const { createBackup } = await import("../../core/repositories/backups")
+        await createBackup("auto")
+        await open()
+        await loaded()
+        await panelReport()
+        expect(await siteTitles()).toEqual([DETECTED])
+
+        await at.leave(DETECTED)
+        const kept = await db.manga.toCollection().primaryKeys()
+        await SPEAKS[at.what]!()
+        for (const report of [{}, { markRead: true }]) {
+            expect(await panelReport(report)).toMatchObject({ supported: true, tracked: false, reason: "not-kept" })
+        }
+        await settle()
+        expect(await db.manga.toCollection().primaryKeys()).toEqual(kept)
+
+        const type = "work:track-detected" as const
+        await openIn(SECOND_TAB, NEXT_URL)
+        await readerHandlers[type]!({ type, url: NEXT_URL }, fromPage(SECOND_TAB, NEXT_URL))
+        expect(await siteTitles()).toEqual([DETECTED])
+    })
+
+    it("stays out on a site whose addresses name the chapter and not the series", async () => {
+        const id = "numbers.example"
+        const address = (n: number) => `https://${id}/read/${n}`
+        const mangaId = `${id}:manga:quiet-harbor`
+        const series = { id: mangaId, title: "Quiet Harbor", normalizedTitle: "quiet harbor", authors: [] }
+        const manga = {
+            manga: { ...series, status: "unknown", addedAt: 1, updatedAt: 1 },
+            sourceId: id,
+            sourceMangaId: "quiet-harbor",
+            url: `https://${id}/series/quiet-harbor`
+        }
+        const manifest = { id, name: id, domains: [id], languages: ["en"], capabilities: ["chapters"] }
+        sourceRegistry.register({
+            manifest: { ...manifest, requestRateLimit: { requests: 1, intervalMs: 1 }, fixtureVersion: 1 },
+            match: (url: URL) => (url.hostname === id && url.pathname.startsWith("/read/") ? "chapter" : "none"),
+            resolveManga: async () => manga,
+            listChapters: async () => [],
+            resolveChapter: async ({ url }: { url: URL }) => {
+                const sourceChapterId = url.pathname.split("/")[2]!
+                const chapter = { id: `${id}:chapter:${sourceChapterId}`, title: "", url: url.href, language: "en" }
+                return { manga, chapter: { ...chapter, mangaId, sourceId: id, sourceChapterId, sortKey: 1 }, pages: [] }
+            }
+        } as unknown as SourceAdapter)
+        try {
+            await openIn(SECOND_TAB, address(8812))
+            await settle()
+            expect(await db.manga.toCollection().primaryKeys()).toEqual([mangaId])
+            await remove(mangaId)
+            await openIn(SECOND_TAB, `${address(8812)}#p4`)
+            await settle()
+            expect(await db.manga.count()).toBe(0)
+            await openIn(SECOND_TAB, address(8813))
+            await settle()
+            expect(await db.manga.toCollection().primaryKeys()).toEqual([mangaId])
+        } finally {
+            sourceRegistry.unregister(id)
+        }
+    })
+
+    it("goes on being read on the title it was merged into, when that is on the site", async () => {
+        await addFromFirstTab()
+        await openIn(SECOND_TAB, SECOND_URL)
+        await settle()
+        const primaryId = `${HOST}:manga:demo-title`
+        await captureChapter(FIRST_URL)
+        await settle()
+        await libraryHandlers["library:merge"]!(
+            { type: "library:merge", primaryId, loserIds: [SECOND_TITLE] },
+            fromPopup
+        )
+        await scrollTo("#p4")
+        await settle()
+        expect(await db.manga.toCollection().primaryKeys()).toEqual([primaryId])
+        expect(await db.manga.get(primaryId)).toMatchObject({ lastReadChapterNumber: 9 })
+    })
+})
+
+describe("tabs the browser restored when it started", () => {
+    // The browser closes, which ends its session storage, and starts again with the same tabs under other numbers.
+    async function restartBrowser(): Promise<void> {
+        await settle()
+        await fakeBrowser.storage.session.clear()
+        const { url } = openTabs.get(SECOND_TAB)!
+        openTabs.delete(SECOND_TAB)
+        openTabs.set(THIRD_TAB, { url, status: "loading" })
+        vi.resetModules()
+        run(await loadBackground())
+        void startVisits()
+        await beginUserSourcesInit(() => resyncStoredArchProfiles())
+    }
+    const restored = async (url = SECOND_URL) => {
+        await handleTabUpdated(THIRD_TAB, { url, status: "loading" }, { url })
+        openTabs.set(THIRD_TAB, { url, status: "complete" })
+        await handleTabUpdated(THIRD_TAB, { status: "complete" }, { url })
+        await settle()
+    }
+
+    it("do not bring back a title removed before, and do once the next chapter is opened", async () => {
+        await addFromFirstTab()
+        await openIn(SECOND_TAB, SECOND_URL)
+        await settle()
+        await remove(SECOND_TITLE)
+        await restartBrowser()
+        await handleTabUpdated(THIRD_TAB, { url: "about:blank", status: "loading" }, { url: "about:blank" })
+        await restored()
+        expect(await siteTitles()).toEqual([])
+        expect(panelOn(THIRD_TAB)).toBe("followed")
+        await restartWorker()
+        await restored()
+        expect(await siteTitles()).toEqual([])
+        await restored(`https://${HOST}/manga/other-title/chapter-10`)
+        expect(await siteTitles()).toEqual([SECOND_TITLE])
+    })
+
+    it("go on moving a title that is in the library", async () => {
+        await addFromFirstTab()
+        await openIn(SECOND_TAB, SECOND_URL)
+        await settle()
+        await db.progress.clear()
+        await db.manga.update(SECOND_TITLE, { lastReadChapterNumber: 5 })
+        await restartBrowser()
+        await restored()
+        expect(await db.manga.get(SECOND_TITLE)).toMatchObject({ lastReadChapterNumber: 9 })
+    })
+
+    it("do not count against a tab opened after the start", async () => {
+        await addFromFirstTab()
+        await openIn(SECOND_TAB, SECOND_URL)
+        await settle()
+        await remove(SECOND_TITLE)
+        await restartBrowser()
+        await settle()
+        await openIn(SECOND_TAB, SECOND_URL)
+        await settle()
+        expect(await siteTitles()).toEqual([SECOND_TITLE])
+    })
+})
+
 it("records a chapter open on its second page when the site is added within a minute", async () => {
     const chapter = (slug: string, id: string) => `https://${HOST}/manga/${slug}/chapter/${id}`
     const asking = chapter("demo-title", "7c9e6679-7425-40de-944b-e07fc1f90ae7")
@@ -885,7 +1120,7 @@ it("keeps the page of a site that was never added without its query, and only wh
     const leaveFor = (url: string) => handleTabUpdated(SECOND_TAB, { url, status: "loading" }, { url })
     for (const next of ["https://nobody.example/", "chrome://newtab/", "chrome-extension://amr-id/library.html"]) {
         await openIn(SECOND_TAB, `${page}?token=abc#key`)
-        expect(await keptPages()).toEqual([[SECOND_TAB, { page, at: expect.any(Number), recorded: false }]])
+        expect(await keptPages()).toEqual([[SECOND_TAB, { page, order: expect.any(Number), recorded: false }]])
         await leaveFor(next)
         expect(await keptPages()).toEqual([])
     }
