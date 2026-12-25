@@ -1023,9 +1023,10 @@ export async function moveTitlesUnder(from: string, to: string, options: Promote
     return moveTitles(from, to, identifyUnder(to), options)
 }
 
-// A series that came here under a second name from a device on a release up to 0.35.3 is one title again.
-export async function joinOlderNames(sourceId: string, options: PromoteOptions = {}): Promise<number> {
-    const older = await olderNamesOn(sourceId)
+// A series that came here under a second name from a device on a release up to 0.35.3 is one title again. `joined`: see
+// olderNamesOn.
+export async function joinOlderNames(sourceId: string, options: PromoteOptions = {}, joined?: string): Promise<number> {
+    const older = await olderNamesOn(sourceId, joined)
     return older.size > 0 ? moveTitles(sourceId, sourceId, (_, { id }) => older.get(id), options) : 0
 }
 

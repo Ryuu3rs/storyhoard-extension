@@ -24,7 +24,9 @@ export function seriesOn(host: Host, title = "Lantern Keeper", folder = folderOf
 export const HARBOR = seriesOn("mixed.example", "Iron Harbor")
 export const FIRST_VOLUME = seriesOn("again.example", undefined, "volume-1")
 
-const webs = HOSTS.map(host => seriesWeb(host, () => [seriesOn(host), HARBOR, FIRST_VOLUME]))
+const webs = HOSTS.map(host =>
+    seriesWeb(host, () => [seriesOn(host), seriesOn(host, "Iron Harbor"), HARBOR, FIRST_VOLUME])
+)
 export const seasonWeb: Web["page"] = address => webs.map(page => page(address)).find(Boolean)
 
 // What the reader of seasons.json did in 0.35.3.

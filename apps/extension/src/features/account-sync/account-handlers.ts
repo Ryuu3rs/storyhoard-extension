@@ -61,6 +61,7 @@ import { userSourcesReady } from "../../background/user-sources-ready"
 import {
     followedSourceForDetected,
     isDetectedSourceId,
+    isJoinedOnAccount,
     isNamedAnew,
     joinOlderNames,
     moveTitlesUnder,
@@ -282,6 +283,18 @@ async function promotePulled(detectedSourceId: string, place: string): Promise<b
     return moved > 0
 }
 
+// The title a removal is about, if it stays here. When another device put it into the older title of its series, it goes
+// there on this device too. Where that one counts another series by now it is placed again, as no reader removed it.
+async function afterJoin({ clientId, clientUpdatedAt }: SyncItem): Promise<LibraryManga | undefined> {
+    const local = await db.manga.get(clientId)
+    if (!local || placedHereAt(local) > clientUpdatedAt || !(await isJoinedOnAccount(local))) return local
+    const options = { fromSync: true, removedHere: await getTombstones() }
+    await joinOlderNames(local.sourceId, options, clientId)
+    const placedAt = Math.max(Date.now(), clientUpdatedAt + 1)
+    await patchSyncedManga(clientId, { placedAt, restoredAt: placedAt, updatedAt: placedAt })
+    return db.manga.get(clientId)
+}
+
 // Moves the copies a pull queued. Runs even when the pull failed partway, so a copy already pulled is not left
 // as a second source for its site, and one failing move does not hold back the rest.
 async function promoteQueued(queued: Map<string, string>): Promise<boolean> {
@@ -358,12 +371,13 @@ export async function applyRemoteItem(raw: SyncItem, tabs = tabListing()): Promi
         return false
     }
     if (item.deleted) {
-        const local = await db.manga.get(item.clientId)
-        if (local && pendingRemovals && isNamedAnew(local)) {
-            pendingPromotions?.set(local.sourceId, await placeOf(local.sourceId))
-            pendingRemovals.push(raw)
+        const held = pendingRemovals && (await db.manga.get(item.clientId))
+        if (held && isNamedAnew(held)) {
+            pendingPromotions?.set(held.sourceId, await placeOf(held.sourceId))
+            pendingRemovals?.push(raw)
             return false
         }
+        const local = await afterJoin(item)
         await forgetSyncShadow(item.clientId)
         if (!local) {
             await noteTitlesRemoved([{ ...item, id: item.clientId }], item.clientUpdatedAt, tabs).catch(() => undefined)
@@ -787,7 +801,7 @@ async function syncOnce(run: AccountRun, token: string): Promise<AccountProfile>
                     const row = sent.get(r.clientId)
                     if (!row || r.server?.clientId !== r.clientId) continue
                     if (r.reason === "deleted") {
-                        const local = await db.manga.get(r.clientId)
+                        const local = await afterJoin(r.server)
                         if (!local) continue
                         // Only a title placed here after the removal is a real re-add: added, or moved onto this
                         // id by the user. A row that a background write merely touched goes with the removal.

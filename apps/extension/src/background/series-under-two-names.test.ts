@@ -37,19 +37,37 @@ const reads =
     async worker => {
         for (const host of HOSTS) await read(worker, host, seriesOn(host), n)
     }
+const readsHarbor =
+    (...numbers: number[]): Run =>
+    async worker => {
+        for (const host of CLEAN) await read(worker, host, seriesOn(host, "Iron Harbor"), ...numbers)
+    }
 // What the device on this version read before it knew of the other one.
 const readsFirst: Run = async worker => {
     await read(worker, "again.example", FIRST_VOLUME, 1, 2)
     await reads(1)(worker)
 }
 
-// Device A has the library 0.35.3 left there and has not told the account of it. Device B is new.
-function devices() {
-    const account = new FakeAccount()
+// What 0.35.3 left on a device that has not told the account of it.
+function leftBy0353(): SavedDevice {
     const { databases, at } = structuredClone(released)
     for (const store of databases.flatMap(({ stores }) => stores)) if (store.name === "syncShadow") store.rows = []
-    const saved: Partial<Record<Device, SavedDevice>> = { A: { at, databases, storage: {} } }
-    let now = at
+    return { at, databases, storage: {} }
+}
+// The same of a reader who read another series: 0.35.3 gave the title of its season the same id.
+const leftBy0353InHarbor = (): SavedDevice =>
+    JSON.parse(
+        JSON.stringify(leftBy0353())
+            .replaceAll("lantern-keeper", "iron-harbor")
+            .replaceAll("Lantern Keeper", "Iron Harbor")
+            .replaceAll("lantern keeper", "iron harbor")
+    )
+
+// Device A has the library of 0.35.3. Device B is new, unless it has one too.
+function devices(b?: SavedDevice) {
+    const account = new FakeAccount()
+    const saved: Partial<Record<Device, SavedDevice>> = { A: leftBy0353(), ...(b ? { B: b } : {}) }
+    let now = saved.A!.at
     return {
         account,
         saved: saved as Record<Device, SavedDevice>,
@@ -90,6 +108,15 @@ const oneTitle = (host: Host, last: number) => ({
 })
 const chapters = (host: Host, ...numbers: number[]) => numbers.map(seriesOn(host).chapter)
 
+function shuffled<T>(steps: T[], seed: number): T[] {
+    let state = seed
+    const next = () => (state = (state * 48271) % 2147483647) / 2147483647
+    return steps
+        .map(step => [next(), step] as const)
+        .sort((a, b) => a[0] - b[0])
+        .map(([, step]) => step)
+}
+
 beforeEach(() => {
     vi.restoreAllMocks()
 })
@@ -105,20 +132,12 @@ describe("a season, part, language or volume read on two devices, one of which h
         ["B", syncs],
         ["0.35.3"]
     ]
-    const shuffled = (seed: number) => {
-        let state = seed
-        const next = () => (state = (state * 48271) % 2147483647) / 2147483647
-        return steps
-            .map(step => [next(), step] as const)
-            .sort((a, b) => a[0] - b[0])
-            .map(([, step]) => step)
-    }
     const picked = (...order: number[]) => order.map(at => steps[at]!)
     const ORDERS: [string, typeof steps][] = [
         ["the other one after the account has it", picked(4, 7, 4, 5, 6, 0, 1, 2, 3)],
         ["0.35.3's after the account has the other", picked(4, 5, 0, 1, 2, 3)],
         ["both offline until all is read", picked(1, 3, 5, 6, 0, 2, 4)],
-        ...[1, 2, 3, 4, 5, 6, 7, 8].map((seed): [string, typeof steps] => [`shuffled (${seed})`, shuffled(seed)])
+        ...[1, 2, 3, 4, 5, 6, 7, 8].map((seed): [string, typeof steps] => [`shuffled (${seed})`, shuffled(steps, seed)])
     ]
 
     it.each(ORDERS)(
@@ -169,6 +188,91 @@ describe("a season, part, language or volume read on two devices, one of which h
         await on("A", syncs)
         for (const device of ["A", "B"] as const)
             expect(titlesOn(saved[device], "season.example")).toEqual({ "lantern-keeper-season-2": 8 })
+    })
+})
+
+describe("a season of which 0.35.3 left a title on both devices, on one of them made for another series", () => {
+    // From here both have the title of A's season, but on B it still has the address of Iron Harbor.
+    const start = async () => {
+        const both = devices(leftBy0353InHarbor())
+        await both.on("A", reads(4), syncs)
+        await both.on("B", syncs)
+        return both
+    }
+    const expectRead = (device: SavedDevice, host: Host, lantern: number[], harbor: number[]) => {
+        const read = [...chapters(host, ...lantern), ...harbor.map(seriesOn(host, "Iron Harbor").chapter)].sort()
+        expect(readOn(device, host), host).toEqual({ progress: read, history: read })
+    }
+    const steps: [Device, Run][] = [
+        ["B", syncs],
+        ["A", syncs],
+        ["B", syncs],
+        ["B", reads(6)],
+        ["A", syncs],
+        ["B", reads(7)],
+        ["B", syncs]
+    ]
+    const ORDERS: [string, typeof steps][] = [
+        ["a sync after every chapter", steps],
+        ["some chapters since the last sync", [0, 1, 3, 5, 2, 4, 6].map(at => steps[at]!)],
+        ...[1, 2, 3, 4, 5, 6].map((seed): [string, typeof steps] => [`shuffled (${seed})`, shuffled(steps, seed)])
+    ]
+    it.each(ORDERS)(
+        "keeps all that was read on both when one of them joins its titles: %s",
+        async (_, order) => {
+            const { account, on, saved } = await start()
+            // Chapter 3 of the other series has the same number.
+            await on("B", reads(3), reads(5))
+            for (const [device, run] of order) await on(device, run)
+            for (const device of ["A", "B", "A", "B"] as const) await on(device, syncs)
+            for (const host of CLEAN) {
+                for (const device of ["A", "B"] as const)
+                    expect(titlesOn(saved[device], host), `${device} ${host}`).toEqual({ [folderOf(host)]: 7 })
+                expectRead(saved.A, host, [2, 3, 4], [])
+                expectRead(saved.B, host, [3, 5, 6, 7], [2, 3])
+            }
+            await on("B", reads(8), syncs)
+            await on("A", syncs)
+            for (const host of CLEAN) expect(titlesOn(saved.A, host), host).toEqual({ [folderOf(host)]: 8 })
+            const { seq } = account
+            for (const device of ["A", "B"] as const) await on(device, syncs)
+            expect(account.seq).toBe(seq)
+        },
+        120_000
+    )
+
+    it("keeps what was read when the removal reaches the account just before it", async () => {
+        const { account, on, saved } = await start()
+        await on("B", reads(5), syncs)
+        await on("B", reads(6))
+        const joined = [...account.live().keys()].filter(id => id.includes(":manga:lantern-keeper"))
+        const apply = account.apply.bind(account)
+        vi.spyOn(account, "apply").mockImplementationOnce(items => {
+            apply(joined.map(clientId => ({ clientId, deleted: true, clientUpdatedAt: Date.now() })))
+            return apply(items)
+        })
+        for (const device of ["B", "A", "B"] as const) await on(device, syncs)
+        for (const host of CLEAN) {
+            for (const device of ["A", "B"] as const)
+                expect(titlesOn(saved[device], host), `${device} ${host}`).toEqual({ [folderOf(host)]: 6 })
+            expectRead(saved.B, host, [5, 6], [2, 3])
+        }
+    })
+
+    it("keeps both series when the other one is further by then in the title made for it", async () => {
+        const { account, on, saved } = await start()
+        await on("B", reads(5), syncs)
+        await on("A", syncs)
+        await on("B", readsHarbor(8, 9), reads(6), syncs)
+        for (const device of ["A", "B", "A", "B"] as const) await on(device, syncs)
+        for (const host of CLEAN) {
+            for (const device of ["A", "B"] as const)
+                expect(Object.values(titlesOn(saved[device], host)).sort(), `${device} ${host}`).toEqual([6, 9])
+            expectRead(saved.B, host, [5, 6], [2, 3, 8, 9])
+        }
+        const { seq } = account
+        for (const device of ["A", "B"] as const) await on(device, syncs)
+        expect(account.seq).toBe(seq)
     })
 })
 

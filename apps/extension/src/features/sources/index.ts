@@ -29,6 +29,7 @@ export {
     detectedPageFor,
     detectedPageIn,
     isDetectedSourceId,
+    isJoinedOnAccount,
     isNamedAnew
 } from "./detected-site"
 export { isHostnameTitle } from "./fix-it-groups"

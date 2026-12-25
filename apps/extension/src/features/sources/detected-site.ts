@@ -180,9 +180,11 @@ function seriesOfChapter(path: string): string | undefined {
 }
 
 type ReadTitle = Pick<LibraryManga, "mangaUrl" | "lastReadChapterUrl">
+const seriesReadIn = (last?: string | null): string | undefined =>
+    URL.canParse(last ?? "") ? seriesOfChapter(pathOf(last!)) : undefined
 // Whether the number of a title is that of another series, which releases up to 0.35.3 could file in it.
-function isReadElsewhere({ mangaUrl, lastReadChapterUrl: last = "" }: ReadTitle): boolean {
-    const read = URL.canParse(last) ? seriesOfChapter(pathOf(last)) : undefined
+function isReadElsewhere({ mangaUrl, lastReadChapterUrl }: ReadTitle): boolean {
+    const read = seriesReadIn(lastReadChapterUrl)
     return read !== undefined && read !== seriesOf(mangaUrl!)
 }
 
@@ -193,20 +195,36 @@ export function isNamedAnew({ sourceId, sourceMangaId = "", mangaUrl = "" }: Lib
     return segmentsOf(mangaUrl).slice(0, -1).includes(sourceMangaId) || isOwnPiece({ sourceMangaId, mangaUrl })
 }
 
+const olderIdOf = ({ sourceId, mangaUrl }: LibraryManga) => `${sourceId}:manga:${segmentsOf(mangaUrl!).at(-1)}`
+
 // The titles of such a site that two devices have twice, one of them on such a release: by the id of the one named anew,
-// what the other is filed under. Only that one is known to both. Two titles stay when it counts another series.
-export async function olderNamesOn(sourceId: string): Promise<Map<string, SeriesAddress>> {
+// what the other is filed under. Only that one is known to both. Two titles stay when it counts another series. `joined`
+// is one that another device has put there: the older title can have another address here, as addresses do not sync.
+export async function olderNamesOn(sourceId: string, joined?: string) {
     const titles = await db.manga.where("sourceId").equals(sourceId).toArray()
     const byId = new Map(titles.map(title => [title.id, title]))
-    const older = new Map<string, SeriesAddress>()
-    for (const { id, mangaUrl = "" } of titles.filter(isNamedAnew)) {
-        const sourceMangaId = segmentsOf(mangaUrl).at(-1)!
-        const held = byId.get(`${sourceId}:manga:${sourceMangaId}`)
-        if (!held || held.id === id || !URL.canParse(held.mangaUrl ?? "")) continue
-        if (pathOf(held.mangaUrl!) !== pathOf(mangaUrl) || isReadElsewhere(held)) continue
-        older.set(id, { sourceMangaId, mangaUrl: held.mangaUrl! })
+    const older = new Map<string, SeriesAddress & { holds: (chapterUrl: string) => boolean }>()
+    for (const title of titles.filter(isNamedAnew)) {
+        const mangaUrl = title.mangaUrl!
+        const held = byId.get(olderIdOf(title))
+        if (!held || held === title || !URL.canParse(held.mangaUrl ?? "")) continue
+        const series = seriesOf(mangaUrl)
+        const isOne =
+            title.id === joined
+                ? [undefined, series].includes(seriesReadIn(held.lastReadChapterUrl))
+                : pathOf(held.mangaUrl!) === pathOf(mangaUrl) && !isReadElsewhere(held)
+        const holds = (chapterUrl: string) => seriesReadIn(chapterUrl) === series
+        if (isOne) older.set(title.id, { sourceMangaId: segmentsOf(mangaUrl).at(-1)!, mangaUrl, holds })
     }
     return older
+}
+
+// Whether another device has put a title into the older one: the account counts a chapter of its series there.
+export async function isJoinedOnAccount(title: LibraryManga): Promise<boolean> {
+    if (!isNamedAnew(title)) return false
+    const series = seriesOf(title.mangaUrl!)
+    const held = await db.syncShadow.get(olderIdOf(title))
+    return series !== undefined && seriesReadIn(held?.lastReadChapterUrl) === series
 }
 
 // The volume in a chapter address, and none for a language.
