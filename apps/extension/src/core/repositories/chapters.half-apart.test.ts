@@ -59,7 +59,7 @@ describe("a half chapter filed as the whole one", () => {
         await visit("11-vf")
         expect(await readingsByNumber()).toEqual([
             ["11-vf", 11, true, 1],
-            ["11-5-vf", 11.5, true, 2]
+            ["11-5-vf", 11.5, true, 1]
         ])
         expect((await db.manga.get(TITLE))?.lastReadChapterNumber).toBe(11.5)
     })

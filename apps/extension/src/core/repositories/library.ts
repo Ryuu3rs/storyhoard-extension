@@ -22,7 +22,8 @@ import {
     dropRenumberedRows,
     partsFiledWhole,
     isStillListedFrom,
-    type ListedFrom
+    type ListedFrom,
+    CHAPTER_TABLES
 } from "./chapters"
 import { chapterAddressKey, sameHostSlug } from "../chapter-urls"
 import { isNumberedChapter } from "@amr/source-sdk"
@@ -1268,7 +1269,7 @@ export async function applyUpdateCheckResult(input: {
     await trackTitles(
         [input.mangaId],
         () =>
-            db.transaction("rw", [db.chapters, db.manga, db.sourceLinks, db.progress, db.historyEvents], async () => {
+            db.transaction("rw", [...CHAPTER_TABLES, db.sourceLinks], async () => {
                 // If the user removed (or merged away) this title during the multi-hundred-ms
                 // chapter-list fetch, its chapter rows were deleted with it - writing the freshly
                 // fetched chapters back would leave orphan rows with no parent manga. Gate on the

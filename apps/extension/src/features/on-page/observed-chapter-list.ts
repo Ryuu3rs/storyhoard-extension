@@ -19,7 +19,13 @@ import {
     type SourcePageMatch
 } from "@amr/source-sdk"
 import { db, trackTitles } from "../../core/db/database"
-import { dropRenumberedRows, foldVisitRows, partsFiledWhole, underTheirHalves } from "../../core/repositories/chapters"
+import {
+    CHAPTER_TABLES,
+    dropRenumberedRows,
+    foldVisitRows,
+    partsFiledWhole,
+    underTheirHalves
+} from "../../core/repositories/chapters"
 import { chapterNumberInAddress, halfNamedBy } from "../../core/chapter-number"
 import { MAX_GAP, chapterPage, isVisitRow } from "../../core/chapter-urls"
 import { notifyNewChapters } from "../updates"
@@ -171,7 +177,7 @@ export async function recordObservedChapters(input: {
     await trackTitles(
         [input.mangaId],
         () =>
-            db.transaction("rw", [db.chapters, db.manga, db.progress, db.historyEvents], async () => {
+            db.transaction("rw", CHAPTER_TABLES, async () => {
                 const before = await db.manga.get(input.mangaId)
                 // The title may have been removed while the page was being read; never orphan chapter rows.
                 if (!before) return

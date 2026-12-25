@@ -22,7 +22,7 @@ import {
     dropRenumberedRows,
     foldMisreadRows,
     foldVisitRows,
-    isPartFiledWhole,
+    CHAPTER_TABLES,
     partsFiledWhole,
     saveResolvedChapter,
     trackExternalChapter
@@ -301,17 +301,19 @@ async function doCaptureChapter(url: string, mayAdd: () => boolean) {
         }
     })
     if (chapter === false) return { supported: true as const, added: false as const }
-    const visitedId = await foldEarlierVisitRows(resolved.manga.manga.id, chapter, url)
+    const visitedId = await foldEarlierVisitRows(resolved.manga.manga.id, chapter)
     // Mark the visited chapter read (ratcheting forward only, never regressing) so reading on
     // the source site keeps progress current, same as the AMR reader would. saveResolvedChapter
     // has already written this chapter row, so saveProgress can look up its sortKey.
     if (markRead) {
         try {
+            // The row can hold the page the reader stopped at.
+            const { pageIndex = 0, pageCount = 1 } = (await db.progress.get(visitedId)) ?? {}
             const progress = {
                 mangaId: resolved.manga.manga.id,
                 chapterId: visitedId,
-                pageIndex: 0,
-                pageCount: 1,
+                pageIndex,
+                pageCount,
                 completed: true,
                 updatedAt: Date.now()
             }
@@ -398,26 +400,21 @@ async function recordOnTrackedTitle(
 }
 
 // A title moved over from a detected site, or recorded from an earlier visit, keeps the row that visit made for
-// this chapter, and an older release may have filed it under a number it misread. Fold it into the row just saved,
-// so capturing the page again leaves one row and one progress. Returns the row the visit belongs to.
-async function foldEarlierVisitRows(mangaId: string, chapter: SourceChapter, pageUrl: string): Promise<string> {
+// this chapter, at whichever address it was opened then, and an older release may have filed it under a number it
+// misread. Fold it into the row just saved, so capturing the page again leaves one row, one progress and one reading.
+// Returns the row the visit belongs to.
+async function foldEarlierVisitRows(mangaId: string, chapter: SourceChapter): Promise<string> {
     try {
-        return await db.transaction("rw", [db.manga, db.chapters, db.progress, db.historyEvents], async () => {
+        return await db.transaction("rw", CHAPTER_TABLES, async () => {
             const manga = await db.manga.get(mangaId)
             if (!manga) return chapter.id
-            const urls = [...new Set([chapter.url, pageUrl])]
-            const earlier = (await db.chapters.where("url").anyOf(urls).toArray()).filter(
-                row => row.mangaId === mangaId && row.id !== chapter.id
-            )
-            if (!Number.isInteger(chapter.sortKey)) {
-                const held = await db.chapters.where("mangaId").equals(mangaId).toArray()
-                earlier.push(...held.filter(row => !urls.includes(row.url) && isPartFiledWhole(row, chapter)))
-            }
-            const parts = partsFiledWhole(earlier, [chapter])
-            if (parts.length > 0) await dropRenumberedRows(manga, earlier, parts)
-            if (earlier.length > 0) await foldVisitRows(manga, earlier, [chapter])
+            const rowsOfTitle = () => db.chapters.where("mangaId").equals(mangaId).toArray()
+            const held = await rowsOfTitle()
+            const parts = partsFiledWhole(held, [chapter])
+            if (parts.length > 0) await dropRenumberedRows(manga, held, parts)
+            await foldVisitRows(manga, held, [chapter])
             const current = await db.manga.get(mangaId)
-            const stored = await db.chapters.where("mangaId").equals(mangaId).toArray()
+            const stored = await rowsOfTitle()
             return current ? await foldMisreadRows(current, stored, chapter, { readBySource: true }) : chapter.id
         })
     } catch (error) {
