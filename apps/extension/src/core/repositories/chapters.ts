@@ -985,7 +985,7 @@ export async function dropRenumberedRows(
 // The series a title is on: its series address as the source reads it, else the id stored with it, else what its
 // latest link names. A later one only speaks when the earlier ones are silent: an old latest link can name another
 // series. An older row can be stored under the folder its site keeps every series in, which names none.
-function seriesOf(title: LibraryManga, { seriesIdOf }: SeriesMatchers): string | undefined {
+export function seriesOf(title: LibraryManga, { seriesIdOf }: SeriesMatchers): string | undefined {
     const addressed = title.mangaUrl ? seriesIdOf?.(title.mangaUrl) : undefined
     if (addressed) return addressed
     const linked = (title.sourceUrl && seriesIdOf?.(title.sourceUrl)) || undefined
