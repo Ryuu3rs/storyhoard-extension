@@ -8,7 +8,12 @@ import {
     isHttpUrl,
     type LibraryManga
 } from "../../core/db/database"
-import { promoteDetectedManga, removeSyncedMangaUnlessNewer } from "../../core/repositories/library"
+import {
+    foldMovedTitle,
+    type FoldedSide,
+    promoteDetectedManga,
+    removeSyncedMangaUnlessNewer
+} from "../../core/repositories/library"
 import { type AccountSide, createBackup, sanitizeMangaRow } from "../../core/repositories/backups"
 import {
     addSyncedManga,
@@ -53,6 +58,7 @@ import {
     getTombstoneMoves,
     getTombstones,
     isCurrentAccountRun,
+    noteMovedTitles,
     recordTombstone,
     setClockBack,
     StaleAccountSyncError,
@@ -75,7 +81,16 @@ import { diag } from "../../core/log"
 import { fromExtensionPage, type HandlerMap } from "../../background/handler-types"
 import { communityAllowed, getCommunityProfile } from "../community"
 import { syncDataAllowed } from "./sync-data-permission"
-import { buildPatch, MERGED_FIELDS, mergePulled, same, type MergedField, type SyncValues } from "./sync-merge"
+import {
+    buildPatch,
+    MERGED_FIELDS,
+    mergePulled,
+    movedCopyValues,
+    same,
+    sinceMoved,
+    type MergedField,
+    type SyncValues
+} from "./sync-merge"
 import { WORK_SOURCE_ID, hasNoSite, isWorkId, workIdOfRowId, workRowUrl } from "../../core/work-identity"
 
 const PUSH_BATCH = 400
@@ -87,6 +102,16 @@ const PAGE_FITS = new Set(["width", "height", "contain", "original", "actual"])
 const READER_THEMES = new Set(["auto", "light", "dark"])
 const ADDRESS_FIELDS = ["sourceId", "sourceMangaId", "mangaUrl"] as const
 const SITE_FIELDS = [...ADDRESS_FIELDS, "manualTracking"] as const
+// What a site or a lookup says of a title, which one copy of it has as good as another.
+const SERIES_FIELDS: ReadonlySet<string> = new Set([
+    ...ADDRESS_FIELDS,
+    "title",
+    "normalizedTitle",
+    "anilistId",
+    "coverUrl",
+    "genres",
+    "status"
+])
 
 type Status = LibraryManga["status"]
 
@@ -334,6 +359,73 @@ async function promoteQueued(queued: Map<string, string>): Promise<boolean> {
     return changed
 }
 
+function foldedValues({ row: from, held }: FoldedSide, { row: to, held: shown }: FoldedSide): Record<string, unknown> {
+    const values = toLocalPatch(
+        movedCopyValues(
+            {
+                values: toSyncItem(from),
+                known: held?.gone ? undefined : held,
+                updatedAt: from.updatedAt,
+                fromFile: from.notes === from.fileNote
+            },
+            { values: toSyncItem(to), shown: liveShadow(shown), updatedAt: to.updatedAt },
+            { nowhere: hasNoSite(from) }
+        )
+    )
+    const { fileNote } = values["notes"] === to.notes ? to : from
+    return { ...values, fileNote }
+}
+
+// Titles the account shows as removed that only moved: a device that adds a site takes them from their detected id to
+// that site, and the account names no reason. It is a move when the site's title is here and on the account. Then it is
+// no removal here either: all the reader has under the old id goes on in that title. Takes them out of `gone`.
+async function foldMoved(gone: Map<string, SyncItem>): Promise<void> {
+    if (![...gone.keys()].some(isDetectedSourceId)) return
+    const library = await db.manga.toArray()
+    const onSite = library.filter(
+        own => !isDetectedSourceId(own.sourceId) && !gone.has(own.id) && gone.has(detectedIdOf(own) ?? "")
+    )
+    const shown = await db.syncShadow.bulkGet(onSite.map(own => own.id))
+    const moved = await getMovedTitles()
+    const moves = new Map(
+        onSite.flatMap((own, i) => {
+            const from = detectedIdOf(own)!
+            // One the reader removed here starts over when it is read again.
+            return liveShadow(shown[i]) && moved[from] !== "" ? [[from, own.id] as const] : []
+        })
+    )
+    await noteMovedTitles([...moves])
+    const here = new Set(library.map(manga => manga.id))
+    const waiting = await getTombstoneMoves()
+    for (const [from, to] of moves) {
+        if (here.has(from)) await foldMovedTitle(from, to, foldedValues)
+        else if (waiting[from] === undefined) await forgetSyncShadow(from)
+        gone.delete(from)
+    }
+}
+
+// A title that moved under its site here, and that another device still changed under its old id: the change goes onto
+// the moved title, told apart by what the account showed of the old one before, and the removal waiting for the old id
+// goes out as made after it. Answers whether this is such a title.
+async function takeForMoved(item: SyncItem): Promise<boolean> {
+    const to = (await getTombstoneMoves())[item.clientId]
+    const own = to === undefined ? undefined : await db.manga.get(to)
+    if (!own || detectedIdOf(own) !== item.clientId) return false
+    const known = await db.syncShadow.get(item.clientId)
+    const values = normalizeRemote(item)
+    await mergeSyncedManga(own.id, values as SyncShadow, local => {
+        const { changes } = mergePulled(toSyncItem(local), known && sinceMoved(known), values, local.updatedAt, {
+            fromFile: local.notes === local.fileNote
+        })
+        const taken = Object.fromEntries(Object.entries(changes).filter(([field]) => !SERIES_FIELDS.has(field)))
+        const patch = { ...toLocalPatch(taken), ...serverValues(local, item) }
+        if (Object.keys(taken).length > 0) patch["updatedAt"] = Math.max(local.updatedAt, item.clientUpdatedAt)
+        return patch
+    })
+    if ((await getTombstones())[item.clientId]! <= item.clientUpdatedAt) await recordTombstone(item.clientId, own.id)
+    return true
+}
+
 // "present" when a title with this id was added here after the caller looked, so nothing was written.
 async function createFromRemote(item: SyncItem, values: SyncValues): Promise<boolean | "present"> {
     // A title added by its Work id alone has no site until one is found for it: its id says which Work it is, so
@@ -409,6 +501,7 @@ export async function applyRemoteItem(raw: SyncItem, tabs = tabListing()): Promi
     const values = normalizeRemote(item)
     let present = await db.manga.get(item.clientId)
     if (!present) {
+        if (await takeForMoved(item)) return true
         // A removal still waiting to reach the server must not be undone by the row it is about to delete.
         const parked = (await getTombstones())[item.clientId]
         if (parked !== undefined && parked > item.clientUpdatedAt) return false
@@ -779,51 +872,67 @@ async function syncOnce(run: AccountRun, token: string): Promise<AccountProfile>
         // the loop; the saved cursor lets the next run carry on.
         let cursor = profile.pullCursor
         let serverTime: number | undefined
-        const queued = new Map<string, string>()
-        pendingPromotions = queued
-        try {
-            for (let pages = 1; ; pages++) {
-                ensureCurrent()
-                const askedAt = Date.now()
-                const page = await apiPull(token, cursor, signal)
-                if (pages === 1) {
-                    const ahead = page?.serverTime > EARLIEST_CLOCK ? askedAt - page.serverTime : 0
-                    clockAhead = ahead > CLOCK_SKEW_MS ? ahead : 0
-                    // On a clock that is behind, times that are right look as if they had not come yet.
-                    await commit<unknown>(() =>
-                        ahead < -CLOCK_SKEW_MS ? healFutureUpdatedAt() : setClockBack(clockAhead)
-                    )
+        const shownGone = new Set<string>()
+        const pull = async (): Promise<void> => {
+            const queued = new Map<string, string>()
+            // A removal may be a move to a title on a later page, so they wait for the last one.
+            const gone = new Map<string, SyncItem>()
+            pendingPromotions = queued
+            try {
+                for (let pages = 1; ; pages++) {
+                    ensureCurrent()
+                    const askedAt = Date.now()
+                    const page = await apiPull(token, cursor, signal)
+                    if (pages === 1) {
+                        const ahead = page?.serverTime > EARLIEST_CLOCK ? askedAt - page.serverTime : 0
+                        clockAhead = ahead > CLOCK_SKEW_MS ? ahead : 0
+                        // On a clock that is behind, times that are right look as if they had not come yet.
+                        await commit<unknown>(() =>
+                            ahead < -CLOCK_SKEW_MS ? healFutureUpdatedAt() : setClockBack(clockAhead)
+                        )
+                    }
+                    const items: unknown[] = Array.isArray(page?.items) ? page.items : []
+                    const tabs = tabListing()
+                    for (const raw of items) {
+                        const item = raw as SyncItem
+                        const clientId = text(item?.clientId)
+                        if (clientId) gone.delete(clientId)
+                        if (clientId && item.deleted === true) gone.set(clientId, item)
+                        else await commit(() => applyRemoteItem(item, tabs))
+                    }
+                    const next = typeof page?.nextCursor === "string" && page.nextCursor ? page.nextCursor : undefined
+                    const advanced = next !== undefined && next !== cursor
+                    if (next) cursor = next
+                    serverTime = clampTimestamp(page?.serverTime) ?? serverTime
+                    if (page?.hasMore !== true) {
+                        await commit(forgetGoneShadows)
+                        break
+                    }
+                    if (!advanced || pages >= MAX_PULL_PAGES) {
+                        diag.warn("account-sync", "stopped paging early", { advanced, pages })
+                        break
+                    }
                 }
-                const items: unknown[] = Array.isArray(page?.items) ? page.items : []
-                const tabs = tabListing()
-                for (const item of items) {
-                    await commit(() => applyRemoteItem(item as SyncItem, tabs))
-                }
-                const next = typeof page?.nextCursor === "string" && page.nextCursor ? page.nextCursor : undefined
-                const advanced = next !== undefined && next !== cursor
-                if (next) cursor = next
-                serverTime = clampTimestamp(page?.serverTime) ?? serverTime
-                if (page?.hasMore !== true) {
-                    await commit(forgetGoneShadows)
-                    break
-                }
-                if (!advanced || pages >= MAX_PULL_PAGES) {
-                    diag.warn("account-sync", "stopped paging early", { advanced, pages })
-                    break
-                }
+            } catch (error) {
+                pendingPromotions = undefined
+                // The other removals come again with the next run, which starts from the same place.
+                await commit(() => foldMoved(gone)).catch(() => undefined)
+                await commit(() => promoteQueued(queued)).catch(() => undefined)
+                throw error
             }
-        } catch (error) {
             pendingPromotions = undefined
-            await commit(() => promoteQueued(queued)).catch(() => undefined)
-            throw error
+            for (const clientId of gone.keys()) shownGone.add(clientId)
+            await commit(() => foldMoved(gone))
+            const tabs = tabListing()
+            for (const item of gone.values()) await commit(() => applyRemoteItem(item, tabs))
+            await commit(() => promoteQueued(queued))
+            await commit(() => joinCutNames({ synced: true }))
+            // The pulled rows are already merged and their shadows saved, so a push failing below doesn't send
+            // this run back over them.
+            const pulledTo = cursor
+            if (pulledTo) await commit(() => updateAccountProfile({ pullCursor: pulledTo }))
         }
-        pendingPromotions = undefined
-        await commit(() => promoteQueued(queued))
-        await commit(() => joinCutNames({ synced: true }))
-        // The pulled rows are already merged and their shadows saved, so a push failing below doesn't send
-        // this run back over them.
-        const pulledTo = cursor
-        if (pulledTo) await commit(() => updateAccountProfile({ pullCursor: pulledTo }))
+        await pull()
 
         // Rows the account has not taken in this run. A parked removal of a title moved onto one of them waits, so
         // the old row stays on the account until the new one is there.
@@ -844,6 +953,27 @@ async function syncOnce(run: AccountRun, token: string): Promise<AccountProfile>
         const notTaken = new Map<string, { title: string; field: string }>()
         // What each row held when its push was built, so an answer does not undo an edit made since.
         const builtFrom = new Map<string, SyncItem>()
+        // The account answered that a title pushed to it is removed there. Answers the row to add it again with, if any.
+        const followRemoval = async (server: SyncItem, tabs: ReturnType<typeof tabListing>): Promise<SyncItem[]> => {
+            const local = await db.manga.get(server.clientId)
+            if (!local) return []
+            // Only a title placed here after the removal is a real re-add: added, or moved onto this
+            // id by the user. A row that a background write merely touched goes with the removal.
+            if (placedHereAt(local) > server.clientUpdatedAt) {
+                refused.add(local.id)
+                const placed = onlyMoved(local) ? local : await stampFreshStart(local)
+                return [{ ...toSyncItem(placed), deleted: false }]
+            }
+            await forgetSyncShadow(local.id)
+            await backupBeforePulledDelete()
+            // The delete wins here on addedAt, so an older edit still goes; only an edit made
+            // after this decision, during the backup, keeps the title.
+            const decidedAt = Math.max(server.clientUpdatedAt ?? Date.now(), local.updatedAt)
+            await removePulled(local, decidedAt, tabs)
+            return []
+        }
+        // Detected titles removed from the account since the pull above.
+        const removedSince: PushResult["rejected"] = []
         const pushRows = async (rows: SyncItem[]): Promise<SyncItem[]> => {
             const sent = new Map(rows.map(row => [row.clientId, row]))
             const sentFrom = (row: SyncItem): SyncItem => ({ ...builtFrom.get(row.clientId), ...row })
@@ -885,23 +1015,11 @@ async function syncOnce(run: AccountRun, token: string): Promise<AccountProfile>
                 for (const r of result.rejected) {
                     const row = sent.get(r.clientId)
                     if (!row || r.server?.clientId !== r.clientId) continue
-                    if (r.reason === "deleted") {
-                        const local = await db.manga.get(r.clientId)
-                        if (!local) continue
-                        // Only a title placed here after the removal is a real re-add: added, or moved onto this
-                        // id by the user. A row that a background write merely touched goes with the removal.
-                        if (placedHereAt(local) > r.server.clientUpdatedAt) {
-                            refused.add(r.clientId)
-                            const placed = onlyMoved(local) ? local : await stampFreshStart(local)
-                            reAdds.push({ ...toSyncItem(placed), deleted: false })
-                        } else {
-                            await forgetSyncShadow(r.clientId)
-                            await backupBeforePulledDelete()
-                            // The delete wins here on addedAt, so an older edit still goes; only an edit made
-                            // after this decision, during the backup, keeps the title.
-                            const decidedAt = Math.max(r.server.clientUpdatedAt ?? Date.now(), local.updatedAt)
-                            await removePulled(local, decidedAt, tabs)
-                        }
+                    const isGone = r.reason === "deleted" || r.server.deleted === true
+                    if (isGone && isDetectedSourceId(r.clientId) && !shownGone.has(r.clientId)) {
+                        removedSince.push(r)
+                    } else if (r.reason === "deleted") {
+                        reAdds.push(...(await followRemoval(r.server, tabs)))
                     } else if (r.reason === "held") {
                         const fields = MERGED_FIELDS.filter(field => field in row)
                         await applyServerFields(r.server, fields, sentFrom(row))
@@ -999,6 +1117,17 @@ async function syncOnce(run: AccountRun, token: string): Promise<AccountProfile>
         }
         if (unanswered.length > 0) await commit(() => saveSyncShadows(unanswered))
         const reAdds = await pushRows(rows)
+        if (removedSince.length > 0) {
+            // Another device may have moved them while this one was pushing, which only a pull can tell.
+            await pull()
+            const tabs = tabListing()
+            for (const { reason, server } of removedSince) {
+                await commit(async () => {
+                    if (reason === "deleted") reAdds.push(...(await followRemoval(server, tabs)))
+                    else if (await db.manga.get(server.clientId)) await applyRemoteItem(server, tabs)
+                })
+            }
+        }
         if (reAdds.length > 0) await pushRows(reAdds)
         beingReAdded.clear()
 
@@ -1011,13 +1140,16 @@ async function syncOnce(run: AccountRun, token: string): Promise<AccountProfile>
             const tombstones = await getTombstones()
             const moves = await getTombstoneMoves()
             const stillHere = new Set(
-                (await db.manga.bulkGet(Object.keys(tombstones))).flatMap(manga => (manga ? [manga.id] : []))
+                (await db.manga.bulkGet([...Object.keys(tombstones), ...Object.values(moves)])).flatMap(manga =>
+                    manga ? [manga.id] : []
+                )
             )
+            const isUnsent = (id: string) => refused.has(id) || (stillHere.has(id) && !localIds.has(id))
             const outOfDate: Record<string, number> = {}
             const outgoing: SyncItem[] = []
             for (const [clientId, at] of Object.entries(tombstones)) {
                 if (localIds.has(clientId) && stillHere.has(clientId)) outOfDate[clientId] = at
-                else if (!refused.has(moves[clientId] ?? "")) {
+                else if (!isUnsent(moves[clientId] ?? "")) {
                     outgoing.push({
                         clientId,
                         title: clientId,
@@ -1047,10 +1179,10 @@ async function syncOnce(run: AccountRun, token: string): Promise<AccountProfile>
             for (const clientId of result.accepted) await settle(clientId)
             const tabs = tabListing()
             for (const r of result.rejected) {
+                const shown = r.server?.clientId === r.clientId ? parseSyncItem(r.server) : undefined
+                if (shown && !shown.deleted && (await takeForMoved(shown))) continue
                 await settle(r.clientId)
-                if (r.server?.clientId === r.clientId) {
-                    await applyRemoteItem(r.server, tabs)
-                }
+                if (shown) await applyRemoteItem(r.server, tabs)
             }
             if (Object.keys(settled).length > 0) await clearTombstones(settled)
         })

@@ -10,7 +10,7 @@
 // subsequent sibling import, so import declaration order is what matters.
 import "@amr/contracts"
 import { sourceRegistry } from "@amr/sources"
-import { parseRuntimeRequest, type RuntimeRequest, type RuntimeResponse } from "../src/runtime"
+import { parseRuntimeRequest, type RuntimeResponse } from "../src/runtime"
 import { searchMangaStreaming } from "../src/features/sources/sources"
 import { success, failure, type HandlerContext } from "../src/background/handler-types"
 import { clearAddedBadge, ADD_BADGE_ALARM_NAME, repairSiteWideStubs } from "../src/features/on-page/capture"
@@ -73,7 +73,7 @@ import { runAccountSync } from "../src/features/account-sync/account-handlers"
 import { runAniListSync, abortAniListSync } from "../src/features/anilist/handlers"
 import { autoPush, runAutoBackup } from "../src/features/data-sync/data-sync-settings-handlers"
 import { getSettings } from "../src/settings"
-import { handlers } from "../src/background/dispatch"
+import { answerRequest } from "../src/background/dispatch"
 import { changeBus, forwardChangesToPages } from "../src/core/events"
 import { assertSenderMayRequest, fromExtensionOrigin } from "../src/background/sender-gate"
 import { closeLeftoverInternalTabs } from "../src/features/sources/tab-fetch"
@@ -112,10 +112,8 @@ function answerMessage(message: unknown, sender: HandlerContext["sender"]): Prom
             // any handler decides whether a page or a library row belongs to a known source. The gate
             // never rejects and opens after a timeout, so a failed or stuck registration still answers.
             await userSourcesReady()
-            const handler = handlers[request.type]
-            const ctx: HandlerContext = { sender }
             const started = import.meta.env.PERF_HARNESS ? performance.now() : 0
-            const data = await (handler as (r: RuntimeRequest, c: HandlerContext) => Promise<unknown>)(request, ctx)
+            const data = await answerRequest(request, { sender })
             if (import.meta.env.PERF_HARNESS) recordHandler(request.type, performance.now() - started, data, true)
             return success(data)
         } catch (error) {

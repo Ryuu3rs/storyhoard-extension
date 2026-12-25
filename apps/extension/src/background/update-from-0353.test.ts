@@ -350,3 +350,30 @@ it("fills a new device from an account that 0.35.3 filled", async () => {
     expect(here.titles).toBe(SITES.length)
     expect(told(here)).toEqual(told(there))
 })
+
+it("keeps marks and history of 0.35.3 on a title that another device has moved to its added site since", async () => {
+    const account = new FakeAccount()
+    account.holds(structuredClone(released.account))
+    const seen = released.account.filter(row => String(row["sourceId"]).startsWith("detected:") && !row.deleted)
+    const moved = SITES.filter(site => seen.some(row => row["sourceMangaId"] === site.name))
+    const clientUpdatedAt = released.at + 1000
+    for (const row of seen) {
+        const sourceId = String(row["sourceId"]).slice("detected:".length)
+        const clientId = `${sourceId}:manga:${String(row["sourceMangaId"])}`
+        account.apply([{ ...row, sourceId, clientId, clientUpdatedAt }])
+        account.apply([{ ...row, deleted: true, clientUpdatedAt }])
+    }
+    const web = {
+        page: page(site => site.before),
+        api: (url: URL, init: RequestInit | undefined) => accountAnswer(account, url, init)
+    }
+    const worker = await startWorker(ENTRY, web, released)
+    await worker.updated()
+    await worker.ask(LINK)
+    await worker.ask({ type: "account:sync" })
+    const [now, before] = [await worker.save(), take("in 0.35.3", released)]
+    expect(moved.length).toBeGreaterThan(15)
+    expect(rowsOf<{ sourceId: string }>(now, "manga").filter(row => row.sourceId.startsWith("detected:"))).toEqual([])
+    expect(take("after the sync", now).titles).toBe(SITES.length)
+    expect(moved.map(site => keptOf(now, site))).toEqual(moved.map(({ name }) => before.kept[name]))
+})

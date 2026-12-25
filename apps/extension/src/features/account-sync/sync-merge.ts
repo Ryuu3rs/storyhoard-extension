@@ -145,7 +145,11 @@ function notesWrittenApart(
     { notes: theirs }: SyncValues
 ): string | undefined {
     if (!mine || !theirs || mine === theirs || known?.notes || known?.sent?.notes) return undefined
-    const [first, second] = [mine, theirs].sort() as [string, string]
+    return bothNotes(mine, theirs)
+}
+
+function bothNotes(one: string, other: string): string | undefined {
+    const [first, second] = [one, other].sort() as [string, string]
     const joined = joinNotes(first, second)
     return joined.length <= NOTE_LIMIT ? joined : undefined
 }
@@ -208,6 +212,41 @@ export function laterCopyValues(
         out[field] = copyLater && !editedHere ? theirs : mine
     }
     return out as SyncValues
+}
+
+// What the account last showed of a title that moved to another id since. Where both copies changed after that, the later
+// one stands.
+export const sinceMoved = (known: KnownAccount): KnownAccount => ({
+    ...known,
+    outdated: known.outdated ?? "relinked"
+})
+
+// A title the account shows under another id now: `moved` is the copy left here under the old one, `known` what the
+// account last showed of it, `here` the copy under the new id and `shown` what the account showed of that one. Answers
+// the reader's values that stand. An edit of `moved` the account has not seen counts, a value the account knew already
+// does not, and an unsent edit of `here` stays. On `nowhere` a title has no manual tracking of its own to give.
+export function movedCopyValues(
+    moved: { values: SyncValues; known: KnownAccount | undefined; updatedAt: number; fromFile: boolean },
+    here: { values: SyncValues; shown: SyncValues | undefined; updatedAt: number },
+    { nowhere }: { nowhere: boolean }
+): SyncValues {
+    const known = moved.known && sinceMoved(moved.known)
+    const pulled = { ...here.values, clientUpdatedAt: here.shown?.clientUpdatedAt ?? here.updatedAt }
+    const { changes, kept } = mergePulled(moved.values, known, pulled, moved.updatedAt, { fromFile: moved.fromFile })
+    const out: Record<string, unknown> = {}
+    for (const field of [...READER_FIELDS, "categories"] as const) {
+        const [theirs, mine] = [moved.values[field], here.values[field]]
+        // A status has its own clock, which has decided already.
+        const editedHere = field !== "readingStatus" && here.shown !== undefined && !same(mine, here.shown[field])
+        const gives = kept.includes(field) && !(nowhere && field === "manualTracking")
+        if (field === "notes" && editedHere && gives && moved.values.notes && here.values.notes) {
+            out[field] = bothNotes(moved.values.notes, here.values.notes) ?? mine
+        } else if (editedHere) out[field] = mine
+        else if (gives) out[field] = theirs
+        else out[field] = field === "notes" && changes.notes ? changes.notes : mine
+    }
+    const { readingStatusUpdatedAt } = kept.includes("readingStatus") ? moved.values : here.values
+    return { ...out, readingStatusUpdatedAt } as SyncValues
 }
 
 export type PullMerge = {

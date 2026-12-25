@@ -3,7 +3,7 @@ import { isPublicCoverUrl } from "../../core/cover-url"
 import { SITE_BASE } from "../../core/config"
 import { isChapterLink } from "../../core/chapter-link"
 import { setTimesBack } from "../../core/repositories/shadows"
-import type { LibraryManga } from "../../core/db/database"
+import { db, type LibraryManga } from "../../core/db/database"
 import { getProtected, removeProtected, setProtected } from "../../core/protected-store"
 import { same } from "./sync-merge"
 
@@ -283,6 +283,26 @@ export async function getTombstoneMoves(): Promise<Record<string, string>> {
 export async function getMovedTitles(): Promise<Record<string, string>> {
     const raw = (await browser.storage.local.get(MOVED_TITLES_KEY))[MOVED_TITLES_KEY]
     return raw && typeof raw === "object" ? (raw as Record<string, string>) : {}
+}
+
+// Titles the account shows under another id now. Noted before they move here, so one stopped in between is known.
+export async function noteMovedTitles(moves: readonly (readonly [mangaId: string, to: string])[]): Promise<void> {
+    if (moves.length === 0) return
+    await withTombstoneLock(async () => {
+        await browser.storage.local.set({ [MOVED_TITLES_KEY]: movedTitlesWith(await getMovedTitles(), moves) })
+    })
+}
+
+// The ids that titles have now, by the ones they had. A page or a reader keeps the one a title had when it was opened.
+export async function movedIds(mangaIds: readonly string[]): Promise<Map<string, string>> {
+    if (mangaIds.length === 0) return new Map()
+    const here = await db.manga.bulkGet([...mangaIds])
+    const gone = mangaIds.filter((_, i) => !here[i])
+    if (gone.length === 0) return new Map()
+    const moved = await getMovedTitles()
+    const moves = gone.flatMap(id => (moved[id] ? [[id, moved[id]] as const] : []))
+    const there = await db.manga.bulkGet(moves.map(([, to]) => to))
+    return new Map(moves.filter((_, i) => there[i]))
 }
 
 // A title removed without a move counts as moved no longer. When the list is full the removed ones go first.
