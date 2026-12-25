@@ -607,7 +607,11 @@ describe("a chapter published in parts", () => {
             ["5-part-2#comments", "5-part-2", 5.2, true],
             ["12-5.html?id=3", "12-5.html?ref=latest&id=3", 12.5, true],
             ["12-5.html?id=3", "12-5.html?id=4", 12.5, false],
-            ["5", "5?from=chapter-5-part-2", 5.2, false]
+            ["5", "5?from=chapter-5-part-2", 5.2, false],
+            ["5-part-2?story=one", "5-part-2?story=two", 5.2, false],
+            ["5-part-2?story=one", "5-part-2", 5.2, false],
+            ["5-part-2?ref=13", "5-part-2?ref=14", 5.2, false],
+            ["5-part-2#ch-13", "5-part-2#ch-14", 5.2, false]
         ])("a row at %s is the part listed at %s as %d: %s", (row, listed, number, same) => {
             const visit = { url: ORIGIN + at(row), sortKey: Math.trunc(number) }
             expect(isPartFiledWhole(visit, { url: ORIGIN + at(listed), sortKey: number })).toBe(same)

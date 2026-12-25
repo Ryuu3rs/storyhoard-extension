@@ -290,6 +290,20 @@ describe("a half chapter that was first seen without its name, on a site that is
         ])
         expect((await db.chapters.toArray()).find(({ sortKey }) => sortKey === 13)!.url).toBe(ORIGIN + WHOLE)
     })
+
+    it("read at one address stays apart from a half that only a word behind it tells from it", async () => {
+        const [one, two] = ["one", "two"].map(story => `${PART}?story=${story}`) as [string, string]
+        await visitUnaddedSite(HERE)
+        await visitUnaddedSite(one)
+        await recordPageList(HERE, [HERE, two, NEXT], ["Chapter 12", "Chapter 13.1 - The Gate", "Chapter 14"])
+        expect(await read()).toEqual([
+            [12, true],
+            [13, true],
+            [13.1, false],
+            [14, false]
+        ])
+        expect(await title()).toMatchObject({ lastReadChapterNumber: 13 })
+    })
 })
 
 describe("the latest chapter of a title on a site that is not added", () => {

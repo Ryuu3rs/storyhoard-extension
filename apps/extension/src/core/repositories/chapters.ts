@@ -709,7 +709,7 @@ export function partsFiledWhole(stored: readonly ChapterRecord[], listed: readon
 
 // The parts of a chapter an address names (see partNumbersIn) and the half chapter a page file is named after, which
 // an older release read as the whole number too ("chapter-12-5.html" as 12). The day of a date is no half chapter.
-const HALF_IN_FILE = /(?<![\d.]|\d[-_])(\d+)[-_](\d\d?)\.[a-z]{3,5}(?=$|[?#&])/gi
+const HALF_IN_FILE = /(?<![\d.]|\d[-_])(\d+)[-_](\d\d?)\.[a-z]{3,5}(?=$|[?#])/gi
 
 function halvesInFiles(address: string, whole: number): string[] {
     return [...address.matchAll(HALF_IN_FILE)].flatMap(([, number, half]) =>
@@ -721,6 +721,9 @@ function partsNamedIn(address: string, whole: number): number[] {
     return [...partNumbersIn(address, whole), ...halvesInFiles(address, whole).map(Number)]
 }
 
+// What an address says of the place its link stood in, never of the chapter: "?ref=latest", "#comments".
+const LINK_PLACE = /(?<=[?&])(?:ref|referrer|from)=[^&#\d]*(?=[&#]|$)|#[a-z_-]+$/gi
+
 // Whether a visit was filed under the whole number of a chapter published in parts ("chapter-5-part-2" once read as 5),
 // or of a half chapter whose site was not known yet to end every address in the same words ("chapter-12-5-vf"), and
 // this is that part or half.
@@ -729,12 +732,12 @@ export function isPartFiledWhole(
     chapter: { url: string; sortKey: number }
 ): boolean {
     if (visit.sortKey === chapter.sortKey || Math.trunc(chapter.sortKey) !== visit.sortKey) return false
-    const [page, own] = [chapterPage(visit.url), chapterPage(chapter.url)]
+    const [address, own] = [visit.url, chapter.url].map(url => chapterAddressKey(url.replace(LINK_PLACE, "")))
     return (
         own !== undefined &&
         // Also opened at a later page: "/chapter-12-5-the-extra/3".
-        (page === own || page?.replace(/\/\d{1,3}$/, "") === own) &&
-        (partsNamedIn(own, visit.sortKey).includes(chapter.sortKey) ||
+        (address === own || address?.replace(/\/\d{1,3}$/, "") === own) &&
+        (partsNamedIn(chapter.url, visit.sortKey).includes(chapter.sortKey) ||
             misreadFrom(chapter.url, chapter.sortKey, visit.sortKey) === "title")
     )
 }
