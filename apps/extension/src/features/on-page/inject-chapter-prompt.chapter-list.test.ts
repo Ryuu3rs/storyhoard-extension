@@ -154,6 +154,7 @@ describe("a chapter the page links to more than once, on a site that is not adde
         ["12-2026-12-24", "Chapter 12", "2026.12.24"],
         ["12-2026-12-24", "Chapter 12", "12.24"],
         ["12-2026-12-24", "Chapter 12", "Read chapter 12 now"],
+        ["14-2-years-later", "Chapter 14 - 2 Years Later", "14.2 MB"],
         ["14-2-years-later", "Chapter 14 - 2 Years Later", "14.2K views"],
         ["14-2-years-later", "Chapter 14 - 2 Years Later", "14.2.2026"]
     ])("chapter-%s keeps the name '%s' and its number when '%s' links to it too", async (ending, name, other) => {

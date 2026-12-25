@@ -143,6 +143,10 @@ describe("halfNamedBy", () => {
     ])("the name of the series says nothing about %s", (path, read) => {
         expect(halfNamedBy("2.5 Dimensional Demo", at(path), read)).toBeUndefined()
     })
+
+    it.each(["14.2 MB", "14.2MB", "14.2K views", "Chapter 14 (14.2 MB)"])("'%s' is a size or a count", label => {
+        expect(halfNamedBy(label, at("/manga/x/chapter-14-2-years-later"), 14)).toBeUndefined()
+    })
 })
 
 describe("matchReadChapterId", () => {
