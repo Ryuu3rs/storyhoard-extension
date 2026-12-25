@@ -22,6 +22,7 @@ import {
     parseChapterNumber,
     sanitizePageText,
     sanitizeScrapedText,
+    type FurtherRead,
     type ListChaptersInput,
     type ResolveChapterInput,
     type ResolveMangaInput,
@@ -37,6 +38,7 @@ import {
 } from "@amr/source-sdk"
 import { addressNumberText } from "./address-number"
 import { isInAnotherFile, readChapterAddress } from "./draft"
+import { highestOf, namedList, plainData, withoutStrays } from "./further-list"
 import { interpolate } from "./interpolate"
 import { OG_IMAGE_COVER_PATTERN, ogImageFrom } from "./page-cover"
 import { tidySeriesTitle } from "./series-title"
@@ -350,10 +352,13 @@ export function createAdapterFromProfile(
     // both apply the same number, origin and de-duplication rules. `seen` carries chapter numbers
     // already taken on earlier pages of the same list. A link that is a chapter more plainly than the one that took
     // its number takes that one's place, and so does one written like the chapter the site was added from.
+    // `inData`: read every quoted address instead of the links. There are no words beside those, so what a link already
+    // listed stays as it is.
     function extractChaptersFromHtml(
         html: string,
         scope: { slug: string; parentId: string },
-        seen: Map<string, SourceChapter> = new Map()
+        seen: Map<string, SourceChapter> = new Map(),
+        inData = false
     ): SourceChapter[] {
         const list = profile.list
         if (!list) return []
@@ -369,13 +374,15 @@ export function createAdapterFromProfile(
         )
         const chapters: SourceChapter[] = []
         const items: RegExpExecArray[] = []
-        for (const m of globalMatches(itemPattern, html)) {
+        if (inData && (textNumbered || !itemPattern.startsWith("href="))) return []
+        for (const m of globalMatches(inData ? itemPattern.slice("href=".length) : itemPattern, html)) {
             if (items.push(m) === MAX_ITEMS_PER_PAGE) break
         }
         const halfOf = halvesByEnding(items.map(m => m.groups?.chapterUrl ?? ""))
         // One address is one chapter: a picture or "Latest" can link to it too, and only another link name it a half.
         const halfAt = new Map<string, string>()
         const pageOf = (url: string) => url.replace(/\/$/, "")
+        const linked = inData ? new Set([...seen].flatMap(([key, { url }]) => [key, pageOf(url)])) : undefined
         const links = items.flatMap((m, i) => {
             const chapterUrl = m.groups?.chapterUrl
             const ownUrl = chapterUrl ? ownChapterUrl(chapterUrl) : undefined
@@ -387,7 +394,7 @@ export function createAdapterFromProfile(
             if (!textNumbered) {
                 const start = m.index + m[0].length
                 const end = Math.min(items[i + 1]?.index ?? html.length, start + MAX_LINK_TEXT)
-                const words = LINK_TEXT.exec(html.slice(start, end))?.[1] ?? ""
+                const words = inData ? "" : (LINK_TEXT.exec(html.slice(start, end))?.[1] ?? "")
                 const label = decodeHtmlEntities(words.replace(TAGS_AND_SPACES, " "))
                 const half = halfOf(ownUrl, Number(read)) ?? halfNamedBy?.(label, ownUrl, Number(read))
                 if (half !== undefined) halfAt.set(pageOf(ownUrl), String(half))
@@ -396,6 +403,7 @@ export function createAdapterFromProfile(
         })
         for (const { m, ownUrl, read } of links) {
             const numStr = halfAt.get(pageOf(ownUrl)) ?? read
+            if (linked?.has(pageOf(ownUrl)) || linked?.has(chapterNumberKey(numStr))) continue
             const listed = seen.get(chapterNumberKey(numStr))
             const isOwnForm =
                 listed && isInAnotherFile(itemPattern, listed.url) && !isInAnotherFile(itemPattern, ownUrl)
@@ -526,6 +534,68 @@ export function createAdapterFromProfile(
         return capChapterList(chaptersLinkedFrom(html, seriesUrl, scope), context)
     }
 
+    // The links are the list while they reach what the caller holds. When they do not, the page's own data is read, and
+    // then the address it names for its list. It ends at the first of them that reaches what is held; when none does,
+    // everything found is kept. `found` holds the links and takes in what the others add.
+    async function lookFurther(
+        html: string,
+        pageUrl: URL,
+        scope: { slug: string; parentId: string },
+        found: Map<string, SourceChapter>,
+        { knownLatestSortKey: known, further }: ListChaptersInput,
+        context: SourceContext
+    ): Promise<SourceChapter[]> {
+        // Where a script builds the list, chapters the plain page has in a file of their own are not that list.
+        const readAll = () => {
+            const all = [...found.values()]
+            const { list, listSource } = profile
+            if (listSource !== "tab" || !list || !all.every(({ url }) => isInAnotherFile(list.itemPattern, url)))
+                return all
+            found.clear()
+            return []
+        }
+        let list = readAll()
+        const links = highestOf(list)
+        const read: FurtherRead = { links, cheaper: links }
+        let top = links
+        const isEnough = () => top >= (known ?? 0) && (top > links || (links >= 0 && !further?.isShort))
+        const takeData = (text: string) => {
+            extractChaptersFromHtml(plainData(text), scope, found, true)
+            list = withoutStrays(readAll(), Math.max(known ?? -1, links))
+            if (highestOf(list) > top) read.cheaper = top
+            top = highestOf(list)
+        }
+        if (!isEnough()) {
+            takeData(html)
+            const address = isEnough() || further?.mayAsk === false ? undefined : listAddressIn(html, pageUrl)
+            if (address) {
+                read.address = "nothing"
+                const before = top
+                try {
+                    const answer = `${await context.request.getText(address, { headers })}</a>`
+                    extractChaptersFromHtml(answer, scope, found)
+                    takeData(answer)
+                    if (top > before) read.address = "more"
+                } catch (error) {
+                    context.logger.warn("The rest of a chapter list could not be read", {
+                        sourceId: profile.id,
+                        error: error instanceof Error ? error.message : String(error)
+                    })
+                }
+            }
+        }
+        further?.onRead?.(read)
+        return list
+    }
+
+    function listAddressIn(html: string, pageUrl: URL): URL | undefined {
+        return namedList(html, pageUrl, raw => {
+            const url = linkTarget(raw, pageUrl)
+            const isChapter = url && profile.match.chapter && readChapterAddress(profile.match.chapter, url.pathname)
+            return isChapter ? undefined : url
+        })
+    }
+
     return {
         manifest,
 
@@ -641,11 +711,9 @@ export function createAdapterFromProfile(
                 if (pagination && extractChaptersFromHtml(html, scope, seenNums).length === 0) break
             }
             // Read as one page: what names a half can be on another page than its other links.
-            const chapters = extractChaptersFromHtml(pages, scope)
-            // Where a script builds the list, links the plain page has in a file of their own are not that list.
-            if (profile.listSource === "tab" && chapters.every(({ url }) => isInAnotherFile(list.itemPattern, url)))
-                return []
-            return capChapterList(chapters, context)
+            const found = new Map<string, SourceChapter>()
+            extractChaptersFromHtml(pages, scope, found)
+            return capChapterList(await lookFurther(pages, new URL(listUrl), scope, found, input, context), context)
         },
 
         // The same extraction over HTML the caller already holds (a page rendered in a tab), with no

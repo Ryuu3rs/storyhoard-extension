@@ -77,6 +77,25 @@ export type ListChaptersInput = {
     limit?: number
     // The highest chapter sortKey the caller already holds. A paginated list may stop once it reaches it.
     knownLatestSortKey?: number
+    // For a source whose page can hold only a part of its list and that looks further when it does.
+    further?: FurtherLists
+}
+
+export type FurtherLists = {
+    // Look further although the page's links reach what the caller holds.
+    isShort?: boolean
+    // Whether an address the page names for its list may be asked. Allowed unless told otherwise.
+    mayAsk?: boolean
+    onRead?: (read: FurtherRead) => void
+}
+
+// Highest chapter numbers, -1 where nothing was listed.
+export type FurtherRead = {
+    links: number
+    // Of everything read before the list that went furthest. The same as `links` when none went past them.
+    cheaper: number
+    // What the address the page names for its list brought. Missing when none was asked.
+    address?: "more" | "nothing"
 }
 
 export type ResolveChapterInput = {
