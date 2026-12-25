@@ -5,7 +5,7 @@ import { normalizeTitle } from "@amr/normalize"
 import { db, type LibraryManga } from "../../core/db/database"
 import { seriesMatchers } from "../../core/chapter-urls"
 import { applyUpdateCheckResult, useListedLatest } from "../../core/repositories/library"
-import { recordMetadataLookup, setGenres, type MetadataFound } from "../../core/repositories/titles"
+import { isTakenBack, recordMetadataLookup, setGenres, type MetadataFound } from "../../core/repositories/titles"
 import {
     chaptersForUpdateCheck,
     clampIdSizedChapterNumbers,
@@ -1810,7 +1810,11 @@ async function newChaptersFor(mangaId: string) {
     // language as "new". chaptersForLanguage keeps untagged chapters and falls back to the
     // full list when nothing matches, so single-language sources are unaffected.
     const { language } = await getSettings()
-    const all = chaptersForLanguage(await db.chapters.where("mangaId").equals(mangaId).sortBy("sortKey"), language)
+    const stored = await db.chapters.where("mangaId").equals(mangaId).sortBy("sortKey")
+    const all = chaptersForLanguage(
+        stored.filter(row => !isTakenBack(manga, row)),
+        language
+    )
     const sinceKey = manga.lastReadChapterNumber ?? -1
     // isNumberedChapter first - Infinity > sinceKey is always true, so an unguarded
     // filter reports every unnumbered chapter as "new" on every single check, forever.

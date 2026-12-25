@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest"
+import { accountAnswer, FakeAccount } from "../test-support/fake-account"
 import { rowsOf, startWorker, type Web, type WebPage, type WholeWorker } from "../test-support/whole-worker"
 
 // The real background on a site whose pages do not show every chapter: what a check finds there is held against what
@@ -141,6 +142,44 @@ describe("a title saved with a higher chapter than its site lists now", () => {
         await worker.check()
         expect(worker.notices).toEqual([NAME])
         expect(await titleOf(worker, NAME)).toMatchObject({ latestChapterNumber: 13 })
+    }, 60_000)
+
+    it("goes back on another device too, which then goes on from the real chapter", async () => {
+        const account = new FakeAccount()
+        const shown: Shown = { listed: 11, mistyped: 110 }
+        const web: Web = { ...webOf({ [NAME]: shown }), api: (url, init) => accountAnswer(account, url, init) }
+        const sync = (worker: WholeWorker) => worker.ask({ type: "account:sync" })
+        let worker = await startWorker(ENTRY, web)
+        await worker.visit(chapter(NAME, 11))
+        await worker.add(chapter(NAME, 11))
+        await worker.check()
+        const { id: mangaId } = await titleOf(worker, NAME)
+        await worker.ask({ type: "account:link", token: "made-up-token" })
+        await sync(worker)
+        const both = await worker.save()
+
+        Object.assign(shown, { listed: 12, mistyped: undefined })
+        worker = await startWorker(ENTRY, web, structuredClone(both))
+        await worker.check()
+        expect(await worker.ask({ type: "updates:use-listed-number", mangaId })).toBe(true)
+        await sync(worker)
+
+        worker = await startWorker(ENTRY, web, structuredClone(both))
+        await sync(worker)
+        const goesOnAt = () => worker.ask({ type: "chapter:resume", mangaId })
+        const fresh = async () =>
+            ((await worker.ask({ type: "updates:new-chapters", mangaId })) as unknown as { url: string }[]).map(
+                row => row.url
+            )
+        expect(await titleOf(worker, NAME)).toMatchObject({ latestChapterNumber: 12, lastReadChapterNumber: 11 })
+        expect(await fresh()).not.toContain(chapter(NAME, 110))
+        await worker.visit(chapter(NAME, 12))
+        expect(await goesOnAt()).toEqual({ url: chapter(NAME, 12) })
+        expect(await worker.ask({ type: "chapter:adjacent", mangaId })).toMatchObject({ next: null })
+        shown.listed = 13
+        await worker.check()
+        expect(await goesOnAt()).toEqual({ url: chapter(NAME, 13) })
+        expect(await fresh()).toEqual([chapter(NAME, 13)])
     }, 60_000)
 
     it("keeps its chapter when that was read after the check", async () => {

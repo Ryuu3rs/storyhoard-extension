@@ -328,6 +328,13 @@ export function applyLatest(
 export const isNewRelease = (title: LibraryManga, number: number): boolean =>
     title.latestChapterNumber !== undefined && number > title.latestChapterNumber && !title.listBaselinePending
 
+// Whether a row is above a latest chapter that was lowered on purpose, and above what was read: a number the site got
+// wrong. The device that lowered it dropped the row, another one that learns of it by sync still has it.
+export const isTakenBack = (title: LibraryManga, { sortKey }: { sortKey: number }): boolean =>
+    title.latestResetAt !== undefined &&
+    Number.isFinite(sortKey) &&
+    sortKey > Math.max(title.latestChapterNumber ?? Infinity, title.lastReadChapterNumber ?? 0)
+
 export type RelinkSite = {
     manga: MangaRecord
     sourceId: string
