@@ -103,7 +103,8 @@ const MODULE_STEPS: [string, string, string][] = [
     ["leftover fetch tabs", "../features/sources/tab-fetch", "closeLeftoverInternalTabs"],
     ["analytics prune", "../features/stats/analytics-flush", "pruneAnalyticsIfOverdue"],
     ["site-wide placeholder repair", "../features/on-page/capture", "repairSiteWideStubs"],
-    ["tab update listener", "../features/on-page/tab-updated", "listenForTabUpdates"]
+    ["tab update listener", "../features/on-page/tab-updated", "listenForTabUpdates"],
+    ["open chapter pages", "../features/on-page/unrecorded-visits", "startVisits"]
 ]
 
 // [step name as logged, browser API whose addListener throws, event that step registers]
@@ -116,7 +117,8 @@ const LISTENER_STEPS: [string, string][] = [
     ["alarm listener", "alarms.onAlarm"],
     ["notification click listener", "notifications.onClicked"],
     ["tab update listener", "tabs.onUpdated"],
-    ["tab close listener", "tabs.onRemoved"]
+    ["tab close listener", "tabs.onRemoved"],
+    ["tab replace listener", "tabs.onReplaced"]
 ]
 
 // Events added by steps late in startup: still registered after an earlier step failed.

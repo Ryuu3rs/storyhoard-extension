@@ -149,9 +149,28 @@ describe("work:track-detected", () => {
     it("does not mark the chapter read on a plain visit when mark-read-on-visit is off", async () => {
         settings.markReadOnVisit = false
         await trackDetected(PAGE)
-        const progress = await db.progress.toArray()
-        expect(progress).toHaveLength(1)
-        expect(progress[0]?.completed).toBe(false)
+        expect(await db.chapters.where("mangaId").equals(MANGA_ID).count()).toBe(1)
+        expect(await db.progress.count()).toBe(0)
+        expect((await db.manga.get(MANGA_ID))?.lastReadChapterNumber).toBeUndefined()
+    })
+
+    it.each([
+        { visit: "ahead of", chapter: 9 },
+        { visit: "behind", chapter: 2 },
+        { visit: "at", chapter: 4 }
+    ])("leaves the reading position where it is on a visit $visit it, with mark read on visit off", async at => {
+        await trackDetected(PAGE)
+        const reading = async () => [await db.progress.toArray(), await db.historyEvents.toArray()]
+        const before = await reading()
+        settings.markReadOnVisit = false
+
+        await trackDetected(link(at.chapter).url)
+
+        expect(await db.manga.get(MANGA_ID)).toMatchObject({
+            lastReadChapterNumber: 4,
+            lastReadChapterId: `${MANGA_ID}:ext:ch-4`
+        })
+        expect(await reading()).toEqual(before)
     })
 
     it("numbers an opaque-id chapter from the page label, and waits for one rather than record an id", async () => {
@@ -395,7 +414,7 @@ describe("work:track-detected Mark read and the auto-mark", () => {
 
         const progress = await db.progress.toArray()
         expect(progress.find(p => p.chapterId.endsWith("ch-4"))?.completed).toBe(true)
-        expect(progress.find(p => p.chapterId.endsWith("ch-3"))?.completed).toBe(false)
+        expect(progress.find(p => p.chapterId.endsWith("ch-3"))).toBeUndefined()
     })
 })
 

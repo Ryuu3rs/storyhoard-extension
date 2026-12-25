@@ -246,7 +246,7 @@ async function backupBeforePulledDelete(): Promise<void> {
 }
 
 async function removePulled(local: LibraryManga, deletedAt: number, tabs = tabListing()): Promise<boolean> {
-    await noteTitlesRemoved([local], Date.now(), tabs).catch(() => undefined)
+    await noteTitlesRemoved([local], tabs).catch(() => undefined)
     return await removeSyncedMangaUnlessNewer(local.id, deletedAt)
 }
 
@@ -353,7 +353,9 @@ export async function applyRemoteItem(raw: SyncItem, tabs = tabListing()): Promi
         const local = await db.manga.get(item.clientId)
         await forgetSyncShadow(item.clientId)
         if (!local) {
-            await noteTitlesRemoved([{ ...item, id: item.clientId }], item.clientUpdatedAt, tabs).catch(() => undefined)
+            // A removal made here comes back from the account later, when its chapter may have been opened again.
+            const isEcho = async () => (await getMovedTitles())[item.clientId] !== undefined
+            await noteTitlesRemoved([{ ...item, id: item.clientId }], tabs, isEcho).catch(() => undefined)
             return false
         }
         if (local.updatedAt > item.clientUpdatedAt) return false
