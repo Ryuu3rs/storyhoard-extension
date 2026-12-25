@@ -649,10 +649,11 @@ export async function runAccountSync(): Promise<AccountProfile> {
 }
 
 // What the reader changed on their other devices, for a sync that is about to send out what is set here. Waits for the
-// account sync that runs, or does one when the reader lets it run by itself.
-export async function hearOtherDevices(): Promise<void> {
-    const { token, autoSync, invalid } = await getAccountProfile()
-    if (token && autoSync && !invalid) await (running ?? runAccountSync())
+// account sync that runs, or does one when the reader lets it run by itself and the last is `oldMs` ago or more.
+export async function hearOtherDevices(oldMs = 0): Promise<void> {
+    const { token, autoSync, invalid, lastSyncAt } = await getAccountProfile()
+    const isOld = Math.abs(Date.now() - lastSyncAt) >= oldMs
+    if (token && autoSync && !invalid && isOld) await (running ?? runAccountSync())
 }
 
 async function syncAccount(): Promise<AccountProfile> {

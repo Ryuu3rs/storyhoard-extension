@@ -3802,6 +3802,22 @@ describe("AniList syncs that are cut off, on two devices of one AniList account"
         )
     })
 
+    it("an AniList that is down for hours is no reason to ask the account server at every try", async () => {
+        server.account("A", "reader")
+        const [a] = await startWith(row("t", 7))
+        link(a, { statusPush: true, statusPull: true })
+        const asked = () =>
+            fetchMock.mock.calls.filter(([url, init]) => String(url).includes("/api/sync/v2") && !init?.body).length
+        vi.setSystemTime(Date.now() + 4 * 3_600_000)
+        const before = asked()
+        const end = Date.now() + 10 * 3_600_000
+        let tries = 0
+        for (; Date.now() < end; tries++) await part(a, { requests: 0, how: "silent" }, undefined, runDueAniListSync)
+        expect(tries).toBeGreaterThan(50)
+        // No more often than the account's own alarm does.
+        expect(asked() - before).toBeLessThanOrEqual(20)
+    })
+
     // B still knows the title's entry from its last sync, and is the first to find it gone.
     describe("an entry that is gone from AniList, but not because the reader took the title off", () => {
         async function known() {

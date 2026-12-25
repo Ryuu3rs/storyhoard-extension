@@ -722,7 +722,8 @@ const HEARD_LONG_AGO_MS = 30 * 60_000
 // The alarm went off: the next part of an open sync, or a new one. The alarm of the last part, a minute later, can
 // outlive a background that was stopped right after it, and is no reason to go through the library again. A new sync, and
 // one that lay still, for instance while the browser was closed, first hears what was changed on the reader's other
-// devices, or it would send AniList what is out of date here. It goes on without that when no answer comes.
+// devices, or it would send AniList what is out of date here. It goes on without that when no answer comes. One that
+// AniList does not answer lies still too, and tries every ten minutes: the account is not asked that often.
 export async function runDueAniListSync(): Promise<void> {
     const config = await getAniListConfig()
     const { round } = config
@@ -731,7 +732,7 @@ export async function runDueAniListSync(): Promise<void> {
     if (layStill && (await syncDataAllowed())) {
         await configureAniListAlarm(true)
         const tooLong = new Promise(resolve => AbortSignal.timeout(HEAR_MS).addEventListener("abort", resolve))
-        await Promise.race([hearOtherDevices(), tooLong]).catch(() => undefined)
+        await Promise.race([hearOtherDevices(round ? HEARD_LONG_AGO_MS : 0), tooLong]).catch(() => undefined)
     }
     await runAniListSync()
 }
