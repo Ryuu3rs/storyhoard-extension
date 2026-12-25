@@ -398,7 +398,10 @@ describe("halvesByEnding", () => {
         ["14-2-years-later", ["14-3-days-to-live"], "14.2"],
         ["1-2-vf", ["1-1-vf"], "1.2"],
         ["1-10-vf", ["1-1-vf"], "1.10"],
-        ["2-1-vf", ["1-1-vf", "1-2-vf"], "2.1"]
+        ["2-1-vf", ["1-1-vf", "1-2-vf"], "2.1"],
+        ["6-5-the-extra", ["6-the-calm"], "6.5"],
+        ["6-5-the-extra", ["6"], "6.5"],
+        ["06_5_the_extra", ["6.html"], "6.5"]
     ])("reads %s as a part beside %j", (chapter, others, part) => {
         expect(siblings(...others)(at(chapter), Number.parseInt(part))).toBe(part)
         expect(siblings(chapter, ...others)(at(chapter), Number.parseInt(part))).toBe(part)
@@ -406,6 +409,7 @@ describe("halvesByEnding", () => {
 
     it.each([
         ["14-2-years-later", ["14-the-storm"]],
+        ["14-5-years-later", ["15-the-storm", "14.5", "14-6", "5-the-calm", "13-14-seas"]],
         ["14-2-years-later", ["14-5-extra", "14-6", "14.5"]],
         ["14-2-years-later", ["13-3-days-to-live", "15-7-seas"]],
         ["14-2-years-later", ["14-2-days-later"]],

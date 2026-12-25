@@ -114,27 +114,34 @@ const chapterPathOf = (address: string) =>
 // are the site's, so the number in front of them is a decimal and not the start of a title. So do two parts of one
 // chapter with the same words. Two addresses with one whole number and different second numbers are parts whatever their
 // words ("chapter-13-1-the-gate", "chapter-13-2-the-key"), as both cannot be chapter 13, and so is one with the words of
-// the whole chapter ("chapter-13-the-gate", "chapter-13-2-the-gate"). Returns the half or part an address read as the
+// the whole chapter ("chapter-13-the-gate", "chapter-13-2-the-gate"). Beside the whole chapter under any title a 5 is the
+// half ("chapter-13-the-gate", "chapter-13-5-the-key"), as titles hardly ever start with it. Returns the half or part an address read as the
 // whole number `read` names, if any, as text: part 10 is "13.10" and part 1 "13.1".
 export function halvesByEnding(addresses: Iterable<string>): (address: string, read: number) => string | undefined {
     const around = (path: string, from: number, to: number) =>
         `${path.slice(path.lastIndexOf("/", from) + 1, from)}/${path.slice(to)}`
+    // The folders after it tell it from the same number in the series' name.
+    const placeOf = (whole: string, words: string) => {
+        const [before, ...after] = words.split("/")
+        return `${whole}/${after.length}/${before}`
+    }
     const halvesIn = (path: string) =>
         [...path.matchAll(/(?<![\d.])(\d{1,6})[-_](\d\d?)(?=[-_][^\d/])/g)].map(
             ({ 0: number, 1: first, 2: part, index }) => {
                 const [whole, words] = [String(Number(first)), around(path, index, index + number.length)]
-                const [before, ...after] = words.split("/")
-                // The folders after it tell it from the same number in the series' name.
-                return { index, whole, half: `${whole}.${part}`, words, chapter: `${whole}/${after.length}/${before}` }
+                return { index, whole, half: `${whole}.${part}`, words, chapter: placeOf(whole, words) }
             }
         )
     const numbers = new Map<string, Set<string>>()
-    const ofSite = new Set<string>()
+    const [ofSite, wholes] = [new Set<string>(), new Set<string>()]
     const add = (key: string, number: string) => numbers.set(key, (numbers.get(key) ?? new Set()).add(number)).get(key)!
     for (const address of addresses) {
         const path = chapterPathOf(address)
-        for (const { 0: number, index } of path.matchAll(/(?<![\d.])\d{1,6}(?=[-_][^\d/])/g)) {
+        for (const { 0: number, index } of path.matchAll(/(?<![\d.])\d{1,6}(?=[-_./][^\d/]|$)/g)) {
             const words = around(path, index, index + number.length)
+            // "11-demo/4" can be a series and its chapter.
+            if (words.lastIndexOf("/") === 0 || !words.startsWith("/"))
+                wholes.add(placeOf(String(Number(number)), words))
             if (add(words, String(Number(number))).size > 1) ofSite.add(words)
         }
         for (const { index, whole, half, words, chapter } of halvesIn(path)) {
@@ -146,7 +153,8 @@ export function halvesByEnding(addresses: Iterable<string>): (address: string, r
     return (address, read) => {
         if (!Number.isInteger(read)) return undefined
         const isPart = (half: string, chapter: string) =>
-            [...(numbers.get(chapter) ?? [])].some(other => other !== half)
+            [...(numbers.get(chapter) ?? [])].some(other => other !== half) ||
+            (half === `${read}.5` && wholes.has(chapter))
         return halvesIn(chapterPathOf(address)).find(
             ({ whole, half, words, chapter }) =>
                 whole === String(read) && (ofSite.has(words) || numbers.get(words)?.has(whole) || isPart(half, chapter))

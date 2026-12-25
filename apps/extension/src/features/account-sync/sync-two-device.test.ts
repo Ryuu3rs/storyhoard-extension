@@ -2516,7 +2516,10 @@ describe("a half chapter with a title in its address, on two devices", () => {
             for (const step of steps) await step()
             await converge(a, b)
 
-            expect([await numbersOn(a), await numbersOn(b)]).toEqual([[12, 12.5], [12]])
+            expect([await numbersOn(a), await numbersOn(b)]).toEqual([
+                [12, 12.5],
+                [12, 12.5]
+            ])
             await onRows(a, async () => {
                 expect((await db.chapters.get(half))?.url).toBe(HALF)
                 expect(await db.progress.get(half)).toMatchObject({ completed: true })
@@ -2535,7 +2538,7 @@ describe("a half chapter with a title in its address, on two devices", () => {
         }
     )
 
-    // The list reads the half chapter as 12. A holds both chapters from visits, B only the whole one.
+    // The list reads the half chapter as 12, and the whole one tells it apart. A holds both from visits, B only that one.
     it.each(SEEDS)("keeps every read chapter when both devices refresh the list (seed %i)", async seed => {
         const listedId = (n: number) => `demo:chapter:m:${n}`
         const refresh = async () => {
@@ -2588,7 +2591,7 @@ describe("a half chapter with a title in its address, on two devices", () => {
 
         expect([await numbersOn(a), await numbersOn(b)]).toEqual([
             [12, 12.5, 13],
-            [12, 13]
+            [12, 12.5, 13]
         ])
         const readOn = (device: Device) =>
             onRows(device, async () => {

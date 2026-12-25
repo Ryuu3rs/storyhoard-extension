@@ -235,6 +235,17 @@ describe("realHalfOf", () => {
         expect(realHalfOf(half.url, 12, [row(11, "chapter-11"), half])).toBe(half)
     })
 
+    it("is the row the site's list named so, and not one with a name made from its number", () => {
+        const listed = { ...row(12.1, "chapter-12-1-the-gate"), id: "x:chapter:demo:12.1" }
+        const named = { ...listed, title: "Chapter 12.1 - The Gate" }
+        expect(realHalfOf(listed.url, 12, [named])).toBe(named)
+        for (const title of ["Ch.12.1", "Ch.12.1 - The Gate", "The Gate", "Chapter 12", "Chapter 12.2"]) {
+            expect(realHalfOf(listed.url, 12, [{ ...listed, title }]), title).toBeUndefined()
+        }
+        const visited = { ...named, id: "x:manga:demo:ext:ch-12.1", title: "Chapter 12.1" }
+        expect(realHalfOf(listed.url, 12, [visited])).toBeUndefined()
+    })
+
     const part = row(12.2, "chapter-12-2-years-later")
     it.each([
         ["no row is the whole chapter", [row(11, "chapter-11"), part]],

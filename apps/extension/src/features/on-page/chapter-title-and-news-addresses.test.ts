@@ -344,16 +344,17 @@ describe("a flat site whose addresses all end in the same words", () => {
     })
 })
 
-describe("a plain chapter 12 beside a page that also reads as 12", () => {
+// A title can start with a 2, so only a 5 behind the number of another page's chapter is a half.
+describe.each([
+    ["12-2-the-title", 12, []],
+    ["12-5-the-title", 12.5, [[12.5, "/manga/demo-title/chapter-12-5-the-title"]]]
+])("a plain chapter 12 beside %s, which is %d", (other, number, half) => {
     const at = (ending: string) => `/manga/demo-title/chapter-${ending}`
-    const plain = [
-        [11, at("11")],
-        [12, at("12")]
-    ]
+    const plain = [[11, at("11")], [12, at("12")], ...half]
 
     it.each([
-        ["first", ["12-5-the-title", "12", "11"]],
-        ["last", ["12", "12-5-the-title", "11"]]
+        ["first", [other, "12", "11"]],
+        ["last", ["12", other, "11"]]
     ])("keeps its own address when the other is listed %s", async (_, endings) => {
         addSiteFrom(at("1-the-start"))
         await visit(at("11"))
@@ -365,24 +366,24 @@ describe("a plain chapter 12 beside a page that also reads as 12", () => {
         addSiteFrom(at("1-the-start"))
         await visit(at("11"))
         await recordPageList(at("11"), [at("12"), at("11")])
-        await visit(at("12-5-the-title"))
-        await markRead(at("12-5-the-title"))
+        await visit(at(other))
+        await markRead(at(other))
         expect(await rows()).toEqual(plain)
-        expect((await db.manga.toArray())[0]!.lastReadChapterNumber).toBe(12)
+        expect((await db.manga.toArray())[0]!.lastReadChapterNumber).toBe(number)
     })
 
     it("takes its row back from the other page once it is listed", async () => {
         addSiteFrom(at("1-the-start"))
         await visit(at("11"))
-        await visit(at("12-5-the-title"))
-        await recordPageList(at("11"), [at("12-5-the-title"), at("12"), at("11")])
+        await visit(at(other))
+        await recordPageList(at("11"), [at(other), at("12"), at("11")])
         expect(await rows()).toEqual(plain)
     })
 
     it("keeps its own address on a site that is not added", async () => {
         await visitUnaddedSite(at("11"))
         await visitUnaddedSite(at("12"))
-        await visitUnaddedSite(at("12-5-the-title"))
+        await visitUnaddedSite(at(other))
         expect(await rows()).toEqual(plain)
     })
 })

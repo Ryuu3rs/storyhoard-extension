@@ -106,7 +106,8 @@ async function readBefore(
         lastReadAt: 5,
         ...extra
     })
-    await db.chapters.put({ id, mangaId, sourceId, title: `Chapter ${number}`, url, sortKey: number })
+    const title = `${id.includes(":ext:") ? "Chapter " : "Ch."}${number}`
+    await db.chapters.put({ id, mangaId, sourceId, title, url, sortKey: number })
     await db.progress.put({ mangaId, chapterId: id, pageIndex: 0, pageCount: 1, completed: true, updatedAt: 5 })
     await db.historyEvents.bulkAdd([
         { mangaId, chapterId: id, type: "started", occurredAt: 4 },
@@ -779,7 +780,10 @@ describe("a half chapter with a title in its address", () => {
         await keptBefore("detected", [[12, WHOLE]], { latestChapterNumber: 12.5, lastReadChapterNumber: 12 })
         await visitDetected(HALF)
         const { title } = await stored()
-        expect(await addresses()).toEqual([[12, WHOLE]])
+        expect(await addresses()).toEqual([
+            [12, WHOLE],
+            [12.5, HALF]
+        ])
         expect([title.lastReadChapterNumber, unreadChapterCount(title)]).toEqual([12.5, 0])
     })
 

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest"
-import { FORMS, siteOf, webOf, type ReaderSite } from "../test-support/chapter-sites"
+import { FORMS, siteOf, webOf, type Chapter, type ReaderSite } from "../test-support/chapter-sites"
 import { accountAnswer, FakeAccount } from "../test-support/fake-account"
 import { keptOf } from "../test-support/released-library"
 import { rowsOf, startWorker, type SavedDevice, type Web, type WholeWorker } from "../test-support/whole-worker"
@@ -213,14 +213,13 @@ it("a second upload in a page file is no half on a site numbered by the text of 
     }
 })
 
-// The number behind these is a title, a date, an id or the only half known, so nothing shows a second chapter.
+// The number behind these is a title, a date or an id, so nothing shows a second chapter.
 describe("a chapter opened at two addresses", () => {
     const TWICE = [
         ["11-2-years-later", "11-the-return"],
         ["11-2024-01-11", "11-2024-02-01"],
         ["11-9815", "11-9816"],
-        ["11-5-vf", "11-5-vf?from=home"],
-        ["11-5-vf", "11-the-return"]
+        ["11-5-vf", "11-5-vf?from=home"]
     ]
     it.each([...TWICE, ...TWICE.map(pair => pair.toReversed())])("stays one row: %s, then %s", async (...pair) => {
         const site: ReaderSite = { ...siteOf("title", "twice"), before: pair.map(ending => [ending!, 11]) }
@@ -231,6 +230,23 @@ describe("a chapter opened at two addresses", () => {
         expect({ position, rows: chapters.map(([, ...row]) => row) }).toEqual({
             position: 11,
             rows: [[11, true, true]]
+        })
+    })
+
+    const HALF = ["11-5-vf", "11-the-return"]
+    it.each([HALF, HALF.toReversed()])("is a half beside the whole one: %s, then %s", async (...pair) => {
+        const before = pair.map((ending): Chapter => [ending!, ending === HALF[0] ? 11.5 : 11])
+        const site: ReaderSite = { ...siteOf("title", "half"), before }
+        const worker = await startWorker(ENTRY, { page: pageOf([site]) })
+        listShown = false
+        for (const ending of pair) await worker.visit(site.at(ending!))
+        const { chapters, position } = keptOf(await worker.save(), site)
+        expect({ position, chapters }).toEqual({
+            position: 11.5,
+            chapters: [
+                ["11-the-return", 11, true, true],
+                ["11-5-vf", 11.5, true, true]
+            ]
         })
     })
 })

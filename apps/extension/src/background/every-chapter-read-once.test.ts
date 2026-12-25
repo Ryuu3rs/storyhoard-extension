@@ -187,6 +187,71 @@ it.each([true, false])(
     180_000
 )
 
+// A half or part whose address only shows that it can be one, and whose page does not name it.
+describe("a half chapter with a title of its own", () => {
+    const WHOLES: Chapter[] = [
+        ["4-the-gate", 4],
+        ["5-the-storm", 5],
+        ["6-the-calm", 6]
+    ]
+    const HALF: Chapter = ["6-5-the-extra", 6.5]
+
+    it.each(["out half check", "out check half check", "out half whole half check"])(
+        "is new and leaves the whole one as it was: %s",
+        async steps => {
+            const site: ReaderSite = { ...siteOf("plain", "own-title"), before: WHOLES, after: [HALF] }
+            let listed = WHOLES
+            const page = webOf([site], () => listed)
+            // The words of its link give no number.
+            const nameless = (address: string) => {
+                const { links = [], ...found } = page(address) ?? {}
+                const words = (text: string) => (text.endsWith("6.5") ? "The Extra" : text)
+                return { title: "", ...found, links: links.map(({ href, text }) => ({ href, text: words(text) })) }
+            }
+            const worker = await startWorker(ENTRY, { page: nameless })
+            await worker.visit(site.at("5-the-storm"))
+            expect(await worker.add(site.at("5-the-storm"))).toMatchObject({ ok: true })
+            const read = new Set([5])
+            for (const step of steps.split(" ")) {
+                if (step === "out") listed = [...WHOLES, HALF]
+                else if (step === "check") await worker.check()
+                else {
+                    const [ending, number] = step === "half" ? HALF : WHOLES[2]!
+                    await worker.visit(site.at(ending))
+                    read.add(number)
+                }
+            }
+            const { chapters, position, latest } = keptOf(await worker.save(), site)
+            expect({ position, latest }).toEqual({ position: 6.5, latest: 6.5 })
+            expect(chapters).toEqual(listed.map(chapter => [...chapter, read.has(chapter[1]), read.has(chapter[1])]))
+        }
+    )
+
+    it("keeps the number a list gave it when it is opened on a site that is not added", async () => {
+        const site = siteOf("part-of-a-title", "named-by-list")
+        const page = webOf([site], ({ before }) => before)
+        let isListShown = true
+        const listing = (address: string) => {
+            const found = page(isListShown ? site.seriesUrl : address)
+            const links = found?.links.map(link => ({ ...link, href: new URL(link.href, address).href })) ?? []
+            return found && { ...found, links, reader: true }
+        }
+        const worker = await startWorker(ENTRY, { page: listing })
+        await worker.visit(site.at("12-the-calm"))
+        isListShown = false
+        await worker.visit(site.at("13-1-the-gate"))
+        const { chapters, position } = keptOf(await worker.save(), site)
+        expect({ position, chapters }).toEqual({
+            position: 13.1,
+            chapters: [
+                ["11-home", 11, false, false],
+                ["12-the-calm", 12, true, true],
+                ["13-1-the-gate", 13.1, true, true]
+            ]
+        })
+    })
+})
+
 // Two uploads that differ only in the zeros of their number are two chapters, each with its own mark.
 it("has 00 beside 0 and 01 beside 1 as rows of their own", async () => {
     const chapters: Chapter[] = [
