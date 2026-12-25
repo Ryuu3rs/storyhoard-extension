@@ -115,8 +115,8 @@ const chapterPathOf = (address: string) =>
 // chapter with the same words. Two addresses with one whole number and different second numbers are parts whatever their
 // words ("chapter-13-1-the-gate", "chapter-13-2-the-key"), as both cannot be chapter 13, and so is one with the words of
 // the whole chapter ("chapter-13-the-gate", "chapter-13-2-the-gate"). Beside the whole chapter under any title a 5 is the
-// half ("chapter-13-the-gate", "chapter-13-5-the-key"), as titles hardly ever start with it. Returns the half or part an address read as the
-// whole number `read` names, if any, as text: part 10 is "13.10" and part 1 "13.1".
+// half ("chapter-13-the-gate", "chapter-13-5-the-key"), as titles hardly ever start with it. Returns the half or part an
+// address read as the whole number `read` names, if any, as text: part 10 is "13.10" and part 1 "13.1".
 export function halvesByEnding(addresses: Iterable<string>): (address: string, read: number) => string | undefined {
     const around = (path: string, from: number, to: number) =>
         `${path.slice(path.lastIndexOf("/", from) + 1, from)}/${path.slice(to)}`

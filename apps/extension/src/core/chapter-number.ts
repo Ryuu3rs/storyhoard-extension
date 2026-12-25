@@ -147,11 +147,13 @@ function namesSeries(parts: string[], index: number): boolean {
         : /[-_]/.test(part) && /[a-z]{3}|%/i.test(part)
 }
 
+const SIZE_OR_TIME = /\d{1,6}\.\d{1,3} (?:[kmg]i?b|[кмг]б|min|мин)(?!\p{L})/giu
+
 // The half chapter a label names for an address read as the whole number `read`, when the address can be that half too:
 // "Chapter 12.5 - The Extra" for "chapter-12-5-the-extra", in words of any language and also as "12,5". "Chapter 14 - 2
-// Years Later" names no half, and neither does the size of a file ("14.2 MB").
+// Years Later" names no half, and neither does the size of a file or the time it takes to read ("14.2 MB", "14.2 min").
 export function halfNamedBy(label = "", address: string, read = NaN): number | undefined {
-    const text = label.replace(/(\d),(?=\d)/g, "$1.").replace(/\d{1,6}\.\d{1,3} [kmg]b\b/gi, "")
+    const text = label.replace(/(\d),(?=\d)/g, "$1.").replace(SIZE_OR_TIME, "")
     const { number = Number(/\d{1,6}\.\d+/.exec(text)) } = parseChapterLabel(text)
     return misreadFrom(address, number, read) === "title" ? number : undefined
 }

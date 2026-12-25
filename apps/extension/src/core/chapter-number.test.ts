@@ -147,6 +147,8 @@ describe("halfNamedBy", () => {
 
     it.each([
         ["/manga/x/chapter-13-1-the-gate", "Chapter 13.1 (14.2 MB)", 13.1],
+        ["/manga/x/chapter-13-1-the-gate", "13.1 Minor Troubles", 13.1],
+        ["/manga/x/chapter-13-1-the-gate", "13.1 K-Day", 13.1],
         ["/manga/2-5-dimensional-demo/chapter-13-1-the-gate", "2.5 Dimensional Demo Chapter 13.1", 13.1],
         ["/2-5-dimensional-demo-chapter-13-1-the-gate", "Chapter 13.1", 13.1],
         ["/2-5-dimensional-demo-chapter-2-1-the-gate", "2.5 Dimensional Demo Chapter 2.1", 2.1]
@@ -167,7 +169,10 @@ describe("halfNamedBy", () => {
         expect(halfNamedBy("2.5 Dimensional Demo", at(path), read)).toBeUndefined()
     })
 
-    it.each(["14.2 MB", "14.2MB", "14.2K views", "Chapter 14 (14.2 MB)"])("'%s' is a size or a count", label => {
+    it.each([
+        ...["14.2 MB", "14.2MB", "14.2K views", "Chapter 14 (14.2 MB)"],
+        ...["14.2 MiB", "14,2 МБ", "14.2 min", "14,2 мин"]
+    ])("'%s' is a size, a count or a time", label => {
         expect(halfNamedBy(label, at("/manga/x/chapter-14-2-years-later"), 14)).toBeUndefined()
     })
 })
