@@ -11,7 +11,7 @@ import type { SourceLinkRecord, ChapterRecord } from "@amr/contracts"
 import { mergeRelinkedTitle, mergeTitleRows, foldFurtherRead, applyLatest } from "./titles"
 import { liveShadow, type SyncShadow } from "./shadows"
 import { holdPromotion } from "../promotion-lock"
-import { laterCopyValues, same, type SyncValues } from "../../features/account-sync/sync-merge"
+import { laterCopyValues, movedCopyValues, same, type SyncValues } from "../../features/account-sync/sync-merge"
 import {
     remapExternalChapterProgress,
     findCanonicalChapter,
@@ -613,21 +613,25 @@ async function promoteRow(
     }
     const here = await db.manga.get(nextId)
     if (here) {
-        // A copy pulled from the account keeps a value it changed later than the title here did.
-        const later = fromSync
+        const [held, shown] = await db.syncShadow.bulkGet([row.id, nextId])
+        // A copy pulled from the account keeps a value it changed later than the title here did. One left here by a pull
+        // that stopped halfway gives only what the account has not seen: the title here is what became of it elsewhere.
+        const values = fromSync
             ? laterCopyValues(
                   here as unknown as SyncValues,
-                  liveShadow(await db.syncShadow.get(nextId)),
+                  liveShadow(shown),
                   { ...row, clientUpdatedAt: row.updatedAt } as unknown as SyncValues,
                   here.updatedAt
               )
-            : {}
+            : liveShadow(shown)
+              ? foldedValues({ row, held }, { row: here, held: shown })
+              : {}
         // The detected site and the followed one are the same site with the same numbering, so a
         // title the followed source already has takes what the detected copy read further, and the
         // chapters and progress it holds are carried over rather than dropped with the old row.
         await bringChapters(row.id, nextId, toSourceId)
         await mergeMangaRecords(nextId, [row.id], { sameSite: true })
-        await db.manga.update(nextId, { ...(later as Partial<LibraryManga>), listBaselinePending: true })
+        await db.manga.update(nextId, { ...(values as Partial<LibraryManga>), listBaselinePending: true })
         return nextId
     }
     const removedAt = removedHere[nextId]
@@ -668,16 +672,29 @@ async function bringChapters(fromId: string, toId: string, sourceId: string): Pr
     }
 }
 
-export type FoldedSide = { row: LibraryManga; held: SyncShadow | undefined }
+type FoldedSide = { row: LibraryManga; held: SyncShadow | undefined }
+
+// The values of the reader's that stand when `from`, a copy of the title under an old id, goes into `to`.
+function foldedValues({ row: from, held }: FoldedSide, { row: to, held: shown }: FoldedSide): Partial<LibraryManga> {
+    const standing = movedCopyValues(
+        {
+            values: from as unknown as SyncValues,
+            known: held?.gone ? undefined : held,
+            updatedAt: from.updatedAt,
+            fromFile: from.notes === from.fileNote
+        },
+        { values: to as unknown as SyncValues, shown: liveShadow(shown), updatedAt: to.updatedAt },
+        { nowhere: hasNoSite(from) }
+    )
+    const values = Object.fromEntries(Object.entries(standing).map(([field, value]) => [field, value ?? undefined]))
+    const { fileNote } = values["notes"] === to.notes ? to : from
+    return { ...values, fileNote } as Partial<LibraryManga>
+}
 
 // On the account the title `fromId` is `toId` now. The one there keeps its id, its address and what the account showed
-// of it. The other gives it all the reader has on this device, and `valuesOf` answers which values the reader set stand.
-// Nothing changes when one of the two is gone. Otherwise it happens at once, so a worker stopped in between leaves both.
-export async function foldMovedTitle(
-    fromId: string,
-    toId: string,
-    valuesOf: (from: FoldedSide, to: FoldedSide) => Record<string, unknown>
-): Promise<void> {
+// of it. The other gives it all the reader has on this device. Nothing changes when one of the two is gone. Otherwise it
+// happens at once, so a worker stopped in between leaves both.
+export async function foldMovedTitle(fromId: string, toId: string): Promise<void> {
     const [fromSourceId = ""] = fromId.split(":manga:")
     // A visit being recorded on the old id finishes first, or it would write the title there again.
     await holdPromotion(fromSourceId, () =>
@@ -688,7 +705,7 @@ export async function foldMovedTitle(
                     const [from, to] = await db.manga.bulkGet([fromId, toId])
                     if (!from || !to) return
                     const [held, shown] = await db.syncShadow.bulkGet([fromId, toId])
-                    const values = valuesOf({ row: from, held }, { row: to, held: shown })
+                    const values = foldedValues({ row: from, held }, { row: to, held: shown })
                     // One the reader moved to another site by hand keeps that site's numbering, which says nothing here.
                     const sameSite = from.sourceId === fromSourceId
                     await bringChapters(fromId, toId, sameSite ? to.sourceId : from.sourceId)
@@ -697,7 +714,7 @@ export async function foldMovedTitle(
                         field => !same(merged[field], to[field])
                     )
                     await db.manga.update(toId, {
-                        ...(values as Partial<LibraryManga>),
+                        ...values,
                         ...(gave ? { updatedAt: Math.max(from.updatedAt, to.updatedAt) } : {})
                     })
                     await deleteOwnVersion(from, fromId)

@@ -2,6 +2,7 @@ import { restartUsageWindow } from "../../core/usage-window"
 import { isPublicCoverUrl } from "../../core/cover-url"
 import { SITE_BASE } from "../../core/config"
 import { isChapterLink } from "../../core/chapter-link"
+import { detectedSourceIdFor } from "../../core/chapter-urls"
 import { setTimesBack } from "../../core/repositories/shadows"
 import { db, type LibraryManga } from "../../core/db/database"
 import { getProtected, removeProtected, setProtected } from "../../core/protected-store"
@@ -303,6 +304,17 @@ export async function movedIds(mangaIds: readonly string[]): Promise<Map<string,
     const moves = gone.flatMap(id => (moved[id] ? [[id, moved[id]] as const] : []))
     const there = await db.manga.bulkGet(moves.map(([, to]) => to))
     return new Map(moves.filter((_, i) => there[i]))
+}
+
+// The source a title's site has, or would have, on a device that only detected it.
+export function detectedSiteOf({ mangaUrl }: LibraryManga): string | undefined {
+    return mangaUrl && URL.canParse(mangaUrl) ? detectedSourceIdFor(new URL(mangaUrl).hostname) : undefined
+}
+
+// The id a title of an added site had, or would have, on a device that only detected its site.
+export function detectedIdOf(title: LibraryManga): string | undefined {
+    const site = detectedSiteOf(title)
+    return site && `${site}:manga:${title.sourceMangaId}`
 }
 
 // A title removed without a move counts as moved no longer. When the list is full the removed ones go first.

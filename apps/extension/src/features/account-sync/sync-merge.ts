@@ -214,12 +214,16 @@ export function laterCopyValues(
     return out as SyncValues
 }
 
-// What the account last showed of a title that moved to another id since. Where both copies changed after that, the later
-// one stands.
-export const sinceMoved = (known: KnownAccount): KnownAccount => ({
-    ...known,
-    outdated: known.outdated ?? "relinked"
-})
+// The tags of two copies of a title, told apart one by one: one put on either copy since both had the `known` ones stays,
+// and one taken off either goes. The order is the account's.
+function joinTags(
+    { categories: mine }: SyncValues,
+    { categories: theirs }: SyncValues,
+    known: readonly string[]
+): string[] {
+    const [here, there, before] = [new Set(mine), new Set(theirs), new Set(known)]
+    return [...new Set([...there, ...here])].filter(tag => (here.has(tag) && there.has(tag)) || !before.has(tag))
+}
 
 // A title the account shows under another id now: `moved` is the copy left here under the old one, `known` what the
 // account last showed of it, `here` the copy under the new id and `shown` what the account showed of that one. Answers
@@ -230,20 +234,28 @@ export function movedCopyValues(
     here: { values: SyncValues; shown: SyncValues | undefined; updatedAt: number },
     { nowhere }: { nowhere: boolean }
 ): SyncValues {
-    const known = moved.known && sinceMoved(moved.known)
-    const pulled = { ...here.values, clientUpdatedAt: here.shown?.clientUpdatedAt ?? here.updatedAt }
-    const { changes, kept } = mergePulled(moved.values, known, pulled, moved.updatedAt, { fromFile: moved.fromFile })
+    // A stored row leaves out what it does not hold; the account's says it is empty.
+    const pulled: SyncValues = Object.assign(
+        Object.fromEntries(MERGED_FIELDS.map(field => [field, null])),
+        here.values,
+        { clientUpdatedAt: here.shown?.clientUpdatedAt ?? here.updatedAt }
+    )
+    const { changes, kept } = mergePulled(moved.values, moved.known, pulled, moved.updatedAt, {
+        fromFile: moved.fromFile,
+        apart: true
+    })
     const out: Record<string, unknown> = {}
     for (const field of [...READER_FIELDS, "categories"] as const) {
         const [theirs, mine] = [moved.values[field], here.values[field]]
-        // A status has its own clock, which has decided already.
-        const editedHere = field !== "readingStatus" && here.shown !== undefined && !same(mine, here.shown[field])
+        // A status has its own clock and tags are told apart one by one, which has decided already.
+        const isDecided = field === "readingStatus" || field === "categories"
+        const editedHere = !isDecided && here.shown !== undefined && !same(mine, here.shown[field])
         const gives = kept.includes(field) && !(nowhere && field === "manualTracking")
         if (field === "notes" && editedHere && gives && moved.values.notes && here.values.notes) {
             out[field] = bothNotes(moved.values.notes, here.values.notes) ?? mine
         } else if (editedHere) out[field] = mine
         else if (gives) out[field] = theirs
-        else out[field] = field === "notes" && changes.notes ? changes.notes : mine
+        else out[field] = field in changes ? changes[field] : mine
     }
     const { readingStatusUpdatedAt } = kept.includes("readingStatus") ? moved.values : here.values
     return { ...out, readingStatusUpdatedAt } as SyncValues
@@ -311,18 +323,21 @@ const STAMPS = {
     latestChapterNumber: "latestResetAt"
 } as const
 
-// What else tells where the note here comes from. `fromFile`: a library file or restore point gave it, so it may be an
-// earlier version of the account's. `before`: the account's note under the id this title moved from here.
-export type NoteHistory = { fromFile?: boolean; before?: string | null | undefined }
+// What else tells where the values here come from. `fromFile`: a library file or restore point gave the note, so it may be
+// an earlier version of the account's. `before`: the account's note under the id this title moved from here. `apart`: the
+// two are copies of one title that had different ids, and `known` is what the account last showed of the one that moved.
+// Where both changed after that, the later value stands.
+export type ValueHistory = { fromFile?: boolean; before?: string | null | undefined; apart?: boolean }
 
 // Merges a pulled row into the local one.
 export function mergePulled(
     local: SyncValues,
-    known: KnownAccount | undefined,
+    shown: KnownAccount | undefined,
     pulled: SyncValues,
     localUpdatedAt: number,
-    { fromFile = false, before }: NoteHistory = {}
+    { fromFile = false, before, apart = false }: ValueHistory = {}
 ): PullMerge {
+    const known = apart && shown ? { ...shown, outdated: shown.outdated ?? ("relinked" as const) } : shown
     // A stamp that has not come yet would beat every edit made here until it has. For a value the account showed
     // before, the stamp is the one known from then.
     const remote = { ...pulled }
@@ -348,6 +363,7 @@ export function mergePulled(
     const notes = fromFile ? undefined : notesWrittenApart(local, knownNote, remote)
     if (notes === local.notes && notes !== undefined) keep(changes, kept, "notes")
     else if (notes !== undefined) take(changes, kept, "notes", notes)
+    if (apart) applyTagRule(local, known, remote, changes, kept)
     applyProgressRule(local, remote, changes, kept)
     applyChapterLinkRule(local, remote, changes, kept)
     applyLatestRule(local, remote, changes, kept)
@@ -364,6 +380,24 @@ function take(changes: Record<string, unknown>, kept: MergedField[], field: Merg
 function keep(changes: Record<string, unknown>, kept: MergedField[], field: MergedField): void {
     delete changes[field]
     if (!kept.includes(field)) kept.push(field)
+}
+
+// Of two copies of a title each may have got tags of its own. What a restore put back does not say which tags changed
+// here: then those of the later copy count as added.
+function applyTagRule(
+    local: SyncValues,
+    known: KnownAccount | undefined,
+    remote: SyncValues,
+    changes: Record<string, unknown>,
+    kept: MergedField[]
+): void {
+    const field = "categories"
+    if (same(local[field], remote[field])) return
+    const isTold = known?.[field] === undefined || known.outdated !== "rewritten" || known.intact?.includes(field)
+    if (!isTold && !kept.includes(field)) return
+    const tags = joinTags(local, remote, (isTold && known?.[field]) || [])
+    if (same(tags, local[field])) keep(changes, kept, field)
+    else take(changes, kept, field, tags.length > 0 ? tags : null)
 }
 
 // Progress only rises, unless one side carries a reset newer than the other's. A reset wins only over reading

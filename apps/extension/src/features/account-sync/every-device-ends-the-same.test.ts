@@ -104,6 +104,18 @@ async function sync(device: Device) {
     expect(profile.syncProblem, `${device.name} sync`).toBeUndefined()
 }
 
+// Like it, but the connection is gone after that many pages of the pull.
+async function syncBreaksAfter(pages: number, device: Device) {
+    const pull = account.pull.bind(account)
+    let left = pages
+    account.pull = cursor => {
+        if (left-- <= 0) throw new TypeError("offline")
+        return pull(cursor)
+    }
+    await on(device, runAccountSync)
+    account.pull = pull
+}
+
 async function syncTimes(times: number, ...devices: Device[]) {
     for (let i = 0; i < times; i++) for (const device of devices) await sync(device)
 }
@@ -179,6 +191,10 @@ const send = (handlers: object, message: { type: string } & Row, sender: Row = {
 const rate = (device: Device, mangaId: string, rating: number) =>
     on(device, () => (tick(), send(libraryHandlers, { type: "library:rate", mangaId, rating })))
 const note = (device: Device, id: string, text: string) => on(device, () => (tick(), setMangaNote(id, text)))
+const tag = (device: Device, mangaId: string, ...categories: string[]) =>
+    on(device, () => (tick(), send(libraryHandlers, { type: "library:categories", mangaId, categories })))
+const hold = (device: Device, mangaId: string, onHold: boolean) =>
+    on(device, () => (tick(), send(libraryHandlers, { type: "library:hold", mangaId, onHold })))
 const clearLibrary = (device: Device) => on(device, () => (tick(), send(libraryHandlers, { type: "library:clear" })))
 const merge = (device: Device, primaryId: string, ...loserIds: string[]) =>
     on(device, () => (tick(), send(libraryHandlers, { type: "library:merge", primaryId, loserIds })))
@@ -667,6 +683,129 @@ describe("a detected title moves under its site", () => {
         for (const step of [syncA, () => sync(b), syncA, () => sync(b)]) await step()
         const ended = [everywhere(HARBOR, "notes", a, b).map(held => held ?? ""), everywhere(HARBOR, "rating", a, b)]
         return { right: all(ended[0]!, text) && all(ended[1]!, 2), ended }
+    })
+
+    // Both devices add the site. B hears of A's change to a value only after that, and changed nothing itself.
+    const changedOnA = {
+        "a rating changed": { start: { rating: 2 }, act: (a: Device, id: string) => rate(a, id, 5), ended: 5 },
+        "a rating cleared": { start: { rating: 2 }, act: (a: Device, id: string) => rate(a, id, 0), ended: null },
+        "the tags changed": {
+            start: { categories: ["old", "kept"] },
+            act: (a: Device, id: string) => tag(a, id, "kept", "new"),
+            ended: ["kept", "new"]
+        },
+        "the tags cleared": { start: { categories: ["old"] }, act: (a: Device, id: string) => tag(a, id), ended: null },
+        "a title taken off hold": {
+            start: { onHold: true },
+            act: (a: Device, id: string) => hold(a, id, false),
+            ended: null
+        }
+    }
+    const bAdds = ["at once", "after a pull that stopped partway", "and its first push gets no answer"] as const
+    for (const [what, { start, act, ended }] of Object.entries(changedOnA)) {
+        for (const how of bAdds) {
+            scenario(`${what} on A stands when B adds the site too, ${how}`, async (random, seed) => {
+                const devices = await sharing(["A", "B", "C"], title("y"), { ...harbor(DETECTED, 5), ...start })
+                const [a, b, c] = devices as [Device, Device, Device]
+                const syncA = () => withSiteAdded(() => sync(a))
+                const syncB = () => withSiteAdded(() => sync(b))
+                const isFirst = seed % 2 === 0
+                if (isFirst) await act(a, HARBOR_DETECTED)
+                await addSite(a)
+                if (!isFirst) await act(a, HARBOR)
+                if (how === "and its first push gets no answer") {
+                    await addSite(b)
+                    const apply = account.apply.bind(account)
+                    account.apply = items => {
+                        account.apply = apply
+                        if (seed % 4 > 1) apply(items)
+                        throw new TypeError("offline")
+                    }
+                    await on(b, () => withSiteAdded(runAccountSync))
+                    account.apply = apply
+                    await syncA()
+                } else {
+                    await syncA()
+                    if (how !== "at once") {
+                        account.pageSize = 1
+                        await syncBreaksAfter(1 + Math.floor(random() * 3), b)
+                    }
+                    await addSite(b)
+                }
+                for (const step of shuffled([syncA, syncB, () => sync(c)], random)) await step()
+                for (let i = 0; i < 2; i++) for (const step of [syncA, syncB, () => sync(c)]) await step()
+                const field = Object.keys(start)[0]!
+                const values = everywhere(HARBOR, field, ...devices).map(held => (held === false ? null : held))
+                const ids = titlesEverywhere(...devices)
+                return { right: all(values, ended) && all(ids, [HARBOR]), ended: [values, ids] }
+            })
+        }
+    }
+
+    // Every value is changed on one device only, so what that device set last stands, whatever the others did.
+    scenario("each value one device alone changes ends as set there last, whoever adds the site", async random => {
+        const start = { ...harbor(DETECTED, 5), rating: 1, onHold: true, notes: "old", categories: ["one", "two"] }
+        const devices = await sharing(["A", "B", "C"], title("y"), start)
+        const [a, b, c] = devices as [Device, Device, Device]
+        const added = new Set<Device>()
+        const idOn = (device: Device) => titlesOf(device).find(({ id }) => id !== "y")!.id
+        const pick = <T>(values: readonly T[]) => values[Math.floor(random() * values.length)]!
+        const syncs = (device: Device, breaksOff = false) => {
+            const pages = pick([0, 1, 2])
+            const run = () => (breaksOff ? syncBreaksAfter(pages, device) : sync(device))
+            return added.has(device) ? withSiteAdded(run) : run()
+        }
+        const set = {
+            rating: [[0, 2, 3, 4, 5], rate],
+            onHold: [[true, false], hold],
+            notes: [["", "new", "newer"], note],
+            categories: [[[], ["two"], ["two", "three"]], (device, id, tags: string[]) => tag(device, id, ...tags)]
+        } satisfies Record<string, [unknown[], (device: Device, id: string, value: never) => Promise<unknown>]>
+        const last = new Map<string, unknown>()
+        const editsOf = ([field, [values, act]]: [string, (typeof set)[keyof typeof set]]) => {
+            const device = pick(devices)
+            const edit = () => {
+                const value = pick<unknown>(values)
+                last.set(field, value)
+                return act(device, idOn(device), value as never)
+            }
+            return [edit, edit]
+        }
+        const steps = [
+            ...Object.entries(set).flatMap(editsOf),
+            ...Array.from({ length: 5 }, () => () => syncs(pick(devices), random() < 0.5)),
+            ...[a, ...(random() < 0.6 ? [b] : []), ...(random() < 0.3 ? [c] : [])].map(device => () => {
+                added.add(device)
+                return addSite(device)
+            })
+        ]
+        for (const step of shuffled(steps, random)) await step()
+        for (let i = 0; i < 4; i++) for (const device of shuffled(devices, random)) await syncs(device)
+        const blank = (value: unknown) =>
+            value === 0 || value === false || value === "" || (Array.isArray(value) && !value.length) ? null : value
+        const ids = titlesEverywhere(...devices)
+        const values = [...last].map(([field, wanted]) => ({
+            wanted: blank(wanted),
+            held: everywhere(HARBOR, field, ...devices).map(blank)
+        }))
+        const right = all(ids, [HARBOR]) && values.every(({ held, wanted }) => all(held, wanted))
+        return { right, ended: [values, ids] }
+    })
+
+    scenario("tags put on and taken off on both devices all count, one adds the site or both", async (random, seed) => {
+        const devices = await sharing(["A", "B"], title("y"), { ...harbor(DETECTED, 5), categories: ["one", "two"] })
+        const [a, b] = devices as [Device, Device]
+        const both = seed % 2 === 0
+        const syncA = () => withSiteAdded(() => sync(a))
+        const syncB = () => (both ? withSiteAdded(() => sync(b)) : sync(b))
+        await tag(b, HARBOR_DETECTED, "one", "two", "from B")
+        await addSite(a)
+        await tag(a, HARBOR, "two", "from A")
+        if (both) await addSite(b)
+        for (const step of shuffled([syncA, syncB], random)) await step()
+        for (const step of [syncA, syncB, syncA, syncB]) await step()
+        const ended = everywhere(HARBOR, "categories", a, b).map(tags => [...((tags as string[] | null) ?? [])].sort())
+        return ends(ended, ["from A", "from B", "two"])
     })
 
     // A and B share the title. B read chapters 2 to 4 of it, A moved it and the account knows.
@@ -1184,6 +1323,19 @@ describe("a title with no site on A and with one on B", () => {
             right: all(ids, [HARBOR_ON_SITE]) && values.every((held, i) => all(held, wanted[i])) && !wasSent,
             ended: [ids, values, wasSent]
         }
+    })
+    // A title added from the catalog, or one of a file of another reader that is brought in before the first sync.
+    scenario("the tags of a copy that joins the account's title come beside those it has", async (random, seed) => {
+        const b = newDevice("B", title(HARBOR_ON_SITE, { ...named, categories: ["Favourites", "Shelf"] }))
+        await sync(b)
+        const a = newDevice("A", catalogTitle({ ...named, categories: ["Weekly", "Shelf"] }))
+        if (seed % 2) await rate(a, CATALOG, 4)
+        for (const step of shuffled([() => sync(a), () => sync(b)], random)) await step()
+        await syncTimes(2, a, b)
+        const c = newDevice("C")
+        await sync(c)
+        const ended = everywhere(HARBOR_ON_SITE, "categories", a, b, c)
+        return { right: all(ended, ["Favourites", "Shelf", "Weekly"]), ended }
     })
     scenario(
         "under two ids with one AniList number is one title when both were sent",

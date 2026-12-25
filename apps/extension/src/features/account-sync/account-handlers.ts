@@ -8,12 +8,7 @@ import {
     isHttpUrl,
     type LibraryManga
 } from "../../core/db/database"
-import {
-    foldMovedTitle,
-    type FoldedSide,
-    promoteDetectedManga,
-    removeSyncedMangaUnlessNewer
-} from "../../core/repositories/library"
+import { foldMovedTitle, promoteDetectedManga, removeSyncedMangaUnlessNewer } from "../../core/repositories/library"
 import { type AccountSide, createBackup, sanitizeMangaRow } from "../../core/repositories/backups"
 import {
     addSyncedManga,
@@ -36,7 +31,6 @@ import { recordAnalyticsEvent } from "../../core/repositories/analytics"
 import { libraryMangaSchema } from "../../core/validate"
 import { isPublicCoverUrl } from "../../core/cover-url"
 import { isChapterLink } from "../../core/chapter-link"
-import { detectedSourceIdFor } from "../../core/chapter-urls"
 import {
     AccountAuthError,
     AccountSuspendedError,
@@ -49,6 +43,8 @@ import {
     clearAccountProfile,
     clearTombstones,
     commitForAccountRun,
+    detectedIdOf,
+    detectedSiteOf,
     forgetLegacyRefusedRows,
     forgetPendingForOtherAccount,
     forgetMovedTitles,
@@ -81,16 +77,7 @@ import { diag } from "../../core/log"
 import { fromExtensionPage, type HandlerMap } from "../../background/handler-types"
 import { communityAllowed, getCommunityProfile } from "../community"
 import { syncDataAllowed } from "./sync-data-permission"
-import {
-    buildPatch,
-    MERGED_FIELDS,
-    mergePulled,
-    movedCopyValues,
-    same,
-    sinceMoved,
-    type MergedField,
-    type SyncValues
-} from "./sync-merge"
+import { buildPatch, MERGED_FIELDS, mergePulled, same, type MergedField, type SyncValues } from "./sync-merge"
 import { WORK_SOURCE_ID, hasNoSite, isWorkId, workIdOfRowId, workRowUrl } from "../../core/work-identity"
 
 const PUSH_BATCH = 400
@@ -359,23 +346,6 @@ async function promoteQueued(queued: Map<string, string>): Promise<boolean> {
     return changed
 }
 
-function foldedValues({ row: from, held }: FoldedSide, { row: to, held: shown }: FoldedSide): Record<string, unknown> {
-    const values = toLocalPatch(
-        movedCopyValues(
-            {
-                values: toSyncItem(from),
-                known: held?.gone ? undefined : held,
-                updatedAt: from.updatedAt,
-                fromFile: from.notes === from.fileNote
-            },
-            { values: toSyncItem(to), shown: liveShadow(shown), updatedAt: to.updatedAt },
-            { nowhere: hasNoSite(from) }
-        )
-    )
-    const { fileNote } = values["notes"] === to.notes ? to : from
-    return { ...values, fileNote }
-}
-
 // Titles the account shows as removed that only moved: a device that adds a site takes them from their detected id to
 // that site, and the account names no reason. It is a move when the site's title is here and on the account. Then it is
 // no removal here either: all the reader has under the old id goes on in that title. Takes them out of `gone`.
@@ -398,7 +368,7 @@ async function foldMoved(gone: Map<string, SyncItem>): Promise<void> {
     const here = new Set(library.map(manga => manga.id))
     const waiting = await getTombstoneMoves()
     for (const [from, to] of moves) {
-        if (here.has(from)) await foldMovedTitle(from, to, foldedValues)
+        if (here.has(from)) await foldMovedTitle(from, to)
         else if (waiting[from] === undefined) await forgetSyncShadow(from)
         gone.delete(from)
     }
@@ -414,8 +384,9 @@ async function takeForMoved(item: SyncItem): Promise<boolean> {
     const known = await db.syncShadow.get(item.clientId)
     const values = normalizeRemote(item)
     await mergeSyncedManga(own.id, values as SyncShadow, local => {
-        const { changes } = mergePulled(toSyncItem(local), known && sinceMoved(known), values, local.updatedAt, {
-            fromFile: local.notes === local.fileNote
+        const { changes } = mergePulled(toSyncItem(local), known, values, local.updatedAt, {
+            fromFile: local.notes === local.fileNote,
+            apart: true
         })
         const taken = Object.fromEntries(Object.entries(changes).filter(([field]) => !SERIES_FIELDS.has(field)))
         const patch = { ...toLocalPatch(taken), ...serverValues(local, item) }
@@ -448,7 +419,7 @@ async function foldUnsentCatalogRows(): Promise<void> {
         return own && !another ? [[row.id, own.id] as const] : []
     })
     await noteMovedTitles(moves)
-    for (const [from, to] of moves) await foldMovedTitle(from, to, foldedValues)
+    for (const [from, to] of moves) await foldMovedTitle(from, to)
 }
 
 // "present" when a title with this id was added here after the caller looked, so nothing was written.
@@ -568,13 +539,21 @@ export async function applyRemoteItem(raw: SyncItem, tabs = tabListing()): Promi
     const movedFrom = Object.entries(await getTombstoneMoves()).flatMap(([from, to]) =>
         to === item.clientId ? from : []
     )
-    const before = (await db.syncShadow.bulkGet(movedFrom)).find(earlier => earlier?.notes)?.notes
+    const shownBefore = await db.syncShadow.bulkGet(movedFrom)
+    const before = shownBefore.find(earlier => earlier?.notes)?.notes
+    // The account shows this title for the first time since it moved under its site here, as it did on another device:
+    // what it showed of the detected one tells what was changed here since.
+    const site = detectedSiteOf(present)
+    const detectedAt = movedFrom.findIndex(from => from.startsWith(`${site}:manga:`))
+    const apart = detectedAt >= 0 && held?.title === undefined
+    const earlier = apart ? shownBefore[detectedAt] : undefined
+    const known = earlier ? { ...earlier, ...(held?.sent ? { sent: held.sent } : {}) } : held
     // Saved as the new shadow once merged; its address fields are set below.
     const saved = { ...values } as SyncShadow
     return mergeSyncedManga(item.clientId, saved, local => {
         const mine = toSyncItem(local)
         const fromFile = local.notes === local.fileNote
-        const { changes } = mergePulled(mine, held, values, local.updatedAt, { fromFile, before })
+        const { changes } = mergePulled(mine, known, values, local.updatedAt, { fromFile, before, apart })
         // A title keeps the address this device reads it from: moving it needs its chapters, source link and
         // reader, which a pulled row does not carry. A move or undo made here still reaches the account, so the
         // shadow keeps the account's address while a local one is pending and this device's otherwise, which
@@ -766,12 +745,6 @@ async function stampFreshStart(manga: LibraryManga): Promise<LibraryManga> {
     await patchSyncedManga(manga.id, stamps)
     await forgetMovedTitles([manga.id])
     return { ...manga, ...stamps }
-}
-
-// The id a title of an added site had, or would have, on a device that only detected its site.
-function detectedIdOf({ mangaUrl, sourceMangaId }: LibraryManga): string | undefined {
-    if (!mangaUrl || !URL.canParse(mangaUrl)) return undefined
-    return `${detectedSourceIdFor(new URL(mangaUrl).hostname)}:manga:${sourceMangaId}`
 }
 
 function statusPatch(status: AccountStatus): Partial<AccountProfile> {
