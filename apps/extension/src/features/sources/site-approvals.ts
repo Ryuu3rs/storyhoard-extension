@@ -144,7 +144,7 @@ async function lookAtAccess(chosenNow: readonly string[] = []): Promise<void> {
             // A site followed just now had its access a moment ago.
             const lost = chosen
                 ? !(await browser.permissions.contains({ origins: [origin] }))
-                : wentOff && (approved.has(origin) || noted.has(origin))
+                : wentOff && (noted.has(origin) || (!!was && approved.has(origin)))
             if (lost) listed.add(origin)
             if ((was || chosen) && listed.has(origin)) sites[origin] = "lost"
         }

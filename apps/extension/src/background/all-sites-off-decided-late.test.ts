@@ -10,6 +10,7 @@ const ALL = "https://*/*"
 const REQUIRED = "https://account.example/*"
 const ONE = "https://one.example/*"
 const TWO = "https://two.example/*"
+const FIVE = "https://five.example/*"
 const NOTICE = "siteAccessNotice"
 
 let kind: PermissionBrowser
@@ -20,10 +21,11 @@ let backgroundCannotStore: (() => never) | undefined
 
 // What a page asks of the browser, one step after another. `beforeStep` runs before each, and a page it closes gets no
 // further: nothing it asks for from then on happens, not even from a timer it had set.
-type Page = { closed: boolean }
+type Page = { closed: boolean; asking: number }
+const openPage = (): Page => ({ closed: false, asking: 0 })
 const inPage = new AsyncLocalStorage<Page | undefined>()
 let steps: string[]
-let beforeStep: ((at: number, what: string) => Promise<"closed" | void> | void) | undefined
+let beforeStep: ((at: number, what: string, page: Page) => Promise<"closed" | void> | void) | undefined
 
 function step<T>(what: string, act: () => Promise<T>): Promise<T> {
     const page = inPage.getStore()
@@ -31,10 +33,21 @@ function step<T>(what: string, act: () => Promise<T>): Promise<T> {
     const never = () => new Promise<never>(() => undefined)
     if (page.closed) return never()
     return inPage.run(undefined, async () => {
-        steps.push(what)
-        if ((await beforeStep?.(steps.length, what)) === "closed") page.closed = true
-        return page.closed ? never() : act()
+        page.asking++
+        try {
+            steps.push(what)
+            if ((await beforeStep?.(steps.length, what, page)) === "closed") page.closed = true
+            return page.closed ? never() : await act()
+        } finally {
+            page.asking--
+        }
     })
+}
+
+// The page goes on for a while after the switch is off.
+async function rests(page: Page): Promise<void> {
+    do await new Promise(resolve => setImmediate(resolve))
+    while (page.asking > 0)
 }
 
 const event = { addListener: () => undefined, removeListener: () => undefined }
@@ -82,6 +95,7 @@ vi.stubGlobal("fetch", async () => new Response(null, { status: 503 }))
 
 const page = () => import("../features/sources/detect-all-sites")
 const has = (origin: string) => permissions.held.has(origin)
+const asksBackground = (what: string) => ["followed", "stored", "allowed"].includes(what)
 const look = () => background.worker.approvals.noteSiteAccess()
 const settle = async () => {
     for (let i = 0; i < 8; i++) await new Promise(resolve => setImmediate(resolve))
@@ -103,7 +117,12 @@ const turnOn = () => clicked(() => permissions.api.request({ origins: [ALL] }))
 async function turnOff(): Promise<string> {
     const { turnOffAllSites } = await page()
     steps = []
-    return clicked(() => inPage.run({ closed: false }, turnOffAllSites))
+    const open = openPage()
+    return clicked(async () => {
+        const result = await inPage.run(open, turnOffAllSites)
+        await rests(open)
+        return result
+    })
 }
 
 // The page goes no further than the first step it is closed at.
@@ -117,7 +136,7 @@ async function turnOffAndClose(closes: (at: number, what: string) => boolean): P
         closed()
         return "closed"
     }
-    await clicked(() => Promise.race([inPage.run({ closed: false }, turnOffAllSites), gone]))
+    await clicked(() => Promise.race([inPage.run(openPage(), turnOffAllSites), gone]))
     beforeStep = undefined
 }
 
@@ -170,16 +189,12 @@ describe.each<[PermissionBrowser]>([["chromium"], ["firefox"]])(
         afterEach(() => vi.useRealTimers())
 
         // Runs `change` before the first step of the switch-off, then before the second, and so on.
-        async function atEachStep(
-            change: () => Promise<unknown>,
-            check: (at: string) => Promise<void>,
-            counts = (_what: string, _at: number): boolean => true
-        ): Promise<void> {
+        async function atEachStep(change: () => Promise<unknown>, check: (at: string) => Promise<void>): Promise<void> {
             for (let at = 1; ; at++) {
                 await start()
                 let done = false
-                beforeStep = async (now, what) => {
-                    if (now !== at || !counts(what, now)) return
+                beforeStep = async now => {
+                    if (now !== at) return
                     await change()
                     done = true
                 }
@@ -228,10 +243,77 @@ describe.each<[PermissionBrowser]>([["chromium"], ["firefox"]])(
                     expect(has(TWO), at).toBe(false)
                     expect(await asked(), at).not.toContain(TWO)
                     expect(await safe(ONE), at).toBe(true)
-                },
-                // From here on the browser has the answer already.
-                (what, now) => what !== "request" || !steps.slice(0, now).includes("remove")
+                }
             )
+        })
+
+        // An older backup does not take back the reader's choice of a site it leaves out.
+        it.each(["at once", "before the page goes on"])(
+            "neither keeps nor lists a site that a restored backup took out of the library, when the background looks %s",
+            async when => {
+                await background.answer({ type: "source:remove", id: "two.example" } as never)
+                const { createBackup } = await import("../core/repositories/backups")
+                const id = await createBackup("auto")
+                await background.follow("two.example")
+                const { dataSyncSettingsHandlers } = await import("../features/data-sync/data-sync-settings-handlers")
+                await dataSyncSettingsHandlers["data:backup:restore"]!({ type: "data:backup:restore", id }, {} as never)
+                expect(await background.worker.db.archProfiles.toCollection().primaryKeys()).toEqual(["one.example"])
+
+                if (when !== "at once") beforeStep = look
+                permissions.api.request.mockClear()
+                expect(await turnOff()).toBe("off")
+                expect(permissions.api.request.mock.calls.flatMap(([asked]) => asked?.origins ?? [])).not.toContain(TWO)
+                expect(has(TWO)).toBe(false)
+                expect(await asked()).not.toContain(TWO)
+                expect(await safe(ONE)).toBe(true)
+            }
+        )
+
+        it("does not list a site that was off all along, because only one of its addresses was chosen", async () => {
+            const { protectedStore } = background.worker
+            await background.follow("five.example", { www: true, chosen: false })
+            // As a version before the record of the access seen left it.
+            await protectedStore.setProtected("approvedSiteOrigins", [ONE, TWO, FIVE])
+            await protectedStore.setProtected("seenSiteAccess", undefined)
+            await background.restart()
+            await turnOff()
+            expect(has(FIVE)).toBe(false)
+            expect(await asked()).not.toContain(FIVE)
+            expect(await safe(ONE)).toBe(true)
+        })
+
+        it("keeps or lists every site when two pages turn it off at once, whichever is slower", async () => {
+            const { turnOffAllSites } = await page()
+            let waited = 0
+            for (let at = 1; ; at++) {
+                await start()
+                const slow = openPage()
+                let slowSteps = 0
+                let goOn!: () => void
+                const otherIsDone = new Promise<void>(resolve => (goOn = resolve))
+                let waits!: () => void
+                const waiting = new Promise<boolean>(resolve => (waits = () => resolve(true)))
+                beforeStep = async (_at, _what, page) => {
+                    if (page !== slow || ++slowSteps !== at) return
+                    waits()
+                    await otherIsDone
+                }
+                permissions.state.clicked = kind === "chromium"
+                const slowIsOff = inPage.run(slow, turnOffAllSites)
+                if (!(await Promise.race([waiting, slowIsOff.then(() => false)]))) break
+                waited = at
+                const other = openPage()
+                expect(await inPage.run(other, turnOffAllSites)).toBe("off")
+                await rests(other)
+                await settle()
+                goOn()
+                expect(await slowIsOff).toBe("off")
+                await rests(slow)
+                await settle()
+                permissions.state.clicked = false
+                for (const origin of [ONE, TWO]) expect(await safe(origin), `${origin} step ${at}`).toBe(true)
+            }
+            expect(waited).toBeGreaterThan(5)
         })
 
         // Chromium's settings only offer to take back all of it.
@@ -274,19 +356,36 @@ describe.each<[PermissionBrowser]>([["chromium"], ["firefox"]])(
             expect(steps.length).toBeGreaterThan(untouched)
         })
 
-        it.runIf(on === "chromium")("gives the sites back in time when the background stops answering", async () => {
+        // Chromium counts a click for five seconds, and only two answers of the background come before the removal.
+        it.runIf(on === "chromium")("gives the sites back within the click when the background is slow", async () => {
+            let ms = 0
+            beforeStep = (_at, what) => {
+                if (asksBackground(what)) ms += 2400
+                permissions.state.clickIsStale = ms > 5000
+            }
+            expect(await turnOff()).toBe("off")
+            expect(ms).toBeGreaterThan(5000)
+            expect([has(ONE), has(TWO)]).toEqual([true, true])
+            expect(await asked()).toEqual([])
+        })
+
+        it.runIf(on === "chromium")("gives the sites back when the background stops answering", async () => {
             beforeStep = (_at, what) =>
-                what === "stored" && steps.includes("remove") ? new Promise(() => undefined) : undefined
-            vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] })
-            const off = turnOff()
-            await vi.waitFor(async () => {
-                await new Promise(resolve => setImmediate(resolve))
-                expect(steps).toContain("stored")
-            })
-            await vi.advanceTimersByTimeAsync(2500)
-            expect(await off).toBe("off")
+                steps.includes("remove") && asksBackground(what) ? new Promise(() => undefined) : undefined
+            const { turnOffAllSites } = await page()
+            steps = []
+            expect(await clicked(() => inPage.run(openPage(), turnOffAllSites))).toBe("off")
             expect([has(ONE), has(TWO)]).toEqual([true, true])
         })
+
+        it.runIf(on === "chromium")(
+            "has given the sites back when the page is closed before the next answer",
+            async () => {
+                await turnOffAndClose((_at, what) => steps.includes("remove") && asksBackground(what))
+                expect([has(ALL), has(ONE), has(TWO)]).toEqual([false, true, true])
+                expect(await asked()).toEqual([])
+            }
+        )
 
         it("puts an earlier notice back when the page was closed before it took anything", async () => {
             const earlier = { followed: ["https://three.example/*"], requiredHidden: true }
@@ -341,7 +440,7 @@ describe.each<[PermissionBrowser]>([["chromium"], ["firefox"]])(
                 }
                 const { turnOffAllSites } = await page()
                 permissions.state.clicked = true
-                const off = inPage.run({ closed: false }, turnOffAllSites)
+                const off = inPage.run(openPage(), turnOffAllSites)
                 if (kind === "firefox") permissions.state.clicked = false
                 expect(await off).toBe("off")
                 await expect(look()).rejects.toThrow("busy")

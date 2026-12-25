@@ -47,13 +47,6 @@ async function followedSites(): Promise<string[]> {
     return [...new Set([...followed, ...earlier])]
 }
 
-// The sites among these that may be given back without a new click. The others are only listed: the reader may have
-// taken their access back.
-async function givenBackUnasked(origins: readonly string[]): Promise<string[]> {
-    const allowed = onFirefox() ? [] : await hostOrigins("allowed")
-    return origins.filter(origin => allowed.includes(origin))
-}
-
 // Stored right before the removal, so a page closed halfway still says what was lost. Until the background has seen all
 // sites gone this is only what may be lost: see lookAtAccess in site-approvals.ts.
 async function noteGoingOff(followed: string[]): Promise<void> {
@@ -62,16 +55,27 @@ async function noteGoingOff(followed: string[]): Promise<void> {
     await storeNotice({ followed, requiredHidden: false, going: { since: Date.now(), earlier } })
 }
 
-// Chromium counts a click for five seconds, and the request after the removal has to be made by then.
-const CLICK_COUNTS_MS = 2000
+// Gives the sites followed while all sites were being turned off their access back too: they went along, and only the
+// background knows of them. One removed meanwhile does not keep what `keep` gave it.
+async function settleChanges(allowed: ReadonlySet<string>, keep: readonly string[]): Promise<void> {
+    const since = (await hostOrigins("allowed")).filter(origin => !allowed.has(origin))
+    const stored = new Set(await hostOrigins("stored"))
+    const removed = keep.filter(origin => !stored.has(origin))
+    if (removed.length > 0) await browser.permissions.remove({ origins: removed })
+    await requestAccess(since.filter(origin => stored.has(origin)))
+}
 
 export async function turnOffAllSites(): Promise<AllSitesOff> {
     // Another page turned it off already. In Chromium a second removal would take the sites' own access again.
     if (!(await allSitesHeld())) return "off"
+    let allowed = new Set<string>()
     let keep: string[]
     try {
+        // Read first: a site followed from here on is not among these, which is how settleChanges knows it.
+        if (!onFirefox()) allowed = new Set(await hostOrigins("allowed"))
         const followed = await followedSites()
-        keep = await givenBackUnasked(followed)
+        // The others are only listed: the reader may have taken their access back.
+        keep = followed.filter(origin => allowed.has(origin))
         // Also the proof that the click still counts, so the request after the removal goes through.
         if (!(await requestAccess(keep))) return "unkept"
         if (!(await allSitesHeld())) return "off"
@@ -87,13 +91,10 @@ export async function turnOffAllSites(): Promise<AllSitesOff> {
             .catch(() => undefined)
         return "refused"
     }
-    // Worked out again: a site followed since went along too, and one removed since stays away.
-    if (!onFirefox()) {
-        const lost = lostAccess().then(({ followed }) => givenBackUnasked(followed))
-        const late = new Promise<string[]>(resolve => setTimeout(() => resolve(keep), CLICK_COUNTS_MS))
-        await requestAccess(await Promise.race([lost.catch(() => keep), late]))
-    }
+    // At once: these sites are without access until then, and Chromium counts the click for five seconds only.
+    await requestAccess(keep)
     void requiredWithoutAccess().then(requestAccess)
+    if (!onFirefox()) void settleChanges(allowed, keep).catch(() => undefined)
     return "off"
 }
 
@@ -106,17 +107,18 @@ const requiredWithoutAccess = async (): Promise<string[]> =>
 export async function lostAccess(): Promise<LostAccess> {
     const notice = await storedNotice()
     const required = notice.requiredHidden ? [] : await requiredWithoutAccess()
-    const none = notice.followed.length === 0 && !notice.going
-    if (none || (await allSitesHeld())) return { followed: [], required }
+    if (notice.followed.length === 0 || (await allSitesHeld())) return { followed: [], required }
     const kept = await hostOrigins("stored").catch(() => notice.followed)
     const lost = await withoutAccess(notice.followed.filter(origin => kept.includes(origin)))
     const settled = notice.followed.filter(origin => !lost.includes(origin))
     // Read again: the notice may have been closed meanwhile.
     const now = await storedNotice()
     const followed = now.followed.filter(origin => !settled.includes(origin))
-    // A site allowed again, or removed, does not come back to the notice later.
-    if (followed.length < now.followed.length) await storeNotice({ ...now, followed })
-    return { followed, required: now.requiredHidden ? [] : required }
+    // A site allowed again, or removed, does not come back to the notice later. The background is about to work out the
+    // list of a switch-off that is still going.
+    if (!now.going && followed.length < now.followed.length) await storeNotice({ ...now, followed })
+    // One listed meanwhile was not looked at yet, and is once the page hears of the new list.
+    return { followed: followed.filter(origin => lost.includes(origin)), required: now.requiredHidden ? [] : required }
 }
 
 export async function dismissLostAccess(which: keyof LostAccess): Promise<void> {
