@@ -16,6 +16,7 @@ import {
     applyNumber,
     compareListEnd,
     endAt,
+    isTakenAway,
     moveLatest,
     takeListEnd
 } from "./titles"
@@ -1335,6 +1336,14 @@ export async function applyUpdateCheckResult(input: {
                     latest?.id !== under.id &&
                     shown !== input.previousLatestChapterNumber
                 const isKnownEnd = (still && !isGivenSince) || (!under && latest?.id === shownId)
+                // The latest moved while this list was read. One that ends where the title was before, or below the
+                // chapter a page or a visit took it to, is older than that: the next check settles it.
+                const { previousLatestChapterId: idBefore } = input
+                const isOlder =
+                    !input.profileListed &&
+                    shownId !== idBefore &&
+                    latest !== undefined &&
+                    (latest.id === idBefore || (shownId !== undefined && latest.sortKey < shown!))
                 if (isShortOf(read) && (shown === undefined || (read > shown && read - shown <= MAX_GAP))) {
                     // The latest starts at, or goes back up to, the chapter that was opened: by the step a visit may
                     // raise it (see trackExternalChapter).
@@ -1344,8 +1353,9 @@ export async function applyUpdateCheckResult(input: {
                         ...moveLatest(known, opened, held, now, false),
                         updatedAt: now
                     })
-                } else if (isKnownEnd || (!input.profileListed && latest?.id === input.previousLatestChapterId)) {
-                    if (still) await db.manga.update(input.mangaId, still)
+                } else if (isKnownEnd || isOlder) {
+                    const kept = still ?? (latest && isTakenAway(known, latest) && { latestWas: undefined })
+                    if (kept) await db.manga.update(input.mangaId, kept)
                 } else if (latest && !isBelow(from)) {
                     const isBaseline =
                         input.profileListed === true &&

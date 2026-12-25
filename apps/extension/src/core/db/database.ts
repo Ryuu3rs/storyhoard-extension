@@ -133,8 +133,9 @@ export type LibraryManga = MangaRecord & {
 
 // A chapter that was the title's latest here: it, and those stored from `low` up to it, are no news. Without `at` the
 // title shows a number that is no chapter of the site's list (typed, emptied, or AniList's total), and this is the
-// chapter the list ends with: it holds while the title still shows `left`. `given` says that the account gave the
-// number. With `at` the latest went below this chapter at that time, and it holds for a week.
+// chapter the list ends with: it holds while the title still shows `left` (-1: none). `given` says that the account gave
+// the number. With `at` the latest went below this chapter at that time, and it holds for a week. `left` is the number
+// the reader, here or on another device, put in its place, if anyone did (see isTakenAway).
 export type LatestWas = {
     id?: string | undefined
     number?: number | undefined

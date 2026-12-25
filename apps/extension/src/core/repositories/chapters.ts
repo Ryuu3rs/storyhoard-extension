@@ -10,7 +10,15 @@ import {
 } from "@amr/source-sdk"
 import { trackTitles, db, type LatestWas, type LibraryManga, trackKeys, TITLE_STORES } from "../db/database"
 import { rekeyManga } from "./library"
-import { captureTitle, isNewRelease, isOnAnotherSite, moveLatest } from "./titles"
+import {
+    captureTitle,
+    isNewRelease,
+    isOnAnotherSite,
+    isTakenAway,
+    moveLatest,
+    moveToListEnd,
+    openedUnder
+} from "./titles"
 import {
     isVisitRow,
     chapterAddressKey,
@@ -264,7 +272,7 @@ export async function saveResolvedChapter<T extends ChapterRecord>(input: {
                 const held = await db.manga.get(mangaId)
                 if (!held && input.mayCreate?.() === false) return false
                 const chapter = underTheirHalves([input.chapter], stored, input.chapters ?? [])[0]!
-                await db.manga.put(captureTitle(held, { ...input, chapter }))
+                await db.manga.put(captureTitle(held, { ...input, chapter }, stored))
                 await db.sourceLinks.put(input.sourceLink)
                 await db.chapters.bulkPut(
                     input.chapters ? underTheirHalves(input.chapters, stored) : [await withPlainAddress(chapter)]
@@ -327,8 +335,8 @@ export async function isStillListedFrom(mangaId: string, from: ListedFrom | unde
 // Stores a chapter list a source was asked for outside an update check, by the same rules as applyUpdateCheckResult and
 // under the id the title has here (a moved title keeps the id of its first site, which a source cannot know).
 // Returns the rows as stored, or none when the title is gone or now points somewhere else.
-//   * counted: the listed chapters that may raise the title's latest chapter. They never lower it or announce it, but a
-//     new one is stamped with the time it was found.
+//   * counted: the listed chapters that may raise the title's latest chapter. They never lower it. A new one is stamped
+//     with the time it was found and given to `onNew`, as no check finds it after this.
 //   * foldVisits: the list numbers chapters as the visits do, so visit rows move onto their listed rows.
 //   * prune: removes rows the list proves wrong, inside this write.
 //   * keepUnheld: also store the list of a title that was not in the library when the read began (the reader's own
@@ -336,6 +344,7 @@ export async function isStillListedFrom(mangaId: string, from: ListedFrom | unde
 export type ListWrite = {
     reading?: ListReading
     counted?: readonly ChapterRecord[]
+    onNew?: (title: LibraryManga) => void
     foldVisits?: boolean
     prune?: (listedIds: Set<string>) => Promise<void>
     keepUnheld?: boolean
@@ -343,11 +352,12 @@ export type ListWrite = {
 
 export async function putChapters(
     chapters: readonly ChapterRecord[],
-    { reading, counted, foldVisits, prune, keepUnheld }: ListWrite = {}
+    { reading, counted, onNew, foldVisits, prune, keepUnheld }: ListWrite = {}
 ): Promise<ChapterRecord[]> {
     const mangaId = reading?.mangaId ?? chapters[0]?.mangaId
     if (mangaId === undefined || chapters.length === 0) return []
-    return trackTitles(
+    let news: LibraryManga | undefined
+    const written = await trackTitles(
         [mangaId],
         () =>
             db.transaction("rw", [db.chapters, db.manga, db.sourceLinks, db.progress, db.historyEvents], async () => {
@@ -377,12 +387,18 @@ export async function putChapters(
                 if (latest && latest.sortKey > (known ?? -1)) {
                     const wasPart = partsFiledWhole(stored, listed).some(part => part.sortKey >= latest.sortKey)
                     const isNew = !wasPart && isNewRelease(title, latest, stored)
-                    await db.manga.update(mangaId, moveLatest(title, latest, stored, Date.now(), isNew))
-                }
+                    await db.manga.update(mangaId, moveToListEnd(title, latest, stored, Date.now(), isNew))
+                    if (isNew) news = title
+                } else if (latest && isTakenAway(title, latest))
+                    await db.manga.update(mangaId, { latestWas: undefined })
+                if (latest && title.listBaselinePending)
+                    await db.manga.update(mangaId, { listBaselinePending: undefined } as never)
                 return listed
             }),
         ["chapters"]
     )
+    if (news) onNew?.(news)
+    return written
 }
 
 // library:relink - rekey the manga and write the resolved chapter in ONE
@@ -1532,18 +1548,16 @@ export async function trackExternalChapter(input: {
             // its first list stays the baseline and announces nothing. One on a site the title was moved away from
             // says nothing about the site it is on now.
             const title = await db.manga.get(manga.id)
-            const known = title?.latestChapterNumber
-            if (
-                !otherSite &&
-                number !== undefined &&
-                known !== undefined &&
-                Number.isFinite(known) &&
-                number > known &&
-                number - known <= MAX_GAP
-            ) {
-                const isNew = isNewRelease(manga, { id: chapterId, url, sortKey: number }, stored)
-                const raised = moveLatest(title!, { id: chapterId, sortKey: number }, stored, now, isNew)
-                await trackTitles([title!.id], () => db.manga.update(title!.id, raised))
+            if (title && !otherSite && number !== undefined) {
+                const opened = { id: chapterId, url, sortKey: number }
+                const isNew = isNewRelease(manga, opened, stored)
+                const known = title.latestChapterNumber ?? Infinity
+                const latestWas = openedUnder(title, opened, stored)
+                const raised =
+                    number > known && number - known <= MAX_GAP
+                        ? moveLatest(title, opened, stored, now, isNew)
+                        : latestWas && { latestWas, ...(isNew ? { latestChapterAt: now } : {}) }
+                if (raised) await trackTitles([title.id], () => db.manga.update(title.id, raised))
             }
             return answer
         }

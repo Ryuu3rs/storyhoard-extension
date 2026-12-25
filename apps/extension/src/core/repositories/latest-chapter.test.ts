@@ -241,6 +241,14 @@ describe("a wrong chapter at the end of the list", () => {
         expect(await check(upTo(52))).toBe(true)
     })
 
+    it("a chapter that comes out below it after the correction: the real one at its address is told", async () => {
+        await seed()
+        expect(await check([...upTo(50), at(52)])).toBe(true)
+        expect(await check(upTo(50))).toBe(false)
+        expect(await check(upTo(51))).toBe(true)
+        expect(await check(upTo(52))).toBe(true)
+    })
+
     it("two chapters that come out together with the correction are told", async () => {
         await seed()
         expect(await check([...upTo(50), at(1000)])).toBe(true)
@@ -277,6 +285,148 @@ describe("a wrong chapter at the end of the list", () => {
         expect(await check(upTo(50))).toBe(false)
         await db.chapters.put(at(51))
         expect(await check(upTo(51))).toBe(true)
+    })
+})
+
+describe.each([false, true])("what a list says of a chapter that the number was put below (added site: %s)", added => {
+    const opened = (n: number) =>
+        chapters.trackExternalChapter({
+            url: at(n).url,
+            sourceId: "demo",
+            mangaInfo: { sourceMangaId: "night-walker", mangaUrl: `${HOST}/series/night-walker` }
+        })
+    const isStamped = async (reads: () => Promise<unknown>) => {
+        await db.manga.update(ID, { latestChapterAt: 1 })
+        await reads()
+        return (await row()).latestChapterAt !== 1
+    }
+    const LISTS: Record<string, (list: ChapterRecord[]) => Promise<boolean>> = {
+        "a check": list => check(list, added),
+        "a page": list => isStamped(() => recordObservedChapters({ mangaId: ID, chapters: list })),
+        "a list read for the app": async list => {
+            const onNew = vi.fn()
+            const reading = { mangaId: ID, held: false, from: undefined }
+            await chapters.putChapters(list, { counted: list, onNew, reading } as never)
+            return onNew.mock.calls.length === 1
+        }
+    }
+    const CHANGES: [string, () => Promise<unknown>][] = [
+        ["typed", () => type(50)],
+        ["emptied", () => type(null)],
+        ["typed on another device", () => pull(50, Date.now() + 5)],
+        ["emptied on another device", () => pull(null, Date.now() + 5)],
+        ["typed lower, with an older chapter opened after it", () => type(45).then(() => opened(47))]
+    ]
+    const ways = CHANGES.flatMap(([name, change]) => Object.keys(LISTS).map(by => [name, by, change] as const))
+
+    it.each(ways)("%s, then %s ends below it: the real one at its address is told", async (_, by, change) => {
+        await seed(held(50, { lastReadChapterNumber: 5 }))
+        expect(await check(upTo(52), added)).toBe(true)
+        await change()
+        expect(await LISTS[by]!(upTo(50))).toBe(false)
+        expect(await LISTS[by]!(upTo(52))).toBe(true)
+        expect(await check(upTo(52), added)).toBe(false)
+    })
+
+    it.each(ways)("%s, then %s still ends with it: quiet, and the next one is told", async (_, by, change) => {
+        await seed(held(50, { lastReadChapterNumber: 5 }))
+        expect(await check(upTo(52), added)).toBe(true)
+        await change()
+        expect(await LISTS[by]!(upTo(52))).toBe(false)
+        expect(await LISTS[by]!(upTo(53))).toBe(true)
+        expect(await check(upTo(53), added)).toBe(false)
+    })
+})
+
+describe("a chapter that the reader opens while the title shows a higher number", () => {
+    const track = (n: number) =>
+        chapters.trackExternalChapter({
+            url: at(n).url,
+            sourceId: "demo",
+            mangaInfo: { sourceMangaId: "night-walker", mangaUrl: `${HOST}/series/night-walker` }
+        })
+    const capture = async (n: number) =>
+        chapters.saveResolvedChapter({ manga: plain(ID), chapter: at(n), sourceLink: link() })
+    const NUMBERS: [string, () => Promise<unknown>][] = [
+        ["typed", () => type(60)],
+        ["typed and checked", () => type(60).then(() => check(upTo(50)))],
+        ["AniList's total", () => titles.markCompletedFromAniList(ID, 100, Date.now())],
+        ["sent by the account", () => pull(60)],
+        // 0.35.3 left the chapter's id beside it.
+        ["typed in 0.35.3", () => db.manga.update(ID, { latestChapterNumber: 60 })],
+        ["emptied", () => type(null)]
+    ]
+    const ways = NUMBERS.flatMap(([name, change]) =>
+        [track, capture].flatMap(open => [false, true].map(added => [name, open.name, added, change, open] as const))
+    )
+    it.each(ways)("%s, opened by %s (added site: %s): it is no news, the next one is", async (...way) => {
+        const [, , added, change, open] = way
+        await seed()
+        await change()
+        await open(51)
+        expect((await row()).latestChapterAt).toBeGreaterThan(0)
+        await db.manga.update(ID, { latestChapterAt: 1 })
+        await recordObservedChapters({ mangaId: ID, chapters: upTo(51) })
+        expect((await row()).latestChapterAt).toBe(1)
+        expect(await check(upTo(51), added)).toBe(false)
+        expect(await check(upTo(52), added)).toBe(true)
+    })
+
+    it("one far above the end of the list says nothing of where the list ends", async () => {
+        await seed()
+        await type(1100)
+        await track(1000)
+        expect((await row()).latestWas).toMatchObject({ id: at(50).id, number: 50 })
+    })
+})
+
+describe("a list that another read has overtaken", () => {
+    const checkFrom = async (list: ChapterRecord[], { latestChapterId, latestChapterNumber }: Row) =>
+        library.applyUpdateCheckResult({
+            ...{ mangaId: ID, chapters: list, latest: list.at(-1)! },
+            ...{ previousLatestChapterId: latestChapterId, previousLatestChapterNumber: latestChapterNumber }
+        })
+
+    it.each([51, 50])("a check whose list ends at %s sends no lowering to the account", async end => {
+        await seed()
+        const before = await row()
+        await recordObservedChapters({ mangaId: ID, chapters: upTo(52) })
+        expect((await checkFrom(upTo(end), before)).advanced).toBe(false)
+        const { latestChapterNumber, latestResetAt } = await row()
+        expect({ latestChapterNumber, latestResetAt }).toEqual({ latestChapterNumber: 52, latestResetAt: undefined })
+        expect(await check(upTo(52))).toBe(false)
+        expect(await check(upTo(53))).toBe(true)
+    })
+
+    it("a number typed meanwhile does not keep the check from telling", async () => {
+        await seed()
+        const before = await row()
+        await type(60)
+        expect((await checkFrom(upTo(51), before)).advanced).toBe(true)
+    })
+
+    it("a check with no list leaves the title", async () => {
+        await seed()
+        const before = await row()
+        await recordObservedChapters({ mangaId: ID, chapters: upTo(52) })
+        const none = { mangaId: ID, chapters: [], latest: undefined }
+        await library.applyUpdateCheckResult({
+            ...none,
+            ...{ previousLatestChapterId: before.latestChapterId, previousLatestChapterNumber: 50 }
+        })
+        expect((await row()).latestChapterNumber).toBe(52)
+    })
+})
+
+describe("a list read for the app of a title that waits for its first one", () => {
+    it("is that first one: it tells nothing, and a check tells of the chapter after it", async () => {
+        await seed(held(50, { listBaselinePending: true }))
+        const onNew = vi.fn()
+        const reading = { mangaId: ID, held: false, from: undefined }
+        await chapters.putChapters(upTo(51), { counted: upTo(51), onNew, reading } as never)
+        expect(onNew).not.toHaveBeenCalled()
+        expect(await check(upTo(51), true)).toBe(false)
+        expect(await check(upTo(52), true)).toBe(true)
     })
 })
 

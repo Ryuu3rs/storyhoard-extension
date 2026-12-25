@@ -1896,7 +1896,8 @@ async function mainApplyUpdateCheckResult(input: {
 
 // But for `latestWas`, which main does not have, and for a latest that moved while the check ran: main compared the list
 // of an adapter with the latest from before, and so told again of a chapter that a visit or a page had moved it to. Its
-// code gets the latest as it is by now here, except for a list that still ends where it did before.
+// code gets the latest as it is by now here, except for a list that still ends where it did before. A list that ends
+// below the chapter the latest was moved to meanwhile is an older one, and stores its chapters only.
 describe("an update check writes and announces exactly what main's did (applyUpdateCheckResult oracle)", () => {
     const ID = `demo:manga:${SLUG}`
     const at = (n: number, sortKey = n): ChapterRecord => ({ ...chapter(ID, "demo", n), sortKey })
@@ -1939,12 +1940,15 @@ describe("an update check writes and announces exactly what main's did (applyUpd
             (best, c) => (best === undefined || c.sortKey >= best.sortKey ? c : best),
             undefined
         )
-        const before = apply === library.applyUpdateCheckResult || latest?.id === snapshot.latestChapterId
+        const isMain = apply === mainApplyUpdateCheckResult
+        const { latestChapterId: id, latestChapterNumber: number = -1 } = stored
+        const isOlder = !profileListed && id && id !== snapshot.latestChapterId && latest && latest.sortKey < number
+        const before = !isMain || latest?.id === snapshot.latestChapterId
         const previous = before ? snapshot : stored
         const result = await apply({
             mangaId: ID,
             chapters: listed,
-            latest,
+            latest: isMain && isOlder ? undefined : latest,
             previousLatestChapterId: previous.latestChapterId,
             previousLatestChapterNumber: previous.latestChapterNumber,
             ...(profileListed ? { profileListed: true } : {})

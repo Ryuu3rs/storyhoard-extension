@@ -6,8 +6,9 @@ import type { LibraryManga } from "../db/database"
 
 // Made-up lives of one title: chapters come out, the site gets one wrong and takes it down again, lists come back cut
 // or at new addresses, the reader types a number, empties it or opens a chapter, the account sends a number. Whatever
-// came before, a check whose list ends with a chapter the reader was never told of and never opened tells of it, and
-// one whose list has none says nothing.
+// came before, a check or a page whose list ends with a chapter the reader was never told of and never opened tells of
+// it, and one whose list has none says nothing. A chapter that the reader or the account put the number below, and that
+// the next list stops short of, was none: what comes out there later was never told.
 
 vi.stubGlobal("browser", fakeBrowser)
 const { db } = await import("../db/database")
@@ -34,7 +35,9 @@ const KINDS = {
     emptied: "the reader empties the number",
     total: "AniList has the series completed",
     opened: "the reader opens a chapter",
+    last: "the reader opens the last chapter there is",
     page: "a page the reader is on shows the list",
+    refresh: "the app or a visit has the list read again",
     pulled: "the account sends a number",
     week: "a week goes by"
 }
@@ -74,6 +77,19 @@ async function live({ added, steps }: Life): Promise<Finding> {
     let read = 0
     const fromAccount = new Set<number>()
     let known = new Set(site.map(chapter => chapter.key))
+    // The chapters that ever were there, and those the number was put below, with that number.
+    const all = new Map(site.map(({ key, n }) => [key, n]))
+    const doubted = new Map<string, number>()
+    const putBelow = (number: number) => {
+        for (const [key, n] of all) if (n > number) doubted.set(key, number)
+    }
+    const shows = (number = -1) => {
+        for (const key of doubted.keys()) if (all.get(key)! <= number) doubted.delete(key)
+    }
+    const endsAt = (end: number) => {
+        for (const [key, number] of doubted)
+            if (number <= end && end < all.get(key)! && doubted.delete(key)) known.delete(key)
+    }
     const finding: Finding = { missed: [], repeated: [] }
     const rowOf = ({ n }: Listed): ChapterRecord => ({
         id: `demo:chapter:${slug}:${n}`,
@@ -111,10 +127,22 @@ async function live({ added, steps }: Life): Promise<Finding> {
         return shown
     }
 
+    const judge = (isTold: boolean, shownList: Listed[], index: number) => {
+        const end = shownList.at(-1)!
+        const story = steps.slice(0, index + 1).map(({ kind, by, checked }) => `${kind} ${by}${checked ? " +" : ""}`)
+        const place = `${added ? "added site" : "adapter"}: ${story.join(", ")}, list ends ${end.n}`
+        const isNews = !known.has(end.key) && !end.isWrong && end.n > read && !fromAccount.has(end.n)
+        if (!isTold && isNews) finding.missed.push(place)
+        if (isTold && !end.isWrong && shownList.every(chapter => known.has(chapter.key))) finding.repeated.push(place)
+        for (const { key } of shownList) known.add(key)
+        endsAt(end.n)
+    }
+
     for (const [index, step] of steps.entries()) {
         const { latestChapterNumber: shown = START, latestWas } = await title()
         const number = Math.max(1, shown + step.by)
         const top = site.filter(chapter => !chapter.isWrong).at(-1)!
+        for (const { key, n } of site) all.set(key, n)
         // Known: a number raised over a latest that just went lower makes the chapter it was news once more.
         if (["typed", "total", "pulled"].includes(step.kind) && number > shown && latestWas?.at !== undefined) continue
         vi.setSystemTime(Date.now() + HOUR)
@@ -128,19 +156,35 @@ async function live({ added, steps }: Life): Promise<Finding> {
         else if (step.kind === "removed" && site.length > 2) site = site.slice(0, -1)
         else if (step.kind === "cut") cut = Math.abs(step.by)
         else if (step.kind === "moved") slug += "-x"
-        else if (step.kind === "typed") await titles.setChapterNumbers(ID, { latestChapterNumber: number })
-        else if (step.kind === "emptied") await titles.setChapterNumbers(ID, { latestChapterNumber: null })
-        else if (step.kind === "total") await titles.markCompletedFromAniList(ID, number, Date.now())
-        else if (step.kind === "week") vi.setSystemTime(Date.now() + 8 * 24 * HOUR)
-        else if (step.kind === "opened") {
-            const chapter = site[Math.floor(step.at * site.length)]!
+        else if (step.kind === "typed") {
+            await titles.setChapterNumbers(ID, { latestChapterNumber: number })
+            putBelow(number)
+        } else if (step.kind === "emptied") {
+            await titles.setChapterNumbers(ID, { latestChapterNumber: null })
+            putBelow(-1)
+        } else if (step.kind === "total") {
+            await titles.markCompletedFromAniList(ID, number, Date.now())
+            if (all.has(`c${number}`)) read = Math.max(read, number)
+        } else if (step.kind === "week") vi.setSystemTime(Date.now() + 8 * 24 * HOUR)
+        else if (step.kind === "opened" || step.kind === "last") {
+            const chapter = step.kind === "last" ? site.at(-1)! : site[Math.floor(step.at * site.length)]!
             await chapters.saveResolvedChapter({ manga: manga(), chapter: rowOf(chapter), sourceLink })
             known.add(chapter.key)
             read = Math.max(read, chapter.n)
         } else if (step.kind === "page") {
             const shownList = list()
+            const { latestChapterAt } = await title()
             await recordObservedChapters({ mangaId: ID, chapters: shownList.map(rowOf) })
-            for (const { key, isWrong } of shownList) if (!isWrong) known.add(key)
+            judge((await title()).latestChapterAt !== latestChapterAt, shownList, index)
+        } else if (step.kind === "refresh") {
+            const shownList = list()
+            const counted = shownList.map(rowOf)
+            let isTold = false
+            const reading = { mangaId: ID, held: false, from: undefined }
+            await chapters.putChapters(counted, { counted, reading, onNew: () => void (isTold = true) })
+            // It moves no number that is too high. What it leaves, the next check tells of.
+            if (isTold) judge(true, shownList, index)
+            else endsAt(shownList.at(-1)!.n)
         } else if (step.kind === "pulled") {
             const mine = toSyncItem(await title())
             const stamp = number < shown ? { latestResetAt: Date.now() } : {}
@@ -148,7 +192,9 @@ async function live({ added, steps }: Life): Promise<Finding> {
                 ...{ ...mine, ...stamp, latestChapterNumber: number, clientUpdatedAt: Date.now() + 5 }
             } as never)
             fromAccount.add(number)
+            if (number < shown) putBelow(number)
         }
+        shows((await title()).latestChapterNumber)
         if (!step.checked) continue
         vi.setSystemTime(Date.now() + HOUR)
         const before = await title()
@@ -168,12 +214,8 @@ async function live({ added, steps }: Life): Promise<Finding> {
             for (const { key } of shownList) known.add(key)
             continue
         }
-        const story = steps.slice(0, index + 1).map(({ kind, by, checked }) => `${kind} ${by}${checked ? " +" : ""}`)
-        const place = `${added ? "added site" : "adapter"}: ${story.join(", ")}, list ends ${end.n}`
-        const isNews = !known.has(end.key) && !end.isWrong && end.n > read && !fromAccount.has(end.n)
-        if (!advanced && isNews) finding.missed.push(place)
-        if (advanced && !end.isWrong && shownList.every(chapter => known.has(chapter.key))) finding.repeated.push(place)
-        for (const { key } of shownList) known.add(key)
+        judge(advanced, shownList, index)
+        shows((await title()).latestChapterNumber)
     }
     return finding
 }
