@@ -117,7 +117,6 @@ describe("the series an address is filed under", () => {
         ["/manga/lantern_keeper/vTBD/c085/1.html", "vTBD", 85, "/manga/lantern_keeper/{slug}"],
         ["/toon/lantern-keeper/season-2/episode-5", "season-2", 5, "/toon/lantern-keeper/{slug}"],
         ["/lantern-keeper/season-2-episode-5", "season-2", 5, "/lantern-keeper/{slug}"],
-        ["/read/lantern_keeper/en/0/12", "0", 12, "/read/lantern_keeper/en/{slug}"],
         ["/1234-lantern-keeper/lantern-keeper-chapter-5", "lantern-keeper", 5, "/1234-lantern-keeper/{slug}"]
     ])("of %s stays %s", (path, slug, number, template) => {
         expect(read(path)).toEqual([slug, number, template])

@@ -1,4 +1,11 @@
-import { holdsSeries, isChapterPost, isFirstPageSegment, isLanguageFolder, seriesSlugKey } from "@amr/source-engine"
+import {
+    chapterOfPage,
+    holdsSeries,
+    isChapterPost,
+    isFirstPageSegment,
+    isLanguageFolder,
+    seriesSlugKey
+} from "@amr/source-engine"
 
 // A page about a chapter rather than the chapter itself.
 const NOT_THE_CHAPTER =
@@ -110,6 +117,9 @@ export function seriesKeyOfChapterAddress(
     if (titleAddresses.some(address => seriesPath(address) === pathname.replace(/\/+$/, ""))) return undefined
     if (isSiteDirectory(slug, pathname.slice(0, slugStart + slug.length), titleAddresses)) return undefined
     if (readsPageAsChapter(pathname, slug, slugStart, numberStart, titleAddresses)) return undefined
+    // Two numbers behind a language can be a chapter and its page as well as a volume and its chapter.
+    const paged = chapterOfPage(pathname)
+    if (paged && paged.folder !== paged.series) return undefined
     const [rest = "", ...after] = pathname.slice(numberEnd).split("/")
     if (rest && !isChapterPost(rest)) return undefined
     const tail = after.filter(Boolean)

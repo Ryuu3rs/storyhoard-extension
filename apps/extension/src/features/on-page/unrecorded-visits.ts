@@ -171,12 +171,15 @@ async function listTabs() {
     }
 }
 
-// Both series of an address that can be a page of a chapter too.
+// The series a page can be of, by each of their names.
 function seriesOn(page: string, { series }: TabListing): string[] {
     let slugs = series.get(page)
     if (slugs === undefined) {
+        const detected = detectedPageFor(page)
         const names = [
-            detectedPageFor(page)?.sourceMangaId,
+            detected?.sourceMangaId,
+            // As releases up to 0.35.3 named it.
+            detected?.mangaUrl.split("/").at(-1),
             chapterOfPage(new URL(page).pathname)?.series.split("/").at(-1)
         ]
         slugs = names.flatMap(name => (name ? [seriesSlugKey(name)] : []))

@@ -494,16 +494,32 @@ export function isNonReaderSeries(slug: string, pathname: string): boolean {
 // ("/manga/volume-3/chapter-1", "/comics/drama/it/chapter-3"). A season is a title of its own.
 function seriesAt(segs: readonly string[], chapterAt: number): number {
     let at = chapterAt - 1
-    for (; at >= 1 && isBehindSeries(segs[at]!); at--) {
-        const before = segs[at - 1]!
-        if (READER_DIR_SEGMENT.test(before)) break
-        if (VOLUME_SEGMENT.test(segs[at]!)) continue
-        if (VOLUME_SEGMENT.test(before)) continue
-        const noSeries = [LANGUAGE_FOLDER, PLACE_FOLDER, GENRE_FOLDER, NON_READER_SEGMENT, SEASON_SEGMENT]
-        if (noSeries.some(kind => kind.test(before))) break
-        if (LANGUAGE_OR_NAME.test(segs[at]!) && (NUMBER_FOLDER.test(before) || tokenIdPattern(before))) break
+    for (; at >= 1 && (isBehindSeries(segs[at]!) || isVolumeAt(segs, at)); at--) {
+        if (isVolumeAt(segs, at) ? READER_DIR_SEGMENT.test(segs[at - 1]!) : !isLanguageBehind(segs, at)) break
     }
     return at
+}
+
+// Whether the folder in front of a language can be a series, or a volume of one.
+function isLanguageBehind(segs: readonly string[], at: number): boolean {
+    const before = segs[at - 1]!
+    if (VOLUME_SEGMENT.test(before)) return true
+    const noSeries = [
+        READER_DIR_SEGMENT,
+        LANGUAGE_FOLDER,
+        PLACE_FOLDER,
+        GENRE_FOLDER,
+        NON_READER_SEGMENT,
+        SEASON_SEGMENT
+    ]
+    if (noSeries.some(kind => kind.test(before))) return false
+    return !LANGUAGE_OR_NAME.test(segs[at]!) || !(NUMBER_FOLDER.test(before) || tokenIdPattern(before))
+}
+
+// Whether a folder is a volume: by its word, or as the bare number behind the language of a series ("/lantern/en/0/14").
+function isVolumeAt(segs: readonly string[], at: number): boolean {
+    if (VOLUME_SEGMENT.test(segs[at]!)) return true
+    return at >= 2 && /^\d{1,3}$/.test(segs[at]!) && isLanguageFolder(segs[at - 1]!) && isLanguageBehind(segs, at - 1)
 }
 
 // What a folder in front of the series is when each series can have its own there: the number or code of the series, or
@@ -532,7 +548,10 @@ export function isNamedLikeAFolder(name: string): boolean {
 // The folders between a series and its chapter as a pattern: any volume or none, and this language or none.
 function behindPattern(folders: readonly string[]): string {
     return folders
-        .map(folder => (VOLUME_SEGMENT.test(folder) ? OPTIONAL_VOLUME : `(?:${escapeRegex(folder)}/)?`))
+        .map(folder => {
+            if (/^\d/.test(folder)) return "(?:\\d{1,3}/)?"
+            return VOLUME_SEGMENT.test(folder) ? OPTIONAL_VOLUME : `(?:${escapeRegex(folder)}/)?`
+        })
         .join("")
 }
 
@@ -582,20 +601,22 @@ function endsInPageNumber(segs: string[]): boolean {
 }
 
 // The chapter an address can be a page of when it does not say so: "/manga/lantern/86/3" is page 3 of chapter 86 of
-// Lantern, or chapter 3 of a series "86" that is in a folder of the site. From 1000 up hardly a number is a chapter, and
-// behind a volume, a season or a language the last one is the chapter ("/read/lantern/en/0/14").
-export function chapterOfPage(pathname: string): { series: string; chapter: string } | undefined {
+// Lantern, or chapter 3 of a series "86" that is in a folder of the site. Behind a language ("/read/lantern/en/2/3") it is
+// that or chapter 3 of volume 2, of the same series either way: `folder` is the one in front of the two numbers. From
+// 1000 up hardly a number is a chapter, and behind a volume or a season the last one is the page.
+export function chapterOfPage(pathname: string): { series: string; folder: string; chapter: string } | undefined {
     const segs = pathname.split("/").filter(Boolean)
     const at = segs.length - 2
     if (at < 2 || !/^\d{1,3}$/.test(segs[at + 1]!) || !NUMERIC_SEGMENT.test(segs[at]!)) return undefined
-    if (Number.parseFloat(segs[at]!) >= 1000 || isBehindNumbered(segs[at - 1]!)) return undefined
-    if (seriesAt(segs, at) !== at - 1) return undefined
+    if (Number.parseFloat(segs[at]!) >= 1000 || isBehindNumbered(segs[at - 1]!) || isVolumeAt(segs, at - 1))
+        return undefined
     if (segs.some(seg => CHAPTER_KEYWORD_SEGMENT.test(seg) || CHAPTER_SEGMENT.test(seg))) return undefined
-    const name = segs[at - 1]!
-    if (!segs.slice(0, at - 1).some(seg => READER_DIR_SEGMENT.test(seg))) return undefined
+    const nameAt = seriesAt(segs, at)
+    const name = segs[nameAt]!
+    if (!segs.slice(0, nameAt).some(seg => READER_DIR_SEGMENT.test(seg))) return undefined
     if (!LANGUAGE_OR_NAME.test(name) && (isNamedLikeAFolder(name) || GENRE_FOLDER.test(name))) return undefined
     const pathTo = (end: number) => `/${segs.slice(0, end + 1).join("/")}`
-    return { series: pathTo(at - 1), chapter: pathTo(at) }
+    return { series: pathTo(nameAt), folder: pathTo(at - 1), chapter: pathTo(at) }
 }
 
 // The number of the chapter a text names, when it has a word for one ("Chapter 86", not "Page 3").
@@ -603,8 +624,8 @@ export function labelledChapter(text = ""): number | undefined {
     return LABELLED_CHAPTER.test(text) ? parseChapterLabel(text).number : undefined
 }
 
-// What the page at such an address says: true for a page of a chapter, false for a chapter of a series with a number as
-// its name. Its own label counts first, then the labels of its links to other chapters.
+// What the page at such an address says: true for a page of a chapter, false for a chapter behind the number of a series
+// or volume. Its own label counts first, then the labels of its links to other chapters.
 export function showsLaterPage(signals: CaptureSignals): boolean | undefined {
     const url = new URL(signals.url)
     const read = chapterOfPage(url.pathname)
@@ -619,8 +640,10 @@ export function showsLaterPage(signals: CaptureSignals): boolean | undefined {
     for (const { href, text } of signals.links) {
         const number = labelledChapter(text)
         const path = number === undefined || href.length > MAX_LINK_LENGTH ? undefined : pathOf(href, url)
-        const under = [read.chapter, read.series].find(folder => path?.startsWith(`${folder}/`))
-        if (under && numberIn(path!.slice(under.length + 1).split("/")[0]) === number) return under === read.series
+        if (!path?.startsWith(`${read.folder}/`)) continue
+        const [first, second] = path.slice(read.folder.length + 1).split("/")
+        const isChapter = numberIn(first) === number
+        if (isChapter !== (second !== undefined && numberIn(second) === number)) return isChapter
     }
     return undefined
 }
@@ -790,7 +813,7 @@ function draftShape(pathname: string, asPage: boolean, everyForm: boolean, anyFi
         const paged =
             asPage ||
             (segs.length >= 4 &&
-                isBehindNumbered(segs.at(-3)!) &&
+                (isBehindNumbered(segs.at(-3)!) || isVolumeAt(segs, segs.length - 3)) &&
                 NUMERIC_SEGMENT.test(segs.at(-2)!) &&
                 PAGE_SEGMENT.test(segs.at(-1)!))
         const last = segs.length - (paged ? 2 : 1)

@@ -133,9 +133,9 @@ export const isOwnPiece = (title: { sourceMangaId?: string | undefined; mangaUrl
 
 export type ShownChapter = { url: string; firstPage?: string }
 
-// The chapter a page shows. An address that ends in two numbers can be a page of the chapter or a chapter of a series that
-// has a number as its name: what the page says tells which, or else the titles of the library. Undefined when neither
-// does, so no series is filed under the number of a chapter. `firstPage` is set for a page: the path to draft its site from.
+// The chapter a page shows. An address that ends in two numbers can be a page of the chapter or a chapter of a series or
+// volume that has a number as its name: what the page says tells which, or else the library. Undefined when neither does,
+// so no series is filed under the number of a chapter. `firstPage` is set for a page: the path to draft its site from.
 export async function chapterShownAt(
     rawUrl: string,
     readPage: () => Promise<CaptureSignals | undefined> = async () => undefined
@@ -148,8 +148,10 @@ export async function chapterShownAt(
     const titles = await db.manga.where("sourceId").anyOf(ids).toArray()
     const holds = (series: string) =>
         titles.some(({ mangaUrl = "" }) => URL.canParse(mangaUrl) && pathOf(mangaUrl) === series)
-    const isSeries = holds(read.series)
-    const isNumbered = holds(read.chapter)
+    // Behind a language both are of one series, and only a chapter the library has by now tells which.
+    const isOneSeries = read.folder !== read.series
+    const isSeries = isOneSeries ? await isHeld(new URL(read.chapter, url)) : holds(read.series)
+    const isNumbered = isOneSeries ? await isHeld(url) : holds(read.chapter)
     // Releases up to 0.35.3 made a title of a chapter read from its second page on, so holding both says nothing.
     const page = isSeries && !isNumbered ? undefined : await readPage()
     const isPage =
@@ -160,6 +162,11 @@ export async function chapterShownAt(
     // Without a page it is the chapter on any site, unless the site writes the first one too.
     if (!/\/0*1$/.test(path)) url.pathname = read.chapter
     return { url: url.toString(), firstPage: `${read.chapter}/1` }
+}
+
+const isHeld = async ({ origin, pathname }: URL): Promise<boolean> => {
+    const address = origin + pathname.replace(/\/+$/, "")
+    return (await db.chapters.where("url").anyOf(address, `${address}/`).count()) > 0
 }
 
 // The folders and name of the series an address is in, whatever volume or language stands behind the name.
@@ -191,8 +198,10 @@ export async function detectedPageIn({ url: rawUrl, firstPage }: ShownChapter): 
     const listing = titles.filter(({ id }) => listed.some(row => row.mangaId === id))
     // The address of a title can be the folder of others: of a season of it, or of other series.
     const series = seriesOf(page.mangaUrl)
+    // A number as its last folder is a volume only on a site that has them there, and else a chapter once taken for one.
+    const isNumbered = (address: string) => /\/\d+$/.test(pathOf(address))
     const same = titles
-        .filter(({ mangaUrl }) => seriesOf(mangaUrl) === series)
+        .filter(({ mangaUrl }) => seriesOf(mangaUrl) === series && isNumbered(mangaUrl) === isNumbered(page.mangaUrl))
         .sort((a, b) => b.read - a.read || (a.id < b.id ? -1 : 1))
     const holding = same
         .filter(({ mangaUrl }) => `${pathOf(rawUrl)}/`.startsWith(`${pathOf(mangaUrl)}/`))

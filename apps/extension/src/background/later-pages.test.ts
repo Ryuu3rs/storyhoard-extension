@@ -21,7 +21,9 @@ const FORMS: Record<string, Form> = {
     "a page word behind the chapter": { chapter: n => `chapter-${n}`, page: (n, page) => `chapter-${n}/page-${page}` },
     "a page folder": { chapter: n => `chapter-${n}`, page: (n, page) => `chapter-${n}/page/${page}` },
     "two bare numbers": { chapter: n => `${n}`, page: (n, page) => `${n}/${page}` },
-    "two bare numbers, the first page too": { chapter: n => `${n}/1`, page: (n, page) => `${n}/${page}` }
+    "two bare numbers, the first page too": { chapter: n => `${n}/1`, page: (n, page) => `${n}/${page}` },
+    "two bare numbers behind a language": { chapter: n => `en/${n}`, page: (n, page) => `en/${n}/${page}` },
+    "two bare numbers behind another one": { chapter: n => `fr/${n}`, page: (n, page) => `fr/${n}/${page}` }
 }
 const BARE = Object.keys(FORMS).filter(form => form.startsWith("two bare"))
 const SERIES: Record<string, string> = { "lantern-keeper": "Lantern Keeper", "iron-harbor": "Iron Harbor" }
@@ -186,13 +188,69 @@ describe.each(BARE)("a page of a site that writes %s", name => {
         expect([rowsOf(device, "manga"), rowsOf(device, "archProfiles")]).toEqual([[], []])
     })
 
-    it("belongs to the series the library has, whatever it says", async () => {
+    it("belongs to the chapter the library has, whatever it says", async () => {
+        const worker = await startWorker(ENTRY, web)
+        await worker.visit(at(86))
+        says = "nothing"
+        await worker.visit(at(86, 3))
+        expect(titlesOf(await worker.save())).toEqual([
+            [`detected:${HOST}:manga:lantern-keeper`, expect.any(String), 86]
+        ])
+    })
+})
+
+it.each(BARE.filter(form => !form.includes("behind")))(
+    "a page of a site that writes %s belongs to the series the library has, whatever it says",
+    async name => {
+        form = FORMS[name]!
         const worker = await startWorker(ENTRY, web)
         await worker.visit(address("lantern-keeper", "84/1"))
         says = "nothing"
         await worker.visit(at(86, 3))
         await added(worker, at(87, 5))
         expect(titlesOf(await worker.save())).toEqual([[`${HOST}:manga:lantern-keeper`, "Lantern Keeper", 87]])
+    }
+)
+
+// The same two numbers behind a language can be a volume and its chapter.
+describe("a volume without a word behind a language", () => {
+    const chapters = [
+        [0, 1],
+        [0, 2],
+        [1, 3],
+        [1, 4],
+        [2, 5]
+    ]
+    const at = (n: number, series = "lantern-keeper", page = "") =>
+        `https://${HOST}/read/${series}/en/${chapters.find(([, chapter]) => chapter === n)!.join("/")}${page}`
+    const web = {
+        page: (url: string): WebPage | undefined => {
+            const [, , series = "", , volume, chapter] = new URL(url).pathname.split("/")
+            const title = SERIES[series]
+            const links = chapters.map(([, n]) => ({ href: at(n!, series), text: `Chapter ${n}` }))
+            if (!title) return undefined
+            if (volume === undefined) return { title, links }
+            return { title: `${title} Vol. ${volume} Chapter ${chapter}`, links: [], reader: true }
+        }
+    }
+
+    it("is part of its series while the site is not added, and when it is", async () => {
+        const worker = await startWorker(ENTRY, web)
+        for (const n of [2, 3]) await worker.visit(at(n))
+        await worker.visit(at(2, "iron-harbor"))
+        expect(titlesOf(await worker.save())).toEqual([
+            [`detected:${HOST}:manga:iron-harbor`, expect.any(String), 2],
+            [`detected:${HOST}:manga:lantern-keeper`, expect.any(String), 3]
+        ])
+        await added(worker, at(4))
+        await worker.visit(at(4, "lantern-keeper", "/7"))
+        await worker.visit(at(3, "iron-harbor"))
+        expect(titlesOf(await worker.save())).toEqual([
+            [`${HOST}:manga:iron-harbor`, "Iron Harbor", 3],
+            [`${HOST}:manga:lantern-keeper`, "Lantern Keeper", 4]
+        ])
+        const { status } = await worker.check()
+        expect(status).toMatchObject({ failed: 0, emptyLists: {} })
     })
 })
 

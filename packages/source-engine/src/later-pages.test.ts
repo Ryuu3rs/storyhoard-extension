@@ -1,4 +1,6 @@
 import { describe, expect, it } from "vitest"
+import { addressNumberText } from "./address-number"
+import { cpuMs } from "./cpu-time.test-support"
 import {
     chapterOfPage,
     deriveChapterShape,
@@ -34,7 +36,12 @@ describe("chapterOfPage", () => {
         ["/manga/drama/lantern/86/3", "/manga/drama/lantern", "/manga/drama/lantern/86"],
         ["/manga/it/86/3", "/manga/it", "/manga/it/86"]
     ])("%s can be a page of a chapter", (path, series, chapter) => {
-        expect(chapterOfPage(path)).toEqual({ series, chapter })
+        expect(chapterOfPage(path)).toEqual({ series, folder: series, chapter })
+    })
+
+    it.each(["en", "fr", "pt-br"])("behind the language %s it is a page or a volume of the same series", language => {
+        const folder = `/read/lantern/${language}`
+        expect(chapterOfPage(`${folder}/2/3`)).toEqual({ series: "/read/lantern", folder, chapter: `${folder}/2` })
     })
 
     it.each([
@@ -42,7 +49,8 @@ describe("chapterOfPage", () => {
         ["/manga/lantern/volume-2/8/3", "says itself that it is one"],
         ["/manga/lantern/volume-2/8", "has a volume"],
         ["/toon/lantern/season-2/8", "has a season"],
-        ["/read/lantern/en/0/14/", "has a volume without a word"],
+        ["/read/lantern/en/0/14/3", "has a volume without a word"],
+        ["/read/en/2/3", "has its language where a series would be"],
         ["/manga/86/3", "has its series right under the folder of the site"],
         ["/manga/drama/86/3", "has its series under a genre"],
         ["/manga/list/86/3", "has its series under a folder of the site"],
@@ -76,6 +84,18 @@ describe("showsLaterPage", () => {
         expect(says(page)).toBe(expected)
     })
 
+    it.each<[string, Partial<CaptureSignals>, boolean | undefined]>([
+        ["its title names the first number", { docTitle: "Lantern Chapter 2" }, true],
+        ["its title names the last number", { docTitle: "Lantern Vol. 2 Chapter 3" }, false],
+        ["it links to chapters without a volume", link("/read/lantern/en/4", "Chapter 4"), true],
+        ["it links to chapters of volumes", link("/read/lantern/en/1/9", "Chapter 9"), false],
+        ["it links to a chapter of the number of its volume", link("/read/lantern/en/1/1", "Chapter 1"), undefined],
+        ["it links to chapters in another language", link("/read/lantern/fr/4", "Chapter 4"), undefined],
+        ["it says nothing", {}, undefined]
+    ])("behind a language when %s", (_, page, expected) => {
+        expect(says(page, "/read/lantern/en/2/3")).toBe(expected)
+    })
+
     it("knows a half chapter by its own number or the whole one", () => {
         expect(says({ docTitle: "Lantern Chapter 11.5" }, "/manga/lantern/11-5/3")).toBe(true)
         expect(says({ docTitle: "Lantern Chapter 11" }, "/manga/lantern/11-5/3")).toBe(true)
@@ -83,6 +103,29 @@ describe("showsLaterPage", () => {
 
     it("cannot tell page 5 of chapter 5 by its number", () => {
         expect(says({ docTitle: "Lantern Chapter 5" }, "/manga/lantern/5/5")).toBeUndefined()
+    })
+})
+
+describe("a volume without a word", () => {
+    it.each<[string, string, number]>([
+        ["/read/lantern/en/0/14", "lantern", 14],
+        ["/read/lantern/en/12/140/3", "lantern", 140],
+        ["/manga/drama/en/2/3", "2", 3]
+    ])("%s is chapter %s of %s", (path, slug, number) => {
+        const shape = deriveChapterShape(path)
+        expect([shape?.slug, Number(shape && addressNumberText(shape.chapterMatch, path))]).toEqual([slug, number])
+    })
+
+    it("costs in step with the length of the address", () => {
+        const path = `/read/lantern${"/en/0".repeat(400)}/14`
+        let best = Infinity
+        for (let run = 0; run < 5; run++) {
+            const started = cpuMs()
+            chapterOfPage(path)
+            deriveChapterShape(path)
+            best = Math.min(best, cpuMs() - started)
+        }
+        expect(best).toBeLessThan(100)
     })
 })
 
