@@ -86,7 +86,7 @@ const { refreshExternalMangaMetadata } = await import("../on-page")
 const { nameTitleFromPage, repairSiteWideStubs } = await import("../on-page/capture")
 const { resolveSource } = await import("../titles/source-resolver")
 const { importHandlers } = await import("../imports/handlers")
-const { applyUpdateCheckResult } = await import("../../core/repositories/library")
+const { applyUpdateCheckResult, useListedLatest } = await import("../../core/repositories/library")
 const titles = await import("../../core/repositories/titles")
 const { runAniListImport, runAniListSync } = await import("../anilist/handlers")
 const { detectedPageFor } = await import("../sources")
@@ -6689,6 +6689,64 @@ describe("a site's list that ends below the chapter one device read", () => {
             for (const device of [a, b]) await settled(device)
         }
     )
+})
+
+describe("a latest chapter the reader takes back to the site's number on one device", () => {
+    const id = "demo:manga:m"
+    const series = "https://demo.example/manga/m"
+    const chapter = (n: number) => ({
+        ...{ id: `demo:chapter:m:${n}`, mangaId: id, sourceId: "demo" },
+        ...{ title: `Ch.${n}`, url: `${series}/chapter-${n}`, sortKey: n }
+    })
+    it.each(SEEDS)("is taken back on both, whatever they do meanwhile (seed %s)", async seed => {
+        const [a, b] = await startWith(
+            title(id, {
+                ...{ sourceMangaId: "m", mangaUrl: series, sourceUrl: chapter(110).url, latestChapterNumber: 110 },
+                ...{ lastReadChapterNumber: 11, lastReadAt: 1 }
+            })
+        )
+        for (const device of [a, b])
+            await on(device, async () => {
+                await db.chapters.bulkPut([11, 12, 110].map(chapter))
+                await db.manga.update(id, { lastReadChapterId: chapter(11).id, latestChapterId: chapter(110).id })
+            })
+        const told: number[] = []
+        const check = (device: Device, end = 12) =>
+            on(device, async () => {
+                tick()
+                const result = await applyUpdateCheckResult({
+                    ...{ mangaId: id, chapters: [chapter(11), chapter(12), chapter(end)], latest: chapter(end) },
+                    ...{ previousLatestChapterId: undefined, previousLatestChapterNumber: undefined },
+                    profileListed: true
+                })
+                if (result.advanced) told.push(end)
+            })
+        const read = (device: Device) =>
+            on(device, () => {
+                tick()
+                return trackExternalChapter({
+                    ...{ url: chapter(12).url, sourceId: "demo", number: 12, createIfMissing: false },
+                    mangaInfo: { sourceMangaId: "m", mangaUrl: series }
+                })
+            })
+        const steps = [
+            () => (tick(), on(a, () => useListedLatest(id, 12))),
+            ...[() => read(b), () => on(b, () => rateHere(id, 4)), () => check(a), () => check(b)],
+            ...[() => sync(a), () => sync(b), () => sync(a)]
+        ]
+        for (const step of shuffle<() => Promise<unknown>>(steps, rng(seed))) await step()
+        await converge(a, b)
+        const everywhere = () => [a.manga[0], b.manga[0], account.rows.get(id)]
+        for (const row of everywhere())
+            expect(row).toMatchObject({ latestChapterNumber: 12, lastReadChapterNumber: 12, rating: 4 })
+        expect(told).toEqual([])
+        for (const device of [a, b]) await check(device, 13)
+        await converge(a, b)
+        for (const row of everywhere())
+            expect(row).toMatchObject({ latestChapterNumber: 13, lastReadChapterNumber: 12 })
+        expect(told).toEqual([13, 13])
+        for (const device of [a, b]) await settled(device)
+    })
 })
 
 describe("a chapter the site links as 10, 010 and 10.0, on two devices", () => {

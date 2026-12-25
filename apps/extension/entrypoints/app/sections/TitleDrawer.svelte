@@ -20,6 +20,7 @@
     import type { SearchResult } from "./DiscoverSection.svelte"
     import CoverLoader from "../CoverLoader.svelte"
     import FindSource from "../FindSource.svelte"
+    import ShortListNote from "../ShortListNote.svelte"
     import TitleSources from "../TitleSources.svelte"
 
     const settings = $derived(settingsStore.value)
@@ -630,6 +631,7 @@
                                 {checkLine ?? caughtUpLine(detailManga)}
                             {/if}
                         </span>
+                        {#key detailManga.id}<ShortListNote status={updateStatus} mangaId={detailManga.id} />{/key}
                     </div>
                     <button type="button" class="detail-wide" onclick={() => detailManga && openInReader(detailManga)}
                         >Continue reading</button>

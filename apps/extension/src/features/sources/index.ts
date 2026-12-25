@@ -18,7 +18,7 @@ export {
 } from "./arch-sources"
 export { forgetOpened } from "./every-chapter-form"
 export { DETECTED_SOURCE_PREFIX, detectedPageFor, isDetectedSourceId } from "./detected-site"
-export { isHostnameTitle } from "./fix-it-groups"
+export { isHostnameTitle, type ListRow } from "./fix-it-groups"
 export { adoptFormerSeriesEntries, followMovedSeries, isSeriesGone } from "./moved-series"
 export {
     OFFICIAL_SITES_DEFAULT,

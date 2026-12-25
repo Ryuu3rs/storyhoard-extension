@@ -20,12 +20,14 @@
         waitingLine,
         siteProblemCount,
         siteTitleNames,
+        SITE_TITLE_PREVIEW,
         type CheckRun,
         type FixTitle,
         type SiteTitles,
         type UpdateStatusLike
     } from "../../src/features/sources/fix-it-groups"
     import { isCheckDead } from "../../src/features/updates/update-schedule"
+    import ShortListNote from "./ShortListNote.svelte"
 
     // What the last update check could not do, sorted by the action that fixes it. Each group has one
     // button that acts on the whole group, and every title opens its own details in place.
@@ -888,6 +890,9 @@
                             onclick={() => hide([key])}>×</button>
                     </div>
                     {@render siteTitleLine(row, key)}
+                    {#each row.mangaIds.slice(0, expanded[key] ? undefined : SITE_TITLE_PREVIEW) as mangaId (mangaId)}
+                        <ShortListNote {status} {mangaId} name={titleOf(mangaId)?.trim() || "Untitled"} />
+                    {/each}
                     {#if row.until !== undefined}<p class="muted fixit-note" data-fixit-unread>
                             {waitingLine(row.until, Date.now(), true)}
                         </p>{/if}

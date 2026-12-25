@@ -1350,6 +1350,39 @@ export async function applyUpdateCheckResult(input: {
     return { advanced, stoppedShort, superseded }
 }
 
+// The reader says the latest chapter saved for a title is not real: the title goes back to `number`, the last one its
+// site listed, and the chapters above it go, except any that was read or bookmarked. A title read past that number
+// stays as it is. Tells whether anything changed.
+export async function useListedLatest(mangaId: string, number: number): Promise<boolean> {
+    return trackTitles(
+        [mangaId],
+        () =>
+            db.transaction("rw", [db.chapters, db.manga, db.progress, db.historyEvents, db.pageBookmarks], async () => {
+                const title = await db.manga.get(mangaId)
+                if (!title || !(title.latestChapterNumber! > number) || title.lastReadChapterNumber! > number)
+                    return false
+                const rows = await db.chapters.where("mangaId").equals(mangaId).toArray()
+                const marks = [db.progress, db.historyEvents, db.pageBookmarks].map(async table => {
+                    const marked = await (table as typeof db.progress).where("mangaId").equals(mangaId).toArray()
+                    return marked.map(mark => mark.chapterId)
+                })
+                const kept = new Set((await Promise.all(marks)).flat())
+                const isUnreal = (row: ChapterRecord) =>
+                    isNumberedChapter(row.sortKey) && row.sortKey > number && !kept.has(row.id)
+                await db.chapters.bulkDelete(rows.filter(isUnreal).map(row => row.id))
+                const latest = rows.find(row => row.sortKey === number)
+                const now = Date.now()
+                await db.manga.update(mangaId, {
+                    ...applyLatest(title.latestChapterNumber, { chapterId: latest?.id, number }, now, { isNew: false }),
+                    ...(latest ? { sourceUrl: latest.url } : {}),
+                    updatedAt: now
+                })
+                return true
+            }),
+        ["chapters"]
+    )
+}
+
 export type SampleEntry = {
     manga: LibraryManga
     chapterUrl: string

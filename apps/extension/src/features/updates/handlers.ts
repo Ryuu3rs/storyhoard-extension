@@ -3,7 +3,7 @@ import { sourceRegistry } from "@amr/sources"
 import { isNumberedChapter, latestNumberedChapter, SourceChallengeError, SourceRequestError } from "@amr/source-sdk"
 import { normalizeTitle } from "@amr/normalize"
 import { db, type LibraryManga } from "../../core/db/database"
-import { applyUpdateCheckResult } from "../../core/repositories/library"
+import { applyUpdateCheckResult, useListedLatest } from "../../core/repositories/library"
 import { recordMetadataLookup, setGenres, type MetadataFound } from "../../core/repositories/titles"
 import {
     chaptersForUpdateCheck,
@@ -37,6 +37,7 @@ import {
     resolveGenresFor,
     rollBackHealedRecipe,
     searchManga,
+    type ListRow,
     type ProfileRunObservation
 } from "../sources"
 import { findMissingCover, mayFillCover, saveCoverImage } from "../library"
@@ -472,6 +473,10 @@ async function checkedLibrary(moved: ReadonlySet<string> = new Set()): Promise<C
             }
             return perSite.get(sourceId) ?? 0
         },
+        loweredTo: id => {
+            const { latestResetAt, latestChapterNumber = 0, lastReadChapterNumber = 0 } = titles.get(id) ?? {}
+            return latestResetAt === undefined ? undefined : Math.max(latestChapterNumber, lastReadChapterNumber)
+        },
         sampleOf: (id, origin) => {
             const title = titles.get(id)
             const link = detected.get(id) ?? links.get(id)
@@ -486,7 +491,7 @@ const verifySample = (title: LibraryManga, link: SourceLinkRecord, origin: strin
     return { openUrl: /^https?:\/\//i.test(url) ? url : origin, sampleTitle: title.title }
 }
 
-const SETTLING_FIELDS = ["sourceId", "sourceMangaId", "manualTracking", "onHold"]
+const SETTLING_FIELDS = ["sourceId", "sourceMangaId", "manualTracking", "onHold", "latestResetAt"]
 const SETTLE_DELAY_MS = 250
 
 // Keeps the stored problems to titles that are still checked, while the app is open on them.
@@ -817,7 +822,7 @@ async function runUpdateCheck(sourceIds: string[] | undefined, scheduled: boolea
         // already has (a list that only shows its first page, say). New chapters past that point cannot be
         // seen from it, so it is surfaced too, and the title keeps the latest chapter it knew.
         const shortListCounts = new Map<string, number>()
-        const listTitles: Array<{ mangaId: string; sourceId: string; kind: "empty" | "short" | "visit" }> = []
+        const listTitles: ListRow[] = []
         // Per profile source: titles whose list was read this run, and how many came back empty or short.
         const profileRuns = new Map<string, ProfileRunObservation>()
         const noteProfileRun = (sourceId: string, outcome: "ok" | "empty" | "short") => {
@@ -1126,7 +1131,16 @@ async function runUpdateCheck(sourceIds: string[] | undefined, scheduled: boolea
                     else noteProfileRun(link.sourceId, stoppedShort ? "short" : "ok")
                     if (stoppedShort) {
                         shortListCounts.set(item.sourceId, (shortListCounts.get(item.sourceId) ?? 0) + 1)
-                        listTitles.push({ mangaId: item.id, sourceId: item.sourceId, kind: "short" })
+                        const listed = latest!.sortKey
+                        const { latestChapterNumber: saved = 0, lastReadChapterNumber: read = 0 } =
+                            (await db.manga.get(item.id)) ?? item
+                        listTitles.push({
+                            mangaId: item.id,
+                            sourceId: item.sourceId,
+                            kind: "short",
+                            listed,
+                            ...(saved > listed && read <= listed ? { saved } : {})
+                        })
                         diag.warn("update-check", `chapter list stops short for ${item.sourceId}`, {
                             mangaId: item.id
                         })
@@ -1921,6 +1935,13 @@ export const updatesSourcesHandlers: HandlerMap = {
     "updates:repair-chapter-numbers": async () => await repairMangahubChapterNumbers(),
     "updates:new-chapters": async request => {
         return await newChaptersFor(request.mangaId)
+    },
+    // The reader takes the number the site's list ended at in the last check over a higher one the title is saved with.
+    "updates:use-listed-number": async ({ mangaId }) => {
+        const row = (await statusWithSiteOffTitles())?.listTitles?.find(title => title.mangaId === mangaId)
+        const isUsed = typeof row?.["listed"] === "number" && (await useListedLatest(mangaId, row["listed"]))
+        if (isUsed) await statusWithSiteOffTitles()
+        return isUsed
     },
     // When a title was last checked, or null for one that never was or that no site reads any more.
     "updates:last-checked": async request => {
