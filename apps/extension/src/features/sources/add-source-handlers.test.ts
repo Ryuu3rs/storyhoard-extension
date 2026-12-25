@@ -653,6 +653,43 @@ describe("upgrading a tracking-only seeded stand-in", () => {
         expect(await db.archProfiles.count()).toBe(1)
     })
 
+    // Two popups on the site: the first one's page cannot be read, the second gives the site its list meanwhile.
+    async function upgradeWhileAnotherFails(onceWorked: () => Promise<unknown>): Promise<boolean> {
+        const origins = ["https://seed.example/*"]
+        await installSeed()
+        await permissions.request({ origins })
+        probeSourceMock.mockImplementation(async (profile: SiteProfile) => ({
+            ok: true,
+            effectiveOrigin: profile.origin,
+            originCorrected: false,
+            profile,
+            stages: [{ stage: "chapters", ok: true, detail: "2 chapter(s)" }],
+            chapters: [1, 2].map(n => ({ url: `https://seed.example/manga/demo-title/chapter-${n}`, sortKey: n }))
+        }))
+        let unreadable!: () => void
+        captureTabSignalsMock.mockReturnValueOnce(new Promise(resolve => (unreadable = () => resolve(undefined))))
+        const failing = addSourceFromTab({ url: SEED_CHAPTER_URL, tabId: 7, grantedOrigins: origins })
+        await vi.waitFor(() => expect(captureTabSignalsMock).toHaveBeenCalled())
+        expect(await addSourceFromTab({ url: SEED_CHAPTER_URL, tabId: 7 })).toMatchObject({ ok: true, upgraded: true })
+        await onceWorked()
+        unreadable()
+        expect(await failing).toMatchObject({ ok: false, reason: "unreadable" })
+        return permissions.contains({ origins })
+    }
+
+    it("keeps its access when another popup, the one that was given it, fails afterwards", async () => {
+        expect(await upgradeWhileAnotherFails(async () => undefined)).toBe(true)
+    })
+
+    it("does not keep the access of a failed upgrade when the site was seen without its list again since", async () => {
+        const again = async () => {
+            await putArchProfile(SEED_ID, seedProfile(), "seed")
+            registerProfile(seedProfile())
+            expect(await detectSource({ url: SEED_CHAPTER_URL, tabId: 7 })).toMatchObject({ upgrade: true })
+        }
+        expect(await upgradeWhileAnotherFails(again)).toBe(false)
+    })
+
     it("never replaces a user-added profile, even one without a chapter list", async () => {
         await installSeed("user")
         const result = await addSourceFromTab({ url: SEED_CHAPTER_URL, tabId: 7 })
