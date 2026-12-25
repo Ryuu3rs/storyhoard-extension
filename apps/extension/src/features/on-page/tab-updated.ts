@@ -2,6 +2,7 @@ import { looksLikeChapterUrl, looksLikeReaderPage } from "@amr/source-engine"
 import {
     addSourceFromTab,
     captureTabSignals,
+    chapterBesideSeries,
     deriveSeedListOnVisit,
     detectedPageFor,
     findSource,
@@ -19,6 +20,7 @@ import {
     sourceAddressFor
 } from "../sources"
 import { chapterUrlWithoutPage } from "../../core/chapter-urls"
+import { trackExternalChapter } from "../../core/repositories/chapters"
 import { getSettings } from "../../settings"
 import { captureChapter, clearAddAvailableBadge, nameTitleFromTab, setAddAvailableBadge } from "./capture"
 import { injectPanelForTab } from "./panel-injection"
@@ -210,6 +212,19 @@ async function recordOnceLinked(tabId: number, rawUrl: string, delays: readonly 
     }
 }
 
+// A chapter that has the address of a series on its site is recorded once its page shows that it is one.
+async function recordBesideSeries(tabId: number, rawUrl: string, delays: readonly number[]): Promise<void> {
+    if (!looksLikeChapterUrl(rawUrl)) return
+    for (const delay of delays) {
+        if (delay > 0) await new Promise<void>(resolve => setTimeout(resolve, delay))
+        const chapter = await chapterBesideSeries(new URL(rawUrl), tabId)
+        if (!chapter) continue
+        const { markReadOnVisit } = await getSettings()
+        await trackExternalChapter({ ...chapter, completed: markReadOnVisit, createIfMissing: false })
+        return
+    }
+}
+
 // A site was added or turned on from one tab: its chapters already open in other tabs get no event of their own, so
 // they get the site's panel here. The page the add was asked from is handled by the add itself, and a page still
 // loading by its "complete" event.
@@ -306,6 +321,7 @@ export async function handleTabUpdated(
                 console.warn("[AMR] Working out a site's chapter list failed", error)
             })
         } else {
+            void recordBesideSeries(tabId, tab.url, [0, ...RECHECK_DELAYS_MS]).catch(() => {})
             await offerAddIfReader(tabId, tab.url)
         }
         return
@@ -317,6 +333,8 @@ export async function handleTabUpdated(
         if (isChapterOfKnownSource(changeInfo.url)) {
             void nameTitleFromTab(tabId, changeInfo.url, SPA_SETTLE_MS).catch(() => {})
             void recordOnceLinked(tabId, changeInfo.url, [SPA_SETTLE_MS, ...RECHECK_DELAYS_MS]).catch(() => {})
+        } else {
+            void recordBesideSeries(tabId, changeInfo.url, [SPA_SETTLE_MS, ...RECHECK_DELAYS_MS]).catch(() => {})
         }
         await offerAfterSettle(tabId, changeInfo.url)
     }

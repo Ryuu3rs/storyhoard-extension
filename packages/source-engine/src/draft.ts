@@ -598,6 +598,11 @@ export function chapterOfPage(pathname: string): { series: string; chapter: stri
     return { series: pathTo(at - 1), chapter: pathTo(at) }
 }
 
+// The number of the chapter a text names, when it has a word for one ("Chapter 86", not "Page 3").
+export function labelledChapter(text = ""): number | undefined {
+    return LABELLED_CHAPTER.test(text) ? parseChapterLabel(text).number : undefined
+}
+
 // What the page at such an address says: true for a page of a chapter, false for a chapter of a series with a number as
 // its name. Its own label counts first, then the labels of its links to other chapters.
 export function showsLaterPage(signals: CaptureSignals): boolean | undefined {
@@ -606,14 +611,13 @@ export function showsLaterPage(signals: CaptureSignals): boolean | undefined {
     if (!read) return undefined
     const numberIn = (segment = "") => Number(segment.replace(/[_-]/, "."))
     const [chapter = NaN, page = NaN] = url.pathname.split("/").filter(Boolean).slice(-2).map(numberIn)
-    const labelled = (text = "") => (LABELLED_CHAPTER.test(text) ? parseChapterLabel(text).number : undefined)
     for (const text of [signals.activeChapterText, signals.docTitle, signals.ogTitle]) {
-        const number = labelled(text)
+        const number = labelledChapter(text)
         const isChapter = number === chapter || number === Math.floor(chapter)
         if (isChapter !== (number === page)) return isChapter
     }
     for (const { href, text } of signals.links) {
-        const number = labelled(text)
+        const number = labelledChapter(text)
         const path = number === undefined || href.length > MAX_LINK_LENGTH ? undefined : pathOf(href, url)
         const under = [read.chapter, read.series].find(folder => path?.startsWith(`${folder}/`))
         if (under && numberIn(path!.slice(under.length + 1).split("/")[0]) === number) return under === read.series

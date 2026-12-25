@@ -39,6 +39,7 @@ export {
     deriveChapterShape,
     chapterOfPage,
     firstPagesOf,
+    labelledChapter,
     showsLaterPage,
     readChapterAddress,
     isChapterPost,

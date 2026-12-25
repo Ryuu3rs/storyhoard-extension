@@ -127,16 +127,15 @@ describe("a site whose chapter pages sit beside its series pages", () => {
         sourceRegistry.unregister(E_ID)
     })
 
-    // Wanted, not built: a page the series pattern also claims teaches nothing until learning is confirmed.
-    it.fails("learns /manga/<slug>-chapter-<n> from a title in the library", async () => {
+    it("learns nothing from /manga/<slug>-chapter-<n> of a title in the library", async () => {
         await db.manga.put(pulled("e1", E_ID, `https://${E_HOST}/manga/demo-title`))
         await turnedOn()
 
         const chapter = `https://${E_HOST}/manga/demo-title-chapter-5`
         await handleTabUpdated(7, { url: chapter }, { url: chapter })
 
-        expect(findSource(new URL(chapter))?.match(new URL(chapter))).toBe("chapter")
-        expect(findSource(new URL(chapter))?.match(new URL(`https://${E_HOST}/manga/demo-title`))).toBe("manga")
+        expect((await db.archProfiles.get(E_ID))?.learnedChapters).toBeUndefined()
+        expect(findSource(new URL(chapter))?.match(new URL(chapter))).toBe("manga")
     })
 
     it("learns nothing from the series page of a library title whose name ends in a chapter word", async () => {

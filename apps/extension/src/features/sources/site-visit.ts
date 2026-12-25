@@ -1,8 +1,19 @@
-import { chapterOfPage, isNonReaderSeries, showsLaterPage, type SiteAdapter } from "@amr/source-engine"
+import {
+    chapterOfPage,
+    isNonReaderSeries,
+    labelledChapter,
+    looksLikeReaderPage,
+    showsLaterPage,
+    type CaptureSignals,
+    type SiteAdapter
+} from "@amr/source-engine"
 import type { SourceAdapter } from "@amr/source-sdk"
 import { sourceRegistry } from "@amr/sources"
+import { seriesMatchers } from "../../core/chapter-urls"
 import { db } from "../../core/db/database"
 import { captureTabSignals, isProfileSource, sourceAddressFor } from "./arch-sources"
+import { detectedPageFor } from "./detected-site"
+import { findSource } from "./sources"
 import { titleAt } from "./title-on-site"
 
 export const isReadSource = (sourceId: string): boolean => sourceRegistry.get(sourceId) !== undefined
@@ -40,12 +51,39 @@ export async function linksToItsSeries(source: SourceAdapter, url: URL, tabId: n
     const page = await captureTabSignals(tabId)
     if (!page || pathOf(sourceAddressFor(page.url)) !== pathOf(url.toString())) return false
     if (chapterOfPage(url.pathname) && showsLaterPage(page) !== false) return false
-    const links = page.links.some(({ href }) => {
-        const to = URL.canParse(href, page.url) ? new URL(href, page.url) : undefined
-        return to !== undefined && to.host === new URL(page.url).host && pathOf(to.href) === pathOf(series)
-    })
+    const links = linksTo(page, series)
     if (links) linkedSeries.add(series)
     return links
+}
+
+function linksTo(page: CaptureSignals, address: string): boolean {
+    return page.links.some(({ href }) => {
+        const to = URL.canParse(href, page.url) ? new URL(href, page.url) : undefined
+        return to !== undefined && to.host === new URL(page.url).host && pathOf(to.href) === pathOf(address)
+    })
+}
+
+// The chapter a page shows whose address stands beside the series pages of its site, where a series can have one like it
+// ("/manga/lantern-chapter-5"), so the site cannot be read by it. It is one when all of the address in front of the
+// chapter word is that of a title of the library, and the page is a reader that links to this title and names the same
+// chapter. The address of another title is never a chapter.
+export async function chapterBesideSeries(url: URL, tabId: number) {
+    const source = findSource(url)
+    if (!source || !isProfileSource(source.manifest.id) || source.match(url) !== "manga") return undefined
+    const read = detectedPageFor(url.toString())
+    const number = read?.numberFromUrl ? read.numberOf(url) : undefined
+    if (!read || number === undefined) return undefined
+    const titles = await db.manga.where("sourceId").equals(source.manifest.id).toArray()
+    const at = (address: string) =>
+        titles.filter(({ mangaUrl = "" }) => URL.canParse(mangaUrl) && pathOf(mangaUrl) === pathOf(address))
+    const [title, ...others] = at(read.mangaUrl)
+    if (!title || others.length > 0 || at(url.toString()).length > 0) return undefined
+    const page = await captureTabSignals(tabId)
+    if (!page || pathOf(page.url) !== pathOf(url.toString()) || !looksLikeReaderPage(page)) return undefined
+    const named = [page.activeChapterText, page.docTitle, page.ogTitle].map(labelledChapter)
+    if (named.find(label => label !== undefined) !== number || !linksTo(page, read.mangaUrl)) return undefined
+    const mangaInfo = { sourceMangaId: title.sourceMangaId ?? read.sourceMangaId, mangaUrl: read.mangaUrl }
+    return { ...visitTo(source, url.toString()), number, mangaInfo, matchers: seriesMatchers(source) }
 }
 
 // A visit to an address of this source, as isOnAnotherSite and trackExternalChapter take it.

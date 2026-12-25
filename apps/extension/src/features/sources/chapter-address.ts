@@ -92,8 +92,8 @@ function isSiteDirectory(
 // the address ends at the chapter: after its number, in its own segment, only what a drafted chapter shape reads as
 // the chapter (isChapterPost), then at most two segments of the words above, or one that marks its first page: a
 // site can write that on every chapter ("/chapter-4/page-1"), and a shape drafted from it reads no later page.
-// Undefined for an address that goes on (a second page of the chapter, its comments) or that the pattern does
-// not read. Keyed so a code or hash the site changes on its own does not make it another series. Only for telling
+// Undefined for an address that goes on (a second page of the chapter, its comments), that the pattern does not read,
+// or that is the one of a title ("/manga/lantern-chapter-5" can be a series beside "/manga/lantern"). Keyed so a code or hash the site changes on its own does not make it another series. Only for telling
 // whether a page is a chapter of a known series; which title a chapter is filed under is decided by exact
 // matching elsewhere. `titleAddresses` are the series addresses of the site's titles in the library.
 export function seriesKeyOfChapterAddress(
@@ -107,6 +107,7 @@ export function seriesKeyOfChapterAddress(
     const slugStart = read?.indices?.[1]?.[0]
     const [numberStart, numberEnd] = read?.indices?.[2] ?? []
     if (!slug || slugStart === undefined || numberStart === undefined) return undefined
+    if (titleAddresses.some(address => seriesPath(address) === pathname.replace(/\/+$/, ""))) return undefined
     if (isSiteDirectory(slug, pathname.slice(0, slugStart + slug.length), titleAddresses)) return undefined
     if (readsPageAsChapter(pathname, slug, slugStart, numberStart, titleAddresses)) return undefined
     const [rest = "", ...after] = pathname.slice(numberEnd).split("/")
