@@ -21,6 +21,7 @@ import {
     type SourcePageMatch
 } from "@amr/source-sdk"
 import { db, trackTitles } from "../../core/db/database"
+import { compareListEnd, takeListEnd } from "../../core/repositories/titles"
 import { dropRenumberedRows, foldVisitRows, partsFiledWhole, underTheirHalves } from "../../core/repositories/chapters"
 import { halfNamedBy } from "../../core/chapter-number"
 import { MAX_GAP, isVisitRow } from "../../core/chapter-urls"
@@ -220,19 +221,15 @@ export async function recordObservedChapters(input: {
                 const { lastReadChapterNumber } = before
                 await foldVisitRows({ ...manga, lastReadChapterNumber }, stored, chapters)
                 const latest = latestNumberedChapter(chapters)
-                const advanced = latest !== undefined && latest.sortKey > (manga.latestChapterNumber ?? -1)
+                const { under, still, from } = compareListEnd(manga, latest, stored)
+                const advanced = latest !== undefined && !still && latest.sortKey > from
                 if (advanced) {
-                    await db.manga.update(input.mangaId, {
-                        latestChapterId: latest.id,
-                        latestChapterNumber: latest.sortKey,
-                        latestChapterAt: Date.now(),
-                        sourceUrl: latest.url,
-                        updatedAt: Date.now()
-                    })
+                    const { isNew, patch } = takeListEnd(manga, latest, stored, { mayBeNew: true, part: chapters })
+                    await db.manga.update(input.mangaId, patch)
                     // A part already held under the whole number, and the parts before it, are no new chapters.
                     const parts = partsFiledWhole(held, chapters)
-                    const knownTo = Math.max(manga.latestChapterNumber ?? -1, ...parts.map(part => part.sortKey))
-                    if (manga.latestChapterNumber !== undefined && latest.sortKey > knownTo) announce = manga.title
+                    const isFirst = manga.latestChapterNumber === undefined && !under
+                    if (isNew && !isFirst && parts.every(part => latest.sortKey > part.sortKey)) announce = manga.title
                 }
                 result = { recorded: chapters.filter(chapter => !existing.has(chapter.id)).length, advanced }
             }),

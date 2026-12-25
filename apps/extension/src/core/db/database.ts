@@ -127,6 +127,21 @@ export type LibraryManga = MangaRecord & {
     // still the title, a title of the same series that arrives under the cut name takes this one along (see
     // joinCutNames). Local to this device too.
     pageName?: string
+    // Where the site's list ended when the latest shown says something else (see LatestWas). Local to this device too.
+    latestWas?: LatestWas | undefined
+}
+
+// A chapter that was the title's latest here: it, and those stored from `low` up to it, are no news. Without `at` the
+// title shows a number that is no chapter of the site's list (typed, emptied, or AniList's total), and this is the
+// chapter the list ends with: it holds while the title still shows `left`. `given` says that the account gave the
+// number. With `at` the latest went below this chapter at that time, and it holds for a week.
+export type LatestWas = {
+    id?: string | undefined
+    number?: number | undefined
+    low?: number | undefined
+    left?: number | undefined
+    given?: true
+    at?: number
 }
 
 export type HistoryEvent = {

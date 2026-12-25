@@ -8,7 +8,17 @@ import {
     trackStores
 } from "../db/database"
 import type { SourceLinkRecord, ChapterRecord } from "@amr/contracts"
-import { mergeRelinkedTitle, mergeTitleRows, foldFurtherRead, applyLatest } from "./titles"
+import {
+    mergeRelinkedTitle,
+    mergeTitleRows,
+    foldFurtherRead,
+    applyLatest,
+    applyNumber,
+    compareListEnd,
+    endAt,
+    moveLatest,
+    takeListEnd
+} from "./titles"
 import { liveShadow, type SyncShadow } from "./shadows"
 import { holdPromotion } from "../promotion-lock"
 import { laterCopyValues, type SyncValues } from "../../features/account-sync/sync-merge"
@@ -1132,15 +1142,8 @@ export async function mergeImportedManga(
                         chapters,
                         patch.lastReadChapterNumber
                     )
-                    // A raised latest takes the id of its own chapter, or none.
-                    const latestNumber = patch.latestChapterNumber
-                    if (latestNumber !== undefined) {
-                        const chapterId = chapters.find(c => c.sortKey === latestNumber)?.id
-                        Object.assign(
-                            update,
-                            applyLatest(undefined, { chapterId, number: latestNumber }, now, { isNew: false })
-                        )
-                    }
+                    const title = patch.latestChapterNumber !== undefined && (await db.manga.get(id))
+                    if (title) Object.assign(update, applyNumber(title, patch.latestChapterNumber, chapters, now))
                 }
                 if (
                     patch.lastReadChapterNumber !== undefined ||
@@ -1218,7 +1221,8 @@ export async function switchMangaSource(input: {
                 await db.chapters.bulkPut(input.chapters)
                 await db.manga.update(input.mangaId, input.mangaPatch)
                 await db.manga.update(input.mangaId, {
-                    manualTracking: undefined
+                    manualTracking: undefined,
+                    latestWas: undefined
                 } as unknown as Partial<LibraryManga>)
                 await db.manga.update(input.mangaId, {
                     chapterNumberingUnreliable: input.numberingUnreliable ? true : undefined
@@ -1229,6 +1233,18 @@ export async function switchMangaSource(input: {
         ["chapters", "sourceLinks"]
     )
     return written
+}
+
+// Whether a list that ends lower than the title's latest still goes on past what was held of it: that latest was a wrong
+// chapter, now gone from the list.
+function goesOn(
+    listed: readonly ChapterRecord[],
+    end: ChapterRecord,
+    held: readonly ChapterRecord[],
+    latestIds: readonly (string | undefined)[]
+): boolean {
+    const top = held.reduce((top, { sortKey }) => (sortKey > top && sortKey <= end.sortKey ? sortKey : top), -1)
+    return top < end.sortKey && listed.some(c => c.sortKey === top) && held.some(row => latestIds.includes(row.id))
 }
 
 // updates:check per-title write - store the freshly-listed chapters (optionally
@@ -1291,17 +1307,17 @@ export async function applyUpdateCheckResult(input: {
                 const parts = partsFiledWhole(stored, chapters)
                 if (parts.length > 0) await dropRenumberedRows(current, stored, parts)
                 if (input.profileListed) await foldMisreadList(current, stored, chapters)
+                const held = await db.chapters.where("mangaId").equals(input.mangaId).toArray()
                 await db.chapters.bulkPut(chapters)
                 if (input.purgeStaleMangahub) {
                     await input.purgeStaleMangahub(new Set(chapters.map(c => c.id)))
                 }
                 if (input.profileListed) await foldVisitRows(current, stored, chapters)
                 const latest = input.latest && underTheirHalves([input.latest], stored, input.chapters)[0]
-                const previousNumber = input.profileListed
-                    ? current.latestChapterNumber
-                    : input.previousLatestChapterNumber
-                const previousId = input.profileListed ? current.latestChapterId : input.previousLatestChapterId
                 const title = (await db.manga.get(input.mangaId)) ?? current
+                const known = { ...current, latestWas: title.latestWas }
+                const { latestChapterNumber: shown, latestChapterId: shownId } = known
+                const { under, still, from } = compareListEnd(known, latest, held)
                 const readRow = title.lastReadChapterId && (await db.chapters.get(title.lastReadChapterId))
                 const read = readRow && isReadOnSeries(title, readRow, input.matchers) ? readRow.sortKey : undefined
                 const isBelow = (known: number | undefined): known is number =>
@@ -1311,43 +1327,57 @@ export async function applyUpdateCheckResult(input: {
                     latest.sortKey < known
                 const isShortOf = (known: number | undefined): known is number =>
                     isBelow(known) && misreadFrom(latest!.url, known, latest!.sortKey) === undefined
-                const isLower = isBelow(previousNumber)
-                stoppedShort = isShortOf(previousNumber) || isShortOf(read)
-                const now = Date.now()
-                if (
-                    isShortOf(read) &&
-                    (previousNumber === undefined || (read > previousNumber && read - previousNumber <= MAX_GAP))
-                ) {
+                stoppedShort = isShortOf(shown) || isShortOf(read)
+                // The check began before the account gave the number shown: the chapter is news here all the same.
+                const isGivenSince =
+                    !input.profileListed &&
+                    under?.given === true &&
+                    latest?.id !== under.id &&
+                    shown !== input.previousLatestChapterNumber
+                const isKnownEnd = (still && !isGivenSince) || (!under && latest?.id === shownId)
+                if (isShortOf(read) && (shown === undefined || (read > shown && read - shown <= MAX_GAP))) {
                     // The latest starts at, or goes back up to, the chapter that was opened: by the step a visit may
                     // raise it (see trackExternalChapter).
-                    const opened = { chapterId: title.lastReadChapterId, number: read }
+                    const now = Date.now()
+                    const opened = { id: title.lastReadChapterId!, sortKey: read }
                     await db.manga.update(input.mangaId, {
-                        ...applyLatest(previousNumber, opened, now, { isNew: false }),
+                        ...moveLatest(known, opened, held, now, false),
                         updatedAt: now
                     })
-                } else if (latest && latest.id !== previousId && !isLower) {
-                    const baseline =
+                } else if (isKnownEnd || (!input.profileListed && latest?.id === input.previousLatestChapterId)) {
+                    if (still) await db.manga.update(input.mangaId, still)
+                } else if (latest && !isBelow(from)) {
+                    const isBaseline =
                         input.profileListed === true &&
-                        (current.listBaselinePending === true ||
-                            (previousNumber === undefined && previousId === undefined))
-                    const knownTo = Math.max(previousNumber ?? -1, read ?? -1, ...parts.map(part => part.sortKey))
-                    advanced = !baseline && (!Number.isFinite(latest.sortKey) || latest.sortKey > knownTo)
+                        (current.listBaselinePending === true || (shown === undefined && !shownId && !under))
+                    const knownTo = Math.max(read ?? -1, ...parts.map(part => part.sortKey))
+                    const isPast =
+                        latest.sortKey > from ||
+                        (!input.profileListed && goesOn(chapters, latest, held, [shownId, known.latestWas?.id]))
                     // The source itself may now list a lower latest (a re-slug or a removed chapter), which sync may
                     // then lower too. The new-chapter time is stamped only on a genuine advance, not on a re-slug, so
                     // "recently updated" reflects real releases.
-                    await db.manga.update(input.mangaId, {
-                        ...applyLatest(
-                            previousNumber,
-                            {
-                                chapterId: latest.id,
-                                number: Number.isFinite(latest.sortKey) ? latest.sortKey : undefined
-                            },
-                            now,
-                            { isNew: advanced }
-                        ),
-                        sourceUrl: latest.url,
-                        updatedAt: now
+                    const { isNew, patch } = takeListEnd(known, latest, held, {
+                        mayBeNew:
+                            !isBaseline && (!Number.isFinite(latest.sortKey) || (isPast && latest.sortKey > knownTo)),
+                        part: input.profileListed ? chapters : undefined
                     })
+                    advanced = isNew
+                    await db.manga.update(input.mangaId, patch)
+                } else if (
+                    latest &&
+                    !under &&
+                    isShortOf(shown) &&
+                    !held.some(row => row.id === shownId || row.sortKey === shown)
+                ) {
+                    // The number is the account's or one that 0.35.3 left, and no chapter seen here: from now on it is
+                    // known where the list ends.
+                    const latestWas = {
+                        ...endAt(latest.id, latest.sortKey, chapters),
+                        left: shown,
+                        given: true as const
+                    }
+                    await db.manga.update(input.mangaId, { latestWas })
                 }
                 if (current.listBaselinePending && input.chapters.length > 0) {
                     await db.manga.update(input.mangaId, {
@@ -1385,8 +1415,9 @@ export async function useListedLatest(mangaId: string, number: number): Promise<
                 await db.manga.update(mangaId, {
                     ...applyLatest(title.latestChapterNumber, { chapterId: latest?.id, number }, now, { isNew: false }),
                     ...(latest ? { sourceUrl: latest.url } : {}),
+                    latestWas: undefined,
                     updatedAt: now
-                })
+                } as Partial<LibraryManga>)
                 return true
             }),
         ["chapters"]

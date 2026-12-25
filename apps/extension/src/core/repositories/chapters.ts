@@ -8,9 +8,9 @@ import {
     partNumbersIn,
     sanitizePageText
 } from "@amr/source-sdk"
-import { trackTitles, db, type LibraryManga, trackKeys, TITLE_STORES } from "../db/database"
+import { trackTitles, db, type LatestWas, type LibraryManga, trackKeys, TITLE_STORES } from "../db/database"
 import { rekeyManga } from "./library"
-import { captureTitle, applyLatest, isNewRelease, isOnAnotherSite } from "./titles"
+import { captureTitle, isNewRelease, isOnAnotherSite, moveLatest } from "./titles"
 import {
     isVisitRow,
     chapterAddressKey,
@@ -375,10 +375,9 @@ export async function putChapters(
                 const latest = counted && latestNumberedChapter(underTheirHalves(counted, stored, rows))
                 const known = title.latestChapterNumber
                 if (latest && latest.sortKey > (known ?? -1)) {
-                    const raised = { chapterId: latest.id, number: latest.sortKey }
                     const wasPart = partsFiledWhole(stored, listed).some(part => part.sortKey >= latest.sortKey)
-                    const isNew = !wasPart && isNewRelease(title, latest.sortKey)
-                    await db.manga.update(mangaId, applyLatest(known, raised, Date.now(), { isNew }))
+                    const isNew = !wasPart && isNewRelease(title, latest, stored)
+                    await db.manga.update(mangaId, moveLatest(title, latest, stored, Date.now(), isNew))
                 }
                 return listed
             }),
@@ -432,7 +431,7 @@ export async function linkMangaToUrl(
         [mangaId],
         () =>
             db.transaction("rw", db.manga, db.sourceLinks, async () => {
-                await db.manga.update(mangaId, mangaPatch)
+                await db.manga.update(mangaId, { ...mangaPatch, latestWas: undefined })
                 await db.sourceLinks.put(sourceLink)
             }),
         ["sourceLinks"]
@@ -460,7 +459,8 @@ export async function saveLinkedChapters(
                 const latest = latestNumberedChapter(rows)
                 await db.manga.update(mangaId, {
                     ...latestPatch,
-                    ...(latest ? { latestChapterId: latest.id, latestChapterNumber: latest.sortKey } : {})
+                    ...(latest ? { latestChapterId: latest.id, latestChapterNumber: latest.sortKey } : {}),
+                    latestWas: undefined
                 })
             }),
         ["chapters"]
@@ -867,10 +867,7 @@ async function setHalvesApart(visited: ChapterRecord, held: readonly ChapterReco
                 await dropRenumberedRows(title, rows, [own])
                 await foldVisitRows(title, rows, [own])
                 if (title.latestChapterNumber !== number) return
-                const raised = applyLatest(number, { chapterId: own.id, number: sortKey }, Date.now(), {
-                    isNew: false
-                })
-                await db.manga.update(title.id, raised)
+                await db.manga.update(title.id, moveLatest(title, own, [], Date.now(), false))
             },
             ["chapters", "progress", "historyEvents"]
         )
@@ -889,7 +886,12 @@ function isOtherPart(row: ChapterRecord, url: string): boolean {
 // is read before anything changes, and a row that another move lands on is kept. Must run inside a transaction
 // over chapters, manga, progress and historyEvents.
 async function moveChapterRows(
-    manga: { id: string; lastReadChapterId?: string | undefined; latestChapterId?: string | undefined },
+    manga: {
+        id: string
+        lastReadChapterId?: string | undefined
+        latestChapterId?: string | undefined
+        latestWas?: LatestWas | undefined
+    },
     moves: ReadonlyMap<string, string>
 ): Promise<void> {
     const [fromIds, targets] = [[...moves.keys()], new Set(moves.values())]
@@ -899,7 +901,7 @@ async function moveChapterRows(
     await db.progress.bulkDelete(fromIds)
     await db.chapters.bulkDelete(fromIds.filter(id => !targets.has(id)))
     const landed = await progressOf(carried.size > 0 ? [...targets] : [])
-    const patch: { lastReadChapterId?: string; latestChapterId?: string } = {}
+    const patch: Partial<LibraryManga> = {}
     for (const [fromId, toId] of moves) {
         const progress = carried.get(fromId)
         if (progress) {
@@ -918,6 +920,7 @@ async function moveChapterRows(
         }
         if (manga.lastReadChapterId === fromId) patch.lastReadChapterId = toId
         if (manga.latestChapterId === fromId) patch.latestChapterId = toId
+        if (manga.latestWas?.id === fromId) patch.latestWas = { ...manga.latestWas, id: toId }
     }
     await db.progress.bulkPut([...landed.values()])
     await db.historyEvents
@@ -1528,7 +1531,8 @@ export async function trackExternalChapter(input: {
             // latest chapter, within the step a list is trusted with. A title with no latest yet is left alone so
             // its first list stays the baseline and announces nothing. One on a site the title was moved away from
             // says nothing about the site it is on now.
-            const known = (await db.manga.get(manga.id))?.latestChapterNumber
+            const title = await db.manga.get(manga.id)
+            const known = title?.latestChapterNumber
             if (
                 !otherSite &&
                 number !== undefined &&
@@ -1537,10 +1541,9 @@ export async function trackExternalChapter(input: {
                 number > known &&
                 number - known <= MAX_GAP
             ) {
-                const isNew = isNewRelease(manga, number)
-                const raised = applyLatest(known, { chapterId, number }, now, { isNew })
-                const raisedId = manga.id
-                await trackTitles([raisedId], () => db.manga.update(raisedId, raised))
+                const isNew = isNewRelease(manga, { id: chapterId, url, sortKey: number }, stored)
+                const raised = moveLatest(title!, { id: chapterId, sortKey: number }, stored, now, isNew)
+                await trackTitles([title!.id], () => db.manga.update(title!.id, raised))
             }
             return answer
         }

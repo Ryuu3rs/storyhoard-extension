@@ -1,0 +1,461 @@
+import "fake-indexeddb/auto"
+import { fakeBrowser } from "wxt/testing"
+import { beforeEach, describe, expect, it, vi } from "vitest"
+import type { ChapterRecord, SourceLinkRecord } from "@amr/contracts"
+import type { LibraryManga } from "../db/database"
+
+// The latest chapter of a title is one thing, whoever writes it: a check, a page, a visit, the reader, AniList, a file
+// or the account. What is told of it goes by where the site's list ended last here, not by the number shown.
+
+vi.stubGlobal("browser", fakeBrowser)
+const { db } = await import("../db/database")
+const library = await import("./library")
+const chapters = await import("./chapters")
+const backups = await import("./backups")
+const titles = await import("./titles")
+const { toSyncItem } = await import("../../features/account-sync/account")
+const { applyRemoteItem } = await import("../../features/account-sync/account-handlers")
+const { recordObservedChapters } = await import("../../features/on-page/observed-chapter-list")
+
+const HOST = "https://reader.example.invalid"
+const ID = "demo:manga:night-walker"
+type Row = LibraryManga
+type More = Partial<Record<keyof Row, unknown>>
+
+const at = (n: number, slug = "night-walker", tag = ""): ChapterRecord => ({
+    id: `demo:chapter:${slug}${tag}:${n}`,
+    mangaId: ID,
+    sourceId: "demo",
+    title: `Chapter ${n}`,
+    url: `${HOST}/series/${slug}${tag}/chapter-${n}`,
+    sortKey: n
+})
+const upTo = (n: number, slug?: string, tag?: string) => Array.from({ length: n }, (_, i) => at(i + 1, slug, tag))
+const plain = (id: string, more: More = {}): Row =>
+    ({
+        id,
+        title: "Night Walker Chronicles",
+        normalizedTitle: "night walker chronicles",
+        authors: [],
+        status: "ongoing",
+        sourceId: "demo",
+        sourceUrl: `${HOST}/series/night-walker/chapter-50`,
+        sourceMangaId: "night-walker",
+        mangaUrl: `${HOST}/series/night-walker`,
+        addedAt: 100,
+        updatedAt: 1000,
+        ...more
+    }) as Row
+const link = (id = ID): SourceLinkRecord => ({
+    mangaId: id,
+    sourceId: "demo",
+    sourceMangaId: "night-walker",
+    url: `${HOST}/series/night-walker`,
+    addedAt: 1,
+    updatedAt: 1
+})
+const row = async () => (await db.manga.get(ID)) as Row
+const held = (n = 50, more: More = {}) => plain(ID, { latestChapterNumber: n, latestChapterId: at(n).id, ...more })
+const seed = async (title = held(), rows = upTo(50)) => {
+    await db.manga.put(title)
+    await db.sourceLinks.put(link(title.id))
+    await db.chapters.bulkPut(rows)
+}
+const type = (latestChapterNumber: number | null) => titles.setChapterNumbers(ID, { latestChapterNumber })
+const check = async (list: ChapterRecord[], added = false, latest = list.at(-1)!) => {
+    const { latestChapterId: id, latestChapterNumber: number } = await row()
+    const { advanced } = await library.applyUpdateCheckResult({
+        ...{ mangaId: ID, chapters: list, latest, previousLatestChapterId: id, previousLatestChapterNumber: number },
+        ...(added ? { profileListed: true } : {})
+    })
+    return advanced
+}
+const pull = async (latestChapterNumber: number | null, latestResetAt?: number) => {
+    const mine = toSyncItem(await row())
+    const clientUpdatedAt = Date.now() + 5
+    await applyRemoteItem({
+        ...mine,
+        ...{ latestChapterNumber, clientUpdatedAt },
+        ...(latestResetAt === undefined ? {} : { latestResetAt })
+    } as never)
+}
+
+beforeEach(async () => {
+    fakeBrowser.reset()
+    await Promise.all(db.tables.map(table => table.clear()))
+})
+
+describe.each([false, true])("of an added site: %s", added => {
+    it("a typed number above the list: the site's new address reaches the title", async () => {
+        await seed()
+        await type(60)
+        expect(await check(upTo(50, "night-walker-2"), added)).toBe(false)
+        const { sourceUrl, latestChapterNumber } = await row()
+        expect({ sourceUrl, latestChapterNumber }).toEqual({
+            sourceUrl: at(50, "night-walker-2").url,
+            latestChapterNumber: 60
+        })
+    })
+
+    it("a typed number, then the list's own number from the account: the next check gives the chapter back", async () => {
+        await seed()
+        await type(60)
+        await pull(50, Date.now() + 5)
+        expect((await row()).latestChapterNumber).toBe(50)
+        expect(await check(upTo(50), added)).toBe(false)
+        expect((await row()).latestChapterId).toBe(at(50).id)
+    })
+
+    it("a typed number, then another from the account that is above it: the next chapter is news", async () => {
+        await seed()
+        await type(60)
+        await pull(70)
+        expect((await row()).latestChapterNumber).toBe(70)
+        expect(await check(upTo(51), added)).toBe(true)
+    })
+
+    it.each([
+        ["a lower number", [8]],
+        ["a lower number twice", [8, 7]],
+        ["a lower number that is no chapter", [45.3]],
+        ["a lower number, typed over with a higher one", [8, "60"]],
+        ["a lower number that is no chapter, typed over with a higher one", [45.3, "60"]]
+    ])("%s from the account, then an empty one: the next chapter is news", async (_, numbers) => {
+        await seed()
+        let clock = Date.now()
+        for (const number of numbers)
+            if (typeof number === "string") await type(Number(number))
+            else await pull(number, (clock += 5))
+        await pull(null, clock + 5)
+        expect((await row()).latestChapterNumber).toBeUndefined()
+        expect(await check(upTo(51), added)).toBe(true)
+        expect(await check(upTo(51), added)).toBe(false)
+    })
+
+    it("an emptied number, then one from the account: the next chapter is news", async () => {
+        await seed()
+        await type(null)
+        await pull(60, Date.now() + 5)
+        expect((await row()).latestChapterNumber).toBe(60)
+        expect(await check(upTo(51), added)).toBe(true)
+    })
+
+    it("a number from the account above this device's list: the same list leaves it, the next chapter is news", async () => {
+        await seed()
+        await pull(60)
+        const same = { said: await check(upTo(50), added), number: (await row()).latestChapterNumber }
+        const next = await check(upTo(51), added)
+        expect({ same, next }).toEqual({ same: { said: false, number: 60 }, next: true })
+    })
+
+    it("a number from the account that the list then reaches is not told a second time", async () => {
+        await seed()
+        await pull(52)
+        expect(await check(upTo(52), added)).toBe(false)
+    })
+
+    it("the number the list ends with, typed back after a lower one, takes the same chapter back", async () => {
+        const other = (n: number) => at(n, "a-night-walker")
+        await seed(held(), [...upTo(50), other(40), other(50)])
+        await type(40)
+        await type(50)
+        const { latestChapterId, latestWas } = await row()
+        expect({ latestChapterId, latestWas }).toEqual({ latestChapterId: at(50).id, latestWas: undefined })
+    })
+
+    it("a lower typed number, then the list of a page the reader opens: no new time for a known chapter", async () => {
+        await seed()
+        await type(40)
+        await chapters.putChapters(upTo(50), {
+            counted: upTo(50),
+            reading: { mangaId: ID, held: false, from: undefined }
+        } as never)
+        expect((await row()).latestChapterAt).toBeUndefined()
+    })
+
+    it("a lower typed number, then the same list on a page: quiet, and the number stays", async () => {
+        await seed()
+        await type(40)
+        expect((await recordObservedChapters({ mangaId: ID, chapters: upTo(50) })).advanced).toBe(false)
+        expect((await row()).latestChapterNumber).toBe(40)
+    })
+
+    it("a completion by the total: the site's next chapter below it is news", async () => {
+        await seed()
+        await titles.markCompletedFromAniList(ID, 100, Date.now())
+        expect(await check(upTo(50), added)).toBe(false)
+        expect(await check(upTo(51), added)).toBe(true)
+    })
+
+    it("a typed number that the title keeps when a copy of it is merged in", async () => {
+        await seed()
+        await type(60)
+        const copy = plain("demo:manga:copy", { latestChapterNumber: 45, sourceMangaId: "night-walker" })
+        await db.manga.put(copy)
+        await library.mergeMangaRecords(ID, [copy.id])
+        expect((await row()).latestChapterNumber).toBe(60)
+        const same = { said: await check(upTo(50), added), number: (await row()).latestChapterNumber }
+        const next = await check(upTo(51), added)
+        expect({ same, next }).toEqual({ same: { said: false, number: 60 }, next: true })
+    })
+})
+
+describe("a file and an undo", () => {
+    it("a file's note about the latest is not joined to a latest it does not belong to", async () => {
+        await seed()
+        await type(60)
+        const file = await backups.exportDatabase()
+        await db.manga.put(plain(ID, { latestChapterNumber: 60, latestChapterId: at(60).id }) as never)
+        await db.chapters.bulkPut(upTo(60))
+        await backups.importDatabase(file)
+        expect((await row()).latestWas).toBeUndefined()
+        expect(await check(upTo(60, "night-walker-2"))).toBe(false)
+    })
+
+    it("a typed number of a title whose change of source is undone: the site's next chapter is news", async () => {
+        await seed()
+        await type(60)
+        const point = await backups.createBackup("source-change" as never)
+        const there = { ...at(9), id: "other:chapter:9", sourceId: "other", url: "https://other.example.invalid/x/9" }
+        await library.switchMangaSource({
+            ...{ mangaId: ID, sourceId: "other", chapters: [there], numberingUnreliable: false },
+            mangaPatch: { sourceId: "other", latestChapterNumber: 9, latestChapterId: there.id } as never,
+            sourceLink: { ...link(), sourceId: "other", sourceMangaId: "x", url: "https://other.example.invalid/x" }
+        })
+        expect((await row()).latestWas).toBeUndefined()
+        await backups.restoreTitleFromBackup(point, ID)
+        expect((await row()).latestChapterNumber).toBe(60)
+        const same = { said: await check(upTo(50)), number: (await row()).latestChapterNumber }
+        const next = await check(upTo(51))
+        expect({ same, next }).toEqual({ same: { said: false, number: 60 }, next: true })
+    })
+})
+
+describe("a wrong chapter at the end of the list", () => {
+    it("a chapter that a check found below it is not told by itself, the one after it is", async () => {
+        await seed()
+        expect(await check([...upTo(50), at(1000)])).toBe(true)
+        expect(await check([...upTo(51), at(1000)])).toBe(false)
+        expect(await check(upTo(51))).toBe(false)
+        expect((await row()).latestChapterNumber).toBe(51)
+        expect(await check(upTo(52))).toBe(true)
+    })
+
+    it("two chapters that come out together with the correction are told", async () => {
+        await seed()
+        expect(await check([...upTo(50), at(1000)])).toBe(true)
+        expect(await check(upTo(52))).toBe(true)
+    })
+
+    it("a number typed over it, or sent by the account, does not hide the chapters after the correction", async () => {
+        for (const change of [() => type(997), () => type(1003), () => pull(997, Date.now() + 5), () => pull(1003)]) {
+            await Promise.all(db.tables.map(table => table.clear()))
+            await seed()
+            expect(await check([...upTo(50), at(1000)])).toBe(true)
+            await change()
+            expect(await check(upTo(51))).toBe(true)
+        }
+    })
+
+    it("the first chapter that comes out together with the correction is told", async () => {
+        await seed()
+        expect(await check([...upTo(50), at(1000)])).toBe(true)
+        expect(await check(upTo(51))).toBe(true)
+    })
+
+    it("the first chapter after the correction is told, also when its row was stored from a page before", async () => {
+        await seed()
+        expect(await check([...upTo(50), at(1000)])).toBe(true)
+        await db.chapters.put(at(51))
+        expect(await check(upTo(50))).toBe(false)
+        expect(await check(upTo(51))).toBe(true)
+    })
+
+    it("the same, stored from a page after the correction", async () => {
+        await seed()
+        expect(await check([...upTo(50), at(1000)])).toBe(true)
+        expect(await check(upTo(50))).toBe(false)
+        await db.chapters.put(at(51))
+        expect(await check(upTo(51))).toBe(true)
+    })
+})
+
+describe("a list in two languages", () => {
+    it("after the reader changes to the shorter one, its next chapter is news", async () => {
+        const [en, fr] = [upTo(50), (n: number) => upTo(n, "night-walker", "-fr")]
+        await seed(held(), [...en, ...fr(30)])
+        expect(await check([...en, ...fr(30)], false, fr(30).at(-1))).toBe(false)
+        expect((await row()).latestChapterNumber).toBe(30)
+        expect(await check([...en, ...fr(31)], false, fr(31).at(-1))).toBe(true)
+    })
+})
+
+describe("a number that was no chapter here from the start", () => {
+    // Another device typed it, or 0.35.3 took it from the account and kept no chapter with it.
+    it.each([
+        ["a title that just came from the account", { listBaselinePending: true }, []],
+        ["one that 0.35.3 had listed", {}, upTo(50)]
+    ])("%s: an added site's next chapter is told, once", async (_, more, stored) => {
+        await seed(held(60, { latestChapterId: undefined, ...more }), stored)
+        expect(await check(upTo(50), true)).toBe(false)
+        expect(await check(upTo(50), true)).toBe(false)
+        expect(await check(upTo(51), true)).toBe(true)
+        expect(await check(upTo(51), true)).toBe(false)
+        expect((await row()).latestChapterNumber).toBe(60)
+        expect(await check(upTo(60), true)).toBe(true)
+        expect(await row()).toMatchObject({ latestChapterNumber: 60, latestChapterId: at(60).id })
+        expect(await check(upTo(61), true)).toBe(true)
+    })
+
+    it("a chapter that a visit raised it to is not one: the list is only short", async () => {
+        await seed(held(50), upTo(50))
+        expect(await check(upTo(47), true)).toBe(false)
+        expect((await row()).latestWas).toBeUndefined()
+        expect(await check(upTo(50), true)).toBe(false)
+    })
+})
+
+describe("a number from the account while a check is under way", () => {
+    it("is not taken for news told elsewhere: the check tells of the chapter it read", async () => {
+        await seed()
+        const { latestChapterId, latestChapterNumber } = await row()
+        await pull(52)
+        const { advanced } = await library.applyUpdateCheckResult({
+            ...{ mangaId: ID, chapters: upTo(52), latest: at(52) },
+            ...{ previousLatestChapterId: latestChapterId, previousLatestChapterNumber: latestChapterNumber }
+        })
+        expect(advanced).toBe(true)
+    })
+})
+
+describe("a typed number and a page's own list", () => {
+    it.each([60, 40, null])("typed %s over 50: chapter 51 on a page is told, the same list is not", async typed => {
+        await seed()
+        await type(typed)
+        const times = async (n: number) => {
+            const before = (await row()).latestChapterAt
+            await recordObservedChapters({ mangaId: ID, chapters: upTo(n) })
+            return (await row()).latestChapterAt !== before
+        }
+        expect(await times(50)).toBe(false)
+        expect(await times(51)).toBe(true)
+        expect(await check(upTo(51), true)).toBe(false)
+        expect((await row()).latestChapterNumber).toBe(typed === 60 ? 60 : 51)
+    })
+})
+
+describe("a list that comes back short and then whole", () => {
+    it("tells of nothing within a week, and once more after it", async () => {
+        const now = vi.spyOn(Date, "now")
+        const day = (n: number) => now.mockReturnValue(Date.UTC(2026, 2, 1) + n * 24 * 3_600_000)
+        try {
+            for (const [back, told] of [
+                [6, false],
+                [8, true]
+            ] as const) {
+                await Promise.all(db.tables.map(table => table.clear()))
+                await seed()
+                day(0)
+                expect(await check(upTo(47))).toBe(false)
+                expect(await check(upTo(48))).toBe(false)
+                day(back)
+                expect(await check(upTo(50))).toBe(told)
+                expect(await check(upTo(51))).toBe(true)
+            }
+        } finally {
+            now.mockRestore()
+        }
+    })
+
+    it("a clock that was ahead then does not keep a chapter quiet", async () => {
+        await seed(held(47, { latestWas: { id: at(50).id, number: 50, low: 1, at: Date.now() + 3_600_000 } }))
+        expect(await check(upTo(50))).toBe(true)
+    })
+
+    it("another chapter at the address or under the id of the old one is news", async () => {
+        await seed()
+        await check(upTo(49))
+        expect(await check([...upTo(49), { ...at(50), url: `${HOST}/series/night-walker/chapter-50-redone` }])).toBe(
+            true
+        )
+        await check(upTo(49))
+        expect(await check([...upTo(49), at(50, "night-walker", "-redone")])).toBe(true)
+    })
+})
+
+describe("the other ways a latest moves", () => {
+    const opened = (n: number) =>
+        chapters.trackExternalChapter({
+            url: at(n).url,
+            sourceId: "demo",
+            mangaInfo: { sourceMangaId: "night-walker", mangaUrl: `${HOST}/series/night-walker` }
+        })
+
+    it.each([false, true])("a lower typed number and a chapter opened on the site (added site: %s)", async added => {
+        await seed()
+        await type(40)
+        await opened(45)
+        expect((await row()).latestChapterNumber).toBe(45)
+        expect(await check(upTo(50), added)).toBe(false)
+        expect(await check(upTo(51), added)).toBe(true)
+    })
+
+    it("a file that says the title was read further than its list", async () => {
+        await seed()
+        await library.mergeImportedManga([plain(ID, { lastReadChapterNumber: 60 })], {
+            mergeMatches: true,
+            raiseProgress: true
+        })
+        expect(await row()).toMatchObject({ latestChapterNumber: 60, lastReadChapterNumber: 60 })
+        expect((await row()).latestChapterId).toBeUndefined()
+        expect(await check(upTo(50))).toBe(false)
+        expect((await row()).latestChapterNumber).toBe(60)
+    })
+
+    it("a visited chapter whose row is joined with the listed one", async () => {
+        const visit = { ...at(50), id: `${ID}:ext:ch-50`, url: `${HOST}/series/night-walker/chapter-50/` }
+        await seed(held(50, { latestChapterId: visit.id }), [...upTo(49), visit])
+        await type(40)
+        expect((await row()).latestWas).toMatchObject({ id: visit.id, number: 50, left: 40 })
+        expect(await check(upTo(50), true)).toBe(false)
+        expect(await row()).toMatchObject({ latestChapterNumber: 40, latestWas: { id: at(50).id } })
+        expect(await check(upTo(51), true)).toBe(true)
+    })
+
+    it("a source linked by hand starts anew", async () => {
+        await seed()
+        await type(60)
+        await chapters.linkMangaToUrl(ID, { latestChapterNumber: 9, latestChapterId: at(9).id }, link())
+        expect((await row()).latestWas).toBeUndefined()
+    })
+})
+
+describe("a record that makes no sense", () => {
+    it.each([null, 7, "x", {}, { at: "x" }, { id: 1, number: "50", low: null, at: 0 }])(
+        "%j in a file costs no title and no chapter",
+        async latestWas => {
+            await seed()
+            const file = JSON.parse(JSON.stringify(await backups.exportDatabase()))
+            const saved = file.manga ?? file.data.manga
+            saved[0].latestWas = latestWas
+            await Promise.all(db.tables.map(table => table.clear()))
+            await backups.importDatabase(file)
+            expect(await row()).toMatchObject({ latestChapterNumber: 50, latestChapterId: at(50).id })
+            expect(await check(upTo(50))).toBe(false)
+            expect(await check(upTo(51))).toBe(true)
+        }
+    )
+})
+
+describe("titles of 0.35.3", () => {
+    it("a merge left the id on a lower chapter: the number it shows is not news", async () => {
+        await seed(held(52, { latestChapterId: at(50).id }))
+        expect(await check(upTo(52))).toBe(false)
+    })
+
+    it("completed by the total while the list ended lower: the same list is quiet and the number stays", async () => {
+        await seed(held(100, { latestChapterId: at(50).id, lastReadChapterNumber: 100, status: "completed" }))
+        expect(await check(upTo(50))).toBe(false)
+        expect((await row()).latestChapterNumber).toBe(100)
+    })
+})
