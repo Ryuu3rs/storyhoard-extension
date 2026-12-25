@@ -1835,20 +1835,23 @@
         }}>{hiddenMatchesLabel(hiddenMatches, visibleLibrary.length, libraryFilter, libraryFilterCount > 0)}</button>
 {/if}
 {#if visibleLibrary.length === 0}
+    {@const shelf = libraryShelf({
+        loaded: libraryStore.loaded,
+        failed: libraryStore.failed,
+        count: libraryStore.rows.length
+    })}
     <p class="muted" style="margin-top:16px">
         {{
             titles: "No titles match.",
             empty: "Your library is empty.",
             unread: LIBRARY_READ_FAILED,
             loading: "Loading your library…"
-        }[
-            libraryShelf({
-                loaded: libraryStore.loaded,
-                failed: libraryStore.failed,
-                count: libraryStore.rows.length
-            })
-        ]}
+        }[shelf]}
     </p>
+    {#if shelf === "empty"}
+        <p class="muted">Open a chapter on a site you read, or look for a title in Discover.</p>
+        <button type="button" class="btn-sm" onclick={() => (nav.section = "Discover")}>Open Discover</button>
+    {/if}
     {#if query.trim()}
         <button type="button" class="btn-sm" style="margin-top:8px" onclick={() => searchSourcesFor(query)}>
             Look up “{query.trim()}” in Discover
