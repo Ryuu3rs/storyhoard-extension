@@ -11,7 +11,12 @@ const { exportDatabase } = await import("../../core/repositories/backups")
 const { saveProgress } = await import("../../core/repositories/progress")
 const { setRating } = await import("../../core/repositories/titles")
 const { mergeMangaRecords, setMangaNote, switchMangaSource } = await import("../../core/repositories/library")
+const { putVersion } = await import("../../core/repositories/versions")
+const { workKeyOf } = await import("../../core/work-identity")
 const { importHandlers } = await import("../imports/handlers")
+const { libraryHandlers } = await import("../library/handlers")
+const { adoptFormerSeriesEntries } = await import("../sources/moved-series")
+const { listTitleSources, setPreferredSource } = await import("../titles/title-sources")
 const { dataSyncSettingsHandlers } = await import("./data-sync-settings-handlers")
 
 const ctx = { sender: {} as never }
@@ -39,14 +44,27 @@ const chapter = (mangaId: string): ChapterRecord => ({
 })
 
 const ids = async () => (await db.manga.toCollection().primaryKeys()).sort()
-const importTitles = async (...titles: LibraryManga[]) => {
+const importTitles = (...titles: LibraryManga[]) => importWith({}, ...titles)
+const importWith = async (extra: object, ...titles: LibraryManga[]) => {
     const file = await exportDatabase()
-    const envelope = { ...file, data: { ...file.data, manga: titles, chapters: titles.map(({ id }) => chapter(id)) } }
+    const chapters = titles.map(({ id }) => chapter(id))
+    const envelope = { ...file, data: { ...file.data, manga: titles, chapters, ...extra } }
     await dataSyncSettingsHandlers["data:import"]!({ type: "data:import", envelope, resolutions: {} } as never, ctx)
     return (await db.backups.toCollection().primaryKeys()).at(-1)!
 }
 const undo = (id: number) =>
     dataSyncSettingsHandlers["data:backup:restore"]!({ type: "data:backup:restore", id } as never, ctx)
+const lastPoint = async () => (await db.backups.toCollection().primaryKeys()).at(-1)!
+const importList = async (names: string[], categories: string[] = []) => {
+    const mangas = names.map(name => ({
+        manga: [`/series/${encodeURIComponent(name)}`, name, 1, 0, 0],
+        categories,
+        track: []
+    }))
+    const dataB64 = btoa(JSON.stringify({ version: 2, mangas }))
+    const request = { type: "import:reader", format: "tachiyomi-json", dataB64, preview: false } as const
+    return ((await importHandlers["import:reader"]!(request, ctx)) as { snapshotId: number }).snapshotId
+}
 
 beforeEach(async () => {
     fakeBrowser.reset()
@@ -77,19 +95,10 @@ describe("undoing an import", () => {
     })
 
     it("does the same for a list out of another reader", async () => {
-        const mangas = ["Paper Kite Almanac", "Glass Harbor Chronicle"].map(name => ({
-            manga: [`/series/${encodeURIComponent(name)}`, name, 1, 0, 0],
-            categories: [],
-            track: []
-        }))
-        const dataB64 = btoa(JSON.stringify({ version: 2, mangas }))
-        const { snapshotId } = (await importHandlers["import:reader"]!(
-            { type: "import:reader", format: "tachiyomi-json", dataB64, preview: false },
-            ctx
-        )) as { snapshotId: number }
+        const point = await importList(["Paper Kite Almanac", "Glass Harbor Chronicle"])
         const kite = (await db.manga.toArray()).find(row => row.title === "Paper Kite Almanac")!
         await setRating(kite.id, 5)
-        await undo(snapshotId)
+        await undo(point)
         expect(await ids()).toEqual(["before", kite.id].sort())
     })
 
@@ -135,6 +144,149 @@ describe("undoing an import", () => {
         expect(await ids()).toEqual(["before"])
         await undo((await db.backups.toCollection().primaryKeys()).at(-1)!)
         expect(await ids()).toEqual(["before", "first", "second"])
+    })
+
+    it("still works after another restore", async () => {
+        const first = await importTitles(title("a1"), title("a2"))
+        const second = await importTitles(title("b1"))
+        await undo(second)
+        expect(await ids()).toEqual(["a1", "a2", "before"])
+        await undo(first)
+        expect(await ids()).toEqual(["before"])
+        // The undo is undone, then done again.
+        await undo(await lastPoint())
+        expect(await ids()).toEqual(["a1", "a2", "before"])
+        await setRating("a2", 3)
+        await undo(first)
+        expect(await ids()).toEqual(["a2", "before"])
+    })
+
+    it("still works after the library was cleared by mistake and put back", async () => {
+        const point = await importTitles(title("added"))
+        await libraryHandlers["library:clear"]!({ type: "library:clear" } as never, ctx)
+        expect(await ids()).toEqual([])
+        await undo(await lastPoint())
+        expect(await ids()).toEqual(["added", "before"])
+        await undo(point)
+        expect(await ids()).toEqual(["before"])
+    })
+
+    it("says how many titles stayed", async () => {
+        const point = await importTitles(title("untouched"), title("rated"))
+        await setRating("rated", 4)
+        expect(await undo(point)).toMatchObject({ stayed: 1 })
+        expect(await undo(await importTitles(title("untouched")))).not.toHaveProperty("stayed")
+    })
+
+    it("takes out one that a second import changed, unless the reader had used it before that", async () => {
+        const first = await importTitles(title("a1"), title("a2"), title("bookmarked"))
+        await db.pageBookmarks.put({
+            id: "bookmarked:1:0",
+            chapterId: "bookmarked:1",
+            mangaId: "bookmarked",
+            pageIndex: 0,
+            addedAt: Date.now() + 5,
+            mangaTitle: "Title bookmarked",
+            chapterTitle: "Chapter 1",
+            chapterUrl: `${HOST}/series/bookmarked/1`
+        })
+        await new Promise(resolve => setTimeout(resolve, 10))
+        await importTitles(title("a1", { rating: 4 }), title("bookmarked", { rating: 2 }), title("b1"))
+        expect(await db.manga.get("a1")).toMatchObject({ rating: 4 })
+        await undo(first)
+        expect(await ids()).toEqual(["before", "bookmarked"])
+    })
+
+    it("takes out one of a list that a second list changed", async () => {
+        const first = await importList(["Paper Kite Almanac"])
+        await importList(["Paper Kite Almanac", "Glass Harbor Chronicle"], ["Shelf"])
+        expect((await db.manga.toArray()).filter(row => row.categories?.includes("Shelf"))).toHaveLength(2)
+        await undo(first)
+        expect(await ids()).toEqual(["before"])
+    })
+
+    it("takes out one whose series got another address on its site", async () => {
+        const id = "reader-one:manga:a1"
+        const point = await importTitles(title(id, { sourceMangaId: "a1", mangaUrl: `${HOST}/series/a1` }))
+        const link = { mangaId: id, sourceId: "reader-one", sourceMangaId: "a1", url: `${HOST}/series/a1` }
+        await db.sourceLinks.put({ ...link, title: "Title a1", addedAt: 1, updatedAt: 1 })
+        await adoptFormerSeriesEntries({
+            sourceId: "reader-one",
+            sourceMangaId: "a1-new",
+            formerSourceMangaIds: ["a1"],
+            url: `${HOST}/series/a1-new`,
+            manga: { title: "a1-new" }
+        } as never)
+        expect(await ids()).toEqual(["before", "reader-one:manga:a1-new"])
+        await undo(point)
+        expect(await ids()).toEqual(["before"])
+    })
+
+    it("takes out one from a file whose times are a little ahead of this device's clock", async () => {
+        const at = Date.now() + 30_000
+        const read = {
+            chapterId: "added:1",
+            mangaId: "added",
+            pageIndex: 1,
+            pageCount: 2,
+            completed: true,
+            updatedAt: at
+        }
+        const point = await importWith(
+            { progress: [read] },
+            title("added", { lastReadChapterNumber: 1, lastReadAt: at })
+        )
+        expect(await db.progress.count()).toBe(1)
+        await undo(point)
+        expect(await ids()).toEqual(["before"])
+    })
+
+    it("takes out one that a title of the library was merged into, which comes back", async () => {
+        const point = await importTitles(title("added"))
+        await db.manga.update("before", { lastReadChapterNumber: 7 })
+        await mergeMangaRecords("added", ["before"])
+        expect(await ids()).toEqual(["added"])
+        await undo(point)
+        expect(await ids()).toEqual(["before"])
+    })
+
+    it("keeps the other sources and the preferred one of a title that stays, and a title with only that", async () => {
+        const point = await importTitles(title("rated"), title("pinned"))
+        await new Promise(resolve => setTimeout(resolve, 5))
+        for (const mangaId of ["rated", "pinned"]) {
+            await putVersion({
+                id: `reader-two:${mangaId}`,
+                workKey: workKeyOf((await db.manga.get(mangaId))!, mangaId),
+                sourceId: "reader-two",
+                sourceMangaId: mangaId,
+                url: `https://reader-two.example/series/${mangaId}`,
+                languages: ["en"],
+                health: "ok",
+                numberingKind: "chapter",
+                observedVia: "search",
+                lastSeenAt: Date.now()
+            })
+            await setPreferredSource(mangaId, "reader-two")
+        }
+        await setRating("rated", 5)
+        await undo(point)
+        expect(await ids()).toEqual(["before", "pinned", "rated"])
+        for (const mangaId of ["rated", "pinned"]) {
+            const { preferredSourceId, rows } = await listTitleSources(mangaId)
+            expect(preferredSourceId).toBe("reader-two")
+            expect(rows.map(row => row.sourceId)).toContain("reader-two")
+        }
+    })
+
+    it("keeps an added copy the reader read on, also when an older one of that name comes back", async () => {
+        const name = { title: "Harbor Lantern Chronicle", normalizedTitle: "harbor lantern chronicle" }
+        await db.manga.put(title("old", name))
+        const point = await importTitles(title("read", name))
+        await db.manga.delete("old")
+        await db.manga.update("read", { lastReadChapterNumber: 20, lastReadAt: Date.now() + 5 })
+        await undo(point)
+        expect(await ids()).toEqual(["before", "old", "read"])
+        expect(await db.manga.get("read")).toMatchObject({ lastReadChapterNumber: 20 })
     })
 
     it("leaves no mark in a file made of the library", async () => {

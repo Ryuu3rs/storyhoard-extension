@@ -34,7 +34,8 @@ import { libraryMangaSchema } from "../validate"
 import { isDistinctiveName } from "../name-key"
 import { hasNoSite, isDifferentWork } from "../work-identity"
 import { matchReadChapterId, misreadFrom } from "../chapter-number"
-import { markImported, readerValues } from "./title-fields"
+import { isAsImported, markImported, readerValues } from "./title-fields"
+import { renewedMark, storedUses, untouchedImports } from "./import-marks"
 
 // Merges two optional numbers, keeping the larger; returns undefined only when
 // BOTH are undefined. Replaces the `Math.max(a ?? 0, b ?? 0) || undefined` idiom,
@@ -365,6 +366,11 @@ async function rekeyRows(
             db.covers
         ],
         async () => {
+            // The reader picked the site, so the title stays when the import that added it is undone.
+            if (relinked) {
+                next = { ...next }
+                delete next.imported
+            }
             if (next.id === oldId) {
                 // Same ID - plain update, no migration needed
                 await db.manga.put(next)
@@ -816,6 +822,12 @@ async function mergeRows(
                 }
             }
 
+            // Undoing the import that added this title brings back the ones merged into it, so it can go then.
+            if (loserRecords.length > 0 && isAsImported(primary)) {
+                const from = [...(primary.imported!.from ?? []), ...loserRecords.map(loser => loser.id)]
+                merged = { ...merged, imported: { ...primary.imported!, as: readerValues(merged), from } }
+            }
+
             // A merge the user made is an edit of the whole row, as a relink is: its clock moves with the placement,
             // so a re-add of it after another device's removal is newer than that removal on the account too.
             if (options.placedAt !== undefined) {
@@ -1014,7 +1026,8 @@ export async function mergeImportedManga(
     options: ImportMergeOptions = {}
 ): Promise<ImportPlan> {
     const { dryRun = false, mergeMatches = false, raiseProgress = false, point } = options
-    return db.transaction("rw", [db.manga, db.chapters], async () => {
+    const stores = [db.manga, db.chapters, db.progress, db.historyEvents, db.pageBookmarks, db.workOverrides]
+    return db.transaction("rw", stores, async () => {
         const all = await db.manga.toArray()
         const byId = new Map(all.map(m => [m.id, m]))
         // A lab sample is not the user's title: it never stands in for one they import, so the import gets its
@@ -1130,6 +1143,8 @@ export async function mergeImportedManga(
         if (dryRun) return { rows, counts }
 
         return trackTitles([...patches.keys(), ...toWrite.map(row => row.id)], async () => {
+            const changed = point === undefined ? [] : all.filter(row => patches.has(row.id) && isAsImported(row))
+            const untouched = changed.length > 0 ? untouchedImports(changed, await storedUses()) : undefined
             for (const [id, patch] of patches) {
                 const update: Partial<LibraryManga> = { ...patch }
                 // The read number and its chapter id move together: point the id at the furthest cached
@@ -1158,6 +1173,8 @@ export async function mergeImportedManga(
                 ) {
                     update.updatedAt = now
                 }
+                const mark = untouched?.get(id)
+                if (mark) update.imported = renewedMark(mark, { ...byId.get(id)!, ...update })
                 await db.manga.update(id, update)
             }
             if (toWrite.length > 0) await db.manga.bulkPut(toWrite.map(row => markImported(row, point)))
@@ -1234,10 +1251,11 @@ export async function switchMangaSource(input: {
                     chapterNumberingUnreliable: input.numberingUnreliable ? true : undefined
                 } as Partial<LibraryManga>)
                 await db.sourceLinks.put(input.sourceLink)
-                const { imported } = current
-                if (input.found && imported?.as === readerValues(current)) {
+                if (current.imported && (!input.found || isAsImported(current))) {
                     const as = readerValues((await db.manga.get(input.mangaId))!)
-                    await db.manga.update(input.mangaId, { imported: { ...imported, as } })
+                    await db.manga.update(input.mangaId, {
+                        imported: input.found ? { ...current.imported, as } : undefined
+                    } as Partial<LibraryManga>)
                 }
                 written = true
             }),

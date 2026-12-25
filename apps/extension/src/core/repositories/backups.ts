@@ -30,7 +30,7 @@ import { type SourcePref, sanitizeSourceName } from "../source-labels"
 import { isPublicCoverUrl } from "../cover-url"
 import { normalizeTitle } from "@amr/normalize"
 import { isDistinctiveName } from "../name-key"
-import { isDifferentWork, titleKey } from "../work-identity"
+import { isDifferentWork, titleKey, workKeyOf } from "../work-identity"
 import {
     libraryMangaSchema,
     envelopeStructureSchema,
@@ -38,7 +38,8 @@ import {
     historyEventSchema,
     pageBookmarkSchema
 } from "../validate"
-import { FIELD_GROUPS, RESET_STAMPS, markImported, readerValues } from "./title-fields"
+import { FIELD_GROUPS, RESET_STAMPS, isAsImported, markImported } from "./title-fields"
+import { lastUses, renewedMark, storedUses, untouchedImports } from "./import-marks"
 import { mergeTitleRows } from "./titles"
 import { incomingArchProfileRow } from "./sources"
 import { sanitizeVersion } from "./versions"
@@ -194,7 +195,7 @@ export async function exportDatabase(): Promise<LibraryExportEnvelope> {
     } as const
 }
 
-const LOCAL_ONLY_FIELDS = ["autoAddedAt", "placedAt", "restoredAt", "imported", "pageName"] as const
+const LOCAL_ONLY_FIELDS = ["autoAddedAt", "placedAt", "restoredAt", "imported", "fileNote", "pageName"] as const
 
 function withoutLocalOnlyFields<T>(row: T): T {
     if (!row || typeof row !== "object" || !LOCAL_ONLY_FIELDS.some(field => field in row)) return row
@@ -614,12 +615,15 @@ type ImportResult = {
     undone: string[]
     // The titles put back here for good, which no longer count as moved to another id.
     placed: string[]
+    // How many titles an undone import left here that are not in its restore point.
+    stayed?: number
 }
 
-// The library a restore empties, read before it does, and when its restore point was made.
+// The library a restore empties, read before it does, when its restore point was made, and the point's import marks.
 type LibraryBefore = {
     titles: readonly LibraryManga[]
     since: number
+    imported?: LibraryBackup["imported"]
 }
 
 // What account sync holds about titles that left the library here.
@@ -735,6 +739,16 @@ export async function importDatabase(
         const existing = await db.manga.bulkGet(ids)
         const isFollowedElsewhere = await followedElsewhere(account, held, inFile, undone)
         const now = Date.now()
+        const changed =
+            point === undefined ? [] : existing.flatMap(title => (title && isAsImported(title) ? title : []))
+        const untouched = changed.length > 0 ? untouchedImports(changed, await storedUses()) : undefined
+        // A page read or bookmarked by a clock a little ahead of this one came with the file all the same.
+        const usedInFile = lastUses(data)
+        const importedAt = (mangaId: string) => Math.max(now, usedInFile.get(mangaId) ?? 0)
+        const againImported = (row: LibraryManga): LibraryManga => {
+            const mark = untouched?.get(row.id)
+            return mark ? { ...row, imported: renewedMark(mark, row, importedAt(row.id)) } : row
+        }
         // An older add time from the file must not hide when the title was last put here. One added again by hand that
         // the file puts back to before its removal goes on from what it held instead of starting over.
         const keepPlacement = (row: LibraryManga, was: LibraryManga): LibraryManga => {
@@ -756,12 +770,14 @@ export async function importDatabase(
             if (resolution === "skip") {
                 skippedIds.add(im.id)
             } else if (resolution === "merge" && ex) {
-                mangaToWrite.push(keepPlacement(mergeManga(ex, im), ex))
+                mangaToWrite.push(againImported(keepPlacement(mergeManga(ex, im), ex)))
             } else {
                 const was = held.get(im.id)
-                if (was) mangaToWrite.push(keepPlacement(im, was))
+                const mark = before?.imported?.[im.id]
+                if (mark) im.imported = mark
+                if (was) mangaToWrite.push(againImported(keepPlacement(im, was)))
                 else {
-                    const row = markImported(im, point)
+                    const row = markImported(im, point, importedAt(im.id))
                     if (isFollowedElsewhere(im)) mangaToWrite.push(row)
                     else {
                         placed.push(im.id)
@@ -770,6 +786,13 @@ export async function importDatabase(
                 }
             }
         }
+    }
+
+    for (const row of mangaToWrite) {
+        const was = held.get(row.id)
+        if (!row.notes || row.notes !== written.get(row.id)?.notes) continue
+        const isNew = before ? !was : row.notes !== was?.notes
+        if (isNew || row.notes === was?.fileNote) row.fileNote = row.notes
     }
 
     // parseImportData only drops dependent rows whose parent manga was PRESENT-but-invalid.
@@ -947,7 +970,15 @@ const SAFETY_MAX = 5
 // friction by design.
 export async function createBackup(reason: LibraryBackup["reason"], marksAdded = false): Promise<number> {
     const envelope = await exportDatabase()
-    const id = await db.backups.add({ createdAt: Date.now(), reason, envelope, ...(marksAdded ? { marksAdded } : {}) })
+    const imported: LibraryBackup["imported"] = {}
+    for (const row of await db.manga.toArray()) if (row.imported) imported[row.id] = row.imported
+    const id = await db.backups.add({
+        createdAt: Date.now(),
+        reason,
+        envelope,
+        imported,
+        ...(marksAdded ? { marksAdded } : {})
+    })
     await pruneBackups()
     return id!
 }
@@ -1124,6 +1155,7 @@ export async function restoreTitleFromBackup(backupId: number, mangaId: string):
                     return
                 }
                 const restored: Record<string, unknown> = { ...current, sourceRestoredAt: now }
+                delete restored["imported"]
                 for (const field of SOURCE_FIELDS) {
                     if (manga[field] === undefined) delete restored[field]
                     else restored[field] = manga[field]
@@ -1146,58 +1178,62 @@ export async function restoreTitleFromBackup(backupId: number, mangaId: string):
 }
 
 // Undoing an import takes out what it added and nobody touched since. Every other title that is not in the restore
-// point, one the import added that was read or changed since and one that came another way, stays with all it holds. Not
-// one that a title of the restore point became under another id: that one comes back under its old id. The account is not
+// point, one the import added that was read or changed since and one that came another way, stays with all it holds. Of
+// the latter not one that a title of the restore point became under another id: that one comes back under its old id. Of
+// the former not one that only took in titles that come back. The account is not
 // told: another device may have read or changed the title since, and the account cannot say so yet, so a title it holds
 // comes back with the next sync.
 async function withOtherTitles(
     { envelope }: LibraryBackup,
     point: number,
     held: readonly LibraryManga[]
-): Promise<LibraryBackup["envelope"]> {
+): Promise<{ envelope: LibraryBackup["envelope"]; stayed: number }> {
     const { data } = envelope
     const inPoint = new Set(data.manga.map(title => title.id))
     const others = held.filter(title => !inPoint.has(title.id))
-    const ids = others.map(title => title.id)
     const here = new Set(held.map(title => title.id))
     const comingBack = new Set(data.manga.filter(title => !here.has(title.id)).flatMap(nameKeysOf))
-    const rows = {
-        sourceLinks: await db.sourceLinks.bulkGet(ids).then(links => links.filter(link => link !== undefined)),
-        chapters: await db.chapters.where("mangaId").anyOf(ids).toArray(),
-        progress: await db.progress.where("mangaId").anyOf(ids).toArray(),
-        historyEvents: await db.historyEvents.where("mangaId").anyOf(ids).toArray(),
-        pageBookmarks: await db.pageBookmarks.filter(({ mangaId }) => !inPoint.has(mangaId)).toArray()
-    }
-    const lastUsed = new Map<string, number>()
-    const used = (mangaId: string, at: number) => lastUsed.set(mangaId, Math.max(at, lastUsed.get(mangaId) ?? 0))
-    for (const { mangaId, updatedAt } of rows.progress) used(mangaId, updatedAt)
-    for (const { mangaId, occurredAt } of rows.historyEvents) used(mangaId, occurredAt)
-    for (const { mangaId, addedAt } of rows.pageBookmarks) used(mangaId, addedAt)
-    const isUntouched = ({ imported, ...title }: LibraryManga) =>
-        imported !== undefined &&
-        imported.point >= point &&
-        imported.as === readerValues(title) &&
-        (lastUsed.get(title.id) ?? 0) <= imported.at
-    const manga = others
-        .filter(title => !isUntouched(title) && !nameKeysOf(title).some(key => comingBack.has(key)))
-        .map(({ imported: _imported, ...title }) => title)
+    const uses = await storedUses()
+    const untouched = untouchedImports(others, uses)
+    const manga = others.filter(title => {
+        if (title.imported === undefined || title.imported.point < point) {
+            return !nameKeysOf(title).some(key => comingBack.has(key))
+        }
+        return !untouched.has(title.id) || !(title.imported.from ?? []).every(id => inPoint.has(id))
+    })
     const kept = new Set(manga.map(title => title.id))
     const stays = <T extends { mangaId: string }>(list: readonly T[]) => list.filter(row => kept.has(row.mangaId))
-    const profiles = new Set((data.archProfiles ?? []).map(profile => profile.id))
-    const sites = (await db.archProfiles.bulkGet([...new Set(manga.map(title => title.sourceId))])).filter(
-        site => site !== undefined && !profiles.has(site.id)
-    ) as StoredArchProfile[]
+    const works = new Set(manga.flatMap(title => [title.id, workKeyOf(title, title.id)]))
+    const added = <T extends { id: string }>(inData: readonly T[] | undefined, list: readonly T[]): T[] => {
+        const known = new Set(inData?.map(row => row.id))
+        return [...(inData ?? []), ...list.filter(row => !known.has(row.id))]
+    }
+    const sites = new Set(manga.map(title => title.sourceId))
     return {
-        ...envelope,
-        data: {
-            ...data,
-            manga: [...data.manga, ...manga],
-            sourceLinks: [...data.sourceLinks, ...stays(rows.sourceLinks)],
-            chapters: [...data.chapters, ...stays(rows.chapters)],
-            progress: [...data.progress, ...stays(rows.progress)],
-            historyEvents: [...data.historyEvents, ...stays(rows.historyEvents)],
-            pageBookmarks: [...data.pageBookmarks, ...stays(rows.pageBookmarks)],
-            archProfiles: [...(data.archProfiles ?? []), ...sites]
+        stayed: manga.length,
+        envelope: {
+            ...envelope,
+            data: {
+                ...data,
+                manga: [...data.manga, ...manga],
+                sourceLinks: [...data.sourceLinks, ...stays(await db.sourceLinks.toArray())],
+                chapters: [...data.chapters, ...stays(await db.chapters.toArray())],
+                progress: [...data.progress, ...stays(uses.progress)],
+                historyEvents: [...data.historyEvents, ...stays(uses.historyEvents as readonly HistoryEvent[])],
+                pageBookmarks: [...data.pageBookmarks, ...stays(uses.pageBookmarks)],
+                archProfiles: added(
+                    data.archProfiles,
+                    (await db.archProfiles.toArray()).filter(site => sites.has(site.id))
+                ),
+                versions: added(
+                    data.versions,
+                    (await db.versions.toArray()).filter(version => works.has(version.workKey))
+                ),
+                workOverrides: added(
+                    data.workOverrides,
+                    uses.workOverrides.filter(({ members }) => members.some(member => works.has(member)))
+                )
+            }
         }
     }
 }
@@ -1245,8 +1281,11 @@ export async function restoreBackup(id: number, account: AccountSide = NO_ACCOUN
         ],
         () =>
             trackAllTitles(async () => {
-                const before = { titles: await db.manga.toArray(), since: backup.createdAt }
-                const envelope = backup.marksAdded ? await withOtherTitles(backup, id, before.titles) : backup.envelope
+                const { createdAt: since, imported } = backup
+                const before = { titles: await db.manga.toArray(), since, imported }
+                const { envelope, stayed } = backup.marksAdded
+                    ? await withOtherTitles(backup, id, before.titles)
+                    : { envelope: backup.envelope, stayed: 0 }
                 await clearImportableTables()
                 const result = await importDatabase(envelope, {}, { before, account })
                 // Covers/downloads are deliberately outside the backup envelope (see
@@ -1264,7 +1303,7 @@ export async function restoreBackup(id: number, account: AccountSide = NO_ACCOUN
                     .filter(d => !validMangaIds.has(d.mangaId) || !validChapterIds.has(d.chapterId))
                     .map(d => d.chapterId)
                 if (orphanDownloadIds.length > 0) await db.downloads.bulkDelete(orphanDownloadIds)
-                return result
+                return { ...result, stayed }
             }, [
                 "sourceLinks",
                 "chapters",

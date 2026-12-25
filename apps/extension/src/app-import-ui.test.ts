@@ -34,4 +34,9 @@ describe("App import and restore wiring", () => {
         expect(fnBody("applyImport", dataSection)).toMatch(/result\.skipped/)
         expect(fnBody("restoreBackupById", dataSection)).toMatch(/skipped/)
     })
+
+    it("says how many titles an undone import left in the library", () => {
+        expect(fnBody("restoreBackupById", dataSection)).toMatch(/Kept \$\{stayed\}/)
+        expect(fnBody("undoReaderImport", dataSection)).toMatch(/restoreStayed \|\| " Your library is back/)
+    })
 })

@@ -95,6 +95,7 @@ const A_VALUES: Values = {
     placedAt: 220,
     restoredAt: 220,
     imported: { point: 1, at: 220, as: "[]" },
+    fileNote: "Notes A",
     pageName: "Page Name A",
     chapterNumberingUnreliable: true,
     addedAt: 100,
@@ -142,6 +143,7 @@ const B_VALUES: Values = {
     placedAt: 230,
     restoredAt: 230,
     imported: { point: 2, at: 230, as: "[]" },
+    fileNote: "Notes B",
     pageName: "Page Name B",
     chapterNumberingUnreliable: false,
     addedAt: 150,
@@ -740,7 +742,8 @@ describe("undoing a source change (restoreTitleFromBackup)", () => {
                 "manualTracking",
                 "chapterNumberingUnreliable",
                 "sourceRestoredAt",
-                "lastReadChapterId"
+                "lastReadChapterId",
+                "imported"
             ])
         )
         // The read chapter's id belongs to the source being undone, so it may go while the number stays.
@@ -847,7 +850,12 @@ describe("changing a title's source (library:switch)", () => {
             lastReadChapterId: "other:chapter:9"
         })
         expectNone([
-            ...keepProblems(after, before, ["lastReadChapterId", "manualTracking", "chapterNumberingUnreliable"]),
+            ...keepProblems(after, before, [
+                "lastReadChapterId",
+                "manualTracking",
+                "chapterNumberingUnreliable",
+                "imported"
+            ]),
             ...groupProblems(after, [
                 before,
                 { ...pickRead(before), lastReadChapterId: "other:chapter:9" },

@@ -157,7 +157,7 @@ async function adoptSource(manga: LibraryManga): Promise<boolean> {
             ...(manga.anilistId !== undefined ? { anilistId: manga.anilistId } : {})
         })
         if (result.confidence !== "high" || !result.best) return false
-        await switchSource(buildAdoptRequest(manga.id, result.best, false), { onlyIf: awaitsSource })
+        await switchSource(buildAdoptRequest(manga.id, result.best, false), { onlyIf: awaitsSource, found: true })
         return true
     } catch {
         return false

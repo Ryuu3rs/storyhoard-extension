@@ -80,6 +80,8 @@
     let backupRestoreConfirm = $state<number | null>(null)
     let backupRestoring = $state(false)
     let backupMessage = $state("")
+    // What the last undone import left in the library.
+    let restoreStayed = ""
 
     // --- Data page: safety band, service cards, one open settings panel ---
     let dataOpen = $state<"weeb" | "anilist" | "gist" | null>(null)
@@ -265,9 +267,14 @@
     async function restoreBackupById(id: number): Promise<boolean> {
         backupRestoring = true
         try {
-            const result = await sendRuntimeMessage<{ skipped?: unknown[] }>({ type: "data:backup:restore", id })
+            const result = await sendRuntimeMessage<{ skipped?: unknown[]; stayed?: number }>({
+                type: "data:backup:restore",
+                id
+            })
             const skipped = result?.skipped?.length ?? 0
-            backupMessage = skipped > 0 ? `Backup restored. ${skipped} skipped (invalid records).` : "Backup restored."
+            const stayed = result?.stayed ?? 0
+            restoreStayed = stayed ? ` Kept ${stayed} ${stayed === 1 ? "title" : "titles"} added or changed since.` : ""
+            backupMessage = `Backup restored.${skipped ? ` ${skipped} skipped (invalid records).` : ""}${restoreStayed}`
             backupRestoreConfirm = null
             await load()
             await loadBackups()
@@ -798,7 +805,7 @@
         if (readerImportUndoId === null) return
         if (await restoreBackupById(readerImportUndoId)) {
             readerImportUndoId = null
-            readerImportMessage = "Import undone. Your library is back to how it was before."
+            readerImportMessage = `Import undone.${restoreStayed || " Your library is back to how it was before."}`
         }
     }
 

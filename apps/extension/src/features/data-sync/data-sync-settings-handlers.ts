@@ -32,13 +32,13 @@ const autoBackupSigKey = "autoBackupSig"
 // anything that needs the library's sites waits for them as it does when the worker starts.
 async function rewriteLibrary(rewrite: (account: AccountSide) => ReturnType<typeof importDatabase>) {
     let sources: Promise<void> | undefined
-    const { manga, chapters, skipped } = await resetSyncBaseline(async account => {
+    const { manga, chapters, skipped, stayed } = await resetSyncBaseline(async account => {
         const result = await rewrite(account)
         sources = reapplyStoredSources()
         return result
     })
     await sources
-    return { manga, chapters, skipped }
+    return { manga, chapters, skipped, ...(stayed ? { stayed } : {}) }
 }
 
 function reapplyStoredSources(): Promise<void> {
