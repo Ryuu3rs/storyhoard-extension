@@ -1344,8 +1344,10 @@ export function injectChapterPrompt(
         }
         type Item = { url: string; text: string }
         const items = new Map<string, Item>()
-        // Whether a text names the half chapter its address can be: "Chapter 13.1" for "/chapter-13-1-the-gate".
-        const namesHalf = ({ url, text }: Item) =>
+        const names = new Map<string, Item>()
+        // Whether a text can name the half chapter its address can be: "Chapter 13.1" for "/chapter-13-1-the-gate". So
+        // can the name of a series, "2.5 Dimensional Demo", so it never replaces another text: the background decides.
+        const canNameHalf = ({ url, text }: Item) =>
             [...text.normalize("NFKC").matchAll(/(?<!\d[.,]?)0{0,3}(\d{1,6})[.,](\d\d?)(?![.,]?\d)/g)].some(
                 ([, whole, part]) => new RegExp(`(?<!\\d)0*${whole}[-_]${part}(?!\\d)`).test(url)
             )
@@ -1358,9 +1360,10 @@ export function injectChapterPrompt(
                 return
             }
             const item = { url: absolute, text: (text ?? "").replace(/\s+/g, " ").trim().slice(0, 200) }
-            // A picture or "Latest" can link to a chapter before the name that says it is a half does.
             const first = items.get(absolute)
-            if (first ? namesHalf(item) && !namesHalf(first) : items.size < LIST_ITEM_CAP) items.set(absolute, item)
+            if (!first && items.size < LIST_ITEM_CAP) items.set(absolute, item)
+            // A picture or "Latest" can link to a chapter before the name that says it is a half does.
+            if (first && item.text !== first.text && canNameHalf(item)) names.set(`${absolute} ${item.text}`, item)
         }
         const containers = renderedSelectors?.container
             ? query(document, renderedSelectors.container)
@@ -1376,7 +1379,7 @@ export function injectChapterPrompt(
                 else add(entry.querySelector("a[href]")?.getAttribute("href") ?? null, entry.textContent)
             }
         }
-        return [...items.values()]
+        return [...items.values(), ...names.values()].slice(0, LIST_ITEM_CAP)
     }
 
     // Send the list read from the page to the background (only when it changed since the last send),

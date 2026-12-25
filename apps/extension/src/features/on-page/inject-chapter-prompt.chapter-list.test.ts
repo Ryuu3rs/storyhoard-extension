@@ -142,10 +142,23 @@ describe("a chapter the page links to more than once, on a site that is not adde
         })
     })
 
-    it("keeps its first name when the later one is no better", async () => {
-        const dated = at("12-2026-12-24")
-        openPage(dated, link(dated, "Chapter 12") + link(dated, "2026.12.24") + link(dated, "Read chapter 12 now"))
-        await listed([[12, "Chapter 12"]])
+    it.each(["/1", "/1.html", "/viewer", "?back=/manga/demo-title", "/#comments"])(
+        "is known by its name behind a picture where addresses end in %s",
+        async end => {
+            const [here, half] = [HERE + end, PART + end]
+            openPage(here, link(here, NAMES["12-the-calm"]) + link(half, PICTURE) + link(half, "Chapter 13.1"))
+            await listed([RIGHT[0]!, [13.1, "Chapter 13.1"]])
+        }
+    )
+    it.each([
+        ["12-2026-12-24", "Chapter 12", "2026.12.24"],
+        ["12-2026-12-24", "Chapter 12", "12.24"],
+        ["12-2026-12-24", "Chapter 12", "Read chapter 12 now"],
+        ["14-2-years-later", "Chapter 14 - 2 Years Later", "14.2K views"],
+        ["14-2-years-later", "Chapter 14 - 2 Years Later", "14.2.2026"]
+    ])("chapter-%s keeps the name '%s' and its number when '%s' links to it too", async (ending, name, other) => {
+        openPage(at(ending), link(at(ending), name) + link(at(ending), other))
+        await listed([[parseInt(ending), name]])
     })
 
     it("gets no number from a date when its address holds only an id", async () => {
@@ -164,14 +177,53 @@ describe("a chapter the page links to more than once, on a site that is not adde
     })
 })
 
+describe("a series with a number like 2.5 in its name, on a site that is not added", () => {
+    const NAME = "2.5 Dimensional Demo"
+    const SLUG = "2-5-dimensional-demo"
+    const NUMBERS = [12, 13, 14]
+    const card = (path: string, n: number, first = `Chapter ${n} - Night`) => link(path, first) + link(path, NAME)
+    const right = (numbers: number[]) => numbers.map(n => [n, `Chapter ${n} - Night`])
+
+    it.each([
+        ["an id", (n: number) => `/title/${SLUG}/chapter/${9475180 + n}`],
+        ["an id and a slash", (n: number) => `/title/${SLUG}/chapter/${9475180 + n}/`],
+        ["its number", (n: number) => `/manga/${SLUG}/chapter-${n}`],
+        ["its number behind the series", (n: number) => `/${SLUG}-chapter-${n}`],
+        ["its number and a page", (n: number) => `/manga/${SLUG}/chapter-${n}/1`]
+    ])("keeps every chapter and its title where the address has %s, and finds a new one", async (_, path) => {
+        for (const numbers of [NUMBERS, [...NUMBERS, 15]]) {
+            openPage(path(12), numbers.map(n => card(path(n), n)).join(""), `${NAME} Chapter 12`)
+            await listed(right(numbers))
+            restore()
+        }
+    })
+
+    it("has its half chapters", async () => {
+        const [here, half, next] = ["12-night", "13-1-the-gate", "14-night"].map(end => `/manga/${SLUG}/chapter-${end}`)
+        const cards = [card(here!, 12), card(half!, 13, PICTURE), link(half!, "Chapter 13.1"), card(next!, 14)]
+        openPage(here!, cards.join(""), `${NAME} Chapter 12`)
+        await listed([right([12])[0]!, [13.1, "Chapter 13.1"], right([14])[0]!])
+    })
+})
 describe("a very long list", () => {
-    it("is sent with one name for each of the first 2,000 chapters", async () => {
-        const address = (i: number) => at(`${i}-1-the-gate`)
-        const list = Array.from({ length: 2100 }, (_, i) => link(address(i + 1), "3 days ago"))
-        const names = list.map((_, i) => link(address(i + 1), `Chapter ${i + 1}.1 - The Gate`))
-        openPage(HERE, `<div>${list.join("")}</div><div class="chapters">${names.join("")}</div>`)
+    const address = (i: number) => at(`${i}-1-the-gate`)
+    const send = async (count: number) => {
+        const rows = (words: (n: number) => string) =>
+            Array.from({ length: count }, (_, i) => link(address(i + 1), words(i + 1))).join("")
+        openPage(HERE, `<div>${rows(() => PICTURE)}</div><div class="chapters">${rows(n => `Chapter ${n}.1`)}</div>`)
         await vi.waitFor(() => expect(sent.length).toBeGreaterThan(0), { timeout: 4000 })
-        expect(sent[0]).toHaveLength(2000)
-        expect(sent[0]!.map(({ text }) => text)).toEqual(names.slice(0, 2000).map(name => name.replace(/<[^>]*>/g, "")))
+        return sent[0]!
+    }
+
+    it("is sent with the names of its half chapters behind all its links", async () => {
+        const items = await send(900)
+        expect(items).toHaveLength(1800)
+        expect(items.slice(900).map(({ text }) => text)).toEqual(items.slice(900).map((_, i) => `Chapter ${i + 1}.1`))
+    })
+
+    it("loses no chapter of the first 2,000 to a name", async () => {
+        const items = await send(2100)
+        expect(items).toHaveLength(2000)
+        expect(items.map(({ url }) => url)).toEqual(items.map((_, i) => ORIGIN + address(i + 1)))
     })
 })

@@ -109,7 +109,7 @@ export function chaptersFromObservedList(
     const items = input.items.slice(0, MAX_OBSERVED_ITEMS)
     const halfOf = halvesByEnding(items.map(item => item.url))
     // One page is one chapter: a picture or "Latest" can link to it too, and only another link name it a half.
-    const halfAt = new Map<string | undefined, string>()
+    const named = new Map<string | undefined, { half: string; name: string }>()
     const links = items.flatMap(item => {
         if (!URL.canParse(item.url)) return []
         const url = new URL(item.url)
@@ -120,14 +120,16 @@ export function chaptersFromObservedList(
         const address = url.toString()
         const label = sanitizePageText(sanitizeScrapedText(item.text), MAX_TITLE_LENGTH)
         const read = input.numberFromUrl ? (input.numberOf ? input.numberOf(url) : numberInUrl(url)) : undefined
-        const half = usableNumber(read) ? (halfOf(address, read) ?? halfNamedBy(label, address, read)) : undefined
-        if (half !== undefined) halfAt.set(chapterPage(address), String(half))
-        return [{ address, label, read }]
+        const page = chapterPage(address)
+        const half = usableNumber(read) ? halfNamedBy(label, address, read) : undefined
+        if (half !== undefined && !named.has(page)) named.set(page, { half: String(half), name: label })
+        return [{ address, label, read, page }]
     })
-    for (const { address, label, read } of links) {
+    for (const { address, label, read, page } of links) {
         if (seenUrls.has(address)) continue
         seenUrls.add(address)
-        const half = halfAt.get(chapterPage(address))
+        const { half: namedHalf, name = label } = named.get(page) ?? {}
+        const half = usableNumber(read) ? (halfOf(address, read) ?? namedHalf) : undefined
         const fromUrl = half === undefined ? read : Number(half)
         const number = usableNumber(fromUrl) ? fromUrl : parseChapterLabel(label).number
         if (!usableNumber(number)) continue
@@ -138,7 +140,7 @@ export function chaptersFromObservedList(
             id: `${sourceId}:chapter:${sourceMangaId}:${numStr}`,
             mangaId,
             sourceId,
-            title: label || `Ch.${numStr}`,
+            title: name || `Ch.${numStr}`,
             url: address,
             sortKey: number,
             ...(language ? { language } : {})
