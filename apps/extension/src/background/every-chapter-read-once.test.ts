@@ -279,6 +279,33 @@ it.each(["6 7 8 check", "8 list check", "8 list 8 check", "8 list 7 8 check", "7
     }
 )
 
+// Opened before the list has it, and not written the way the list does.
+it.each([
+    ["a slash at the end", (address: string) => `${address}/`],
+    ["the site's other name", (address: string) => address.replace("://", "://www.")],
+    ["words of the place its link stood in", (address: string) => `${address}?utm_source=home`]
+])("has a chapter once and read, whose address says no number, opened with %s", async (_name, written) => {
+    const chapters: Chapter[] = [5, 6, 7, 8].map(number => [String(9475000 + number), number])
+    const site: ReaderSite = { ...siteOf("word-as-folder", "ids-again"), before: chapters, after: [] }
+    let listed = chapters.slice(0, 3)
+    const page = webOf([site], () => listed)
+    const web = { page: (address: string) => page(address) ?? { title: "", links: [], reader: true } }
+    const worker = await startWorker(ENTRY, web)
+    const [first, last] = [site.at(chapters[0]![0]), site.at(chapters[3]![0])]
+    await worker.visit(first)
+    expect(await worker.add(first)).toMatchObject({ ok: true })
+    await worker.visit(first)
+    await worker.check()
+    await worker.visit(written(last))
+    listed = chapters
+    const { announced } = await worker.check()
+    const { chapters: rows, position, latest } = keptOf(await worker.save(), site)
+    expect({ position, latest, announced }).toEqual({ position: 8, latest: 8, announced: [] })
+    expect(rows).toEqual(
+        chapters.map(([ending, number]) => [ending, number, ...Array(2).fill([5, 8].includes(number))])
+    )
+})
+
 // Two uploads that differ only in the zeros of their number are two chapters, each with its own mark.
 it("has 00 beside 0 and 01 beside 1 as rows of their own", async () => {
     const chapters: Chapter[] = [

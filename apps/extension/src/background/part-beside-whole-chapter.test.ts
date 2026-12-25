@@ -3,7 +3,7 @@ import { describe, expect, it } from "vitest"
 import { FORMS, siteOf, webOf, type Chapter, type ReaderSite } from "../test-support/chapter-sites"
 import { accountAnswer, FakeAccount, type Row } from "../test-support/fake-account"
 import { keptOf, SITES } from "../test-support/released-library"
-import { startWorker, type SavedDevice, type WholeWorker } from "../test-support/whole-worker"
+import { rowsOf, startWorker, type SavedDevice, type WholeWorker } from "../test-support/whole-worker"
 
 // A part or a half of a chapter keeps its reading when the whole chapter is opened after it, also while no list of the
 // series has told the two apart yet: right after the site was added, or after an update from a release that filed both
@@ -178,5 +178,43 @@ describe("a part read before its site was added", () => {
             )
         },
         60_000
+    )
+})
+
+// 0.35.3 read the id of the site in "chapter-12-98125" as decimals: 12.98125. The row moves to 12 when the list is read,
+// while the visit to the half, still filed as 12, moves on to 12.5.
+describe("a chapter that 0.35.3 numbered by the id in its address", () => {
+    const site = releasedSite("id-added", [
+        ["10-98105", 10],
+        ["11-98115", 11],
+        ["12-98125", 12],
+        ["12-5-98126", 12.5],
+        ["13-98135", 13]
+    ])
+    it.each(["half check", "check half check", "half whole check", "whole half check"])(
+        "keeps its reading and its marked page beside its half, in the order: %s",
+        async order => {
+            const device = structuredClone(released)
+            const row = rowsOf<{ id: string; mangaId: string; url: string; sortKey: number }>(device, "chapters").find(
+                ({ url }) => url === site.at("12-98125")
+            )!
+            expect(row.sortKey).toBe(12.98125)
+            const marks = device.databases.flatMap(({ stores }) => stores).find(({ name }) => name === "pageBookmarks")!
+            const titles = { mangaTitle: "", chapterTitle: "", chapterUrl: row.url }
+            const mark = { id: `${row.id}:3`, mangaId: row.mangaId, chapterId: row.id, pageIndex: 3, addedAt: 5 }
+            marks.rows.push({ ...mark, ...titles })
+
+            const worker = await startWorker(ENTRY, { page: listedNow([site]) }, device)
+            await worker.updated()
+            for (const step of order.split(" ")) {
+                if (step === "check") await worker.check()
+                else await worker.visit(site.at(step === "half" ? "12-5-98126" : "12-98125"))
+            }
+            const after = await worker.save()
+            expect(readOf(after, site)).toEqual(site.before.slice(0, 4).map(chapter => [...chapter]))
+            const marked = rowsOf<{ chapterId: string }>(after, "pageBookmarks").map(({ chapterId }) => chapterId)
+            const chapter = rowsOf<{ id: string; url: string }>(after, "chapters").find(({ url }) => url === row.url)!
+            expect(marked).toEqual([chapter.id])
+        }
     )
 })

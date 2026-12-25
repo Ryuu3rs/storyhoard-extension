@@ -726,9 +726,9 @@ async function dropOldSiteRows(
 // address that says no number.
 export function partsFiledWhole(stored: readonly ChapterRecord[], listed: readonly ChapterRecord[]): ChapterRecord[] {
     const held = new Set(stored.map(partsAmong(listed)))
-    const unnumbered = new Set(stored.flatMap(row => (isNumberedChapter(row.sortKey) ? [] : [row.url])))
+    const unnumbered = new Set(stored.flatMap(row => (isNumberedChapter(row.sortKey) ? [] : [chapterPage(row.url)])))
     return listed.filter(
-        chapter => held.has(chapter) || (isNumberedChapter(chapter.sortKey) && unnumbered.has(chapter.url))
+        chapter => held.has(chapter) || (isNumberedChapter(chapter.sortKey) && unnumbered.has(chapterPage(chapter.url)))
     )
 }
 
@@ -826,25 +826,44 @@ export async function foldMisreadRows(
 // misread here when the list has another chapter with it: the list has the row's own number otherwise (see
 // underTheirHalves). Runs before the list is stored, as that other chapter can have the row's id.
 export async function foldMisreadList(
-    manga: Parameters<typeof moveChapterRows>[0],
+    title: ReadTitle,
     stored: readonly ChapterRecord[],
     listed: readonly ChapterRecord[]
 ): Promise<void> {
-    const listedAt = new Map(listed.map(chapter => [chapterPage(chapter.url), chapter]))
-    const folded: [string, ChapterRecord][] = []
-    for (const { id, url, sortKey } of stored) {
-        const page = chapterPage(url)
-        const chapter = page && listedAt.get(page)
-        if (!chapter || chapter.id === id) continue
-        if (withoutZeros(chapter.id) === withoutZeros(id) || misreadFrom(url, sortKey, chapter.sortKey))
-            folded.push([id, chapter])
-    }
-    if (folded.length === 0) return
+    const listedAt = listedAtPage(listed)
+    await moveOntoListed(title, stored, row => {
+        const chapter = listedAt(row)
+        return chapter && isMisread(row, chapter) ? chapter : undefined
+    })
+}
+
+function listedAtPage(listed: readonly ChapterRecord[]): (row: ChapterRecord) => ChapterRecord | undefined {
+    const byPage = new Map(listed.map(chapter => [chapterPage(chapter.url), chapter]))
+    return ({ url }) => (URL.canParse(url) ? byPage.get(chapterPage(url)) : undefined)
+}
+
+const isMisread = ({ id, url, sortKey }: ChapterRecord, chapter: ChapterRecord) =>
+    withoutZeros(chapter.id) === withoutZeros(id) || misreadFrom(url, sortKey, chapter.sortKey) !== undefined
+
+// All at once, as the listed chapter a row moves onto can have the id of another row that moves.
+async function moveOntoListed(
+    title: ReadTitle,
+    stored: readonly ChapterRecord[],
+    listedAs: (row: ChapterRecord) => ChapterRecord | undefined
+): Promise<void> {
+    const moves = new Map(
+        stored.flatMap(row => {
+            const next = listedAs(row)
+            return next && next.id !== row.id ? [[row, next] as const] : []
+        })
+    )
+    if (moves.size === 0) return
     await trackTitles(
-        [manga.id],
+        [title.id],
         async () => {
-            await db.chapters.bulkPut(folded.map(([, chapter]) => chapter))
-            await moveChapterRows(manga, new Map(folded.map(([id, chapter]) => [id, chapter.id])))
+            // The new row has to exist before the pointers move onto it.
+            await db.chapters.bulkPut([...new Set(moves.values())])
+            await moveReadRows(title, moves)
         },
         CHAPTER_STORES
     )
@@ -1030,31 +1049,20 @@ export async function dropRenumberedRows(
     listed: readonly ChapterRecord[]
 ): Promise<void> {
     const listedByUrl = new Map(listed.map(chapter => [chapter.url, chapter]))
-    const partOf = partsAmong(listed)
-    const moves = new Map<ChapterRecord, ChapterRecord>()
-    for (const row of stored) {
-        if (isVisitRow(row.id)) continue
+    const [listedAt, partOf] = [listedAtPage(listed), partsAmong(listed)]
+    await moveOntoListed(title, stored, row => {
+        const atPage = listedAt(row)
+        const isNumbered = isNumberedChapter(row.sortKey)
         const part = partOf(row)
-        const next = listedByUrl.get(row.url) ?? part
-        if (!next || next.id === row.id || next.sortKey === row.sortKey) continue
-        const isNumbered = !isNumberedChapter(row.sortKey) && isNumberedChapter(next.sortKey)
-        if (next.title === row.title || isNumbered || next.sortKey === part?.sortKey) moves.set(row, next)
-    }
-    await foldMisreadList(
-        title,
-        stored.filter(row => !moves.has(row)),
-        listed
-    )
-    if (moves.size === 0) return
-    await trackTitles(
-        [title.id],
-        async () => {
-            // The new row has to exist before the pointers move onto it.
-            await db.chapters.bulkPut([...new Set(moves.values())])
-            await moveReadRows(title, moves)
-        },
-        CHAPTER_STORES
-    )
+        const next = listedByUrl.get(row.url) ?? part ?? (isNumbered ? undefined : atPage)
+        const isRenumbered =
+            next &&
+            !isVisitRow(row.id) &&
+            next.sortKey !== row.sortKey &&
+            (next.title === row.title || !isNumbered || next.sortKey === part?.sortKey)
+        if (isRenumbered) return next
+        return atPage && isMisread(row, atPage) ? atPage : undefined
+    })
 }
 
 // The series a title is on: its series address as the source reads it, else the id stored with it, else what its
