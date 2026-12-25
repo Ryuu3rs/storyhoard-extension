@@ -679,28 +679,33 @@ export async function foldMovedTitle(
     valuesOf: (from: FoldedSide, to: FoldedSide) => Record<string, unknown>
 ): Promise<void> {
     const [fromSourceId = ""] = fromId.split(":manga:")
-    const fold = () =>
-        db.transaction("rw", mangaTables(), async () => {
-            const [from, to] = await db.manga.bulkGet([fromId, toId])
-            if (!from || !to) return
-            const [held, shown] = await db.syncShadow.bulkGet([fromId, toId])
-            const values = valuesOf({ row: from, held }, { row: to, held: shown })
-            // One the reader moved to another site by hand keeps that site's numbering, which says nothing here.
-            const sameSite = from.sourceId === fromSourceId
-            await bringChapters(fromId, toId, sameSite ? to.sourceId : from.sourceId)
-            const merged = { ...(await mergeMangaRecords(toId, [fromId], { sameSite })), ...values }
-            const gave = ([...Object.keys(values), ...READ_GROUP.fields] as (keyof LibraryManga)[]).some(
-                field => !same(merged[field], to[field])
-            )
-            await db.manga.update(toId, {
-                ...(values as Partial<LibraryManga>),
-                ...(gave ? { updatedAt: Math.max(from.updatedAt, to.updatedAt) } : {})
-            })
-            await deleteOwnVersion(from, fromId)
-            await db.syncShadow.delete(fromId)
-        })
     // A visit being recorded on the old id finishes first, or it would write the title there again.
-    await holdPromotion(fromSourceId, () => trackTitles([fromId, toId], fold, TITLE_STORES))
+    await holdPromotion(fromSourceId, () =>
+        trackTitles(
+            [fromId, toId],
+            () =>
+                db.transaction("rw", mangaTables(), async () => {
+                    const [from, to] = await db.manga.bulkGet([fromId, toId])
+                    if (!from || !to) return
+                    const [held, shown] = await db.syncShadow.bulkGet([fromId, toId])
+                    const values = valuesOf({ row: from, held }, { row: to, held: shown })
+                    // One the reader moved to another site by hand keeps that site's numbering, which says nothing here.
+                    const sameSite = from.sourceId === fromSourceId
+                    await bringChapters(fromId, toId, sameSite ? to.sourceId : from.sourceId)
+                    const merged = { ...(await mergeMangaRecords(toId, [fromId], { sameSite })), ...values }
+                    const gave = ([...Object.keys(values), ...READ_GROUP.fields] as (keyof LibraryManga)[]).some(
+                        field => !same(merged[field], to[field])
+                    )
+                    await db.manga.update(toId, {
+                        ...(values as Partial<LibraryManga>),
+                        ...(gave ? { updatedAt: Math.max(from.updatedAt, to.updatedAt) } : {})
+                    })
+                    await deleteOwnVersion(from, fromId)
+                    await db.syncShadow.delete(fromId)
+                }),
+            TITLE_STORES
+        )
+    )
 }
 
 // Merges one or more "loser" duplicate manga records into a single surviving
