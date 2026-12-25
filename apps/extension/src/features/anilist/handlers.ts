@@ -267,11 +267,17 @@ function statusSince(
     manga: LibraryManga,
     entry: NonNullable<EntryOnAniList>,
     status: string,
-    before: StatusThere | undefined
+    before: StatusThere | undefined,
+    config: AniListConfig
 ): number {
     const at = changedAt(entry)
     if (before) return before.status === status ? Math.min(before.at, at) : at
-    const { lastReadAt = 0 } = manga
+    const { lastReadAt = 0, readingStatus, readingStatusUpdatedAt: setAt = Infinity } = manga
+    // The version before kept no statuses, but its last whole sync sent a hold that was set here by then. An entry
+    // that was changed after that sync and has no hold now got its status from the reader.
+    const { lastSyncAt = 0, syncedFrom, statusPush } = config
+    const wasSent = statusPush && syncedFrom === undefined && setAt < lastSyncAt
+    if (wasSent && lastSyncAt < at && (readingStatus === "paused" || readingStatus === "dropped")) return at
     const isNumber = lastReadAt > 0 && lastReadAt <= at && entry.progress === numberHere(manga)
     // One stored here with that very time was taken over from there, by this device or another one.
     return isNumber && isUnchosen(status) && manga.readingStatusUpdatedAt !== at ? 0 : at
@@ -294,7 +300,7 @@ function decideStatus(
     const kind = localStatusKind(manga)
     const now = Date.now()
     const status = entry?.status
-    const since = status ? statusSince(manga, entry, status, before) : 0
+    const since = status ? statusSince(manga, entry, status, before, config) : 0
     const sent = before && before.status === status ? before.sent : undefined
     const there = status ? { status, at: since, ...(sent ? { sent } : {}) } : undefined
     if (kind === "unread") return { action: "none", since, leaves: there }

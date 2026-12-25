@@ -1369,6 +1369,41 @@ describe("with statuses going both ways, the side changed last wins and stays", 
         )
     })
 
+    // The version before did not keep which statuses it saw, only when its last whole sync ended.
+    describe("the first sync after the update, of a title that was paused or dropped here before the last one", () => {
+        const holds = ["paused", "dropped"] as const
+        const updated = (hold: (typeof holds)[number], there: string) =>
+            given(
+                { ...BOTH, lastSyncAt: START - 3 * HOUR },
+                [title(1, { readingStatus: hold, readingStatusUpdatedAt: START - 5 * HOUR })],
+                [[1, 11, there]]
+            )
+
+        it.each(holds.flatMap(hold => ["CURRENT", "PLANNING", "REPEATING"].map(there => ({ hold, there }))))(
+            "$hold, and set to $there on AniList since: that stays",
+            async ({ hold, there }) => {
+                const { background, list, nextSync } = await updated(hold, there)
+                list.get(1)!.updatedAt = (START - HOUR) / 1000
+                for (let i = 0; i < 3; i++) {
+                    await nextSync()
+                    expect(list.get(1)?.status, `sync ${i + 1}`).toBe(there)
+                    expect((await background.db.manga.get(ID))?.readingStatus).toBe(
+                        there === "PLANNING" ? "planning" : undefined
+                    )
+                }
+            }
+        )
+
+        it.each(holds)("%s, and never sent as the switches were off then: it goes to AniList", async hold => {
+            const { background, list, nextSync } = await updated(hold, "CURRENT")
+            // When that sync sent the number.
+            list.get(1)!.updatedAt = (START - 4 * HOUR) / 1000
+            for (let i = 0; i < 2; i++) await nextSync()
+            expect(list.get(1)?.status).toBe(hold.toUpperCase())
+            expect((await background.db.manga.get(ID))?.readingStatus).toBe(hold)
+        })
+    })
+
     it("a clock that is ten minutes slow does not make it ask for the same title over and over", async () => {
         const { background, list } = await given(BOTH, [finished], [[1, 50, "COMPLETED"]])
         aniList.totals.set(1, 50)
