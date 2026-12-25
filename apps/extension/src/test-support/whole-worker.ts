@@ -151,6 +151,8 @@ export async function startWorker(load: () => Promise<unknown>, web: Web, device
     const listeners = installBrowser({
         "storage.local": fakeBrowser.storage.local,
         "storage.session": fakeBrowser.storage.session,
+        "alarms.get": fakeBrowser.alarms.get,
+        "alarms.create": fakeBrowser.alarms.create,
         "permissions.contains": async () => true,
         "permissions.request": async () => true,
         "permissions.getAll": async () => ({ origins: ["https://*/*"] }),

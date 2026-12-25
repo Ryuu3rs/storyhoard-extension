@@ -57,17 +57,22 @@ async function moveFromStorageLocal(): Promise<void> {
     if (left.length > 0) await browser.storage.local.remove(left)
 }
 
+// Dexie keeps a failed open and answers every later read with it until the worker ends, so the next read opens the
+// store anew. It has one version: no update of it can stop half way, as one of the library can (see reopenLibrary).
 export function protectedStoreReady(): Promise<void> {
-    ready ??= moveFromStorageLocal().catch(error => {
-        ready = undefined
+    const failed = store.hasFailed()
+    if (ready && !failed) return ready
+    const run = openAndMove(failed).catch(error => {
+        if (ready === run) ready = undefined
         throw error
     })
-    return ready
+    ready = run
+    return run
 }
 
-// See reopenLibrary: both databases share one folder on disk, so they tend to fail together.
-export function reopenProtectedStore(): void {
-    if (store.hasFailed()) store.open().catch(() => undefined)
+async function openAndMove(failed: boolean): Promise<void> {
+    if (failed) await store.open()
+    await moveFromStorageLocal()
 }
 
 export async function getProtected<T>(key: ProtectedKey): Promise<T | undefined> {

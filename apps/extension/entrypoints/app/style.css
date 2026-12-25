@@ -1672,15 +1672,10 @@ button:disabled {
     font-size: 0.82rem;
 }
 
-@media (max-width: 560px) {
-    .update-banner > span {
-        flex-basis: 100%;
-    }
-}
-
 .restore-banner {
     display: flex;
     align-items: center;
+    flex-wrap: wrap;
     gap: 10px;
     padding: 10px 14px;
     margin-bottom: 16px;
@@ -1692,6 +1687,13 @@ button:disabled {
 
 .restore-banner span {
     flex: 1;
+}
+
+@media (max-width: 560px) {
+    .update-banner > span,
+    .restore-banner > span {
+        flex-basis: 100%;
+    }
 }
 
 .sidebar-footer {
@@ -2683,6 +2685,18 @@ button:disabled {
 }
 .announce-dismiss:hover {
     color: var(--text);
+}
+
+@media (max-width: 560px) {
+    .announce {
+        flex-wrap: wrap;
+    }
+    .announce-body {
+        flex: 1 1 0;
+    }
+    .announce-actions {
+        flex-basis: 100%;
+    }
 }
 
 .genre-chip {
