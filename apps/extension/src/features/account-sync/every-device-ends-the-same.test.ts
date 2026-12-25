@@ -1154,21 +1154,71 @@ describe("a title with no site on A and with one on B", () => {
         },
         { orders: [1, 2, 3, 4, 5, 6, 7, 8, 9] }
     )
-    scenario(
-        "under two ids with one AniList number is one title",
-        async random => {
-            const [a, b] = [newDevice("A"), newDevice("B")]
-            await syncTimes(1, a, b)
-            b.stores["manga"] = [title("demo:manga:d", { anilistId: 555, lastReadChapterNumber: 4 })]
+    // The same series is on the account under its site, from B.
+    const HARBOR_ON_SITE = "demo:manga:d"
+    const named = { title: "Harbor of the North", normalizedTitle: "harbor of the north", anilistId: 555 }
+    const addedApart = async (catalog: Partial<LibraryManga>, bFirst: boolean, random: () => number) => {
+        const [a, b] = [newDevice("A"), newDevice("B")]
+        await syncTimes(1, a, b)
+        const adds = [
+            () => (b.stores["manga"] = [title(HARBOR_ON_SITE, { ...named, lastReadChapterNumber: 4 })]),
+            () => (a.stores["manga"] = [catalogTitle({ ...named, ...catalog })])
+        ]
+        for (const add of shuffled(adds, random)) {
             tick()
-            a.stores["manga"] = [catalogTitle()]
-            await syncTimes(1, ...shuffled([a, b], random))
-            await syncTimes(2, a, b)
-            const ids = titlesEverywhere(a, b)
-            return { right: ids.every(held => held.length === 1), ended: ids }
+            add()
+        }
+        await syncTimes(1, ...(bFirst ? [b, a] : [a, b]))
+        return { a, b, settle: () => syncTimes(2, a, b) }
+    }
+    scenario("under two ids with one AniList number is one title when only one was sent", async random => {
+        const reading = { lastReadChapterNumber: 6, lastReadAt: Date.now(), rating: 4, notes: "from A" }
+        const { a, b, settle } = await addedApart(reading, true, random)
+        await settle()
+        const ids = titlesEverywhere(a, b)
+        const fields = ["lastReadChapterNumber", "rating", "notes", "sourceId", "manualTracking"]
+        const values = fields.map(field => everywhere(HARBOR_ON_SITE, field, a, b))
+        const wanted = [6, 4, "from A", "demo", null]
+        const wasSent = account.rows.has(CATALOG)
+        return {
+            right: all(ids, [HARBOR_ON_SITE]) && values.every((held, i) => all(held, wanted[i])) && !wasSent,
+            ended: [ids, values, wasSent]
+        }
+    })
+    scenario(
+        "under two ids with one AniList number is one title when both were sent",
+        async random => {
+            const { a, b, settle } = await addedApart({}, false, random)
+            await settle()
+            return ends(titlesEverywhere(a, b), [HARBOR_ON_SITE])
         },
         { open: "WEEB-82" }
     )
+    scenario("one with another name or on two sites stays by itself", async (random, seed) => {
+        const other = { title: "Harbor of the South", normalizedTitle: "harbor of the south" }
+        const { a, b } = await addedApart(seed % 2 ? other : {}, false, random)
+        if (seed % 2 === 0) {
+            b.stores["manga"] = [...titlesOf(b), title("s", named)]
+            a.stores["manga"] = [catalogTitle(named)]
+            a.stores["syncShadow"] = []
+            account.rows.delete(CATALOG)
+            await syncTimes(1, b, a)
+        }
+        const [catalog] = titlesOf(a).filter(({ id }) => id === CATALOG)
+        return { right: catalog !== undefined, ended: titlesEverywhere(a, b) }
+    })
+    // An older version read the catalog title on and had not sent that. It keeps sending it under that id.
+    scenario("a device on 0.35.3 that read the catalog title on keeps that reading on the account", async random => {
+        const { a, b, settle } = await addedApart({ lastReadChapterNumber: 6 }, true, random)
+        const read = { lastReadChapterNumber: 30, lastReadAt: Date.now(), updatedAt: Date.now() }
+        account.apply([toSyncItem(catalogTitle({ ...named, ...read }))] as never)
+        await settle()
+        const furthest = [a, b].map(device => Math.max(...titlesOf(device).map(row => row.lastReadChapterNumber ?? 0)))
+        const onAccount = Math.max(
+            ...[...account.live().values()].map(row => Number(row["lastReadChapterNumber"] ?? 0))
+        )
+        return ends([...furthest, onAccount], 30)
+    })
     scenario("merged on A keeps the site and is still checked", async (random, seed) => {
         const devices = await sharing(
             ["A", "B"],

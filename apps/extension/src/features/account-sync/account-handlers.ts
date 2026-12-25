@@ -426,6 +426,31 @@ async function takeForMoved(item: SyncItem): Promise<boolean> {
     return true
 }
 
+// A title from the catalog that the account was never sent is the same as the one there with its AniList number, its
+// name and a site. The account holds nothing of it to remove.
+async function foldUnsentCatalogRows(): Promise<void> {
+    const library = await db.manga.filter(row => row.anilistId !== undefined).toArray()
+    const parked = await getTombstones()
+    const catalog = library.filter(row => hasNoSite(row) && parked[row.id] === undefined)
+    const known = await db.syncShadow.bulkGet(catalog.map(row => row.id))
+    const unsent = catalog.filter((_, i) => known[i] === undefined)
+    if (unsent.length === 0) return
+    const nameOf = (row: LibraryManga) => `${row.anilistId} ${titleKey(row.title)}`
+    const wanted = new Set(unsent.map(nameOf))
+    const onSite = library.filter(row => !hasNoSite(row) && wanted.has(nameOf(row)))
+    const shown = await db.syncShadow.bulkGet(onSite.map(row => row.id))
+    const byName = Map.groupBy(
+        onSite.filter((_, i) => liveShadow(shown[i])),
+        nameOf
+    )
+    const moves = unsent.flatMap(row => {
+        const [own, another] = byName.get(nameOf(row)) ?? []
+        return own && !another ? [[row.id, own.id] as const] : []
+    })
+    await noteMovedTitles(moves)
+    for (const [from, to] of moves) await foldMovedTitle(from, to, foldedValues)
+}
+
 // "present" when a title with this id was added here after the caller looked, so nothing was written.
 async function createFromRemote(item: SyncItem, values: SyncValues): Promise<boolean | "present"> {
     // A title added by its Work id alone has no site until one is found for it: its id says which Work it is, so
@@ -878,6 +903,7 @@ async function syncOnce(run: AccountRun, token: string): Promise<AccountProfile>
             // A removal may be a move to a title on a later page, so they wait for the last one.
             const gone = new Map<string, SyncItem>()
             pendingPromotions = queued
+            let isWhole = false
             try {
                 for (let pages = 1; ; pages++) {
                     ensureCurrent()
@@ -904,7 +930,8 @@ async function syncOnce(run: AccountRun, token: string): Promise<AccountProfile>
                     const advanced = next !== undefined && next !== cursor
                     if (next) cursor = next
                     serverTime = clampTimestamp(page?.serverTime) ?? serverTime
-                    if (page?.hasMore !== true) {
+                    isWhole = page?.hasMore !== true
+                    if (isWhole) {
                         await commit(forgetGoneShadows)
                         break
                     }
@@ -926,6 +953,7 @@ async function syncOnce(run: AccountRun, token: string): Promise<AccountProfile>
             const tabs = tabListing()
             for (const item of gone.values()) await commit(() => applyRemoteItem(item, tabs))
             await commit(() => promoteQueued(queued))
+            if (isWhole) await commit(foldUnsentCatalogRows)
             await commit(() => joinCutNames({ synced: true }))
             // The pulled rows are already merged and their shadows saved, so a push failing below doesn't send
             // this run back over them.
