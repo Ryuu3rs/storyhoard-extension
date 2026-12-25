@@ -1356,7 +1356,7 @@ export async function applyUpdateCheckResult(input: {
                         updatedAt: now
                     })
                 }
-                if (current.listBaselinePending && input.chapters.length > 0 && !stoppedShort) {
+                if (current.listBaselinePending && input.chapters.length > 0) {
                     await db.manga.update(input.mangaId, {
                         listBaselinePending: undefined
                     } as unknown as Partial<LibraryManga>)
