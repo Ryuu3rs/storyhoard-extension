@@ -121,6 +121,8 @@ export function captureTitle(existing: LibraryManga | undefined, input: CaptureI
             ...(numbered ? { latestChapterNumber: chapter.sortKey } : {})
         })
     }
+    if (existing.sourceId === chapter.sourceId && numbered && isNewRelease(existing, chapter.sortKey))
+        row["latestChapterAt"] = manga.updatedAt
 
     // A chapter page can leak a "<Series> Chapter N" title past the adapter: a clean stored name stays,
     // and a chapter-shaped stored name is replaced by a clean one.
@@ -321,6 +323,18 @@ export function applyLatest(
         ...(isNew ? { latestChapterAt: at } : {})
     } as Partial<LibraryManga>
 }
+
+// Whether a chapter is a release the library learns of now, whatever read found it. What a title's first list holds was
+// there before.
+export const isNewRelease = (title: LibraryManga, number: number): boolean =>
+    title.latestChapterNumber !== undefined && number > title.latestChapterNumber && !title.listBaselinePending
+
+// Whether a row is above a latest chapter that was lowered on purpose, and above what was read: a number the site got
+// wrong. The device that lowered it dropped the row, another one that learns of it by sync still has it.
+export const isTakenBack = (title: LibraryManga, { sortKey }: { sortKey: number }): boolean =>
+    title.latestResetAt !== undefined &&
+    Number.isFinite(sortKey) &&
+    sortKey > Math.max(title.latestChapterNumber ?? Infinity, title.lastReadChapterNumber ?? 0)
 
 export type RelinkSite = {
     manga: MangaRecord

@@ -208,6 +208,8 @@ const shippedSchemas = {
     "extension-update:download": () => z.object({ type: z.literal("extension-update:download") }),
     "extension-update:install": () => z.object({ type: z.literal("extension-update:install") }),
     "updates:last-checked": () => z.object({ type: z.literal("updates:last-checked"), mangaId: z.string().min(1) }),
+    "updates:use-listed-number": () =>
+        z.object({ type: z.literal("updates:use-listed-number"), mangaId: z.string().min(1) }),
     "updates:new-chapters": () => z.object({ type: z.literal("updates:new-chapters"), mangaId: z.string().min(1) }),
     "page:current": () => z.object({ type: z.literal("page:current") }),
     "page:capture": () => z.object({ type: z.literal("page:capture"), url: z.url() }),

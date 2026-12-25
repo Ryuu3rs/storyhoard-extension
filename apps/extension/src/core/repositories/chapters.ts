@@ -1,5 +1,6 @@
 import type { ChapterRecord, MangaRecord, SourceLinkRecord } from "@amr/contracts"
 import {
+    chapterNumberKey,
     halvesByEnding,
     isNumberedChapter,
     isPlainerAddress,
@@ -9,7 +10,7 @@ import {
 } from "@amr/source-sdk"
 import { trackTitles, db, type LibraryManga, trackKeys, TITLE_STORES } from "../db/database"
 import { rekeyManga } from "./library"
-import { captureTitle, applyLatest, isOnAnotherSite } from "./titles"
+import { captureTitle, applyLatest, isNewRelease, isOnAnotherSite } from "./titles"
 import {
     isVisitRow,
     chapterAddressKey,
@@ -201,12 +202,18 @@ async function withPlainAddress(visited: ChapterRecord): Promise<ChapterRecord> 
         : visited
 }
 
+// A chapter's id with its number written one way: a site can link chapter 10 as "010" and "10.0" too. "00" beside "0"
+// is another chapter.
+function oneSpelling({ id, sortKey }: Pick<ChapterRecord, "id" | "sortKey">): string {
+    const at = id.lastIndexOf(":") + 1
+    return Number(id.slice(at)) === sortKey ? id.slice(0, at) + chapterNumberKey(id.slice(at)) : id
+}
+
 // Chapters read as whole numbers, each under the row the title already holds it by when that can be a real half or part
 // ("chapter-12-5-the-extra", see misreadFrom) or its own rows show that the words after the number are the site's (see
 // halvesByEnding), and the list has no other chapter with that number. A visit without a list (`listed` is empty) moves
-// one row it is about, so there the row has to be a real half (see realHalfOf). A chapter whose number is written with
-// zeros in one place and without them in another (":003" and ":3") keeps the id it is stored by at that address: "chapter-00"
-// and "chapter-0" are two chapters. Every list and visit goes through this before it is stored.
+// one row it is about, so there the row has to be a real half (see realHalfOf). A number the title holds written another
+// way keeps the id it has (see oneSpelling). Every list and visit goes through this before it is stored.
 export function underTheirHalves<T extends ChapterRecord>(
     chapters: readonly T[],
     stored: readonly ChapterRecord[],
@@ -216,8 +223,6 @@ export function underTheirHalves<T extends ChapterRecord>(
     const decimals = stored.filter(row => !Number.isInteger(row.sortKey))
     const heldAt = new Map(decimals.reverse().map(row => [chapterPage(row.url), row]))
     const numbers = new Set(listed.map(chapter => chapter.sortKey))
-    const keyOf = (id: string, url: string) => withoutZeros(id) + (chapterAddressKey(url) ?? id)
-    const ids = new Map(stored.map(({ id, url }) => [keyOf(id, url), id]))
     const heldAs = ({ url, sortKey }: T) => {
         if (listed.length === 0) return realHalfOf(url, sortKey, stored)
         const row = heldAt.size > 0 ? heldAt.get(chapterPage(url)) : undefined
@@ -230,14 +235,15 @@ export function underTheirHalves<T extends ChapterRecord>(
         const title = chapter.title.replace(/^Ch\.\d+/, `Ch.${half}`)
         return { id: chapter.id.replace(/\d+$/, half), sortKey: Number(half), title }
     }
+    const ids = new Set(stored.map(row => row.id))
+    const spelled = new Map(stored.map(row => [oneSpelling(row), row.id]))
     return chapters.map(chapter => {
         const half = heldAs(chapter) ?? asHalf(chapter)
         const { id, sortKey, title } = half && !numbers.has(half.sortKey) ? half : chapter
-        return { ...chapter, id: ids.get(keyOf(id, chapter.url)) ?? id, sortKey, title }
+        const held = ids.has(id) ? id : spelled.get(oneSpelling({ id, sortKey }))
+        return { ...chapter, id: held ?? id, sortKey, title }
     })
 }
-
-const withoutZeros = (id: string) => id.replace(/:0+(?=\d[\d.]*$)/, ":")
 
 // Returns the visited chapter as it was stored, or false when nothing was.
 export async function saveResolvedChapter<T extends ChapterRecord>(input: {
@@ -321,7 +327,8 @@ export async function isStillListedFrom(mangaId: string, from: ListedFrom | unde
 // Stores a chapter list a source was asked for outside an update check, by the same rules as applyUpdateCheckResult and
 // under the id the title has here (a moved title keeps the id of its first site, which a source cannot know).
 // Returns the rows as stored, or none when the title is gone or now points somewhere else.
-//   * counted: the listed chapters that may raise the title's latest chapter. They never lower it or announce it.
+//   * counted: the listed chapters that may raise the title's latest chapter. They never lower it or announce it, but a
+//     new one is stamped with the time it was found.
 //   * foldVisits: the list numbers chapters as the visits do, so visit rows move onto their listed rows.
 //   * prune: removes rows the list proves wrong, inside this write.
 //   * keepUnheld: also store the list of a title that was not in the library when the read began (the reader's own
@@ -369,7 +376,9 @@ export async function putChapters(
                 const known = title.latestChapterNumber
                 if (latest && latest.sortKey > (known ?? -1)) {
                     const raised = { chapterId: latest.id, number: latest.sortKey }
-                    await db.manga.update(mangaId, applyLatest(known, raised, Date.now(), { isNew: false }))
+                    const wasPart = partsFiledWhole(stored, listed).some(part => part.sortKey >= latest.sortKey)
+                    const isNew = !wasPart && isNewRelease(title, latest.sortKey)
+                    await db.manga.update(mangaId, applyLatest(known, raised, Date.now(), { isNew }))
                 }
                 return listed
             }),
@@ -620,7 +629,8 @@ async function clampIdSizedRows(mangaId: string): Promise<boolean> {
 }
 
 // A chapter the user opened was recorded from the visit under its own id, and a title moved over from a
-// detected site keeps the ids it had there; the same chapter in a source's list has another. Fold those rows
+// detected site keeps the ids it had there; the same chapter in a source's list has another. So has one an older
+// release stored once for each way the site writes its number (see oneSpelling). Fold those rows
 // into the list row for the same number, so a chapter is one row, carrying the progress and history the visit
 // made, and the title's read position keeps pointing at a row that exists. A visit to one part of a chapter that was
 // filed under the whole number goes to that part, and so does the read position when it was that whole number: one the
@@ -635,14 +645,18 @@ export async function foldVisitRows(
     stored: readonly ChapterRecord[],
     listed: readonly ChapterRecord[]
 ): Promise<void> {
-    const visits = stored.filter(
-        chapter =>
-            (isVisitRow(chapter.id) || chapter.id.startsWith(DETECTED_SOURCE_PREFIX)) &&
-            isNumberedChapter(chapter.sortKey)
-    )
-    if (visits.length === 0) return
-    const numbers = new Set(listed.map(chapter => chapter.sortKey))
+    const ids = new Set(listed.map(chapter => chapter.id))
+    const spelled = new Map(listed.map(chapter => [oneSpelling(chapter), chapter.id]))
     const moves = new Map<string, string>()
+    const visits = stored.filter(chapter => {
+        const twin = ids.has(chapter.id) ? undefined : spelled.get(oneSpelling(chapter))
+        if (twin) moves.set(chapter.id, twin)
+        else if (isVisitRow(chapter.id) || chapter.id.startsWith(DETECTED_SOURCE_PREFIX))
+            return isNumberedChapter(chapter.sortKey)
+        return false
+    })
+    if (visits.length + moves.size === 0) return
+    const numbers = new Set(listed.map(chapter => chapter.sortKey))
     let readTo: ChapterRecord | undefined
     for (const visit of visits) {
         const part = listed.find(chapter => isPartFiledWhole(visit, chapter))
@@ -794,7 +808,7 @@ export async function foldMisreadList(
         const address = chapterAddressKey(url)
         const chapter = address && listedAt.get(address)
         if (!chapter || chapter.id === id) continue
-        if (withoutZeros(chapter.id) === withoutZeros(id) || misreadFrom(url, sortKey, chapter.sortKey))
+        if (oneSpelling(chapter) === oneSpelling({ id, sortKey }) || misreadFrom(url, sortKey, chapter.sortKey))
             folded.push([id, chapter])
     }
     if (folded.length === 0) return
@@ -979,7 +993,7 @@ export async function dropRenumberedRows(
 // The series a title is on: its series address as the source reads it, else the id stored with it, else what its
 // latest link names. A later one only speaks when the earlier ones are silent: an old latest link can name another
 // series. An older row can be stored under the folder its site keeps every series in, which names none.
-function seriesOf(title: LibraryManga, { seriesIdOf }: SeriesMatchers): string | undefined {
+export function seriesOf(title: LibraryManga, { seriesIdOf }: SeriesMatchers): string | undefined {
     const addressed = title.mangaUrl ? seriesIdOf?.(title.mangaUrl) : undefined
     if (addressed) return addressed
     const linked = (title.sourceUrl && seriesIdOf?.(title.sourceUrl)) || undefined
@@ -989,6 +1003,20 @@ function seriesOf(title: LibraryManga, { seriesIdOf }: SeriesMatchers): string |
         (isBefore(id, undefined, title.mangaUrl ?? title.sourceUrl) ||
             (linked !== undefined && isBefore(id, linked, title.sourceUrl)))
     return (isFolder ? undefined : id) || linked
+}
+
+// Whether a row says how far the title was read in the series it is on now. A chapter of another site or series can be
+// counted another way, and so can a number the reader typed or put right since, which no row stands for.
+export function isReadOnSeries(title: LibraryManga, row: ChapterRecord, matchers: SeriesMatchers = {}): boolean {
+    const { seriesIdOf, normalizeSlug = (id: string) => id } = matchers
+    const own = seriesOf(title, matchers)
+    const there = seriesIdOf?.(row.url)
+    return (
+        isNumberedChapter(row.sortKey) &&
+        row.sortKey <= (title.lastReadChapterNumber ?? Infinity) &&
+        !isOnAnotherSite(title, row) &&
+        (!own || !there || normalizeSlug(own) === normalizeSlug(there))
+    )
 }
 
 // Whether a segment of the address comes before another one, or before its last.
@@ -1512,7 +1540,8 @@ export async function trackExternalChapter(input: {
                 number > known &&
                 number - known <= MAX_GAP
             ) {
-                const raised = applyLatest(known, { chapterId, number }, now, { isNew: false })
+                const isNew = isNewRelease(manga, number)
+                const raised = applyLatest(known, { chapterId, number }, now, { isNew })
                 const raisedId = manga.id
                 await trackTitles([raisedId], () => db.manga.update(raisedId, raised))
             }

@@ -60,7 +60,14 @@ export type SiteTitles = {
 type ErrorRow = { mangaId: string; title: string; message: string; sourceId?: string; cause?: string }
 type RelinkRow = { mangaId: string; title: string; sourceId: string; reason?: RelinkReason }
 // "visit": this device opens no tab on schedule to read the list, so the title updates when the reader visits.
-type ListRow = { mangaId: string; sourceId: string; kind: "empty" | "short" | "visit" }
+// "short": the chapter the list ended at, and the higher one the title is saved with, unless it was read past the list.
+export type ListRow = {
+    mangaId: string
+    sourceId: string
+    kind: "empty" | "short" | "visit"
+    listed?: number
+    saved?: number
+}
 
 export type UpdateStatusLike = {
     errors?: ErrorRow[]

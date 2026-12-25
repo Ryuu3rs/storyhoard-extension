@@ -166,6 +166,7 @@ describe.each(["check", "visit"] as const)("a library of 0.35.3, after the updat
                 site => before.kept[site.name]!.checked && top(step, site, false) > top(before, site, true)
             )
             expect(step.checked.announced.toSorted(), step.name).toEqual(news.map(site => site.title).sort())
+            expect(step.checked.told, step.name).toBe(news.length)
         }
         expect(steps.at(-2)!.checked!.announced).toEqual([])
     })
@@ -321,7 +322,7 @@ it("restores a backup of 0.35.3 and goes on from it", async () => {
         // One added on a later page of a chapter is put right by the next chapter read there.
         if (site.name === "page-added-late") await worker.visit(url)
     }
-    const { announced } = await worker.check()
+    const { announced, told } = await worker.check()
     const checked = take("checked", await worker.save())
     expect(checked.titles).toBe(SITES.length)
     expect(
@@ -334,6 +335,7 @@ it("restores a backup of 0.35.3 and goes on from it", async () => {
     ).toEqual({})
     const known = followed.filter(site => before.kept[site.name]!.checked)
     expect(announced.toSorted()).toEqual(known.map(site => site.title).sort())
+    expect(told).toBe(known.length)
 }, 60_000)
 
 it("fills a new device from an account that 0.35.3 filled", async () => {

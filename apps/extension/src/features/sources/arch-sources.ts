@@ -826,7 +826,11 @@ export async function rollBackHealedRecipe(id: string): Promise<boolean> {
     })
     if (!stored) return false
     if (seed && rewritten) return registerSeedRow(seed, rewritten)
-    return site !== undefined && (await holdsHostAccess(site)) && registerProfile(site)
+    if (!site || !(await holdsHostAccess(site))) return false
+    // Removed, or changed to other origins, while its access was checked.
+    const current = await db.archProfiles.get(id)
+    const live = current && storedRowProfile(current)
+    return live !== undefined && canonical(live.origins) === canonical(site.origins) && registerProfile(live)
 }
 
 const LIST_READ_FAILURES_KEY = "listReadFailures"

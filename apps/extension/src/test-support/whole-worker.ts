@@ -34,6 +34,9 @@ export type SavedDevice = { at: number; databases: SavedDatabase[]; storage: Rec
 export type WebPage = { title: string; links: { href: string; text: string }[]; reader?: boolean }
 export type Web = {
     page: (url: string) => WebPage | undefined
+    // A page that never answers. Saved while the background waits for it, a device is as the browser leaves it when it
+    // stops the background there.
+    hangs?: (url: string) => boolean
     // The account server, asked for every address under /api/.
     api?: (url: URL, init: RequestInit | undefined) => unknown
 }
@@ -152,6 +155,7 @@ export async function startWorker(
     fakeBrowser.reset()
     await fakeBrowser.storage.local.set(structuredClone(device?.storage ?? {}))
 
+    const notices: string[] = []
     let open: { id: number; url: string; status: string } | undefined
     let panel: { url: string; detected: boolean } | undefined
     const listeners = installBrowser({
@@ -167,6 +171,7 @@ export async function startWorker(
         "tabs.get": async () => open,
         "tabs.query": async () => (open ? [open] : []),
         "tabs.create": async () => Promise.reject(new Error("this browser opens no tabs")),
+        "notifications.create": async (_id: string, { message }: { message: string }) => void notices.push(message),
         "scripting.executeScript": async ({ args, world }: { args?: unknown[]; world?: string }) => {
             // A new version takes the panel of the one before off an open page, and asks whether one stood there.
             if (args?.[0] === "__amr-chapter-prompt__" && world !== "MAIN") {
@@ -190,6 +195,7 @@ export async function startWorker(
                 headers: { "content-type": "application/json" }
             })
         }
+        if (web.hangs?.(url.href)) return new Promise(() => {})
         const page = web.page(url.href)
         const response = page
             ? new Response(htmlOf(page), { status: 200, headers: { "content-type": "text/html" } })
@@ -222,8 +228,18 @@ export async function startWorker(
         await ask({ type: "chapter:siblings", url }, sender)
     }
 
+    // What is stored at this moment, whatever is still under way.
+    const copy = async (): Promise<SavedDevice> => ({
+        at: Date.now(),
+        storage: structuredClone(await fakeBrowser.storage.local.get()),
+        databases: await saveDatabases(factory)
+    })
+
     return {
         ask,
+        copy,
+        // What the browser showed the reader.
+        notices,
         // Something the browser tells the worker, and all the work that starts.
         async tell(event: string, ...args: unknown[]): Promise<void> {
             emit(event, ...args)
@@ -272,9 +288,11 @@ export async function startWorker(
             await quiet()
             return answer
         },
-        // A full check for new chapters, what it says of itself and the titles it announces.
-        async check(): Promise<{ status: Record<string, unknown>; announced: string[] }> {
+        // A full check for new chapters, what it says of itself, the titles it found one for and how many of them the
+        // browser told the reader of.
+        async check(): Promise<{ status: Record<string, unknown>; announced: string[]; told: number }> {
             announced = []
+            const before = notices.length
             moveClockTo(Date.now() + 360 * MINUTE)
             await ask({ type: "updates:check" })
             for (;;) {
@@ -283,16 +301,17 @@ export async function startWorker(
                     updateProgress?: { running: boolean }
                     updateStatus?: Record<string, unknown>
                 }
-                if (!stored.updateProgress?.running) return { status: stored.updateStatus ?? {}, announced }
+                if (stored.updateProgress?.running) continue
+                const told = notices.slice(before).map(notice => {
+                    const [names, more] = notice.split(/, and (?=\d+ more$)/)
+                    return names!.split(", ").length + Number.parseInt(more ?? "0")
+                })
+                return { status: stored.updateStatus ?? {}, announced, told: told.reduce((a, b) => a + b, 0) }
             }
         },
         async save(): Promise<SavedDevice> {
             await quiet()
-            return {
-                at: Date.now(),
-                databases: await saveDatabases(factory),
-                storage: structuredClone(await fakeBrowser.storage.local.get())
-            }
+            return copy()
         }
     }
 }

@@ -417,6 +417,8 @@ export type CheckedLibrary = {
     sitesOf(mangaId: string): readonly string[] | undefined
     // How many titles are checked on a site.
     titlesOn(sourceId: string): number
+    // The highest chapter known of a title whose latest one was taken back. Undefined for any other.
+    loweredTo?(mangaId: string): number | undefined
     // What a row about a browser check shows for a title: its name and the page to open.
     sampleOf?(mangaId: string, origin: unknown): Record<string, string> | undefined
 }
@@ -433,6 +435,9 @@ export function dropSettledTitles<T extends MergeableStatus>(status: T, library:
     }
     const keepRows = (rows: Row[] | undefined) =>
         rows?.filter(row => row.mangaId === undefined || !settled(row.mangaId, row.sourceId))
+    // A list that ended short does so no longer once the title was taken back to a chapter it has.
+    const settledList = ({ mangaId = "", sourceId, listed }: Row) =>
+        settled(mangaId, sourceId) || (library.loweredTo?.(mangaId) ?? Infinity) <= Number(listed)
     const prune = (stored: TitleIds = {}) => {
         const ids: TitleIds = {}
         const gone: Counts = {}
@@ -450,7 +455,7 @@ export function dropSettledTitles<T extends MergeableStatus>(status: T, library:
     const skipped = prune(status.skippedTitleIds)
     const errors = keepRows(status.errors)
     const relinkTitles = keepRows(status.relinkTitles)
-    const listTitles = keepRows(status.listTitles)
+    const listTitles = status.listTitles?.filter(row => !settledList(row))
     if (
         errors?.length !== status.errors?.length ||
         relinkTitles?.length !== status.relinkTitles?.length ||
@@ -462,7 +467,7 @@ export function dropSettledTitles<T extends MergeableStatus>(status: T, library:
     const goneRows = (kind: ListKind): Counts => {
         const gone: Counts = {}
         for (const row of status.listTitles ?? []) {
-            if (row["kind"] === kind && row.sourceId && settled(row.mangaId ?? "", row.sourceId))
+            if (row["kind"] === kind && row.sourceId && settledList(row))
                 gone[row.sourceId] = (gone[row.sourceId] ?? 0) + 1
         }
         return gone

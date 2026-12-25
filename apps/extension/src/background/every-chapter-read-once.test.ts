@@ -170,12 +170,12 @@ it.each([true, false])(
     60_000
 )
 
-// Two uploads that differ only in the zeros of their number are two chapters, each with its own mark.
-it("has 00 beside 0 and 01 beside 1 as rows of their own", async () => {
+// "00" beside "0" is another chapter, with its own mark. Any other number with zeros in front is the chapter without
+// them (see one-number-written-three-ways.test.ts).
+it("has 00 beside 0 as a row of its own", async () => {
     const chapters: Chapter[] = [
         ["00", 0],
         ["0", 0],
-        ["01", 1],
         ["1", 1],
         ["2", 2]
     ]

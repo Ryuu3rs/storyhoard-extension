@@ -9,6 +9,7 @@ type Request = { type: string; sourceIds?: string[]; mangaIds?: string[] }
 
 let stored: Record<string, unknown>
 let ack: unknown
+let listedAnswer: boolean
 let onPing: () => void
 let answers: Record<string, () => unknown>
 type Listener = (tabId: number, info: { status?: string }) => void
@@ -30,6 +31,7 @@ vi.stubGlobal("browser", {
                 return { ok: true, data: ack }
             }
             if (request.type === "health:ping") onPing()
+            if (request.type === "updates:use-listed-number") return { ok: true, data: listedAnswer }
             return { ok: true, data: (await answers[request.type]?.()) ?? { sites: [], names: [] } }
         }
     },
@@ -107,6 +109,10 @@ async function openFixIt(
             press([...target.querySelectorAll("button")].find(b => b.textContent?.trim() === "Retry now")!)
             await settle()
         },
+        clickButton: async (label: string) => {
+            press([...target.querySelectorAll("button")].find(b => b.textContent?.trim() === label)!)
+            await settle()
+        },
         clickReread: async () => {
             press(button()!)
             await settle()
@@ -145,6 +151,22 @@ it("titles that wait for their site stay on the page when the reader closed the 
     const page = await openFixIt({ ...stopsShort(1), notReachedIds: { [SITE]: ["t1"] }, pausedUntil: { [SITE]: 0 } })
     expect(page.button()).toBeNull()
     expect(page.text()).toContain("Not checked yet: the site asked for a pause.")
+    await page.close()
+})
+
+it("a title saved with a higher chapter than its site lists can take the site's number", async () => {
+    const row = { mangaId: "t1", sourceId: SITE, kind: "short" as const, listed: 12, saved: 110 }
+    const page = await openFixIt({ ...stopsShort(1), listTitles: [row] })
+    const text = () => page.text().replace(/\s+/g, " ")
+    expect(text()).toContain(
+        "Demo Title: the last check found chapters up to 12, but 110 is saved. If 110 is wrong: Use"
+    )
+    listedAnswer = false
+    await page.clickButton("Use the site's number")
+    expect(sent).toContainEqual({ type: "updates:use-listed-number", mangaId: "t1" })
+    expect(text()).toContain("You have read past the site's list, so nothing was changed.")
+    await page.store(ended, { ...stopsShort(1), listTitles: [{ ...row, saved: undefined }] } as never)
+    expect(text()).not.toContain("the last check found chapters")
     await page.close()
 })
 

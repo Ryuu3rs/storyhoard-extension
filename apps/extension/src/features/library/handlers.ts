@@ -92,6 +92,7 @@ import {
     changeCategories,
     dropPlaceholderChapter,
     isOnAnotherSite,
+    isTakenBack,
     moveToManualSource,
     relinkTitle,
     setCategories,
@@ -669,8 +670,9 @@ function titleIsOnSenderSite(manga: LibraryManga, ctx: Parameters<typeof content
 }
 
 // A title's chapters on the site it is on. One read elsewhere, before a change of source or on the old site since,
-// only counts when its own site has none.
-function chaptersOfOwnSite(manga: LibraryManga, chapters: ChapterRecord[]): ChapterRecord[] {
+// only counts when its own site has none. One above a latest that was taken back never does.
+function chaptersOfOwnSite(manga: LibraryManga, stored: ChapterRecord[]): ChapterRecord[] {
+    const chapters = stored.filter(row => !isTakenBack(manga, row))
     const own = chapters.filter(
         ({ sourceId, url }) => !isOnAnotherSite(manga, { sourceId, url, isSource: isReadSource })
     )

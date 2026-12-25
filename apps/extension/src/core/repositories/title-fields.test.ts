@@ -2024,7 +2024,7 @@ describe("an update check against the run's snapshot and earlier writes", () => 
     const visit = (visited: ChapterRecord) =>
         chapters.saveResolvedChapter({ manga: capturedManga(ID), chapter: visited, sourceLink: sourceLink(ID, "demo") })
 
-    // The three below behave the same on main (the update check oracle above runs main's code): each needs latest
+    // The two below behave the same on main (the update check oracle above runs main's code): each needs latest
     // high-water + latest clock (follow-up PR).
     // WEEB-76: row high-water mark attempt withdrawn 2026-12-10 after three review rounds;
     // needs a written design first.
@@ -2057,18 +2057,90 @@ describe("an update check against the run's snapshot and earlier writes", () => 
         }
     )
 
-    // WEEB-76: row high-water mark attempt withdrawn 2026-12-10 after three review rounds;
-    // needs a written design first.
-    it.fails("a new chapter first reached by visiting it is stamped as new by the check", async () => {
+    it("a new chapter first reached by visiting it is stamped as new, and not announced by the check", async () => {
         await db.manga.put(caughtUp())
         await db.chapters.bulkPut(upTo(50))
         await db.sourceLinks.put(sourceLink(ID, "demo"))
         await visit(at(51))
         const afterVisit = (await db.manga.get(ID))!
         expect(afterVisit.latestChapterNumber).toBe(51)
-        await checkWithSnapshot(afterVisit, upTo(51), at(51))
+        expect((await checkWithSnapshot(afterVisit, upTo(51), at(51))).advanced).toBe(false)
         expect((await db.manga.get(ID))?.latestChapterAt).toBeDefined()
     })
+
+    // Each kind of read that finds a new chapter, on a title whose list is known and on one still waiting for its first.
+    const list = (to: number) => ({ counted: upTo(to), reading: { mangaId: ID, held: false, from: undefined } })
+    const seen = async (to: number) =>
+        (await import("../../features/on-page/observed-chapter-list")).recordObservedChapters({
+            mangaId: ID,
+            chapters: upTo(to)
+        })
+    it.each<[string, () => Promise<unknown>]>([
+        ["a visit to it", () => visit(at(51))],
+        ["a visit whose list has it", () => chapters.putChapters(upTo(51), list(51))],
+        ["a list a page showed", () => seen(51)],
+        ["a check", async () => checkWithSnapshot((await db.manga.get(ID))!, upTo(51), at(51))]
+    ])("a new chapter found by %s is stamped with the time, and no later read stamps it again", async (_, find) => {
+        await db.manga.put(caughtUp())
+        await db.chapters.bulkPut(upTo(50))
+        await db.sourceLinks.put(sourceLink(ID, "demo"))
+        await find()
+        const found = (await db.manga.get(ID))!
+        expect(found).toMatchObject({ latestChapterNumber: 51, latestChapterAt: expect.any(Number) })
+        await db.manga.update(ID, { latestChapterAt: 7 })
+        await visit(at(51))
+        await chapters.putChapters(upTo(51), list(51))
+        await seen(51)
+        expect((await checkWithSnapshot((await db.manga.get(ID))!, upTo(51), at(51))).advanced).toBe(false)
+        expect((await db.manga.get(ID))?.latestChapterAt).toBe(7)
+    })
+
+    it("a first list, and a visit before it, stamp nothing", async () => {
+        await db.manga.put({ ...caughtUp(), listBaselinePending: true })
+        await visit(at(51))
+        await chapters.putChapters(upTo(52), list(52))
+        const latest = (await db.manga.get(ID))!
+        expect(latest.latestChapterNumber).toBe(52)
+        expect(latest.latestChapterAt).toBeUndefined()
+    })
+
+    // What a check says of its list, against the latest known and the chapter the title was read to.
+    const KNOWN = [undefined, 10, 20]
+    const ENDS = [3, 11, 13, 30]
+    it.each(
+        KNOWN.flatMap(latest =>
+            [undefined, 5, 12, 25].flatMap(read =>
+                ENDS.flatMap(end => [true, false].map(profile => ({ latest, read, typed: undefined, end, profile })))
+            )
+        ).concat(
+            ENDS.map(end => ({ latest: 10, read: undefined, typed: 45, end, profile: true })) as never,
+            // Further than a visit may raise the latest: it can be a number the page was misread by.
+            ENDS.map(end => ({ latest: 10, read: 110, typed: undefined, end, profile: true })) as never
+        )
+    )(
+        "latest $latest, read $read, number typed $typed, a list to $end (of an added site: $profile)",
+        async ({ latest, read, typed, end, profile }) => {
+            if (read !== undefined) await db.chapters.put(at(read))
+            await db.manga.put(
+                plain(ID, {
+                    ...(latest === undefined ? {} : { latestChapterNumber: latest, latestChapterId: at(latest).id }),
+                    ...(typed === undefined ? {} : { lastReadChapterNumber: typed }),
+                    ...(read === undefined ? {} : { lastReadChapterNumber: read, lastReadChapterId: at(read).id })
+                })
+            )
+            const result = await checkWithSnapshot((await db.manga.get(ID))!, upTo(end), at(end), profile)
+            const known = Math.max(latest ?? 0, read ?? 0)
+            const isFirst = profile && latest === undefined
+            expect(result).toMatchObject({ advanced: !isFirst && end > known, stoppedShort: profile && end < known })
+            const now = (await db.manga.get(ID))!
+            const kept = latest !== undefined && known - latest > 50 ? latest : known
+            expect(now.latestChapterNumber).toBe(profile ? Math.max(kept, end) : end)
+            expect(now.lastReadChapterNumber).toBe(read ?? typed)
+            // The next chapter after both is news, whatever the list said before.
+            const next = Math.max(known, end) + 1
+            expect((await checkWithSnapshot(now, upTo(next), at(next), profile)).advanced).toBe(true)
+        }
+    )
 
     it("a profile-listed check reads the latest inside its transaction, so the observed path's announce is not repeated", async () => {
         const { recordObservedChapters } = await import("../../features/on-page/observed-chapter-list")
