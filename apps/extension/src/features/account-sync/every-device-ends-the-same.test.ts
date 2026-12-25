@@ -657,6 +657,19 @@ describe("a detected title moves under its site", () => {
         { orders }
     )
 
+    scenario("a note taken over from the old id leaves the later of two ratings", async (random, seed) => {
+        const [before, text] = noteChanges[seed % 5]!
+        const [a, b] = await withNote(before)
+        await rate(b, HARBOR_DETECTED, 4)
+        await addSite(b)
+        for (const step of shuffled([() => rate(a, HARBOR_DETECTED, 2), () => writeNote(a, text)], random)) await step()
+        await sync(a)
+        for (const device of [b, a, b]) await withSiteAdded(() => sync(device))
+        const ratings = everywhere(HARBOR, "rating", a, b)
+        const { right, ended } = endsWithNote([a, b], text)
+        return { right: right && all(ratings, 2), ended: [ratings, ended] }
+    })
+
     scenario(
         "a note A changes after it added the site stands when B adds the site later",
         async (random, seed) => {

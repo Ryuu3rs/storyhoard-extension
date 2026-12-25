@@ -400,7 +400,7 @@ async function takeNoteOfMoved(item: SyncItem, values: SyncValues, site: string 
     const changed = await mergeSyncedManga(there.id, withEarlierNotes(shown, was), local => {
         notes = noteAfterMove(local.notes, was?.notes, values.notes)
         if (same(notes, local.notes)) return {}
-        return { notes: notes ?? undefined, updatedAt: Math.max(local.updatedAt, item.clientUpdatedAt) }
+        return { notes: notes ?? undefined }
     })
     return { changed, notes }
 }
