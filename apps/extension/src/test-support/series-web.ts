@@ -8,13 +8,16 @@ export type WebSeries = {
     page: string
     also?: string[]
     chapter: (n: number) => string
+    // The number a chapter is shown with, when that is not the one it has here.
+    shown?: (n: number) => number
     // The numbers that are out, the first one last.
     out: number[]
     // What the page of the series lists, when that is not all of its own chapters.
     lists?: { href: string; text: string }[]
 }
 
-export const listOf = ({ chapter, out }: WebSeries) => out.map(n => ({ href: chapter(n), text: `Chapter ${n}` }))
+export const listOf = ({ chapter, out, shown = n => n }: WebSeries) =>
+    out.map(n => ({ href: chapter(n), text: `Chapter ${shown(n)}` }))
 
 export function seriesWeb(host: string, series: () => WebSeries[]): Web["page"] {
     return (url): WebPage | undefined => {
@@ -27,7 +30,7 @@ export function seriesWeb(host: string, series: () => WebSeries[]): Web["page"] 
             const number = one.out.find(n => one.chapter(n) === pathname)
             if (number === undefined) continue
             const links = [{ href: one.page, text: one.title }]
-            return { title: `${one.title} Chapter ${number}`, links, reader: true }
+            return { title: `${one.title} Chapter ${one.shown?.(number) ?? number}`, links, reader: true }
         }
         return undefined
     }

@@ -3,9 +3,10 @@ import { it } from "vitest"
 import { FakeAccount, accountAnswer } from "../../src/test-support/fake-account"
 import { folderWeb, readInFolders } from "../../src/test-support/folder-sites"
 import { AHEAD_NUMBER, LIBRARY, page, READ_AHEAD, readAsBefore } from "../../src/test-support/released-library"
+import { countingAgain, goingOn, readInVolumes, volumeWeb } from "../../src/test-support/volume-sites"
 import { rowsOf, startWorker, type SavedDevice } from "../../src/test-support/whole-worker"
 
-// Writes library.json, backup.json and folders.json with the real background of 0.35.3. From the repo's root:
+// Writes library.json, backup.json, folders.json and volumes.json with the real background of 0.35.3. From the repo's root:
 //   mkdir .v0353
 //   git archive v0.35.3 tsconfig.base.json apps/extension packages | tar -x -C .v0353
 //   mkdir .v0353/apps/extension/.wxt && cp apps/extension/.wxt/tsconfig.json .v0353/apps/extension/.wxt/
@@ -62,16 +63,26 @@ it("writes the sample library", async () => {
     write("library.json", { ...device, databases: withoutLogs(device), account: [...account.rows.values()] }, 6)
 })
 
-it("writes the library of series behind other folders", async () => {
+it.each([
+    ["folders.json", folderWeb(() => 5), readInFolders],
+    [
+        "volumes.json",
+        volumeWeb(
+            () => countingAgain(3),
+            () => goingOn(12)
+        ),
+        readInVolumes
+    ]
+])("writes %s, the library of series behind other folders", async (name, page, readBefore) => {
     const account = new FakeAccount()
     const worker = await startWorker(() => import(/* @vite-ignore */ ENTRY), {
-        page: folderWeb(() => 5),
+        page,
         api: (url, init) => accountAnswer(account, url, init)
     })
-    await readInFolders(worker)
+    await readBefore(worker)
     await worker.check()
     await worker.ask({ type: "account:link", token: "made-up-token-of-the-sample" })
     await worker.ask({ type: "account:sync" })
     const device = await worker.save()
-    write("folders.json", { ...device, databases: withoutLogs(device), account: [...account.rows.values()] }, 6)
+    write(name, { ...device, databases: withoutLogs(device), account: [...account.rows.values()] }, 6)
 })

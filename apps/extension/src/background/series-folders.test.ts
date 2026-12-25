@@ -12,7 +12,14 @@ import {
     type Site
 } from "../test-support/folder-sites"
 import { accountAnswer, FakeAccount, type Row } from "../test-support/fake-account"
-import { startWorker, type SavedDevice, type Web, type WebPage, type WholeWorker } from "../test-support/whole-worker"
+import {
+    rowsOf,
+    startWorker,
+    type SavedDevice,
+    type Web,
+    type WebPage,
+    type WholeWorker
+} from "../test-support/whole-worker"
 
 // As in a store build, which has no seeds of its own.
 vi.mock("../features/sources/seed-profiles", async original => ({
@@ -43,6 +50,8 @@ const paths = (shape: string, series: typeof LANTERN, ...numbers: number[]) =>
 const read = async (worker: WholeWorker, site: Site, series: typeof LANTERN, ...numbers: number[]) => {
     for (const number of numbers) await worker.visit(chapterOf(site, series, number))
 }
+const rowsOn = (device: SavedDevice, { host }: Site) =>
+    rowsOf<Record<string, any>>(device, "chapters").filter(({ url }) => new URL(url).host === host)
 const FOLDED = ["language", "volume", "volume-in-word"]
 
 describe.each(FOLDED)("a series with a %s behind its name", shape => {
@@ -159,8 +168,11 @@ describe.each(FOLDED)("a site 0.35.3 added from a chapter with a %s behind the s
         out = 8
         const { status } = await worker.check()
         expect(status).toMatchObject({ failed: 0, emptyLists: {} })
-        const titles = titlesOn(await worker.save(), added)
+        const device = await worker.save()
+        const titles = titlesOn(device, added)
         expect(titles).toHaveLength(2)
+        const addresses = rowsOn(device, added).map(({ url }) => url)
+        expect(addresses).toHaveLength(new Set(addresses).size)
         expect(titles).toContainEqual(
             expect.objectContaining({ id: `${added.host}:manga:iron-harbor`, title: "Iron Harbor", read: 3, latest: 8 })
         )
@@ -193,8 +205,51 @@ describe.each(FOLDED)("a site 0.35.3 added from a chapter with a %s behind the s
                     { id: harbor, title: "Iron Harbor", read: number, latest: last }
                 ])
             }
+            const worker = await startWorker(ENTRY, web, device)
+            await read(worker, added, LANTERN, 2, 5)
+            expect(titlesOn(await worker.save(), added)).toMatchObject([
+                { id: harbor },
+                { id: `${added.host}:manga:lantern-keeper`, read: 5, chapters: paths(shape, LANTERN, 2, 5) }
+            ])
         }
     )
+})
+
+describe.each(Object.keys(SHAPES))("a site 0.35.3 added, removed after the update and added again (%s)", shape => {
+    // Chapter 4 is in the volume 0.35.3 read, chapter 5 in the next one.
+    it.each([4, 5])("has each series once, with each chapter once (from chapter %d)", async number => {
+        const added = siteOf(shape, "added")
+        const old = await startWorker(ENTRY, web, released)
+        await read(old, added, LANTERN, 4)
+        await read(old, added, HARBOR, 3)
+        await old.check()
+        await old.ask({ type: "source:remove", id: added.host })
+        await addFrom(old, chapterOf(added, LANTERN, number))
+        out = 8
+        await old.check()
+        const worker = await startWorker(ENTRY, web, await old.save())
+        await read(worker, added, HARBOR, 4)
+        const { status } = await worker.check()
+        expect(status).toMatchObject({ failed: 0, emptyLists: {} })
+        const device = await worker.save()
+        const titles = titlesOn(device, added)
+        expect(titles.map(({ title, read, latest }) => [title, read, latest]).sort()).toEqual([
+            ["Iron Harbor", 4, 8],
+            ["Lantern Keeper", number, 8]
+        ])
+        const rows = rowsOn(device, added)
+        expect(rows).toHaveLength(16)
+        const ids = new Set(rows.map(row => row["id"]))
+        for (const store of ["progress", "historyEvents"])
+            for (const row of rowsOf<Record<string, any>>(device, store))
+                if (titles.some(({ id }) => id === row["mangaId"])) expect(ids).toContain(row["chapterId"])
+        for (const { id, read } of titles) {
+            const listed = (await worker.ask({ type: "updates:new-chapters", mangaId: id })) as unknown as Row[]
+            expect(listed.map(row => (row as { sortKey?: number })["sortKey"])).toEqual(
+                Array.from({ length: 8 - read! }, (_, i) => read! + 1 + i)
+            )
+        }
+    })
 })
 
 describe("on a site added from a series under its own genre", () => {
@@ -345,6 +400,34 @@ describe("two devices that 0.35.3 left behind", () => {
         },
         120_000
     )
+})
+
+it.each(FOLDED)("a site added again on one of two devices stays one title for each series (%s)", async shape => {
+    const added = siteOf(shape, "added")
+    const account = new FakeAccount()
+    account.holds(structuredClone(released.account))
+    const saved = { A: released as SavedDevice, B: structuredClone(released) as SavedDevice }
+    const on = async (device: keyof typeof saved, run: (worker: WholeWorker) => Promise<unknown>) => {
+        const at = Math.max(saved.A.at, saved.B.at)
+        const worker = await startWorker(ENTRY, webWith(account), { ...saved[device], at })
+        await run(worker)
+        saved[device] = await worker.save()
+    }
+    await on("B", worker => read(worker, added, HARBOR, 3))
+    await on("A", async worker => {
+        await syncs(worker)
+        await worker.ask({ type: "source:remove", id: added.host })
+        await addFrom(worker, chapterOf(added, LANTERN, 4))
+        await syncs(worker)
+    })
+    await on("B", syncs)
+    await on("B", worker => read(worker, added, LANTERN, 5))
+    for (const device of ["B", "A"] as const) await on(device, syncs)
+    for (const device of ["A", "B"] as const)
+        expect(titlesOn(saved[device], added).map(({ id, read }) => [id, read])).toEqual([
+            [`${added.host}:manga:iron-harbor`, 3],
+            [`${added.host}:manga:lantern-keeper`, 5]
+        ])
 })
 
 it("a new device follows every series of a site once it is turned on there", async () => {

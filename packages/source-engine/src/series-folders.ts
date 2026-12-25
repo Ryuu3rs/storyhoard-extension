@@ -137,22 +137,27 @@ export type SiteAdapter = SourceAdapter & {
     elsewhere?: (url: URL) => "sure" | "unsure" | undefined
     // The language folder behind the series of an address, when the site was not added with it.
     languageAt?: (url: URL) => string | undefined
+    // The series of an address, also where each volume of it is a title of its own (see own-volumes.ts).
+    seriesAt?: NonNullable<SourceAdapter["parseMangaUrl"]>
 }
 
 // Where an address is read: by `reader` at `url`, after the folders and the language of the series are taken off.
 type Place = { reader: SiteAdapter; url: URL; own?: string[]; sure?: boolean; language?: string }
 
 // The adapter of a stored site, which also reads the series that are in other folders than the one it was added from,
-// under their own number, code or genre, and in other languages. What the stored site reads by itself is read as before. `behind` is the folder
-// an earlier release took for the series, on a site where it did. `others` are the other chapter patterns of the site.
+// under their own number, code or genre, and in other languages. What the stored site reads by itself is read as before.
+// `behind` is the folder an earlier release took for the series, on a site where it did, and `hasOldNames` whether a
+// title is still named by it. `others` are the other chapter patterns of the site.
 export function createSiteAdapter(
     profile: SiteProfile,
     {
         behind,
+        hasOldNames = true,
         others = [],
         halfNamedBy
     }: {
         behind?: string | undefined
+        hasOldNames?: boolean
         others?: readonly string[]
         halfNamedBy?: Parameters<typeof createAdapterFromProfile>[1]
     } = {}
@@ -189,7 +194,8 @@ export function createSiteAdapter(
         return { reader: plain, url: at, own, sure: !isWord && !isNamedLikeAFolder(name) && !/^\d+$/.test(name) }
     }
     const inSiteLanguage = (url: URL): Place | undefined => {
-        const reader = [plain, newer].find(reader => reader && reader.match(url) !== "none")
+        const both = hasOldNames ? [plain, newer] : [newer, plain]
+        const reader = both.find(reader => reader && reader.match(url) !== "none")
         return reader ? { reader, url } : moved(url)
     }
     // With nothing to tell whether an earlier release took the last folder of the site for one, although it is a series:

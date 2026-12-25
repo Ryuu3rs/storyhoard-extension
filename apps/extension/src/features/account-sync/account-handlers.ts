@@ -1,7 +1,7 @@
 import { normalizeTitle } from "@amr/normalize"
 import { titleKey } from "../../core/work-identity"
 import { clampTimestamp, db, healFutureUpdatedAt, isHttpUrl, type LibraryManga } from "../../core/db/database"
-import { promoteDetectedManga, removeSyncedMangaUnlessNewer } from "../../core/repositories/library"
+import { removeSyncedMangaUnlessNewer } from "../../core/repositories/library"
 import { type AccountSide, createBackup, sanitizeMangaRow } from "../../core/repositories/backups"
 import {
     addSyncedManga,
@@ -46,7 +46,6 @@ import {
     getTombstoneMoves,
     getTombstones,
     isCurrentAccountRun,
-    recordTombstone,
     StaleAccountSyncError,
     startAccountRun,
     toSyncItem,
@@ -59,7 +58,7 @@ import {
 } from "./account"
 import { accountAlarmName, configureAccountAlarm } from "../../background/alarms"
 import { userSourcesReady } from "../../background/user-sources-ready"
-import { followedSourceForDetected, identifyUnder, isDetectedSourceId } from "../sources"
+import { followedSourceForDetected, isDetectedSourceId, moveTitlesUnder, noteOwnVolume } from "../sources"
 import { joinCutNames, nameAsOnceCut, noteTitlesRemoved, tabListing } from "../on-page"
 import { diag } from "../../core/log"
 import { fromExtensionPage, type HandlerMap } from "../../background/handler-types"
@@ -262,18 +261,9 @@ async function followedSiteOf(sourceId: string | null | undefined): Promise<stri
 let pendingPromotions: Map<string, string> | undefined
 
 async function promotePulled(detectedSourceId: string, followed: string): Promise<boolean> {
-    // The account keeps the detected copy until told it moved; without that, a device that has not added the
-    // site pulls both.
-    const moves: Array<[string, string]> = []
-    await promoteDetectedManga(
-        detectedSourceId,
-        followed,
-        identifyUnder(followed),
-        (from, to) => moves.push([from, to]),
-        { fromSync: true, removedHere: await getTombstones() }
+    return (
+        (await moveTitlesUnder(detectedSourceId, followed, { fromSync: true, removedHere: await getTombstones() })) > 0
     )
-    for (const [from, to] of moves) await recordTombstone(from, to).catch(() => undefined)
-    return moves.length > 0
 }
 
 // Moves the copies a pull queued. Runs even when the pull failed partway, so a copy already pulled is not left
@@ -335,7 +325,9 @@ async function createFromRemote(item: SyncItem, values: SyncValues): Promise<boo
         diag.warn("account-sync", "skipped a pulled row that fails the library schema", { clientId: item.clientId })
         return false
     }
-    return (await addSyncedManga(row)) || "present"
+    if (!(await addSyncedManga(row))) return "present"
+    noteOwnVolume(row.sourceId, row)
+    return true
 }
 
 // Applies one server row by the three-way rules in sync-merge. Local edits survive, a clear can travel,

@@ -31,6 +31,7 @@ export { seriesNameFromSlug, seriesSlugKey, stripSlugHash } from "./slug"
 export { samplePathOf } from "./sample-path"
 export { withEveryChapterForm } from "./every-chapter-form"
 export { createSiteAdapter, foldersOfSite, inFoldersOfSite, type SiteAdapter } from "./series-folders"
+export { volumeFolderIn, withOwnVolumes } from "./own-volumes"
 export { hintedSeriesTitle, isTitlePadding, tidySeriesTitle, type SeriesTitleHints } from "./series-title"
 export { probeSource, type ProbeReport, type ProbeStage } from "./probe"
 export {

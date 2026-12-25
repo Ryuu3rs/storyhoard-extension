@@ -51,7 +51,9 @@ beforeEach(async () => {
         db.historyEvents.clear(),
         db.sourceLinks.clear(),
         db.versions.clear(),
-        db.sourcePrefs.clear()
+        db.sourcePrefs.clear(),
+        db.downloads.clear(),
+        db.pageBookmarks.clear()
     ])
 })
 
@@ -196,6 +198,62 @@ describe("promoting files a title under the followed source's own identity", () 
         await promoteDetectedManga(DETECTED, FOLLOWED, () => undefined)
 
         expect(await db.manga.get(TO_ID)).toMatchObject({ sourceMangaId: SLUG })
+    })
+})
+
+describe("a title of the source itself that gets another id", () => {
+    const OLD_ID = `${FOLLOWED}:manga:en`
+    const listed = (series: string, n: number) => `${FOLLOWED}:chapter:${series}:${n}`
+    const identify = () => ({ sourceMangaId: SLUG, mangaUrl: `https://reader.example/manga/${SLUG}` })
+    const only = ({ id }: LibraryManga) => id === OLD_ID
+
+    it.each([false, true])("takes everything its chapters hold along (a title has that id: %s)", async taken => {
+        const mark = { mangaTitle: "", chapterTitle: "", chapterUrl: "", addedAt: 1, mangaId: OLD_ID }
+        await db.manga.put(
+            manga(OLD_ID, FOLLOWED, {
+                sourceMangaId: "en",
+                lastReadChapterNumber: 3,
+                lastReadChapterId: listed("en", 3),
+                latestChapterNumber: 3,
+                latestChapterId: listed("en", 3)
+            })
+        )
+        for (const n of [1, 2, 3]) {
+            const chapterId = listed("en", n)
+            await chapter(OLD_ID, FOLLOWED, chapterId, n)
+            await read(OLD_ID, chapterId)
+            await db.historyEvents.add({ mangaId: OLD_ID, chapterId, type: "completed", occurredAt: n })
+        }
+        const chapterId = listed("en", 3)
+        await db.pageBookmarks.put({ ...mark, id: `${chapterId}:4`, chapterId, pageIndex: 4 })
+        await db.downloads.put({ chapterId, mangaId: OLD_ID, pageBlobs: [], pageCount: 9, downloadedAt: 1 })
+        if (taken) {
+            await db.manga.put(manga(TO_ID, FOLLOWED))
+            await chapter(TO_ID, FOLLOWED, listed(SLUG, 1), 1)
+        }
+
+        expect(await promoteDetectedManga(FOLLOWED, FOLLOWED, identify, undefined, { only })).toBe(1)
+
+        const ids = [1, 2, 3].map(n => listed(SLUG, n))
+        expect((await db.manga.toArray()).map(({ id }) => id)).toEqual([TO_ID])
+        expect(await db.manga.get(TO_ID)).toMatchObject({ lastReadChapterNumber: 3, lastReadChapterId: ids[2] })
+        expect((await db.chapters.toArray()).map(row => [row.id, row.mangaId])).toEqual(ids.map(id => [id, TO_ID]))
+        expect((await db.progress.toArray()).map(row => [row.chapterId, row.mangaId])).toEqual(
+            ids.map(id => [id, TO_ID])
+        )
+        expect((await db.historyEvents.toArray()).map(row => row.chapterId).sort()).toEqual(ids)
+        expect(await db.pageBookmarks.toArray()).toMatchObject([
+            { id: `${ids[2]}:4`, chapterId: ids[2], mangaId: TO_ID }
+        ])
+        expect(await db.downloads.toArray()).toMatchObject([{ chapterId: ids[2], mangaId: TO_ID }])
+    })
+
+    it("stays as it is when the source gives it the id it has", async () => {
+        await db.manga.put(manga(TO_ID, FOLLOWED))
+        await db.versions.put(version(FOLLOWED, SLUG))
+        expect(await promoteDetectedManga(FOLLOWED, FOLLOWED, identify)).toBe(0)
+        expect(await db.manga.toArray()).toEqual([manga(TO_ID, FOLLOWED)])
+        expect(await db.versions.count()).toBe(1)
     })
 })
 

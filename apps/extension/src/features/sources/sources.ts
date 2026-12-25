@@ -26,14 +26,15 @@ export function getSourceById(sourceId: string) {
     return sourceRegistry.get(sourceId)
 }
 
-// How a followed source names a title from one of its chapter addresses, for moving detected titles under it.
+// How a followed source names a title from one of its chapter addresses, for moving detected titles under it, or from the
+// address an earlier release gave it, which can be no page of the site ("/manga/lantern/volume-1").
 export function identifyUnder(sourceId: string): PromotedIdentity {
-    return chapterUrl => {
+    return address => {
         try {
-            const parsedChapter = new URL(chapterUrl)
-            const followed = findSource(parsedChapter)
-            return followed?.manifest.id === sourceId
-                ? (followed.parseMangaUrl?.(parsedChapter) ?? undefined)
+            const url = new URL(address)
+            const followed = findSource(url) ?? getSourceById(sourceId)
+            return followed?.manifest.id === sourceId && matchesSourceDomain(url.hostname, followed.manifest.domains)
+                ? (followed.parseMangaUrl?.(url) ?? undefined)
                 : undefined
         } catch {
             return undefined

@@ -19,6 +19,7 @@ import {
     type ChapterDraft,
     type ListSource,
     type ProbeReport,
+    type SiteAdapter,
     type SiteProfile
 } from "@amr/source-engine"
 import {
@@ -64,15 +65,15 @@ import { readingEveryForm } from "./every-chapter-form"
 import { diag } from "../../core/log"
 import { onAndroid } from "../../core/platform"
 import { db } from "../../core/db/database"
-import { promoteDetectedManga } from "../../core/repositories/library"
+import { promoteDetectedManga, type PromoteOptions } from "../../core/repositories/library"
 import { chapterUrlWithoutPage } from "../../core/chapter-urls"
 import { deleteArchProfile, putArchProfile } from "../../core/repositories/sources"
 import { forgetCoverLookups } from "../../core/repositories/covers"
 import { recordHealAttempt } from "./profile-health"
-import { folderTakenForSeries } from "./series-folder"
+import { folderTakenForSeries, isNamedByFolder, noteOwnVolumes } from "./series-folder"
 import { approveSiteOrigins } from "./site-approvals"
 import { isAddableSiteUrl, validateProfileScope } from "./source-scope"
-import { findSource, identifyUnder } from "./sources"
+import { findSource, getSourceById, identifyUnder } from "./sources"
 import type { UpdateMode } from "./update-mode"
 import { fromContentScript, fromExtensionPage, type HandlerMap } from "../../background/handler-types"
 import type { SourceLabelInfo } from "../../core/source-labels"
@@ -905,7 +906,7 @@ async function addFromPage({
     // "Detect on all sites" grant (see site-approvals.ts).
     await approveSiteOrigins([...profile.origins, ...(profile.imageOrigins ?? [])]).catch(() => undefined)
     await clearAddAvailableBadge(tab.id).catch(() => undefined)
-    const moved = await carryDetectedTitlesOver(url, profile.id)
+    const moved = await carryDetectedTitlesOver(url, profile.id, true)
     // Only a move that brought the chapter on screen along records the visit; any other title moving over
     // leaves the popup to capture the page.
     const carriedOver = moved > 0 && (await movedChapterOnScreen(profile.id, request.url))
@@ -1002,19 +1003,30 @@ async function turnOnFromPage(
 // so following carries the reading history over instead of starting a second copy. Returns how many moved.
 // A linked account still holds each title under its detected id, so the old id goes out as a removal or the
 // next sync would bring it back as a second source for the same site.
-export async function carryDetectedTitlesOver(url: URL, sourceId: string): Promise<number> {
-    const moves: Array<[string, string]> = []
-    const moved = await promoteDetectedManga(
-        detectedSourceIdFor(url.hostname),
-        sourceId,
-        identifyUnder(sourceId),
-        (from, to) => moves.push([from, to])
-    ).catch(error => {
+// isNew: the site was added now. A title it had before it was removed can be named after the language or volume it was
+// read in, which is not the name the site gives now.
+export async function carryDetectedTitlesOver(url: URL, sourceId: string, isNew = false): Promise<number> {
+    let moved = 0
+    try {
+        moved += await moveTitlesUnder(detectedSourceIdFor(url.hostname), sourceId)
+        if (isNew) moved += await moveTitlesUnder(sourceId, sourceId, { only: isNamedByFolder })
+    } catch (error) {
         console.warn("[StoryHoard] Moving detected titles to the followed site failed", error)
-        return 0
-    })
-    for (const [from, to] of moves) await recordTombstone(from, to).catch(() => undefined)
+    }
     return moved
+}
+
+// Moves the titles a site has under one source id to the ids the site gives them now. The account keeps the old ones
+// until told so, and a device that has not added the site would pull both.
+export async function moveTitlesUnder(from: string, to: string, options: PromoteOptions = {}): Promise<number> {
+    const moves: Array<[string, string]> = []
+    await noteOwnVolumes(to, [from, to], () => getSourceById(to) as SiteAdapter | undefined)
+    try {
+        await promoteDetectedManga(from, to, identifyUnder(to), (old, id) => moves.push([old, id]), options)
+    } finally {
+        for (const [old, id] of moves) await recordTombstone(old, id).catch(() => undefined)
+    }
+    return moves.length
 }
 
 async function movedChapterOnScreen(sourceId: string, pageUrl: string): Promise<boolean> {

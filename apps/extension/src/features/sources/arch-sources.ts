@@ -59,7 +59,7 @@ import { detectedTitleLinks, titleAt } from "./title-on-site"
 import { diag } from "../../core/log"
 import { seriesAddressesOf, seriesKeyOfChapterAddress, seriesKeyOfSeriesAddress } from "./chapter-address"
 import { forgetOpened, noteFixedEnding, readingEveryForm } from "./every-chapter-form"
-import { noteFolderTakenForSeries, siteAdapterOf } from "./series-folder"
+import { noteFoldersOfSite, siteAdapterOf } from "./series-folder"
 import { forgetProfileHealth, isDegradedHealth, readProfileHealth, type ProfileHealth } from "./profile-health"
 
 // The adapters this module registered from a profile (as opposed to bundled ones), by source id.
@@ -452,7 +452,7 @@ async function registerStoredRows(options: {
             continue
         }
         await noteFixedEnding(profile)
-        await noteFolderTakenForSeries(profile)
+        await noteFoldersOfSite(profile)
         // A visit may have taught the row a chapter address while access was checked: register what is stored now,
         // not the profile read before. A row whose origins changed meanwhile is left as it is live (a newer pass may
         // already have registered the change, and this one must not put the old origins back); the next pass
