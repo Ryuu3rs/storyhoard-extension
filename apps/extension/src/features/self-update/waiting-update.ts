@@ -38,16 +38,51 @@ const LOOKS = 60
 const REOPEN_KEY = "reopenAfterUpdate"
 const REOPEN_WITHIN_MS = 10 * 60_000
 
-let busy = 0
+const AWAKE_MS = 20_000
+// Five minutes. No title of a check and no request that is still answered takes that long.
+const SILENT_LOOKS = 15
+
+// The work under way, each with how often `keepAwake` looked since it last got on.
+const working = new Map<object, number>()
+let awake: ReturnType<typeof setInterval> | undefined
+
+// Firefox stops the background 30 seconds after the last event or call to the browser. Requests, the library and
+// storage.local are no such calls, so a check or sync with nobody browsing was cut off, and the next one began again at
+// the same titles. Work that hangs stops counting, so neither the background stays awake nor an update waits for it.
+// Looks are counted, not minutes: time the computer slept is no silence.
+function keepAwake(): void {
+    if (import.meta.env.BROWSER !== "firefox" || awake !== undefined) return
+    const look = async () => {
+        for (const [work, looks] of working) {
+            if (looks < SILENT_LOOKS) working.set(work, looks + 1)
+            else working.delete(work)
+        }
+        if (working.size > 0) return await browser.runtime.getPlatformInfo()
+        clearInterval(awake)
+        awake = undefined
+    }
+    const lookSafely = () => void look().catch(() => undefined)
+    awake = setInterval(lookSafely, AWAKE_MS)
+    lookSafely()
+}
 
 // Counts the work a reload would cut off: what a page asked for and is not answered yet (an import, a restore, a sync),
-// a chapter visit that is being recorded, and what an alarm began.
-export async function whileBusy<T>(run: () => Promise<T>): Promise<T> {
-    busy++
+// a chapter visit that is being recorded, what an alarm began, and a check or sync started by hand. Long work calls
+// `goesOn` at every title.
+export async function whileBusy<T>(run: (goesOn: () => void) => Promise<T>): Promise<T> {
+    const work = {}
+    let ended = false
+    const goesOn = () => {
+        if (ended) return
+        working.set(work, 0)
+        keepAwake()
+    }
+    goesOn()
     try {
-        return await run()
+        return await run(goesOn)
     } finally {
-        busy--
+        ended = true
+        working.delete(work)
     }
 }
 
@@ -58,7 +93,7 @@ export async function installNow(
     keepNotice: () => Promise<void>
 ): Promise<{ started: boolean }> {
     if (!(await waitingUpdate())) return { started: false }
-    for (let looks = 1; stopLongWork() || busy > 0; looks++) {
+    for (let looks = 1; stopLongWork() || working.size > 0; looks++) {
         if (looks > LOOKS) return { started: false }
         await new Promise(resolve => setTimeout(resolve, LOOK_AGAIN_MS))
     }

@@ -521,19 +521,27 @@ async function pauseEnds(
 // Manual "Check now" and the per-site re-checks: every eligible title, on the given sites or all of them. "Retry now"
 // names the titles instead.
 export function checkUpdates(sourceIds?: readonly string[], mangaIds?: readonly string[]) {
-    return runUpdateCheck(
-        !mangaIds && sourceIds && sourceIds.length > 0 ? [...new Set(sourceIds)] : undefined,
-        false,
-        mangaIds && new Set(mangaIds)
+    return whileBusy(goesOn =>
+        runUpdateCheck(
+            goesOn,
+            !mangaIds && sourceIds && sourceIds.length > 0 ? [...new Set(sourceIds)] : undefined,
+            false,
+            mangaIds && new Set(mangaIds)
+        )
     )
 }
 
 // The alarm: only titles that are due on the user's schedule, within a budget that ends before the next run.
 export function checkScheduledUpdates() {
-    return runUpdateCheck(undefined, true)
+    return whileBusy(goesOn => runUpdateCheck(goesOn, undefined, true))
 }
 
-async function runUpdateCheck(sourceIds: string[] | undefined, scheduled: boolean, retryIds?: ReadonlySet<string>) {
+async function runUpdateCheck(
+    goesOn: () => void,
+    sourceIds: string[] | undefined,
+    scheduled: boolean,
+    retryIds?: ReadonlySet<string>
+) {
     const sourceId = sourceIds?.length === 1 ? sourceIds[0] : undefined
     // Claimed before the first await: two alarms firing together, or an alarm and "Check now", would
     // otherwise both pass the test and run the whole loop twice.
@@ -826,6 +834,7 @@ async function runUpdateCheck(sourceIds: string[] | undefined, scheduled: boolea
         }
 
         const writeProgress = async (currentTitle?: string) => {
+            goesOn()
             const progress: UpdateProgress = {
                 running: true,
                 done,
@@ -1559,7 +1568,11 @@ function downloadFileName(name: string | undefined, url: string): string {
     return base(name) || base(new URL(url).pathname) || "storyhoard.zip"
 }
 
-export async function backfillMangaGenres(): Promise<void> {
+export function backfillMangaGenres(): Promise<void> {
+    return whileBusy(fillMissingMetadata)
+}
+
+async function fillMissingMetadata(goesOn: () => void): Promise<void> {
     if (genreBackfillRunning) return
     genreBackfillRunning = true
     genreBackfillAborted = false
@@ -1595,6 +1608,7 @@ export async function backfillMangaGenres(): Promise<void> {
         for (const manga of toFetch) {
             // Yield to a pending extension update - same between-items abort as checkUpdates.
             if (genreBackfillAborted) break
+            goesOn()
             const source = {
                 sourceId: manga.sourceId,
                 ...(manga.sourceMangaId ? { sourceMangaId: manga.sourceMangaId } : {}),

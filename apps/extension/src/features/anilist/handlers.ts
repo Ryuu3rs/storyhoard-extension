@@ -23,6 +23,7 @@ import {
 } from "./anilist"
 import { resolveMetadata } from "../metadata"
 import { configureAniListAlarm } from "../../background/alarms"
+import { whileBusy } from "../self-update"
 import type { HandlerMap } from "../../background/handler-types"
 import { syncDataAllowed, SyncDataPermissionError } from "../account-sync"
 import {
@@ -162,7 +163,11 @@ export async function removeFromAniList(anilistId: number | undefined): Promise<
 // the local floor only when it is higher - so a sync never lowers AniList. Rate-limited
 // well under AniList's 90/min budget (two calls per title). Re-entrancy-latched and
 // abort-aware like the other background loops.
-export async function runAniListSync(): Promise<AniListSyncResult> {
+export function runAniListSync(): Promise<AniListSyncResult> {
+    return whileBusy(syncWithAniList)
+}
+
+async function syncWithAniList(goesOn: () => void): Promise<AniListSyncResult> {
     if (anilistSyncRunning || !(await syncDataAllowed())) {
         return { pushed: 0, added: 0, checked: 0, skipped: 0, statusPushed: 0, statusPulled: 0 }
     }
@@ -233,6 +238,7 @@ export async function runAniListSync(): Promise<AniListSyncResult> {
 
         for (const manga of mangas) {
             if (anilistSyncAborted) break
+            goesOn()
 
             let anilistId = manga.anilistId
             if (anilistId === undefined && manga.lastReadChapterNumber !== undefined) {
@@ -318,6 +324,7 @@ export async function runAniListSync(): Promise<AniListSyncResult> {
             const nowMs = Date.now()
             for (const manga of mangas) {
                 if (anilistSyncAborted) break
+                goesOn()
                 const anilistId = manga.anilistId
                 if (anilistId === undefined) continue
                 if (genuineRemovals !== undefined && genuineRemovals.has(anilistId)) continue
