@@ -465,15 +465,28 @@ export function isBehindSeries(folder: string): boolean {
     return VOLUME_SEGMENT.test(folder) || isLanguageFolder(folder)
 }
 
+// The areas of a site whose posts are about series, so a chapter there is a post whatever its address looks like.
+const POST_AREA = /^(?:wikis?|news|blogs?|articles?|podcasts?|forums?|topics?|threads?|docs?)$/i
+const PLAIN_CHAPTER_SEGMENT = new RegExp(
+    `^(?:${CHAPTER_WORD}|(?:${CHAPTER_WORD}[-_.]*)?${NUMBER}(?:\\.${PAGE_FILE_WORD})?)$`,
+    "i"
+)
+
 // True for an address whose series would be a non-reader area of the site ("/news/chapter-1100-release-date"). A series
-// can carry such a word as its whole name, so only one at the root of the site, or right under a language, counts. A
-// page of a list ("/manga/page/2") is in no series at all.
+// can carry such a word as its whole name, so only one at the root of the site, or right under a language, counts, and
+// of a word that is a name too ("/help/chapter-3") no chapter without a title. A page of a list ("/manga/page/2") is in
+// no series at all.
 export function isNonReaderSeries(slug: string, pathname: string): boolean {
     if (LIST_PAGE_SEGMENT.test(slug)) return new RegExp(`/${slug}/\\d+/?$`).test(pathname)
     if (!NON_READER_SEGMENT.test(slug)) return false
     const folders = pathname.split("/").slice(1, -1)
     const at = folders.indexOf(slug)
-    return at === 0 || (at === 1 && LANGUAGE_FOLDER.test(folders[0]!))
+    if (at !== 0 && !(at === 1 && LANGUAGE_FOLDER.test(folders[0]!))) return false
+    const chapter = pathname
+        .split("/")
+        .slice(at + 2)
+        .find(folder => !isBehindSeries(folder))
+    return POST_AREA.test(slug) || !PLAIN_CHAPTER_SEGMENT.test(chapter ?? "")
 }
 
 // The one rule for which folder names the series of the chapter at `chapterAt`: the last one in front of it that is no

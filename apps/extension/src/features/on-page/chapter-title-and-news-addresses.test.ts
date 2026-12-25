@@ -262,7 +262,9 @@ describe("a post in a news or blog area", () => {
         ["/demo-title/chapter-12-the-gate", undefined, "/news/chapter-1100-release-date-and-spoilers"],
         ["/demo-title/demo-title-chapter-12-the-gate", undefined, "/news/demo-title-chapter-1100-release-date"],
         ["/demo-title/demo-title-chapter-12-the-gate", undefined, "/blog/other-title-chapter-30-delayed"],
-        ["/demo-title/chapter-12", STORED_BY_0_35_3, "/news/chapter-1100"]
+        ["/demo-title/chapter-12", STORED_BY_0_35_3, "/news/chapter-1100"],
+        ["/demo-title/chapter-12", undefined, "/forum/chapter-30"],
+        ["/demo-title/chapter-12-the-gate", undefined, "/help/chapter-3-will-not-load"]
     ])("site added from %s (stored pattern %s): %s records nothing", async (from, stored, post) => {
         addSiteFrom(from, stored)
         await visit(post)
@@ -280,7 +282,10 @@ describe("a post in a news or blog area", () => {
         ["/stories/demo-title/chapter-12", "/stories/help/chapter-3"],
         ["/komik/demo-title/chapter-12", "/komik/album/chapter-3"],
         ["/book/demo-title/chapter-12", "/book/lesson/chapter-3"],
-        ["/projects/demo-title/chapter-12", "/projects/watch/chapter-3"]
+        ["/projects/demo-title/chapter-12", "/projects/watch/chapter-3"],
+        ["/demo-title/chapter-12", "/help/chapter-3"],
+        ["/en/demo-title/chapter-12", "/en/album/chapter-3"],
+        ["/demo-title/volume-2/chapter-12", "/lesson/volume-1/chapter-3"]
     ])("site added from %s: the series at %s is recorded", async (from, path) => {
         addSiteFrom(from)
         await visit(path)
