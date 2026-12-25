@@ -421,18 +421,19 @@ export async function applyRemoteItem(raw: SyncItem, tabs = tabListing()): Promi
             ((local.sourceRestoredAt ?? 0) > item.clientUpdatedAt ||
                 (!!item.sourceId && item.sourceId !== local.sourceId))
         const remoteIsNewer = item.clientUpdatedAt > local.updatedAt
-        for (const field of ADDRESS_FIELDS) {
+        const otherSource = !!item.sourceId && item.sourceId !== local.sourceId
+        // Whether a title is left out of the checks goes with the site it is on.
+        for (const field of otherSource ? ([...ADDRESS_FIELDS, "manualTracking"] as const) : ADDRESS_FIELDS) {
             delete changes[field]
             if (same(mine[field], values[field])) continue
             const localEdit = shadow ? !same(mine[field], shadow[field]) : !remoteIsNewer || undone
             const kept = localEdit ? (shadow ? shadow[field] : values[field]) : mine[field]
             if (kept === undefined || kept === null) delete saved[field]
-            else saved[field] = kept
+            else Object.assign(saved, { [field]: kept })
         }
         // A copy that names another source, or one from before an undo, counts that source's chapters: this
         // device neither takes that count nor treats its own as an edit to send.
         if (item.sourceId) saved.accountSourceId = item.sourceId
-        const otherSource = !!item.sourceId && item.sourceId !== local.sourceId
         if (otherSource || (!shadow && undone)) {
             delete changes.latestChapterNumber
             // A move or undo waiting to go out sends its count with it; otherwise the count stays this device's.
@@ -466,8 +467,8 @@ async function applyServerFields(raw: SyncItem, fields: readonly string[], sentF
         const otherSource = !!server.sourceId && server.sourceId !== local.sourceId
         const taken: Record<string, unknown> = {}
         for (const field of fields) {
-            // A chapter count held for another source is not this device's to follow.
-            if (field === "latestChapterNumber" && otherSource) continue
+            // A chapter count and a mark against checks held for another source are not this device's to follow.
+            if ((field === "latestChapterNumber" || field === "manualTracking") && otherSource) continue
             if (field in values) taken[field] = values[field as keyof SyncValues]
         }
         // The link belongs to the number, so a number the server kept brings the link it keeps for it.

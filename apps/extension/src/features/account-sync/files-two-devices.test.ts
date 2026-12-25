@@ -240,4 +240,100 @@ describe("files, moves and adds on two devices of one account", { timeout: 30_00
             })
         }
     })
+
+    const onB = {
+        tag: () =>
+            libraryHandlers["library:categories"]!({ type: "library:categories", mangaId: ID, categories: ["B"] }, ctx),
+        drop: () => libraryHandlers["library:status"]!({ type: "library:status", mangaId: ID, status: "dropped" }, ctx)
+    }
+    const seen = (device: Device) =>
+        on(device, async () => {
+            const row = await db.manga.get(ID)
+            const link = await db.sourceLinks.get(ID)
+            const listed = new Set((await db.chapters.toArray()).map(chapter => chapter.sourceId))
+            return { ...row, manualTracking: row?.manualTracking === true, link: link?.sourceId, listed: [...listed] }
+        })
+    // Nothing goes back and forth once both have synced.
+    const settle = async (a: Device, b: Device) => {
+        for (const device of [a, b, a, b, a, b]) await sync(device)
+        const { seq } = account
+        for (const device of [a, b, a, b]) await sync(device)
+        expect(account.seq).toBe(seq)
+    }
+
+    // Whether a title is left out of the checks goes with the site it is on, and each device keeps its own site.
+    it.each(Array.from({ length: 16 }, (_, i) => i + 1))(
+        "a site a file gives a title on one device stays checked there, and the other keeps its title without one (%i)",
+        async seed => {
+            await twoDevices()
+            account = new FakeAccount()
+            const [a, b] = [newDevice(), newDevice()]
+            const {
+                sourceMangaId: _page,
+                mangaUrl: _url,
+                latestChapterId: _latest,
+                latestChapterNumber: _number,
+                lastReadChapterId: _read,
+                ...plain
+            } = title
+            await on(a, async () => {
+                const fromDiscover = { sourceId: "anilist.co", sourceUrl: "https://anilist.co/manga/77" }
+                await db.manga.put({ ...plain, ...fromDiscover, anilistId: NUMBER, manualTracking: true })
+            })
+            await sync(a)
+            await sync(b)
+            const work = [
+                () => on(a, steps.restore),
+                () => on(b, onB.tag),
+                () => on(b, onB.drop),
+                ...[a, b, a, b].map(device => () => sync(device))
+            ]
+            for (const act of shuffled<() => Promise<unknown>>(work, seed)) await act()
+            await settle(a, b)
+            const both = { notes: "mine", rating: 4, categories: ["B"], readingStatus: "dropped" }
+            expect(await seen(a)).toMatchObject({
+                ...both,
+                sourceId: "old",
+                manualTracking: false,
+                link: "old",
+                listed: ["old"],
+                latestChapterNumber: 10
+            })
+            expect(await seen(b)).toMatchObject({ ...both, sourceId: "anilist.co", manualTracking: true, listed: [] })
+        }
+    )
+
+    it.each(Array.from({ length: 16 }, (_, i) => i + 1))(
+        "a file from the device that moved the title moves it on the other one too (%i)",
+        async seed => {
+            const [a, b] = await twoDevices()
+            await on(a, steps.move)
+            await on(a, async () => {
+                backup = structuredClone(await dataSyncSettingsHandlers["data:export"]!({ type: "data:export" }, ctx))
+            })
+            const work = [
+                () => on(b, steps.restore),
+                () => on(b, onB.tag),
+                () => on(b, onB.drop),
+                ...[a, b, a, b].map(device => () => sync(device))
+            ]
+            for (const act of shuffled<() => Promise<unknown>>(work, seed)) await act()
+            await settle(a, b)
+            for (const device of [a, b]) {
+                expect(await seen(device)).toMatchObject({
+                    sourceId: "new",
+                    mangaUrl: at("new"),
+                    link: "new",
+                    listed: ["new"],
+                    manualTracking: false,
+                    latestChapterNumber: 12,
+                    lastReadChapterNumber: 5,
+                    categories: ["B"],
+                    readingStatus: "dropped",
+                    notes: "mine",
+                    rating: 4
+                })
+            }
+        }
+    )
 })

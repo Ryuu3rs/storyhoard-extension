@@ -4287,8 +4287,7 @@ describe("a title added on a device that has not pulled it yet", () => {
 
     it("a title A found a site for after B added it without one stays checked on A", () => staysChecked("A"))
 
-    // Open, and not about empty fields: the add with no site carries the flag, B keeps its own site but takes the flag.
-    it.fails("a title B found a site for before A added it without one stays checked on B", () => staysChecked("B"))
+    it("a title B found a site for before A added it without one stays checked on B", () => staysChecked("B"))
 
     // B's row reaches the account between A's pull and A's push.
     async function bArrivesDuringAPush(b: Partial<LibraryManga>, rateOnA: boolean) {
