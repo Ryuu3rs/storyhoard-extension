@@ -64,6 +64,7 @@ import { joinCutNames, nameAsOnceCut, noteTitlesRemoved, tabListing } from "../o
 import { diag } from "../../core/log"
 import { fromExtensionPage, type HandlerMap } from "../../background/handler-types"
 import { communityAllowed, getCommunityProfile } from "../community"
+import { whileBusy } from "../self-update"
 import { syncDataAllowed } from "./sync-data-permission"
 import { buildPatch, MERGED_FIELDS, mergePulled, same, type SyncValues } from "./sync-merge"
 import { WORK_SOURCE_ID, isWorkId, workIdOfRowId, workRowUrl } from "../../core/work-identity"
@@ -647,7 +648,8 @@ async function refreshAccountStatus(run: AccountRun, token: string): Promise<voi
 // then parked removals. A revoked token flips `invalid` and stops future runs until the user re-links.
 export async function runAccountSync(): Promise<AccountProfile> {
     if (running) return getAccountProfile()
-    return (running = syncUntilCurrent())
+    // Counted here, because whoever began it may stop waiting for it.
+    return (running = whileBusy(() => syncUntilCurrent()))
 }
 
 // What the reader changed on their other devices, for a sync that is about to send out what is set here. Waits for the
