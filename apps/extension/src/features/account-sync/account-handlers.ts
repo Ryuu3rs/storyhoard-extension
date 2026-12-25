@@ -1,6 +1,13 @@
 import { normalizeTitle } from "@amr/normalize"
 import { titleKey } from "../../core/work-identity"
-import { clampTimestamp, db, healFutureUpdatedAt, isHttpUrl, type LibraryManga } from "../../core/db/database"
+import {
+    CLOCK_SKEW_MS,
+    clampTimestamp,
+    db,
+    healFutureUpdatedAt,
+    isHttpUrl,
+    type LibraryManga
+} from "../../core/db/database"
 import { promoteDetectedManga, removeSyncedMangaUnlessNewer } from "../../core/repositories/library"
 import { type AccountSide, createBackup, sanitizeMangaRow } from "../../core/repositories/backups"
 import {
@@ -47,6 +54,7 @@ import {
     getTombstones,
     isCurrentAccountRun,
     recordTombstone,
+    setClockBack,
     StaleAccountSyncError,
     startAccountRun,
     toSyncItem,
@@ -103,13 +111,39 @@ const strings = (v: unknown): string[] | undefined => {
     return kept.length > 0 ? kept : undefined
 }
 
+// How far this device's clock runs ahead of the account's, as the last sync found it; 0 for less than a minute.
+let clockAhead = 0
+const accountNow = () => Date.now() - clockAhead
+
+// An account time from before this is no clock.
+const EARLIEST_CLOCK = Date.UTC(2025, 0)
+// The latest time the account takes.
+const LATEST_CLOCK = 253_402_300_799_999
+const CLOCKS = ["clientUpdatedAt", "readingStatusUpdatedAt", "progressResetAt", "latestResetAt"] as const
+
+// The times the account holds for a title, none later than this device can believe. A device whose clock was wrong
+// may have left one that has not come yet.
+function believable(row: Record<string, unknown>, now = accountNow()) {
+    const times: { [clock in (typeof CLOCKS)[number] | "accountClock"]?: number | undefined } = {}
+    let latest = 0
+    for (const clock of CLOCKS) {
+        const at = row[clock]
+        const believed = clampTimestamp(at, now)
+        if (believed !== undefined) times[clock] = believed
+        if (typeof at === "number" && at < LATEST_CLOCK) latest = Math.max(latest, Math.trunc(at))
+    }
+    times.accountClock = latest > now + CLOCK_SKEW_MS ? latest : undefined
+    return times
+}
+
 // A pulled row is untrusted input: it is checked field by field like an imported file row, and a row
 // without a usable id, title or timestamp is refused so one bad row cannot end the sync.
-export function parseSyncItem(raw: unknown, now = Date.now()): SyncItem | undefined {
+export function parseSyncItem(raw: unknown, now = accountNow()): SyncItem | undefined {
     if (!raw || typeof raw !== "object" || Array.isArray(raw)) return undefined
     const r = raw as Record<string, unknown>
     const clientId = text(r["clientId"])
-    const clientUpdatedAt = clampTimestamp(r["clientUpdatedAt"], now)
+    const times = believable(r, now)
+    const { clientUpdatedAt } = times
     if (!clientId || clientUpdatedAt === undefined) return undefined
     const title = text(r["title"])?.trim()
     if (r["deleted"] === true) {
@@ -123,6 +157,7 @@ export function parseSyncItem(raw: unknown, now = Date.now()): SyncItem | undefi
         title,
         normalizedTitle: text(r["normalizedTitle"])?.trim() || normalizeTitle(title),
         clientUpdatedAt,
+        accountClock: times.accountClock,
         anilistId: anilistId !== undefined && Number.isInteger(anilistId) && anilistId > 0 ? anilistId : null,
         sourceId: text(r["sourceId"]) ?? null,
         sourceMangaId: text(r["sourceMangaId"]) ?? null,
@@ -131,9 +166,9 @@ export function parseSyncItem(raw: unknown, now = Date.now()): SyncItem | undefi
         genres: strings(r["genres"]) ?? null,
         status: text(r["status"]) ?? null,
         readingStatus: text(r["readingStatus"]) ?? null,
-        readingStatusUpdatedAt: clampTimestamp(r["readingStatusUpdatedAt"], now) ?? null,
-        progressResetAt: clampTimestamp(r["progressResetAt"], now) ?? null,
-        latestResetAt: clampTimestamp(r["latestResetAt"], now) ?? null,
+        readingStatusUpdatedAt: times.readingStatusUpdatedAt ?? null,
+        progressResetAt: times.progressResetAt ?? null,
+        latestResetAt: times.latestResetAt ?? null,
         rating: finite(r["rating"]) ?? null,
         lastReadChapterNumber: finite(r["lastReadChapterNumber"]) ?? null,
         latestChapterNumber: finite(r["latestChapterNumber"]) ?? null,
@@ -197,7 +232,8 @@ export function normalizeRemote(item: SyncItem): SyncValues {
         noGapContinuous: typeof item.noGapContinuous === "boolean" ? item.noGapContinuous : null,
         continuousScroll: typeof item.continuousScroll === "boolean" ? item.continuousScroll : null,
         readerTheme: READER_THEMES.has(item.readerTheme ?? "") ? item.readerTheme! : null,
-        clientUpdatedAt: item.clientUpdatedAt
+        clientUpdatedAt: item.clientUpdatedAt,
+        accountClock: item.accountClock
     }
     if ("lastReadChapterUrl" in item) {
         values.lastReadChapterUrl = values.lastReadChapterNumber === null ? null : (item.lastReadChapterUrl ?? null)
@@ -212,7 +248,7 @@ export function normalizeRemote(item: SyncItem): SyncValues {
 function toLocalPatch(changes: SyncValues): Record<string, unknown> {
     const patch: Record<string, unknown> = {}
     for (const [field, value] of Object.entries(changes)) {
-        if (field === "clientId" || field === "clientUpdatedAt") continue
+        if (field === "clientId" || field === "clientUpdatedAt" || field === "accountClock") continue
         patch[field] = value ?? undefined
     }
     return patch
@@ -502,6 +538,7 @@ async function applyServerFields(raw: SyncItem, fields: readonly string[], sentF
         // edit made after this run's pull, which the next pull must still bring in, so it stays out of the shadow.
         const stamps = {
             clientUpdatedAt: values.clientUpdatedAt,
+            accountClock: values.accountClock,
             readingStatusUpdatedAt: values.readingStatusUpdatedAt ?? null,
             progressResetAt: values.progressResetAt ?? null,
             latestResetAt: values.latestResetAt ?? null
@@ -735,7 +772,13 @@ async function syncOnce(run: AccountRun, token: string): Promise<AccountProfile>
         try {
             for (let pages = 1; ; pages++) {
                 ensureCurrent()
+                const askedAt = Date.now()
                 const page = await apiPull(token, cursor, signal)
+                if (pages === 1) {
+                    const ahead = page?.serverTime > EARLIEST_CLOCK ? askedAt - page.serverTime : 0
+                    clockAhead = ahead > CLOCK_SKEW_MS ? ahead : 0
+                    if (clockAhead > 0) await commit(() => setClockBack(clockAhead))
+                }
                 const items: unknown[] = Array.isArray(page?.items) ? page.items : []
                 const tabs = tabListing()
                 for (const item of items) {
@@ -807,7 +850,13 @@ async function syncOnce(run: AccountRun, token: string): Promise<AccountProfile>
                     refused.delete(clientId)
                     const shadow = liveShadow(await db.syncShadow.get(clientId))
                     const sentSource = typeof row.sourceId === "string" ? { accountSourceId: row.sourceId } : {}
-                    await saveSyncShadow({ ...shadow, ...withoutFlags(row), ...sentSource } as SyncShadow)
+                    await saveSyncShadow({
+                        ...shadow,
+                        ...withoutFlags(row),
+                        ...believable(row),
+                        ...("lastReadAt" in row ? { lastReadAt: builtFrom.get(clientId)?.lastReadAt ?? null } : {}),
+                        ...sentSource
+                    } as SyncShadow)
                 }
                 for (const held of result.adjusted ?? []) {
                     if (!sent.has(held.clientId) || held.server?.clientId !== held.clientId) continue
@@ -848,6 +897,8 @@ async function syncOnce(run: AccountRun, token: string): Promise<AccountProfile>
             return reAdds
         }
 
+        // Edits made while the pull ran.
+        if (clockAhead > 0) await commit(() => setClockBack(clockAhead))
         const library = await db.manga.toArray()
         // A detected title also leaves the account by moving under its site. Read again here while the library holds
         // the site's title of the series, and neither was removed by the reader, it does not start over. The site's
@@ -891,7 +942,7 @@ async function syncOnce(run: AccountRun, token: string): Promise<AccountProfile>
             if (freshReAdds.has(manga.id) && !onlyMoved(manga)) library[i] = await commit(() => stampFreshStart(manga))
         }
 
-        const now = Date.now()
+        const now = accountNow()
         const rows: SyncItem[] = []
         // A push whose answer never arrives may still have been taken, so what it holds is noted before it goes. One
         // from an earlier run was not taken if the pull above did not show it. A title goes out whole when the

@@ -85,6 +85,47 @@ export async function patchSyncedManga(mangaId: string, patch: Record<string, un
     await trackTitles([mangaId], () => db.table("manga").update(mangaId, patch))
 }
 
+// The times of a title that sync compares with those of other devices.
+const COMPARED_TIMES = [
+    "updatedAt",
+    "addedAt",
+    "placedAt",
+    "restoredAt",
+    "lastReadAt",
+    "readingStatusUpdatedAt",
+    "progressResetAt",
+    "latestResetAt",
+    "sourceRestoredAt"
+] as const
+
+// This device's clock runs `ahead`. Each such time that has not come yet goes back by that much, but stays later than
+// the title's other times, which all came before it here. `removed` holds the parked removals by title; answers them
+// set back the same way.
+export async function setTimesBack(
+    ahead: number,
+    removed: Readonly<Record<string, number>>
+): Promise<Record<string, number>> {
+    const present = Date.now() - ahead
+    const isLate = (at: number | undefined): at is number => at !== undefined && at > present
+    const back = Object.fromEntries(Object.entries(removed).map(([id, at]) => [id, isLate(at) ? at - ahead : at]))
+    const late = (row: LibraryManga) => isLate(removed[row.id]) || COMPARED_TIMES.some(time => isLate(row[time]))
+    const ids = await db.manga.filter(late).primaryKeys()
+    if (ids.length === 0) return back
+    await trackTitles(ids, () =>
+        db.manga.filter(late).modify(row => {
+            const times = [removed[row.id], ...COMPARED_TIMES.map(time => row[time])]
+            const last = Math.max(0, ...times.filter(at => at !== undefined && !isLate(at)).map(Number))
+            const earlier = (at: number) => Math.max(at - ahead, last + 1)
+            for (const time of COMPARED_TIMES) {
+                const at = row[time]
+                if (isLate(at)) row[time] = earlier(at)
+            }
+            if (isLate(removed[row.id])) back[row.id] = earlier(removed[row.id]!)
+        })
+    )
+    return back
+}
+
 // One pulled row: re-reads inside a transaction, because a member's edit can land during a long paged
 // pull, and records what the server showed together with the merge. Returns whether the row changed.
 export async function mergeSyncedManga(

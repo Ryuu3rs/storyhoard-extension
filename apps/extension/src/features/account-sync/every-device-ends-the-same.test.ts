@@ -84,12 +84,15 @@ async function on<T>(device: Device, act: () => Promise<T>): Promise<T> {
 
 const tick = (ms = 1000) => vi.setSystemTime(Date.now() + ms)
 
-// An hour later than the act before, on a device whose clock is `skew` off.
+// An hour later than the act before, on a device whose clock is `skew` off. The account's own clock is right.
+let clockOff = 0
 async function anHourLater<T>(skew: number, act: () => Promise<T>): Promise<T> {
     tick(HOUR + skew)
+    clockOff = skew
     try {
         return await act()
     } finally {
+        clockOff = 0
         tick(-skew)
     }
 }
@@ -344,6 +347,7 @@ async function startOver() {
     vi.mocked(findSource).mockReset()
     vi.mocked(listChaptersForSource).mockReset()
     account = new FakeAccount()
+    account.now = () => Date.now() - clockOff
 }
 
 beforeEach(() => {
@@ -751,7 +755,10 @@ describe("a title with no site on A and with one on B", () => {
 
 describe("one value changed on both devices", () => {
     // Rates and syncs in any order, then one last rating: it must stand.
-    async function lastRating(random: () => number, { loses = false, ahead = 0, apart = false }): Promise<Ending> {
+    async function lastRating(
+        random: () => number,
+        { loses = false, ahead = 0, apart = false, met = false }
+    ): Promise<Ending> {
         const [a, b] = (await sharing(["A", "B"], title("t", { rating: 1 }))) as [Device, Device]
         const skew = ahead || (apart ? SKEWS[Math.floor(random() * 3)]! : 0)
         const syncs = (device: Device, mayLose = loses) =>
@@ -768,6 +775,7 @@ describe("one value changed on both devices", () => {
             const device = either()
             await (random() < 0.6 ? rates(device) : syncs(device))
         }
+        if (met) for (const device of [a, b, a]) await syncs(device)
         await rates(either())
         for (const device of shuffled([a, b], random)) await syncs(device)
         for (const device of [a, b, a, b]) await syncs(device, false)
@@ -793,8 +801,51 @@ describe("one value changed on both devices", () => {
         open: "WEEB-85",
         orders: [16, 17, 18, 19, 20]
     })
+    // One device's clock says nothing about the order: the same orders end wrong as with both clocks right.
     scenario("the last rating stands with A's clock a day ahead", random => lastRating(random, { ahead: DAY }), {
-        open: "WEEB-177"
+        open: "no ticket yet",
+        orders: [7, 8, 14]
+    })
+    scenario("the last rating stands on devices that had met, A's clock a day ahead", random =>
+        lastRating(random, { ahead: DAY, met: true })
+    )
+    scenario("the last rating stands with both clocks right", random => lastRating(random, {}), {
+        open: "no ticket yet",
+        orders: [7, 8, 14]
+    })
+    // The account was left with times of a day from now by a device on an older version.
+    scenario("the last edits stand on a title the account holds from the day after", async random => {
+        const [a, b] = (await sharing(["A", "B"], title("t", { latestChapterNumber: 9 }))) as [Device, Device]
+        await readTo(a, "t", 3)
+        await syncTimes(1, a, b)
+        const late = Date.now() + DAY
+        const stamps = { readingStatusUpdatedAt: late, progressResetAt: late, latestResetAt: late }
+        const held = { ...account.rows.get("t")!, ...stamps, readingStatus: "paused", clientUpdatedAt: late }
+        account.rows.set("t", { ...held, seq: ++account.seq })
+        await syncTimes(1, a, b)
+        const acts = [
+            (device: Device) => rate(device, "t", 5),
+            (device: Device) => readTo(device, "t", 4),
+            (device: Device) => checkFindsChapter(device, "t", 10),
+            (device: Device) =>
+                on(
+                    device,
+                    () => (tick(), send(libraryHandlers, { type: "library:status", mangaId: "t", status: "dropped" }))
+                )
+        ]
+        for (const act of shuffled(acts, random)) {
+            tick(HOUR)
+            const device = random() < 0.5 ? a : b
+            await act(device)
+            await syncTimes(1, ...shuffled([a, b], random))
+        }
+        await syncTimes(2, a, b)
+        const { seq } = account
+        await syncTimes(1, a, b)
+        const fields = ["rating", "lastReadChapterNumber", "latestChapterNumber", "readingStatus"]
+        const ended = fields.map(field => everywhere("t", field, a, b))
+        const wanted = [5, 4, 10, "dropped"]
+        return { right: ended.every((values, i) => all(values, wanted[i])) && account.seq === seq, ended }
     })
 
     // Then one of them changes or clears the joined note: the text it had does not return.

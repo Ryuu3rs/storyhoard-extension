@@ -193,6 +193,8 @@ export class FakeAccount {
     answers: PushResult[] = []
     // The longest value of a field it takes; a row with a longer one is refused whole.
     limits: Record<string, number> = {}
+    // The time where the account is, whatever a device's own clock says.
+    now = () => Date.now()
 
     // Puts rows an account held before into this one.
     holds(rows: Row[]): void {
@@ -223,7 +225,7 @@ export class FakeAccount {
             items: page.map(row => this.item(row)),
             nextCursor: last !== undefined ? String(last) : cursor,
             hasMore: pending.length > page.length,
-            serverTime: Date.now()
+            serverTime: this.now()
         }
     }
 
@@ -273,7 +275,7 @@ export class FakeAccount {
                 result.adjusted.push({ clientId: raw.clientId, fields: merged.adjusted, server: this.item(row) })
             }
         }
-        return { ...result, serverTime: Date.now() }
+        return { ...result, serverTime: this.now() }
     }
 
     live(): Map<string, Row> {

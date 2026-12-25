@@ -2,6 +2,7 @@ import { restartUsageWindow } from "../../core/usage-window"
 import { isPublicCoverUrl } from "../../core/cover-url"
 import { SITE_BASE } from "../../core/config"
 import { isChapterLink } from "../../core/chapter-link"
+import { setTimesBack } from "../../core/repositories/shadows"
 import type { LibraryManga } from "../../core/db/database"
 import { getProtected, removeProtected, setProtected } from "../../core/protected-store"
 
@@ -321,6 +322,13 @@ export async function getTombstones(): Promise<Record<string, number>> {
     return raw && typeof raw === "object" ? (raw as Record<string, number>) : {}
 }
 
+// This device's clock runs `ahead` of the account's: the times of its titles and parked removals go back by that much.
+export async function setClockBack(ahead: number): Promise<void> {
+    await withTombstoneLock(async () => {
+        await browser.storage.local.set({ [TOMBSTONES_KEY]: await setTimesBack(ahead, await getTombstones()) })
+    })
+}
+
 // Titles put back here before their removal went out: the account may still hold them, so nothing is removed.
 export async function forgetTombstones(mangaIds: readonly string[]): Promise<void> {
     const list = await getTombstones()
@@ -391,6 +399,9 @@ export type SyncItem = {
     // A partial row: absent keys keep the server's value, and null clears.
     patch?: boolean
     clientUpdatedAt: number
+    // Never sent. The latest time the account holds for the title when that has not come yet: what goes out next
+    // counts there only with a later one.
+    accountClock?: number | undefined
     // Read-only, from a pull: what the server shows after its own title and cover fixes.
     displayTitle?: string | null
     displayCoverUrl?: string | null

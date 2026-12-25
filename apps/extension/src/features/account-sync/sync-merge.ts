@@ -72,6 +72,9 @@ export function buildPatch(
 ): SyncItem | null {
     const fields = dirtyFields(current, shadow)
     if (fields.length === 0) return null
+    // Later than anything the account holds for the title, or it counts for nothing there.
+    const after = (at: number, held: number | null | undefined) =>
+        Math.max(at, (held ?? 0) + 1, (shadow.accountClock ?? 0) + 1)
     const shown = shadow.clientUpdatedAt ?? 0
     const isFound = (field: MergedField): boolean =>
         FOUND_FIELDS.has(field) || (joinedName && (field === "title" || field === "normalizedTitle"))
@@ -79,7 +82,7 @@ export function buildPatch(
     const patch: Record<string, unknown> = {
         clientId: current.clientId,
         patch: true,
-        clientUpdatedAt: found ? shown + 1 : Math.max(now, shown + 1)
+        clientUpdatedAt: after(found ? 0 : now, shown)
     }
     for (const field of fields) patch[field] = current[field] ?? null
     // The account takes a chapter link only with the number it belongs to, and a new link for the same number
@@ -87,21 +90,27 @@ export function buildPatch(
     if (fields.includes("lastReadChapterNumber") || fields.includes("lastReadChapterUrl")) {
         patch["lastReadChapterNumber"] = current.lastReadChapterNumber ?? null
         patch["lastReadChapterUrl"] = current.lastReadChapterUrl ?? null
-        if (typeof current.lastReadAt === "number") patch["lastReadAt"] = current.lastReadAt
+        // Read since the reset the account shows, so the time says so even where that reset has not come yet.
+        if (typeof current.lastReadAt === "number") {
+            patch["lastReadAt"] = shadow.accountClock ? after(current.lastReadAt, 0) : current.lastReadAt
+        }
     }
     // A status change must carry a stamp newer than the account's, or the account keeps its own. Reading a
     // title clears a paused or dropped status without stamping it, so such a change is stamped now. A default
     // status says it has no stamp (0): without one the account would take the patch's own clock for it.
     if (fields.includes("readingStatus")) {
         const stamp = current.readingStatusUpdatedAt
-        const changedAt = isNewerStamp(stamp, shadow.readingStatusUpdatedAt) ? stamp : now
+        const changedAt = after(
+            isNewerStamp(stamp, shadow.readingStatusUpdatedAt) ? stamp! : now,
+            shadow.readingStatusUpdatedAt
+        )
         patch["readingStatusUpdatedAt"] = isDefaultStatus(current) ? 0 : changedAt
     }
     if (fields.includes("lastReadChapterNumber") && isNewerStamp(current.progressResetAt, shadow.progressResetAt)) {
-        patch["progressResetAt"] = current.progressResetAt
+        patch["progressResetAt"] = after(current.progressResetAt!, shadow.progressResetAt)
     }
     if (fields.includes("latestChapterNumber") && isNewerStamp(current.latestResetAt, shadow.latestResetAt)) {
-        patch["latestResetAt"] = current.latestResetAt
+        patch["latestResetAt"] = after(current.latestResetAt!, shadow.latestResetAt)
     }
     return patch as unknown as SyncItem
 }
@@ -253,13 +262,27 @@ function isLocalEdit(
     return !remoteIsNewer
 }
 
+const STAMPS = {
+    readingStatus: "readingStatusUpdatedAt",
+    lastReadChapterNumber: "progressResetAt",
+    latestChapterNumber: "latestResetAt"
+} as const
+
 // Merges a pulled row into the local one.
 export function mergePulled(
     local: SyncValues,
     known: KnownAccount | undefined,
-    remote: SyncValues,
+    pulled: SyncValues,
     localUpdatedAt: number
 ): PullMerge {
+    // A stamp that has not come yet would beat every edit made here until it has. For a value the account showed
+    // before, the stamp is the one known from then.
+    const remote = { ...pulled }
+    if (pulled.accountClock !== undefined && known && !known.outdated) {
+        for (const field of ["readingStatus", "lastReadChapterNumber", "latestChapterNumber"] as const) {
+            if (same(known[field], pulled[field])) remote[STAMPS[field]] = known[STAMPS[field]] ?? null
+        }
+    }
     const changes: Record<string, unknown> = {}
     const kept: MergedField[] = []
     const remoteIsNewer = (remote.clientUpdatedAt ?? 0) > localUpdatedAt
