@@ -10,6 +10,11 @@ import { extensionId, extensionUuid, withFirefox } from "./firefox-session.js"
 // A real update that waits for the browser to start again, as every update of 0.35.3 does. Firefox then starts the new
 // version without telling it of an update. It still has to copy the library once, before its clean-up removes the
 // untouched sample. The host of the title is made up, and every request goes to a port nobody listens on.
+//
+// An update waits only for an add-on that was installed for good, and that one has to be signed. Playwright's Firefox
+// heeds the preference that takes unsigned ones in Mozilla's own test mode alone: the first preference below together
+// with this variable, with which Firefox ends itself at any connection that leaves this computer.
+process.env.MOZ_DISABLE_NONLOCAL_CONNECTIONS = "1"
 
 const APP_URL = `moz-extension://${extensionUuid}/app.html`
 const OLD_VERSION = "0.0.1"
@@ -21,6 +26,7 @@ const settings = {
     systemAccess: true,
     failureShot: "firefox-update-at-start-failure.png",
     preferences: {
+        "security.turn_off_all_security_so_that_viruses_can_take_over_this_computer": true,
         "xpinstall.signatures.required": false,
         "extensions.autoDisableScopes": 0,
         "extensions.update.enabled": false,
@@ -28,7 +34,9 @@ const settings = {
         "network.proxy.http": "127.0.0.1",
         "network.proxy.http_port": 9,
         "network.proxy.ssl": "127.0.0.1",
-        "network.proxy.ssl_port": 9
+        "network.proxy.ssl_port": 9,
+        "network.proxy.allow_bypass": false,
+        "network.proxy.failover_direct": false
     }
 }
 const now = Date.now()
@@ -92,11 +100,17 @@ const install = (driver, file) =>
         const end = new Promise(resolve => install.addListener({
             onInstallPostponed: () => resolve("put aside"),
             onInstallEnded: () => resolve("installed"),
+            onDownloadFailed: ({ error }) => resolve("refused: " + error),
             onInstallFailed: ({ error }) => resolve("failed: " + error)
         }))
         install.install()
         return await end`,
         file
+    )
+const takesOnlySigned = driver =>
+    inBrowser(
+        driver,
+        `return ChromeUtils.importESModule("resource://gre/modules/addons/AddonSettings.sys.mjs").AddonSettings.REQUIRE_SIGNING`
     )
 const runningVersion = driver =>
     inBrowser(driver, `return (await AddonManager.getAddonByID(value))?.version ?? "none"`, extensionId)
@@ -112,28 +126,36 @@ const library = async driver => {
     return { ids: manga.map(({ id }) => id), copies: backups.filter(({ reason }) => reason === "pre-update") }
 }
 
-try {
+// Resolves with false where this Firefox cannot be tested.
+async function updateIsPutAside() {
     const [older, newer] = [await packed(OLD_VERSION), await packed(manifest.version)]
-
+    let testable = true
     await withFirefox(settings, async driver => {
         await driver.manage().setTimeouts({ script: 20_000 })
+        if (await takesOnlySigned(driver)) {
+            testable = false
+            return
+        }
         const first = await install(driver, older)
         if (first !== "installed") throw new Error(`the older version: ${first}`)
         await driver.get(APP_URL)
         await driverExtensionDb(driver, { put: { manga: LIBRARY } })
+        const second = await install(driver, newer)
+        check(second === "put aside", "the update waits while StoryHoard runs", second)
+        check((await runningVersion(driver)) === OLD_VERSION, "the older version goes on")
+        check((await library(driver)).copies.length === 0, "nothing is copied before the update")
         // 0.35.3 leaves no version behind.
         await driver.executeAsyncScript(
             `const [done] = arguments
             browser.storage.local.remove(["ranVersion", "sampleCleanupV1"]).then(() => done(), error => done(String(error)))`
         )
-        const second = await install(driver, newer)
-        check(second === "put aside", "the update waits while StoryHoard runs", second)
-        check((await runningVersion(driver)) === OLD_VERSION, "the older version goes on")
-        check((await library(driver)).copies.length === 0, "nothing is copied before the update")
     })
     // The browser may still be writing its profile when the driver says that it has ended.
     await new Promise(resolve => setTimeout(resolve, 5_000))
+    return testable
+}
 
+async function updateGoesInAtTheStart() {
     await withFirefox(settings, async driver => {
         await driver.manage().setTimeouts({ script: 20_000 })
         const version = await runningVersion(driver)
@@ -148,6 +170,14 @@ try {
         check(JSON.stringify(held) === JSON.stringify(LIBRARY.map(({ id }) => id).sort()), "it holds both titles")
         check(JSON.stringify(ids) === JSON.stringify(["own-title"]), "the untouched sample is gone", ids.join())
     })
+}
+
+try {
+    if (await updateIsPutAside()) await updateGoesInAtTheStart()
+    else {
+        const why = "SKIP the update at a browser start: this Firefox installs only signed add-ons"
+        console.log(process.env.GITHUB_ACTIONS ? `::warning title=Browser test skipped::${why}` : why)
+    }
 } catch (error) {
     results.push(`FAIL script error: ${error.message}`)
 } finally {
