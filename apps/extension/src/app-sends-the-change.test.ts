@@ -105,6 +105,22 @@ describe("tags", () => {
         expect((await tagsOf(page)).sort()).toEqual(["bulk", "first"])
     })
 
+    it("leaves the box to the next tag while the one before it is saved", async () => {
+        const page = await openApp({ rows: [titleRow("a")] })
+        await page.openTitle(A)
+        page.answers["library:categories"] = async (_, real) => {
+            await later(600)
+            return real()
+        }
+        const box = () => page.target.querySelector<HTMLInputElement>(".detail-stack .tag-add input")!
+        await addTag(page, "first")
+        expect(box().value).toBe("")
+        await page.type(".detail-stack .tag-add input", "seco")
+        await wait(3_000)
+        expect(box().value).toBe("seco")
+        expect(await tagsOf(page)).toEqual(["first"])
+    })
+
     it("renames a tag in its place, and only on the titles that still have it", async () => {
         const page = await openApp({
             rows: [
@@ -120,6 +136,49 @@ describe("tags", () => {
         await wait(2_000)
         expect(await tagsOf(page)).toEqual(["one", "fixed", "two"])
         expect(await tagsOf(page, B)).toEqual([])
+    })
+})
+
+describe("two status buttons, one right after the other", () => {
+    const STORED = {
+        Reading: {},
+        "On Hold": { onHold: true },
+        Dropped: { readingStatus: "dropped" },
+        Planning: { readingStatus: "planning" }
+    }
+    const BUTTONS = Object.keys(STORED) as (keyof typeof STORED)[]
+    const PAIRS = BUTTONS.flatMap(first => BUTTONS.filter(next => next !== first).map(next => [first, next] as const))
+
+    it.each(PAIRS)("%s and then %s leaves the title in the second", async (first, next) => {
+        for (const ms of [50, 400]) {
+            const page = await openApp({ rows: [titleRow("a")] })
+            await page.openTitle(A)
+            for (const type of ["library:status", "library:hold"])
+                page.answers[type] = async (_, real) => {
+                    await later(ms)
+                    return real()
+                }
+            await page.click(first, ".detail-status")
+            await wait(ms / 2)
+            await page.click(next, ".detail-status")
+            await wait(5_000)
+            const { onHold, readingStatus } = (await page.stored(A))!
+            expect({ ...(onHold && { onHold }), ...(readingStatus && { readingStatus }) }).toEqual(STORED[next])
+            expect(page.button(next, ".detail-status").getAttribute("aria-pressed")).toBe("true")
+        }
+    })
+
+    it("does not wait for good for a first one that is never answered", async () => {
+        const page = await openApp({ rows: [titleRow("a")] })
+        await page.openTitle(A)
+        page.answers["library:hold"] = async () => {
+            delete page.answers["library:hold"]
+            return new Promise(() => undefined)
+        }
+        await page.click("Dropped", ".detail-status")
+        await page.click("On Hold", ".detail-status")
+        await wait(15_000)
+        expect((await page.stored(A))?.onHold).toBe(true)
     })
 })
 

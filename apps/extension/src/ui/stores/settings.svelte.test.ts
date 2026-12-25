@@ -61,6 +61,28 @@ describe("settings store", () => {
         expect(seen).toEqual([true, false, true])
     })
 
+    it("shows a choice until its save is over, also when a read did not wait that long", async () => {
+        const store = await freshStore()
+        store.set(stored({ autoAdd: true }))
+        vi.useFakeTimers()
+        try {
+            let answer!: (settings: AppSettings) => void
+            sendRuntimeMessage
+                .mockImplementationOnce(() => new Promise(resolve => (answer = resolve)))
+                .mockResolvedValue(stored({ autoAdd: true }))
+            const saving = store.update({ autoAdd: false })
+            const read = store.read()
+            await vi.advanceTimersByTimeAsync(12_000)
+            store.set(await read)
+            expect(store.value?.autoAdd).toBe(false)
+            answer(stored({ autoAdd: false }))
+            await saving
+            expect(store.value?.autoAdd).toBe(false)
+        } finally {
+            vi.useRealTimers()
+        }
+    })
+
     it("does not let an answer that comes late put older settings over a newer save", async () => {
         const store = await freshStore()
         store.set(stored({ dailyGoal: 0, autoPauseDays: 0 }))

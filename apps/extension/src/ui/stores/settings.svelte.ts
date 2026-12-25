@@ -15,7 +15,7 @@ class SettingsStore {
     // sent, so it counts from then, and a setting heard of later stays.
     #clock = 0
     readonly #heard = new Map<string, number>()
-    // When the saves made here are over.
+    // When the saves made here are over, or so late that a read waits no longer.
     #saved: Promise<unknown> = Promise.resolve()
     #listeners = 0
     #stopListening: (() => void) | null = null
@@ -58,15 +58,14 @@ class SettingsStore {
     async #save(request: RuntimeRequest, choice: Choice): Promise<AppSettings> {
         const sent = ++this.#clock
         const saving = sendRuntimeMessage<AppSettings>(request)
-        const over = () => (this.#choices = this.#choices.filter(other => other !== choice))
         this.#choices = [...this.#choices, choice]
-        this.#saved = Promise.all([this.#saved, settledOrLate(saving).then(over)])
+        this.#saved = Promise.all([this.#saved, settledOrLate(saving)])
         try {
             const next = await saving
             this.#answer(next, sent)
             return next
         } finally {
-            over()
+            this.#choices = this.#choices.filter(other => other !== choice)
         }
     }
 

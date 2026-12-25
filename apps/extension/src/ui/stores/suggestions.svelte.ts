@@ -6,6 +6,9 @@ import { uniqueBy } from "../unique"
 // fetch) up front makes the tab feel slow. Discover grows a visible slice instead, one page at a time.
 export const SUGGESTIONS_PAGE = 12
 
+// A toast stays for this long per letter when that is more than its usual time.
+const READ_MS = 60
+
 type ToastAction = { label: string; run: () => void }
 
 // Discover's recommendations and the Library's "Next in your series", shared because a quick-add or a
@@ -42,7 +45,7 @@ class SuggestionsStore {
                 this.toast = ""
                 this.toastAction = null
             },
-            action ? 6000 : 2800
+            Math.max(action ? 6000 : 2800, message.length * READ_MS)
         )
     }
 

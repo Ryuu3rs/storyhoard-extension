@@ -84,7 +84,7 @@
     } from "../../src/ui/sidebar-pref"
     import { nav, sections, type Section } from "../../src/ui/stores/nav.svelte"
     import { settingsStore } from "../../src/ui/stores/settings.svelte"
-    import { updateSetting } from "../../src/ui/save-setting"
+    import { saved, tellNotSaved, updateSetting } from "../../src/ui/save-setting"
     import { sources } from "../../src/ui/stores/sources.svelte"
     import { libraryStore } from "../../src/ui/stores/library.svelte"
     import { libraryPage } from "../../src/ui/stores/library-page.svelte"
@@ -1161,14 +1161,16 @@
     }
 
     // Tags == categories. The change is sent, never the list: the one on this page may be older than the stored one.
-    async function changeTags(manga: LibraryManga, change: TagChange) {
-        await sendRuntimeMessage({ type: "library:categories", mangaId: manga.id, ...change })
+    async function changeTags(manga: LibraryManga, change: TagChange): Promise<boolean> {
+        const saving = sendRuntimeMessage({ type: "library:categories", mangaId: manga.id, ...change })
+        if (!(await saved(saving))) return false
         libraryStore.rows = libraryStore.rows.map(m => (m.id === manga.id ? withTags(m, change) : m))
         if (detailManga && detailManga.id === manga.id) detailManga = withTags(detailManga, change)
+        return true
     }
     async function rate(manga: LibraryManga, value: number) {
         const next = manga.rating === value ? 0 : value
-        await sendRuntimeMessage({ type: "library:rate", mangaId: manga.id, rating: next })
+        if (!(await saved(sendRuntimeMessage({ type: "library:rate", mangaId: manga.id, rating: next })))) return
         const nextRating = next === 0 ? undefined : next
         libraryStore.rows = libraryStore.rows.map(m => (m.id === manga.id ? { ...m, rating: nextRating } : m))
         if (detailManga && detailManga.id === manga.id) detailManga = { ...detailManga, rating: nextRating }
@@ -1394,7 +1396,7 @@
     }
 
     async function markCaughtUp(manga: LibraryManga) {
-        const read = await catchUp(manga)
+        const read = await catchUp(manga).catch(tellNotSaved)
         if (!read) return
         const caughtUp = (m: LibraryManga): LibraryManga => ({ ...m, ...read })
         libraryStore.rows = libraryStore.rows.map(m => (m.id === manga.id ? caughtUp(m) : m))

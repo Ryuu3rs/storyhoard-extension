@@ -212,7 +212,7 @@
         rate: (manga: LibraryManga, value: number) => Promise<void>
         markCaughtUp: (manga: LibraryManga) => Promise<void>
         openSeriesPage: (manga: LibraryManga, e?: MouseEvent) => void
-        changeTags: (manga: LibraryManga, change: TagChange) => Promise<void>
+        changeTags: (manga: LibraryManga, change: TagChange) => Promise<boolean>
         filterByTag: (tag: string) => void
         searchSourcesFor: (term: string) => void
         discoverSimilarTo: (title: string) => void
@@ -678,7 +678,7 @@
         tagBusy = true
         try {
             for (const m of libraryStore.rows.filter(x => (x.categories ?? []).includes(oldTag))) {
-                await changeTags(m, { add: [newTag], remove: [oldTag] })
+                if (!(await changeTags(m, { add: [newTag], remove: [oldTag] }))) return
             }
             // A tag currently used as the active filter no longer matches anything once
             // renamed away - follow the rename so the view doesn't silently go empty.
@@ -692,7 +692,7 @@
         tagBusy = true
         try {
             for (const m of libraryStore.rows.filter(x => (x.categories ?? []).includes(tag)))
-                await changeTags(m, { remove: [tag] })
+                if (!(await changeTags(m, { remove: [tag] }))) return
             // Same reasoning as renameTag - a deleted tag can't stay the active filter,
             // or the library view is stuck on "no titles match" with no way to clear it
             // (the category dropdown itself disappears once no tags remain).

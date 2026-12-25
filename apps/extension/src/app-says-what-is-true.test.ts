@@ -80,6 +80,103 @@ describe("a setting that could not be saved", () => {
     })
 })
 
+describe("a change to a title that could not be saved is told, and the page shows what is stored", () => {
+    const NOT_SAVED = "That change was not saved. Try again in a moment."
+    const row = titleRow("a", { categories: ["old"], rating: 2, lastReadChapterNumber: 3, latestChapterNumber: 9 })
+    type Page = Awaited<ReturnType<typeof openApp>>
+    const pressOn = async (page: Page, selector: string) => {
+        press(page.target.querySelector<HTMLElement>(`.detail-card ${selector}`)!)
+        await wait(200)
+    }
+    const tags = (page: Page) =>
+        [...page.target.querySelectorAll(".detail-stack .tag-chip-label")].map(chip => chip.textContent)
+    const box = (page: Page) => page.target.querySelector<HTMLInputElement>(".detail-stack .tag-add input")!.value
+
+    const CHANGES: [string, string, (page: Page) => Promise<void>][] = [
+        ["a tag taken away", "library:categories", page => pressOn(page, ".tag-x")],
+        ["a rating", "library:rate", page => pressOn(page, '[aria-label="5 star"]')],
+        ["a status", "library:hold", page => page.click("On Hold", ".detail-status")],
+        ["read up to the latest chapter", "library:numbers", page => page.click("✓ Read up to latest")]
+    ]
+    it.each(CHANGES)("%s", async (_name, type, change) => {
+        const page = await openApp({ rows: [row], answers: { [type]: fullDisk } })
+        await page.openTitle(row.id)
+        await change(page)
+        await wait(500)
+        expect(page.text()).toContain(NOT_SAVED)
+        expect(tags(page)).toEqual(["old"])
+        expect(page.button("Reading", ".detail-status").getAttribute("aria-pressed")).toBe("true")
+        const { categories, rating, onHold, lastReadChapterNumber } = (await page.stored(row.id))!
+        expect({ categories, rating, onHold, lastReadChapterNumber }).toEqual({
+            categories: ["old"],
+            rating: 2,
+            onHold: undefined,
+            lastReadChapterNumber: 3
+        })
+        const { libraryStore } = await import("./ui/stores/library.svelte")
+        expect(libraryStore.rows[0]).toMatchObject({ categories: ["old"], rating: 2 })
+        expect(libraryStore.rows[0]!.onHold).toBeFalsy()
+    })
+
+    it("a title that could not be removed, which stays in the Library", async () => {
+        const page = await openApp({ rows: [row], answers: { "library:remove": fullDisk } })
+        await page.openTitle(row.id)
+        await page.click("Remove", ".detail-card")
+        await wait(500)
+        expect(page.text()).toContain(NOT_SAVED)
+        const { libraryStore } = await import("./ui/stores/library.svelte")
+        expect(libraryStore.rows.map(({ id }) => id)).toEqual([row.id])
+    })
+
+    it("an added tag, whose text goes back into the box with what was typed since", async () => {
+        const page = await openApp({ rows: [row] })
+        await page.openTitle(row.id)
+        page.answers["library:categories"] = async () => {
+            await new Promise(resolve => setTimeout(resolve, 600))
+            return fullDisk()
+        }
+        await page.type(".detail-stack .tag-add input", "one, two")
+        await page.click("Add", ".detail-stack .tag-add")
+        await page.type(".detail-stack .tag-add input", "thr")
+        await wait(1_000)
+        expect(page.text()).toContain(NOT_SAVED)
+        expect(box(page)).toBe("one, two, thr")
+        expect(tags(page)).toEqual(["old"])
+    })
+
+    it("a tag too many, with the number a title can have", async () => {
+        const full = Array.from({ length: 100 }, (_, n) => `tag ${n}`)
+        const page = await openApp({ rows: [{ ...row, categories: full }] })
+        await page.openTitle(row.id)
+        await page.type(".detail-stack .tag-add input", "mine")
+        await page.click("Add", ".detail-stack .tag-add")
+        await wait(500)
+        expect(page.text()).toContain("A title can have up to 100 tags.")
+        expect(box(page)).toBe("mine")
+        expect(tags(page)).toEqual(full)
+    })
+
+    it("a tag renamed on every title, which stops there and keeps the Library on the old name", async () => {
+        const other = titleRow("b", { categories: ["old"], updatedAt: 2 })
+        const page = await openApp({ rows: [row, other] })
+        const { libraryPage } = await import("./ui/stores/library-page.svelte")
+        libraryPage.categoryFilter = "old"
+        page.answers["library:categories"] = async (request, real) =>
+            request["mangaId"] === row.id ? fullDisk() : real()
+        press(page.target.querySelector<HTMLElement>('[aria-label="Library tools"]')!)
+        await wait(0)
+        await page.click("Manage tags")
+        await page.type('[aria-label="Rename old"]', "new", "change")
+        await wait(500)
+        expect(page.text()).toContain(NOT_SAVED)
+        expect([(await page.stored(row.id))?.categories, (await page.stored(other.id))?.categories]).toEqual([
+            ["old"],
+            ["new"]
+        ])
+        expect(libraryPage.categoryFilter).toBe("old")
+    })
+})
+
 describe("a list that could not be read is never shown as an empty one", () => {
     it("for the reading activity", async () => {
         const page = await openApp({ section: "Activity", answers: { "history:list": fullDisk } })

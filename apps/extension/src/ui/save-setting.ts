@@ -3,13 +3,17 @@ import type { AppSettings } from "../settings"
 import { settingsStore } from "./stores/settings.svelte"
 import { suggestions } from "./stores/suggestions.svelte"
 
-// Whether it was saved. The control goes back by itself when it was not, and this says why.
-async function saved(saving: Promise<AppSettings>): Promise<boolean> {
+// The page shows what is stored again, and this says why.
+export function tellNotSaved(cause: unknown): void {
+    suggestions.showToast(readableError(cause, "That change was not saved. Try again in a moment."))
+}
+
+export async function saved(saving: Promise<unknown>): Promise<boolean> {
     try {
         await saving
         return true
     } catch (cause) {
-        suggestions.showToast(readableError(cause, "That change was not saved. Try again in a moment."))
+        tellNotSaved(cause)
         return false
     }
 }
