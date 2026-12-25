@@ -161,20 +161,26 @@ export async function addSyncedManga(record: LibraryManga): Promise<boolean> {
     )
 }
 
-// Titles pulled from the account sync before addSyncedManga wrote a link have none. Rebuilds it from the
-// row so those titles are checked again instead of each waiting for a manual relink.
+// The link of a title that has none, or one of another site than the title is on: titles pulled from the account
+// before addSyncedManga wrote a link, and moved titles over which version 0.35.3 imported a file from before the move.
+// It is made from the row, which holds the site the reader chose, so those titles are checked again instead of each
+// waiting for a manual relink. The other site's chapters go with its link, as when a source is changed.
 export async function restoreSourceLink(mangaId: string): Promise<SourceLinkRecord | undefined> {
     return trackTitles(
         [mangaId],
         () =>
-            db.transaction("rw", db.manga, db.sourceLinks, async () => {
+            db.transaction("rw", db.manga, db.sourceLinks, db.chapters, async () => {
                 const existing = await db.sourceLinks.get(mangaId)
-                if (existing) return existing
                 const row = await db.manga.get(mangaId)
-                const link = row ? impliedSourceLink(row) : undefined
-                if (link) await db.sourceLinks.put(link)
+                const link = row && existing?.sourceId !== row.sourceId ? impliedSourceLink(row) : undefined
+                if (!link) return existing
+                if (existing) {
+                    const ofSite = (chapter: { sourceId: string }) => chapter.sourceId === existing.sourceId
+                    await db.chapters.where("mangaId").equals(mangaId).and(ofSite).delete()
+                }
+                await db.sourceLinks.put(link)
                 return link
             }),
-        ["sourceLinks"]
+        ["sourceLinks", "chapters"]
     )
 }

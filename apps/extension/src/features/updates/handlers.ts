@@ -375,6 +375,9 @@ const linkRows = new KeyedView<SourceLinkRecord>({
 
 const detectedLinks = new ViewSummary([titleRows], async () => detectedTitleLinks((await titleRows.read()).values()))
 
+const linkOfItsSite = (title: LibraryManga, link: SourceLinkRecord | undefined) =>
+    link?.sourceId === title.sourceId ? link : undefined
+
 // The checkable titles whose site is off, in title id order. Worked out again only when a title or a link
 // changed (reading just those again), when site access is added or removed, or when the registry's adapters
 // change.
@@ -385,7 +388,7 @@ const siteOffTitles = new ViewSummary([titleRows, linkRows], async (): Promise<S
     for (const id of [...titles.keys()].sort()) {
         const item = asChecked(titles.get(id)!, detected)
         if (!isCheckable(item)) continue
-        const link = detected.get(id) ?? links.get(id) ?? (await restoreSourceLink(id))
+        const link = detected.get(id) ?? linkOfItsSite(item, links.get(id)) ?? (await restoreSourceLink(id))
         if (link && (await siteIsOff(link.sourceId))) {
             rows.push({ mangaId: id, title: item.title, sourceId: link.sourceId, reason: "site-off" })
         }
@@ -670,10 +673,10 @@ async function runUpdateCheck(sourceIds: string[] | undefined, scheduled: boolea
                 if (link) links.set(link.mangaId, link)
             }
             for (const [id, link] of detected) links.set(id, link)
-            // A title synced before its link was written gets the link back here, before it is sorted, so the
-            // request it will make counts against the budget and waits its turn on its real host.
+            // A title without the link of its own site gets it here, before it is sorted, so the request it will
+            // make counts against the budget and waits its turn on its real host.
             for (const item of wanted) {
-                if (links.has(item.id)) continue
+                if (detected.has(item.id) || linkOfItsSite(item, links.get(item.id))) continue
                 const restored = await restoreSourceLink(item.id)
                 if (restored) links.set(item.id, restored)
             }
