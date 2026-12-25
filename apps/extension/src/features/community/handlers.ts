@@ -57,13 +57,13 @@ async function ensureRegistered(profile: CommunityProfile): Promise<CommunityPro
                 // (network down, server error, etc.) should fail soft, not spin the retry loop.
                 const isCollision = error instanceof Error && /taken/i.test(error.message)
                 if (!isCollision) {
-                    console.warn("[AMR] Community auto-registration failed", error)
+                    console.warn("[StoryHoard] Community auto-registration failed", error)
                     return current
                 }
             }
         }
         console.warn(
-            `[AMR] Community auto-registration gave up after ${MAX_AUTO_REGISTER_ATTEMPTS} username collisions`
+            `[StoryHoard] Community auto-registration gave up after ${MAX_AUTO_REGISTER_ATTEMPTS} username collisions`
         )
         return current
     } finally {
@@ -165,7 +165,7 @@ export async function runCommunitySync() {
             communityStats
         })
     } catch (error) {
-        console.warn("[AMR] Community sync failed", error)
+        console.warn("[StoryHoard] Community sync failed", error)
         // This identity is no longer ours to use, so the next sync registers a new one.
         if (error instanceof CommunityAuthError) {
             await updateCommunityProfile({ userId: "", username: "", secret: "", lastSyncAt: 0 })

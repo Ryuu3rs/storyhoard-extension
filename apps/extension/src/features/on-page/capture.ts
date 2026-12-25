@@ -162,7 +162,7 @@ async function doCaptureChapter(url: string, mayAdd: () => boolean) {
                     matchers: seriesMatchers(source)
                 })
             } catch (error) {
-                console.debug("[AMR] mark-read-on-visit (auto-add off) failed", { url, error })
+                console.debug("[StoryHoard] mark-read-on-visit (auto-add off) failed", { url, error })
             }
         }
         return { supported: true as const, added: false as const }
@@ -317,7 +317,7 @@ async function doCaptureChapter(url: string, mayAdd: () => boolean) {
             }
             await saveProgress(progress, url)
         } catch (error) {
-            console.debug("[AMR] mark-read-on-visit failed", { url, error })
+            console.debug("[StoryHoard] mark-read-on-visit failed", { url, error })
         }
     }
 
@@ -344,7 +344,7 @@ async function doCaptureChapter(url: string, mayAdd: () => boolean) {
                 const blob = await fetchCoverBlob(proxiedCoverUrl(coverUrl))
                 if (blob) await cacheCover(resolved.manga.manga.id, blob, coverUrl)
             } catch (error) {
-                console.warn("[AMR] Failed to cache cover", { url: coverUrl, error })
+                console.warn("[StoryHoard] Failed to cache cover", { url: coverUrl, error })
             }
         }
     } else if (!needsMetadata) {
@@ -421,7 +421,7 @@ async function foldEarlierVisitRows(mangaId: string, chapter: SourceChapter, pag
             return current ? await foldMisreadRows(current, stored, chapter, { readBySource: true }) : chapter.id
         })
     } catch (error) {
-        console.debug("[AMR] Folding an earlier visit row failed", { mangaId, error })
+        console.debug("[StoryHoard] Folding an earlier visit row failed", { mangaId, error })
         return chapter.id
     }
 }
@@ -436,7 +436,7 @@ async function fillMissingCover(manga: SourceManga): Promise<void> {
             mangaUrl: manga.url
         })
     } catch (error) {
-        console.debug("[AMR] Could not fill a missing cover", { mangaId: manga.manga.id, error })
+        console.debug("[StoryHoard] Could not fill a missing cover", { mangaId: manga.manga.id, error })
     }
 }
 
@@ -633,7 +633,7 @@ export async function refreshExternalMangaMetadata(
         if (Object.keys(details).length > 0) await setSeriesDetails(mangaId, details)
         if (stored) await takeSiteCover(mangaId, { sourceId, ...mangaInfo }, meta.coverUrl)
     } catch (error) {
-        console.debug("[AMR] External metadata refresh failed", { mangaId, error })
+        console.debug("[StoryHoard] External metadata refresh failed", { mangaId, error })
     }
 }
 
