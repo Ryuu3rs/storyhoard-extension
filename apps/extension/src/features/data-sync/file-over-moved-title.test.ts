@@ -88,13 +88,14 @@ async function onOldSite(over: Partial<LibraryManga> = {}) {
     })
     await db.historyEvents.add({ mangaId: ID, chapterId: "old:ch:5", type: "completed", occurredAt: 1500 })
 }
-const moveToNewSite = () => {
-    vi.mocked(listChaptersForSource).mockResolvedValue(list("new", 12) as never)
+const moveTo = (site: Site) => {
+    vi.mocked(listChaptersForSource).mockResolvedValue(list(site, 12) as never)
     return libraryHandlers["library:switch"]!(
-        { type: "library:switch", mangaId: ID, sourceId: "new", sourceMangaId: "moon", mangaUrl: at("new") } as never,
+        { type: "library:switch", mangaId: ID, sourceId: site, sourceMangaId: "moon", mangaUrl: at(site) } as never,
         ctx
     )
 }
+const moveToNewSite = () => moveTo("new")
 const exported = async () =>
     structuredClone(await dataSyncSettingsHandlers["data:export"]!({ type: "data:export" }, ctx))
 const imported = (envelope: unknown, resolution?: "merge" | "overwrite") =>
@@ -188,6 +189,37 @@ describe("a file from before a title was moved to another site", () => {
         await db.manga.put(unread)
         await imported(file)
         expect(await db.manga.get(ID)).toMatchObject({ lastReadChapterNumber: 5, lastReadChapterId: "new:ch:5" })
+        expect(await sites()).toEqual(all("new"))
+    })
+})
+
+describe("a file from a device that moved the title while its clock was wrong", () => {
+    const DAY = 86_400_000
+    const movedAhead = async (by: number) => {
+        await onOldSite()
+        await moveToNewSite()
+        const file = (await exported()) as { data: { sourceLinks: { updatedAt: number }[] } }
+        file.data.sourceLinks[0]!.updatedAt = Date.now() + by
+        await clear()
+        await onOldSite()
+        return file
+    }
+
+    it("moves the title, but does not undo a change of source made here since", async () => {
+        const file = await movedAhead(400 * DAY)
+        await imported(file)
+        expect(await sites()).toEqual(all("new"))
+        await moveTo("old")
+        for (const _ of ["first", "second"]) {
+            await imported(file)
+            expect(await sites()).toEqual(all("old"))
+        }
+    })
+
+    it("still counts as the later move when its clock was only minutes ahead", async () => {
+        const file = await movedAhead(5 * 60_000)
+        await db.sourceLinks.put({ ...link("old"), updatedAt: Date.now() - DAY })
+        await imported(file)
         expect(await sites()).toEqual(all("new"))
     })
 })

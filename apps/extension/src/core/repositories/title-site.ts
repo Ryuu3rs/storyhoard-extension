@@ -6,6 +6,7 @@ import { foldRowsOnto } from "./chapters"
 import { isOnAnotherSite } from "./titles"
 
 type Site = Pick<SourceLinkRecord, "sourceId" | "sourceMangaId">
+const DAY = 86_400_000
 
 // The id of a title names the site it was added on, and Change source keeps the id. `page`: the same series page too.
 const isWhereAdded = (mangaId: string, { sourceId, sourceMangaId }: Site, page = false): boolean =>
@@ -50,7 +51,8 @@ export function impliedSourceLink(row: LibraryManga): SourceLinkRecord | undefin
     }
 }
 
-// Whether the reader moved the title to where the copy in a file has it after it came to where the library has it.
+// Whether the reader moved the title to where the copy in a file has it after it came to where the library has it. A
+// time far ahead comes from a wrong clock and cannot be compared: it would win again each time the copy is taken.
 export function isLaterMove(
     here: LibraryManga,
     link: SourceLinkRecord | undefined,
@@ -59,8 +61,9 @@ export function isLaterMove(
 ): boolean {
     if (hasNoSite(inFile) || fileLink?.sourceId !== inFile.sourceId) return false
     const page = here.sourceId === inFile.sourceId
-    const own = movedAt(link ?? impliedSourceLink(here), page)
-    return movedAt(fileLink, page) > Math.max(own, here.sourceRestoredAt ?? 0)
+    const own = Math.max(movedAt(link ?? impliedSourceLink(here), page), here.sourceRestoredAt ?? 0)
+    const theirs = movedAt(fileLink, page)
+    return theirs > own && (own === 0 || theirs < Date.now() + DAY)
 }
 
 // The fields a source change writes (library:switch). Undoing one puts back only these.
