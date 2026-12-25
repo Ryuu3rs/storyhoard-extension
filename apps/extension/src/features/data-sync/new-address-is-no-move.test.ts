@@ -23,6 +23,7 @@ const { db } = await import("../../core/db/database")
 const { DETECTED_SOURCE_PREFIX } = await import("../../core/config")
 const { trackExternalChapter } = await import("../../core/repositories/chapters")
 const { promoteDetectedManga } = await import("../../core/repositories/library")
+const { restoreSourceLink } = await import("../../core/repositories/shadows")
 const { libraryHandlers } = await import("../library/handlers")
 const { followMovedSeries } = await import("../sources/moved-series")
 const { dataSyncSettingsHandlers } = await import("./data-sync-settings-handlers")
@@ -76,6 +77,18 @@ const copy = async () => structuredClone(await dataSyncSettingsHandlers["data:ex
 const take = (envelope: unknown) =>
     dataSyncSettingsHandlers["data:import"]!({ type: "data:import", envelope } as never, ctx)
 
+const openAtNewAddress = async () => {
+    const seen = await trackExternalChapter({
+        url: at("old", NEW_SLUG, "/ch-6"),
+        sourceId: "old",
+        completed: true,
+        createIfMissing: false,
+        mangaInfo: { sourceMangaId: NEW_SLUG, mangaUrl: at("old", NEW_SLUG) },
+        matchers: { normalizeSlug: slug => slug.replace(/-\d+$/, "") }
+    })
+    expect(seen).toMatchObject({ mangaId: ID, created: false })
+}
+
 // How a title comes to the new address, and the id it has then.
 const ways: Record<string, { id: string; follow: () => Promise<unknown> }> = {
     "a chapter was opened at the new address": {
@@ -83,15 +96,7 @@ const ways: Record<string, { id: string; follow: () => Promise<unknown> }> = {
         follow: async () => {
             await put(row(), link())
             vi.setSystemTime(START + 2 * HOUR)
-            const seen = await trackExternalChapter({
-                url: at("old", NEW_SLUG, "/ch-6"),
-                sourceId: "old",
-                completed: true,
-                createIfMissing: false,
-                mangaInfo: { sourceMangaId: NEW_SLUG, mangaUrl: at("old", NEW_SLUG) },
-                matchers: { normalizeSlug: slug => slug.replace(/-\d+$/, "") }
-            })
-            expect(seen).toMatchObject({ mangaId: ID, created: false })
+            await openAtNewAddress()
         }
     },
     "a second copy at the new address was joined to it": {
@@ -179,4 +184,17 @@ describe("a copy of a library where the title is at the new address of its site"
             expect(await db.sourceLinks.get(ID)).toMatchObject({ sourceMangaId: NEW_SLUG, url: at("old", NEW_SLUG) })
         }
     )
+})
+
+// Version 0.35.3 could take the link of a moved title from a file and leave the row on the site it was on.
+describe("a chapter opened at the new address of a title whose link is on another site", () => {
+    it("leaves the link alone, which then tells where the title belongs", async () => {
+        const elsewhere = { sourceId: "new", sourceMangaId: "moon", url: at("new", "moon"), updatedAt: START + HOUR }
+        await put(row(), link(elsewhere))
+        vi.setSystemTime(START + 2 * HOUR)
+        await openAtNewAddress()
+        expect(await db.sourceLinks.get(ID)).toEqual(link(elsewhere))
+        expect(await restoreSourceLink(ID)).toEqual(link(elsewhere))
+        expect(await db.manga.get(ID)).toMatchObject({ sourceId: "new", mangaUrl: at("new", "moon") })
+    })
 })

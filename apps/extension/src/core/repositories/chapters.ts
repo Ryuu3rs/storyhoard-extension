@@ -1319,14 +1319,9 @@ export async function trackExternalChapter(input: {
             if (isNamed) manga ??= namesake
 
             const created = !manga
-            const otherSite =
-                manga !== undefined &&
-                isOnAnotherSite(manga, {
-                    sourceId: input.sourceId,
-                    url,
-                    domains: input.domains,
-                    isSource: input.isSource
-                })
+            const { sourceId, domains, isSource } = input
+            const visit = { sourceId, url, domains, isSource }
+            const otherSite = manga !== undefined && isOnAnotherSite(manga, visit)
             // Nothing here says which title this is, so it cannot be said whether the library keeps it. A
             // placeholder would be named after the site, and every later chapter on that site would land on it.
             if (!manga && !input.mangaInfo && (!slug || !isNamed)) {
@@ -1432,7 +1427,8 @@ export async function trackExternalChapter(input: {
                 )
                 manga.sourceMangaId = sourceMangaId
                 const link = await db.sourceLinks.get(manga.id)
-                if (link) {
+                // Version 0.35.3 could leave the link on another site than the row. That one has no new address.
+                if (link && !isOnAnotherSite({ ...link, sourceUrl: link.url }, visit)) {
                     await trackKeys("sourceLinks", [link.mangaId], () =>
                         db.sourceLinks.put(
                             atNewAddress({ ...link, sourceMangaId, ...(nextMangaUrl ? { url: nextMangaUrl } : {}) })
