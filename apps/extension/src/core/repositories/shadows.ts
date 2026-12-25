@@ -11,7 +11,32 @@ import type { SourceLinkRecord } from "@amr/contracts"
 // devices on the same one. `sent` and `outdated` say how far it can be trusted (see KnownAccount).
 // `gone` marks one whose title a restore took out of the library: the account most likely still holds it, but a title
 // added here under that id since is not that copy edited.
-export type SyncShadow = KnownAccount & { clientId: string; accountSourceId?: string; gone?: true }
+// `earlierNotes` are the last few notes the account showed before this one, newest last.
+export type SyncShadow = KnownAccount & {
+    clientId: string
+    accountSourceId?: string
+    gone?: true
+    earlierNotes?: string[]
+}
+
+const EARLIER_NOTES = 5
+
+export function withEarlierNotes(shadow: SyncShadow, was: SyncShadow | undefined): SyncShadow {
+    const replaced = was?.notes && was.notes !== shadow.notes ? [was.notes] : []
+    const earlierNotes = [...(was?.earlierNotes ?? []), ...replaced].slice(-EARLIER_NOTES)
+    return earlierNotes.length > 0 ? { ...shadow, earlierNotes } : shadow
+}
+
+// The note that a title under a new id is told apart from, `was` being what the account last showed under the old one.
+// A device that moved the title before it had pulled its last note sends the one from before that, or none (null), which
+// is no edit. One cleared there comes as "".
+export function noteBeforeMove(
+    was: SyncShadow | undefined,
+    theirs: string | null | undefined
+): string | null | undefined {
+    if (theirs === null || theirs === undefined) return null
+    return was?.earlierNotes?.includes(theirs) ? theirs : was?.notes
+}
 
 export function liveShadow(held: SyncShadow | undefined): SyncShadow | undefined {
     if (!held || held.outdated || held.gone) return undefined
@@ -135,7 +160,10 @@ export async function setTimesBack(
                 const untouched = isAsImported(row)
                 const times = setBack([removed[id], imported?.at, ...COMPARED_TIMES.map(time => row[time])])
                 for (const time of COMPARED_TIMES) if (row[time] !== undefined) row[time] = times.get(row[time])!
-                if (removed[id] !== undefined) held[id] = times.get(removed[id])!
+                // The title is here, so it was placed after that removal, also where only the removal was late.
+                const placed = Math.max(row.addedAt, row.placedAt ?? 0)
+                if (isLate(removed[id])) held[id] = Math.min(times.get(removed[id])!, placed - 1)
+                else if (removed[id] !== undefined) held[id] = removed[id]
                 if (imported) {
                     imported.at = times.get(imported.at)!
                     if (untouched) imported.as = readerValues(row)

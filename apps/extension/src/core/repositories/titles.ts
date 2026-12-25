@@ -8,7 +8,9 @@ import {
     READ_GROUP,
     STATUS_GROUP,
     USER_FIELDS,
+    isAsImported,
     isDefaultStatus,
+    touchedMark,
     type FieldGroup,
     type TitleField
 } from "./title-fields"
@@ -283,7 +285,10 @@ export function mergeTitleRows(
     )
     if (!primary.notes) setValue(row, "fileNote", other.fileNote)
     row["addedAt"] = firstAdded([primary, other])
-    delete row["imported"]
+    // What the reader did to an imported copy stays with the title, also when that import is undone.
+    const marks = [primary, other].flatMap(copy => (copy.imported && !isAsImported(copy) ? copy.imported : []))
+    const mark = marks.sort((a, b) => b.point - a.point)[0]
+    setValue(row, "imported", mark && touchedMark(mark))
     return row as LibraryManga
 }
 
@@ -453,6 +458,12 @@ async function writeTitle(mangaId: string, patch: TitlePatch): Promise<void> {
 
 // The reader's own edits below stamp `updatedAt`, the row clock account sync compares against a pulled copy.
 const edited = (patch: TitlePatch, at = Date.now()): TitlePatch => ({ ...patch, updatedAt: at })
+
+// The reader gave the title something its own fields do not hold.
+export async function markTouched(mangaId: string): Promise<void> {
+    const imported = (await db.manga.get(mangaId))?.imported
+    if (imported) await writeTitle(mangaId, { imported: touchedMark(imported) })
+}
 
 // A rating of 0 or none clears it.
 export async function setRating(mangaId: string, rating: number | undefined): Promise<void> {

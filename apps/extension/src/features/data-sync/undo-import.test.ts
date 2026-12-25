@@ -2,20 +2,28 @@ import "fake-indexeddb/auto"
 import { beforeEach, describe, expect, it, vi } from "vitest"
 import { fakeBrowser } from "wxt/testing"
 import type { ChapterRecord } from "@amr/contracts"
+import { parseProfile } from "@amr/source-engine"
 import type { LibraryManga } from "../../core/db/database"
 
 vi.stubGlobal("browser", fakeBrowser)
+vi.stubGlobal(
+    "fetch",
+    vi.fn(async () => new Response("not found", { status: 404 }))
+)
 
 const { db } = await import("../../core/db/database")
 const { exportDatabase } = await import("../../core/repositories/backups")
 const { saveProgress } = await import("../../core/repositories/progress")
 const { setRating } = await import("../../core/repositories/titles")
 const { mergeMangaRecords, setMangaNote, switchMangaSource } = await import("../../core/repositories/library")
+const { putArchProfile } = await import("../../core/repositories/sources")
 const { putVersion } = await import("../../core/repositories/versions")
 const { workKeyOf } = await import("../../core/work-identity")
 const { importHandlers } = await import("../imports/handlers")
 const { libraryHandlers } = await import("../library/handlers")
+const { registerProfile } = await import("../sources/arch-sources")
 const { adoptFormerSeriesEntries } = await import("../sources/moved-series")
+const { titleSourcesHandlers } = await import("../titles/handlers")
 const { listTitleSources, setPreferredSource } = await import("../titles/title-sources")
 const { dataSyncSettingsHandlers } = await import("./data-sync-settings-handlers")
 
@@ -287,6 +295,114 @@ describe("undoing an import", () => {
         await undo(point)
         expect(await ids()).toEqual(["before", "old", "read"])
         expect(await db.manga.get("read")).toMatchObject({ lastReadChapterNumber: 20 })
+    })
+
+    describe("what the reader did stays, also what no field of the title says", () => {
+        const SITE = "reader-two.example"
+        const parsed = parseProfile({
+            profileFormat: 2,
+            id: SITE,
+            name: SITE,
+            engine: "generic",
+            origin: `https://${SITE}`,
+            domains: [SITE],
+            languages: ["en"],
+            capabilities: ["chapters", "manga"],
+            requestRateLimit: { requests: 100, intervalMs: 1000 },
+            origins: [`https://${SITE}/*`],
+            match: { manga: "^/manga/([^/]+)/?$", chapter: "^/manga/([^/]+)/chapter-([0-9.]+)/?$" },
+            series: { urlTemplate: "/manga/{slug}", titlePattern: "<title>(?<title>[^<]+)</title>" },
+            list: { itemPattern: 'href="(?<chapterUrl>/manga/{slug}/chapter-(?<chapterNumber>[0-9.]+))"' }
+        })
+        const url = `https://${SITE}/manga/linked`
+
+        it("a site given by its address, as the title's own or as another", async () => {
+            if (!parsed.ok) throw new Error(parsed.error)
+            await putArchProfile(SITE, parsed.profile, "user")
+            const point = await importTitles(title("linked"), title("another"), title("neither"))
+            registerProfile(parsed.profile)
+            const link = { type: "library:link-url", mangaId: "linked", mangaUrl: url }
+            await libraryHandlers["library:link-url"]!(link as never, ctx)
+            const other = { type: "title:source-link", mangaId: "another", url }
+            await titleSourcesHandlers["title:source-link"]!(other as never, ctx)
+            expect(await db.manga.get("linked")).toMatchObject({ sourceId: SITE, mangaUrl: url })
+            await undo(point)
+            expect(await ids()).toEqual(["another", "before", "linked"])
+            expect(await db.manga.get("linked")).toMatchObject({ sourceId: SITE, mangaUrl: url })
+        })
+
+        const name = { title: "Harbor Lantern Chronicle", normalizedTitle: "harbor lantern chronicle" }
+        const read = () => db.manga.update("copy", { lastReadChapterNumber: 20, lastReadAt: Date.now() + 5 })
+        const remove = (mangaId: string) =>
+            libraryHandlers["library:remove"]!({ type: "library:remove", mangaId } as never, ctx)
+        const old = () => db.manga.put(title("old", { ...name, lastReadChapterNumber: 3 }))
+        const journeys: Record<string, () => Promise<unknown>> = {
+            "the import of an older copy undone first": async () => {
+                const first = await importTitles(title("one", name))
+                const second = await importTitles(title("copy", name))
+                await read()
+                await undo(first)
+                await undo(second)
+            },
+            "undone, the older copy removed, and undone again": async () => {
+                await old()
+                const point = await importTitles(title("copy", name))
+                await read()
+                await undo(point)
+                await remove("old")
+                await undo(point)
+            },
+            "the older copy merged into it": async () => {
+                await old()
+                const point = await importTitles(title("copy", name))
+                await read()
+                const merge = { type: "library:merge", primaryId: "copy", loserIds: ["old"] }
+                await libraryHandlers["library:merge"]!(merge as never, ctx)
+                await undo(point)
+            },
+            "merged into a copy added by hand, the older one removed": async () => {
+                await old()
+                const point = await importTitles(title("copy", name))
+                await read()
+                await remove("old")
+                await db.manga.put(title("by-hand", name))
+                const merge = { type: "library:merge", primaryId: "by-hand", loserIds: ["copy"] }
+                await libraryHandlers["library:merge"]!(merge as never, ctx)
+                await undo(point)
+            },
+            "another site picked for it and the older copy removed": async () => {
+                await old()
+                const point = await importTitles(title("copy", name))
+                await read()
+                await switchMangaSource({
+                    mangaId: "copy",
+                    sourceId: SITE,
+                    chapters: [],
+                    mangaPatch: { sourceId: SITE, mangaUrl: url, updatedAt: Date.now() },
+                    numberingUnreliable: false,
+                    sourceLink: { mangaId: "copy", sourceId: SITE, url, addedAt: 1, updatedAt: 1 }
+                })
+                await remove("old")
+                await undo(point)
+            }
+        }
+        it.each(Object.keys(journeys))("a chapter read on an added copy: %s", async journey => {
+            await journeys[journey]!()
+            const furthest = (await db.manga.toArray()).map(row => row.lastReadChapterNumber ?? 0)
+            expect(Math.max(...furthest)).toBe(20)
+        })
+    })
+
+    it("takes out one that was cleared and put back between two imports", async () => {
+        const first = await importTitles(title("a1"))
+        await libraryHandlers["library:clear"]!({ type: "library:clear" } as never, ctx)
+        const cleared = await lastPoint()
+        const second = await importTitles(title("b1"))
+        await undo(cleared)
+        await undo(second)
+        expect(await ids()).toEqual(["a1", "before"])
+        await undo(first)
+        expect(await ids()).toEqual(["before"])
     })
 
     it("leaves no mark in a file made of the library", async () => {

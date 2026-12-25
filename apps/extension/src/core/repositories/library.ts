@@ -9,7 +9,7 @@ import {
 } from "../db/database"
 import type { SourceLinkRecord, ChapterRecord } from "@amr/contracts"
 import { mergeRelinkedTitle, mergeTitleRows, foldFurtherRead, applyLatest } from "./titles"
-import { liveShadow, type SyncShadow } from "./shadows"
+import { liveShadow, noteBeforeMove, type SyncShadow } from "./shadows"
 import { holdPromotion } from "../promotion-lock"
 import { laterCopyValues, movedCopyValues, same, type SyncValues } from "../../features/account-sync/sync-merge"
 import {
@@ -34,7 +34,7 @@ import { libraryMangaSchema } from "../validate"
 import { isDistinctiveName } from "../name-key"
 import { hasNoSite, isDifferentWork } from "../work-identity"
 import { matchReadChapterId, misreadFrom } from "../chapter-number"
-import { isAsImported, markImported, READ_GROUP, readerValues } from "./title-fields"
+import { isAsImported, markImported, READ_GROUP, readerValues, touchedMark } from "./title-fields"
 import { renewedMark, storedUses, untouchedImports } from "./import-marks"
 
 // Merges two optional numbers, keeping the larger; returns undefined only when
@@ -371,10 +371,7 @@ async function rekeyRows(
         ],
         async () => {
             // The reader picked the site, so the title stays when the import that added it is undone.
-            if (relinked) {
-                next = { ...next }
-                delete next.imported
-            }
+            if (relinked && next.imported) next = { ...next, imported: touchedMark(next.imported) }
             if (next.id === oldId) {
                 // Same ID - plain update, no migration needed
                 await db.manga.put(next)
@@ -676,10 +673,11 @@ type FoldedSide = { row: LibraryManga; held: SyncShadow | undefined }
 
 // The values of the reader's that stand when `from`, a copy of the title under an old id, goes into `to`.
 function foldedValues({ row: from, held }: FoldedSide, { row: to, held: shown }: FoldedSide): Partial<LibraryManga> {
+    const known = held && !held.gone ? { ...held, notes: noteBeforeMove(held, shown?.notes) ?? null } : undefined
     const standing = movedCopyValues(
         {
             values: from as unknown as SyncValues,
-            known: held?.gone ? undefined : held,
+            known,
             updatedAt: from.updatedAt,
             fromFile: from.notes === from.fileNote
         },
@@ -1327,8 +1325,8 @@ export async function switchMangaSource(input: {
                 if (current.imported && (!input.found || isAsImported(current))) {
                     const as = readerValues((await db.manga.get(input.mangaId))!)
                     await db.manga.update(input.mangaId, {
-                        imported: input.found ? { ...current.imported, as } : undefined
-                    } as Partial<LibraryManga>)
+                        imported: input.found ? { ...current.imported, as } : touchedMark(current.imported)
+                    })
                 }
                 written = true
             }),

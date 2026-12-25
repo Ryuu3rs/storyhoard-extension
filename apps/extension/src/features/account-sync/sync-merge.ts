@@ -145,13 +145,21 @@ function notesWrittenApart(
     { notes: theirs }: SyncValues
 ): string | undefined {
     if (!mine || !theirs || mine === theirs || known?.notes || known?.sent?.notes) return undefined
-    return bothNotes(mine, theirs)
-}
-
-function bothNotes(one: string, other: string): string | undefined {
-    const [first, second] = [one, other].sort() as [string, string]
+    const [first, second] = [mine, theirs].sort() as [string, string]
     const joined = joinNotes(first, second)
     return joined.length <= NOTE_LIMIT ? joined : undefined
+}
+
+// The note of a title that moved to another id here, once the account shows its old id again: a change on either side
+// since the account last showed that one (`was`) stands, and of two changes neither is lost.
+export function noteAfterMove(
+    mine: string | null = null,
+    was: string | null = null,
+    theirs: string | null = null
+): string | null {
+    if (same(theirs, was)) return mine
+    if (same(mine, was)) return theirs
+    return notesWrittenApart({ notes: mine }, undefined, { notes: theirs }) ?? (mine || theirs)
 }
 
 // Fields a reader sets by hand on a title.
@@ -251,12 +259,11 @@ export function movedCopyValues(
         const isDecided = field === "readingStatus" || field === "categories"
         const editedHere = !isDecided && here.shown !== undefined && !same(mine, here.shown[field])
         const gives = kept.includes(field) && !(nowhere && field === "manualTracking")
-        if (field === "notes" && editedHere && gives && moved.values.notes && here.values.notes) {
-            out[field] = bothNotes(moved.values.notes, here.values.notes) ?? mine
-        } else if (editedHere) out[field] = mine
+        if (editedHere) out[field] = mine
         else if (gives) out[field] = theirs
         else out[field] = field in changes ? changes[field] : mine
     }
+    if (!moved.fromFile) out["notes"] = noteAfterMove(here.values.notes, moved.known?.notes, moved.values.notes)
     const { readingStatusUpdatedAt } = kept.includes("readingStatus") ? moved.values : here.values
     return { ...out, readingStatusUpdatedAt } as SyncValues
 }

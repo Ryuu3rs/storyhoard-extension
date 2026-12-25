@@ -668,6 +668,11 @@ describe("movedCopyValues", () => {
         expect(notes("x".repeat(3000), "y".repeat(3000))).toBe("y".repeat(3000))
     })
 
+    it("keeps both notes when each copy changed the one the account knew, but not the old one a file put back", () => {
+        expect(fold(moved({ notes: "b" }), here({ notes: "a" })).notes).toBe("a\n\nb")
+        expect(fold({ ...moved({ notes: "older" }, 500), fromFile: true }, here({ notes: "a" })).notes).toBe("a")
+    })
+
     it("keeps the tags of both copies, but none that was taken off either since the account showed them", () => {
         const tags = (mine: string[], theirs: string[] | undefined, seen: object | undefined) =>
             fold(moved({ categories: mine }, 9000, seen), here(theirs ? { categories: theirs } : {})).categories
