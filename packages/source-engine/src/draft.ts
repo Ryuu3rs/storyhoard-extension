@@ -484,6 +484,29 @@ function seriesAt(segs: readonly string[], chapterAt: number): number {
     return at
 }
 
+// What a folder in front of the series is when each series can have its own there: the number or code of the series, or
+// a word behind the site's own directory ("/comics/drama/"). Undefined for a folder that is the same for the whole site.
+export function seriesFolderKind(folders: readonly string[], at: number): "number" | "code" | "word" | undefined {
+    const folder = folders[at]!
+    if (NUMBER_FOLDER.test(folder)) return "number"
+    if (tokenIdPattern(folder)) return "code"
+    const isName = LANGUAGE_OR_NAME.test(folder) || !isNamedLikeAFolder(folder)
+    const isWord = isName && folders.slice(0, at).some(before => READER_DIR_SEGMENT.test(before))
+    return isWord ? "word" : undefined
+}
+
+const PART_SEGMENT = /^(?:part|pt)[-_.]?\d{1,3}$/i
+// A volume, season or part of a series, or a language, which is never the name of one.
+export function isPieceOfSeries(folder: string): boolean {
+    const isLanguage = isLanguageFolder(folder) && !LANGUAGE_OR_NAME.test(folder)
+    return isLanguage || isBehindNumbered(folder) || PART_SEGMENT.test(folder)
+}
+// A word a site can use for its own folders as well as a series for its name.
+export function isNamedLikeAFolder(name: string): boolean {
+    const folders = [READER_DIR_SEGMENT, PLACE_FOLDER, LANGUAGE_FOLDER, NON_READER_SEGMENT]
+    return isPieceOfSeries(name) || folders.some(kind => kind.test(name))
+}
+
 // The folders between a series and its chapter as a pattern: any volume or none, and this language or none.
 function behindPattern(folders: readonly string[]): string {
     return folders

@@ -10,10 +10,13 @@ import {
     isAddableUrl,
     isInternalTab,
     isInternalUrl,
+    isPostOutsideSeries,
     knownSourceFor,
     learnSiteChapterAddress,
+    linksToItsSeries,
     onSourceDomain,
-    readingSourceFor
+    readingSourceFor,
+    sourceAddressFor
 } from "../sources"
 import { chapterUrlWithoutPage } from "../../core/chapter-urls"
 import { getSettings } from "../../settings"
@@ -189,7 +192,22 @@ async function showFollowedPage(tabId: number, rawUrl: string): Promise<void> {
     const mayAdd = await takeVisit(tabId, rawUrl)
     // On the chapter's own address: the wait between page turns began when nothing read the site.
     if (mayAdd) captureVisit(chapterUrlWithoutPage(rawUrl), mayAdd)
-    await injectPanelForTab(tabId, rawUrl)
+    if (await injectPanelForTab(tabId, rawUrl)) return
+    void recordOnceLinked(tabId, rawUrl, [0, ...RECHECK_DELAYS_MS]).catch(() => {})
+}
+
+// A chapter whose series only its page can tell is recorded once the page shows it, which its script may do late.
+async function recordOnceLinked(tabId: number, rawUrl: string, delays: readonly number[]): Promise<void> {
+    const source = chapterSourceOf(rawUrl)
+    const url = new URL(sourceAddressFor(rawUrl))
+    if (!source || !(await isPostOutsideSeries(source, url))) return
+    for (const delay of delays) {
+        if (delay > 0) await new Promise<void>(resolve => setTimeout(resolve, delay))
+        if (!(await linksToItsSeries(source, url, tabId))) continue
+        captureVisit(rawUrl)
+        await injectPanelForTab(tabId, rawUrl)
+        return
+    }
 }
 
 // A site was added or turned on from one tab: its chapters already open in other tabs get no event of their own, so
@@ -298,6 +316,7 @@ export async function handleTabUpdated(
         // new chapter has rendered, as a full load's "complete" event does above.
         if (isChapterOfKnownSource(changeInfo.url)) {
             void nameTitleFromTab(tabId, changeInfo.url, SPA_SETTLE_MS).catch(() => {})
+            void recordOnceLinked(tabId, changeInfo.url, [SPA_SETTLE_MS, ...RECHECK_DELAYS_MS]).catch(() => {})
         }
         await offerAfterSettle(tabId, changeInfo.url)
     }

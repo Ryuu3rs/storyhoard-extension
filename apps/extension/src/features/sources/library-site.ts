@@ -7,6 +7,7 @@
 import {
     deriveChapterShape,
     draftProfileFromChapterPage,
+    isLanguageFolder,
     parseProfile,
     seriesSlugKey,
     type SiteProfile
@@ -47,8 +48,10 @@ function escapeRegExp(text: string): string {
 function seriesShape(mangaUrl: URL): { manga: string; urlTemplate: string; slug: string } | undefined {
     const segments = mangaUrl.pathname.split("/").filter(Boolean)
     const read = deriveChapterShape(`/${segments.join("/")}/chapter-1`)
-    if (read && read.folders.length + 1 < segments.length)
-        return { manga: read.mangaMatch, urlTemplate: read.seriesTemplate, slug: read.slug }
+    if (read && read.folders.length + 1 < segments.length) {
+        const language = isLanguageFolder(segments.at(-1)!) ? `/${segments.at(-1)}` : ""
+        return { manga: read.mangaMatch, urlTemplate: read.seriesTemplate + language, slug: read.slug }
+    }
     if (segments.length < 2) return undefined
     const prefix = segments.slice(0, -1).map(escapeRegExp)
     return {

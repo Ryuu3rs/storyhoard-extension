@@ -1,19 +1,50 @@
-import { isNonReaderSeries } from "@amr/source-engine"
+import { isNonReaderSeries, type SiteAdapter } from "@amr/source-engine"
 import type { SourceAdapter } from "@amr/source-sdk"
 import { sourceRegistry } from "@amr/sources"
-import { isProfileSource } from "./arch-sources"
+import { db } from "../../core/db/database"
+import { captureTabSignals, isProfileSource } from "./arch-sources"
 import { titleAt } from "./title-on-site"
 
 export const isReadSource = (sourceId: string): boolean => sourceRegistry.get(sourceId) !== undefined
 
-// Whether this chapter address is really a post in a news, blog or forum area at the root of a site the user added,
-// which has the address of a chapter when the site keeps its series at the root too. A series can be named by such a
-// word, so one the library already holds is never refused.
-export async function isPostOutsideSeries(source: SourceAdapter, url: URL): Promise<boolean> {
-    if (!isProfileSource(source.manifest.id)) return false
+// The series pages a chapter page of theirs has linked to, for addresses that do not say by themselves which of their
+// folders is a series. Once such a series is in the library, its title says so.
+const linkedSeries = new Set<string>()
+
+const pathOf = (address: string): string => new URL(address).pathname.replace(/\/+$/, "")
+
+// Whether this chapter address of a site the user added is of no series the site is followed for: a post in a news, blog
+// or forum area at the root of the site, which has the address of a chapter when the site keeps its series at the root
+// too, or a series in other folders than the site was added from when it is not sure to be one. A series the library
+// holds is never refused, but one name in two folders is two series, and the id belongs to the one the library has.
+// `asked`: the reader gave this address themselves, so it is a chapter in whatever folder it is.
+export async function isPostOutsideSeries(source: SourceAdapter, url: URL, asked = false): Promise<boolean> {
+    const { id } = source.manifest
+    if (!isProfileSource(id)) return false
     const info = source.parseMangaUrl?.(url)
-    if (!info || !isNonReaderSeries(info.sourceMangaId, url.pathname)) return false
-    return !(await titleAt(source, url.toString(), info))
+    const elsewhere = info && (source as SiteAdapter).elsewhere?.(url)
+    if (!info || !(elsewhere || isNonReaderSeries(info.sourceMangaId, url.pathname))) return false
+    const title = await titleAt(source, url.toString(), info)
+    if (!title) return elsewhere !== "sure" && !(elsewhere && asked) && !linkedSeries.has(info.mangaUrl)
+    if (!elsewhere || !title.mangaUrl || pathOf(title.mangaUrl) === pathOf(info.mangaUrl)) return false
+    if (source.parseMangaUrl!(new URL(title.mangaUrl))?.mangaUrl === info.mangaUrl) return false
+    const listed = await db.chapters.where("url").equals(url.toString()).toArray()
+    return !listed.some(chapter => chapter.mangaId === title.id)
+}
+
+// Whether the page of a chapter in other folders shows which of them is its series: it links to the page of the series.
+// Asked for an address that is refused until then.
+export async function linksToItsSeries(source: SourceAdapter, url: URL, tabId: number): Promise<boolean> {
+    const series = source.parseMangaUrl?.(url)?.mangaUrl
+    if (!series || (source as SiteAdapter).elsewhere?.(url) !== "unsure") return false
+    const page = await captureTabSignals(tabId)
+    if (!page || pathOf(page.url) !== pathOf(url.toString())) return false
+    const links = page.links.some(({ href }) => {
+        const to = URL.canParse(href, page.url) ? new URL(href, page.url) : undefined
+        return to !== undefined && to.host === new URL(page.url).host && pathOf(to.href) === pathOf(series)
+    })
+    if (links) linkedSeries.add(series)
+    return links
 }
 
 // A visit to an address of this source, as isOnAnotherSite and trackExternalChapter take it.

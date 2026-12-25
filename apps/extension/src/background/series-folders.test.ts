@@ -11,7 +11,14 @@ import {
     titlesOn,
     type Site
 } from "../test-support/folder-sites"
-import { startWorker, type SavedDevice, type WholeWorker } from "../test-support/whole-worker"
+import { accountAnswer, FakeAccount, type Row } from "../test-support/fake-account"
+import { startWorker, type SavedDevice, type Web, type WebPage, type WholeWorker } from "../test-support/whole-worker"
+
+// As in a store build, which has no seeds of its own.
+vi.mock("../features/sources/seed-profiles", async original => ({
+    ...(await original<typeof import("../features/sources/seed-profiles")>()),
+    seedIsBundled: () => false
+}))
 
 // Which folder names the series, tried with the real background on every shape of folder-sites.ts: on a fresh device,
 // and on one that 0.35.3 left behind (fixtures/released-0.35.3/folders.json, written by its own code).
@@ -19,7 +26,7 @@ import { startWorker, type SavedDevice, type WholeWorker } from "../test-support
 const ENTRY = () => import("../../entrypoints/background")
 const released = JSON.parse(
     readFileSync(new URL("../../fixtures/released-0.35.3/folders.json", import.meta.url), "utf8")
-) as SavedDevice
+) as SavedDevice & { account: Row[] }
 
 let out = 5
 let listed = false
@@ -93,3 +100,249 @@ describe.each(FOLDED)("a series with a %s behind its name", shape => {
         )
     })
 })
+
+const BESIDE = ["id", "genre", "name-then-id"]
+const idOf = (shape: string, series: typeof LANTERN) => (shape === "name-then-id" ? series.id : series.name)
+
+describe.each(BESIDE)("a site with folders of the series itself in front of its name or behind it (%s)", shape => {
+    const added = siteOf(shape, "added")
+    const both = (read: number[], latest: number, id: string) => {
+        const title = (series: typeof LANTERN, read: number) => [
+            `${id}:manga:${idOf(shape, series)}`,
+            series.title,
+            read,
+            latest
+        ]
+        return [title(LANTERN, read[0]!), title(HARBOR, read[1]!)].sort((a, b) => (a[0]! < b[0]! ? -1 : 1))
+    }
+    const held = async (worker: WholeWorker, site: Site) =>
+        titlesOn(await worker.save(), site).map(({ id, title, read, latest }) => [id, title, read, latest])
+
+    it("is followed with every other series once it is added", async () => {
+        const worker = await startWorker(ENTRY, web)
+        await addFrom(worker, chapterOf(added, LANTERN, 2))
+        await read(worker, added, HARBOR, 2, 3)
+        out = 8
+        const { status, announced } = await worker.check()
+        expect(status).toMatchObject({ failed: 0, emptyLists: {} })
+        expect(await held(worker, added)).toEqual(both([2, 3], 8, added.host))
+        expect(announced.join()).toContain("Iron Harbor")
+    })
+
+    it("records the other series on a site that 0.35.3 added, and checks all of them", async () => {
+        const worker = await startWorker(ENTRY, web, released)
+        await read(worker, added, HARBOR, 3)
+        out = 8
+        const { status } = await worker.check()
+        expect(status).toMatchObject({ failed: 0, emptyLists: {} })
+        expect(await held(worker, added)).toEqual(both([3, 3], 8, added.host))
+    })
+
+    it("moves the series on again that were followed before the site was added in 0.35.3", async () => {
+        const site = siteOf(shape, "then-added")
+        const worker = await startWorker(ENTRY, web, released)
+        await read(worker, site, HARBOR, 4)
+        out = 8
+        const { status } = await worker.check()
+        expect(status).toMatchObject({ failed: 0, emptyLists: {} })
+        expect(await held(worker, site)).toEqual(both([3, 4], 8, site.host))
+    })
+})
+
+describe.each(FOLDED)("a site 0.35.3 added from a chapter with a %s behind the series", shape => {
+    it.each(["added", "then-added"] as const)("follows the other series too, keeping its title (%s)", async use => {
+        const added = siteOf(shape, use)
+        const worker = await startWorker(ENTRY, web, released)
+        const [first] = titlesOn(await worker.save(), added)
+        await read(worker, added, HARBOR, 3)
+        await read(worker, added, LANTERN, 4)
+        out = 8
+        const { status } = await worker.check()
+        expect(status).toMatchObject({ failed: 0, emptyLists: {} })
+        const titles = titlesOn(await worker.save(), added)
+        expect(titles).toHaveLength(2)
+        expect(titles).toContainEqual(
+            expect.objectContaining({ id: `${added.host}:manga:iron-harbor`, title: "Iron Harbor", read: 3, latest: 8 })
+        )
+        expect(titles).toContainEqual(expect.objectContaining({ id: first!.id, read: 4 }))
+    })
+})
+
+describe("on a site added from a series under its own genre", () => {
+    const site = siteOf("genre", "added")
+    const at = (path: string) => `https://${site.host}/comics/${path}`
+    const pageAt = (links: string[], reader = true): WebPage => ({
+        title: "Some Page",
+        links: links.map(href => ({ href, text: "Some Page" })),
+        reader
+    })
+    const others: Record<string, WebPage> = {
+        [at("drama/red-group/chapter-3")]: pageAt(["/groups/red-group"]),
+        [at("drama/part-2/chapter-3")]: pageAt(["/comics/drama/part-2"]),
+        [at("drama/volume-2/chapter-3")]: pageAt(["/comics/drama/volume-2"]),
+        [at("drama/season-2/chapter-3")]: pageAt(["/comics/drama/season-2"]),
+        [at("iron-harbor/extras/chapter-3")]: pageAt(["/comics/iron-harbor"]),
+        [at("iron-harbor/3/chapter-3")]: pageAt(["/comics/iron-harbor"]),
+        [at("news/big-update/chapter-3")]: pageAt(["/comics/news/big-update"]),
+        [at("alpha/reviews")]: pageAt(["/comics/alpha/reviews"]),
+        [at("drama/reviews")]: pageAt(["/comics/drama/reviews"], false),
+        [at("romance/iron-harbor/chapter-3")]: pageAt(["/comics/romance/iron-harbor"])
+    }
+    const served: Web = { page: address => others[address] ?? web.page(address) }
+
+    it("a group, a part of a series, a page beside the chapters or a second series of one name is no title", async () => {
+        const worker = await startWorker(ENTRY, served)
+        await addFrom(worker, chapterOf(site, LANTERN, 2))
+        await read(worker, site, HARBOR, 2)
+        const before = titlesOn(await worker.save(), site)
+        expect(before).toHaveLength(2)
+        for (const address of Object.keys(others)) await worker.visit(address)
+        expect(titlesOn(await worker.save(), site)).toEqual(before)
+    })
+
+    it("a chapter the reader gives the address of is one, whatever its folder and page say", async () => {
+        const worker = await startWorker(ENTRY, web)
+        await addFrom(worker, chapterOf(site, LANTERN, 2))
+        await worker.ask({ type: "chapter:track", url: chapterOf(site, HARBOR, 3) })
+        expect(titlesOn(await worker.save(), site)).toContainEqual(
+            expect.objectContaining({ id: `${site.host}:manga:iron-harbor`, title: "Iron Harbor", read: 3 })
+        )
+    })
+
+    it.each(["It", "He", "My", "No"])("a series named %s is followed like any other", async title => {
+        const named = { ...HARBOR, name: title.toLowerCase(), title }
+        for (const shape of BESIDE) {
+            const own = siteOf(shape, "added")
+            const worker = await startWorker(ENTRY, { page: folderWeb(() => out, { series: [LANTERN, named] }) })
+            await addFrom(worker, chapterOf(own, LANTERN, 2))
+            await read(worker, own, named, 2, 3)
+            const { status } = await worker.check()
+            expect(status).toMatchObject({ failed: 0, emptyLists: {} })
+            expect(titlesOn(await worker.save(), own)).toContainEqual(
+                expect.objectContaining({ id: `${own.host}:manga:${idOf(shape, named)}`, title, read: 3, latest: 5 })
+            )
+        }
+    })
+
+    it.each(["It", "He", "My", "No"])("a site added from a series named %s follows the others", async title => {
+        const named = { ...LANTERN, name: title.toLowerCase(), title }
+        for (const shape of BESIDE) {
+            const own = siteOf(shape, "added")
+            const pages = { page: folderWeb(() => out, { series: [named, HARBOR] }) }
+            const first = await startWorker(ENTRY, pages)
+            await addFrom(first, chapterOf(own, named, 2))
+            // The library is all the next start of the background has to tell the folders by.
+            const worker = await startWorker(ENTRY, pages, await first.save())
+            await read(worker, own, HARBOR, 3)
+            const { status } = await worker.check()
+            expect(status).toMatchObject({ failed: 0, emptyLists: {} })
+            const ids = titlesOn(await worker.save(), own).map(({ id }) => id)
+            expect(ids.sort()).toEqual([named, HARBOR].map(series => `${own.host}:manga:${idOf(shape, series)}`).sort())
+        }
+    })
+})
+
+// Where each site has its two series once both were read on after the update.
+const titleIds = ({ shape, use, host }: Site) => {
+    const site = `${use === "seen" ? "detected:" : ""}${host}:manga:`
+    return { lantern: site + (SHAPES[shape]!.oldId ?? idOf(shape, LANTERN)), harbor: site + idOf(shape, HARBOR) }
+}
+const LINK = { type: "account:link", token: "made-up-token" }
+const webWith = (account: FakeAccount): Web => ({
+    ...web,
+    api: (url, init) => accountAnswer(account, url, init)
+})
+const syncs = async (worker: WholeWorker) => {
+    await worker.ask(LINK)
+    await worker.ask({ type: "account:sync" })
+}
+
+describe("two devices that 0.35.3 left behind", () => {
+    const READS = { A: [LANTERN, 4, HARBOR, 3], B: [HARBOR, 5, HARBOR, 4] } as const
+    type Device = keyof typeof READS
+    const shuffled = <T>(items: readonly T[], seed: number): T[] => {
+        let state = seed
+        const next = () => (state = (state * 48271) % 2147483647) / 2147483647
+        return items
+            .map(item => [next(), item] as const)
+            .sort((a, b) => a[0] - b[0])
+            .map(([, item]) => item)
+    }
+    const steps = (["A", "B"] as const).flatMap(device => [
+        ...SITES.flatMap(site => [0, 2].map(at => ({ device, site, at }))),
+        { device },
+        { device }
+    ])
+    const offline = [...steps.filter(step => "site" in step), ...steps.filter(step => !("site" in step))]
+    const ORDERS: [string, typeof steps][] = [
+        ["one device after the other", steps],
+        ["both offline until all is read", offline],
+        ...[11, 12, 13].map((seed): [string, typeof steps] => [`shuffled (${seed})`, shuffled(steps, seed)])
+    ]
+
+    it.each(ORDERS)(
+        "hold one title for each series with its last chapter, %s",
+        async (_, order) => {
+            const account = new FakeAccount()
+            account.holds(structuredClone(released.account))
+            const saved: Record<Device, SavedDevice> = { A: released, B: structuredClone(released) }
+            let current: { device: Device; worker: WholeWorker } | undefined
+            const on = async (device: Device) => {
+                if (current?.device === device) return current.worker
+                if (current) saved[current.device] = await current.worker.save()
+                const at = Math.max(saved.A.at, saved.B.at)
+                current = { device, worker: await startWorker(ENTRY, webWith(account), { ...saved[device], at }) }
+                return current.worker
+            }
+            for (const step of order) {
+                const worker = await on(step.device)
+                if (!("site" in step)) await syncs(worker)
+                else {
+                    const [series, number] = READS[step.device].slice(step.at) as [typeof LANTERN, number]
+                    await worker.visit(chapterOf(step.site, series, number))
+                }
+            }
+            for (const device of ["A", "B", "A"] as const) await syncs(await on(device))
+            await on("B")
+            for (const site of SITES) {
+                const { lantern, harbor } = titleIds(site)
+                const right = [
+                    [lantern, 4],
+                    [harbor, 5]
+                ].sort()
+                for (const device of ["A", "B"] as const)
+                    expect(titlesOn(saved[device], site).map(({ id, read }) => [id, read])).toEqual(right)
+            }
+        },
+        120_000
+    )
+})
+
+it("a new device follows every series of a site once it is turned on there", async () => {
+    const account = new FakeAccount()
+    account.holds(structuredClone(released.account))
+    const worker = await startWorker(ENTRY, webWith(account))
+    await syncs(worker)
+    const sites = SITES.filter(site => site.use === "added")
+    for (const site of sites) {
+        const page = chapterOf(site, HARBOR, 3)
+        await worker.ask({ type: "fixit:enable-site", sourceId: site.host })
+        await worker.visit(page, { withPanel: false })
+        expect(await worker.turnOn(page), page).toMatchObject({ ok: true })
+        await worker.visit(page)
+        await worker.visit(chapterOf(site, LANTERN, 4))
+    }
+    out = 8
+    const { status } = await worker.check()
+    expect(status).toMatchObject({ failed: 0, emptyLists: {} })
+    const device = await worker.save()
+    for (const site of sites) {
+        const { lantern, harbor } = titleIds(site)
+        expect(titlesOn(device, site).map(({ id, read, latest }) => [id, read, latest])).toEqual(
+            [
+                [lantern, 4, 8],
+                [harbor, 3, 8]
+            ].sort()
+        )
+    }
+}, 60_000)

@@ -11,12 +11,12 @@ import {
 } from "@amr/source-sdk"
 import { sourceRegistry } from "@amr/sources"
 import {
-    createAdapterFromProfile,
     deriveChapterShape,
     profileListsChapters,
     parseProfile,
     type CaptureSignals,
     type ListSource,
+    inFoldersOfSite,
     type SiteProfile
 } from "@amr/source-engine"
 import { db, type ArchProfileOrigin, type StoredArchProfile } from "../../core/db/database"
@@ -57,8 +57,8 @@ import { fetchChapterHtmlViaTab } from "./tab-fetch"
 import { detectedTitleLinks, titleAt } from "./title-on-site"
 import { diag } from "../../core/log"
 import { seriesAddressesOf, seriesKeyOfChapterAddress, seriesKeyOfSeriesAddress } from "./chapter-address"
-import { withChapterShapes } from "./chapter-shapes"
 import { forgetOpened, noteFixedEnding, readingEveryForm } from "./every-chapter-form"
+import { noteFolderTakenForSeries, siteAdapterOf } from "./series-folder"
 import { forgetProfileHealth, isDegradedHealth, readProfileHealth, type ProfileHealth } from "./profile-health"
 
 // The adapters this module registered from a profile (as opposed to bundled ones), by source id.
@@ -151,12 +151,7 @@ export function registerProfile(stored: SiteProfile, learnedShapes: readonly str
     }
     const base = isArchBuild() ? profile : withoutImageExtraction(profile)
     const effective = { ...base, origin: bareOrigin(base.origin) }
-    const adapter = withChapterShapes(
-        createAdapterFromProfile(effective),
-        otherChapterShapes.map(chapter =>
-            createAdapterFromProfile({ ...effective, match: { ...effective.match, chapter } })
-        )
-    )
+    const adapter = siteAdapterOf(effective, otherChapterShapes)
     sourceRegistry.upsert(adapter)
     setExtraSourceOrigins(effective.id, [...effective.origins, ...(effective.imageOrigins ?? [])])
     profileAdapters.set(effective.id, adapter)
@@ -454,6 +449,7 @@ async function registerStoredRows(options: {
             continue
         }
         await noteFixedEnding(profile)
+        await noteFolderTakenForSeries(profile)
         // A visit may have taught the row a chapter address while access was checked: register what is stored now,
         // not the profile read before. A row whose origins changed meanwhile is left as it is live (a newer pass may
         // already have registered the change, and this one must not put the old origins back); the next pass
@@ -661,15 +657,18 @@ async function learnOnce(url: URL): Promise<boolean | "row changed"> {
         if (await lacksSiteAccess(id)) continue
         const shape = deriveChapterShape(url.pathname)
         if (!shape || shape.opaqueId || !(await namesLibraryTitle(id, live, url.pathname, shape.chapterMatch))) continue
-        const taught = parseProfile({
-            ...parsed.profile,
-            match: { ...parsed.profile.match, chapter: shape.chapterMatch }
-        })
+        // In the folders the site has its series in: the ones of this page can be those of one series.
+        const { match } = inFoldersOfSite(live, {
+            ...live,
+            match: { manga: shape.mangaMatch, chapter: shape.chapterMatch },
+            series: { urlTemplate: shape.seriesTemplate }
+        } as SiteProfile)
+        const chapter = match.chapter!
+        const taught = parseProfile({ ...parsed.profile, match: { ...parsed.profile.match, chapter } })
         if (!taught.ok) continue
-        const shapes = [
-            ...learnedShapesOf(row, live).filter(known => known !== shape.chapterMatch),
-            shape.chapterMatch
-        ].slice(-MAX_LEARNED_CHAPTERS)
+        const shapes = [...learnedShapesOf(row, live).filter(known => known !== chapter), chapter].slice(
+            -MAX_LEARNED_CHAPTERS
+        )
         const before = canonical([row.profile, row.learnedChapters])
         const stored = await storeLearnedSiteAddress(
             id,
@@ -1197,7 +1196,7 @@ export function buildTabProbeContext(profile: SiteProfile, seriesUrl: string): S
     const series = new URL(seriesUrl)
     const readable = new Set([series.origin + series.pathname])
     try {
-        const adapter = createAdapterFromProfile(profile)
+        const adapter = siteAdapterOf(profile)
         const slug = adapter.parseMangaUrl?.(series)?.sourceMangaId
         const listPage = slug ? adapter.chapterListRenderUrl?.(slug, seriesUrl) : undefined
         if (listPage) {

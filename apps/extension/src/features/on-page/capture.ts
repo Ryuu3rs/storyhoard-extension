@@ -241,7 +241,8 @@ async function doCaptureChapter(url: string, mayAdd: () => boolean) {
             !tracked.onAnotherSite &&
             (tracked.created || isPlaceholderTitle(tracked.title, mangaInfo.sourceMangaId))
         ) {
-            inBackground(refreshExternalMangaMetadata(source.manifest.id, mangaInfo, tracked.mangaId))
+            const name = tracked.created ? tracked.title : undefined
+            inBackground(refreshExternalMangaMetadata(source.manifest.id, mangaInfo, tracked.mangaId, name))
         }
         await flashAddedBadge()
         return { supported: true as const, added: true as const, external: true as const, title: tracked.title }
@@ -607,7 +608,9 @@ function decodedSlug(slug: string): string {
 export async function refreshExternalMangaMetadata(
     sourceId: string,
     mangaInfo: { sourceMangaId: string; mangaUrl: string },
-    mangaId: string
+    mangaId: string,
+    // The name a new title got from its address alone, which can be a folder of the site ("Drama").
+    addressName?: string
 ): Promise<void> {
     try {
         const meta = await resolveMangaMetadata({
@@ -624,7 +627,8 @@ export async function refreshExternalMangaMetadata(
         // The stored title is read again first: the reader's own page may have named it while
         // the series page was being fetched, and that name is not traded for this one.
         const stored = await db.manga.get(mangaId)
-        const storedIsPlaceholder = !stored || isPlaceholderTitle(stored.title, mangaInfo.sourceMangaId)
+        const storedIsPlaceholder =
+            !stored || stored.title === addressName || isPlaceholderTitle(stored.title, mangaInfo.sourceMangaId)
         if (meta.title && !isSlugLikeTitle(meta.title) && storedIsPlaceholder) {
             details.name = {
                 title: meta.title,

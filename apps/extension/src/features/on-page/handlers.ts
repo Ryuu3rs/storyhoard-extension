@@ -301,7 +301,8 @@ async function trackChapterOnSite(
     const parsedUrl = new URL(url)
     const source = findSource(parsedUrl)
     const pageType = source?.match(parsedUrl)
-    if (!source || pageType !== "chapter" || (await isPostOutsideSeries(source, parsedUrl))) {
+    const asked = !fromContentScript(ctx)
+    if (!source || pageType !== "chapter" || (await isPostOutsideSeries(source, parsedUrl, asked))) {
         // The caller tells the user which address to paste instead, so a series page is named as one.
         return pageType === "manga"
             ? { supported: false as const, seriesPage: true as const }
@@ -402,7 +403,7 @@ async function trackChapterOnSite(
             if (isPublicCoverUrl(coverUrl)) details.coverUrl = coverUrl
             if (Object.keys(details).length > 0) await setSeriesDetails(tracked.mangaId, details)
         } else if (mangaInfo) {
-            inBackground(refreshExternalMangaMetadata(source.manifest.id, mangaInfo, tracked.mangaId))
+            inBackground(refreshExternalMangaMetadata(source.manifest.id, mangaInfo, tracked.mangaId, tracked.title))
         }
     } else if (mangaInfo && !tracked.onAnotherSite && isPlaceholderTitle(tracked.title, mangaInfo.sourceMangaId)) {
         // Not first creation, but the title is still a slug placeholder - the manga page was

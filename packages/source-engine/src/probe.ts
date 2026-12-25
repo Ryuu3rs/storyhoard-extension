@@ -9,6 +9,7 @@
 import type { SourceChapter, SourceContext } from "@amr/source-sdk"
 import { createAdapterFromProfile } from "./create-adapter-from-profile"
 import type { SiteProfile } from "./profile-schema"
+import { createSiteAdapter } from "./series-folders"
 
 export type ProbeStage = "search" | "series" | "chapters" | "pages"
 
@@ -60,7 +61,8 @@ export async function probeSource(
     context: SourceContext,
     // `seriesUrl` drives the series -> chapters stages directly for a profile with no `search` (a
     // drafted source): without it there is nothing to start from and the probe reports no stages.
-    opts?: { sampleQuery?: string; seriesUrl?: string }
+    // `behind` as createSiteAdapter takes it.
+    opts?: { sampleQuery?: string; seriesUrl?: string; behind?: string }
 ): Promise<ProbeReport> {
     const query = opts?.sampleQuery ?? "a"
     const stages: ProbeReport["stages"] = []
@@ -79,7 +81,7 @@ export async function probeSource(
     }
     const originCorrected = workingOrigin !== profile.origin.replace(/\/$/, "")
     const corrected: SiteProfile = originCorrected ? { ...profile, origin: workingOrigin } : profile
-    const adapter = createAdapterFromProfile(corrected)
+    const adapter = createSiteAdapter(corrected, { behind: opts?.behind })
 
     // 2) Search.
     let firstUrl: URL | undefined

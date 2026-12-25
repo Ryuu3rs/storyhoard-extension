@@ -8,6 +8,7 @@ import {
     addressNumberText,
     deriveChapterShape,
     draftProfileFromChapterPage,
+    inFoldersOfSite,
     isInAnotherFile,
     looksLikeChapterUrl,
     looksLikeReaderPage,
@@ -66,6 +67,7 @@ import { chapterUrlWithoutPage } from "../../core/chapter-urls"
 import { deleteArchProfile, putArchProfile } from "../../core/repositories/sources"
 import { forgetCoverLookups } from "../../core/repositories/covers"
 import { recordHealAttempt } from "./profile-health"
+import { folderTakenForSeries } from "./series-folder"
 import { approveSiteOrigins } from "./site-approvals"
 import { isAddableSiteUrl, validateProfileScope } from "./source-scope"
 import { findSource, identifyUnder } from "./sources"
@@ -286,7 +288,8 @@ type TierDecision = { ok: true; tier: ListSource; report: ProbeReport } | { ok: 
 // A site whose title page cannot be opened at all, by either route, is not added.
 // onVisit: nobody asked for this check, so on Android it opens no tab.
 export async function probeListTier(profile: SiteProfile, seriesUrl: string, onVisit = false): Promise<TierDecision> {
-    const probeOptions = { seriesUrl }
+    const behind = folderTakenForSeries(profile)
+    const probeOptions = { seriesUrl, ...(behind === undefined ? {} : { behind }) }
     const attempt = async (context: ReturnType<typeof buildProbeContext>) => {
         try {
             return { report: await probeSource(profile, context, probeOptions) }
@@ -374,8 +377,8 @@ function seedListHoldsUp(
 }
 
 // Only the list comes from a draft: everything else about the source stays its own.
-function draftedList(drafted: unknown): DerivedSeedList {
-    const { list, numberSource, numberingKind } = drafted as DerivedSeedList
+function draftedList(site: SiteProfile, drafted: Record<string, unknown>): DerivedSeedList {
+    const { list, numberSource, numberingKind } = inFoldersOfSite(site, drafted as SiteProfile) as DerivedSeedList
     return {
         list,
         ...(numberSource ? { numberSource } : {}),
@@ -403,7 +406,7 @@ export async function deriveSeedList(
     if (!draft || deriveChapterShape(url.pathname)?.slug !== identity.sourceMangaId) {
         return fail("not-reader", "Couldn't work out this site's chapter list from this page.")
     }
-    const derived = draftedList(draft.profile)
+    const derived = draftedList(seed, draft.profile)
     const candidate = withDerivedList(seed, derived)
     if (!candidate) return fail("unsupported", "Couldn't work out this site's chapter list from this page.")
 
@@ -532,7 +535,7 @@ async function healSource(target: HealTarget, url: URL, signals: CaptureSignals)
     if (!draft || deriveChapterShape(url.pathname)?.slug !== identity.sourceMangaId) {
         return fail("not-reader", "Couldn't work out this site's chapter list from this page.")
     }
-    const derived = draftedList(draft.profile)
+    const derived = draftedList(target.profile, draft.profile)
     const candidate = healCandidate(target, derived)
     if (!candidate) return fail("unsupported", "Couldn't work out this site's chapter list from this page.")
 
