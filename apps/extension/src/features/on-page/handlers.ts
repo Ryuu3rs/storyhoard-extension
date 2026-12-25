@@ -3,8 +3,6 @@ import { isPublicCoverUrl } from "../../core/cover-url"
 import { isOnAnotherSite, setSeriesDetails, type SeriesDetails } from "../../core/repositories/titles"
 import { trackExternalChapter } from "../../core/repositories/chapters"
 import { chapterUrlWithoutPage, humanizeSlug, isVisitRow, seriesMatchers } from "../../core/chapter-urls"
-import { listVersionsByWork } from "../../core/repositories/versions"
-import { listWorkOverrides } from "../../core/repositories/sources"
 import { recordAnalyticsEvent } from "../../core/repositories/analytics"
 import { chapterNumberInPath } from "../../core/chapter-number"
 import { diag } from "../../core/log"
@@ -41,6 +39,7 @@ import {
     rankWorkVersions,
     recordMirrorVersions,
     shouldShowBetterHint,
+    storedSitesOf,
     versionIdFor,
     withDerivedCanonical,
     type VersionCtx
@@ -708,15 +707,10 @@ export const readerHandlers: HandlerMap = {
         if (!chRecord) return none
         const manga = await db.manga.get(chRecord.mangaId)
         if (!manga) return none
-        const workKey = workKeyOf(manga, manga.id)
-        const versions = await listVersionsByWork(workKey)
+        const { versions, pins } = await storedSitesOf(manga)
         if (versions.length < 2) return none // cold start / single version: never nag
-        const overrides = await listWorkOverrides()
-        const pref = overrides.find(
-            o => o.preferredSourceId && (o.members.includes(workKey) || o.members.includes(manga.id))
-        )
         const ctx = withDerivedCanonical(versions, await buildVersionCtx(manga.lastReadChapterNumber))
-        const { best } = rankWorkVersions(versions, ctx, pref?.preferredSourceId, await getRankedSourceOrder())
+        const { best } = rankWorkVersions(versions, ctx, pins[0]?.preferredSourceId, await getRankedSourceOrder())
         const current =
             versions.find(v => v.id === versionIdFor(manga.sourceId, manga.sourceMangaId, manga.id)) ??
             versions.find(v => v.sourceId === manga.sourceId)

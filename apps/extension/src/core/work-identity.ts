@@ -40,6 +40,12 @@ export function workKeyOf(
     return fallbackId ? `id:${fallbackId}` : ""
 }
 
+// The key of a row, then the weaker ones it had before its Work id or its AniList number was known.
+export function workKeysOf(m: Parameters<typeof workKeyOf>[0], fallbackId: string): string[] {
+    const { anilistId, title } = m
+    return [...new Set([m, { anilistId, title }, { title }].map(known => workKeyOf(known, fallbackId)))]
+}
+
 // A weeb.ltd catalog Work id, as the catalog and the sync contract (C4) hand it out.
 export const WORK_ID = /^[A-Za-z0-9_-]{1,100}$/
 
