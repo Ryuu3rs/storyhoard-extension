@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { fakeBrowser } from "wxt/testing"
 import { siteOf, webOf } from "../test-support/chapter-sites"
-import { FakeFirefox, FIREFOX_STOPS_AFTER_MS, watchSilence } from "../test-support/fake-firefox"
+import { FIREFOX_STOPS_AFTER_MS, startFirefox, watchSilence } from "../test-support/fake-firefox"
 import { quiet, type SavedDevice, type WholeWorker } from "../test-support/whole-worker"
 import type { LibraryManga } from "../core/db/database"
 
@@ -53,7 +53,7 @@ const allPushed = () => pushed === TITLES
 
 let library: Promise<SavedDevice> | undefined
 async function followed(): Promise<SavedDevice> {
-    const worker = await new FakeFirefox(load, web).start(undefined)
+    const worker = await startFirefox(load, web, {})
     for (const site of sites) {
         const url = site.at(site.before[0]![0])
         await worker.visit(url)
@@ -81,7 +81,7 @@ afterEach(() => vi.unstubAllEnvs())
 
 const started = async () => {
     const device = await (library ??= followed())
-    const worker = await new FakeFirefox(load, web).start(device, device.at + 2 * DAY)
+    const worker = await startFirefox(load, web, { device, at: device.at + 2 * DAY })
     anilist()
     return worker
 }
@@ -135,7 +135,7 @@ describe("in Firefox, with nobody using the browser", { timeout: 120_000 }, () =
 
     it("work that hangs keeps the background awake for five minutes only, and then no update waiting", async () => {
         const reload = vi.fn()
-        const worker = await new FakeFirefox(load, web, { "runtime.reload": reload }).start(undefined)
+        const worker = await startFirefox(load, web, { apis: { "runtime.reload": reload } })
         await worker.tell("runtime.onUpdateAvailable", { version: "9.9.9" })
         vi.stubGlobal("fetch", () => new Promise<Response>(() => {}))
         await worker.tell("alarms.onAlarm", { name: "official-sites-refresh" })
@@ -159,10 +159,11 @@ describe("in Chromium", { timeout: 120_000 }, () => {
         vi.stubEnv("BROWSER", "chrome")
         const called = vi.fn(async () => ({ os: "win" }))
         const device = await (library ??= followed())
-        const worker = await new FakeFirefox(load, web, { "runtime.getPlatformInfo": called }).start(
+        const worker = await startFirefox(load, web, {
             device,
-            device.at + 2 * DAY
-        )
+            at: device.at + 2 * DAY,
+            apis: { "runtime.getPlatformInfo": called }
+        })
         await worker.ask({ type: "updates:check" })
         await until(finishedCheck)
         expect(called).not.toHaveBeenCalled()

@@ -4,7 +4,7 @@ import { fakeBrowser } from "wxt/testing"
 import type { LibraryBackup, LibraryManga } from "../core/db/database"
 import { sampleEntries } from "../lab/sample-library"
 import { siteOf, webOf } from "../test-support/chapter-sites"
-import { FakeFirefox } from "../test-support/fake-firefox"
+import { startFirefox } from "../test-support/fake-firefox"
 import { rowsOf, type SavedDevice } from "../test-support/whole-worker"
 
 // Firefox tells of an update only when it goes in while the browser is open. One that waited for the next browser start,
@@ -30,10 +30,16 @@ let apis: Record<string, unknown> = {}
 const site = siteOf("plain", "update")
 const web = { page: webOf([site], () => site.before) }
 const browserStarts = (device: SavedDevice | undefined, day: number, ...events: [string, unknown?][]) =>
-    new FakeFirefox(load, web, {
-        "runtime.getManifest": () => ({ version, host_permissions: [] }),
-        ...apis
-    }).start(device, device && released.at + day * DAY, ...events)
+    startFirefox(
+        load,
+        web,
+        {
+            device,
+            at: released.at + day * DAY,
+            apis: { "runtime.getManifest": () => ({ version, host_permissions: [] }), ...apis }
+        },
+        ...events
+    )
 const copiesOf = (device: SavedDevice) =>
     rowsOf<LibraryBackup>(device, "backups").filter(({ reason }) => reason === "pre-update")
 const copied = (backup: LibraryBackup) => titles(backup.envelope.data.manga)
