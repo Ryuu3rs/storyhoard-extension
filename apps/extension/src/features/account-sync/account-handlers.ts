@@ -58,7 +58,14 @@ import {
 } from "./account"
 import { accountAlarmName, configureAccountAlarm } from "../../background/alarms"
 import { userSourcesReady } from "../../background/user-sources-ready"
-import { followedSourceForDetected, isDetectedSourceId, moveTitlesUnder, noteOwnVolume } from "../sources"
+import {
+    followedSourceForDetected,
+    isDetectedSourceId,
+    isNamedAnew,
+    joinOlderNames,
+    moveTitlesUnder,
+    noteOwnVolume
+} from "../sources"
 import { joinCutNames, nameAsOnceCut, noteTitlesRemoved, tabListing } from "../on-page"
 import { diag } from "../../core/log"
 import { fromExtensionPage, type HandlerMap } from "../../background/handler-types"
@@ -255,26 +262,35 @@ async function followedSiteOf(sourceId: string | null | undefined): Promise<stri
     return followedSourceForDetected(sourceId)
 }
 
-// Detected copies pulled this run that belong under a site added here, by detected source. They move once the
+// The source the titles of a detected site belong under here: the site once it is added, and else the detected one.
+const placeOf = async (sourceId: string): Promise<string> => (await followedSiteOf(sourceId)) ?? sourceId
+
+// Detected copies pulled this run by detected source, with the source they belong under. They move once the
 // whole pull is in, so the site's own copy from the account is merged first and the move can tell which copy
 // changed later. Outside a sync run this is undefined and a copy moves as it arrives.
 let pendingPromotions: Map<string, string> | undefined
+// Removals pulled this run of titles that can have gone into the one another device has of the series, which may still
+// come. They wait until the copies have moved, so what was read of such a title here goes there too.
+let pendingRemovals: SyncItem[] | undefined
 
-async function promotePulled(detectedSourceId: string, followed: string): Promise<boolean> {
-    return (
-        (await moveTitlesUnder(detectedSourceId, followed, { fromSync: true, removedHere: await getTombstones() })) > 0
-    )
+async function promotePulled(detectedSourceId: string, place: string): Promise<boolean> {
+    const options = { fromSync: true, removedHere: await getTombstones() }
+    const moved =
+        place === detectedSourceId
+            ? await joinOlderNames(detectedSourceId, options)
+            : await moveTitlesUnder(detectedSourceId, place, options)
+    return moved > 0
 }
 
 // Moves the copies a pull queued. Runs even when the pull failed partway, so a copy already pulled is not left
 // as a second source for its site, and one failing move does not hold back the rest.
 async function promoteQueued(queued: Map<string, string>): Promise<boolean> {
     let changed = false
-    for (const [detectedSourceId, followed] of queued) {
+    for (const [detectedSourceId, place] of queued) {
         try {
             // The site may have been removed while the pull ran.
-            if ((await followedSiteOf(detectedSourceId)) !== followed) continue
-            changed = (await promotePulled(detectedSourceId, followed)) || changed
+            if ((await placeOf(detectedSourceId)) !== place) continue
+            changed = (await promotePulled(detectedSourceId, place)) || changed
         } catch (error) {
             diag.warn("account-sync", "could not move a pulled copy under its site", {
                 sourceId: detectedSourceId,
@@ -343,6 +359,11 @@ export async function applyRemoteItem(raw: SyncItem, tabs = tabListing()): Promi
     }
     if (item.deleted) {
         const local = await db.manga.get(item.clientId)
+        if (local && pendingRemovals && isNamedAnew(local)) {
+            pendingPromotions?.set(local.sourceId, await placeOf(local.sourceId))
+            pendingRemovals.push(raw)
+            return false
+        }
         await forgetSyncShadow(item.clientId)
         if (!local) {
             await noteTitlesRemoved([{ ...item, id: item.clientId }], item.clientUpdatedAt, tabs).catch(() => undefined)
@@ -364,22 +385,24 @@ export async function applyRemoteItem(raw: SyncItem, tabs = tabListing()): Promi
         // A removal still waiting to reach the server must not be undone by the row it is about to delete.
         const parked = (await getTombstones())[item.clientId]
         if (parked !== undefined && parked > item.clientUpdatedAt) return false
-        const followed = await followedSiteOf(item.sourceId)
+        const detected = item.sourceId && isDetectedSourceId(item.sourceId) ? item.sourceId : undefined
+        const place = detected && (await placeOf(detected))
         const created = await createFromRemote(item, values)
         // The removal lost to this newer copy. Left parked, it would make the title look like one the reader added
         // again here, and the next sync would skip what other devices do to it.
         if (created === true && parked !== undefined) await clearTombstones({ [item.clientId]: parked })
         if (created !== "present") {
-            // A title read on a site before it was added comes back under its detected id. On a device that has
-            // added the site it is moved, or merged, under that site as the add would have done here.
-            if (created && followed && item.sourceId) {
-                if (pendingPromotions) pendingPromotions.set(item.sourceId, followed)
-                else await promotePulled(item.sourceId, followed)
-            } else if (created) {
+            if (created && place === detected) {
                 await saveSyncShadow({
                     ...values,
                     ...(item.sourceId ? { accountSourceId: item.sourceId } : {})
                 } as SyncShadow)
+            }
+            // A title read on a site before it was added comes back under its detected id. On a device that has
+            // added the site it is moved, or merged, under that site as the add would have done here.
+            if (created && detected && place) {
+                if (pendingPromotions) pendingPromotions.set(detected, place)
+                else await promotePulled(detected, place)
             }
             return created
         }
@@ -388,9 +411,8 @@ export async function applyRemoteItem(raw: SyncItem, tabs = tabListing()): Promi
         if (!present) return false
     }
     // A copy a run left under its detected id, because it stopped before the move, moves with this one.
-    if (pendingPromotions && item.sourceId) {
-        const followed = await followedSiteOf(item.sourceId)
-        if (followed) pendingPromotions.set(item.sourceId, followed)
+    if (pendingPromotions && item.sourceId && isDetectedSourceId(item.sourceId)) {
+        pendingPromotions.set(item.sourceId, await placeOf(item.sourceId))
     }
     // Removed and added again here before a sync: the account's copy is of the old title, which the re-add
     // replaces, so it must not be merged into the new one.
@@ -684,7 +706,9 @@ async function syncOnce(run: AccountRun, token: string): Promise<AccountProfile>
         let cursor = profile.pullCursor
         let serverTime: number | undefined
         const queued = new Map<string, string>()
+        const removals: SyncItem[] = []
         pendingPromotions = queued
+        pendingRemovals = removals
         try {
             for (let pages = 1; ; pages++) {
                 ensureCurrent()
@@ -708,12 +732,14 @@ async function syncOnce(run: AccountRun, token: string): Promise<AccountProfile>
                 }
             }
         } catch (error) {
-            pendingPromotions = undefined
+            pendingPromotions = pendingRemovals = undefined
             await commit(() => promoteQueued(queued)).catch(() => undefined)
             throw error
         }
-        pendingPromotions = undefined
+        pendingPromotions = pendingRemovals = undefined
         await commit(() => promoteQueued(queued))
+        const tabs = tabListing()
+        for (const item of removals) await commit(() => applyRemoteItem(item, tabs))
         await commit(() => joinCutNames({ synced: true }))
         // The pulled rows are already merged and their shadows saved, so a push failing below doesn't send
         // this run back over them.

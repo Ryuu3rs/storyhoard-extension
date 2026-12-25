@@ -439,7 +439,10 @@ export async function moveMangaToNewAddress(
 // followed source already has is merged into it instead. Returns how many titles moved.
 // How the followed source names a title, read from one of its chapter addresses. Lets the move file a title
 // under the id the followed source's own captures will use, which can differ from the detected slug.
-export type PromotedIdentity = (chapterUrl: string) => { sourceMangaId: string; mangaUrl: string } | undefined
+export type PromotedIdentity = (
+    chapterUrl: string,
+    title: LibraryManga
+) => { sourceMangaId: string; mangaUrl: string } | undefined
 
 // A copy pulled from the account keeps the account's clock when it moves, so a newer copy of the same title on
 // the account still wins over it. `removedHere` holds removals made here that have not reached the account yet,
@@ -549,7 +552,7 @@ async function promoteOne(
             if (identify) {
                 const own = await db.chapters.where("mangaId").equals(row.id).toArray()
                 for (const url of [row.sourceUrl, ...own.slice(0, 4).map(c => c.url), row.mangaUrl]) {
-                    const identity = url ? identify(url) : undefined
+                    const identity = url ? identify(url, row) : undefined
                     if (!identity) continue
                     sourceMangaId = identity.sourceMangaId
                     mangaUrl = identity.mangaUrl

@@ -1,4 +1,10 @@
-export { addSourceFromTab, deriveSeedListOnVisit, knownSourceFor, moveTitlesUnder } from "./add-source-handlers"
+export {
+    addSourceFromTab,
+    deriveSeedListOnVisit,
+    joinOlderNames,
+    knownSourceFor,
+    moveTitlesUnder
+} from "./add-source-handlers"
 export {
     captureTabSignals,
     chapterListForUrl,
@@ -22,7 +28,8 @@ export {
     DETECTED_SOURCE_PREFIX,
     detectedPageFor,
     detectedPageIn,
-    isDetectedSourceId
+    isDetectedSourceId,
+    isNamedAnew
 } from "./detected-site"
 export { isHostnameTitle } from "./fix-it-groups"
 export { adoptFormerSeriesEntries, followMovedSeries, isSeriesGone } from "./moved-series"

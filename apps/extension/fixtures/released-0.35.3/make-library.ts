@@ -3,10 +3,11 @@ import { it } from "vitest"
 import { FakeAccount, accountAnswer } from "../../src/test-support/fake-account"
 import { folderWeb, readInFolders } from "../../src/test-support/folder-sites"
 import { AHEAD_NUMBER, LIBRARY, page, READ_AHEAD, readAsBefore } from "../../src/test-support/released-library"
+import { readInSeasons, seasonWeb } from "../../src/test-support/season-sites"
 import { countingAgain, goingOn, readInVolumes, volumeWeb } from "../../src/test-support/volume-sites"
 import { rowsOf, startWorker, type SavedDevice } from "../../src/test-support/whole-worker"
 
-// Writes library.json, backup.json, folders.json and volumes.json with the real background of 0.35.3. From the repo's root:
+// Writes the JSON files of this folder with the real background of 0.35.3. From the repo's root:
 //   mkdir .v0353
 //   git archive v0.35.3 tsconfig.base.json apps/extension packages | tar -x -C .v0353
 //   mkdir .v0353/apps/extension/.wxt && cp apps/extension/.wxt/tsconfig.json .v0353/apps/extension/.wxt/
@@ -72,7 +73,8 @@ it.each([
             () => goingOn(12)
         ),
         readInVolumes
-    ]
+    ],
+    ["seasons.json", seasonWeb, readInSeasons]
 ])("writes %s, the library of series behind other folders", async (name, page, readBefore) => {
     const account = new FakeAccount()
     const worker = await startWorker(() => import(/* @vite-ignore */ ENTRY), {

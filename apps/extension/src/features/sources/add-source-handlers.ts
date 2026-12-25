@@ -60,12 +60,12 @@ import {
 import { recordTombstone } from "../account-sync"
 import { clearAddAvailableBadge, injectPanelForTab, joinOpenTabs } from "../on-page"
 import { userSourcesReady, userSourcesRegistered } from "../../background/user-sources-ready"
-import { chapterShownAt, detectedSourceIdFor, siteIdForHost } from "./detected-site"
+import { chapterShownAt, detectedSourceIdFor, olderNamesOn, siteIdForHost } from "./detected-site"
 import { readingEveryForm } from "./every-chapter-form"
 import { diag } from "../../core/log"
 import { onAndroid } from "../../core/platform"
 import { db } from "../../core/db/database"
-import { promoteDetectedManga, type PromoteOptions } from "../../core/repositories/library"
+import { promoteDetectedManga, type PromotedIdentity, type PromoteOptions } from "../../core/repositories/library"
 import { chapterUrlWithoutPage } from "../../core/chapter-urls"
 import { deleteArchProfile, putArchProfile } from "../../core/repositories/sources"
 import { forgetCoverLookups } from "../../core/repositories/covers"
@@ -1019,10 +1019,25 @@ export async function carryDetectedTitlesOver(url: URL, sourceId: string, isNew 
 // Moves the titles a site has under one source id to the ids the site gives them now. The account keeps the old ones
 // until told so, and a device that has not added the site would pull both.
 export async function moveTitlesUnder(from: string, to: string, options: PromoteOptions = {}): Promise<number> {
-    const moves: Array<[string, string]> = []
     await noteOwnVolumes(to, [from, to], () => getSourceById(to) as SiteAdapter | undefined)
+    return moveTitles(from, to, identifyUnder(to), options)
+}
+
+// A series that came here under a second name from a device on a release up to 0.35.3 is one title again.
+export async function joinOlderNames(sourceId: string, options: PromoteOptions = {}): Promise<number> {
+    const older = await olderNamesOn(sourceId)
+    return older.size > 0 ? moveTitles(sourceId, sourceId, (_, { id }) => older.get(id), options) : 0
+}
+
+async function moveTitles(
+    from: string,
+    to: string,
+    identify: PromotedIdentity,
+    options: PromoteOptions
+): Promise<number> {
+    const moves: Array<[string, string]> = []
     try {
-        await promoteDetectedManga(from, to, identifyUnder(to), (old, id) => moves.push([old, id]), options)
+        await promoteDetectedManga(from, to, identify, (old, id) => moves.push([old, id]), options)
     } finally {
         for (const [old, id] of moves) await recordTombstone(old, id).catch(() => undefined)
     }

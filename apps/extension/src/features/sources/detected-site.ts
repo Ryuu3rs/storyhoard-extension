@@ -19,7 +19,8 @@ import {
 import type { SourcePageMatch } from "@amr/source-sdk"
 import { detectedSourceIdFor, siteIdForHost } from "../../core/chapter-urls"
 import { DETECTED_SOURCE_PREFIX } from "../../core/config"
-import { db } from "../../core/db/database"
+import { db, type LibraryManga } from "../../core/db/database"
+import type { SeriesAddress } from "../../core/repositories/chapters"
 import { isAddableUrl, isPublicSuffixHost } from "./source-scope"
 
 // Rows tracked on a detected site are filed under this namespace. The namespace is what keeps them
@@ -172,9 +173,40 @@ export async function chapterShownAt(
 }
 
 // The folders and name of the series an address is in, whatever volume or language stands behind the name.
-function seriesOf(address: string): string | undefined {
-    const shape = deriveChapterShape(`${pathOf(address)}/chapter-1`)
+const seriesOf = (address: string): string | undefined => seriesOfChapter(`${pathOf(address)}/chapter-1`)
+function seriesOfChapter(path: string): string | undefined {
+    const shape = deriveChapterShape(path)
     return shape && [...shape.folders, shape.slug].join("/")
+}
+
+type ReadTitle = Pick<LibraryManga, "mangaUrl" | "lastReadChapterUrl">
+// Whether the number of a title is that of another series, which releases up to 0.35.3 could file in it.
+function isReadElsewhere({ mangaUrl, lastReadChapterUrl: last = "" }: ReadTitle): boolean {
+    const read = URL.canParse(last) ? seriesOfChapter(pathOf(last)) : undefined
+    return read !== undefined && read !== seriesOf(mangaUrl!)
+}
+
+// Whether a title of a site that is not added is named by its series and not, as releases up to 0.35.3 did, by the last
+// folder of its address: the volume, season, part or language behind the series.
+export function isNamedAnew({ sourceId, sourceMangaId = "", mangaUrl = "" }: LibraryManga): boolean {
+    if (!isDetectedSourceId(sourceId) || !URL.canParse(mangaUrl)) return false
+    return segmentsOf(mangaUrl).slice(0, -1).includes(sourceMangaId) || isOwnPiece({ sourceMangaId, mangaUrl })
+}
+
+// The titles of such a site that two devices have twice, one of them on such a release: by the id of the one named anew,
+// what the other is filed under. Only that one is known to both. Two titles stay when it counts another series.
+export async function olderNamesOn(sourceId: string): Promise<Map<string, SeriesAddress>> {
+    const titles = await db.manga.where("sourceId").equals(sourceId).toArray()
+    const byId = new Map(titles.map(title => [title.id, title]))
+    const older = new Map<string, SeriesAddress>()
+    for (const { id, mangaUrl = "" } of titles.filter(isNamedAnew)) {
+        const sourceMangaId = segmentsOf(mangaUrl).at(-1)!
+        const held = byId.get(`${sourceId}:manga:${sourceMangaId}`)
+        if (!held || held.id === id || !URL.canParse(held.mangaUrl ?? "")) continue
+        if (pathOf(held.mangaUrl!) !== pathOf(mangaUrl) || isReadElsewhere(held)) continue
+        older.set(id, { sourceMangaId, mangaUrl: held.mangaUrl! })
+    }
+    return older
 }
 
 // The volume in a chapter address, and none for a language.
@@ -194,9 +226,11 @@ export async function detectedPageIn({ url: rawUrl, firstPage }: ShownChapter): 
         db.chapters.where("url").equals(rawUrl).toArray(),
         db.manga.where("sourceId").equals(sourceId).toArray()
     ])
-    const titles = all.flatMap(({ id, sourceMangaId, mangaUrl, lastReadChapterNumber: read = -1 }) =>
-        sourceMangaId && mangaUrl ? [{ id, sourceMangaId, mangaUrl, read }] : []
-    )
+    const titles = all.flatMap(title => {
+        const { id, sourceMangaId, mangaUrl, lastReadChapterNumber = -1 } = title
+        if (!sourceMangaId || !mangaUrl) return []
+        return [{ id, sourceMangaId, mangaUrl, read: isReadElsewhere(title) ? -1 : lastReadChapterNumber }]
+    })
     const listing = titles.filter(({ id }) => listed.some(row => row.mangaId === id))
     // The address of a title can be the folder of others: of a season of it, or of other series.
     const series = seriesOf(page.mangaUrl)
