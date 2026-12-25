@@ -829,6 +829,7 @@
                                     ? `Last synced ${new Date(account.profile.lastSyncAt).toLocaleString()} · ${account.profile.itemCount ?? 0} titles on the account.`
                                     : "Not synced yet."}
                             </p>
+                            {#if account.notTaken}<p class="muted">{account.notTaken}</p>{/if}
                         </div>
                         <div class="sync-actions">
                             <button

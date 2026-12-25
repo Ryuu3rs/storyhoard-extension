@@ -191,6 +191,8 @@ export class FakeAccount {
     // The account takes the next push, but the device never hears back.
     loseNextAnswer = false
     answers: PushResult[] = []
+    // The longest value of a field it takes; a row with a longer one is refused whole.
+    limits: Record<string, number> = {}
 
     // Puts rows an account held before into this one.
     holds(rows: Row[]): void {
@@ -233,6 +235,14 @@ export class FakeAccount {
             invalid: []
         }
         for (const raw of items) {
+            const over = Object.keys(this.limits).filter(field => String(raw[field] ?? "").length > this.limits[field]!)
+            if (over.length > 0) {
+                const issues = over.map(
+                    field => `${field}: Too big: expected string to have <=${this.limits[field]} characters`
+                )
+                result.invalid.push({ clientId: raw.clientId, issues: issues.slice(0, 3) })
+                continue
+            }
             const cur = this.rows.get(raw.clientId) ?? null
             const merged = raw["patch"] === true ? mergePatchRow(cur, raw) : mergeFullRow(cur, raw)
             if (merged.kind === "unknown") {

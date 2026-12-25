@@ -65,7 +65,7 @@ import { diag } from "../../core/log"
 import { fromExtensionPage, type HandlerMap } from "../../background/handler-types"
 import { communityAllowed, getCommunityProfile } from "../community"
 import { syncDataAllowed } from "./sync-data-permission"
-import { buildPatch, MERGED_FIELDS, mergePulled, same, type SyncValues } from "./sync-merge"
+import { buildPatch, MERGED_FIELDS, mergePulled, same, type MergedField, type SyncValues } from "./sync-merge"
 import { WORK_SOURCE_ID, hasNoSite, isWorkId, workIdOfRowId, workRowUrl } from "../../core/work-identity"
 
 const PUSH_BATCH = 400
@@ -657,6 +657,21 @@ function pushResultOf(raw: Partial<PushResult> | null | undefined): PushResult {
     }
 }
 
+// The values a row was refused for. An issue starts with the field it is about: "notes: Too big".
+function refusedFields(issues: unknown): MergedField[] {
+    const named = Array.isArray(issues) ? issues.map(issue => String(issue).split(/[.:]/, 1)[0]) : []
+    return MERGED_FIELDS.filter(field => named.includes(field))
+}
+
+// What the account can still take of a row it refused for some values. Nothing when it needs one of them or already
+// holds the rest.
+async function withoutFields(row: SyncItem, fields: readonly string[]): Promise<SyncItem | undefined> {
+    if (!row.patch && (fields.includes("title") || fields.includes("normalizedTitle"))) return undefined
+    const rest = Object.fromEntries(Object.entries(row).filter(([field]) => !fields.includes(field))) as SyncItem
+    const shown = await db.syncShadow.get(row.clientId)
+    return MERGED_FIELDS.some(field => field in rest && !same(rest[field], shown?.[field])) ? rest : undefined
+}
+
 let running = false
 
 async function refreshAccountStatus(run: AccountRun, token: string): Promise<void> {
@@ -768,13 +783,24 @@ async function syncOnce(run: AccountRun, token: string): Promise<AccountProfile>
             }
         }
 
+        const notTaken = new Map<string, { title: string; field: string }>()
         // What each row held when its push was built, so an answer does not undo an edit made since.
         const builtFrom = new Map<string, SyncItem>()
-        const pushRows = async (rows: SyncItem[]) => {
+        const pushRows = async (rows: SyncItem[]): Promise<SyncItem[]> => {
             const sent = new Map(rows.map(row => [row.clientId, row]))
             const sentFrom = (row: SyncItem): SyncItem => ({ ...builtFrom.get(row.clientId), ...row })
             const reAdds: SyncItem[] = []
+            const reduced: SyncItem[] = []
             await pushBatches(rows, async result => {
+                for (const { clientId, issues } of result.invalid) {
+                    const row = sent.get(clientId ?? "")
+                    const fields = refusedFields(issues)
+                    if (!row || fields.length === 0) continue
+                    const { title } = sentFrom(row)
+                    for (const field of fields) notTaken.set(`${field} ${row.clientId}`, { title, field })
+                    const rest = await withoutFields(row, fields)
+                    if (rest) reduced.push(rest)
+                }
                 for (const clientId of result.accepted) {
                     const row = sent.get(clientId)
                     if (!row) continue
@@ -817,6 +843,8 @@ async function syncOnce(run: AccountRun, token: string): Promise<AccountProfile>
                     }
                 }
             })
+            // The account takes one message for a title per request, so the rest of a refused row goes in the next.
+            if (reduced.length > 0) reAdds.push(...(await pushRows(reduced)))
             return reAdds
         }
 
@@ -969,6 +997,7 @@ async function syncOnce(run: AccountRun, token: string): Promise<AccountProfile>
                 ...(cursor ? { pullCursor: cursor } : {}),
                 lastSyncAt: Math.min(serverTime || Date.now(), Date.now()),
                 syncProblem: undefined,
+                notTaken: notTaken.size > 0 ? [...notTaken.values()].slice(0, 20) : undefined,
                 ...(linked?.ok ? { communityLinkedId: community.userId } : {})
             })
         )

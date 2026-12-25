@@ -246,6 +246,23 @@ describe("account store", () => {
         expect(store.busy).toBe(false)
     })
 
+    it("names what the account refused, each once", async () => {
+        const store = await freshStore()
+        store.profile = linked()
+        expect(store.notTaken).toBe("")
+        const long = "x".repeat(301)
+        store.profile = linked({
+            notTaken: [
+                { title: "Harbor", field: "notes" },
+                { title: long, field: "title" },
+                { title: long, field: "normalizedTitle" }
+            ]
+        })
+        expect(store.notTaken).toBe(
+            `Only on this device, because your account finds it too long or not valid: the note of "Harbor", the name of "${"x".repeat(60)}...".`
+        )
+    })
+
     it("unlinks only when confirmed", async () => {
         const store = await freshStore()
         store.profile = linked()

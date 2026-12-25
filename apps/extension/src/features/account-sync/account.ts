@@ -34,6 +34,8 @@ export type AccountProfile = {
     // Why the last sync did not finish. Cleared by the next one that does.
     // "permission": Firefox has not granted the browsingActivity data permission, so nothing is sent.
     syncProblem?: "suspended" | "failed" | "permission" | undefined
+    // Values the account refused in the last sync, so they are only on this device. The reader is told which.
+    notTaken?: Array<{ title: string; field: string }> | undefined
     autoSync: boolean
     // The community id last confirmed linked on the site; re-sent only when it changes.
     communityLinkedId?: string

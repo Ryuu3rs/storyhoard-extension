@@ -3,7 +3,7 @@ import { appendFileSync } from "node:fs"
 import { fakeBrowser } from "wxt/testing"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import type { LibraryManga } from "../../core/db/database"
-import { FakeAccount, accountAnswer, type Item } from "../../test-support/fake-account"
+import { FakeAccount, accountAnswer } from "../../test-support/fake-account"
 import { storageReturnsCopies } from "../../test-support/fake-storage"
 
 // Two or three devices act on one title and then sync, in seeded shuffled orders, with clocks apart. The order must
@@ -831,21 +831,14 @@ describe("one value changed on both devices", () => {
     scenario(
         "a note over the account's limit does not hold back the reading position",
         async () => {
-            const apply = account.apply.bind(account)
-            const isOver = (item: Item) => typeof item["notes"] === "string" && item["notes"].length > 5000
-            account.apply = items => {
-                const answer = apply(items.filter(item => !isOver(item)))
-                const refused = items.filter(isOver)
-                answer.invalid.push(...refused.map(({ clientId }) => ({ clientId, issues: ["notes: Too big"] })))
-                return answer
-            }
+            account.limits = { notes: 5000 }
             const [a, b] = (await sharing(["A", "B"], title("t", { lastReadChapterNumber: 5 }))) as [Device, Device]
             await note(a, "t", "n".repeat(5001))
             await readTo(a, "t", 9)
             await syncTimes(2, a, b)
             return ends(everywhere("t", "lastReadChapterNumber", a, b), 9)
         },
-        { open: "WEEB-201", orders: [1] }
+        { orders: [1] }
     )
 })
 
