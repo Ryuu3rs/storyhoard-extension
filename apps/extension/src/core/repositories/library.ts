@@ -10,6 +10,7 @@ import {
 import type { SourceLinkRecord, ChapterRecord } from "@amr/contracts"
 import { mergeRelinkedTitle, mergeTitleRows, applyLatest } from "./titles"
 import { liveShadow, type SyncShadow } from "./shadows"
+import { atNewAddress } from "./title-site"
 import { isDefaultStatus } from "./title-fields"
 import { holdPromotion } from "../promotion-lock"
 import { laterCopyValues, type SyncValues } from "../../features/account-sync/sync-merge"
@@ -612,7 +613,8 @@ async function promoteRow(
         return nextId
     }
     const now = Date.now()
-    const link = await db.sourceLinks.get(row.id)
+    const { addedAt, title } = row
+    const link = (await db.sourceLinks.get(row.id)) ?? { url: row.sourceUrl, addedAt, updatedAt: addedAt }
     await db.manga.delete(row.id)
     await db.manga.put({
         ...row,
@@ -624,15 +626,8 @@ async function promoteRow(
         updatedAt: fromSync ? row.updatedAt : now
     })
     await db.sourceLinks.delete(row.id)
-    await db.sourceLinks.put({
-        mangaId: nextId,
-        sourceId: toSourceId,
-        url: mangaUrl ?? link?.url ?? row.sourceUrl,
-        sourceMangaId,
-        title: row.title,
-        addedAt: link?.addedAt ?? row.addedAt,
-        updatedAt: now
-    })
+    const address = { mangaId: nextId, sourceId: toSourceId, url: mangaUrl ?? link.url, sourceMangaId, title }
+    await db.sourceLinks.put(atNewAddress({ ...link, ...address }))
     await db.chapters.where("mangaId").equals(row.id).modify({ mangaId: nextId, sourceId: toSourceId })
     await db.progress.where("mangaId").equals(row.id).modify({ mangaId: nextId })
     await db.historyEvents.where("mangaId").equals(row.id).modify({ mangaId: nextId })
@@ -744,12 +739,10 @@ async function mergeRows(
                         }
                         const link = await db.sourceLinks.get(primaryId)
                         if (link) {
-                            await db.sourceLinks.put({
-                                ...link,
-                                url: loser.mangaUrl,
-                                ...(loser.sourceMangaId ? { sourceMangaId: loser.sourceMangaId } : {}),
-                                updatedAt: Date.now()
-                            })
+                            const { mangaUrl: url, sourceMangaId } = loser
+                            await db.sourceLinks.put(
+                                atNewAddress({ ...link, url, ...(sourceMangaId ? { sourceMangaId } : {}) })
+                            )
                         }
                     }
                 }

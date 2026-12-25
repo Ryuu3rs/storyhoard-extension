@@ -3,6 +3,7 @@ import type { SourceLinkRecord } from "@amr/contracts"
 import { removeEverywhere } from "../account-sync"
 import { db, type LibraryManga } from "../../core/db/database"
 import { moveMangaToNewAddress } from "../../core/repositories/library"
+import { atNewAddress } from "../../core/repositories/title-site"
 import { diag } from "../../core/log"
 import { findMovedSeriesFor, listMangaChapters, type UpdateCheckRequest } from "./sources"
 
@@ -30,14 +31,8 @@ async function moveTitle(
         // disappear from the account until something else changed it.
         updatedAt: Date.now()
     }
-    const nextLink: SourceLinkRecord = {
-        ...link,
-        mangaId: id,
-        sourceMangaId: series.sourceMangaId,
-        url: series.mangaUrl,
-        title,
-        updatedAt: Date.now()
-    }
+    const { sourceMangaId, mangaUrl: url } = series
+    const nextLink = atNewAddress({ ...link, mangaId: id, sourceMangaId, url, title })
     // The old address leaves the account too, or the next account sync would bring it back as its own title.
     await removeEverywhere(
         async () => [item.id],

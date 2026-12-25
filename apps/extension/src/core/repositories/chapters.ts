@@ -33,6 +33,7 @@ import {
 import { DETECTED_SOURCE_PREFIX } from "../config"
 import { chapterNumberInPath, misreadFrom, realHalfOf } from "../chapter-number"
 import { saveProgress } from "./progress"
+import { atNewAddress, linkAfterVisit } from "./title-site"
 import { recordFirstTitleAdded } from "./analytics"
 
 const chaptersOf = (mangaId: string) => db.chapters.where("mangaId").equals(mangaId).toArray()
@@ -259,7 +260,7 @@ export async function saveResolvedChapter<T extends ChapterRecord>(input: {
                 if (!held && input.mayCreate?.() === false) return false
                 const chapter = underTheirHalves([input.chapter], stored, input.chapters ?? [])[0]!
                 await db.manga.put(captureTitle(held, { ...input, chapter }))
-                await db.sourceLinks.put(input.sourceLink)
+                await db.sourceLinks.put(linkAfterVisit(await db.sourceLinks.get(mangaId), input.sourceLink))
                 await db.chapters.bulkPut(
                     input.chapters ? underTheirHalves(input.chapters, stored) : [await withPlainAddress(chapter)]
                 )
@@ -1410,12 +1411,9 @@ export async function trackExternalChapter(input: {
                 const link = await db.sourceLinks.get(manga.id)
                 if (link) {
                     await trackKeys("sourceLinks", [link.mangaId], () =>
-                        db.sourceLinks.put({
-                            ...link,
-                            sourceMangaId,
-                            ...(nextMangaUrl ? { url: nextMangaUrl } : {}),
-                            updatedAt: now
-                        })
+                        db.sourceLinks.put(
+                            atNewAddress({ ...link, sourceMangaId, ...(nextMangaUrl ? { url: nextMangaUrl } : {}) })
+                        )
                     )
                 }
             }

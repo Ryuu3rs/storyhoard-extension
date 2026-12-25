@@ -11,9 +11,28 @@ type Site = Pick<SourceLinkRecord, "sourceId" | "sourceMangaId">
 const isWhereAdded = (mangaId: string, { sourceId, sourceMangaId }: Site, page = false): boolean =>
     page && sourceMangaId ? mangaId === `${sourceId}:manga:${sourceMangaId}` : mangaId.startsWith(`${sourceId}:manga:`)
 
-// Adding a title, visiting it and converting an old export stamp both times of a link with one moment. Changing the
-// source keeps the add time.
+// The times of a link say when the reader moved the title to its site. Adding a title and converting an old export
+// stamp both with one moment, and so did every visit up to version 0.35.3. Changing the source keeps the add time.
 const isWrittenOnce = ({ addedAt, updatedAt }: SourceLinkRecord): boolean => Math.abs(updatedAt - addedAt) < 1000
+
+// When the reader moved the title to where its link has it: never, when that is where it was added.
+const movedAt = (link: SourceLinkRecord | undefined, page: boolean): number =>
+    !link || (isWhereAdded(link.mangaId, link, page) && isWrittenOnce(link)) ? 0 : link.updatedAt
+
+// A link given another address of its site now. The address is newer than the one before, but the reader did not move
+// the title by it.
+export const atNewAddress = (link: SourceLinkRecord, now = Date.now()): SourceLinkRecord => ({
+    ...link,
+    addedAt: isWrittenOnce(link) ? now : link.addedAt,
+    updatedAt: now
+})
+
+// The link a visit leaves. Reading on where the title is already moves it nowhere, so the times stay.
+export function linkAfterVisit(link: SourceLinkRecord | undefined, visit: SourceLinkRecord): SourceLinkRecord {
+    if (link?.sourceId !== visit.sourceId) return visit
+    const seen = { ...visit, addedAt: link.addedAt, updatedAt: link.updatedAt }
+    return link.sourceMangaId && link.sourceMangaId !== visit.sourceMangaId ? atNewAddress(seen) : seen
+}
 
 // The link a row's own address implies. Without a link a title is never checked for updates. It is no choice of the
 // reader made now, so it takes its time from the row.
@@ -32,7 +51,6 @@ export function impliedSourceLink(row: LibraryManga): SourceLinkRecord | undefin
 }
 
 // Whether the reader moved the title to where the copy in a file has it after it came to where the library has it.
-// A copy that is still where the title was added says nothing of the kind.
 export function isLaterMove(
     here: LibraryManga,
     link: SourceLinkRecord | undefined,
@@ -40,9 +58,9 @@ export function isLaterMove(
     fileLink: SourceLinkRecord | undefined
 ): boolean {
     if (hasNoSite(inFile) || fileLink?.sourceId !== inFile.sourceId) return false
-    if (isWhereAdded(inFile.id, fileLink, here.sourceId === inFile.sourceId) && isWrittenOnce(fileLink)) return false
-    const own = link ?? impliedSourceLink(here)
-    return fileLink.updatedAt > Math.max(own?.updatedAt ?? 0, here.sourceRestoredAt ?? 0)
+    const page = here.sourceId === inFile.sourceId
+    const own = movedAt(link ?? impliedSourceLink(here), page)
+    return movedAt(fileLink, page) > Math.max(own, here.sourceRestoredAt ?? 0)
 }
 
 // The fields a source change writes (library:switch). Undoing one puts back only these.
