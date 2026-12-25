@@ -23,9 +23,10 @@ import {
     relinkMangaWithChapter,
     saveLinkedChapters,
     saveResolvedChapter,
-    startListReading
+    startListReading,
+    titleOnSite
 } from "../../core/repositories/chapters"
-import { humanizeSlug } from "../../core/chapter-urls"
+import { humanizeSlug, seriesMatchers } from "../../core/chapter-urls"
 import { createBackup } from "../../core/repositories/backups"
 import { forgetSyncShadows } from "../../core/repositories/shadows"
 import { clearHistory } from "../../core/repositories/history"
@@ -917,12 +918,20 @@ export const libraryHandlers: HandlerMap = {
 
     // Add a series to the library in an UNREAD state from a search result's series-level
     // info. Works for every source (unlike page:capture, which needs a capturable CHAPTER
-    // URL a search result doesn't carry). Deduped by the stable source-scoped id; a title
-    // already present is a no-op that reports added:false rather than a duplicate.
+    // URL a search result doesn't carry). A series the library follows already, also under the id
+    // of the site the title was on before, is a no-op that reports added:false rather than a duplicate.
     "library:add": async request => {
-        const mangaId = `${request.sourceId}:manga:${request.sourceMangaId}`
-        if (await db.manga.get(mangaId)) return { added: false, mangaId }
+        const { sourceId, sourceMangaId, mangaUrl } = request
+        const source = sourceRegistry.get(sourceId)
+        const held = await titleOnSite({
+            sourceId,
+            url: mangaUrl,
+            mangaInfo: { sourceMangaId, mangaUrl },
+            ...(source ? { matchers: seriesMatchers(source) } : {})
+        })
+        if (held) return { added: false, mangaId: held.id }
 
+        const mangaId = `${sourceId}:manga:${sourceMangaId}`
         const now = Date.now()
         const manga: MangaRecord = {
             id: mangaId,
