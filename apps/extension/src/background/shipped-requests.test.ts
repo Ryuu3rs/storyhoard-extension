@@ -12,10 +12,7 @@ const EXTENSION = join(__dirname, "../..")
 const NOT_SHIPPED =
     /^(entrypoints[\\/](reader|perf)|src[\\/](dev|lab|test-support))[\\/]|\.(test|fixture)\.|^src[\\/]runtime\.ts$/
 // Still answered though no page sends them.
-const SENT_BY_TESTS = [
-    "library:clear", // the browser suites empty the library with it
-    "library:relink" // the sync tests move a title to another site with it
-]
+const SENT_BY_TESTS = ["library:relink"] // the sync tests move a title to another site with it
 const LAB_ONLY = ["data:seed"]
 
 function sourceFiles(dir: string): string[] {
@@ -26,10 +23,15 @@ function sourceFiles(dir: string): string[] {
     })
 }
 
-// Every request type written as a value. One followed by a colon is the name of a handler, not a message.
+// Every request type written as a value. The key of an object is the name of a handler, not a message; the first
+// half of a `? :` choice also has a colon behind it and is one.
+function typesWrittenIn(code: string): Set<string> {
+    const names = code.matchAll(/((?:^|[{,])\s*)?["'`]([a-z-]+(?::[a-z-]+)+)["'`](\s*:)?/gm)
+    return new Set([...names].filter(([, start, , colon]) => start === undefined || !colon).map(match => match[2]!))
+}
+
 function typesNamedIn(files: string[]): Set<string> {
-    const code = files.map(file => readFileSync(join(EXTENSION, file), "utf8")).join("\n")
-    return new Set([...code.matchAll(/["'`]([a-z-]+(?::[a-z-]+)+)["'`](?!\s*:)/g)].map(match => match[1]!))
+    return typesWrittenIn(files.map(file => readFileSync(join(EXTENSION, file), "utf8")).join("\n"))
 }
 
 async function requestsOf(track: string) {
@@ -48,6 +50,18 @@ beforeAll(async () => {
     vi.stubEnv("VITE_ARCH_TRACK", "")
 })
 afterAll(() => vi.unstubAllEnvs())
+
+describe("reading the requests out of source code", () => {
+    it("takes both halves of a choice and leaves out the names of handlers", () => {
+        const code = `
+            send({ type: all ? "library:clear" : "library:clear-history" })
+            const one = { "work:one": () => 1, "work:two": () => 2 }
+            const many = {
+                "work:three": () => ask("work:four")
+            }`
+        expect([...typesWrittenIn(code)].sort()).toEqual(["library:clear", "library:clear-history", "work:four"])
+    })
+})
 
 describe("the requests of a shipped build", () => {
     const files = ["src", "entrypoints"].flatMap(sourceFiles).filter(file => !NOT_SHIPPED.test(file))
