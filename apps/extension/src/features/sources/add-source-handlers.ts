@@ -686,7 +686,8 @@ export async function addSourceFromTab(request: {
 // Access an add or turn-on of the site obtained and no longer needs goes back, unless another one of the same site
 // is still running: it passes to that one, which gives it back when it ends. One that starts while the stored
 // sites are read still gets it, because the check is made again right before anything is revoked. So does the site
-// itself (exceptId, which does not count as using the access) when it was turned on from somewhere else by then.
+// itself (exceptId, which does not count as using the access) when it is turned on from somewhere else by then, also
+// before that has registered it.
 async function giveBackSiteAccess(siteId: string, patterns: string[], exceptId: string): Promise<void> {
     if (patterns.length === 0) return
     const passedToRunningAdd = (): boolean => {
@@ -699,7 +700,7 @@ async function giveBackSiteAccess(siteId: string, patterns: string[], exceptId: 
         if (passedToRunningAdd()) return
         await revokeOriginsNotUsedByOthers(
             patterns,
-            id => id === exceptId && !turnedOnSites.has(id),
+            id => turnedOnSites.has(id) || (id !== exceptId && isProfileSource(id)),
             passedToRunningAdd
         )
     })

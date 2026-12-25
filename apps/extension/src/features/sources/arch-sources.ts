@@ -1115,15 +1115,15 @@ export async function profileHostOrigins(of: HostOriginsOf = "registered"): Prom
 
 // Give back the host access a user-added source held, except for any origin another registered
 // profile still uses. Best effort: a leftover grant is harmless without a registered source. Both are asked once the
-// stored sites are read, right before revoking: `gone` whether a registered site needs its access no longer, and
-// `keep` whether nothing is to be revoked after all.
+// stored sites are read, right before revoking: `uses` whether a site needs its access, and `keep` whether nothing is
+// to be revoked after all.
 export async function revokeOriginsNotUsedByOthers(
     origins: string[],
-    gone: (id: string) => boolean,
+    uses: (id: string) => boolean,
     keep?: () => boolean
 ): Promise<string[]> {
     // Access a still-registered source depends on is never pulled.
-    const shared = await originsUsedByProfiles(id => isProfileSource(id) && !gone(id))
+    const shared = await originsUsedByProfiles(uses)
     const revocable = [...new Set(origins)].filter(pattern => !shared.has(pattern))
     if (revocable.length === 0 || keep?.()) return []
     try {
@@ -1162,7 +1162,7 @@ export async function deleteImportedProfile(id: string): Promise<boolean> {
     clearExtraSourceOrigins(id)
     await forgetProfileHealth(id).catch(() => undefined)
     await forgetOpened(id).catch(() => undefined)
-    const released = await revokeOriginsNotUsedByOthers(granted, other => other === id)
+    const released = await revokeOriginsNotUsedByOthers(granted, other => other !== id && isProfileSource(other))
     // Tried twice: what is left of a removed site would count for a copy of it that a backup brings back.
     await forgetSiteOrigins(released)
         .catch(() => forgetSiteOrigins(released))
