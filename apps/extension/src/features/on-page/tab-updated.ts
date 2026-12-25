@@ -19,7 +19,7 @@ import { chapterUrlWithoutPage } from "../../core/chapter-urls"
 import { getSettings } from "../../settings"
 import { captureChapter, clearAddAvailableBadge, nameTitleFromTab, setAddAvailableBadge } from "./capture"
 import { injectPanelForTab } from "./panel-injection"
-import { forgetVisit, noteVisit, tabChange, takeVisit } from "./unrecorded-visits"
+import { forgetVisit, moveVisit, noteVisit, tabChange, takeVisit } from "./unrecorded-visits"
 import { userSourcesReady } from "../../background/user-sources-ready"
 
 // A single-page reader changes its address without a page load: tabs.onUpdated reports the new url
@@ -333,6 +333,11 @@ export function forgetTab(tabId: number): void {
 export function closeTab(tabId: number): void {
     forgetTab(tabId)
     void forgetVisit(tabId)
+}
+
+export function renumberTab(tabId: number, was: number): void {
+    forgetTab(was)
+    void moveVisit(tabId, was)
 }
 
 // A grant or setting changed what an already loaded page is offered (the popup's one-click setup), so the

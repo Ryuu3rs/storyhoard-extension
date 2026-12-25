@@ -318,6 +318,102 @@ describe("a worker that handles a page late", () => {
     })
 })
 
+describe("a tab the browser gives another number", () => {
+    const elsewhere = { id: "shelf.example:manga:demo" }
+    it.each([
+        ["with a mark of its own", true],
+        ["that has none", false]
+    ])("%s still may not add a title removed after the tabs were listed", async (_what, noted) => {
+        openTabs = [{ id: 1, url: PAGE }]
+        const { moveVisit, noteTitlesRemoved, noteVisit, tabListing, takeVisit } = await freshWorker()
+        if (noted) await noteVisit(1, PAGE, false)
+        const listing = tabListing()
+        await noteTitlesRemoved([elsewhere], Date.now(), listing)
+        openTabs = [{ id: 2, url: PAGE }]
+        await moveVisit(2, 1)
+        await noteTitlesRemoved([TITLE], Date.now(), listing)
+        await noteVisit(2, `${PAGE}#p4`, false)
+        expect((await takeVisit(2, `${PAGE}#p4`))?.() ?? false).toBe(false)
+        expect(await takeVisit(1, PAGE)).toBeUndefined()
+    })
+
+    it("keeps its visit, also across numbers and a stopped worker", async () => {
+        const first = await freshWorker()
+        await first.noteVisit(1, PAGE, false)
+        await first.moveVisit(2, 1)
+        await first.moveVisit(3, 2)
+        const { takeVisit } = await freshWorker()
+        expect(await takeVisit(1, PAGE)).toBeUndefined()
+        expect(await takeVisit(2, PAGE)).toBeUndefined()
+        expect((await takeVisit(3, PAGE))?.()).toBe(true)
+    })
+})
+
+describe("a page the browser tells of while it lists the tabs", () => {
+    const OTHER_TITLE = { id: "reader.example:manga:other-title" }
+    // The tab went from PAGE to OTHER; the list is from before that, or the event from before the list.
+    async function toldWhileListed(title: { id: string }, landsOn: string) {
+        const { noteTitlesRemoved, noteVisit, tabChange, takeVisit } = await freshWorker()
+        let told: ReturnType<typeof tabChange> | undefined
+        vi.mocked(fakeBrowser.tabs.query).mockImplementationOnce((async () => {
+            told = tabChange(1, OTHER)
+            return [{ id: 1, url: PAGE }]
+        }) as never)
+        await noteTitlesRemoved([title])
+        await noteVisit(1, landsOn, false, landsOn === OTHER ? told : tabChange(1, landsOn))
+        return (await takeVisit(1, landsOn))?.() ?? false
+    }
+
+    it("counts as open, and so does the one in the list", async () => {
+        expect(await toldWhileListed(OTHER_TITLE, OTHER)).toBe(false)
+        expect(await toldWhileListed(TITLE, PAGE)).toBe(false)
+    })
+
+    it("may still add its title when another was removed", async () => {
+        expect(await toldWhileListed(TITLE, OTHER)).toBe(true)
+        expect(await toldWhileListed(OTHER_TITLE, PAGE)).toBe(true)
+    })
+})
+
+describe("a page the reader left and came back to before the worker handled either", () => {
+    async function leftAndBack(removedAfter: boolean) {
+        const before = await freshWorker()
+        await before.noteVisit(1, PAGE, false)
+        await before.noteTitlesRemoved([TITLE])
+        const { noteTitlesRemoved, noteVisit, tabChange, takeVisit } = await freshWorker()
+        await new Promise(resolve => setTimeout(resolve, 5))
+        tabChange(1, PAGE)
+        const left = tabChange(1, NEXT)
+        const back = tabChange(1, PAGE)
+        const turned = tabChange(1, `${PAGE}#p2`)
+        if (removedAfter) await noteTitlesRemoved([TITLE])
+        await noteVisit(1, NEXT, false, left)
+        await noteVisit(1, PAGE, false, back)
+        await noteVisit(1, `${PAGE}#p2`, false, turned)
+        return (await takeVisit(1, PAGE))?.() ?? false
+    }
+
+    it("is a new visit, which may add a title removed before it", async () => {
+        expect(await leftAndBack(false)).toBe(true)
+    })
+
+    it("may not add a title removed after it came back", async () => {
+        expect(await leftAndBack(true)).toBe(false)
+    })
+
+    it("counts from when it was opened, not from when the tab before it closed", async () => {
+        const { forgetVisit, noteTitlesRemoved, noteVisit, takeVisit } = await freshWorker()
+        await noteVisit(1, PAGE, false)
+        await noteTitlesRemoved([TITLE])
+        await forgetVisit(1)
+        const clock = vi.spyOn(Date, "now").mockReturnValue(Date.now() - 3_600_000)
+        await noteVisit(1, PAGE, false)
+        clock.mockRestore()
+        await noteTitlesRemoved([TITLE], Date.now() - 60_000)
+        expect((await takeVisit(1, PAGE))?.()).toBe(false)
+    })
+})
+
 type Worker = Awaited<ReturnType<typeof freshWorker>>
 
 describe("a removed title and a page opened before", () => {

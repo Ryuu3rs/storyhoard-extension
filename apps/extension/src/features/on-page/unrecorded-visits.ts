@@ -22,10 +22,24 @@ let saving: Promise<unknown> = Promise.resolve()
 // Without `url` the tab closed or is private.
 type TabChange = { at: number; order: number }
 let changes = 0
-const lastChange = new Map<number, { order: number; page: string | undefined }>()
+// The last change of each tab, and the page it is on. `arrived` is when it came there from another page this worker
+// knows of. `removedOn` is a page a removal found it on, maybe before the browser told of the tab going there. `was` is
+// its number in an older list, for a tab whose page is known only from that.
+type LastChange = {
+    order: number
+    page?: string | undefined
+    arrived?: number | undefined
+    removedOn?: string | undefined
+    was?: number | undefined
+}
+const lastChange = new Map<number, LastChange>()
 export function tabChange(tabId: number, url?: string): TabChange {
     const change = { at: Date.now(), order: ++changes }
-    lastChange.set(tabId, { order: change.order, page: url && detectedPageFor(url) ? pageOf(url) : undefined })
+    const page = url && detectedPageFor(url) ? pageOf(url) : undefined
+    const { was, removedOn, ...last }: Partial<LastChange> = lastChange.get(tabId) ?? { page }
+    const known = was === undefined && removedOn !== page
+    const arrived = last.page === page ? last.arrived : known ? change.at : undefined
+    lastChange.set(tabId, { order: change.order, page, arrived, removedOn })
     return change
 }
 const isOutdated = (tabId: number, { order }: TabChange): boolean => order < (lastChange.get(tabId)?.order ?? 0)
@@ -70,10 +84,26 @@ export async function noteVisit(
     const held = await visits()
     const page = pageOf(url)
     const visit = held.get(tabId)
-    if (visit?.page === page) {
+    if (visit?.page === page && !cameBackSince(tabId, visit)) {
         if (visit.recorded || !recorded) return
         visit.recorded = true
-    } else held.set(tabId, { page, at: change.at, recorded })
+    } else held.set(tabId, { page, at: lastChange.get(tabId)?.arrived ?? change.at, recorded })
+    void save(held)
+}
+
+// The tab left the visit's page and came back, or went on, before the worker handled either.
+const cameBackSince = (tabId: number, { at }: Visit): boolean => (lastChange.get(tabId)?.arrived ?? 0) > at
+
+// The browser gave a tab another number: what is known of it goes along.
+export async function moveVisit(tabId: number, was: number): Promise<void> {
+    const last = lastChange.get(was)
+    const { order } = tabChange(was)
+    lastChange.set(tabId, { ...last, order, was: last?.page ? undefined : (last?.was ?? was) })
+    const held = await visits()
+    const visit = held.get(was)
+    if (!visit) return
+    held.delete(was)
+    if (!held.has(tabId)) held.set(tabId, visit)
     void save(held)
 }
 
@@ -114,18 +144,21 @@ export async function noteTitlesRemoved(
     const held = await visits()
     const pages = await openPages(listing)
     const before = new Map(held)
-    const open = new Map(held)
+    const open = [...held]
     for (const [id, page] of pages) {
-        if (held.get(id)?.page !== page) open.set(id, { page, at: 0, recorded: true })
+        if (held.get(id)?.page !== page) open.push([id, { page, at: 0, recorded: true }])
     }
     let bySlug: Map<string, RemovedTitle[]> | undefined
     let changed = false
     for (const [tabId, visit] of open) {
-        if (visit.titleRemoved || visit.at > at) continue
+        if (visit.at > at || (visit.titleRemoved && !cameBackSince(tabId, visit))) continue
         bySlug ??= titlesBySlug(titles)
         for (const title of bySlug.get(seriesOn(visit.page, listing)) ?? []) {
             if (!(await isOnSite(title, new URL(visit.page).hostname))) continue
             visit.titleRemoved = true
+            const last = lastChange.get(tabId) ?? { order: 0 }
+            const arrived = (last.arrived ?? 0) > at ? last.arrived : undefined
+            lastChange.set(tabId, { ...last, arrived, removedOn: visit.page })
             // The tab may have been noted, moved on or closed since.
             const now = held.get(tabId)
             if (now?.page === visit.page) now.titleRemoved = true
@@ -138,34 +171,36 @@ export async function noteTitlesRemoved(
 }
 
 // The chapter pages open in tabs, asked of the browser once. What tabs do after that is taken from `lastChange`, which
-// has it as soon as the browser tells, also while a worker that starts slowly has not handled it yet.
+// has it as soon as the browser tells, also while a worker that starts slowly has not handled it yet. Told while the
+// browser answers, a change may be older or newer than the list, so the tab counts as open on both pages.
 type TabListing = {
-    tabs?: Promise<{ order: number; pages: Map<number, string> } | undefined> | undefined
+    tabs?: Promise<{ asked: number; answered: number; pages: Map<number, string> } | undefined> | undefined
     series: Map<string, string>
 }
 export const tabListing = (): TabListing => ({ series: new Map() })
 
-async function openPages(listing: TabListing): Promise<Map<number, string>> {
+async function openPages(listing: TabListing): Promise<[number, string][]> {
     const listed = await (listing.tabs ??= listTabs())
     if (!listed) listing.tabs = undefined
-    const pages = new Map(listed?.pages)
-    for (const [tabId, { order, page }] of lastChange) {
-        if (order <= (listed?.order ?? 0)) continue
-        if (page) pages.set(tabId, page)
-        else pages.delete(tabId)
+    const { asked, answered, pages } = listed ?? { asked: 0, answered: 0, pages: new Map<number, string>() }
+    const open = [...pages].filter(([tabId]) => (lastChange.get(tabId)?.order ?? 0) <= answered)
+    for (const [tabId, { order, page, was }] of lastChange) {
+        const now = page ?? (was === undefined ? undefined : pages.get(was))
+        if (order > asked && now) open.push([tabId, now])
     }
-    return pages
+    return open
 }
 
 async function listTabs() {
+    const asked = changes
     try {
         const tabs = await browser.tabs.query({})
-        const order = changes
+        const answered = changes
         const pages = new Map<number, string>()
         for (const { id, url, incognito } of tabs) {
             if (id !== undefined && url && !incognito && detectedPageFor(url)) pages.set(id, pageOf(url))
         }
-        return { order, pages }
+        return { asked, answered, pages }
     } catch {
         return undefined
     }
