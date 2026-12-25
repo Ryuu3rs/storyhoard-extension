@@ -1,5 +1,5 @@
 import type { ChapterRecord } from "@amr/contracts"
-import { stripSlugHash } from "@amr/source-engine"
+import { hasTitlePadding, stripSlugHash } from "@amr/source-engine"
 import {
     SourceChallengeError,
     SourceRequestError,
@@ -17,7 +17,13 @@ import {
     type SeenTitle
 } from "../../core/repositories/library"
 import { hasReaderValues } from "../../core/repositories/title-fields"
-import { isOnAnotherSite, setSeriesDetails, takeSeriesName, type SeriesDetails } from "../../core/repositories/titles"
+import {
+    isOnAnotherSite,
+    setSeriesDetails,
+    takeCleanName,
+    takeSeriesName,
+    type SeriesDetails
+} from "../../core/repositories/titles"
 import {
     dropRenumberedRows,
     foldMisreadRows,
@@ -39,6 +45,7 @@ import {
     isPostOutsideSeries,
     adoptFormerSeriesEntries,
     findSource,
+    getSourceById,
     isDetectedSourceId,
     isHostnameTitle,
     isProfileSource,
@@ -51,7 +58,13 @@ import {
 import { getSettings } from "../../settings"
 import { scheduleChapterListRefresh } from "../updates"
 import { fetchCoverBlob, findMissingCover, proxiedCoverUrl, takeSiteCover } from "../library"
-import { nameAsOnceCut, seriesNameFromPage, type PageNameSignals } from "./series-name"
+import {
+    isNameGivenHere,
+    nameAsOnceCut,
+    nameInSiteWords,
+    seriesNameFromPage,
+    type PageNameSignals
+} from "./series-name"
 
 // URLs currently being captured - deduplicate concurrent calls for the same URL
 // (e.g. rapid navigation events or the same URL from multiple listener paths).
@@ -271,11 +284,15 @@ async function doCaptureChapter(url: string, mayAdd: () => boolean) {
 
     // A profile (user-added) source resolves a chapter without ever reading the series page, so the
     // title it hands back is the URL slug and there is no cover. Note what is already stored so a
-    // real title/cover is neither overwritten by that placeholder nor left unfilled.
+    // real title/cover is neither overwritten by that placeholder nor left unfilled. A stored name that says
+    // the same as the slug is kept as it is written ("Keeper of ABC").
     const profileSource = isProfileSource(source.manifest.id)
     const stored = profileSource ? await db.manga.get(resolved.manga.manga.id) : undefined
-    const keepStoredIdentity = !!stored && !isPlaceholderTitle(stored.title, resolved.manga.sourceMangaId)
-    const needsMetadata = profileSource && !keepStoredIdentity
+    const needsMetadata = profileSource && (!stored || isPlaceholderName(stored, resolved.manga.sourceMangaId))
+    const keepStoredIdentity =
+        !!stored &&
+        (!needsMetadata ||
+            (/\p{Lu}/u.test(stored.title) && titleKey(stored.title) === titleKey(resolved.manga.manga.title)))
     const coverUrl = resolved.manga.manga.coverUrl
     const coverFresh = coverUrl ? await hasFreshCover(resolved.manga.manga.id, coverUrl) : false
 
@@ -594,6 +611,10 @@ export function isPlaceholderTitle(title: string, sourceMangaId: string): boolea
     return squash(title) === `titleno${squash(sourceMangaId)}`
 }
 
+// A name given on this device can equal the address too ("Lantern Keeper"), and is no placeholder.
+const isPlaceholderName = (title: LibraryManga, sourceMangaId: string): boolean =>
+    !isNameGivenHere(title) && isPlaceholderTitle(title.title, sourceMangaId)
+
 function decodedSlug(slug: string): string {
     try {
         return decodeURIComponent(slug)
@@ -608,6 +629,8 @@ export async function refreshExternalMangaMetadata(
     mangaId: string
 ): Promise<void> {
     try {
+        const named = await db.manga.get(mangaId)
+        if (named?.coverUrl && isNameGivenHere(named)) return
         const meta = await resolveMangaMetadata({
             sourceId,
             sourceMangaId: mangaInfo.sourceMangaId,
@@ -622,7 +645,7 @@ export async function refreshExternalMangaMetadata(
         // The stored title is read again first: the reader's own page may have named it while
         // the series page was being fetched, and that name is not traded for this one.
         const stored = await db.manga.get(mangaId)
-        const storedIsPlaceholder = !stored || isPlaceholderTitle(stored.title, mangaInfo.sourceMangaId)
+        const storedIsPlaceholder = !stored || isPlaceholderName(stored, mangaInfo.sourceMangaId)
         if (meta.title && !isSlugLikeTitle(meta.title) && storedIsPlaceholder) {
             details.name = {
                 title: meta.title,
@@ -663,7 +686,39 @@ async function readPageName(tabId: number, pageUrl: URL): Promise<PageNameSignal
     }
 }
 
-const isNamedByPage = (title: LibraryManga): boolean => title.pageName !== undefined && title.pageName === title.title
+const asKey = (name: string): string => name.toLocaleLowerCase("en").replace(/\s+/g, " ")
+
+// A title whose saved name can have a site's words around it. A name out of a catalog or typed by the reader has none,
+// and a built-in source gives its own again at every visit. Longer names than any page text is read in stay as they are.
+const canHaveSiteWords = (title: LibraryManga): boolean =>
+    title.title.length <= 400 &&
+    hasTitlePadding(title.title) &&
+    !title.displayTitle &&
+    title.sourceMangaId !== undefined &&
+    !/^(?:anilist|import|weeb):/.test(title.id) &&
+    (isProfileSource(title.sourceId) || getSourceById(title.sourceId) === undefined)
+
+// Gives the title its real name back, as far as its address or the given page shows it. The name it has now, if any.
+async function takeOffSiteWords(
+    title: LibraryManga,
+    page?: { host: string; signals: PageNameSignals }
+): Promise<string | undefined> {
+    const { sourceMangaId: slug = "", sourceId } = title
+    const name = nameInSiteWords(title.title, { slug, host: page?.host ?? "" }, page?.signals)
+    if (!name || !(await takeCleanName(title.id, title.title, { title: name, normalizedTitle: asKey(name) }))) return
+    diag.info("capture", "Site words taken off a saved name", { source: sourceId, title: name })
+    return name
+}
+
+// What a saved name with a site's words in front starts with, as the library's name index has it.
+const SITE_WORDS_IN_FRONT = ["[", "(", "manga", "manhwa", "manhua", "web", "comic", "light novel", "novel", "read"]
+
+// Titles saved before a page's name was read without the site's words, also on a device that still saves them so, get
+// their real name back where their address shows it, without waiting for a visit.
+export async function cleanSavedNames(): Promise<void> {
+    const found = await db.manga.where("normalizedTitle").startsWithAnyOf(SITE_WORDS_IN_FRONT).toArray()
+    for (const title of found.filter(canHaveSiteWords)) await takeOffSiteWords(title)
+}
 
 // The name an older release cut, when the library holds a title under it and none under the whole one but those their
 // page named, which take the cut name as well. Titles of the same series on two sites are one entry by their name, so a
@@ -679,7 +734,7 @@ async function storedCutName(
     const others = (await db.manga.toArray()).filter(row => row.id !== mangaId)
     const namedElsewhere = (row: LibraryManga): boolean =>
         synced && !!row.sourceMangaId && nameAsOnceCut(row.title, row.sourceMangaId) !== undefined
-    const keepsName = (row: LibraryManga): boolean => !isNamedByPage(row) && !namedElsewhere(row)
+    const keepsName = (row: LibraryManga): boolean => !isNameGivenHere(row) && !namedElsewhere(row)
     if (others.some(row => titleKey(row.title) === titleKey(name) && keepsName(row))) return undefined
     return others.find(row => titleKey(row.title) === titleKey(cut))?.title
 }
@@ -688,16 +743,13 @@ async function storedCutName(
 // second site whose page does not say. The titles named in full by their own page here then take the cut name, so the
 // series is one entry whichever came first. A name from anywhere else is never touched.
 export async function joinCutNames({ synced = false } = {}): Promise<void> {
-    for (const title of await db.manga.filter(isNamedByPage).toArray()) {
+    for (const title of await db.manga.filter(row => isNameGivenHere(row)).toArray()) {
         const ids = { mangaId: title.id, sourceMangaId: title.sourceMangaId ?? "" }
         const cut = await storedCutName(title.title, ids, synced)
         if (cut === undefined) continue
         await db.transaction("rw", db.manga, async () => {
             if ((await db.manga.get(title.id))?.title !== title.title) return
-            await takeSeriesName(title.id, {
-                title: cut,
-                normalizedTitle: cut.toLocaleLowerCase("en").replace(/\s+/g, " ")
-            })
+            await takeSeriesName(title.id, { title: cut, normalizedTitle: asKey(cut) })
         })
     }
 }
@@ -708,7 +760,8 @@ const pageNameSettled = new Set<string>()
 // Names a title still called after its address from the series name the reader's own page shows. The user's
 // tab is already past any challenge the series page fetch runs into, so it is the one place the name can
 // always be read. Only a placeholder is replaced, checked again in the write, so a real name is never
-// overwritten. "renamed" and "kept" end the attempts; "unread" means the page had no name to give yet.
+// overwritten, but a name saved with a site's words around it gets them taken off, once per title where only the page
+// tells them from the name. "renamed" and "kept" end the attempts; "unread" means the page had no name to give yet.
 export async function nameTitleFromPage(input: {
     tabId: number
     pageUrl: string
@@ -723,26 +776,36 @@ export async function nameTitleFromPage(input: {
     }
     const stored = await db.manga.get(input.mangaId)
     if (!stored) return { outcome: "kept" }
-    if (!isPlaceholderTitle(stored.title, input.sourceMangaId)) {
-        if (isNamedByPage(stored)) await joinCutNames()
-        return { outcome: "kept" }
-    }
+    const isPlaceholder = isPlaceholderName(stored, input.sourceMangaId)
     const settledKey = `${input.mangaId}\n${stored.title}`
+    if (!isPlaceholder) {
+        const canClean = canHaveSiteWords(stored)
+        const cleaned = canClean ? await takeOffSiteWords(stored) : undefined
+        if (cleaned) return { outcome: "renamed", title: cleaned }
+        if (isNameGivenHere(stored) && nameAsOnceCut(stored.title, input.sourceMangaId) !== undefined) {
+            await joinCutNames()
+        }
+        if (!canClean || stored.pageName !== undefined) return { outcome: "kept" }
+    }
     if (pageNameSettled.has(settledKey)) return { outcome: "kept" }
     const signals = await readPageName(input.tabId, pageUrl)
     if (!signals) return { outcome: "unread" }
+    if (!isPlaceholder) {
+        const cleaned = await takeOffSiteWords(stored, { host: pageUrl.hostname, signals })
+        if (cleaned) return { outcome: "renamed", title: cleaned }
+        pageNameSettled.add(settledKey)
+        return { outcome: "kept" }
+    }
     const shown = seriesNameFromPage(signals, { slug: input.sourceMangaId, host: pageUrl.hostname })
     if (!shown) return { outcome: "unread" }
     const name = (await storedCutName(shown, input)) ?? shown
-    const sameName = (a: string, b: string): boolean =>
-        a.toLocaleLowerCase("en").replace(/\s+/g, " ") === b.toLocaleLowerCase("en").replace(/\s+/g, " ")
     const renamed = await db.transaction("rw", db.manga, async () => {
         const row = await db.manga.get(input.mangaId)
-        if (!row || !isPlaceholderTitle(row.title, input.sourceMangaId) || sameName(row.title, name)) return false
+        if (!row || !isPlaceholderName(row, input.sourceMangaId) || asKey(row.title) === asKey(name)) return false
         await trackTitles([input.mangaId], () =>
             db.manga.update(input.mangaId, {
                 title: name,
-                normalizedTitle: name.toLocaleLowerCase("en").replace(/\s+/g, " "),
+                normalizedTitle: asKey(name),
                 ...(nameAsOnceCut(name, input.sourceMangaId) !== undefined ? { pageName: name } : {})
             })
         )

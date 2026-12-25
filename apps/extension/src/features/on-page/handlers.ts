@@ -590,14 +590,10 @@ export const readerHandlers: HandlerMap = {
                 return { ...onSite, retry: false }
             }
         }
-        // The page the visit came from names its series better than its address does.
+        // The page the visit came from names its series better than its address does, or than a name saved with the
+        // site's words around it.
         const tabId = ctx.sender?.tab?.id
-        if (
-            tracked.tracked &&
-            !tracked.onAnotherSite &&
-            tabId !== undefined &&
-            isPlaceholderTitle(tracked.title, page.sourceMangaId)
-        ) {
+        if (tracked.tracked && !tracked.onAnotherSite && tabId !== undefined) {
             const named = await nameTitleFromPage({
                 tabId,
                 pageUrl: request.url,

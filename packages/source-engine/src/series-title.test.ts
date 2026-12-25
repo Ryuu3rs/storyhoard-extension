@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest"
-import { isTitlePadding, tidySeriesTitle } from "./series-title"
+import { hasTitlePadding, isTitlePadding, tidySeriesTitle } from "./series-title"
 
 describe("tidySeriesTitle", () => {
     it("drops a leading bracketed type tag and the separator after it", () => {
@@ -112,5 +112,23 @@ describe("isTitlePadding", () => {
         expect(isTitlePadding("Re:Monster")).toBe(false)
         expect(isTitlePadding("Free!")).toBe(false)
         expect(isTitlePadding("Readers")).toBe(false)
+    })
+})
+
+describe("hasTitlePadding", () => {
+    it("is true for a name with a tag in front, or a type or reading word at either end", () => {
+        expect(hasTitlePadding("[Manga]: Lantern Keeper")).toBe(true)
+        expect(hasTitlePadding("Manga Lantern Keeper")).toBe(true)
+        expect(hasTitlePadding("Lantern Keeper Light Novel")).toBe(true)
+        expect(hasTitlePadding("Read Lantern Keeper for Free")).toBe(true)
+    })
+
+    it("is false for a name without them, and for one that is nothing else", () => {
+        expect(hasTitlePadding("Lantern Keeper")).toBe(false)
+        expect(hasTitlePadding("The Manga Shop")).toBe(false)
+        expect(hasTitlePadding("Lantern Keeper (Manga)")).toBe(false)
+        expect(hasTitlePadding("Mangaka of the North")).toBe(false)
+        expect(hasTitlePadding("Manga")).toBe(false)
+        expect(hasTitlePadding("[Manga]")).toBe(false)
     })
 })

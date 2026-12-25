@@ -2,6 +2,9 @@ import "fake-indexeddb/auto"
 import { beforeEach, describe, expect, it, vi } from "vitest"
 import { createAdapterFromProfile, parseProfile } from "@amr/source-engine"
 import { db, type LibraryManga } from "../../core/db/database"
+import { databaseQuiet, skipPauses } from "../../test-support/skip-pauses"
+
+skipPauses(5000)
 
 const SOURCE_ID = "reader-demo.net"
 const ORIGIN = "https://reader-demo.net"
@@ -48,8 +51,14 @@ vi.mock("../../settings", () => ({ getSettings: async () => ({ autoAdd: true, ma
 vi.mock("../updates/chapter-cache", () => ({ scheduleChapterListRefresh: vi.fn() }))
 vi.mock("../library/covers", () => ({ fetchCoverBlob: vi.fn() }))
 
-const { captureChapter, nameTitleFromPage, joinCutNames, nameTitleFromTab, refreshExternalMangaMetadata } =
-    await import("./capture")
+const {
+    captureChapter,
+    cleanSavedNames,
+    nameTitleFromPage,
+    joinCutNames,
+    nameTitleFromTab,
+    refreshExternalMangaMetadata
+} = await import("./capture")
 
 const TAB_ID = 7
 const chapterAt = (slug: string, n: number) => `${ORIGIN}/comics/${slug}/chapter/${n}`
@@ -62,7 +71,7 @@ function showPage(page: Page): void {
     executeScript.mockResolvedValue([{ result: page }])
 }
 
-async function seedTitle(slug: string, title: string): Promise<void> {
+async function seedTitle(slug: string, title: string, more: Partial<LibraryManga> = {}): Promise<void> {
     const manga: LibraryManga = {
         id: mangaIdOf(slug),
         title,
@@ -74,7 +83,8 @@ async function seedTitle(slug: string, title: string): Promise<void> {
         authors: [],
         status: "unknown",
         addedAt: 1,
-        updatedAt: 1
+        updatedAt: 1,
+        ...more
     }
     await db.manga.put(manga)
 }
@@ -334,5 +344,124 @@ describe("the series page fetch after the page named the title", () => {
         )
 
         expect((await db.manga.get(mangaIdOf(slug)))?.title).toBe("Tide Singer of the North")
+    })
+})
+
+describe("a name saved with the site's words around it", () => {
+    const saved = (name: string) => `[Manga]: Manga ${name} Read`
+    const row = (slug: string) => db.manga.get(mangaIdOf(slug))
+    const nameOf = async (slug: string) => (await row(slug))?.title
+    const visit = async (slug: string, chapter: number, page: Omit<Page, "url"> = {}) => {
+        showPage({ url: chapterAt(slug, chapter), ...page })
+        await captureChapter(chapterAt(slug, chapter))
+        await databaseQuiet()
+        await nameTitleFromTab(TAB_ID, chapterAt(slug, chapter))
+        await databaseQuiet()
+    }
+    // How a page of such a site shares a chapter.
+    const shared = (name: string, heading: string) => ({
+        ogTitle: `${name} Chapter 2 - Reader Demo`,
+        docTitle: `${name} Chapter 2 - Reader Demo`,
+        siteName: "Reader Demo",
+        heading
+    })
+
+    it("gets its real name at the next visit, though the page still shares it the old way", async () => {
+        await seedTitle("lantern-keeper", saved("Lantern Keeper"))
+        await visit("lantern-keeper", 2, shared(saved("Lantern Keeper"), "Chapter 2"))
+        expect(await row("lantern-keeper")).toMatchObject({
+            title: "Lantern Keeper",
+            normalizedTitle: "lantern keeper",
+            lastReadChapterNumber: 2
+        })
+    })
+
+    it("keeps its own capitals from then on, whatever the page and the series page show", async () => {
+        await seedTitle("keeper-of-abc", saved("Keeper of ABC"))
+        await cleanSavedNames()
+        expect(await nameOf("keeper-of-abc")).toBe("Keeper of ABC")
+        const seriesPage = [undefined, "Read Keeper of ABC Manga Online", "The Keeper of ABC"]
+        for (const [index, title] of seriesPage.entries()) {
+            if (title) sources.resolveMangaMetadata.mockResolvedValue({ title })
+            await visit("keeper-of-abc", index + 2, shared(saved("Keeper of ABC"), `Chapter ${index + 2}`))
+            await cleanSavedNames()
+            expect(await nameOf("keeper-of-abc"), String(title)).toBe("Keeper of ABC")
+        }
+        expect(sources.resolveMangaMetadata).not.toHaveBeenCalled()
+    })
+
+    it("keeps its capitals when the name came from another device", async () => {
+        await seedTitle("keeper-of-abc", "Keeper of ABC")
+        await visit("keeper-of-abc", 2)
+        expect(await nameOf("keeper-of-abc")).toBe("Keeper of ABC")
+    })
+
+    it("a title named after its address still takes the name of its series page or its own page", async () => {
+        await seedTitle("keeper-of-abc", "Keeper Of Abc")
+        sources.resolveMangaMetadata.mockResolvedValueOnce({ title: "The Keeper of ABC" })
+        await visit("keeper-of-abc", 2)
+        expect(await nameOf("keeper-of-abc")).toBe("The Keeper of ABC")
+        await seedTitle("lantern-keeper", "Lantern Keeper")
+        await visit("lantern-keeper", 2, shared("The Lantern Keeper", "The Lantern Keeper"))
+        expect(await nameOf("lantern-keeper")).toBe("The Lantern Keeper")
+    })
+
+    it.each(["Blade Song Online Chapter 2", "Blade Song Online", "Chapter 2", ""])(
+        "a real name whose address leaves its last word out is kept, main heading '%s'",
+        async heading => {
+            await seedTitle("blade-song", "Blade Song Online")
+            await visit("blade-song", 2, shared("Blade Song Online", heading))
+            expect(await nameOf("blade-song")).toBe("Blade Song Online")
+        }
+    )
+
+    it("loses a last site word its page's main heading leaves out, and that page is read once", async () => {
+        await seedTitle("tide-singer", "Tide Singer Webtoon")
+        await visit("tide-singer", 2, shared("Tide Singer Webtoon", "Tide Singer"))
+        expect(await row("tide-singer")).toMatchObject({ title: "Tide Singer", pageName: "Tide Singer" })
+
+        await seedTitle("harbor-lights", "Harbor Lights Webtoon")
+        const page = shared("Harbor Lights Webtoon", "Harbor Lights Webtoon")
+        executeScript.mockClear()
+        for (const chapter of [2, 3, 4]) await visit("harbor-lights", chapter, page)
+        expect(await nameOf("harbor-lights")).toBe("Harbor Lights Webtoon")
+        expect(executeScript).toHaveBeenCalledTimes(1)
+    })
+
+    it("tries again when the page could not be read yet", async () => {
+        await seedTitle("ember-road", "Ember Road Manga")
+        const { ogTitle, heading } = shared("Ember Road Manga", "Ember Road")
+        executeScript.mockResolvedValue([])
+        await nameTitleFromTab(TAB_ID, chapterAt("ember-road", 2))
+        expect(await nameOf("ember-road")).toBe("Ember Road Manga")
+        await visit("ember-road", 2, { ogTitle, heading })
+        expect(await nameOf("ember-road")).toBe("Ember Road")
+    })
+
+    it.each([
+        ["a name its reader typed", { displayTitle: "My Keeper" }],
+        ["a title from a catalog", { id: "anilist:9", sourceId: "anilist.co" }],
+        ["an imported title", { id: "import:9", sourceId: "import" }],
+        ["a title found on the account's site", { id: "weeb:9", sourceId: "weeb.ltd" }],
+        ["a title without an address of its own", { sourceMangaId: undefined as never }],
+        ["a name longer than any page text", { title: `[Manga]: ${"Lantern Keeper ".repeat(40)}` }]
+    ] satisfies [string, Partial<LibraryManga>][])("leaves %s alone", async (_, more) => {
+        await seedTitle("lantern-keeper", saved("Lantern Keeper"), more)
+        const before = await db.manga.toArray()
+        await cleanSavedNames()
+        expect(await db.manga.toArray()).toEqual(before)
+    })
+
+    it("a name that changed while it was looked at is not written over", async () => {
+        await seedTitle("lantern-keeper", saved("Lantern Keeper"))
+        const stale = await db.manga.toArray()
+        await db.manga.update(mangaIdOf("lantern-keeper"), { title: "Another Name", normalizedTitle: "another name" })
+        const query = db.manga.where.bind(db.manga)
+        vi.spyOn(db.manga, "where").mockImplementationOnce(((index: string) => {
+            query(index)
+            return { startsWithAnyOf: () => ({ toArray: async () => stale }) }
+        }) as never)
+        await cleanSavedNames()
+        expect(await nameOf("lantern-keeper")).toBe("Another Name")
     })
 })

@@ -31,7 +31,7 @@ type SavedDatabase = { name: string; version: number; stores: SavedStore[] }
 export type SavedDevice = { at: number; databases: SavedDatabase[]; storage: Record<string, unknown> }
 
 // A page of the fake web. A `reader` page looks like a chapter to the extension's page check.
-export type WebPage = { title: string; links: { href: string; text: string }[]; reader?: boolean }
+export type WebPage = { title: string; heading?: string; links: { href: string; text: string }[]; reader?: boolean }
 export type Web = {
     page: (url: string) => WebPage | undefined
     // The account server, asked for every address under /api/.
@@ -268,15 +268,16 @@ export async function startWorker(load: () => Promise<unknown>, web: Web, device
 export type WholeWorker = Awaited<ReturnType<typeof startWorker>>
 
 const escaped = (text: string) => text.replaceAll("&", "&amp;").replaceAll('"', "&quot;").replaceAll("<", "&lt;")
-const htmlOf = ({ title, links }: WebPage) =>
-    `<html><head><title>${escaped(title)}</title><meta property="og:title" content="${escaped(title)}"></head><body>${links
-        .map(({ href, text }) => `<a href="${escaped(href)}">${escaped(text)}</a>`)
-        .join("")}</body></html>`
+const htmlOf = ({ title, heading, links }: WebPage) =>
+    `<html><head><title>${escaped(title)}</title><meta property="og:title" content="${escaped(title)}"></head><body>${
+        heading === undefined ? "" : `<h1>${escaped(heading)}</h1>`
+    }${links.map(({ href, text }) => `<a href="${escaped(href)}">${escaped(text)}</a>`).join("")}</body></html>`
 
-const signalsOf = (url: string, { title, links, reader }: WebPage) => ({
+const signalsOf = (url: string, { title, heading, links, reader }: WebPage) => ({
     url,
     ogTitle: title,
     docTitle: title,
+    ...(heading === undefined ? {} : { heading }),
     links,
     images: [],
     largeImages: reader ? 5 : 0,

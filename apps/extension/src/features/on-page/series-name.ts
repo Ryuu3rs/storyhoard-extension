@@ -5,13 +5,17 @@
 // moment...") being taken for the series.
 
 import {
+    hasTitlePadding,
     hintedSeriesTitle,
     isTitlePadding,
+    seriesSlugKey,
     stripSlugHash,
     tidySeriesTitle,
     type SeriesTitleHints
 } from "@amr/source-engine"
+import type { LibraryManga } from "../../core/db/database"
 import { sanitizePageText } from "../../core/page-text"
+import { titleKey } from "../../core/work-identity"
 
 export type PageNameSignals = {
     ogTitle?: string | undefined
@@ -176,6 +180,17 @@ export function nameAsOnceCut(name: string, slug: string): string | undefined {
     return cut && cut !== name ? cut : undefined
 }
 
+// Whether the title's name was given on this device, out of its page or its old name, or cut from the one the account
+// has (`accountName`). No reader chose such a name.
+export function isNameGivenHere(
+    title: Pick<LibraryManga, "title" | "pageName" | "sourceMangaId">,
+    accountName?: string
+): boolean {
+    if (title.pageName !== undefined && title.pageName === title.title) return true
+    const cut = accountName ? nameAsOnceCut(accountName, title.sourceMangaId ?? "") : undefined
+    return cut !== undefined && titleKey(cut) === titleKey(title.title)
+}
+
 // The keys a part naming the site itself has: og:site_name, and the host with and without its suffix.
 function siteKeys(host: string, siteName: string | undefined): Set<string> {
     const bare = host.toLowerCase().replace(/^www\./, "")
@@ -287,4 +302,47 @@ export function seriesNameFromPage(
         }
     }
     return undefined
+}
+
+const plain = (value: string): string => value.normalize("NFKD").replace(/\p{M}+/gu, "")
+
+function holdsWords(text: string, name: string): boolean {
+    const words = new Set(wordsOf(plain(text)))
+    return wordsOf(plain(name)).every(word => words.has(word))
+}
+const spells = (text: string, name: string): boolean => keyOf(plain(text)).includes(keyOf(plain(name)))
+
+// The name the title's own address spells, also without the folders, the number or the code a site puts in front.
+function nameInAddress(title: string, slug: string): string | undefined {
+    const own = slug.slice(slug.lastIndexOf("/") + 1)
+    for (const form of [slug, own, own.replace(NUMBER_ID, ""), seriesSlugKey(own)]) {
+        const name = hintedSeriesTitle(title, { slug: form })
+        if (name) return name
+    }
+    return undefined
+}
+
+// The real name in a stored one that still has a site's words around it ("[Manga]: Manga Lantern Keeper Read"), or
+// undefined when nothing shows which words are the site's. A tag is never part of a name. A bare word can be ("Sword
+// World Online"), so without the page the address has to spell what is left of a tagged name, or of one with such words
+// at both ends. On its page, the main heading has to name the series without words that a share title there has.
+export function nameInSiteWords(
+    stored: string,
+    { slug, host }: { slug: string; host: string },
+    page?: PageNameSignals
+): string | undefined {
+    const bare = tidySeriesTitle(stored)
+    const tagged = bare !== stored.trim()
+    const spelled = nameInAddress(bare, slug)
+    if (spelled && (tagged || (!bare.startsWith(spelled) && !bare.endsWith(spelled)))) return spelled
+
+    const shown = [decodeSlug(slug), page?.heading ?? ""]
+    if (tagged && (!hasTitlePadding(bare) || shown.some(text => spells(text, bare)))) return bare
+    if (!page || shown.some(text => holdsWords(text, bare) || spells(text, bare))) return undefined
+    const shared = [page.ogTitle, page.docTitle].flatMap(text => (text ?? "").split(SEPARATOR))
+    if (!tagged && !shared.some(part => holdsWords(part, bare))) return undefined
+    // An address that has no word of the saved name says as little about the heading as a number.
+    const known = slugWords(slug).some(word => holdsWords(bare, word)) ? slug : "0"
+    const heading = seriesNameFromPage({ heading: page.heading, siteName: page.siteName }, { slug: known, host })
+    return heading && hintedSeriesTitle(bare, { slug: wordsOf(heading).join("-") })
 }

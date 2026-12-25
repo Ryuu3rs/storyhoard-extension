@@ -1,5 +1,4 @@
 import { normalizeTitle } from "@amr/normalize"
-import { titleKey } from "../../core/work-identity"
 import {
     CLOCK_SKEW_MS,
     clampTimestamp,
@@ -70,7 +69,7 @@ import {
 import { accountAlarmName, configureAccountAlarm } from "../../background/alarms"
 import { userSourcesReady } from "../../background/user-sources-ready"
 import { followedSourceForDetected, identifyUnder, isDetectedSourceId } from "../sources"
-import { joinCutNames, nameAsOnceCut, noteTitlesRemoved, tabListing } from "../on-page"
+import { cleanSavedNames, isNameGivenHere, joinCutNames, noteTitlesRemoved, tabListing } from "../on-page"
 import { diag } from "../../core/log"
 import { fromExtensionPage, type HandlerMap } from "../../background/handler-types"
 import { communityAllowed, getCommunityProfile } from "../community"
@@ -819,6 +818,7 @@ async function syncOnce(run: AccountRun, token: string): Promise<AccountProfile>
         }
         pendingPromotions = undefined
         await commit(() => promoteQueued(queued))
+        await commit(cleanSavedNames)
         await commit(() => joinCutNames({ synced: true }))
         // The pulled rows are already merged and their shadows saved, so a push failing below doesn't send
         // this run back over them.
@@ -977,8 +977,7 @@ async function syncOnce(run: AccountRun, token: string): Promise<AccountProfile>
                 clientUpdatedAt: Math.max(current.clientUpdatedAt, manga.sourceRestoredAt ?? 0),
                 ...(freshReAdds.has(manga.id) ? { deleted: false } : {})
             }
-            const cut = shadow?.title ? nameAsOnceCut(shadow.title, manga.sourceMangaId ?? "") : undefined
-            const joinedName = cut !== undefined && titleKey(cut) === titleKey(manga.title)
+            const joinedName = isNameGivenHere(manga, shadow?.title)
             let row = shadow ? buildPatch(current, shadow, now, { joinedName }) : whole
             // The account names another source and this row is not moving it, so this device's chapter count is
             // not sent to it.

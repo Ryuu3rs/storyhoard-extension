@@ -92,6 +92,12 @@ function paddingVariants(title: string): Array<{ text: string; key: string; stri
     return variants.sort((a, b) => a.strips - b.strips)
 }
 
+// True when a title begins or ends in words that can be a site's: a type tag, a type word or a reading word.
+export function hasTitlePadding(title: string): boolean {
+    const tagless = withoutTypeTag(title)
+    return tagless !== title.trim() || paddingVariants(tagless).length > 1
+}
+
 function headingTarget(heading: string | undefined): { text: string; key: string } | undefined {
     if (!heading) return undefined
     const text = withoutTypeTag(heading)

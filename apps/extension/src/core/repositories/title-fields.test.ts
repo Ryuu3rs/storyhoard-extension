@@ -410,6 +410,12 @@ const INTENT_CASES: IntentCase[] = [
         changes: ["title", "normalizedTitle", "pageName"]
     },
     {
+        name: "takeCleanName",
+        write: id => intents.takeCleanName(id, "Night Walker", { title: "Night", normalizedTitle: "night" }),
+        changes: ["title", "normalizedTitle", "pageName"],
+        from: row => without(row, "displayTitle") as LibraryManga
+    },
+    {
         name: "recordMetadataLookup",
         write: id =>
             intents.recordMetadataLookup(

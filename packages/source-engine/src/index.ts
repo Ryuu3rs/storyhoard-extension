@@ -30,7 +30,13 @@ export { interpolate, InterpolationError, type InterpolationScope } from "./inte
 export { seriesNameFromSlug, seriesSlugKey, stripSlugHash } from "./slug"
 export { samplePathOf } from "./sample-path"
 export { withEveryChapterForm } from "./every-chapter-form"
-export { hintedSeriesTitle, isTitlePadding, tidySeriesTitle, type SeriesTitleHints } from "./series-title"
+export {
+    hasTitlePadding,
+    hintedSeriesTitle,
+    isTitlePadding,
+    tidySeriesTitle,
+    type SeriesTitleHints
+} from "./series-title"
 export { probeSource, type ProbeReport, type ProbeStage } from "./probe"
 export {
     draftProfileFromSignals,

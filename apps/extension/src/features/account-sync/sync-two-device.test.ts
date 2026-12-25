@@ -66,6 +66,17 @@ vi.mock("../anilist/anilist", async importOriginal => ({
     ...aniList
 }))
 
+// A device still on 0.35.3: it takes no site words off a saved name and tells the account of no name given here.
+const release = vi.hoisted(() => ({ old: false }))
+vi.mock("../on-page", async importOriginal => {
+    const original = await importOriginal<typeof import("../on-page")>()
+    return {
+        ...original,
+        cleanSavedNames: async () => (release.old ? undefined : original.cleanSavedNames()),
+        isNameGivenHere: (...asked: Parameters<typeof original.isNameGivenHere>) =>
+            !release.old && original.isNameGivenHere(...asked)
+    }
+})
 vi.stubGlobal("browser", fakeBrowser)
 storageReturnsCopies()
 const fetchMock = vi.fn<typeof fetch>()
@@ -82,7 +93,7 @@ const { resolveChapterUrl, findSource, listChaptersForSource, resolveCoverFor, r
     await import("../sources/sources")
 const { fetchCoverBlob } = await import("../library/covers")
 const { resolveMetadata } = await import("../metadata")
-const { refreshExternalMangaMetadata } = await import("../on-page")
+const { cleanSavedNames, refreshExternalMangaMetadata } = await import("../on-page")
 const { nameTitleFromPage, repairSiteWideStubs } = await import("../on-page/capture")
 const { resolveSource } = await import("../titles/source-resolver")
 const { importHandlers } = await import("../imports/handlers")
@@ -6530,6 +6541,170 @@ describe("one series on two sites, on a device with this version and one that st
         for (const { manga } of [a, b]) {
             expect(manga.find(row => row.id === "here")!.title).toBe("Sword World Online")
         }
+    })
+})
+
+describe("a title saved with its site's words around the name", () => {
+    const SLUG = "lantern-keeper"
+    const SAVED = "[Manga]: Manga Lantern Keeper Read"
+    const NAME = "Lantern Keeper"
+    const named = (name: string) => ({ title: name, normalizedTitle: name.toLowerCase() })
+    const saved = (more: Partial<LibraryManga> = {}) =>
+        title(SLUG, { ...named(SAVED), sourceMangaId: SLUG, lastReadChapterNumber: 4, lastReadAt: 1, ...more })
+    const nameOn = ({ manga }: Device) => manga.find(row => row.id === SLUG)?.title
+    const names = (...devices: Device[]) => [...devices.map(nameOn), account.rows.get(SLUG)?.title]
+    const clean = (device: Device) =>
+        on(device, () => {
+            tick()
+            return cleanSavedNames()
+        })
+    const asReleased = async <T>(act: () => Promise<T>): Promise<T> => {
+        release.old = true
+        return act().finally(() => (release.old = false))
+    }
+    const syncReleased = (device: Device) => asReleased(() => sync(device))
+    // Both devices hold the saved name, synced by 0.35.3.
+    const startReleased = async (...rows: LibraryManga[]) => {
+        const devices = await asReleased(() => startWith(saved(), ...rows))
+        expect(names(...devices)).toEqual([SAVED, SAVED, SAVED])
+        return devices
+    }
+    // A chapter opened on 0.35.3: a name equal to the address is traded for the one its series page has.
+    const visitReleased = (device: Device, chapter: number) =>
+        on(device, async () => {
+            await readHere(SLUG, chapter)
+            if ((await db.manga.get(SLUG))!.title === NAME) await titles.setSeriesDetails(SLUG, { name: named(SAVED) })
+        })
+
+    it.each(SEEDS)("gets one real name everywhere, with nothing left to send (seed %i)", async seed => {
+        const [a, b] = await startReleased()
+        const steps = [
+            () => clean(a),
+            () => clean(b),
+            () => sync(a),
+            () => sync(b),
+            () => on(b, () => readHere(SLUG, 9))
+        ]
+        for (const step of shuffle(steps, rng(seed))) await step()
+        await converge(a, b)
+        expect(names(a, b)).toEqual([NAME, NAME, NAME])
+        for (const device of [a, b]) {
+            expect(device.manga[0]!.lastReadChapterNumber).toBe(9)
+            await settled(device)
+        }
+    })
+
+    it.each(SEEDS)("stays removed when B removes it while A cleans it (seed %i)", async seed => {
+        const [a, b] = await startReleased()
+        const steps = [() => clean(a), () => on(b, () => removeHere(SLUG)), () => sync(a), () => sync(b)]
+        for (const step of shuffle(steps, rng(seed))) await step()
+        await converge(a, b)
+        expect([a.manga.length, b.manga.length, account.live().size]).toEqual([0, 0, 0])
+    })
+
+    it("stays removed when the clean name reaches the account before the removal, and after it", async () => {
+        for (const removedFirst of [true, false]) {
+            account = new FakeAccount()
+            const [a, b] = await startReleased()
+            await on(b, () => removeHere(SLUG))
+            await clean(a)
+            for (const device of removedFirst ? [b, a] : [a, b]) await sync(device)
+            await converge(b, a)
+            const left = [a.manga.length, b.manga.length, account.live().size]
+            expect(left, `removal sent first: ${removedFirst}`).toEqual([0, 0, 0])
+        }
+    })
+
+    it("keeps its place in the list on the other device", async () => {
+        const [a, b] = await startReleased(title("later"))
+        const placeOn = ({ manga }: Device) => manga.find(row => row.id === SLUG)!.updatedAt
+        const before = placeOn(b)
+        await clean(a)
+        expect(placeOn(a)).toBe(before)
+        await converge(a, b)
+        expect(names(a, b)).toEqual([NAME, NAME, NAME])
+        expect(placeOn(b)).toBeLessThanOrEqual(before + 1)
+    })
+
+    it("is clean again after every sync beside a device on 0.35.3, which sends nothing without a visit", async () => {
+        const [a, released] = await startReleased()
+        await sync(a)
+        await syncReleased(released)
+        for (const chapter of [5, 6, 7]) {
+            await visitReleased(released, chapter)
+            await syncReleased(released)
+            await sync(a)
+            await syncReleased(released)
+            expect(names(a, released), `chapter ${chapter}`).toEqual([NAME, NAME, NAME])
+        }
+        const sent = account.answers.length
+        for (let round = 0; round < 3; round++) {
+            await sync(a)
+            await syncReleased(released)
+        }
+        expect(account.answers.length).toBe(sent)
+        await converge(a, released)
+        expect(names(a, released)).toEqual([NAME, NAME, NAME])
+        for (const device of [a, released]) await settled(device)
+    })
+
+    it("is cleaned on a device linked afterwards, though the account's row is newer", async () => {
+        const [, released] = await startReleased()
+        await on(released, () => readHere(SLUG, 9))
+        await syncReleased(released)
+        const a = newDevice("A")
+        a.manga = [saved({ addedAt: 1_800_000_000_000, updatedAt: 1_800_000_000_000 })]
+        await clean(a)
+        expect(nameOn(a)).toBe(NAME)
+        await sync(a)
+        await sync(a)
+        expect(names(a)).toEqual([NAME, NAME])
+        expect(a.manga[0]!.lastReadChapterNumber).toBe(9)
+    })
+
+    it.each(SEEDS)("never loses the name its reader typed on the account (seed %i)", async seed => {
+        const [a, b] = await startReleased()
+        const rename = async () => {
+            const row = account.rows.get(SLUG)!
+            account.rows.set(SLUG, { ...row, displayTitle: "My Lantern", seq: ++account.seq })
+        }
+        const steps = [() => clean(a), rename, () => sync(a), () => sync(b), () => clean(b)]
+        for (const step of shuffle(steps, rng(seed))) await step()
+        await converge(a, b)
+        for (const { manga } of [a, b]) expect(manga[0]!.displayTitle).toBe("My Lantern")
+        expect(new Set(names(a, b)).size).toBe(1)
+        for (const device of [a, b]) await settled(device)
+    })
+
+    // The series page's own heading has a word of the site's that the chapter page's has not.
+    it.each(SEEDS)("keeps one name when a site's two pages disagree on it (seed %i)", async seed => {
+        const [a, b] = await startReleased()
+        const visit = (device: Device, chapter: number) =>
+            on(device, async () => {
+                await readHere(SLUG, chapter)
+                vi.mocked(resolveMangaMetadata).mockResolvedValueOnce({ title: `${NAME} Manga` } as never)
+                const mangaUrl = `https://demo.example/manga/${SLUG}`
+                await refreshExternalMangaMetadata("demo", { sourceMangaId: SLUG, mangaUrl }, SLUG)
+                vi.mocked(resolveMangaMetadata).mockReset()
+                const pageUrl = chapterUrl(SLUG, chapter)
+                const signals = {
+                    url: pageUrl,
+                    ogTitle: `${NAME} Manga Chapter ${chapter}`,
+                    heading: `${NAME} Chapter ${chapter}`
+                }
+                vi.stubGlobal("browser", {
+                    ...fakeBrowser,
+                    scripting: { executeScript: async () => [{ result: signals }] }
+                })
+                await nameTitleFromPage({ tabId: 1, pageUrl, mangaId: SLUG, sourceMangaId: SLUG }).finally(() =>
+                    vi.stubGlobal("browser", fakeBrowser)
+                )
+            })
+        const steps = [5, 6, 7, 8].map(chapter => () => visit(chapter % 2 ? a : b, chapter))
+        for (const step of shuffle([...steps, () => sync(a), () => sync(b)], rng(seed))) await step()
+        await converge(a, b)
+        expect(names(a, b)).toEqual([NAME, NAME, NAME])
+        for (const device of [a, b]) await settled(device)
     })
 })
 

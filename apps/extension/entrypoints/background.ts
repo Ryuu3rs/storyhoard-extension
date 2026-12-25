@@ -13,7 +13,12 @@ import { sourceRegistry } from "@amr/sources"
 import { parseRuntimeRequest, type RuntimeRequest, type RuntimeResponse } from "../src/runtime"
 import { searchMangaStreaming } from "../src/features/sources/sources"
 import { success, failure, type HandlerContext } from "../src/background/handler-types"
-import { clearAddedBadge, ADD_BADGE_ALARM_NAME, repairSiteWideStubs } from "../src/features/on-page/capture"
+import {
+    ADD_BADGE_ALARM_NAME,
+    cleanSavedNames,
+    clearAddedBadge,
+    repairSiteWideStubs
+} from "../src/features/on-page/capture"
 import { closeTab, handleTabUpdated, listenForTabUpdates, renumberTab } from "../src/features/on-page/tab-updated"
 import { onPermissionsAdded } from "../src/features/on-page/follow-all"
 import { noteSiteAccess } from "../src/features/sources/site-approvals"
@@ -296,10 +301,12 @@ export default defineBackground(() => {
                             () => true,
                             () => false
                         )
-                        // Sample cleanup and the seed run AFTER the snapshot, so the pre-update backup captures
+                        // The clean-ups and the seed run AFTER the snapshot, so the pre-update backup captures
                         // the untouched library.
                         .then(backedUp => removeUntouchedSamples({ backedUp }))
                         .catch(error => diag.error("startup", "Sample library cleanup failed", error))
+                        .then(() => cleanSavedNames())
+                        .catch(error => diag.error("startup", "Cleaning saved names failed", error))
                         .then(() => migrationSeed())
                         .then(() => clearUpdatePending())
                         .then(() => backfillMangaGenres())
