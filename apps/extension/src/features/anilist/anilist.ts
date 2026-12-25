@@ -4,12 +4,13 @@
 // sees only a token-free status view. Public metadata reads live separately in
 // metadata/anilist.ts and need no token.
 
-import type { MangaStatus } from "../metadata"
+import { aniListRefusal, type MangaStatus } from "../metadata"
 import { isPlaceholderCoverUrl } from "../../core/cover-url"
 import { getProtected, updateProtected } from "../../core/protected-store"
 import { aniListStatusOf, type AniListRound, type AniListStatus } from "./round"
 
 const GRAPHQL = "https://graphql.anilist.co"
+const ANSWER_TIMEOUT_MS = 60_000
 
 export type AniListConfig = {
     token?: string
@@ -27,16 +28,24 @@ export type AniListConfig = {
     statusPull?: boolean
     // The account the token belongs to, once AniList has named it.
     viewerName?: string | undefined
-    // When a sync last had gone through every title, and how many of them AniList did not take.
+    // When a sync last had gone through every title, and how many of them AniList did not take. A sync of which it took
+    // none leaves the time as it was.
     lastSyncAt?: number | undefined
     missed?: number | undefined
+    // When the last sync that went through every title began.
+    syncedFrom?: number | undefined
     // The sync that still has titles to do.
     round?: AniListRound | undefined
     // The anilistIds the user has actually had on their AniList list, carried across
     // syncs. Reconcile treats a title as a genuine removal ONLY when its id is in this
-    // set AND absent from the current remote list - so metadata enrichment stamping an
-    // anilistId on a title the user never tracked can never trigger an auto-drop.
+    // set, or on the list read for the round, AND AniList has no entry for it at its turn -
+    // so metadata enrichment stamping an anilistId on a title the user never tracked can
+    // never trigger an auto-drop.
     knownMembership?: number[] | undefined
+    // Ids that went off the list since the open round began: the reader took them off there, or removed the title here.
+    gone?: number[] | undefined
+    // Ids the reader took off their list. An unread title among them is not added again.
+    offList?: number[] | undefined
 }
 
 const defaultConfig: AniListConfig = { autoSync: false, syncMembership: false }
@@ -45,11 +54,17 @@ export async function getAniListConfig(): Promise<AniListConfig> {
     return { ...defaultConfig, ...(await getProtected<Partial<AniListConfig>>("anilistConfig")) }
 }
 
+type ConfigPatch = Partial<AniListConfig>
+
 // `onlyFor` is the token a sync ran with: what it learned is dropped when that account is no longer the linked one.
-export async function setAniListConfig(patch: Partial<AniListConfig>, onlyFor?: string): Promise<AniListConfig> {
+export async function setAniListConfig(
+    patch: ConfigPatch | ((held: AniListConfig) => ConfigPatch),
+    onlyFor?: string
+): Promise<AniListConfig> {
     return await updateProtected<AniListConfig>("anilistConfig", held => {
         const current = { ...defaultConfig, ...held }
-        return onlyFor !== undefined && current.token !== onlyFor ? current : { ...current, ...patch }
+        if (onlyFor !== undefined && current.token !== onlyFor) return current
+        return { ...current, ...(typeof patch === "function" ? patch(current) : patch) }
     })
 }
 
@@ -78,15 +93,13 @@ async function anilistFetch<T>(token: string, query: string, variables: Record<s
             Accept: "application/json"
         },
         body: JSON.stringify({ query, variables }),
-        credentials: "omit"
+        credentials: "omit",
+        // A request that is never answered would keep a sync running, and an extension update waiting, for ever.
+        signal: AbortSignal.timeout(ANSWER_TIMEOUT_MS)
     })
     if (!res.ok) {
         const answer = (await res.json().catch(() => undefined)) as { errors?: { message?: string }[] } | undefined
-        const why = answer?.errors?.[0]?.message
-        const error = new Error(`AniList API ${res.status}${why ? `: ${why}` : ""}`)
-        // How long AniList asks to be left alone after too many requests, in seconds.
-        const seconds = Number(res.headers?.get("Retry-After"))
-        throw seconds > 0 ? Object.assign(error, { retryAfterMs: seconds * 1000 }) : error
+        throw aniListRefusal(res, answer?.errors?.[0]?.message)
     }
     const json = (await res.json()) as { data?: T; errors?: { message: string }[] }
     if (json.errors?.length) throw new Error(`AniList: ${json.errors[0]?.message ?? "error"}`)
@@ -213,6 +226,9 @@ export type StatusSyncDecision =
 // hold/drop - reading one chapter of a title the user PAUSED or DROPPED on AniList should adopt that hold locally (when pull is on), never silently
 // un-pause it by pushing CURRENT. This is the last-writer tiebreak's blind spot: reading
 // activity churns the local timestamp but is not a status-change intent.
+//
+// Taking a hold or a drop back here IS one, although it leaves no status behind, only its time (`local.clearedAt`):
+// later than the remote change, it wins over the hold or drop there.
 const DERIVED_PUSH_BLOCKED: Record<string, Set<string>> = {
     // A local re-read (derived "reading") leaves a remote hold/drop/finish alone.
     reading: new Set(["PAUSED", "DROPPED", "COMPLETED", "REPEATING"]),
@@ -223,7 +239,7 @@ const DERIVED_PUSH_BLOCKED: Record<string, Set<string>> = {
     planning: new Set(["CURRENT", "PAUSED", "DROPPED", "COMPLETED", "REPEATING"])
 }
 export function resolveStatusSync(input: {
-    local: { kind: SyncStatusKind; ts: number; explicit: boolean }
+    local: { kind: SyncStatusKind; ts: number; explicit: boolean; clearedAt?: number | undefined }
     remote: { status?: string; ts: number }
     push: boolean
     pull: boolean
@@ -231,16 +247,26 @@ export function resolveStatusSync(input: {
     const localAsAniList = localStatusToAniList(input.local.kind)
     if (localAsAniList === input.remote.status) return { action: "none" }
     const remote = input.remote.status
+    const takenBack =
+        (remote === "PAUSED" || remote === "DROPPED") && (input.local.clearedAt ?? -Infinity) > input.remote.ts
 
     // Guard: a derived local status may not push over a deliberate remote status it must
     // respect. Adopt the remote status locally when pull is enabled; otherwise leave both.
-    if (input.push && !input.local.explicit && remote && DERIVED_PUSH_BLOCKED[input.local.kind]?.has(remote)) {
+    if (
+        input.push &&
+        !input.local.explicit &&
+        !takenBack &&
+        remote &&
+        DERIVED_PUSH_BLOCKED[input.local.kind]?.has(remote)
+    ) {
         if (input.pull) return { action: "pullLocal", status: remote }
         return { action: "none" }
     }
 
+    // A status taken over from AniList carries AniList's own time here, so the same time on both sides is no change of
+    // the reader's here.
     let dir: "push" | "pull" | undefined
-    if (input.push && input.pull) dir = input.local.ts >= input.remote.ts ? "push" : "pull"
+    if (input.push && input.pull) dir = !remote || input.local.ts > input.remote.ts ? "push" : "pull"
     else if (input.push) dir = "push"
     else if (input.pull) dir = "pull"
     if (dir === "push") return { action: "push", status: localAsAniList }

@@ -135,7 +135,9 @@ Rules:
 
 Token-based connect. Imports the user's AniList list (per-status opt-outs), pushes local progress without ever lowering the remote count, reconciles statuses in both directions, and optionally mirrors list membership (adding unread titles as planning, removing deleted ones).
 
-A sync works through a fixed list of titles, one at a time, and keeps its place after each one. When the browser stops the background, or AniList is busy or does not answer, the `anilist-sync` alarm starts the next part from that place. A title is read again after AniList has answered and before anything is written or sent. `lastSyncAt` is only set when every title was gone through; until then the Data page shows how far it is.
+A sync works through a fixed list of titles, one at a time, and keeps its place after each one. When the browser stops the background, or AniList is busy or does not answer, the `anilist-sync` alarm starts the next part from that place. A title is read again after AniList has answered and before anything is written or sent, and one that was read or given another status after its turn gets another turn before the sync ends. `lastSyncAt` is only set when every title was gone through and AniList took at least one; until then the Data page shows how far it is.
+
+A status goes to the side that changed it longer ago. One taken over from AniList is stored with AniList's time of it, so it is not taken for a change made here. With list sync on, a title that was on the reader's AniList list and has no entry there any more was taken off by the reader: it is marked dropped here and is not put back until it is read again. The list is read once per sync, and what was known of it is kept from one sync to the next.
 
 ## Runtime Messages
 

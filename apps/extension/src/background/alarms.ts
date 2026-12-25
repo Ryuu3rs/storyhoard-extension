@@ -1,5 +1,5 @@
 import { getAccountProfile } from "../features/account-sync/account"
-import { getAniListConfig } from "../features/anilist/anilist"
+import { getAniListConfig, type AniListConfig } from "../features/anilist/anilist"
 import { waitLeft } from "../features/anilist/round"
 import { getCommunityProfile } from "../features/community/community"
 import { selfUpdateAllowed } from "../features/self-update/self-update"
@@ -26,14 +26,18 @@ export const GITHUB_RELEASES_URL = "https://api.github.com/repos/Ryuu3rs/storyho
 // alarm's period) would let a browser restarted more often than the period run the
 // long alarms forever without them ever firing. Skipping a healthy same-period alarm
 // preserves its pending fire time, while still recovering a lost one and still
-// re-applying a genuine interval change from a settings save.
-async function ensureAlarm(name: string, periodInMinutes: number): Promise<void> {
+// re-applying a genuine interval change from a settings save. A new one first fires after `delayInMinutes`, or
+// after a whole period.
+async function ensureAlarm(name: string, periodInMinutes: number, delayInMinutes?: number): Promise<void> {
     // browser.alarms.get lets us avoid resetting a healthy same-period alarm's next
     // fire time on every startup. It's absent in some contexts (unit-test mock, older
     // polyfills); there we fall back to create (the prior always-recreate behaviour).
     const existing = await browser.alarms.get?.(name)
     if (existing && existing.periodInMinutes === periodInMinutes) return
-    await browser.alarms.create(name, { periodInMinutes })
+    await browser.alarms.create(name, {
+        periodInMinutes,
+        ...(delayInMinutes === undefined ? {} : { delayInMinutes })
+    })
 }
 
 export async function configureUpdateAlarm(): Promise<void> {
@@ -61,15 +65,30 @@ export async function configureSyncAlarm(): Promise<void> {
     }
 }
 
+const ANILIST_PERIOD_MINUTES = 180
+
+// How many minutes ago the last AniList sync went through the library. One that lies ahead was stamped by a clock
+// that was wrong, and says nothing.
+export function minutesSinceAniListSync({ lastSyncAt = 0, syncedFrom = 0 }: AniListConfig): number {
+    const minutes = (Date.now() - Math.max(lastSyncAt, syncedFrom)) / 60_000
+    return minutes < 0 ? Infinity : minutes
+}
+
 // A sync that still has titles to do goes on every minute, one started by hand too: the browser stops the background
-// long before a big library is done. It waits longer when AniList asked for it or does not answer.
-export async function configureAniListAlarm(): Promise<void> {
-    const { autoSync, token, round } = await getAniListConfig()
-    if (token && round) {
-        const delayInMinutes = Math.max(1, Math.ceil(waitLeft(round) / 60_000))
+// long before a big library is done. It waits longer when AniList asked for it or does not answer. `starting`: one is
+// about to begin, and its alarm is there before its place is stored, so it is never left without one. Firefox forgets
+// alarms when it is closed, so an automatic sync goes by the time of the last one, not by a period that starts over
+// with every start of the browser.
+export async function configureAniListAlarm(starting = false): Promise<void> {
+    const config = await getAniListConfig()
+    const { autoSync, token, round } = config
+    if (token && (round || starting)) {
+        const wait = round && !starting ? waitLeft(round) : 0
+        const delayInMinutes = Math.max(1, Math.ceil(wait / 60_000))
         await browser.alarms.create(anilistAlarmName, { delayInMinutes, periodInMinutes: 1 })
     } else if (token && autoSync) {
-        await ensureAlarm(anilistAlarmName, 180)
+        const left = Math.ceil(ANILIST_PERIOD_MINUTES - minutesSinceAniListSync(config))
+        await ensureAlarm(anilistAlarmName, ANILIST_PERIOD_MINUTES, Math.max(1, left))
     } else {
         await browser.alarms.clear(anilistAlarmName)
     }

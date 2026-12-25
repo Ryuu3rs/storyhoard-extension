@@ -2988,12 +2988,12 @@ describe("an AniList completion pulled on one device", () => {
 
 // --- the AniList pass ---------------------------------------------------------------------------------------
 
-// One AniList pass on the loaded device, AniList answering `entry` for every title. `duringProgress` runs while the
-// progress pass is on the network, before the status pass.
+// One AniList pass on the loaded device, AniList answering `entry` for every title. `during` runs while AniList is
+// asked about one.
 async function aniListPass(
     directions: { push: boolean; pull: boolean },
     entry: Record<string, unknown>,
-    duringProgress?: () => Promise<void>
+    during?: () => Promise<void>
 ) {
     aniList.getAniListConfig.mockResolvedValue({
         token: "t",
@@ -3003,13 +3003,12 @@ async function aniListPass(
         statusPull: directions.pull
     })
     aniList.setAniListConfig.mockResolvedValue({})
-    aniList.getViewerProgress.mockImplementation(async () => {
+    aniList.getViewerListEntry.mockImplementation(async () => {
         tick()
-        await duringProgress?.()
+        await during?.()
         tick()
-        return 9999
+        return entry
     })
-    aniList.getViewerListEntry.mockResolvedValue(entry)
     aniList.saveMediaStatus.mockReset()
     aniList.saveMediaStatus.mockResolvedValue(undefined)
     const realTimeout = globalThis.setTimeout
@@ -3213,29 +3212,26 @@ describe("AniList syncs that are cut off, on two devices of one AniList account"
         await part(device)
     }
 
-    const library = () => {
-        const now = Date.now()
-        const row = (id: string, anilistId: number, extra: Partial<LibraryManga> = {}) =>
-            title(id, {
-                anilistId,
-                lastReadChapterNumber: 9,
-                lastReadChapterUrl: chapterUrl(id, 9),
-                lastReadAt: now - 10_000_000,
-                latestChapterNumber: 60,
-                ...extra
-            })
-        return [
-            row("reads", 1),
-            row("one-status", 2),
-            row("two-statuses", 3),
-            row("reset", 4, {
-                status: "completed",
-                latestChapterNumber: FINISHED,
-                lastReadChapterNumber: FINISHED,
-                lastReadChapterUrl: chapterUrl("reset", FINISHED)
-            })
-        ]
-    }
+    const row = (id: string, anilistId: number, extra: Partial<LibraryManga> = {}) =>
+        title(id, {
+            anilistId,
+            lastReadChapterNumber: 9,
+            lastReadChapterUrl: chapterUrl(id, 9),
+            lastReadAt: Date.now() - 10_000_000,
+            latestChapterNumber: 60,
+            ...extra
+        })
+    const library = () => [
+        row("reads", 1),
+        row("one-status", 2),
+        row("two-statuses", 3),
+        row("reset", 4, {
+            status: "completed",
+            latestChapterNumber: FINISHED,
+            lastReadChapterNumber: FINISHED,
+            lastReadChapterUrl: chapterUrl("reset", FINISHED)
+        })
+    ]
 
     // Invariants 1 and 7: the furthest chapter read, the status last set and a reset end on the account, on both
     // devices and on AniList, wherever the parts of a sync ended.
@@ -3310,6 +3306,74 @@ describe("AniList syncs that are cut off, on two devices of one AniList account"
                 [4, FINISHED, "COMPLETED"]
             ])
             for (const device of [a, b]) await settled(device)
+        }
+    )
+
+    // What the reader did last holds, on whichever side they did it: a title taken off the AniList list stays off it
+    // and is dropped here, a hold taken back on one device stays taken back, and a drop made on B after a pause on
+    // AniList is not lost to that pause, however late A hears of either.
+    it.each(SEEDS)(
+        "a removal on AniList, a hold taken back and a drop after a pause there last (seed %i)",
+        async seed => {
+            const random = rng(seed)
+            account.pageSize = 1 + Math.floor(random() * 3)
+            const list = server.account("A", "reader")
+            server.account("B", "reader")
+            for (const id of [1, 5, 6, 7])
+                server.change(list, id, { progress: 9, status: id === 6 ? "PAUSED" : "CURRENT" })
+            for (const entry of list.values()) entry.updatedAt -= 100_000
+            const held = { readingStatus: "paused" as const, readingStatusUpdatedAt: Date.now() - 90_000_000 }
+            const [a, b] = await startWith(
+                row("stays", 1),
+                row("taken-off", 5),
+                row("taken-back", 6, held),
+                row("paused-there", 7)
+            )
+            for (const device of [a, b]) await finish(device)
+
+            const cut = () => ({
+                requests: Math.floor(random() * 14),
+                how: (["busy", "silent", "update"] as const)[Math.floor(random() * 3)]!
+            })
+            const pausedThenDropped = [
+                async () => server.change(list, 7, { status: "PAUSED" }),
+                () => on(b, () => titles.setReadingStatus("paused-there", "dropped"))
+            ]
+            const edits: Record<string, () => Promise<unknown>> = {
+                "taken off": async () => list.delete(5),
+                "taken back": () => on(random() < 0.5 ? a : b, () => titles.setReadingStatus("taken-back", undefined)),
+                "paused there": () => pausedThenDropped.shift()!(),
+                "then dropped": () => pausedThenDropped.shift()!()
+            }
+            const syncs = ["A", "B", "A", "B", "A part", "B part", "A part", "B part", "A part", "B part"]
+            for (const step of shuffle([...Object.keys(edits), ...syncs], random)) {
+                tick()
+                if (edits[step]) await edits[step]()
+                else if (step.endsWith("part")) await part(step === "A part" ? a : b, cut())
+                else await sync(step === "A" ? a : b)
+            }
+            for (let round = 0; round < 2; round++) {
+                await converge(a, b)
+                for (const device of [a, b]) await finish(device)
+            }
+            await converge(a, b)
+
+            const wanted = {
+                stays: undefined,
+                "taken-off": "dropped",
+                "taken-back": undefined,
+                "paused-there": "dropped"
+            }
+            for (const device of [a, b]) {
+                const statuses = device.manga.map(m => [m.id, m.readingStatus])
+                expect(Object.fromEntries(statuses), device.name).toEqual(wanted)
+                await settled(device)
+            }
+            expect([...list].map(([id, e]) => [id, e.status])).toEqual([
+                [1, "CURRENT"],
+                [6, "CURRENT"],
+                [7, "DROPPED"]
+            ])
         }
     )
 })

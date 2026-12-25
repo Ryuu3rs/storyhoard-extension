@@ -70,7 +70,7 @@ import {
 } from "../src/features/updates/handlers"
 import { runCommunitySync } from "../src/features/community/handlers"
 import { runAccountSync } from "../src/features/account-sync/account-handlers"
-import { runAniListSync, abortAniListSync } from "../src/features/anilist/handlers"
+import { runDueAniListSync, abortAniListSync } from "../src/features/anilist/handlers"
 import { autoPush, runAutoBackup } from "../src/features/data-sync/data-sync-settings-handlers"
 import { getSettings } from "../src/settings"
 import { handlers } from "../src/background/dispatch"
@@ -363,7 +363,7 @@ export default defineBackground(() => {
             if (alarm.name === communityAlarmName) guard("community sync", runCommunitySync)
             if (alarm.name === accountAlarmName) guard("account sync", runAccountSync)
             if (alarm.name === syncAlarmName) guard("gist auto-push", autoPush)
-            if (alarm.name === anilistAlarmName) guard("AniList sync", runAniListSync)
+            if (alarm.name === anilistAlarmName) guard("AniList sync", runDueAniListSync)
             if (alarm.name === extensionUpdateAlarmName) guard("extension-update check", checkExtensionUpdate)
             if (alarm.name === backupAlarmName) guard("auto-backup", runAutoBackup)
             if (alarm.name === analyticsAlarmName) guard("usage analytics", runAnalyticsAlarm)

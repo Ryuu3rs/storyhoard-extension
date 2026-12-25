@@ -14,10 +14,15 @@ export type AniListRound = {
     at?: number | undefined
     // Titles AniList refused, or never answered about.
     missed: number
-    // How often in a row the title at the place got no answer.
+    // How many parts, up to three, began at the place where the round is now and did not get past it. Four: AniList
+    // answered something else after that, so this is the last try.
     tries: number
     // AniList ids this round put on the reader's list, or found there, that the list read at its start does not have.
     added: number[]
+    // For each title read or changed here since the round began: when, as it was at the title's turn. One that has a
+    // later time by the end of the round gets another turn.
+    seen?: Record<string, number>
+
     // Why the last part ended early, and until when the next one waits.
     problem?: "limit" | "offline" | "token" | undefined
     waitUntil?: number | undefined
@@ -27,7 +32,8 @@ export type AniListRound = {
 export type RoundTitles = {
     startedAt: number
     ids: string[]
-    // The AniList ids on the reader's list, read at `listedAt`. Only with membership sync.
+    // The AniList ids on the reader's list. It is asked for once in a round, with membership sync, and `listedAt` says
+    // that this is done, also when AniList gave no list.
     onList?: number[]
     listedAt?: number
 }
@@ -57,12 +63,12 @@ export const answerStatus = (error: unknown): number | undefined => {
 }
 
 // The round as it waits after an error, still at the same title. Undefined when AniList did answer, about this title
-// only (it does not know it, or refuses the change), or left it without an answer three times: the others can go on.
+// only (it does not know it, or refuses the change), or when it is the third part that got none.
 export function pausedBy(error: unknown, round: AniListRound): AniListRound | undefined {
     const { message, retryAfterMs = MINUTE } = error as { message?: string; retryAfterMs?: number }
     const text = String(message)
     const status = answerStatus(error)
-    const wait = (problem: AniListRound["problem"], ms: number, tries = round.tries): AniListRound => ({
+    const wait = (problem: AniListRound["problem"], ms: number, tries = 0): AniListRound => ({
         ...round,
         problem,
         tries,
@@ -72,7 +78,7 @@ export function pausedBy(error: unknown, round: AniListRound): AniListRound | un
     if (status === 401 || /invalid token/i.test(text)) return wait("token", HOUR)
     const aboutTitle =
         status === undefined ? text.startsWith("AniList: ") : status < 500 && status !== 403 && status !== 408
-    return aboutTitle || round.tries >= 2 ? undefined : wait("offline", 10 * MINUTE, round.tries + 1)
+    return aboutTitle || round.tries >= 2 ? undefined : wait("offline", 10 * MINUTE, round.tries)
 }
 
 // What the page may know: never the token.

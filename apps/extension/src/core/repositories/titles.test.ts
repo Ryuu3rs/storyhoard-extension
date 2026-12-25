@@ -952,13 +952,19 @@ describe("what AniList gives a title", () => {
 
     it("dropRemovedFromAniList drops the title with the status's own stamp and keeps the row clock", async () => {
         await db.manga.put(title("t", { readingStatus: "paused", readingStatusUpdatedAt: 10 }))
-        await intents.dropRemovedFromAniList("t", 5000)
+        expect(await intents.dropRemovedFromAniList("t", 5000)).toBe(true)
         expect(await row()).toEqual(title("t", { readingStatus: "dropped", readingStatusUpdatedAt: 5000 }))
     })
 
     it("dropRemovedFromAniList on a title that is gone creates nothing", async () => {
-        await intents.dropRemovedFromAniList("t", 5000)
+        expect(await intents.dropRemovedFromAniList("t", 5000)).toBe(false)
         expect(await db.manga.count()).toBe(0)
+    })
+
+    it("markCompletedFromAniList with AniList's older time does not move the latest's own time back", async () => {
+        await db.manga.put(title("t", { latestChapterNumber: 12, latestChapterAt: 6000 }))
+        await intents.markCompletedFromAniList("t", 50, 5000)
+        expect(await row()).toMatchObject({ latestChapterNumber: 50, latestChapterAt: 6000 })
     })
 
     it.each([
@@ -1000,7 +1006,7 @@ describe("what AniList gives a title", () => {
     it("dropRemovedFromAniList leaves a status set after its time as it is", async () => {
         const stored = title("t", { readingStatus: "paused", readingStatusUpdatedAt: 5010 })
         await db.manga.put(stored)
-        await intents.dropRemovedFromAniList("t", 5000)
+        expect(await intents.dropRemovedFromAniList("t", 5000)).toBe(false)
         expect(await row()).toEqual(stored)
     })
 })

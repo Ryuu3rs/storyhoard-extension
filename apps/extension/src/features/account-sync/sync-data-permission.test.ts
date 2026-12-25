@@ -94,6 +94,7 @@ describe("sync on Firefox waits for the browsingActivity data permission", () =>
 
     it("AniList removal goes out once Firefox allows it", async () => {
         contains.mockResolvedValue(true)
+        await db.manga.clear()
         await removeFromAniList(7)
         expect(fetchMock).toHaveBeenCalled()
     })

@@ -477,8 +477,8 @@ export async function setReadingPrefs(mangaId: string, prefs: ReadingPrefs): Pro
 const statusSetAfter = (row: LibraryManga, at: number): boolean => (row.readingStatusUpdatedAt ?? -Infinity) > at
 
 // The status was set or cleared: it goes with its own stamp (see setStatus), and the row clock moves with it. The
-// reader's own change is stamped now. One decided earlier, at `at` (AniList status sync, from the library as it was
-// when its pass began), leaves a status stamped after `at` as it is and never moves the row clock back.
+// reader's own change is stamped now. One made earlier, at `at` (AniList status sync, with AniList's time of it or
+// that of its pass), leaves a status stamped after `at` as it is and never moves the row clock back.
 export async function setReadingStatus(
     mangaId: string,
     status: LibraryManga["readingStatus"],
@@ -610,25 +610,27 @@ export async function setAnilistId(mangaId: string, anilistId: number): Promise<
 }
 
 // The reader took the title off their AniList list, as the pass saw at `at`: it becomes dropped, with the status's
-// own stamp, unless the status was set after `at`. The row clock stays as it was.
-export async function dropRemovedFromAniList(mangaId: string, at = Date.now()): Promise<void> {
-    await trackTitles([mangaId], () =>
+// own stamp, unless the status was set after `at`. The row clock stays as it was. Tells whether it was dropped.
+export async function dropRemovedFromAniList(mangaId: string, at = Date.now()): Promise<boolean> {
+    return await trackTitles([mangaId], () =>
         db.transaction("rw", db.manga, async () => {
             const current = await db.manga.get(mangaId)
-            if (!current || statusSetAfter(current, at)) return
+            if (!current || statusSetAfter(current, at)) return false
             await db.manga.update(mangaId, setStatus("dropped", at))
+            return true
         })
     )
 }
 
 // AniList says the reader completed a finished series of `total` chapters, as its pass saw at `at`; `entryAt` is when
 // the reader's entry on AniList last changed. The title becomes completed and its status clears with the status's own
-// stamp, unless the status was set after `at`; the row clock never moves back. The latest and the read only ever rise,
-// each to the total: a site is often ahead of AniList's count. A read already at or past the total, or lowered on
-// purpose after `entryAt`, keeps its whole group: AniList says the same on every pass, so a reset is weighed against
-// when it was said there. A read that rises takes the id of the stored chapter at its new number, or none, and leaves
-// its old link, so Resume never opens a chapter other than the one the number says. The latest's id and the read time
-// stay as they are (see the pinned cases in title-fields.test.ts). A title that already is all this is not written.
+// stamp, unless the status was set after `at`; the row clock and the latest's time never move back. The latest and the
+// read only ever rise, each to the total: a site is often ahead of AniList's count. A read already at or past the
+// total, or lowered on purpose after `entryAt`, keeps its whole group: AniList says the same on every pass, so a reset
+// is weighed against when it was said there. A read that rises takes the id of the stored chapter at its new number,
+// or none, and leaves its old link, so Resume never opens a chapter other than the one the number says. The latest's
+// id and the read time stay as they are (see the pinned cases in title-fields.test.ts). A title that already is all
+// this is not written.
 export async function markCompletedFromAniList(
     mangaId: string,
     total: number,
@@ -646,7 +648,7 @@ export async function markCompletedFromAniList(
             const patch: TitlePatch = {
                 status: "completed",
                 latestChapterNumber: Math.max(current.latestChapterNumber ?? 0, total),
-                latestChapterAt: at,
+                latestChapterAt: laterOf(current.latestChapterAt, at),
                 ...(statusSetAfter(current, at) ? {} : setStatus(undefined, at)),
                 updatedAt: laterOf(current.updatedAt, at)
             }

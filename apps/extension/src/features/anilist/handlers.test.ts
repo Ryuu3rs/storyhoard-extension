@@ -93,6 +93,7 @@ beforeEach(async () => {
     deleteMediaListEntryMock.mockReset()
     getViewerNameMock.mockReset()
     getViewerMangaListMock.mockReset()
+    getViewerMangaListMock.mockResolvedValue([])
     getKnownMembershipMock.mockReset()
     getKnownMembershipMock.mockResolvedValue([])
     setKnownMembershipMock.mockReset()
@@ -715,9 +716,8 @@ describe("runAniListSync bidirectional status sync", () => {
         })
     })
 
-    // The pass reads the library first, then pushes progress title by title (about 1.3 s each) before it reconciles
-    // statuses. A status the reader sets in between is newer than every decision the pass made from what it read.
-    const pullWithStatusSetDuringProgressPass = async (
+    // A status the reader sets while AniList is asked about the title is newer than what the sync knew before it asked.
+    const pullWithStatusSetDuringRequest = async (
         row: Partial<LibraryManga> & { id: string },
         entry: Record<string, unknown>,
         status: "paused" | "dropped"
@@ -735,13 +735,12 @@ describe("runAniListSync bidirectional status sync", () => {
         vi.setSystemTime(1_700_000_000_000)
         try {
             await db.manga.add(makeManga(row))
-            getViewerProgressMock.mockImplementation(async () => {
+            getViewerListEntryMock.mockImplementationOnce(async () => {
                 vi.setSystemTime(Date.now() + 1000)
                 await setReadingStatus(row.id, status)
                 vi.setSystemTime(Date.now() + 1000)
-                return row.lastReadChapterNumber
+                return entry
             })
-            getViewerListEntryMock.mockResolvedValue(entry)
             await runAniListSync()
             return (await db.manga.get(row.id))!
         } finally {
@@ -749,8 +748,8 @@ describe("runAniListSync bidirectional status sync", () => {
         }
     }
 
-    it("pull-COMPLETED keeps a pause set during the progress pass, and still completes the title", async () => {
-        const after = await pullWithStatusSetDuringProgressPass(
+    it("pull-COMPLETED keeps a pause set while AniList is asked, and still completes the title", async () => {
+        const after = await pullWithStatusSetDuringRequest(
             { id: "mcp", anilistId: 94, lastReadChapterNumber: 40, lastReadAt: 1 },
             { progress: 40, status: "COMPLETED", updatedAt: 5, totalChapters: 50, seriesFinished: true },
             "paused"
@@ -764,8 +763,8 @@ describe("runAniListSync bidirectional status sync", () => {
         })
     })
 
-    it("a pulled status keeps a status set during the progress pass", async () => {
-        const after = await pullWithStatusSetDuringProgressPass(
+    it("a pulled status keeps a status set while AniList is asked", async () => {
+        const after = await pullWithStatusSetDuringRequest(
             { id: "mpp", anilistId: 95, lastReadChapterNumber: 5, readingStatusUpdatedAt: 1 },
             { progress: 5, status: "PAUSED", updatedAt: 9999 },
             "dropped"
@@ -802,21 +801,21 @@ describe("runAniListSync bidirectional status sync", () => {
                     latestChapterNumber: 50
                 })
             )
-            getViewerListEntryMock.mockResolvedValue({
+            const entry = {
                 progress: 50,
                 status: "COMPLETED",
                 updatedAt: 1_800_000_000 - 10,
                 totalChapters: 50,
                 seriesFinished: true
-            })
-            getViewerProgressMock
+            }
+            getViewerListEntryMock
                 .mockImplementationOnce(async () => {
                     vi.setSystemTime(Date.now() + 1000)
                     await setChapterNumbers("rp", { lastReadChapterNumber: 10 })
                     vi.setSystemTime(Date.now() + 1000)
-                    return 50
+                    return entry
                 })
-                .mockResolvedValue(50)
+                .mockResolvedValue(entry)
             await runAniListSync()
             expect((await db.manga.get("rp"))?.lastReadChapterNumber, "after the pass the reset was made in").toBe(10)
             vi.setSystemTime(Date.now() + 1000)
