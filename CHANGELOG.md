@@ -1,5 +1,61 @@
 # Changelog
 
+## [0.35.4](https://github.com/Ryuu3rs/storyhoard-extension/compare/v0.35.3...v0.35.4) (2026-12-25)
+
+
+### Bug Fixes
+
+* **account-sync:** keep a click on Open in StoryHoard while the background is busy ([#307](https://github.com/Ryuu3rs/storyhoard-extension/issues/307)) ([39437bc](https://github.com/Ryuu3rs/storyhoard-extension/commit/39437bc702dd853056f911456ed0e4fd446f24fe))
+* **android:** open no extra tabs ([#337](https://github.com/Ryuu3rs/storyhoard-extension/issues/337)) ([fa68cd3](https://github.com/Ryuu3rs/storyhoard-extension/commit/fa68cd302bb965dccd128d1f1ccc38a03e805bdc))
+* **app:** show an update check that ends while the page is still loading ([#340](https://github.com/Ryuu3rs/storyhoard-extension/issues/340)) ([cd649d9](https://github.com/Ryuu3rs/storyhoard-extension/commit/cd649d90db3d2e53f12d41f611ffd8080bc5020e))
+* **background:** keep answering pages when a startup step fails ([#292](https://github.com/Ryuu3rs/storyhoard-extension/issues/292)) ([5314de3](https://github.com/Ryuu3rs/storyhoard-extension/commit/5314de34fc68e3db424b305599b2f0d7441c2925))
+* **chapters:** keep a half chapter that was opened before its whole one ([#343](https://github.com/Ryuu3rs/storyhoard-extension/issues/343)) ([aea01a9](https://github.com/Ryuu3rs/storyhoard-extension/commit/aea01a9c87746c8b99de8d2eba7a069bf81ada10))
+* **chapters:** keep half chapters whatever the address looks like ([#347](https://github.com/Ryuu3rs/storyhoard-extension/issues/347)) ([3163e2d](https://github.com/Ryuu3rs/storyhoard-extension/commit/3163e2de63f4dafa1aca41c2e6f7a1ee21978410))
+* **chapters:** keep one entry per chapter when its address was once misread ([#321](https://github.com/Ryuu3rs/storyhoard-extension/issues/321)) ([bb5f0c5](https://github.com/Ryuu3rs/storyhoard-extension/commit/bb5f0c5905bd83d311c0c6fcd468b76d8eec3c70))
+* **chapters:** keep the read mark of a half chapter and list chapters in page files ([#336](https://github.com/Ryuu3rs/storyhoard-extension/issues/336)) ([d5ca5ea](https://github.com/Ryuu3rs/storyhoard-extension/commit/d5ca5eab77adc18a21c6cc4e1b73885daec203e8))
+* **chapters:** read a half chapter whose address ends in words ([#323](https://github.com/Ryuu3rs/storyhoard-extension/issues/323)) ([6537c78](https://github.com/Ryuu3rs/storyhoard-extension/commit/6537c7826c7875237bb15b5da6b87cd1670b88ca))
+* **chapters:** tell the parts of a titled chapter apart ([#325](https://github.com/Ryuu3rs/storyhoard-extension/issues/325)) ([148c3db](https://github.com/Ryuu3rs/storyhoard-extension/commit/148c3dbea6618450e469e12174140b61c373926e))
+* **library:** keep reading under the title a series already has ([#327](https://github.com/Ryuu3rs/storyhoard-extension/issues/327)) ([4152cef](https://github.com/Ryuu3rs/storyhoard-extension/commit/4152cefd7d328f039bb9aa516ebdaf69f4ae8b1b))
+* **library:** never lower the reading position when a title is marked as caught up ([#322](https://github.com/Ryuu3rs/storyhoard-extension/issues/322)) ([8b022b8](https://github.com/Ryuu3rs/storyhoard-extension/commit/8b022b82874d2f991c5818405c1d99a9495eadb6))
+* **on-page:** record a chapter that was already open in another tab ([#309](https://github.com/Ryuu3rs/storyhoard-extension/issues/309)) ([eef7362](https://github.com/Ryuu3rs/storyhoard-extension/commit/eef73626f82daddbbeafcfec19960f861898841b))
+* **on-page:** remove a site-wide placeholder only when its reading is already kept elsewhere ([#296](https://github.com/Ryuu3rs/storyhoard-extension/issues/296)) ([f56b58d](https://github.com/Ryuu3rs/storyhoard-extension/commit/f56b58d6baffb360be83673eb60a1f91f7f34933))
+* **popup:** offer Add to library on both the www and bare address of a page ([#301](https://github.com/Ryuu3rs/storyhoard-extension/issues/301)) ([7dd36a7](https://github.com/Ryuu3rs/storyhoard-extension/commit/7dd36a79cf2cfb3183eb540fb3fa3ccd9f4f7d2a))
+* **runtime:** show a readable message when a request is refused ([#291](https://github.com/Ryuu3rs/storyhoard-extension/issues/291)) ([80ca03b](https://github.com/Ryuu3rs/storyhoard-extension/commit/80ca03b5629a77152dd5390212c69e4eefde2702))
+* **settings:** move the focus to the community question when it appears late ([#339](https://github.com/Ryuu3rs/storyhoard-extension/issues/339)) ([4dd13d6](https://github.com/Ryuu3rs/storyhoard-extension/commit/4dd13d64c9cb5471a6b11e094702984c8e43886a))
+* **sources:** keep checking for new chapters when a list check overlaps another change ([#302](https://github.com/Ryuu3rs/storyhoard-extension/issues/302)) ([436cd1e](https://github.com/Ryuu3rs/storyhoard-extension/commit/436cd1e9728f0c7000c107d01d9257f610856958))
+* **sources:** keep numbered chapter titles and news posts out of reading progress ([#303](https://github.com/Ryuu3rs/storyhoard-extension/issues/303)) ([df03eb5](https://github.com/Ryuu3rs/storyhoard-extension/commit/df03eb58c2e404498f41c460ad0848daf869dbb5))
+* **sources:** keep one source per site across its www and bare addresses ([#298](https://github.com/Ryuu3rs/storyhoard-extension/issues/298)) ([dfd2d52](https://github.com/Ryuu3rs/storyhoard-extension/commit/dfd2d52a52ff2935beca7fb08d4bd6713a734c7e))
+* **sources:** keep one title when a source is turned on from the Library ([#310](https://github.com/Ryuu3rs/storyhoard-extension/issues/310)) ([1044aee](https://github.com/Ryuu3rs/storyhoard-extension/commit/1044aee08db2dea0587c818b98475b6678d1b1bc))
+* **sources:** keep site access when a site is turned back on ([#305](https://github.com/Ryuu3rs/storyhoard-extension/issues/305)) ([61c4621](https://github.com/Ryuu3rs/storyhoard-extension/commit/61c46214609ad0bd834eb06ac205dbf040b13779))
+* **sources:** learn chapter addresses only from real chapter pages ([#297](https://github.com/Ryuu3rs/storyhoard-extension/issues/297)) ([d4f8601](https://github.com/Ryuu3rs/storyhoard-extension/commit/d4f8601e21d8a315ca2f6f109169cd177c190ef0))
+* **sources:** name the titles a stopped-listing warning is about ([#288](https://github.com/Ryuu3rs/storyhoard-extension/issues/288)) ([076503b](https://github.com/Ryuu3rs/storyhoard-extension/commit/076503b573b1479a5b613bdf6ba39097f85907b3))
+* **sources:** read chapters in .html files and in parts, and never a page number ([#319](https://github.com/Ryuu3rs/storyhoard-extension/issues/319)) ([8785a5f](https://github.com/Ryuu3rs/storyhoard-extension/commit/8785a5f0eddb5b47d213072761c8e867bbc764b1))
+* **sources:** recognise chapter pages of a site turned on from synced titles ([#294](https://github.com/Ryuu3rs/storyhoard-extension/issues/294)) ([126e49a](https://github.com/Ryuu3rs/storyhoard-extension/commit/126e49a927cfa2d39960fe2c8dc5f4df9dad6f4a))
+* **sources:** recognise every form of a chapter address ([#328](https://github.com/Ryuu3rs/storyhoard-extension/issues/328)) ([d661d98](https://github.com/Ryuu3rs/storyhoard-extension/commit/d661d985bac654afba9d39372c2cf8af629edf4a))
+* **sources:** turn a site on from a chapter address that ends in its first page ([#318](https://github.com/Ryuu3rs/storyhoard-extension/issues/318)) ([6aa6d4a](https://github.com/Ryuu3rs/storyhoard-extension/commit/6aa6d4ac6252c11eb77ad5c0615a4455a97ae36c))
+* **sources:** turning off Detect on all sites keeps access to your sources ([#311](https://github.com/Ryuu3rs/storyhoard-extension/issues/311)) ([1f36c32](https://github.com/Ryuu3rs/storyhoard-extension/commit/1f36c329605cb36b23eafd970b724475b633743a))
+* **sync:** keep the reading position when a second device opens an early chapter ([#330](https://github.com/Ryuu3rs/storyhoard-extension/issues/330)) ([7bdc718](https://github.com/Ryuu3rs/storyhoard-extension/commit/7bdc7186cd8d85b5be53a334d1a4da689a5db0ea))
+* **titles:** ignore a site's padded share title when the page heading names the series ([#290](https://github.com/Ryuu3rs/storyhoard-extension/issues/290)) ([8d93dad](https://github.com/Ryuu3rs/storyhoard-extension/commit/8d93dadce6ee524d101064b7b3c93cb8ca625471))
+* **titles:** keep Online and Read in names that really have them ([#316](https://github.com/Ryuu3rs/storyhoard-extension/issues/316)) ([6c7f575](https://github.com/Ryuu3rs/storyhoard-extension/commit/6c7f575c3d08ffb60919fd7ef1dc78d539851e60))
+* **titles:** keep real words of a series name the heading or address spells ([#295](https://github.com/Ryuu3rs/storyhoard-extension/issues/295)) ([ede5e7d](https://github.com/Ryuu3rs/storyhoard-extension/commit/ede5e7d92441f9b072068af61e3b9699c4d177ae))
+* **ui:** load a page by itself once a late background is there ([#341](https://github.com/Ryuu3rs/storyhoard-extension/issues/341)) ([d74ced5](https://github.com/Ryuu3rs/storyhoard-extension/commit/d74ced57de7a49d289c0c8d61f7bda25a764c2a6))
+* **ui:** say the background is down instead of showing an empty library ([#293](https://github.com/Ryuu3rs/storyhoard-extension/issues/293)) ([de65a4f](https://github.com/Ryuu3rs/storyhoard-extension/commit/de65a4f40dabb448099208fdd518423fa7de5cbf))
+* **ui:** say what happened when the background stops, and make Try again work ([#338](https://github.com/Ryuu3rs/storyhoard-extension/issues/338)) ([c3fd497](https://github.com/Ryuu3rs/storyhoard-extension/commit/c3fd4971f6009bf8fd92bad9c824849772ccaeab))
+* **ui:** show the whole library again after a failed read ([#304](https://github.com/Ryuu3rs/storyhoard-extension/issues/304)) ([cc4cec9](https://github.com/Ryuu3rs/storyhoard-extension/commit/cc4cec9e91d492a51f7a38012d678ba65f9b9cd8))
+* **updates:** ask the site for a fresh page on every check ([#334](https://github.com/Ryuu3rs/storyhoard-extension/issues/334)) ([5251490](https://github.com/Ryuu3rs/storyhoard-extension/commit/52514906769537835b0de4ab9debd9bc5fca0c89))
+* **updates:** check titles stored on the other address of their site ([#329](https://github.com/Ryuu3rs/storyhoard-extension/issues/329)) ([a49cea6](https://github.com/Ryuu3rs/storyhoard-extension/commit/a49cea67967329c5fe6ab7a1ad7b230c434ea4f7))
+* **updates:** keep one entry per chapter after the first check of an updated library ([#324](https://github.com/Ryuu3rs/storyhoard-extension/issues/324)) ([616c182](https://github.com/Ryuu3rs/storyhoard-extension/commit/616c182d347130110a0e64d24659e0f85f9afcb5))
+* **updates:** keep read marks and single entries when a chapter list is refreshed ([#326](https://github.com/Ryuu3rs/storyhoard-extension/issues/326)) ([cd2d5a9](https://github.com/Ryuu3rs/storyhoard-extension/commit/cd2d5a91430bd9d9d1722e1db76ff2c9087aeb3c))
+* **updates:** name and count the titles a site stopped ([#342](https://github.com/Ryuu3rs/storyhoard-extension/issues/342)) ([5a6df73](https://github.com/Ryuu3rs/storyhoard-extension/commit/5a6df7370f230251f682768af5241072aa2b3acf))
+* **updates:** stop at a rate limit and retry only the titles that failed ([#333](https://github.com/Ryuu3rs/storyhoard-extension/issues/333)) ([df4b5a0](https://github.com/Ryuu3rs/storyhoard-extension/commit/df4b5a0a9bbe67c4e796868413b2a807d64f6b18))
+
+
+### Performance Improvements
+
+* **account-sync:** list the open tabs once for all removals that arrive together ([#313](https://github.com/Ryuu3rs/storyhoard-extension/issues/313)) ([78c1528](https://github.com/Ryuu3rs/storyhoard-extension/commit/78c15282cdd7dd9980cbf98846812babf5061088))
+* **background:** ship nothing in the background file that nobody calls ([#344](https://github.com/Ryuu3rs/storyhoard-extension/issues/344)) ([624509c](https://github.com/Ryuu3rs/storyhoard-extension/commit/624509ce14fd16ca33116ed71f1e833442e6cc9e))
+* **build:** leave unused code out of the shipped files ([#331](https://github.com/Ryuu3rs/storyhoard-extension/issues/331)) ([3e4ae9c](https://github.com/Ryuu3rs/storyhoard-extension/commit/3e4ae9c241db5aca21e86fed6089ce35ee91a065))
+
 ## [0.35.3](https://github.com/Ryuu3rs/storyhoard-extension/compare/v0.35.2...v0.35.3) (2026-12-17)
 
 

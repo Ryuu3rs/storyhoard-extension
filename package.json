@@ -1,6 +1,6 @@
 {
     "name": "storyhoard-extension",
-    "version": "0.35.3",
+    "version": "0.35.4",
     "license": "Apache-2.0",
     "private": true,
     "description": "StoryHoard, a browser extension that tracks what you read",
