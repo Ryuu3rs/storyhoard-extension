@@ -123,6 +123,18 @@ describe("anilistProvider.resolve", () => {
         expect(failed).toHaveBeenCalledTimes(3)
     })
 
+    it("says why AniList refused a lookup and how long it asks to wait", async () => {
+        const failed = vi.fn()
+        vi.stubGlobal(
+            "fetch",
+            vi.fn(async () => new Response("{}", { status: 429, headers: { "Retry-After": "95" } }))
+        )
+        await anilistProvider.resolve({ title: "Quiet Baker" }, failed)
+        expect(failed).toHaveBeenCalledExactlyOnceWith(
+            expect.objectContaining({ message: "AniList API 429", retryAfterMs: 95_000 })
+        )
+    })
+
     it("returns null for an empty title without calling fetch", async () => {
         const fetchMock = vi.fn()
         vi.stubGlobal("fetch", fetchMock)
