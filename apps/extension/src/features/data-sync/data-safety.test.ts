@@ -179,6 +179,23 @@ describe("an AniList sync that is not done", () => {
         expect(says({ lastSyncAt: NOW - HOUR, missed: 2 }).card).toMatch(/^today, .* \(2 titles did not go through\)$/)
         expect(says({ lastSyncAt: NOW - HOUR }).card).toBe(whenText(NOW - HOUR, NOW))
         expect(says({}).card).toBe("Not yet")
+        expect(says({ missed: 1 }).card).toBe("Not yet (1 title did not go through)")
+    })
+
+    it("is not all well when titles did not go through", () => {
+        for (const autoSync of [true, false]) {
+            const anilist = { hasToken: true, autoSync, lastSyncAt: NOW - HOUR, missed: 2 }
+            expect(dataSafety(input({ anilist }), NOW).sync).toEqual({
+                tone: "warn",
+                value: `AniList, ${whenText(NOW - HOUR, NOW)}`,
+                detail: "2 titles did not go through. The next sync tries again."
+            })
+        }
+        expect(says({ missed: 540 }).band).toMatchObject({
+            tone: "warn",
+            value: "Not synced yet",
+            detail: "540 titles did not go through. The next sync tries again."
+        })
     })
 })
 

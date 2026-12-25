@@ -201,8 +201,8 @@ export function aniListSyncText(state: AniListSyncState, now: number): string {
         if (problem === "offline") return `${far}. AniList does not answer, so it tries again by itself.`
         return `${far}, goes on by itself`
     }
-    if (!valid(lastSyncAt)) return "Not yet"
-    return `${whenText(lastSyncAt, now)}${missed ? ` (${plural(missed, "title", "titles")} did not go through)` : ""}`
+    const last = valid(lastSyncAt) ? whenText(lastSyncAt, now) : "Not yet"
+    return missed ? `${last} (${plural(missed, "title", "titles")} did not go through)` : last
 }
 
 function syncPlace(input: SafetyInput, now: number): SafetyPlace {
@@ -214,7 +214,7 @@ function syncPlace(input: SafetyInput, now: number): SafetyPlace {
         return { tone: "warn", value: "Waiting for Firefox", detail: "Nothing is sent to AniList until you allow it." }
     }
     const last = anilist.lastSyncAt
-    const { round, problem } = anilist
+    const { round, problem, missed } = anilist
     if (round) {
         const value = `${round.done} of ${plural(round.total, "title", "titles")}`
         if (problem === "token") {
@@ -228,10 +228,14 @@ function syncPlace(input: SafetyInput, now: number): SafetyPlace {
         }
         return { tone: "idle", value, detail: "Syncing with AniList in parts. It goes on by itself." }
     }
-    if (!valid(last)) {
-        return { tone: "warn", value: "Not synced yet", detail: "Sync now to push your progress to AniList." }
+    const when = valid(last) ? `AniList, ${whenText(last, now)}` : "Not synced yet"
+    if (missed) {
+        const detail = `${plural(missed, "title", "titles")} did not go through. The next sync tries again.`
+        return { tone: "warn", value: when, detail }
     }
-    const when = `AniList, ${whenText(last, now)}`
+    if (!valid(last)) {
+        return { tone: "warn", value: when, detail: "Sync now to push your progress to AniList." }
+    }
     if (!anilist.autoSync) {
         return { tone: "idle", value: when, detail: "Auto-sync is off. Progress goes over when you sync." }
     }
